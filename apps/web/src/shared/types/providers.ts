@@ -138,6 +138,8 @@ export interface ProviderBehavior {
   alpha_search?: boolean;
   /** Codex and xAI: serve downstream WebSocket requests over the upstream WebSocket transport. */
   websockets?: boolean;
+  /** Codex-only: convert plain HTTP /v1/responses requests onto the upstream WebSocket transport. */
+  http_to_websockets?: boolean;
   codex_cloaking?: ProviderOverride;
   /** Codex-only: connection-level override for `multimedia.disable-image-generation`. */
   disable_image_generation?: DisableImageGenerationOverride;
@@ -149,6 +151,8 @@ export interface ProviderBehavior {
   allow_vertex_signatures?: boolean;
   /** Vertex-only: native Vertex Interactions API routing for the key. */
   interactions?: boolean;
+  /** Vertex-only: stream function-call argument deltas for Responses and native Gemini. */
+  stream_function_call_arguments?: boolean;
 }
 
 export type ProviderBehaviorSwitch = keyof ProviderBehavior;

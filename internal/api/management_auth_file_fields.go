@@ -92,20 +92,21 @@ type AuthFileFieldsPatchRequestDTO struct {
 	Prefix    *string `json:"prefix,omitempty"`
 	ProxyURL  *string `json:"proxy_url,omitempty"`
 	// Headers sets custom HTTP headers keyed by header name; sending null clears the override.
-	Headers         map[string]string           `json:"headers,omitempty"`
-	Expired         *string                     `json:"expired,omitempty"`
-	DisableCooling  *bool                       `json:"disable_cooling,omitempty"`
-	Websockets      *bool                       `json:"websockets,omitempty"`
-	UsingAPI        *bool                       `json:"using_api,omitempty"`
-	UseSIWC         *bool                       `json:"use_siwc,omitempty"`
-	Note            *string                     `json:"note,omitempty"`
-	ExcludedModels  []string                    `json:"excluded_models,omitempty"`
-	RequestRetry    *int                        `json:"request_retry,omitempty"`
-	ErrorRules      []ProviderErrorRuleDTO      `json:"request_scoped_errors,omitempty"`
-	ModelAliases    []managementOAuthModelAlias `json:"model_aliases,omitempty"`
-	OpenAPI         *bool                       `json:"openapi,omitempty"`
-	OpenAPILocation *string                     `json:"openapi_location,omitempty"`
-	OpenAPIModels   []string                    `json:"openapi_models,omitempty"`
+	Headers          map[string]string           `json:"headers,omitempty"`
+	Expired          *string                     `json:"expired,omitempty"`
+	DisableCooling   *bool                       `json:"disable_cooling,omitempty"`
+	Websockets       *bool                       `json:"websockets,omitempty"`
+	HTTPToWebsockets *bool                       `json:"http_to_websockets,omitempty"`
+	UsingAPI         *bool                       `json:"using_api,omitempty"`
+	UseSIWC          *bool                       `json:"use_siwc,omitempty"`
+	Note             *string                     `json:"note,omitempty"`
+	ExcludedModels   []string                    `json:"excluded_models,omitempty"`
+	RequestRetry     *int                        `json:"request_retry,omitempty"`
+	ErrorRules       []ProviderErrorRuleDTO      `json:"request_scoped_errors,omitempty"`
+	ModelAliases     []managementOAuthModelAlias `json:"model_aliases,omitempty"`
+	OpenAPI          *bool                       `json:"openapi,omitempty"`
+	OpenAPILocation  *string                     `json:"openapi_location,omitempty"`
+	OpenAPIModels    []string                    `json:"openapi_models,omitempty"`
 }
 
 // AuthFileFieldsPatchResponseDTO wraps the verified auth file projection after patching metadata fields.
@@ -229,7 +230,7 @@ func (h *Handler) patchManagementAuthFileFields(writer http.ResponseWriter, requ
 func managementAuthFileNeedsSafeReadback(fields map[string]any) bool {
 	for key := range fields {
 		switch key {
-		case "prefix", "proxy_url", "expired", "disable_cooling", "websockets", "using_api", "excluded_models",
+		case "prefix", "proxy_url", "expired", "disable_cooling", "websockets", "http_to_websockets", "using_api", "excluded_models",
 			"request_retry", "request_scoped_errors", "model_aliases", "use_siwc", "openapi", "openapi_location", "openapi_models":
 			return true
 		}
@@ -249,10 +250,16 @@ func projectManagementAuthFileSafeFields(name string, data []byte) (managementAu
 		return managementAuthFileSafeFields{}, errors.New("auth file must contain one JSON object")
 	}
 	fields := managementAuthFileSafeFields{Name: name}
-	if strings.EqualFold(stringValue(source["type"]), "codex") {
+	family := strings.TrimSpace(stringValue(source["provider"]))
+	if family == "" {
+		family = strings.TrimSpace(stringValue(source["type"]))
+	}
+	if strings.EqualFold(family, "codex") {
 		if useSIWC, ok := source["use_siwc"].(bool); ok {
 			fields.UseSIWC = &useSIWC
 		}
+		httpToWS := firstCredentialBool(source, "http_to_websockets", "http-to-websockets")
+		fields.HTTPToWebsockets = &httpToWS
 	}
 	if priority, ok := source["priority"]; ok {
 		parsed := intValue(priority)
@@ -299,6 +306,10 @@ func managementAuthFileFieldMismatch(requested map[string]any, file management.A
 		case "websockets":
 			if boolValue(raw) != safe.Websockets {
 				return "websockets"
+			}
+		case "http_to_websockets":
+			if safe.HTTPToWebsockets == nil || boolValue(raw) != *safe.HTTPToWebsockets {
+				return "http_to_websockets"
 			}
 		case "use_siwc":
 			// CPA persists an explicit false. Missing metadata on older gateways cannot prove a write succeeded.
@@ -377,24 +388,26 @@ func projectExcludedModels(source map[string]any) []string {
 
 func normalizeManagementAuthFileFields(raw map[string]json.RawMessage) (map[string]any, error) {
 	allowed := map[string]string{
-		"prefix":          "prefix",
-		"proxy_url":       "proxy_url",
-		"proxy-url":       "proxy_url",
-		"headers":         "headers",
-		"priority":        "priority",
-		"weight":          "weight",
-		"disable_cooling": "disable_cooling",
-		"disable-cooling": "disable_cooling",
-		"websockets":      "websockets",
-		"using_api":       "using_api",
-		"use_siwc":        "use_siwc",
-		"using-api":       "using_api",
-		"note":            "note",
-		"excluded_models": "excluded_models",
-		"excluded-models": "excluded_models",
-		"expired":         "expired",
-		"request_retry":   "request_retry",
-		"request-retry":   "request_retry",
+		"prefix":             "prefix",
+		"proxy_url":          "proxy_url",
+		"proxy-url":          "proxy_url",
+		"headers":            "headers",
+		"priority":           "priority",
+		"weight":             "weight",
+		"disable_cooling":    "disable_cooling",
+		"disable-cooling":    "disable_cooling",
+		"websockets":         "websockets",
+		"http_to_websockets": "http_to_websockets",
+		"http-to-websockets": "http_to_websockets",
+		"using_api":          "using_api",
+		"use_siwc":           "use_siwc",
+		"using-api":          "using_api",
+		"note":               "note",
+		"excluded_models":    "excluded_models",
+		"excluded-models":    "excluded_models",
+		"expired":            "expired",
+		"request_retry":      "request_retry",
+		"request-retry":      "request_retry",
 		// The console's own name for the rules is the snake-case one; the
 		// hyphenated spelling is CPA's and is accepted like the others above.
 		"request_scoped_errors": "request_scoped_errors",
@@ -542,7 +555,7 @@ func validateManagementAuthFileField(name string, value any) error {
 		if _, err := credentialModelAliasesWire(value); err != nil {
 			return err
 		}
-	case "disable_cooling", "websockets", "using_api", "use_siwc":
+	case "disable_cooling", "websockets", "http_to_websockets", "using_api", "use_siwc":
 		if _, ok := value.(bool); !ok {
 			return fmt.Errorf("field %q must be boolean", name)
 		}

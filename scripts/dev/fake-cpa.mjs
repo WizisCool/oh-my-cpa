@@ -26,7 +26,7 @@ function isModelExcluded(model, patterns) {
   });
 }
 
-const GROUP_SHARED_FIELDS = new Set(['base-url', 'priority', 'prefix', 'proxy-url', 'headers', 'models', 'excluded-models', 'disable-cooling', 'request-retry', 'request-scoped-errors', 'connection-pool', 'allow-vertex-signatures', 'disable-image-generation']);
+const GROUP_SHARED_FIELDS = new Set(['base-url', 'priority', 'prefix', 'proxy-url', 'headers', 'models', 'excluded-models', 'disable-cooling', 'request-retry', 'request-scoped-errors', 'connection-pool', 'allow-vertex-signatures', 'stream-function-call-arguments', 'disable-image-generation']);
 
 // groupEntries renders a flat credential list the way CPA renders a converted
 // pre-v8 file: one group per entry, without the runtime auth index.
@@ -118,7 +118,7 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       id_token: { chatgpt_account_id: 'chatgpt-e2e-account', chatgpt_subscription_active_until: Math.floor((Date.now() - 3 * 86400000) / 1000), plan_type: 'pro' },
       success: 12, failed: 1, recent_requests: [{ time: '2026-09-01T12:00:00Z', success: 12, failed: 1 }],
       models: [{ id: 'gpt-e2e', display_name: 'GPT E2E' }], priority: 1, weight: 1, note: 'deterministic fixture',
-      prefix: 'team-a', proxy_url: '', disable_cooling: false, websockets: true, using_api: false, excluded_models: [],
+      prefix: 'team-a', proxy_url: '', disable_cooling: false, websockets: true, http_to_websockets: false, using_api: false, excluded_models: [],
     },
     {
       id: 'auth-e2e-2', auth_index: 'auth-index-e2e-2', name: 'claude-fixture.json', type: 'claude', provider: 'claude',
@@ -574,6 +574,7 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
         weight: target.weight ?? 1,
         disable_cooling: target.disable_cooling ?? false,
         websockets: target.websockets ?? false,
+        ...(target.http_to_websockets === undefined ? {} : { http_to_websockets: target.http_to_websockets }),
         using_api: target.using_api ?? false,
         expired: target.expired ?? '',
         note: target.note ?? '',
@@ -609,6 +610,8 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
         if (payload.proxy_url !== undefined) target.proxy_url = payload.proxy_url;
         if (payload.disable_cooling !== undefined) target.disable_cooling = payload.disable_cooling;
         if (payload.websockets !== undefined) target.websockets = payload.websockets;
+        if (payload.http_to_websockets !== undefined) target.http_to_websockets = payload.http_to_websockets;
+        else if (payload['http-to-websockets'] !== undefined) target.http_to_websockets = payload['http-to-websockets'];
         if (payload.using_api !== undefined) target.using_api = payload.using_api;
         if (payload.excluded_models !== undefined) target.excluded_models = payload.excluded_models;
         if (payload.expired !== undefined) target.expired = payload.expired;

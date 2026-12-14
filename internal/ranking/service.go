@@ -103,9 +103,17 @@ type Service struct {
 	// numbered at or below leaderboardFloor began before the cache was last cleared.
 	leaderboardSeq   atomic.Uint64
 	leaderboardFloor uint64
+	// leaderboardGen separates singleflight groups across cache invalidations so a GET started
+	// after Withdraw/Reset never joins an in-flight upstream read that predated the mutation.
+	leaderboardGen   atomic.Uint64
 	catalogCache     map[string]cachedCatalog
-	avatarImageCache map[string]AvatarImage
+	avatarCacheMu    sync.Mutex
+	avatarImageCache *avatarLRUCache
 	daySummaryCache  map[string]cachedDaySummary
+
+	leaderboardFlights inflightGroup[*LeaderboardSnapshot]
+	catalogFlights     inflightGroup[cachedCatalog]
+	avatarFlights      inflightGroup[AvatarImage]
 
 	serverIDMu      sync.Mutex
 	cachedServerID  string
@@ -113,7 +121,7 @@ type Service struct {
 }
 
 type cachedLeaderboard struct {
-	data      LeaderboardResponse
+	snapshot  *LeaderboardSnapshot
 	fetchedAt time.Time
 	// seq is the revalidation that published this snapshot. Overlapping revalidations can answer
 	// out of order; a later-started publication wins, while a 304 renews only its own snapshot.
@@ -122,6 +130,7 @@ type cachedLeaderboard struct {
 
 type cachedCatalog struct {
 	catalog   AvatarCatalog
+	pathsByID map[int64]string
 	fetchedAt time.Time
 }
 
@@ -285,7 +294,7 @@ func NewService(opts Options) (*Service, error) {
 		unsavedConflictHolds: make(map[string]repository.RankingDayState),
 		leaderboardCache:     make(map[string]cachedLeaderboard),
 		catalogCache:         make(map[string]cachedCatalog),
-		avatarImageCache:     make(map[string]AvatarImage),
+		avatarImageCache:     newAvatarLRUCache(maxAvatarCacheEntries, maxAvatarCacheBytes),
 		daySummaryCache:      make(map[string]cachedDaySummary),
 	}, nil
 }
@@ -408,51 +417,111 @@ func (s *Service) PreviewDay(ctx context.Context, daySelector string) (PreviewSn
 	}, nil
 }
 
+func (s *Service) readLeaderboardClientID(ctx context.Context) (string, error) {
+	binding, err := s.repo.GetRankingBinding(ctx)
+	if err != nil {
+		return "", err
+	}
+	if binding.ServiceURL != s.serviceURL && (binding.HasCredential || binding.ClientID != "" || binding.HasPending) {
+		return "", nil
+	}
+	return binding.ClientID, nil
+}
+
 // GetLeaderboard proxies and caches GET /v1/leaderboards/{board}/{period} from
 // the configured ranking service.
 func (s *Service) GetLeaderboard(ctx context.Context, board, period string, forceRefresh bool) (LeaderboardResponse, string, error) {
+	snap, clientID, err := s.GetLeaderboardSnapshot(ctx, board, period, forceRefresh)
+	if err != nil {
+		return LeaderboardResponse{}, clientID, err
+	}
+	return cloneLeaderboard(snap.Data), clientID, nil
+}
+
+// GetLeaderboardSnapshot returns the cached immutable leaderboard snapshot without
+// copying entries on cache hits, together with the deployment's bound client_id.
+// Callers must treat the returned snapshot and its slices as read-only.
+func (s *Service) GetLeaderboardSnapshot(ctx context.Context, board, period string, forceRefresh bool) (*LeaderboardSnapshot, string, error) {
 	board = strings.ToLower(strings.TrimSpace(board))
 	period = strings.ToLower(strings.TrimSpace(period))
 	if !IsValidBoard(board) || !IsValidPeriod(period) {
-		return LeaderboardResponse{}, "", ErrInvalidParameter
+		return nil, "", ErrInvalidParameter
 	}
-	cfg, err := s.readConfig(ctx)
+	clientID, err := s.readLeaderboardClientID(ctx)
 	if err != nil {
-		return LeaderboardResponse{}, "", err
+		return nil, "", err
 	}
-	cacheKey := cfg.ServiceURL + "|" + board + "|" + period
+	cacheKey := s.serviceURL + "|" + board + "|" + period
 	now := s.nowFn()
 
 	s.cacheMu.RLock()
 	cached, hasCached := s.leaderboardCache[cacheKey]
 	// Every period cuts at a UTC midnight, so a copy fetched before the latest one may hold the
 	// previous period's standings however young it is.
-	isFresh := now.Sub(cached.fetchedAt) < defaultLeaderboardTTL && !cached.fetchedAt.Before(utcDayStart(now))
-	if hasCached && !forceRefresh && isFresh {
+	isFresh := hasCached && now.Sub(cached.fetchedAt) < defaultLeaderboardTTL && !cached.fetchedAt.Before(utcDayStart(now))
+	if !forceRefresh && isFresh {
 		s.cacheMu.RUnlock()
-		return cloneLeaderboard(cached.data), cfg.ClientID, nil
+		return cached.snapshot, clientID, nil
 	}
+	s.cacheMu.RUnlock()
+
+	if forceRefresh {
+		snap, fetchErr := s.fetchLeaderboardSnapshot(ctx, cacheKey, board, period)
+		if fetchErr != nil {
+			return nil, clientID, fetchErr
+		}
+		return snap, clientID, nil
+	}
+
+	// Deduplicate concurrent non-forced cache-miss/stale refreshes for the same board+period
+	// within the same invalidation generation. Use a detached timeout context so one waiter
+	// cancelling never aborts sibling waiters.
+	flightKey := cacheKey + "#" + strconv.FormatUint(s.leaderboardGen.Load(), 10)
+	snap, err := s.leaderboardFlights.Do(ctx, flightKey, func() (*LeaderboardSnapshot, error) {
+		// Re-check cache inside singleflight in case another fetch just populated it.
+		checkNow := s.nowFn()
+		s.cacheMu.RLock()
+		cur, ok := s.leaderboardCache[cacheKey]
+		curFresh := ok && checkNow.Sub(cur.fetchedAt) < defaultLeaderboardTTL && !cur.fetchedAt.Before(utcDayStart(checkNow))
+		s.cacheMu.RUnlock()
+		if curFresh {
+			return cur.snapshot, nil
+		}
+		fetchCtx, cancel := context.WithTimeout(context.Background(), s.client.timeout+5*time.Second)
+		defer cancel()
+		return s.fetchLeaderboardSnapshot(fetchCtx, cacheKey, board, period)
+	})
+	if err != nil {
+		return nil, clientID, err
+	}
+	return snap, clientID, nil
+}
+
+func (s *Service) fetchLeaderboardSnapshot(ctx context.Context, cacheKey, board, period string) (*LeaderboardSnapshot, error) {
+	now := s.nowFn()
+	s.cacheMu.RLock()
+	cached, hasCached := s.leaderboardCache[cacheKey]
 	seq := s.leaderboardSeq.Add(1)
 	s.cacheMu.RUnlock()
 
 	ifNoneMatch := ""
 	if hasCached {
-		ifNoneMatch = cached.data.ETag
+		ifNoneMatch = cached.snapshot.Data.ETag
 	}
-	resp, err := s.client.GetLeaderboard(ctx, cfg.ServiceURL, board, period, ifNoneMatch)
+	resp, err := s.client.GetLeaderboard(ctx, s.serviceURL, board, period, ifNoneMatch)
 	if err != nil {
-		return LeaderboardResponse{}, cfg.ClientID, err
+		return nil, err
 	}
 	if resp.NotModified {
 		// A 304 confirms a copy this service holds; without one it carries no standings to keep.
 		if !hasCached {
-			return LeaderboardResponse{}, cfg.ClientID, fmt.Errorf("%w: not modified without a cached leaderboard", ErrUpstreamProtocol)
+			return nil, fmt.Errorf("%w: not modified without a cached leaderboard", ErrUpstreamProtocol)
 		}
 		s.cacheMu.Lock()
 		defer s.cacheMu.Unlock()
 		current, ok := s.leaderboardCache[cacheKey]
 		if !ok {
-			return cloneLeaderboard(cached.data), cfg.ClientID, nil
+			return cached.snapshot, nil
 		}
 		// The 304 vouches only for the copy it was asked about; keep its publication seq so a
 		// concurrent 200 carrying a newer snapshot can still supersede it.
@@ -460,38 +529,64 @@ func (s *Service) GetLeaderboard(ctx context.Context, board, period string, forc
 			current.fetchedAt = now
 			s.leaderboardCache[cacheKey] = current
 		}
-		return cloneLeaderboard(current.data), cfg.ClientID, nil
+		return current.snapshot, nil
 	}
+	snap := newLeaderboardSnapshot(resp)
 	s.cacheMu.Lock()
 	defer s.cacheMu.Unlock()
 	if current, ok := s.leaderboardCache[cacheKey]; ok && current.seq > seq {
-		return cloneLeaderboard(current.data), cfg.ClientID, nil
+		return current.snapshot, nil
 	}
 	if seq <= s.leaderboardFloor {
-		return resp, cfg.ClientID, nil
+		return snap, nil
 	}
-	s.leaderboardCache[cacheKey] = cachedLeaderboard{data: cloneLeaderboard(resp), fetchedAt: now, seq: seq}
-	return resp, cfg.ClientID, nil
+	s.leaderboardCache[cacheKey] = cachedLeaderboard{snapshot: snap, fetchedAt: now, seq: seq}
+	return snap, nil
 }
 
 // GetAvatarCatalog fetches and caches the configured ranking service's avatar catalog.
 func (s *Service) GetAvatarCatalog(ctx context.Context, forceRefresh bool) (AvatarCatalog, error) {
+	entry, err := s.getCachedAvatarCatalog(ctx, forceRefresh)
+	if err != nil {
+		return AvatarCatalog{}, err
+	}
+	return entry.catalog, nil
+}
+
+func (s *Service) getCachedAvatarCatalog(ctx context.Context, forceRefresh bool) (cachedCatalog, error) {
 	serviceURL := s.serviceURL
 	now := s.nowFn()
 	s.cacheMu.RLock()
 	cached, ok := s.catalogCache[serviceURL]
 	s.cacheMu.RUnlock()
 	if ok && !forceRefresh && now.Sub(cached.fetchedAt) < defaultAvatarCatalogTTL {
-		return cached.catalog, nil
+		return cached, nil
 	}
-	catalog, err := s.client.GetAvatarCatalog(ctx, serviceURL)
+	if forceRefresh {
+		return s.fetchAvatarCatalog(ctx, serviceURL)
+	}
+	return s.catalogFlights.Do(ctx, serviceURL, func() (cachedCatalog, error) {
+		return s.fetchAvatarCatalog(context.Background(), serviceURL)
+	})
+}
+
+func (s *Service) fetchAvatarCatalog(ctx context.Context, serviceURL string) (cachedCatalog, error) {
+	now := s.nowFn()
+	fetchCtx, cancel := context.WithTimeout(ctx, s.client.timeout+5*time.Second)
+	defer cancel()
+	catalog, err := s.client.GetAvatarCatalog(fetchCtx, serviceURL)
 	if err != nil {
-		return AvatarCatalog{}, err
+		return cachedCatalog{}, err
 	}
+	pathsByID := make(map[int64]string, len(catalog.Avatars))
+	for _, item := range catalog.Avatars {
+		pathsByID[item.AvatarID] = item.Path
+	}
+	entry := cachedCatalog{catalog: catalog, pathsByID: pathsByID, fetchedAt: now}
 	s.cacheMu.Lock()
-	s.catalogCache[serviceURL] = cachedCatalog{catalog: catalog, fetchedAt: now}
+	s.catalogCache[serviceURL] = entry
 	s.cacheMu.Unlock()
-	return catalog, nil
+	return entry, nil
 }
 
 // GetAvatarImage fetches and caches one avatar binary by numeric ID.
@@ -500,42 +595,43 @@ func (s *Service) GetAvatarImage(ctx context.Context, avatarIDRaw string) (Avata
 	if !ok {
 		return AvatarImage{}, ErrInvalidParameter
 	}
-	catalog, err := s.GetAvatarCatalog(ctx, false)
+	catalogEntry, err := s.getCachedAvatarCatalog(ctx, false)
 	if err != nil {
 		return AvatarImage{}, err
 	}
-	var relPath string
-	for _, item := range catalog.Avatars {
-		if item.AvatarID == avatarID {
-			relPath = item.Path
-			break
-		}
-	}
+	relPath := catalogEntry.pathsByID[avatarID]
 	if relPath == "" {
 		return AvatarImage{}, ErrInvalidAvatar
 	}
 	// Keyed by the catalog's path as well as the ID, so a catalog that redraws an avatar is
 	// fetched afresh rather than served the old image.
 	imgKey := s.serviceURL + "|" + strconv.FormatInt(avatarID, 10) + "|" + relPath
-	s.cacheMu.RLock()
-	if img, found := s.avatarImageCache[imgKey]; found {
-		s.cacheMu.RUnlock()
+	s.avatarCacheMu.Lock()
+	if img, found := s.avatarImageCache.Get(imgKey); found {
+		s.avatarCacheMu.Unlock()
 		return img, nil
 	}
-	s.cacheMu.RUnlock()
+	s.avatarCacheMu.Unlock()
 
-	img, err := s.client.GetAvatarImage(ctx, s.serviceURL, relPath)
-	if err != nil {
-		return AvatarImage{}, err
-	}
-	s.cacheMu.Lock()
-	// Bound cache defensively in case a custom server changes catalogs repeatedly.
-	if len(s.avatarImageCache) > 256 {
-		s.avatarImageCache = make(map[string]AvatarImage)
-	}
-	s.avatarImageCache[imgKey] = img
-	s.cacheMu.Unlock()
-	return img, nil
+	return s.avatarFlights.Do(ctx, imgKey, func() (AvatarImage, error) {
+		s.avatarCacheMu.Lock()
+		if img, found := s.avatarImageCache.Get(imgKey); found {
+			s.avatarCacheMu.Unlock()
+			return img, nil
+		}
+		s.avatarCacheMu.Unlock()
+
+		fetchCtx, cancel := context.WithTimeout(context.Background(), s.client.timeout+5*time.Second)
+		defer cancel()
+		img, fetchErr := s.client.GetAvatarImage(fetchCtx, s.serviceURL, relPath)
+		if fetchErr != nil {
+			return AvatarImage{}, fetchErr
+		}
+		s.avatarCacheMu.Lock()
+		s.avatarImageCache.Set(imgKey, img)
+		s.avatarCacheMu.Unlock()
+		return img, nil
+	})
 }
 
 // GetGitHubAvatar fetches and caches one GitHub account avatar.
@@ -547,27 +643,34 @@ func (s *Service) GetGitHubAvatar(ctx context.Context, ref GitHubAvatarRef) (Ava
 	// unversioned one is fetched each time and left to the browser's own cache.
 	key := "github|" + ref.String()
 	isImmutable := ref.Version != ""
-	s.cacheMu.RLock()
-	if img, found := s.avatarImageCache[key]; found {
-		s.cacheMu.RUnlock()
-		return img, nil
-	}
-	s.cacheMu.RUnlock()
+	if isImmutable {
+		s.avatarCacheMu.Lock()
+		if img, found := s.avatarImageCache.Get(key); found {
+			s.avatarCacheMu.Unlock()
+			return img, nil
+		}
+		s.avatarCacheMu.Unlock()
+		return s.avatarFlights.Do(ctx, key, func() (AvatarImage, error) {
+			s.avatarCacheMu.Lock()
+			if img, found := s.avatarImageCache.Get(key); found {
+				s.avatarCacheMu.Unlock()
+				return img, nil
+			}
+			s.avatarCacheMu.Unlock()
 
-	img, err := s.client.GetGitHubAvatar(ctx, ref)
-	if err != nil {
-		return AvatarImage{}, err
+			fetchCtx, cancel := context.WithTimeout(context.Background(), s.client.timeout+5*time.Second)
+			defer cancel()
+			img, fetchErr := s.client.GetGitHubAvatar(fetchCtx, ref)
+			if fetchErr != nil {
+				return AvatarImage{}, fetchErr
+			}
+			s.avatarCacheMu.Lock()
+			s.avatarImageCache.Set(key, img)
+			s.avatarCacheMu.Unlock()
+			return img, nil
+		})
 	}
-	if !isImmutable {
-		return img, nil
-	}
-	s.cacheMu.Lock()
-	if len(s.avatarImageCache) > 256 {
-		s.avatarImageCache = make(map[string]AvatarImage)
-	}
-	s.avatarImageCache[key] = img
-	s.cacheMu.Unlock()
-	return img, nil
+	return s.client.GetGitHubAvatar(ctx, ref)
 }
 
 // UpdateSettings pauses or resumes background reporting.
@@ -1632,6 +1735,7 @@ func (s *Service) invalidateLeaderboardCache() {
 	s.cacheMu.Lock()
 	s.leaderboardCache = make(map[string]cachedLeaderboard)
 	s.leaderboardFloor = s.leaderboardSeq.Load()
+	s.leaderboardGen.Add(1)
 	s.daySummaryCache = make(map[string]cachedDaySummary)
 	s.cacheMu.Unlock()
 }
@@ -1640,10 +1744,13 @@ func (s *Service) invalidateCaches() {
 	s.cacheMu.Lock()
 	s.leaderboardCache = make(map[string]cachedLeaderboard)
 	s.leaderboardFloor = s.leaderboardSeq.Load()
+	s.leaderboardGen.Add(1)
 	s.catalogCache = make(map[string]cachedCatalog)
-	s.avatarImageCache = make(map[string]AvatarImage)
 	s.daySummaryCache = make(map[string]cachedDaySummary)
 	s.cacheMu.Unlock()
+	s.avatarCacheMu.Lock()
+	s.avatarImageCache.Clear()
+	s.avatarCacheMu.Unlock()
 }
 
 func clearPendingRegistration(cfg *repository.RankingConfig) {

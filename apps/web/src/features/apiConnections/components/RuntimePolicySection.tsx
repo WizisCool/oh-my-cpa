@@ -32,11 +32,13 @@ interface RuntimePolicySectionProps {
 const BOOLEAN_SWITCHES: { name: Exclude<ProviderBehaviorSwitch, 'codex_cloaking' | 'disable_image_generation' | 'openapi' | 'openapi_location'>; labelKey: MessageKey; descKey: MessageKey }[] = [
   { name: 'alpha_search', labelKey: 'policy.alpha_search', descKey: 'policy.alpha_search_desc' },
   { name: 'websockets', labelKey: 'af.field_websockets', descKey: 'policy.websockets_desc' },
+  { name: 'http_to_websockets', labelKey: 'af.field_http_to_websockets', descKey: 'policy.http_to_websockets_desc' },
   { name: 'rebuild_mid_system_message', labelKey: 'policy.rebuild_mid_system', descKey: 'policy.rebuild_mid_system_desc' },
   { name: 'native_tool_search', labelKey: 'policy.native_tool_search', descKey: 'policy.native_tool_search_desc' },
   { name: 'support_prompt_cache_key', labelKey: 'policy.prompt_cache_key', descKey: 'policy.prompt_cache_key_desc' },
   { name: 'allow_vertex_signatures', labelKey: 'policy.allow_vertex_signatures', descKey: 'policy.allow_vertex_signatures_desc' },
   { name: 'interactions', labelKey: 'policy.interactions', descKey: 'policy.interactions_desc' },
+  { name: 'stream_function_call_arguments', labelKey: 'policy.stream_function_call_arguments', descKey: 'policy.stream_function_call_arguments_desc' },
 ];
 
 /**

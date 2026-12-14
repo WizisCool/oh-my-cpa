@@ -8,8 +8,9 @@ import (
 
 func hasCredentialScopedPolicyField(fields map[string]any) bool {
 	_, hasSIWC := fields["use_siwc"]
+	_, hasHTTPToWS := fields["http_to_websockets"]
 	_, hasAliases := fields["model_aliases"]
-	return hasSIWC || hasAliases
+	return hasSIWC || hasHTTPToWS || hasAliases
 }
 
 func requireCredentialScopedPolicyTarget(files []management.AuthFile, name, authIndex string, fields map[string]any) error {
@@ -31,7 +32,7 @@ func requireCredentialScopedPolicyTarget(files []management.AuthFile, name, auth
 		return errManagementAuthFileNotFound
 	}
 	if !management.CredentialPolicyFieldsApplicable(file, fields) {
-		return fmt.Errorf("%w: use_siwc requires Codex and an existing binding when enabled; model alias openapi requires Vertex", errAuthFileFieldNotApplicable)
+		return fmt.Errorf("%w: use_siwc requires Codex and an existing binding when enabled; http_to_websockets requires Codex; model alias openapi requires Vertex", errAuthFileFieldNotApplicable)
 	}
 	return nil
 }

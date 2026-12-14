@@ -760,6 +760,9 @@ func filterCommonGroupFields(src map[string]any, caps providerPolicyCapabilities
 	if caps.hasAllowVertexSignatures {
 		allowed = append(allowed, "allow-vertex-signatures")
 	}
+	if caps.hasStreamFunctionCallArguments {
+		allowed = append(allowed, "stream-function-call-arguments")
+	}
 	if caps.hasDisableImageGeneration {
 		allowed = append(allowed, "disable-image-generation")
 	}
@@ -786,6 +789,9 @@ func filterCommonKeyFields(src map[string]any, targetFamily string, caps provide
 	}
 	if caps.hasAllowVertexSignatures {
 		allowed = append(allowed, "allow-vertex-signatures")
+	}
+	if caps.hasStreamFunctionCallArguments {
+		allowed = append(allowed, "stream-function-call-arguments")
 	}
 	if caps.hasDisableImageGeneration {
 		allowed = append(allowed, "disable-image-generation")
@@ -1111,6 +1117,9 @@ func (h *Handler) convertLegacyProviderFamily(
 		}
 		if policy.capabilities.hasAllowVertexSignatures {
 			key.AllowVertexSignatures = old.AllowVertexSignatures
+		}
+		if policy.capabilities.hasStreamFunctionCallArguments {
+			key.StreamFunctionCallArguments = old.StreamFunctionCallArguments
 		}
 		if err := policy.applyToConfigKey(&key, req.DisableCooling); err != nil {
 			return management.ProviderFamilyEntry{}, err

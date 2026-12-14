@@ -30,6 +30,9 @@ type Repository struct {
 	pricingSchemaCacheMu    sync.Mutex
 	analyticsRev            atomic.Uint64
 	analyticsMetaRev        atomic.Uint64
+	rankingBinding          atomic.Pointer[RankingBinding]
+	rankingBindingMu        sync.Mutex
+	rankingBindingGen       uint64
 	cache                   *usageReadCache
 }
 

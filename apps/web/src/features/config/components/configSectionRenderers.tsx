@@ -190,6 +190,7 @@ export function renderFieldControl(
         onChange={(e) => updateFieldInDoc(field, e.target.value)}
         onBlur={
           field.stringValidation === 'whole_second_duration'
+          || field.stringValidation === 'trimmed_positive_duration'
           || field.stringValidation === 'min_100ms_duration'
             ? (e) => {
                 const trimmed = trimGoSpace(e.target.value);

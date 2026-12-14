@@ -4,7 +4,7 @@ import { Button } from '@/shared/components/ui/button';
 import { Segmented } from '@/shared/components/ui/segmented';
 import { CardsPlaceholder, ToolbarPlaceholder } from '../../../shared/components/common/PageLoading';
 import { LoadingRegion } from '../../../shared/components/common/Placeholder';
-import { CloseOutlined, DownloadOutlined, GithubOutlined, LockOutlined, SettingOutlined, TagOutlined, UpgradeOutlined } from '../../../shared/components/icons';
+import { ArrowRightOutlined, CloseOutlined, DownloadOutlined, GithubOutlined, LockOutlined, SettingOutlined, TagOutlined, UpgradeOutlined } from '../../../shared/components/icons';
 import { useI18n, useT } from '../../../shared/i18n';
 import { selectStorePluginMetadata } from '../../../shared/types/pluginStoreMetadata';
 import type { PluginStoreResponse, StorePluginItem } from '../../../shared/types/plugin';
@@ -17,9 +17,13 @@ import {
   storeFilterCounts,
   storePluginOrigin,
   storeSectionPreview,
+  storeDeckMarks,
   storeSections,
-  STORE_SECTION_PREVIEW,
+  readStoreView,
+  writeStoreView,
+  STORE_SECTION_SHELF,
   type PluginStoreFilter,
+  type StoreView,
   type StoreSection,
 } from './pluginStoreLogic';
 import { formatPluginVersion, PluginLinks, PluginLogo, PluginOriginBadge } from './PluginParts';
@@ -39,7 +43,10 @@ import { BrandArtwork } from '../../../shared/components/common/BrandArtwork';
 import { Count } from '../../../shared/components/common/Count';
 import { FilterDisclosure } from '../../../shared/components/common/FilterDisclosure';
 import { useIsPhoneViewport } from '../../../shared/hooks/useIsPhoneViewport';
-import { FilterTransition, useFilterItemMotion } from '../../../shared/motion/filter';
+import { usePrefersReducedMotion } from '../../../shared/hooks/usePrefersReducedMotion';
+import { useViewSearchParams, type ViewChangeOptions } from '../../../shared/hooks/useViewSearchParams';
+import { FILTER_GLIDING_LIMIT, FilterTransition, useFilterItemMotion } from '../../../shared/motion/filter';
+import { m } from '../../../shared/motion';
 import { EntityCard } from '../../../shared/components/common/EntityCard';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
 
@@ -101,15 +108,41 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
   const t = useT();
   const { lang } = useI18n();
   const isPhone = useIsPhoneViewport();
-  const [query, setQuery] = React.useState('');
+  // Every narrowing is the reader's own step, so it lives in the URL: Back undoes the last one - an
+  // opened registry, a tag, a status - instead of leaving the store; a search typed out is one step.
+  const [params, setParams] = useViewSearchParams();
+  const { query, filter, tag, source } = React.useMemo(() => readStoreView(params), [params]);
+  const facet = source ?? ALL_SOURCES;
+  const changeView = React.useCallback((patch: Partial<StoreView>, options?: ViewChangeOptions) => {
+    setParams((current) => writeStoreView(current, { ...readStoreView(current), ...patch }), options);
+  }, [setParams]);
+  // The router's setter changes with every address, so the cards hold a handler that reads the
+  // latest one: a keystroke must not redraw every card it keeps.
+  const changeViewRef = React.useRef(changeView);
+  changeViewRef.current = changeView;
+  const setQuery = (next: string) => changeView({ query: next }, { coalesce: 'store-search' });
+  const setFilter = (next: PluginStoreFilter) => changeView({ filter: next });
+  const setTag = React.useCallback((next: string | undefined) => changeViewRef.current({ tag: next }), []);
+  const setFacet = (next: string) => changeView({ source: next === ALL_SOURCES ? undefined : next });
   // What the operator typed draws the field at once; what it leaves is filtered, cut to a shelf and
   // drawn again only when the main thread is free, so a large registry can never stall a keystroke.
   const filteredQuery = React.useDeferredValue(query);
-  const [filter, setFilter] = React.useState<PluginStoreFilter>('all');
-  const [tag, setTag] = React.useState<string | undefined>();
-  const [facet, setFacet] = React.useState<string>(ALL_SOURCES);
   const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
   const [installing, setInstalling] = React.useState<StorePluginItem | null>(null);
+  // The registry opened from its shelf's last card, under the narrowing it was opened with: its
+  // hidden cards are dealt out of that card's place once.
+  const [dealt, setDealt] = React.useState<{ sourceId: string; narrowing: string } | null>(null);
+  const storeRef = React.useRef<HTMLDivElement>(null);
+  const isMotionReduced = usePrefersReducedMotion();
+  // Opening one registry takes the sections above it away, so the reader is brought back to the
+  // head of the store rather than left below the shorter page.
+  const dealtSource = dealt?.sourceId;
+  React.useEffect(() => {
+    const node = storeRef.current;
+    if (!dealtSource || !node) return;
+    const viewportTop = node.closest('.app-content')?.getBoundingClientRect().top ?? 0;
+    if (node.getBoundingClientRect().top < viewportTop) node.scrollIntoView({ block: 'start', behavior: isMotionReduced ? 'auto' : 'smooth' });
+  }, [dealtSource, isMotionReduced]);
 
   const entries = React.useMemo(() => store?.plugins ?? [], [store]);
   const counts = React.useMemo(() => storeFilterCounts(entries), [entries]);
@@ -118,10 +151,14 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
   // Every source the store has, whatever a search leaves of it: a narrowed-away source stays chosen.
   const allSections = React.useMemo(() => storeSections(store, entries), [store, entries]);
   const isNarrowed = filteredQuery.trim() !== '' || filter !== 'all' || tag !== undefined;
+  const narrowing = `${filteredQuery}\u0000${filter}\u0000${tag ?? ''}`;
   // A registry that is no longer read cannot stay chosen.
   const activeFacet = facet === ALL_SOURCES || allSections.some((section) => section.sourceId === facet) ? facet : ALL_SOURCES;
   // One registry in view is the operator's own choice, and it is drawn whole.
   const isSourceChosen = activeFacet !== ALL_SOURCES;
+  // A deal is the answer to the one click that opened the registry; a later search or another source
+  // draws its cards as any narrowing does, and never replays it.
+  if (dealt && (dealt.narrowing !== narrowing || dealt.sourceId !== activeFacet)) setDealt(null);
 
   const toggleDescription = React.useCallback((storeId: string) => {
     setExpanded((current) => {
@@ -136,7 +173,7 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
     return (
       <LoadingRegion className={cn('placeholder-stack', styles.empty)}>
         <ToolbarPlaceholder chips={3} />
-        <CardsPlaceholder count={6} variant="entity" />
+        <CardsPlaceholder count={STORE_SECTION_SHELF} variant="entity" />
       </LoadingRegion>
     );
   }
@@ -166,10 +203,7 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
     tag ?? '',
   ].filter(Boolean);
   const clearFilters = () => {
-    setQuery('');
-    setFilter('all');
-    setTag(undefined);
-    setFacet(ALL_SOURCES);
+    changeView({ query: '', filter: 'all', tag: undefined, source: undefined });
   };
 
   const isChosen = (section: StoreSection) => activeFacet === ALL_SOURCES || activeFacet === section.sourceId;
@@ -187,18 +221,33 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
     onManage,
     onSelectTag: setTag,
   });
-  const showAll = (section: StoreSection) => (
-    !isSourceChosen && section.entries.length > STORE_SECTION_PREVIEW ? (
-      // Opening a registry of hundreds of cards is one deliberate step, and one React may interrupt.
-      <Button variant="link" size="sm" className={styles['show-all']} onClick={() => React.startTransition(() => setFacet(section.sourceId))}>
-        {t('plugin.section_show_all', { n: section.entries.length })}
-      </Button>
-    ) : undefined
-  );
+  // Opening a registry of hundreds of cards is one deliberate step, and one React may interrupt.
+  const openSection = (sourceId: string) => React.startTransition(() => {
+    setDealt({ sourceId, narrowing });
+    setFacet(sourceId);
+  });
+  const shelf = (section: StoreSection, isFeatured = false) => {
+    const cards = storeSectionPreview(section, isSourceChosen);
+    const hidden = section.entries.slice(cards.length);
+    // A registry too long to glide lands in its new shape at once, and so is not dealt either.
+    const isDealing = isSourceChosen && dealt?.sourceId === section.sourceId && cards.length <= FILTER_GLIDING_LIMIT;
+    const keys = cards.map(storeCardKey);
+    if (hidden.length > 0) keys.push(MORE_CARD_KEY);
+    return (
+      <FilterTransition itemKeys={keys}>
+        {cards.map((entry, index) => (
+          <StoreCard key={storeCardKey(entry)} isFeatured={isFeatured} dealOrder={isDealing ? dealOrder(index) : undefined} {...cardProps(entry)} />
+        ))}
+        {hidden.length > 0 && (
+          <StoreMoreCard key={MORE_CARD_KEY} hidden={hidden} isFeatured={isFeatured} onOpen={() => openSection(section.sourceId)} />
+        )}
+      </FilterTransition>
+    );
+  };
   const isEmpty = (activeFacet === ALL_SOURCES ? visible.length : sections.find((section) => section.sourceId === activeFacet)?.entries.length ?? 0) === 0;
 
   return (
-    <div className={styles.store} data-plugin-panel="store">
+    <div ref={storeRef} className={styles.store} data-plugin-panel="store">
       <Toolbar end={<RefreshButton onRefresh={onRefresh} isRefreshing={isRefreshing} disabled={isRefreshing} />}>
         <SearchInput
           className={styles.search}
@@ -263,10 +312,8 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
       </Toolbar>
 
       {isOmcShown && (
-        <OmcShowcase section={omcSection} isDemo={isDemo} shouldHideEmpty={isNarrowed || sections.some((section) => section.kind === 'omc-community' && section.entries.length > 0)} onOpenSettings={onOpenSettings} onConfigureGitHubToken={onConfigureGitHubToken} extra={omcSection && showAll(omcSection)}>
-          <FilterTransition itemKeys={omcSection ? storeSectionPreview(omcSection, isSourceChosen).map(storeCardKey) : []}>
-            {omcSection && storeSectionPreview(omcSection, isSourceChosen).map((entry) => <StoreCard key={storeCardKey(entry)} isFeatured {...cardProps(entry)} />)}
-          </FilterTransition>
+        <OmcShowcase section={omcSection} isDemo={isDemo} shouldHideEmpty={isNarrowed || sections.some((section) => section.kind === 'omc-community' && section.entries.length > 0)} onOpenSettings={onOpenSettings} onConfigureGitHubToken={onConfigureGitHubToken}>
+          {omcSection && shelf(omcSection, true)}
         </OmcShowcase>
       )}
 
@@ -281,7 +328,6 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
               : section.kind === 'omc-community'
                 ? t('plugin.omc_community_section_desc')
                 : <span className={styles['source-url']}>{section.url}</span>}
-            extra={showAll(section)}
           />
           {section.error && (
             <SourceErrorNotice
@@ -293,11 +339,7 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
             />
           )}
           {section.entries.length > 0 && (
-            <div className={styles['card-grid']}>
-              <FilterTransition itemKeys={storeSectionPreview(section, isSourceChosen).map(storeCardKey)}>
-                {storeSectionPreview(section, isSourceChosen).map((entry) => <StoreCard key={storeCardKey(entry)} {...cardProps(entry)} />)}
-              </FilterTransition>
-            </div>
+            <div className={styles['card-grid']}>{shelf(section)}</div>
           )}
         </section>
       ))}
@@ -334,6 +376,60 @@ function FilterOption({ label, count, isOmc = false }: { label: string; count: n
 }
 
 const storeCardKey = (entry: StorePluginItem) => entry.store_id || `${entry.source_id}/${entry.id}`;
+
+const MORE_CARD_KEY = '\u0000more';
+
+/** How many of a registry's hidden cards are dealt out one after another; the rest are below the fold. */
+const DEALT_CARDS = 10;
+
+/** A card's place in the deal: the cards past the shelf, counted from the cell the deck stood in. */
+function dealOrder(index: number): number | undefined {
+  const order = index - (STORE_SECTION_SHELF - 1);
+  return order >= 0 && order < DEALT_CARDS ? order : undefined;
+}
+
+/** The marks drawn on the deck: enough to say what is in it, few enough to stay a stack. */
+const DECK_MARKS = 3;
+
+interface StoreMoreCardProps {
+  /** The registry's entries past the shelf, in the order they will be dealt. */
+  hidden: readonly StorePluginItem[];
+  isFeatured: boolean;
+  onOpen: () => void;
+}
+
+/**
+ * The shelf's last cell: the rest of the registry as a deck of the cards behind it, topped by the
+ * marks of the next few. Pointing at it fans the marks and lifts the deck; pressing it opens the
+ * registry whole, and its hidden cards are dealt out from here.
+ */
+function StoreMoreCard({ hidden, isFeatured, onOpen }: StoreMoreCardProps) {
+  const t = useT();
+  const filterMotion = useFilterItemMotion();
+  return (
+    <m.button
+      {...filterMotion}
+      type="button"
+      className={cn(styles['more-card'], isFeatured && styles['more-featured'])}
+      onClick={onOpen}
+      data-store-more=""
+    >
+      <span className={styles['more-deck']} aria-hidden="true" />
+      <span className={styles['more-deck']} aria-hidden="true" />
+      <span className={styles['more-face']}>
+        <span className={styles['more-marks']} aria-hidden="true">
+          {storeDeckMarks(hidden, DECK_MARKS).map((entry) => (
+            <span key={storeCardKey(entry)} className={styles['more-mark']}><PluginLogo logo={entry.logo} /></span>
+          ))}
+        </span>
+        <span className={styles['more-text']}>
+          <span className={styles['more-title']}>{t('plugin.section_more')}<ArrowRightOutlined /></span>
+          <span className={styles['more-count']}>{t('plugin.section_more_count', { n: hidden.length })}</span>
+        </span>
+      </span>
+    </m.button>
+  );
+}
 
 function SourceErrorNotice({
   message,
@@ -372,8 +468,6 @@ interface OmcShowcaseProps {
   shouldHideEmpty: boolean;
   onOpenSettings: () => void;
   onConfigureGitHubToken?: () => void;
-  /** A control for the whole section, beside the registry link. */
-  extra?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -382,7 +476,7 @@ interface OmcShowcaseProps {
  * switched off the section stays, offering the switch itself: it is enabled by default in
  * this console, and turning it back on should not take a trip to another page.
  */
-function OmcShowcase({ section, isDemo, shouldHideEmpty, onOpenSettings, onConfigureGitHubToken, extra, children }: OmcShowcaseProps) {
+function OmcShowcase({ section, isDemo, shouldHideEmpty, onOpenSettings, onConfigureGitHubToken, children }: OmcShowcaseProps) {
   const t = useT();
   const toast = useToast();
   const source = useOmcPluginSource();
@@ -408,7 +502,6 @@ function OmcShowcase({ section, isDemo, shouldHideEmpty, onOpenSettings, onConfi
           description={renderOmcSectionDesc(t('plugin.omc_section_desc'))}
           extra={(
             <span className={styles['card-links']}>
-              {extra}
               <Tooltip title={t('plugin.omc_registry_open')}>
                 <a className={styles['icon-link']} href={OMC_PLUGIN_REGISTRY_URL} target="_blank" rel="noreferrer noopener" aria-label={t('plugin.omc_registry_open')}>
                   <GithubOutlined />
@@ -449,6 +542,8 @@ function OmcShowcase({ section, isDemo, shouldHideEmpty, onOpenSettings, onConfi
 interface StoreCardProps {
   entry: StorePluginItem;
   isFeatured?: boolean;
+  /** Its place among the cards dealt out of the shelf's deck, when it is one of them. */
+  dealOrder?: number;
   isExpanded: boolean;
   isDemo: boolean;
   /** The panel's own handlers, kept stable so an unchanged card is not redrawn as the search narrows. */
@@ -463,7 +558,7 @@ interface StoreCardProps {
  * cards that a narrower search keeps are the same cards, and only the grid places them differently -
  * which the layout transition draws without React touching them.
  */
-const StoreCard = React.memo(function StoreCard({ entry, isFeatured = false, isExpanded, isDemo, onToggleDescription, onInstall, onManage, onSelectTag }: StoreCardProps) {
+const StoreCard = React.memo(function StoreCard({ entry, isFeatured = false, dealOrder: order, isExpanded, isDemo, onToggleDescription, onInstall, onManage, onSelectTag }: StoreCardProps) {
   const t = useT();
   const filterMotion = useFilterItemMotion();
   const { lang } = useI18n();
@@ -504,6 +599,8 @@ const StoreCard = React.memo(function StoreCard({ entry, isFeatured = false, isE
     <EntityCard
       {...filterMotion}
       isFeatured={isFeatured}
+      className={order === undefined ? undefined : styles['is-dealt']}
+      style={order === undefined ? undefined : ({ '--deal-order': order } as React.CSSProperties)}
       data-store-id={entry.store_id}
       data-plugin-id={entry.id}
       data-store-origin={origin}

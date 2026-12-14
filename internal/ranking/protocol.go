@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
@@ -226,6 +227,14 @@ type Client struct {
 	timeout   time.Duration
 	// githubAvatarOrigin is GitHubAvatarOrigin, replaced only by tests.
 	githubAvatarOrigin string
+
+	clientMu sync.RWMutex
+	httpPool map[scopedClientKey]*http.Client
+}
+
+type scopedClientKey struct {
+	origin                   string
+	allowSameOriginRedirects bool
 }
 
 func NewClient(transport http.RoundTripper, timeout time.Duration) *Client {
@@ -236,14 +245,59 @@ func NewClient(transport http.RoundTripper, timeout time.Duration) *Client {
 		transport:          transport,
 		timeout:            timeout,
 		githubAvatarOrigin: GitHubAvatarOrigin,
+		httpPool:           make(map[scopedClientKey]*http.Client),
 	}
+}
+
+// scopedClient returns a pooled SSRF-guarded keep-alive HTTP client for HTTPS or
+// literal-IP endpoints so bursts (e.g., 5 boards + avatars) reuse TCP/TLS/HTTP2
+// connections. Plaintext HTTP hostnames require per-call DNS pinning and use a
+// fresh one-shot client.
+func (c *Client) scopedClient(ctx context.Context, serviceURL string, allowSameOriginRedirects bool) (*http.Client, error) {
+	normalized, err := ValidateAndNormalizeServiceURL(serviceURL)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := url.Parse(normalized)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidServiceURL, err)
+	}
+	if parsed.Scheme == "http" && !parseHostIP(parsed.Hostname()).IsValid() {
+		return buildScopedHTTPClient(ctx, c.transport, normalized, allowSameOriginRedirects, c.timeout)
+	}
+	origin, err := originOf(normalized)
+	if err != nil {
+		return buildScopedHTTPClient(ctx, c.transport, normalized, allowSameOriginRedirects, c.timeout)
+	}
+	key := scopedClientKey{origin: origin, allowSameOriginRedirects: allowSameOriginRedirects}
+	c.clientMu.RLock()
+	pooled := c.httpPool[key]
+	c.clientMu.RUnlock()
+	if pooled != nil {
+		return pooled, nil
+	}
+	built, err := buildScopedHTTPClientWithPooling(ctx, c.transport, normalized, allowSameOriginRedirects, c.timeout, true)
+	if err != nil {
+		return nil, err
+	}
+	c.clientMu.Lock()
+	if existing := c.httpPool[key]; existing != nil {
+		c.clientMu.Unlock()
+		return existing, nil
+	}
+	if len(c.httpPool) >= 16 {
+		clear(c.httpPool)
+	}
+	c.httpPool[key] = built
+	c.clientMu.Unlock()
+	return built, nil
 }
 
 // StartRegistration calls POST /v1/clients/register/start. It omits return_to so the ranking
 // service shows its built-in completion page while the console settles via register/complete
 // polling, and omits avatar_id so the seat shows its GitHub avatar with the catalog default fallback.
 func (c *Client) StartRegistration(ctx context.Context, serviceURL, secret, serverID string) (RegisterStartResult, error) {
-	httpClient, err := buildScopedHTTPClient(ctx, c.transport, serviceURL, false, c.timeout)
+	httpClient, err := c.scopedClient(ctx, serviceURL, false)
 	if err != nil {
 		return RegisterStartResult{}, err
 	}
@@ -292,7 +346,7 @@ func (c *Client) StartRegistration(ctx context.Context, serviceURL, secret, serv
 
 // CompleteRegistration calls POST /v1/clients/register/complete.
 func (c *Client) CompleteRegistration(ctx context.Context, serviceURL, secret, requestID string) (RegisterCompleteResult, error) {
-	httpClient, err := buildScopedHTTPClient(ctx, c.transport, serviceURL, false, c.timeout)
+	httpClient, err := c.scopedClient(ctx, serviceURL, false)
 	if err != nil {
 		return RegisterCompleteResult{}, err
 	}
@@ -350,7 +404,7 @@ func (c *Client) CompleteRegistration(ctx context.Context, serviceURL, secret, r
 
 // Withdraw calls POST /v1/clients/withdraw and requires 204 No Content.
 func (c *Client) Withdraw(ctx context.Context, serviceURL, secret string) error {
-	httpClient, err := buildScopedHTTPClient(ctx, c.transport, serviceURL, false, c.timeout)
+	httpClient, err := c.scopedClient(ctx, serviceURL, false)
 	if err != nil {
 		return err
 	}
@@ -378,7 +432,7 @@ func (c *Client) Withdraw(ctx context.Context, serviceURL, secret string) error 
 // PutDailyReport uploads a pre-serialized daily snapshot for utcDay and confirms
 // that upstream returns HTTP 200 with a revision numerically equal to expectedRevision.
 func (c *Client) PutDailyReport(ctx context.Context, serviceURL, secret, utcDay string, expectedRevision int64, payloadJSON []byte) (int64, error) {
-	httpClient, err := buildScopedHTTPClient(ctx, c.transport, serviceURL, false, c.timeout)
+	httpClient, err := c.scopedClient(ctx, serviceURL, false)
 	if err != nil {
 		return 0, err
 	}
@@ -434,7 +488,7 @@ func (c *Client) GetLeaderboard(ctx context.Context, serviceURL, board, period, 
 	if !IsValidBoard(board) || !IsValidPeriod(period) {
 		return LeaderboardResponse{}, errors.New("invalid leaderboard board or period")
 	}
-	httpClient, err := buildScopedHTTPClient(ctx, c.transport, serviceURL, true, c.timeout)
+	httpClient, err := c.scopedClient(ctx, serviceURL, true)
 	if err != nil {
 		return LeaderboardResponse{}, err
 	}
@@ -493,7 +547,7 @@ func (c *Client) GetLeaderboard(ctx context.Context, serviceURL, board, period, 
 
 // GetAvatarCatalog fetches and validates GET /avatars/catalog.json.
 func (c *Client) GetAvatarCatalog(ctx context.Context, serviceURL string) (AvatarCatalog, error) {
-	httpClient, err := buildScopedHTTPClient(ctx, c.transport, serviceURL, true, c.timeout)
+	httpClient, err := c.scopedClient(ctx, serviceURL, true)
 	if err != nil {
 		return AvatarCatalog{}, err
 	}
@@ -554,7 +608,7 @@ func (c *Client) GetAvatarImage(ctx context.Context, serviceURL, relPath string)
 	if !isValidAvatarRelPath(relPath) {
 		return AvatarImage{}, errors.New("invalid avatar path")
 	}
-	httpClient, err := buildScopedHTTPClient(ctx, c.transport, serviceURL, true, c.timeout)
+	httpClient, err := c.scopedClient(ctx, serviceURL, true)
 	if err != nil {
 		return AvatarImage{}, err
 	}
@@ -670,7 +724,7 @@ func (c *Client) GetGitHubAvatar(ctx context.Context, ref GitHubAvatarRef) (Avat
 		return AvatarImage{}, errors.New("invalid github avatar reference")
 	}
 	origin := c.githubAvatarOrigin
-	httpClient, err := buildScopedHTTPClient(ctx, c.transport, origin, true, c.timeout)
+	httpClient, err := c.scopedClient(ctx, origin, true)
 	if err != nil {
 		return AvatarImage{}, err
 	}

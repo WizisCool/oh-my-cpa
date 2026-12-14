@@ -390,6 +390,11 @@ export function ApiConnectionTable({
             <Tag size="small" aria-label={t('policy.websockets_desc')}>{t('pro.websockets_tag')}</Tag>
           </Tooltip>
         ) : null;
+        const httpToWebsocketTag = record.behavior?.http_to_websockets ? (
+          <Tooltip title={t('policy.http_to_websockets_desc')}>
+            <Tag size="small" aria-label={t('policy.http_to_websockets_desc')}>{t('pro.http_to_websockets_tag')}</Tag>
+          </Tooltip>
+        ) : null;
         if (!meta) {
           return (
             <div className={styles['protocol']}>
@@ -397,6 +402,7 @@ export function ApiConnectionTable({
                 {record.protocol || record.family || t('pro.none_text')}
               </Tag>
               {websocketTag}
+              {httpToWebsocketTag}
             </div>
           );
         }
@@ -412,6 +418,7 @@ export function ApiConnectionTable({
               {t(meta.shortLabelKey ?? meta.labelKey)}
             </Tag>
             {websocketTag}
+            {httpToWebsocketTag}
           </div>
         );
       },
@@ -579,6 +586,15 @@ export function ApiConnectionTable({
     const isRefreshingBalance = Boolean(refreshingBalanceIds?.has(record.id));
     const isRenaming = renamingID === record.id;
     const priceDescriptionId = `deepseek-price-${encodeURIComponent(record.id)}`;
+    const transportDescriptionId = `transport-state-${encodeURIComponent(record.id)}`;
+    const transportDescriptions = [
+      record.behavior?.websockets ? t('policy.websockets_desc') : '',
+      record.behavior?.http_to_websockets ? t('policy.http_to_websockets_desc') : '',
+    ].filter(Boolean);
+    const describedByIds = [
+      officialProvider?.id === 'deepseek' ? priceDescriptionId : '',
+      transportDescriptions.length > 0 ? transportDescriptionId : '',
+    ].filter(Boolean).join(' ') || undefined;
     const confirmDelete = () => modal.confirm({
       title: t('pro.delete_connection_confirm'),
       content: record.name,
@@ -609,6 +625,10 @@ export function ApiConnectionTable({
           </span>
           {host && <span className={styles['phone-card-host']}>{host}</span>}
           {record.behavior?.websockets && <span>{t('pro.websockets_tag')}</span>}
+          {record.behavior?.http_to_websockets && <span>{t('pro.http_to_websockets_tag')}</span>}
+          {transportDescriptions.length > 0 && (
+            <span id={transportDescriptionId} className="sr-only">{transportDescriptions.join(' ')}</span>
+          )}
         </span>
         <span className={styles['phone-card-health']}>
           {health}
@@ -667,7 +687,7 @@ export function ApiConnectionTable({
             className={styles['phone-card-main']}
             onClick={() => handleOpenEdit(record)}
             aria-label={`${t('common.edit')}: ${record.name}`}
-            aria-describedby={officialProvider?.id === 'deepseek' ? priceDescriptionId : undefined}
+            aria-describedby={describedByIds}
           >
             {facts}
           </button>

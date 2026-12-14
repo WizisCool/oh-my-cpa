@@ -491,6 +491,157 @@ func TestProviderAllowVertexSignaturesGeminiAndInteractions(t *testing.T) {
 	})
 }
 
+func TestProviderStreamFunctionCallArgumentsVertex(t *testing.T) {
+	t.Parallel()
+	t.Run("flat_group_inheritance_and_per_key_override", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		var groups []map[string]any
+		if err := json.Unmarshal([]byte(`[{
+			"name": "vertex-stream",
+			"base-url": "https://vertex.test/v1",
+			"stream-function-call-arguments": true,
+			"keys": [{"api-key": "sk-v-1"}, {"api-key": "sk-v-2"}]
+		}]`), &groups); err != nil {
+			t.Fatal(err)
+		}
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{"vertex": groups}
+		*fixture.state.providerList("vertex") = flattenGroups("vertex", groups, []map[string]any{
+			{"api-key": "sk-v-1", "auth-index": "v-1"},
+			{"api-key": "sk-v-2", "auth-index": "v-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		if listed := listedProvider(t, fixture, "vertex-0"); listed.Behavior == nil || listed.Behavior.StreamFunctionCallArguments == nil || !*listed.Behavior.StreamFunctionCallArguments {
+			t.Fatalf("vertex-0 initial behaviour = %+v, want stream_function_call_arguments=true", listed.Behavior)
+		}
+
+		// Toggling key 0 off must persist an explicit false override inside the group rather than silently re-inheriting true.
+		body := `{"family":"vertex","name":"Vertex","base_url":"https://vertex.test/v1","keys":[{"api_key":""}],"behavior":{"stream_function_call_arguments":false}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/vertex-0", body); resp.StatusCode != http.StatusOK {
+			t.Fatalf("update = %d %s", resp.StatusCode, payload)
+		}
+		if listed := listedProvider(t, fixture, "vertex-0"); listed.Behavior == nil || listed.Behavior.StreamFunctionCallArguments == nil || *listed.Behavior.StreamFunctionCallArguments {
+			t.Fatalf("vertex-0 after disable = %+v, want stream_function_call_arguments=false", listed.Behavior)
+		}
+		if listed := listedProvider(t, fixture, "vertex-1"); listed.Behavior == nil || listed.Behavior.StreamFunctionCallArguments == nil || !*listed.Behavior.StreamFunctionCallArguments {
+			t.Fatalf("vertex-1 sibling = %+v, want stream_function_call_arguments=true preserved", listed.Behavior)
+		}
+
+		fixture.state.mu.Lock()
+		gotGroups := fixture.state.storedGroups["vertex"]
+		fixture.state.mu.Unlock()
+		if len(gotGroups) != 1 || gotGroups[0]["stream-function-call-arguments"] != true {
+			t.Fatalf("stored groups = %#v, want single group keeping stream-function-call-arguments=true", gotGroups)
+		}
+		keys := anyList(gotGroups[0]["keys"])
+		if keys[0].(map[string]any)["stream-function-call-arguments"] != false {
+			t.Fatalf("key 0 = %#v, want explicit stream-function-call-arguments=false override", keys[0])
+		}
+		if _, has := keys[1].(map[string]any)["stream-function-call-arguments"]; has {
+			t.Fatalf("key 1 = %#v, want inherited true without redundant key field", keys[1])
+		}
+	})
+
+	t.Run("connection_mode_reads_and_updates_group_default", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		var groups []map[string]any
+		if err := json.Unmarshal([]byte(`[{
+			"name": "vertex-team",
+			"base-url": "https://vertex.test/v1",
+			"keys": [{"api-key": "sk-v-1"}, {"api-key": "sk-v-2"}]
+		}]`), &groups); err != nil {
+			t.Fatal(err)
+		}
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{"vertex": groups}
+		*fixture.state.providerList("vertex") = flattenGroups("vertex", groups, []map[string]any{
+			{"api-key": "sk-v-1", "auth-index": "v-1"},
+			{"api-key": "sk-v-2", "auth-index": "v-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		readConnection := func() ProviderItemDTO {
+			t.Helper()
+			resp, payload := doJSON(t, fixture.client, http.MethodGet, fixture.baseURL+providersEndpoint+"?connection=true", "")
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("list connections = %d %s", resp.StatusCode, payload)
+			}
+			var decoded ManagementProviderListResponseDTO
+			if err := json.Unmarshal(payload, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range decoded.Providers {
+				if item.ID == "vertex-0" {
+					return item
+				}
+			}
+			t.Fatalf("vertex-0 not found in %+v", decoded.Providers)
+			return ProviderItemDTO{}
+		}
+
+		if conn := readConnection(); conn.Behavior == nil || conn.Behavior.StreamFunctionCallArguments == nil || *conn.Behavior.StreamFunctionCallArguments {
+			t.Fatalf("initial connection behaviour = %+v, want stream_function_call_arguments=false", conn.Behavior)
+		}
+
+		enableBody := `{"family":"vertex","name":"Vertex Team","base_url":"https://vertex.test/v1","expected_auth_indexes":["v-1","v-2"],"behavior":{"stream_function_call_arguments":true}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/vertex-0?connection=true", enableBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("connection enable = %d %s", resp.StatusCode, payload)
+		}
+		if conn := readConnection(); conn.Behavior == nil || conn.Behavior.StreamFunctionCallArguments == nil || !*conn.Behavior.StreamFunctionCallArguments {
+			t.Fatalf("enabled connection behaviour = %+v, want stream_function_call_arguments=true", conn.Behavior)
+		}
+		fixture.state.mu.Lock()
+		gotGroup := fixture.state.storedGroups["vertex"][0]
+		fixture.state.mu.Unlock()
+		if gotGroup["stream-function-call-arguments"] != true {
+			t.Fatalf("stored group = %#v, want stream-function-call-arguments=true", gotGroup)
+		}
+
+		disableBody := `{"family":"vertex","name":"Vertex Team","base_url":"https://vertex.test/v1","expected_auth_indexes":["v-1","v-2"],"behavior":{"stream_function_call_arguments":false}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/vertex-0?connection=true", disableBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("connection disable = %d %s", resp.StatusCode, payload)
+		}
+		if conn := readConnection(); conn.Behavior == nil || conn.Behavior.StreamFunctionCallArguments == nil || *conn.Behavior.StreamFunctionCallArguments {
+			t.Fatalf("disabled connection behaviour = %+v, want stream_function_call_arguments=false", conn.Behavior)
+		}
+		fixture.state.mu.Lock()
+		gotGroup = fixture.state.storedGroups["vertex"][0]
+		fixture.state.mu.Unlock()
+		if _, has := gotGroup["stream-function-call-arguments"]; has {
+			t.Fatalf("stored group = %#v, want stream-function-call-arguments removed when disabled", gotGroup)
+		}
+	})
+
+	t.Run("rejected_on_other_families", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		*fixture.state.providerList("claude") = []map[string]any{{"api-key": "sk-claude-1", "auth-index": "cl-1", "base-url": "https://claude.test"}}
+		*fixture.state.providerList("gemini") = []map[string]any{{"api-key": "sk-gemini-1", "auth-index": "gm-1", "base-url": "https://gemini.test"}}
+		*fixture.state.providerList("interactions") = []map[string]any{{"api-key": "sk-in-1", "auth-index": "in-1", "base-url": "https://gemini.test"}}
+		fixture.state.mu.Unlock()
+
+		for _, tc := range []struct{ family, id string }{
+			{"claude", "claude-0"},
+			{"codex", "codex-0"},
+			{"gemini", "gemini-0"},
+			{"interactions", "interactions-0"},
+			{openAICompatibilityFamily, "openai-compat-0"},
+		} {
+			body := fmt.Sprintf(`{"family":%q,"name":"Provider","base_url":"https://relay.test/v1","keys":[{"api_key":""}],"behavior":{"stream_function_call_arguments":true}}`, tc.family)
+			resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/"+tc.id, body)
+			if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(payload), "does not have") {
+				t.Errorf("%s: got %d %s, want 400 naming unsupported behavior", tc.family, resp.StatusCode, payload)
+			}
+		}
+		fixture.state.mu.Lock()
+		defer fixture.state.mu.Unlock()
+		if fixture.state.putCount != 0 {
+			t.Fatalf("putCount = %d, want rejected requests never to reach CPA", fixture.state.putCount)
+		}
+	})
+}
+
 func TestProviderConnectionPoolGroupAndKeyEdits(t *testing.T) {
 	t.Parallel()
 	for _, family := range []string{"codex", openAICompatibilityFamily} {
@@ -1007,6 +1158,215 @@ func TestProviderCodexDisableImageGenerationGroupAndKeyRoundTrip(t *testing.T) {
 		defer fixture.state.mu.Unlock()
 		if fixture.state.putCount != 0 {
 			t.Fatalf("putCount = %d, want rejected requests never to reach CPA", fixture.state.putCount)
+		}
+	})
+}
+
+func TestProviderCodexHTTPToWebsocketsRoundTripAndGating(t *testing.T) {
+	t.Parallel()
+	t.Run("standalone_read_write_preserve_and_delete", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.codexProviders = []map[string]any{{
+			"api-key": "sk-codex-1", "auth-index": "cx-1", "base-url": "https://codex.test/v1",
+			"websockets": true, "http-to-websockets": true,
+		}}
+		fixture.state.mu.Unlock()
+
+		listed := listedProvider(t, fixture, "codex-0")
+		if listed.Behavior == nil || listed.Behavior.HTTPToWebsockets == nil || !*listed.Behavior.HTTPToWebsockets {
+			t.Fatalf("listed behaviour = %+v, want http_to_websockets=true", listed.Behavior)
+		}
+		if listed.Behavior.Websockets == nil || !*listed.Behavior.Websockets {
+			t.Fatalf("listed behaviour = %+v, want websockets=true", listed.Behavior)
+		}
+
+		// Saving an unrelated behavior change without http_to_websockets keeps it intact.
+		body := `{"family":"codex","name":"Codex","base_url":"https://codex.test/v1","keys":[{"api_key":""}],"behavior":{"alpha_search":true}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0", body); resp.StatusCode != http.StatusOK {
+			t.Fatalf("unrelated update = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		stored := fixture.state.codexProviders[0]
+		fixture.state.mu.Unlock()
+		if stored["http-to-websockets"] != true || stored["websockets"] != true || stored["alpha-search"] != true {
+			t.Fatalf("stored = %#v, want http-to-websockets and websockets preserved", stored)
+		}
+
+		// Turning http_to_websockets off removes the YAML key instead of writing false.
+		body = `{"family":"codex","name":"Codex","base_url":"https://codex.test/v1","keys":[{"api_key":""}],"behavior":{"http_to_websockets":false}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0", body); resp.StatusCode != http.StatusOK {
+			t.Fatalf("disable update = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		stored = fixture.state.codexProviders[0]
+		fixture.state.mu.Unlock()
+		if _, has := stored["http-to-websockets"]; has {
+			t.Fatalf("http-to-websockets = %#v after turning off, want absent", stored["http-to-websockets"])
+		}
+		if stored["websockets"] != true {
+			t.Fatalf("websockets = %#v, want independent websockets flag kept", stored["websockets"])
+		}
+		listed = listedProvider(t, fixture, "codex-0")
+		if listed.Behavior == nil || listed.Behavior.HTTPToWebsockets == nil || *listed.Behavior.HTTPToWebsockets {
+			t.Fatalf("listed behaviour after disable = %+v, want http_to_websockets=false", listed.Behavior)
+		}
+
+		// Turning http_to_websockets back on writes http-to-websockets=true.
+		body = `{"family":"codex","name":"Codex","base_url":"https://codex.test/v1","keys":[{"api_key":""}],"behavior":{"http_to_websockets":true}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0", body); resp.StatusCode != http.StatusOK {
+			t.Fatalf("enable update = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		stored = fixture.state.codexProviders[0]
+		fixture.state.mu.Unlock()
+		if stored["http-to-websockets"] != true {
+			t.Fatalf("stored http-to-websockets = %#v, want true", stored["http-to-websockets"])
+		}
+	})
+
+	t.Run("grouped_connection_create_inherit_and_disable", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.codexProviders = nil
+		fixture.state.storedGroups = map[string][]map[string]any{}
+		fixture.state.mu.Unlock()
+
+		createBody := `{"family":"codex","name":"Codex WS","base_url":"https://codex.test/v1","behavior":{"http_to_websockets":true},"keys":[{"api_key":"sk-c-1"},{"api_key":"sk-c-2"}]}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+providersEndpoint, createBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("create = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		groups := fixture.state.storedGroups["codex"]
+		ax0 := fmt.Sprint(fixture.state.codexProviders[0]["auth-index"])
+		ax1 := fmt.Sprint(fixture.state.codexProviders[1]["auth-index"])
+		fixture.state.mu.Unlock()
+		if len(groups) != 1 {
+			t.Fatalf("groups = %#v, want 1", groups)
+		}
+		keys := anyList(groups[0]["keys"])
+		for i, raw := range keys {
+			if raw.(map[string]any)["http-to-websockets"] != true {
+				t.Fatalf("created key %d = %#v, want http-to-websockets=true", i, raw)
+			}
+		}
+
+		// Adding a third key without behavior in payload inherits http-to-websockets=true from anchor key.
+		addKeyBody := fmt.Sprintf(`{"family":"codex","name":"Codex WS","base_url":"https://codex.test/v1","expected_auth_indexes":[%q,%q],"keys":[{"source_index":0,"api_key":""},{"source_index":1,"api_key":""},{"api_key":"sk-c-3"}]}`, ax0, ax1)
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true", addKeyBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("add key = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		groups = fixture.state.storedGroups["codex"]
+		ax2 := fmt.Sprint(fixture.state.codexProviders[2]["auth-index"])
+		fixture.state.mu.Unlock()
+		keys = anyList(groups[0]["keys"])
+		if len(keys) != 3 || keys[2].(map[string]any)["http-to-websockets"] != true {
+			t.Fatalf("new key did not inherit http-to-websockets=true: %#v", keys)
+		}
+
+		// Turning http_to_websockets off on a group whose RawGroup also carries http-to-websockets removes it from group and every key.
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups["codex"][0]["http-to-websockets"] = true
+		fixture.state.mu.Unlock()
+		disableBody := fmt.Sprintf(`{"family":"codex","name":"Codex WS","base_url":"https://codex.test/v1","expected_auth_indexes":[%q,%q,%q],"behavior":{"http_to_websockets":false}}`, ax0, ax1, ax2)
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true", disableBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("disable group = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		groups = fixture.state.storedGroups["codex"]
+		fixture.state.mu.Unlock()
+		if _, has := groups[0]["http-to-websockets"]; has {
+			t.Fatalf("group retained http-to-websockets after disable: %#v", groups[0])
+		}
+		for i, raw := range anyList(groups[0]["keys"]) {
+			if _, has := raw.(map[string]any)["http-to-websockets"]; has {
+				t.Fatalf("key %d retained http-to-websockets after disable: %#v", i, raw)
+			}
+		}
+	})
+
+	t.Run("rejects_non_codex_families_before_writing", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		*fixture.state.providerList("claude") = []map[string]any{{"api-key": "sk-cl", "auth-index": "cl-1", "base-url": "https://claude.test"}}
+		*fixture.state.providerList("gemini") = []map[string]any{{"api-key": "sk-gm", "auth-index": "gm-1"}}
+		*fixture.state.providerList("interactions") = []map[string]any{{"api-key": "sk-in", "auth-index": "in-1"}}
+		*fixture.state.providerList("xai") = []map[string]any{{"api-key": "sk-xa", "auth-index": "xa-1", "base-url": "https://xai.test/v1"}}
+		*fixture.state.providerList("meta") = []map[string]any{{"api-key": "sk-mt", "auth-index": "mt-1", "base-url": "https://meta.test/v1"}}
+		*fixture.state.providerList("vertex") = []map[string]any{{"api-key": "sk-vx", "auth-index": "vx-1"}}
+		fixture.state.oaiProviders = []map[string]any{{"name": "oai", "base-url": "https://oai.test/v1", "api-key-entries": []any{map[string]any{"api-key": "sk-oai", "auth-index": "oa-1"}}}}
+		fixture.state.mu.Unlock()
+
+		for _, tc := range []struct{ family, id string }{
+			{"claude", "claude-0"},
+			{"gemini", "gemini-0"},
+			{"interactions", "interactions-0"},
+			{"xai", "xai-0"},
+			{"meta", "meta-0"},
+			{"vertex", "vertex-0"},
+			{openAICompatibilityFamily, "openai-compat-0"},
+		} {
+			body := fmt.Sprintf(`{"family":%q,"name":"P","base_url":"https://relay.test/v1","behavior":{"http_to_websockets":true}}`, tc.family)
+			if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/"+tc.id+"?connection=true", body); resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(payload), "does not have") {
+				t.Errorf("%s: got %d %s, want 400 naming 'does not have'", tc.family, resp.StatusCode, payload)
+			}
+			listed := listedProvider(t, fixture, tc.id)
+			if listed.Behavior != nil && listed.Behavior.HTTPToWebsockets != nil {
+				t.Errorf("%s: listed behavior unexpectedly exposed http_to_websockets: %+v", tc.family, listed.Behavior)
+			}
+		}
+
+		fixture.state.mu.Lock()
+		defer fixture.state.mu.Unlock()
+		if fixture.state.putCount != 0 {
+			t.Fatalf("putCount = %d, want rejected requests never to reach CPA", fixture.state.putCount)
+		}
+	})
+
+	t.Run("positional_update_preserves_sibling_explicit_false_and_clears_on_edit", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		var groups []map[string]any
+		if err := json.Unmarshal([]byte(`[{
+			"name": "codex-ws",
+			"base-url": "https://codex.test/v1",
+			"keys": [
+				{"api-key": "sk-pos-1", "http-to-websockets": false},
+				{"api-key": "sk-pos-2"}
+			]
+		}]`), &groups); err != nil {
+			t.Fatal(err)
+		}
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{"codex": groups}
+		fixture.state.codexProviders = flattenGroups("codex", groups, []map[string]any{
+			{"api-key": "sk-pos-1", "auth-index": "pos-1"},
+			{"api-key": "sk-pos-2", "auth-index": "pos-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		// Positional update on sibling codex-1 must preserve codex-0's explicit http-to-websockets=false.
+		siblingBody := `{"family":"codex","name":"Codex","base_url":"https://codex.test/v1","keys":[{"api_key":""}],"behavior":{"alpha_search":true}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-1", siblingBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("sibling update = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		keys := anyList(fixture.state.storedGroups["codex"][0]["keys"])
+		fixture.state.mu.Unlock()
+		if keys[0].(map[string]any)["http-to-websockets"] != false {
+			t.Fatalf("untouched sibling lost explicit http-to-websockets=false: %#v", keys[0])
+		}
+
+		// Explicitly sending http_to_websockets=false on codex-0 deletes the key instead of preserving false.
+		clearBody := `{"family":"codex","name":"Codex","base_url":"https://codex.test/v1","keys":[{"api_key":""}],"behavior":{"http_to_websockets":false}}`
+		if resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0", clearBody); resp.StatusCode != http.StatusOK {
+			t.Fatalf("explicit disable = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		keys = anyList(fixture.state.storedGroups["codex"][0]["keys"])
+		fixture.state.mu.Unlock()
+		if _, has := keys[0].(map[string]any)["http-to-websockets"]; has {
+			t.Fatalf("explicit false edit kept http-to-websockets key: %#v", keys[0])
 		}
 	})
 }

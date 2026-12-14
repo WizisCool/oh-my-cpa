@@ -50,11 +50,12 @@ type ProviderRuntimePolicyDTO struct {
 // ProviderBehaviorDTO carries the request-behaviour switches a family has. A
 // field is present on a read only for a family that has it.
 type ProviderBehaviorDTO struct {
-	OpenAPI         string  `json:"openapi,omitempty"`
-	OpenAPILocation *string `json:"openapi_location,omitempty"`
-	AlphaSearch     *bool   `json:"alpha_search,omitempty"`
-	Websockets      *bool   `json:"websockets,omitempty"`
-	CodexCloaking   string  `json:"codex_cloaking,omitempty"`
+	OpenAPI          string  `json:"openapi,omitempty"`
+	OpenAPILocation  *string `json:"openapi_location,omitempty"`
+	AlphaSearch      *bool   `json:"alpha_search,omitempty"`
+	Websockets       *bool   `json:"websockets,omitempty"`
+	HTTPToWebsockets *bool   `json:"http_to_websockets,omitempty"`
+	CodexCloaking    string  `json:"codex_cloaking,omitempty"`
 	// DisableImageGeneration is codex-only: overrides global
 	// multimedia.disable-image-generation ("inherit", "false", "true", "chat", "passthrough").
 	DisableImageGeneration  string `json:"disable_image_generation,omitempty"`
@@ -66,34 +67,39 @@ type ProviderBehaviorDTO struct {
 	AllowVertexSignatures *bool `json:"allow_vertex_signatures,omitempty"`
 	// Interactions is vertex-only: native Vertex Interactions API routing.
 	Interactions *bool `json:"interactions,omitempty"`
+	// StreamFunctionCallArguments is vertex-only: emit function-call argument
+	// deltas on native Vertex streams for Responses and native Gemini.
+	StreamFunctionCallArguments *bool `json:"stream_function_call_arguments,omitempty"`
 }
 
 // providerPolicyCapabilities states which optional settings a family's CPA
 // entry declares. CPA decodes each family strictly, so a setting written to a
 // family without it makes CPA refuse the whole configuration.
 type providerPolicyCapabilities struct {
-	hasErrorRules              bool
-	hasAlphaSearch             bool
-	hasWebsockets              bool
-	hasCodexCloaking           bool
-	hasDisableImageGeneration  bool
-	hasRebuildMidSystemMessage bool
-	hasNativeToolSearch        bool
-	hasPromptCacheKey          bool
-	hasVertexInteractions      bool
-	hasAllowVertexSignatures   bool
+	hasErrorRules                  bool
+	hasAlphaSearch                 bool
+	hasWebsockets                  bool
+	hasHTTPToWebsockets            bool
+	hasCodexCloaking               bool
+	hasDisableImageGeneration      bool
+	hasRebuildMidSystemMessage     bool
+	hasNativeToolSearch            bool
+	hasPromptCacheKey              bool
+	hasVertexInteractions          bool
+	hasAllowVertexSignatures       bool
+	hasStreamFunctionCallArguments bool
 }
 
 func providerPolicyCapabilitiesFor(family string) providerPolicyCapabilities {
 	switch management.ConfigKeyFamily(family) {
 	case management.ConfigFamilyCodex:
-		return providerPolicyCapabilities{hasErrorRules: true, hasAlphaSearch: true, hasCodexCloaking: true, hasDisableImageGeneration: true, hasWebsockets: true}
+		return providerPolicyCapabilities{hasErrorRules: true, hasAlphaSearch: true, hasCodexCloaking: true, hasDisableImageGeneration: true, hasWebsockets: true, hasHTTPToWebsockets: true}
 	case management.ConfigFamilyXAI:
 		return providerPolicyCapabilities{hasErrorRules: true, hasWebsockets: true}
 	case management.ConfigFamilyClaude:
 		return providerPolicyCapabilities{hasErrorRules: true, hasRebuildMidSystemMessage: true, hasNativeToolSearch: true}
 	case management.ConfigFamilyVertex:
-		return providerPolicyCapabilities{hasErrorRules: true, hasVertexInteractions: true}
+		return providerPolicyCapabilities{hasErrorRules: true, hasVertexInteractions: true, hasStreamFunctionCallArguments: true}
 	case management.ConfigFamilyGemini, management.ConfigFamilyInteractions:
 		return providerPolicyCapabilities{hasErrorRules: true, hasAllowVertexSignatures: true}
 	case management.ConfigFamilyMeta:
@@ -206,6 +212,10 @@ func configKeyBehaviorDTO(entry management.ConfigAPIKey, capabilities providerPo
 		isEnabled := entry.Websockets
 		behavior.Websockets = &isEnabled
 	}
+	if capabilities.hasHTTPToWebsockets {
+		isEnabled := entry.HTTPToWebsockets
+		behavior.HTTPToWebsockets = &isEnabled
+	}
 	if capabilities.hasCodexCloaking {
 		behavior.CodexCloaking = overrideState(entry.DisableCodexCloaking)
 	}
@@ -230,6 +240,10 @@ func configKeyBehaviorDTO(entry management.ConfigAPIKey, capabilities providerPo
 		behavior.OpenAPI = openAPIOverrideState(entry.OpenAPI)
 		location := entry.OpenAPILocation
 		behavior.OpenAPILocation = &location
+	}
+	if capabilities.hasStreamFunctionCallArguments {
+		isEnabled := entry.StreamFunctionCallArguments
+		behavior.StreamFunctionCallArguments = &isEnabled
 	}
 	if *behavior == (ProviderBehaviorDTO{}) {
 		return nil
@@ -275,6 +289,7 @@ func resolveProviderPolicyEdit(family string, req SaveProviderRequest) (provider
 		switch {
 		case behavior.AlphaSearch != nil && !capabilities.hasAlphaSearch,
 			behavior.Websockets != nil && !capabilities.hasWebsockets,
+			behavior.HTTPToWebsockets != nil && !capabilities.hasHTTPToWebsockets,
 			behavior.CodexCloaking != "" && !capabilities.hasCodexCloaking,
 			behavior.DisableImageGeneration != "" && !capabilities.hasDisableImageGeneration,
 			behavior.RebuildMidSystemMessage != nil && !capabilities.hasRebuildMidSystemMessage,
@@ -282,6 +297,7 @@ func resolveProviderPolicyEdit(family string, req SaveProviderRequest) (provider
 			behavior.SupportPromptCacheKey != nil && !capabilities.hasPromptCacheKey,
 			behavior.AllowVertexSignatures != nil && !capabilities.hasAllowVertexSignatures,
 			behavior.Interactions != nil && !capabilities.hasVertexInteractions,
+			behavior.StreamFunctionCallArguments != nil && !capabilities.hasStreamFunctionCallArguments,
 			(behavior.OpenAPI != "" || behavior.OpenAPILocation != nil) && !capabilities.hasVertexInteractions:
 			return refuse("behavior names a setting this provider family does not have")
 		}
@@ -429,6 +445,9 @@ func (e providerPolicyEdit) applyBehaviorToConfigKey(entry *management.ConfigAPI
 		if behavior.Websockets != nil {
 			entry.Websockets = *behavior.Websockets
 		}
+		if behavior.HTTPToWebsockets != nil {
+			entry.SetHTTPToWebsockets(*behavior.HTTPToWebsockets)
+		}
 		if behavior.CodexCloaking != "" {
 			entry.DisableCodexCloaking, _ = overrideValue(behavior.CodexCloaking)
 		}
@@ -446,6 +465,9 @@ func (e providerPolicyEdit) applyBehaviorToConfigKey(entry *management.ConfigAPI
 		}
 		if behavior.Interactions != nil {
 			entry.Interactions = *behavior.Interactions
+		}
+		if behavior.StreamFunctionCallArguments != nil {
+			entry.StreamFunctionCallArguments = *behavior.StreamFunctionCallArguments
 		}
 		if behavior.OpenAPI != "" {
 			entry.OpenAPI = openAPIOverrideValue(behavior.OpenAPI)

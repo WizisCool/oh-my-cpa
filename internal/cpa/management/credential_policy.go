@@ -16,6 +16,9 @@ func CredentialPolicyFieldsApplicable(file AuthFile, fields map[string]any) bool
 			return false
 		}
 	}
+	if _, exists := fields["http_to_websockets"]; exists && provider != "codex" {
+		return false
+	}
 	if aliases, ok := fields["model_aliases"].([]any); ok {
 		for _, alias := range aliases {
 			if entry, ok := alias.(map[string]any); ok {

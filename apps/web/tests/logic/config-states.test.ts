@@ -122,11 +122,80 @@ test('Claude behavior exposes cloak settings from shared tuples and system-promp
   assert.equal(prefixFileField.type, 'string');
   assert.deepEqual(prefixFileField.yamlPath, ['upstream', 'claude', 'cloak', 'system-prompt-prefix-file']);
 
+  const reminderField = schemaField('claudeCloakCallerSystemAsReminder');
+  assert.equal(reminderField.sectionId, 'providers');
+  assert.equal(reminderField.type, 'switch');
+  assert.equal(reminderField.descKey, 'cfg.f_claude_cloak_caller_system_as_reminder_desc');
+  assert.deepEqual(reminderField.yamlPath, ['upstream', 'claude', 'cloak', 'caller-system-as-reminder']);
+  assert.equal(reminderField.legacyYamlPath, undefined);
+  assert.equal(reminderField.defaultValue, false);
+
+  const compressionField = schemaField('claudeUpstreamRequestCompression');
+  assert.equal(compressionField.sectionId, 'providers');
+  assert.equal(compressionField.type, 'switch');
+  assert.equal(compressionField.labelKey, 'cfg.f_claude_upstream_request_compression');
+  assert.equal(compressionField.descKey, 'cfg.f_claude_upstream_request_compression_desc');
+  assert.deepEqual(compressionField.yamlPath, ['upstream', 'claude', 'upstream-request-compression']);
+  assert.equal(compressionField.legacyYamlPath, undefined);
+  assert.equal(compressionField.defaultValue, false);
+  assert.deepEqual(compressionField.keywords, ['claude', 'compression', 'gzip', 'request', 'anthropic']);
+
   const group = CONFIG_GROUPS.find((item) => item.id === 'grp_claude_behavior');
   assert.ok(group?.fieldIds.includes('claudeCloakEntrypoint'));
   assert.ok(group?.fieldIds.includes('claudeCloakCacheTTL'));
   assert.ok(group?.fieldIds.includes('claudeCloakSystemPromptPrefix'));
   assert.ok(group?.fieldIds.includes('claudeCloakSystemPromptPrefixFile'));
+  assert.ok(group?.fieldIds.includes('claudeCloakCallerSystemAsReminder'));
+  assert.equal(
+    group?.fieldIds.indexOf('claudeUpstreamRequestCompression'),
+    (group?.fieldIds.indexOf('claudeServerSideFallback') ?? -2) + 1,
+  );
+});
+
+test('Meta behavior exposes connection pool fields under upstream.meta.connection-pool', () => {
+  const providerGroups = CONFIG_GROUPS.filter((item) => item.sectionId === 'providers').map((item) => item.id);
+  const antigravityIdx = providerGroups.indexOf('grp_antigravity_behavior');
+  const metaIdx = providerGroups.indexOf('grp_meta_behavior');
+  assert.ok(antigravityIdx >= 0);
+  assert.equal(metaIdx, antigravityIdx + 1);
+
+  const group = CONFIG_GROUPS.find((item) => item.id === 'grp_meta_behavior');
+  assert.equal(group?.variant, 'settings-list');
+  assert.equal(group?.labelKey, 'cfg.grp_meta_behavior');
+  assert.equal(group?.descKey, 'cfg.grp_meta_behavior_desc');
+  assert.deepEqual(group?.fieldIds, [
+    'metaPoolEnabled',
+    'metaPoolIdleConnTimeout',
+    'metaPoolMaxIdleConnsPerHost',
+  ]);
+
+  const enabled = schemaField('metaPoolEnabled');
+  assert.equal(enabled.sectionId, 'providers');
+  assert.equal(enabled.type, 'switch');
+  assert.equal(enabled.defaultValue, false);
+  assert.deepEqual(enabled.yamlPath, ['upstream', 'meta', 'connection-pool', 'enabled']);
+  assert.equal(enabled.legacyYamlPath, undefined);
+  assert.equal(enabled.descKey, 'cfg.f_meta_pool_enabled_desc');
+
+  const idleTimeout = schemaField('metaPoolIdleConnTimeout');
+  assert.equal(idleTimeout.sectionId, 'providers');
+  assert.equal(idleTimeout.type, 'string');
+  assert.equal(idleTimeout.placeholder, '60s');
+  assert.equal(idleTimeout.stringValidation, 'trimmed_positive_duration');
+  assert.deepEqual(idleTimeout.yamlPath, ['upstream', 'meta', 'connection-pool', 'idle-conn-timeout']);
+  assert.equal(idleTimeout.legacyYamlPath, undefined);
+  assert.equal(idleTimeout.descKey, 'cfg.f_meta_pool_idle_timeout_desc');
+
+  const maxIdle = schemaField('metaPoolMaxIdleConnsPerHost');
+  assert.equal(maxIdle.sectionId, 'providers');
+  assert.equal(maxIdle.type, 'number');
+  assert.equal(maxIdle.min, Number.MIN_SAFE_INTEGER);
+  assert.equal(maxIdle.max, undefined);
+  assert.equal(maxIdle.precision, 0);
+  assert.equal(maxIdle.defaultValue, 2);
+  assert.deepEqual(maxIdle.yamlPath, ['upstream', 'meta', 'connection-pool', 'max-idle-conns-per-host']);
+  assert.equal(maxIdle.legacyYamlPath, undefined);
+  assert.equal(maxIdle.descKey, 'cfg.f_meta_pool_max_idle_desc');
 });
 
 test('State Machine: Initial -> Loading -> Error blocks editing and saving', () => {

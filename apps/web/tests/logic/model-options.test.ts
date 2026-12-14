@@ -93,13 +93,19 @@ test('bounds must be positive whole numbers in order', () => {
   assert.equal(modelOptionsProblem(withBounds(null, 1.5), ALL_FIELDS), 'thinking_bounds');
   const badContext = { ...EMPTY_MODEL_OPTIONS_DRAFT, maxContextLength: -1 };
   assert.equal(modelOptionsProblem(badContext, ALL_FIELDS), 'context_length');
+  assert.equal(modelOptionsProblem({ ...EMPTY_MODEL_OPTIONS_DRAFT, maxContextLength: 1.5 }, ALL_FIELDS), 'context_length');
+  // 0 restores CPA's catalog default: valid in the draft and omitted from the saved options.
+  const zeroContext = { ...EMPTY_MODEL_OPTIONS_DRAFT, maxContextLength: 0 };
+  assert.equal(modelOptionsProblem(zeroContext, ALL_FIELDS), null);
+  assert.deepEqual(buildModelOptions(zeroContext, ALL_FIELDS), {});
+  assert.equal(countModelOptions(zeroContext, ALL_FIELDS), 0);
   // A family without the field never sends it, so its stale draft value is not a problem.
   assert.equal(modelOptionsProblem(badContext, []), null);
 });
 
 test('the family table matches the entries CPA declares', () => {
   const fieldsOf = (id: string) => PROVIDER_FAMILIES.find((family) => family.id === id)?.modelOptionFields ?? [];
-  assert.deepEqual(fieldsOf('vertex'), ['openapi']);
+  assert.deepEqual(fieldsOf('vertex'), ['openapi', 'max_context_length']);
   assert.deepEqual(fieldsOf('claude'), ['max_context_length', 'is_compat']);
   for (const id of ['codex', 'xai', 'meta']) {
     assert.deepEqual(fieldsOf(id), ['max_context_length', 'is_compat', 'support_configuration_update'], id);
@@ -113,13 +119,18 @@ test('the family table matches the entries CPA declares', () => {
 });
 
 
-test('Vertex model routing preserves false, true and inheritance distinctly', () => {
+test('Vertex model options preserve openapi routing and per-model context length', () => {
   for (const openapi of [false, true]) {
-    const draft = readModelOptionsDraft({ openapi });
+    const draft = readModelOptionsDraft({ openapi, max_context_length: 400000 });
     assert.equal(draft.openapi, openapi);
-    assert.deepEqual(buildModelOptions(draft, ['openapi']), { openapi });
-    assert.equal(countModelOptions(draft, ['openapi']), 1);
+    assert.equal(draft.maxContextLength, 400000);
+    assert.deepEqual(buildModelOptions(draft, ['openapi', 'max_context_length']), {
+      openapi,
+      max_context_length: 400000,
+    });
+    assert.equal(countModelOptions(draft, ['openapi', 'max_context_length']), 2);
     assert.deepEqual(buildModelOptions(draft, []), {});
-    assert.deepEqual(buildModelOptions({ ...draft, openapi: null }, ['openapi']), {});
+    assert.deepEqual(buildModelOptions({ ...draft, openapi: null, maxContextLength: null }, ['openapi', 'max_context_length']), {});
   }
+  assert.equal(modelOptionsProblem({ ...EMPTY_MODEL_OPTIONS_DRAFT, maxContextLength: -1 }, ['openapi', 'max_context_length']), 'context_length');
 });

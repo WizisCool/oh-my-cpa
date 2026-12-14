@@ -173,6 +173,10 @@ var ConfigKeyFamilies = []ConfigKeyFamily{
 // the console only ever writes a whole list back. Those fields are therefore
 // carried through in extra rather than modelled: an edit made here must not
 // silently strip a setting the operator configured in config.yaml.
+// Note for future Claude cloak editing: `cloak.caller-system-as-reminder` is
+// pointer-backed (*bool) upstream (omitted inherits global, explicit false
+// overrides global true), so it must be modelled as an inherit/enable/disable
+// choice rather than a plain bool if `cloak` is ever added here.
 type ConfigAPIKey struct {
 	// ConnectionPool is effective on reads. EditConnectionPool keeps the raw
 	// group/key ownership when changing it.
@@ -203,10 +207,18 @@ type ConfigAPIKey struct {
 	// over the upstream WebSocket transport. Meta decodes it too (its entry is
 	// CPA's CodexKey) but has no WebSocket executor.
 	Websockets bool `json:"websockets,omitempty"`
+	// HTTPToWebsockets converts ordinary Codex HTTP /v1/responses requests onto
+	// the upstream WebSocket transport (CPA v8.1.24+). Codex-only; xAI and Meta
+	// force it false during CPA normalization.
+	HTTPToWebsockets bool `json:"http-to-websockets,omitempty"`
 	// Interactions enables native Vertex Interactions API routing for a vertex
 	// key; CPA omits an unset or false value, so a plain checkbox is the
 	// honest model rather than an inherit choice.
 	Interactions bool `json:"interactions,omitempty"`
+	// StreamFunctionCallArguments opts a Vertex key into native streamGenerateContent
+	// function-call argument deltas for Responses and native Gemini (CPA v8.1.23+).
+	// CPA omits an unset or false value, so a plain checkbox is the honest model.
+	StreamFunctionCallArguments bool `json:"stream-function-call-arguments,omitempty"`
 	// DisableCodexCloaking overrides the global Codex cloaking switch; nil
 	// inherits it.
 	DisableCodexCloaking *bool `json:"disable-codex-cloaking,omitempty"`
@@ -227,6 +239,14 @@ type ConfigAPIKey struct {
 	// explicitly set allow-vertex-signatures: false, so regrouping preserves
 	// that key-level pin even when the group is false or omits the field.
 	explicitAllowVertexSignaturesFalse bool
+	// explicitStreamFunctionCallArgumentsFalse records that the stored v8 key
+	// entry explicitly set stream-function-call-arguments: false, so regrouping
+	// preserves that key-level pin even when the group is false or omits it.
+	explicitStreamFunctionCallArgumentsFalse bool
+	// explicitHTTPToWebsocketsFalse records that the stored v8 key entry
+	// explicitly set http-to-websockets: false, so regrouping preserves that
+	// key-level pin on untouched sibling keys.
+	explicitHTTPToWebsocketsFalse bool
 
 	extra       wireExtras
 	pool        *configKeyPool
@@ -240,6 +260,14 @@ type ConfigAPIKey struct {
 	// runtimeBaseURL is the base URL the runtime list reported for this key,
 	// which is what the console's edit form shows.
 	runtimeBaseURL string
+}
+
+// SetHTTPToWebsockets updates HTTPToWebsockets from an explicit behavior edit
+// and clears any stored explicit-false preservation marker so turning the
+// switch off omits the key instead of re-emitting false.
+func (k *ConfigAPIKey) SetHTTPToWebsockets(enabled bool) {
+	k.HTTPToWebsockets = enabled
+	k.explicitHTTPToWebsocketsFalse = false
 }
 
 // SubmittedBaseURL is the base URL an edit stores when the form submitted

@@ -53,7 +53,7 @@ func providerModelOptionFieldsFor(family string) providerModelOptionFields {
 	}
 	switch management.ConfigKeyFamily(family) {
 	case management.ConfigFamilyVertex:
-		return providerModelOptionFields{hasOpenAPI: true}
+		return providerModelOptionFields{hasOpenAPI: true, hasMaxContextLength: true}
 	case management.ConfigFamilyCodex, management.ConfigFamilyXAI, management.ConfigFamilyMeta:
 		return providerModelOptionFields{hasMaxContextLength: true, hasIsCompat: true, hasConfigurationUpdate: true}
 	}

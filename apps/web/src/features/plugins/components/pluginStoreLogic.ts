@@ -14,6 +14,44 @@ export type PluginStoreFilter = 'all' | 'installed' | 'available' | 'updates';
 
 export const PLUGIN_STORE_FILTERS: readonly PluginStoreFilter[] = ['all', 'installed', 'available', 'updates'];
 
+/** What the store is narrowed to: the reader's own choices, kept in the URL as Back's steps. */
+export interface StoreView {
+  query: string;
+  filter: PluginStoreFilter;
+  tag?: string;
+  /** The one registry in view; absent while the whole store is. */
+  source?: string;
+}
+
+const STORE_VIEW_PARAMS = { query: 'q', filter: 'status', tag: 'tag', source: 'source' } as const;
+
+export function readStoreView(params: URLSearchParams): StoreView {
+  const filter = params.get(STORE_VIEW_PARAMS.filter);
+  return {
+    query: params.get(STORE_VIEW_PARAMS.query) ?? '',
+    filter: PLUGIN_STORE_FILTERS.includes(filter as PluginStoreFilter) ? filter as PluginStoreFilter : 'all',
+    tag: params.get(STORE_VIEW_PARAMS.tag) || undefined,
+    source: params.get(STORE_VIEW_PARAMS.source) || undefined,
+  };
+}
+
+/** Writes a view over the address's other parameters; a default leaves no parameter behind. */
+export function writeStoreView(params: URLSearchParams, view: StoreView): URLSearchParams {
+  const next = new URLSearchParams(params);
+  const values: Record<keyof StoreView, string | undefined> = {
+    query: view.query || undefined,
+    filter: view.filter === 'all' ? undefined : view.filter,
+    tag: view.tag,
+    source: view.source,
+  };
+  for (const key of Object.keys(STORE_VIEW_PARAMS) as Array<keyof StoreView>) {
+    const value = values[key];
+    if (value) next.set(STORE_VIEW_PARAMS[key], value);
+    else next.delete(STORE_VIEW_PARAMS[key]);
+  }
+  return next;
+}
+
 function matchesQuery(haystack: Array<string | undefined>, query: string): boolean {
   if (!query) return true;
   return haystack.some((value) => (value ?? '').toLowerCase().includes(query));
@@ -216,8 +254,12 @@ export function storeSections(store: PluginStoreResponse | undefined, entries: r
   return [...sections.values()].sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind]);
 }
 
-/** How many cards a registry shows while the whole store is in view; the rest are a click away. */
-export const STORE_SECTION_PREVIEW = 6;
+/**
+ * The grid cells a registry's shelf fills while the whole store is in view: two full rows of four.
+ * A longer registry gives its last cell to the card that opens the rest, so the shelf never shows a
+ * "+1" where the one card it stands for would fit.
+ */
+export const STORE_SECTION_SHELF = 8;
 
 /**
  * The cards one section shows: a shelf of its first entries, or all of them once the operator chose
@@ -225,7 +267,25 @@ export const STORE_SECTION_PREVIEW = 6;
  * every card that appears where there was none is work the field being typed into has to wait for.
  */
 export function storeSectionPreview(section: StoreSection, isSourceChosen: boolean): StorePluginItem[] {
-  return isSourceChosen ? section.entries : section.entries.slice(0, STORE_SECTION_PREVIEW);
+  if (isSourceChosen || section.entries.length <= STORE_SECTION_SHELF) return section.entries;
+  return section.entries.slice(0, STORE_SECTION_SHELF - 1);
+}
+
+/**
+ * The marks a shelf's last card shows for the cards behind it: the first few distinct ones. A
+ * registry whose entries share artwork - or publish none - would otherwise stack copies of one mark.
+ */
+export function storeDeckMarks(hidden: readonly StorePluginItem[], limit: number): StorePluginItem[] {
+  const seen = new Set<string>();
+  const marks: StorePluginItem[] = [];
+  for (const entry of hidden) {
+    const artwork = entry.logo?.trim() ?? '';
+    if (seen.has(artwork)) continue;
+    seen.add(artwork);
+    marks.push(entry);
+    if (marks.length === limit) break;
+  }
+  return marks;
 }
 
 /** The registry an entry was listed by, as the console names it. */

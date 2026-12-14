@@ -438,3 +438,169 @@ test('Claude cloak cache TTL normalizes padded/mixed-case/blank server values, c
   assert.equal(emptyDraft.toString(), emptyServer.toString());
   assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, [field]), true);
 });
+
+test('Claude cloak caller-system-as-reminder switch preserves plain-bool semantics across absent, false, and true states', () => {
+  const field = schemaField('claudeCloakCallerSystemAsReminder');
+
+  // Absent setting defaults to false, stays omitted when set false, and prunes empty ancestors on revert.
+  const emptyYaml = 'server:\n  port: 8317\n';
+  const emptyServer = parseDocument(emptyYaml);
+  const emptyDraft = parseDocument(emptyYaml);
+  assert.equal(getFieldSemanticValue(emptyServer, field), false);
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, false);
+  assert.equal(emptyDraft.has('upstream'), false);
+  assert.equal(emptyDraft.toString(), emptyYaml);
+
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, true);
+  assert.equal(emptyDraft.getIn(field.yamlPath), true);
+  assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, [field]), false);
+
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, false);
+  assert.equal(emptyDraft.has('upstream'), false);
+  assert.equal(emptyDraft.toString(), emptyYaml);
+  assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, [field]), true);
+
+  // Explicit false on server reads clean and restores the original node on revert.
+  const falseYaml = 'upstream:\n  claude:\n    cloak:\n      caller-system-as-reminder: false\n';
+  const falseServer = parseDocument(falseYaml);
+  const falseDraft = parseDocument(falseYaml);
+  assert.equal(getFieldSemanticValue(falseServer, field), false);
+  assert.equal(isConfigSemanticallyEqual(falseDraft, falseServer, [field]), true);
+  updateFieldWithBaseline(falseDraft, falseServer, field, true);
+  assert.equal(falseDraft.getIn(field.yamlPath), true);
+  updateFieldWithBaseline(falseDraft, falseServer, field, false);
+  assert.equal(falseDraft.toString(), falseYaml);
+
+  // Explicit true toggled off writes explicit false (plain bool) rather than deleting the key.
+  const trueYaml = 'upstream:\n  claude:\n    cloak:\n      caller-system-as-reminder: true\n';
+  const trueServer = parseDocument(trueYaml);
+  const trueDraft = parseDocument(trueYaml);
+  assert.equal(getFieldSemanticValue(trueServer, field), true);
+  updateFieldWithBaseline(trueDraft, trueServer, field, false);
+  assert.equal(trueDraft.hasIn(field.yamlPath), true);
+  assert.equal(trueDraft.getIn(field.yamlPath), false);
+  assert.equal(isConfigSemanticallyEqual(trueDraft, trueServer, [field]), false);
+});
+
+test('Claude upstream request compression switch preserves plain-bool semantics across absent, false, and true states', () => {
+  const field = schemaField('claudeUpstreamRequestCompression');
+
+  // Absent setting defaults to false, stays omitted when set false, and prunes empty ancestors on revert.
+  const emptyYaml = 'server:\n  port: 8317\n';
+  const emptyServer = parseDocument(emptyYaml);
+  const emptyDraft = parseDocument(emptyYaml);
+  assert.equal(getFieldSemanticValue(emptyServer, field), false);
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, false);
+  assert.equal(emptyDraft.has('upstream'), false);
+  assert.equal(emptyDraft.toString(), emptyYaml);
+
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, true);
+  assert.equal(emptyDraft.getIn(field.yamlPath), true);
+  assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, [field]), false);
+
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, false);
+  assert.equal(emptyDraft.has('upstream'), false);
+  assert.equal(emptyDraft.toString(), emptyYaml);
+  assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, [field]), true);
+
+  // Explicit false on server reads clean and restores the original node on revert.
+  const falseYaml = 'upstream:\n  claude:\n    upstream-request-compression: false # default\n';
+  const falseServer = parseDocument(falseYaml);
+  const falseDraft = parseDocument(falseYaml);
+  assert.equal(getFieldSemanticValue(falseServer, field), false);
+  assert.equal(isConfigSemanticallyEqual(falseDraft, falseServer, [field]), true);
+  updateFieldWithBaseline(falseDraft, falseServer, field, true);
+  assert.equal(falseDraft.getIn(field.yamlPath), true);
+  updateFieldWithBaseline(falseDraft, falseServer, field, false);
+  assert.equal(falseDraft.toString(), falseYaml);
+
+  // Explicit true toggled off writes explicit false rather than deleting the key.
+  const trueYaml = 'upstream:\n  claude:\n    upstream-request-compression: true\n';
+  const trueServer = parseDocument(trueYaml);
+  const trueDraft = parseDocument(trueYaml);
+  assert.equal(getFieldSemanticValue(trueServer, field), true);
+  updateFieldWithBaseline(trueDraft, trueServer, field, false);
+  assert.equal(trueDraft.hasIn(field.yamlPath), true);
+  assert.equal(trueDraft.getIn(field.yamlPath), false);
+  assert.equal(isConfigSemanticallyEqual(trueDraft, trueServer, [field]), false);
+});
+
+test('Meta connection pool keeps absent-when-unset semantics and prunes empty ancestors', () => {
+  const enabled = schemaField('metaPoolEnabled');
+  const idleTimeout = schemaField('metaPoolIdleConnTimeout');
+  const maxIdle = schemaField('metaPoolMaxIdleConnsPerHost');
+  const metaFields = [enabled, idleTimeout, maxIdle];
+
+  const baseYaml = 'server:\n  port: 8317\n';
+  const serverDoc = parseDocument(baseYaml);
+  const draftDoc = parseDocument(baseYaml);
+
+  assert.equal(getFieldSemanticValue(serverDoc, enabled), false);
+  assert.equal(getFieldSemanticValue(serverDoc, idleTimeout), undefined);
+  assert.equal(getFieldSemanticValue(serverDoc, maxIdle), 2);
+  assert.equal(isConfigSemanticallyEqual(draftDoc, serverDoc, metaFields), true);
+
+  // Toggling to schema defaults stays clean and does not synthesize keys when absent on server.
+  updateFieldWithBaseline(draftDoc, serverDoc, enabled, false);
+  updateFieldWithBaseline(draftDoc, serverDoc, idleTimeout, '');
+  updateFieldWithBaseline(draftDoc, serverDoc, maxIdle, 2);
+  assert.equal(draftDoc.has('upstream'), false);
+  assert.equal(draftDoc.toString(), baseYaml);
+
+  // Explicit non-default values materialize upstream.meta.connection-pool.*; 0 disables idle pooling
+  // and must stay distinct from both default 2 and omitted values.
+  updateFieldWithBaseline(draftDoc, serverDoc, enabled, true);
+  updateFieldWithBaseline(draftDoc, serverDoc, idleTimeout, '60s');
+  updateFieldWithBaseline(draftDoc, serverDoc, maxIdle, 0);
+  assert.equal(draftDoc.getIn(enabled.yamlPath), true);
+  assert.equal(draftDoc.getIn(idleTimeout.yamlPath), '60s');
+  assert.equal(draftDoc.getIn(maxIdle.yamlPath), 0);
+  assert.equal(isConfigSemanticallyEqual(draftDoc, serverDoc, metaFields), false);
+
+  // Reverting each control (including clearing maxIdle to null, which coerces to default 2) drops
+  // the synthesized maps and returns the document byte-identical to the baseline.
+  updateFieldWithBaseline(draftDoc, serverDoc, enabled, false);
+  updateFieldWithBaseline(draftDoc, serverDoc, idleTimeout, '');
+  updateFieldWithBaseline(draftDoc, serverDoc, maxIdle, null);
+  assert.equal(draftDoc.has('upstream'), false);
+  assert.equal(draftDoc.toString(), baseYaml);
+  assert.equal(isConfigSemanticallyEqual(draftDoc, serverDoc, metaFields), true);
+
+  // When CPA already persists explicit values with comments, editing and reverting restores the
+  // exact server AST nodes and formatting.
+  const configuredYaml = [
+    'upstream:',
+    '  meta:',
+    '    connection-pool:',
+    '      enabled: true # keep-alive pool',
+    '      idle-conn-timeout: "90s"',
+    '      max-idle-conns-per-host: 8',
+    '',
+  ].join('\n');
+  const configuredServer = parseDocument(configuredYaml);
+  const configuredDraft = parseDocument(configuredYaml);
+  updateFieldWithBaseline(configuredDraft, configuredServer, enabled, false);
+  updateFieldWithBaseline(configuredDraft, configuredServer, idleTimeout, '45s');
+  updateFieldWithBaseline(configuredDraft, configuredServer, maxIdle, 0);
+  assert.equal(isConfigSemanticallyEqual(configuredDraft, configuredServer, metaFields), false);
+
+  updateFieldWithBaseline(configuredDraft, configuredServer, enabled, true);
+  updateFieldWithBaseline(configuredDraft, configuredServer, idleTimeout, '90s');
+  updateFieldWithBaseline(configuredDraft, configuredServer, maxIdle, 8);
+  assert.equal(configuredDraft.toString(), configuredYaml);
+  assert.equal(isConfigSemanticallyEqual(configuredDraft, configuredServer, metaFields), true);
+
+  // Negative and >100 max-idle values accepted by CPA at runtime remain clean and revert cleanly.
+  for (const loadedCount of [-1, 200]) {
+    const edgeYaml = `upstream:\n  meta:\n    connection-pool:\n      max-idle-conns-per-host: ${loadedCount}\n`;
+    const edgeServer = parseDocument(edgeYaml);
+    const edgeDraft = parseDocument(edgeYaml);
+    assert.equal(getFieldSemanticValue(edgeServer, maxIdle), loadedCount);
+    assert.equal(isConfigSemanticallyEqual(edgeDraft, edgeServer, [maxIdle]), true);
+    updateFieldWithBaseline(edgeDraft, edgeServer, maxIdle, 2);
+    assert.equal(isConfigSemanticallyEqual(edgeDraft, edgeServer, [maxIdle]), false);
+    updateFieldWithBaseline(edgeDraft, edgeServer, maxIdle, loadedCount);
+    assert.equal(edgeDraft.toString(), edgeYaml);
+    assert.equal(isConfigSemanticallyEqual(edgeDraft, edgeServer, [maxIdle]), true);
+  }
+});

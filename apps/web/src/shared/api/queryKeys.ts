@@ -40,6 +40,8 @@ export const QUERY_KEYS = {
   trendsQuota: ['trends-quota'] as const,
   rankingStatus: ['management-ranking-status'] as const,
   rankingLeaderboard: (board: string, period: string) => ['management-ranking-leaderboard', board, period] as const,
+  rankingLeaderboardPages: (board: string, period: string) => ['management-ranking-leaderboard', board, period, 'pages'] as const,
+  rankingLeaderboardSummary: (board: string, period: string) => ['management-ranking-leaderboard', board, period, 'summary'] as const,
   rankingLeaderboardPrefix: ['management-ranking-leaderboard'] as const,
   rankingPreview: (day: string) => ['management-ranking-preview', day] as const,
   rankingPreviewPrefix: ['management-ranking-preview'] as const,

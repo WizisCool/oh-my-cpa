@@ -43,6 +43,7 @@ export const EMPTY_RUNTIME_POLICY_DRAFT: RuntimePolicyDraft = {
 export const EMPTY_BEHAVIOR_DRAFT: BehaviorDraft = {
   alpha_search: false,
   websockets: false,
+  http_to_websockets: false,
   codex_cloaking: 'inherit',
   disable_image_generation: 'inherit',
   rebuild_mid_system_message: false,
@@ -50,6 +51,7 @@ export const EMPTY_BEHAVIOR_DRAFT: BehaviorDraft = {
   support_prompt_cache_key: false,
   allow_vertex_signatures: false,
   interactions: false,
+  stream_function_call_arguments: false,
  openapi: 'inherit',
  openapi_location: '',
 };

@@ -428,3 +428,210 @@ func TestWriteRankingErrorClassification(t *testing.T) {
 		})
 	}
 }
+
+func TestManagementRankingLeaderboardPaginationAndNeighbor(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, err := repository.Open(ctx, filepath.Join(t.TempDir(), "ranking-page-api.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	repo := repository.New(db)
+	cipher, err := appcrypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entries := make([]ranking.LeaderboardEntry, 120)
+	for i := range entries {
+		entries[i] = ranking.LeaderboardEntry{
+			Rank:             i + 1,
+			ClientID:         strconv.Itoa(1000 + i),
+			DisplayName:      fmt.Sprintf("Seat-%03d", i+1),
+			AvatarID:         "1",
+			ReportingClients: []string{"oh-my-cpa"},
+			Metric:           strconv.Itoa((120 - i) * 10000),
+		}
+	}
+	now := time.Now().UTC()
+	end := now.AddDate(0, 0, 1).Format("2006-01-02")
+	fakeRanking := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(ranking.LeaderboardResponse{
+			Board: ranking.BoardUsage, Period: ranking.PeriodToday,
+			Start: now.Format("2006-01-02"), End: &end, GeneratedAt: now.Format(time.RFC3339),
+			Entries: entries,
+		})
+	}))
+	t.Cleanup(fakeRanking.Close)
+
+	// Bind local seat at rank 75 (client_id "1074"), past the default top-50 window.
+	_, err = repo.UpsertRankingConfig(ctx, repository.RankingConfig{
+		ServiceURL:         fakeRanking.URL,
+		ParticipationState: repository.RankingStateActive,
+		ReportingEnabled:   true,
+		ClientID:           "1074",
+		DisplayName:        "Seat-075",
+		AvatarID:           "1",
+		UpdatedAtMS:        now.UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	authManager, err := auth.New("management-secret", "/omc", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(config.Config{BasePath: "/omc", Version: "test"}, repo, cipher, nil, authManager)
+	rankingSvc, err := ranking.NewService(ranking.Options{
+		Repo:       repo,
+		Cipher:     cipher,
+		ServiceURL: fakeRanking.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.SetRanking(rankingSvc)
+	srv := httptest.NewServer(handler.Router())
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	resp, body := doJSON(t, client, http.MethodPost, srv.URL+"/omc/api/auth/login", `{"password":"management-secret"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login failed: %d %s", resp.StatusCode, body)
+	}
+
+	// Top-50 slice keeps full total_entries, my_entry, and my_neighbor (rank 74).
+	resp, body = doJSON(t, client, http.MethodGet, srv.URL+"/omc/api/v1/management/ranking/leaderboard?board=usage&period=today&limit=50", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("limit=50 status = %d %s", resp.StatusCode, body)
+	}
+	var top50 RankingLeaderboardResponseDTO
+	if err := json.Unmarshal(body, &top50); err != nil {
+		t.Fatal(err)
+	}
+	if len(top50.Entries) != 50 || top50.TotalEntries != 120 {
+		t.Fatalf("entries=%d total=%d, want 50/120", len(top50.Entries), top50.TotalEntries)
+	}
+	if top50.MyEntry == nil || top50.MyEntry.Rank != 75 || top50.MyNeighbor == nil || top50.MyNeighbor.Rank != 74 {
+		t.Fatalf("my_entry=%+v my_neighbor=%+v, want ranks 75 and 74", top50.MyEntry, top50.MyNeighbor)
+	}
+	if top50.SnapshotVersion == "" {
+		t.Fatal("expected non-empty snapshot_version on top50 response")
+	}
+
+	// Offset + limit slice returns the requested page.
+	resp, body = doJSON(t, client, http.MethodGet, srv.URL+"/omc/api/v1/management/ranking/leaderboard?board=usage&period=today&offset=50&limit=25", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("offset=50&limit=25 status = %d %s", resp.StatusCode, body)
+	}
+	var page2 RankingLeaderboardResponseDTO
+	if err := json.Unmarshal(body, &page2); err != nil {
+		t.Fatal(err)
+	}
+	if len(page2.Entries) != 25 || page2.Entries[0].Rank != 51 || page2.Entries[24].Rank != 75 || page2.TotalEntries != 120 {
+		t.Fatalf("unexpected page2: len=%d first=%d last=%d total=%d", len(page2.Entries), page2.Entries[0].Rank, page2.Entries[24].Rank, page2.TotalEntries)
+	}
+	if page2.SnapshotVersion != top50.SnapshotVersion {
+		t.Fatalf("snapshot_version mismatch across pages of same snapshot: %q != %q", page2.SnapshotVersion, top50.SnapshotVersion)
+	}
+
+	// Very large limit with non-zero offset must not overflow and panic.
+	resp, body = doJSON(t, client, http.MethodGet, srv.URL+"/omc/api/v1/management/ranking/leaderboard?board=usage&period=today&offset=50&limit=9223372036854775807", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("huge limit status = %d %s", resp.StatusCode, body)
+	}
+	var hugePage RankingLeaderboardResponseDTO
+	if err := json.Unmarshal(body, &hugePage); err != nil {
+		t.Fatal(err)
+	}
+	if len(hugePage.Entries) != 70 || hugePage.Entries[0].Rank != 51 || hugePage.Entries[69].Rank != 120 {
+		t.Fatalf("unexpected huge limit page: len=%d first=%d", len(hugePage.Entries), hugePage.Entries[0].Rank)
+	}
+
+	// Invalid limit/offset are rejected with 400.
+	for _, badQuery := range []string{"limit=0", "limit=-5", "limit=abc", "offset=-1", "offset=xyz"} {
+		resp, _ = doJSON(t, client, http.MethodGet, srv.URL+"/omc/api/v1/management/ranking/leaderboard?board=usage&period=today&"+badQuery, "")
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s status = %d, want 400", badQuery, resp.StatusCode)
+		}
+	}
+}
+
+func BenchmarkRankingLeaderboardHandlerWarm(b *testing.B) {
+	ctx := context.Background()
+	db, err := repository.Open(ctx, filepath.Join(b.TempDir(), "ranking-bench.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	repo := repository.New(db)
+	cipher, err := appcrypto.New("01234567890123456789012345678901")
+	if err != nil {
+		b.Fatal(err)
+	}
+	entries := make([]ranking.LeaderboardEntry, 2000)
+	for i := range entries {
+		entries[i] = ranking.LeaderboardEntry{
+			Rank:             i + 1,
+			ClientID:         strconv.Itoa(10000 + i),
+			DisplayName:      fmt.Sprintf("Participant-%04d", i+1),
+			AvatarID:         strconv.Itoa((i % 12) + 1),
+			ReportingClients: []string{"oh-my-cpa"},
+			Metric:           strconv.Itoa((2000 - i) * 1234567),
+		}
+	}
+	now := time.Now().UTC()
+	end := now.AddDate(0, 0, 1).Format("2006-01-02")
+	fakeRanking := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(ranking.LeaderboardResponse{
+			Board: ranking.BoardUsage, Period: ranking.PeriodToday,
+			Start: now.Format("2006-01-02"), End: &end, GeneratedAt: now.Format(time.RFC3339),
+			Entries: entries,
+		})
+	}))
+	defer fakeRanking.Close()
+
+	authManager, err := auth.New("management-secret", "", "")
+	if err != nil {
+		b.Fatal(err)
+	}
+	handler := NewHandler(config.Config{Version: "bench"}, repo, cipher, nil, authManager)
+	svc, err := ranking.NewService(ranking.Options{Repo: repo, Cipher: cipher, ServiceURL: fakeRanking.URL})
+	if err != nil {
+		b.Fatal(err)
+	}
+	handler.SetRanking(svc)
+
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{name: "Top50Gzip", query: "/api/v1/management/ranking/leaderboard?board=usage&period=today&limit=50"},
+		{name: "Top3Gzip", query: "/api/v1/management/ranking/leaderboard?board=usage&period=today&limit=3"},
+		{name: "Full2000Gzip", query: "/api/v1/management/ranking/leaderboard?board=usage&period=today"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			req := httptest.NewRequest(http.MethodGet, tc.query, nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			warm := httptest.NewRecorder()
+			handler.getRankingLeaderboard(warm, req)
+			if warm.Code != http.StatusOK {
+				b.Fatalf("warm status = %d", warm.Code)
+			}
+			b.ResetTimer()
+			b.ReportAllocs()
+			for b.Loop() {
+				rec := httptest.NewRecorder()
+				handler.getRankingLeaderboard(rec, req)
+				if rec.Code != http.StatusOK {
+					b.Fatalf("status = %d", rec.Code)
+				}
+			}
+		})
+	}
+}

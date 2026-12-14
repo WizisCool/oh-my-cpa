@@ -4,7 +4,7 @@ import { CrownOutlined } from '../../shared/components/icons';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { useI18n } from '../../shared/i18n';
 import {
-  computeRankingMetricRatio,
+  createRankingMetricRatioFn,
   type RankingBoard,
   type RankingLeaderboardEntry,
 } from '../../shared/types/ranking';
@@ -68,14 +68,15 @@ export const RankingPlaceBadge: React.FC<{ place: number }> = ({ place }) => {
  * beside it. The cards keep their places across boards and periods, so a switch refills the same stand
  * and only its figures and bars change.
  */
-export const RankingPodium: React.FC<RankingPodiumProps> = ({ board, entries, myClientId, onOpenSeat }) => {
+export const RankingPodium: React.FC<RankingPodiumProps> = React.memo(({ board, entries, myClientId, onOpenSeat }) => {
   const { t } = useI18n();
   const format = useRankingFormat();
   // A phone stands the three in narrow columns, where spend reads compact.
   const isPhone = useIsPhoneViewport();
+  const leaderMetric = entries[0]?.metric;
+  const ratioOf = React.useMemo(() => createRankingMetricRatioFn(board, leaderMetric), [board, leaderMetric]);
   if (entries.length === 0) return null;
   const metricLabel = t(BOARD_METRIC_KEYS[board]);
-  const leaderMetric = entries[0]?.metric;
 
   return (
     <ol className={styles['podium']} aria-label={t('ranking.table.podium_label')} data-testid="ranking-podium">
@@ -84,7 +85,7 @@ export const RankingPodium: React.FC<RankingPodiumProps> = ({ board, entries, my
         if (!entry) return <li key={place} className={styles['stand-vacant']} data-place={place} aria-hidden="true" />;
         const isSelf = Boolean(myClientId && entry.client_id === myClientId);
         const reading = format(board, entry.metric, true, isPhone);
-        const ratio = computeRankingMetricRatio(entry.metric, board, leaderMetric);
+        const ratio = ratioOf(entry.metric);
         return (
           // The whole stand takes the press; its name is the button a keyboard reaches.
           <li
@@ -122,4 +123,4 @@ export const RankingPodium: React.FC<RankingPodiumProps> = ({ board, entries, my
       })}
     </ol>
   );
-};
+});

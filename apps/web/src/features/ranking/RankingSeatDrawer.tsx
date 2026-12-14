@@ -62,7 +62,9 @@ function useGapTag(board: RankingPrimaryBoard, gap: RankingNeighborGap | null) {
 interface RankingMyStandingProps {
   board: RankingPrimaryBoard;
   entries: readonly RankingLeaderboardEntry[];
+  totalEntries?: number;
   entry: RankingLeaderboardEntry;
+  neighbor?: RankingLeaderboardEntry | null;
   onLocate: () => void;
 }
 
@@ -71,13 +73,16 @@ interface RankingMyStandingProps {
  * list's own coin, the reading, the race to the place above (with the face of the seat they are
  * chasing) and how far up the board they stand. Pressing it brings their row into view below.
  */
-export const RankingMyStanding: React.FC<RankingMyStandingProps> = ({ board, entries, entry, onLocate }) => {
+export const RankingMyStanding: React.FC<RankingMyStandingProps> = React.memo(({ board, entries, totalEntries, entry, neighbor, onLocate }) => {
   const { t } = useI18n();
   const format = useRankingFormat();
-  const gap = rankingNeighborGap(entries, entry.client_id, board);
+  const gap = React.useMemo(
+    () => rankingNeighborGap(entries, entry.client_id, board, entry, neighbor),
+    [board, entries, entry, neighbor],
+  );
   const gapTag = useGapTag(board, gap);
   const reading = format(board, entry.metric);
-  const top = rankingTopPercent(entry.rank, entries.length);
+  const top = rankingTopPercent(entry.rank, totalEntries ?? entries.length);
   const place = entry.rank <= 3 ? entry.rank : undefined;
   // A phone gives the banner two rows, so the face can stand as tall as both lines beside it.
   const isPhone = useIsPhoneViewport();
@@ -128,12 +133,14 @@ export const RankingMyStanding: React.FC<RankingMyStandingProps> = ({ board, ent
       </span>
     </button>
   );
-};
+});
 
 interface RankingSeatDrawerProps {
   /** The seat opened, from any board, or null while closed; it names who, not where they stand. */
   entry: RankingLeaderboardEntry | null;
   board: RankingPrimaryBoard;
+  /** True when `entry` came from the active headline board and period so its known rank can show while full readings load. */
+  isEntryFromCurrentBoard?: boolean;
   readings: RankingReadings;
   /** Boards whose read failed with no standings to show. */
   failedBoards: ReadonlySet<RankingBoard>;
@@ -154,9 +161,10 @@ interface RankingSeatDrawerProps {
  * metal, a bar against the board's leader and how far up the board that place is. The list keeps
  * one figure per seat; this is where the rest live. Another board's card opens that board.
  */
-export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
+export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = React.memo(({
   entry,
   board,
+  isEntryFromCurrentBoard = false,
   readings,
   failedBoards,
   periodLabel,
@@ -174,7 +182,14 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
   const seat = entry ?? shown;
 
   // The headline board's index holds the reader's own standing even outside the published entries.
-  const standing = seat ? readings[board]?.get(seat.client_id) : undefined;
+  // While the full board is still loading, show the clicked row's known rank (when from this board
+  // and period) or a pending placeholder instead of flashing "Not ranked".
+  const boardStandings = readings[board];
+  const isBoardFailed = !boardStandings && failedBoards.has(board);
+  const standing = seat
+    ? (boardStandings ? boardStandings.get(seat.client_id) : (isEntryFromCurrentBoard && seat.rank > 0 ? seat : undefined))
+    : undefined;
+  const isStandingPending = Boolean(seat && !boardStandings && !isBoardFailed && !standing);
   const isSelf = Boolean(seat && myClientId && seat.client_id === myClientId);
   const place = standing && standing.rank <= 3 ? standing.rank : undefined;
 
@@ -197,16 +212,22 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
             <div className={styles['seat-hero-text']}>
               <span className={styles['seat-hero-name']} data-tip={seat.display_name} data-tip-overflow="">{seat.display_name}</span>
               <span className={styles['seat-hero-tags']}>
-                <Tag
-                  icon={place === 1 ? <CrownOutlined /> : undefined}
-                  className={styles['medal-tag']}
-                  data-medal={place}
-                  data-testid="ranking-seat-rank"
-                >
-                  {standing
-                    ? t('ranking.seat.board_rank', { board: t(BOARD_LABEL_KEYS[board]), rank: String(standing.rank) })
-                    : t('ranking.seat.unranked')}
-                </Tag>
+                {isStandingPending ? (
+                  <Placeholder width={88} height={22} />
+                ) : (
+                  <Tag
+                    icon={place === 1 ? <CrownOutlined /> : undefined}
+                    className={styles['medal-tag']}
+                    data-medal={place}
+                    data-testid="ranking-seat-rank"
+                  >
+                    {standing
+                      ? t('ranking.seat.board_rank', { board: t(BOARD_LABEL_KEYS[board]), rank: String(standing.rank) })
+                      : isBoardFailed
+                        ? t('ranking.seat.load_failed')
+                        : t('ranking.seat.unranked')}
+                  </Tag>
+                )}
                 {isSelf && <Tag tone="accent">{t('ranking.table.you_tag')}</Tag>}
                 <RankingClientList slugs={seat.reporting_clients} />
               </span>
@@ -299,4 +320,4 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = ({
       )}
     </AppDrawer>
   );
-};
+});

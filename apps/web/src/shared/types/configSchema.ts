@@ -113,6 +113,7 @@ export interface ConfigFieldOption {
 export type ConfigStringValidation =
   | 'whole_second_duration'
   | 'positive_duration'
+  | 'trimmed_positive_duration'
   | 'min_100ms_duration'
   | 'http_header_value';
 
@@ -370,12 +371,14 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
       'claudeModelLevelCooling',
       'claudeToolSearch',
       'claudeServerSideFallback',
+      'claudeUpstreamRequestCompression',
       'claudeSessionDatePinDays',
       'claudeDisableCloakMode',
       'claudeCloakEntrypoint',
       'claudeCloakCacheTTL',
       'claudeCloakSystemPromptPrefix',
       'claudeCloakSystemPromptPrefixFile',
+      'claudeCloakCallerSystemAsReminder',
       'claudeDisableCloakingModelList',
       'claudeShowCodexCommentary',
     ],
@@ -435,6 +438,18 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
       'antigravitySensitiveWords',
       'antigravitySensitiveWordsReplace',
       'antigravitySensitivePatternsReplace',
+    ],
+  },
+  {
+    id: 'grp_meta_behavior',
+    sectionId: 'providers',
+    labelKey: 'cfg.grp_meta_behavior',
+    descKey: 'cfg.grp_meta_behavior_desc',
+    variant: 'settings-list',
+    fieldIds: [
+      'metaPoolEnabled',
+      'metaPoolIdleConnTimeout',
+      'metaPoolMaxIdleConnsPerHost',
     ],
   },
   {
@@ -1551,6 +1566,16 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     keywords: ['claude', 'fallback', 'refusal', 'server-side-fallback', 'cloak', 'claude-opus-5-5', 'claude-opus-4-8', 'claude-fable-5-1', 'claude-opus-5'],
   },
   {
+    id: 'claudeUpstreamRequestCompression',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_claude_upstream_request_compression',
+    descKey: 'cfg.f_claude_upstream_request_compression_desc',
+    yamlPath: ['upstream', 'claude', 'upstream-request-compression'],
+    type: 'switch',
+    defaultValue: false,
+    keywords: ['claude', 'compression', 'gzip', 'request', 'anthropic'],
+  },
+  {
     id: 'claudeSessionDatePinDays',
     sectionId: 'providers',
     labelKey: 'cfg.f_claude_session_date_pin',
@@ -1635,6 +1660,16 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'string',
     placeholder: '/path/to/system-prompt-prefix.txt',
     keywords: ['claude', 'cloak', 'system-prompt-prefix-file', 'system prompt', 'prefix', 'file', 'path'],
+  },
+  {
+    id: 'claudeCloakCallerSystemAsReminder',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_claude_cloak_caller_system_as_reminder',
+    descKey: 'cfg.f_claude_cloak_caller_system_as_reminder_desc',
+    yamlPath: ['upstream', 'claude', 'cloak', 'caller-system-as-reminder'],
+    type: 'switch',
+    defaultValue: false,
+    keywords: ['claude', 'cloak', 'caller-system-as-reminder', 'system-reminder', 'system prompt', 'prompt cache', 'cache', 'turn 1', 'turn 2'],
   },
   {
     id: 'claudeDisableCloakingModelList',
@@ -1923,6 +1958,39 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     yamlPath: ['oauth', 'providers', 'google-ultra', 'client-secret'],
     type: 'secret',
     keywords: ['google-ultra', 'google ai ultra', 'google', 'ultra', 'oauth', 'client-secret', 'client secret', 'secret'],
+  },
+  {
+    id: 'metaPoolEnabled',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_meta_pool_enabled',
+    descKey: 'cfg.f_meta_pool_enabled_desc',
+    yamlPath: ['upstream', 'meta', 'connection-pool', 'enabled'],
+    type: 'switch',
+    defaultValue: false,
+    keywords: ['meta', 'muse', 'muse-code', 'connection', 'pool', 'http/1.1', 'keep-alive'],
+  },
+  {
+    id: 'metaPoolIdleConnTimeout',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_meta_pool_idle_timeout',
+    descKey: 'cfg.f_meta_pool_idle_timeout_desc',
+    yamlPath: ['upstream', 'meta', 'connection-pool', 'idle-conn-timeout'],
+    type: 'string',
+    placeholder: '60s',
+    stringValidation: 'trimmed_positive_duration',
+    keywords: ['meta', 'muse', 'muse-code', 'connection', 'pool', 'idle', 'timeout', 'keep-alive'],
+  },
+  {
+    id: 'metaPoolMaxIdleConnsPerHost',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_meta_pool_max_idle',
+    descKey: 'cfg.f_meta_pool_max_idle_desc',
+    yamlPath: ['upstream', 'meta', 'connection-pool', 'max-idle-conns-per-host'],
+    type: 'number',
+    min: Number.MIN_SAFE_INTEGER,
+    precision: 0,
+    defaultValue: 2,
+    keywords: ['meta', 'muse', 'muse-code', 'connection', 'pool', 'idle', 'connections', 'max'],
   },
   {
     id: 'xaiInjectXSearch',

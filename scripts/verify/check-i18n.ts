@@ -371,7 +371,7 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
   }
 
   // Review hints: a translation identical to its most likely origin may simply not be translated yet.
-  const origins: Record<string, string> = { 'zh-Hant': 'zh', ms: 'en', vi: 'en' };
+  const origins: Record<string, string> = { 'zh-Hant': 'zh', ms: 'en', vi: 'en', ru: 'en' };
   for (const [lang, origin] of Object.entries(origins)) {
     const catalog = catalogs.get(lang);
     const base = catalogs.get(origin);

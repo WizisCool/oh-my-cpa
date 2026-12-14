@@ -161,6 +161,52 @@ test('allow_vertex_signatures is gated exclusively to gemini and interactions fa
   );
 });
 
+test('stream_function_call_arguments is gated exclusively to vertex family', () => {
+  const allowed = PROVIDER_FAMILIES
+    .filter((family) => family.behaviorSwitches?.includes('stream_function_call_arguments'))
+    .map((family) => family.id);
+  assert.deepEqual(allowed, ['vertex']);
+  assert.deepEqual(
+    buildBehavior({ ...EMPTY_BEHAVIOR_DRAFT, stream_function_call_arguments: true }, ['stream_function_call_arguments']),
+    { stream_function_call_arguments: true },
+  );
+  assert.equal(
+    countPolicyOverrides(
+      EMPTY_RUNTIME_POLICY_DRAFT,
+      { ...EMPTY_BEHAVIOR_DRAFT, stream_function_call_arguments: true },
+      ['stream_function_call_arguments'],
+    ),
+    1,
+  );
+});
+
+test('http_to_websockets is gated exclusively to codex family and diffs cleanly', () => {
+  const allowed = PROVIDER_FAMILIES
+    .filter((family) => family.behaviorSwitches?.includes('http_to_websockets'))
+    .map((family) => family.id);
+  assert.deepEqual(allowed, ['codex']);
+  assert.deepEqual(
+    buildBehavior({ ...EMPTY_BEHAVIOR_DRAFT, http_to_websockets: true }, ['websockets', 'http_to_websockets']),
+    { websockets: false, http_to_websockets: true },
+  );
+  const opened = readBehaviorDraft({ behavior: { websockets: true, http_to_websockets: false } } as ProviderItem);
+  assert.equal(opened.websockets, true);
+  assert.equal(opened.http_to_websockets, false);
+  assert.equal(buildBehavior(opened, ['websockets', 'http_to_websockets'], opened), undefined);
+  assert.deepEqual(
+    buildBehavior({ ...opened, http_to_websockets: true }, ['websockets', 'http_to_websockets'], opened),
+    { http_to_websockets: true },
+  );
+  assert.equal(
+    countPolicyOverrides(
+      EMPTY_RUNTIME_POLICY_DRAFT,
+      { ...EMPTY_BEHAVIOR_DRAFT, http_to_websockets: true },
+      ['websockets', 'http_to_websockets'],
+    ),
+    1,
+  );
+});
+
 test('disable_image_generation is gated exclusively to codex and preserves group/key diff semantics', () => {
   const allowed = PROVIDER_FAMILIES
     .filter((family) => family.behaviorSwitches?.includes('disable_image_generation'))

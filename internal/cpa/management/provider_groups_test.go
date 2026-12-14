@@ -718,6 +718,127 @@ func TestUpdateConfigAPIKeysAllowVertexSignaturesGroupSemantics(t *testing.T) {
 	})
 }
 
+func TestUpdateConfigAPIKeysStreamFunctionCallArgumentsGroupSemantics(t *testing.T) {
+	t.Parallel()
+	t.Run("vertex_group_inheritance_and_per_key_false_override", func(t *testing.T) {
+		stored := `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":true,"keys":[{"api-key":"k1"},{"api-key":"k2"},{"api-key":"k3","stream-function-call-arguments":false}]}]`
+		runtime := `{"vertex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://vertex.test/v1","stream-function-call-arguments":true},{"api-key":"k2","auth-index":"a2","base-url":"https://vertex.test/v1","stream-function-call-arguments":true},{"api-key":"k3","auth-index":"a3","base-url":"https://vertex.test/v1"}]}`
+		gateway := &groupsGateway{family: string(ConfigFamilyVertex), stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyVertex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !entries[0].StreamFunctionCallArguments || !entries[1].StreamFunctionCallArguments || entries[2].StreamFunctionCallArguments {
+			t.Fatalf("flattened stream-function-call-arguments = [%v, %v, %v], want [true, true, false]",
+				entries[0].StreamFunctionCallArguments, entries[1].StreamFunctionCallArguments, entries[2].StreamFunctionCallArguments)
+		}
+
+		// Editing k1 to false writes an explicit per-key false override inside the true group.
+		entries[0].StreamFunctionCallArguments = false
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyVertex, entries); err != nil {
+			t.Fatal(err)
+		}
+		wantOverride := decodeGroups(t, `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":true,"keys":[{"api-key":"k1","stream-function-call-arguments":false},{"api-key":"k2"},{"api-key":"k3","stream-function-call-arguments":false}]}]`)
+		if !reflect.DeepEqual(gateway.written, wantOverride) {
+			t.Fatalf("per-key false override:\n got: %#v\nwant: %#v", gateway.written, wantOverride)
+		}
+
+		// Turning off the last true key drops the group setting while keeping k3's explicit false pin.
+		entries[1].StreamFunctionCallArguments = false
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyVertex, entries); err != nil {
+			t.Fatal(err)
+		}
+		wantCleared := decodeGroups(t, `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","keys":[{"api-key":"k1"},{"api-key":"k2"},{"api-key":"k3","stream-function-call-arguments":false}]}]`)
+		if !reflect.DeepEqual(gateway.written, wantCleared) {
+			t.Fatalf("all keys false:\n got: %#v\nwant: %#v", gateway.written, wantCleared)
+		}
+	})
+
+	t.Run("explicit_false_key_survives_unrelated_write_and_subsequent_group_enable", func(t *testing.T) {
+		stored := `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":false,"keys":[{"api-key":"k1","stream-function-call-arguments":false},{"api-key":"k2"}]}]`
+		runtime := `{"vertex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://vertex.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://vertex.test/v1"}]}`
+		gateway := &groupsGateway{family: string(ConfigFamilyVertex), stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyVertex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries[1].Headers = map[string]string{"X-Route": "unrelated"}
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyVertex, entries); err != nil {
+			t.Fatal(err)
+		}
+		wantAfterUnrelated := decodeGroups(t, `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","keys":[{"api-key":"k1","stream-function-call-arguments":false},{"api-key":"k2","headers":{"X-Route":"unrelated"}}]}]`)
+		if !reflect.DeepEqual(gateway.written, wantAfterUnrelated) {
+			t.Fatalf("unrelated write dropped explicit false pin:\n got: %#v\nwant: %#v", gateway.written, wantAfterUnrelated)
+		}
+
+		gateway.written[0]["stream-function-call-arguments"] = true
+		promoted, err := json.Marshal(gateway.written)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gateway.stored = string(promoted)
+		reloaded, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyVertex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reloaded[0].StreamFunctionCallArguments {
+			t.Fatalf("k1 unexpectedly inherited group stream-function-call-arguments=true after unrelated write")
+		}
+		if !reloaded[1].StreamFunctionCallArguments {
+			t.Fatalf("k2 failed to inherit group stream-function-call-arguments=true")
+		}
+	})
+
+	t.Run("explicit_false_group_with_true_key_override", func(t *testing.T) {
+		stored := `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":false,"keys":[{"api-key":"k1"},{"api-key":"k2"}]}]`
+		runtime := `{"vertex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://vertex.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://vertex.test/v1"}]}`
+		gateway := &groupsGateway{family: string(ConfigFamilyVertex), stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyVertex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries[0].StreamFunctionCallArguments = true
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyVertex, entries); err != nil {
+			t.Fatal(err)
+		}
+		want := decodeGroups(t, `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":false,"keys":[{"api-key":"k1","stream-function-call-arguments":true},{"api-key":"k2"}]}]`)
+		if !reflect.DeepEqual(gateway.written, want) {
+			t.Fatalf("explicit false group + true override:\n got: %#v\nwant: %#v", gateway.written, want)
+		}
+	})
+
+	t.Run("explicit_false_key_preserved_on_standalone_group_split", func(t *testing.T) {
+		stored := `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":true,"keys":[{"api-key":"k1","stream-function-call-arguments":false},{"api-key":"k2"}]}]`
+		runtime := `{"vertex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://vertex.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://vertex.test/v1","stream-function-call-arguments":true}]}`
+		gateway := &groupsGateway{family: string(ConfigFamilyVertex), stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyVertex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Editing k1's base URL splits it out of the group into a standalone group.
+		// Its explicit per-key false pin must stay on the key itself, not on the new group.
+		entries[0].BaseURL = "https://vertex-split.test/v1"
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyVertex, entries); err != nil {
+			t.Fatal(err)
+		}
+		want := decodeGroups(t, `[
+			{"name":"vertex-stream-2","base-url":"https://vertex-split.test/v1","keys":[{"api-key":"k1","stream-function-call-arguments":false}]},
+			{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":true,"keys":[{"api-key":"k2"}]}
+		]`)
+		if !reflect.DeepEqual(gateway.written, want) {
+			t.Fatalf("standalone split dropped explicit false pin:\n got: %#v\nwant: %#v", gateway.written, want)
+		}
+	})
+}
+
 func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 	t.Parallel()
 	t.Run("enable_key_with_star_only_override_preserves_explicit_empty_over_group_exclusions", func(t *testing.T) {
@@ -982,4 +1103,142 @@ func TestDisableImageGenerationWireAndGroupSemantics(t *testing.T) {
 
 func ptrDisableImageGenMode(m DisableImageGenerationMode) *DisableImageGenerationMode {
 	return &m
+}
+
+func TestClaudeCloakExtrasPreserveCallerSystemAsReminderAcrossGroupUpdates(t *testing.T) {
+	t.Parallel()
+
+	stored := `[{"name":"claude-team","base-url":"https://api.anthropic.com","keys":[` +
+		`{"api-key":"k-false","cloak":{"mode":"auto","caller-system-as-reminder":false}},` +
+		`{"api-key":"k-true","cloak":{"mode":"always","caller-system-as-reminder":true}},` +
+		`{"api-key":"k-inherit","cloak":{"mode":"auto"}},` +
+		`{"api-key":"k-none"}` +
+		`]}]`
+	runtime := `{"claude-api-key":[` +
+		`{"api-key":"k-false","auth-index":"a1","base-url":"https://api.anthropic.com"},` +
+		`{"api-key":"k-true","auth-index":"a2","base-url":"https://api.anthropic.com"},` +
+		`{"api-key":"k-inherit","auth-index":"a3","base-url":"https://api.anthropic.com"},` +
+		`{"api-key":"k-none","auth-index":"a4","base-url":"https://api.anthropic.com"}` +
+		`]}`
+	gateway := &groupsGateway{family: "claude", stored: stored, runtime: runtime}
+	client := newGroupsClient(t, gateway)
+
+	entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyClaude)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Unrelated edit on a sibling key preserves every key's cloak block verbatim,
+	// including explicit caller-system-as-reminder: false vs true vs omitted.
+	entries[3].Headers = map[string]string{"X-Test": "1"}
+	if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyClaude, entries); err != nil {
+		t.Fatal(err)
+	}
+	wantAfterUnrelated := decodeGroups(t, stored)
+	groupKeys(wantAfterUnrelated[0])[3]["headers"] = map[string]any{"X-Test": "1"}
+	if !reflect.DeepEqual(gateway.written, wantAfterUnrelated) {
+		t.Fatalf("unrelated edit altered claude cloak extras:\n got: %#v\nwant: %#v", gateway.written, wantAfterUnrelated)
+	}
+
+	// Splitting a key with explicit caller-system-as-reminder: false into its own
+	// group via BaseURL edit keeps the cloak block on the key, not promoted to group.
+	entries[0].BaseURL = "https://relay.example.com"
+	if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyClaude, entries); err != nil {
+		t.Fatal(err)
+	}
+	wantSplit := decodeGroups(t, `[`+
+		`{"name":"claude-team-2","base-url":"https://relay.example.com","keys":[{"api-key":"k-false","cloak":{"mode":"auto","caller-system-as-reminder":false}}]},`+
+		`{"name":"claude-team","base-url":"https://api.anthropic.com","keys":[`+
+		`{"api-key":"k-true","cloak":{"mode":"always","caller-system-as-reminder":true}},`+
+		`{"api-key":"k-inherit","cloak":{"mode":"auto"}},`+
+		`{"api-key":"k-none","headers":{"X-Test":"1"}}`+
+		`]}`+
+		`]`)
+	if !reflect.DeepEqual(gateway.written, wantSplit) {
+		t.Fatalf("group split altered claude cloak extras:\n got: %#v\nwant: %#v", gateway.written, wantSplit)
+	}
+}
+
+func TestUpdateConfigAPIKeysCodexHTTPToWebsocketsRoundTrip(t *testing.T) {
+	t.Parallel()
+	stored := `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","websockets":true,"http-to-websockets":true},{"api-key":"k2"}]}]`
+	runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://codex.test/v1","websockets":true,"http-to-websockets":true},{"api-key":"k2","auth-index":"a2","base-url":"https://codex.test/v1"}]}`
+	gateway := &groupsGateway{family: string(ConfigFamilyCodex), stored: stored, runtime: runtime}
+	client := newGroupsClient(t, gateway)
+
+	entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !entries[0].HTTPToWebsockets || entries[1].HTTPToWebsockets {
+		t.Fatalf("decoded http-to-websockets = [%v, %v], want [true, false]", entries[0].HTTPToWebsockets, entries[1].HTTPToWebsockets)
+	}
+
+	// Enabling k2 and disabling k1 writes http-to-websockets=true on k2 and omits it on k1.
+	entries[0].HTTPToWebsockets = false
+	entries[1].HTTPToWebsockets = true
+	if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyCodex, entries); err != nil {
+		t.Fatal(err)
+	}
+	want := decodeGroups(t, `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","websockets":true},{"api-key":"k2","http-to-websockets":true}]}]`)
+	if !reflect.DeepEqual(gateway.written, want) {
+		t.Fatalf("regrouped http-to-websockets:\n got: %#v\nwant: %#v", gateway.written, want)
+	}
+}
+
+func TestUpdateConfigAPIKeysCodexHTTPToWebsocketsExplicitFalsePin(t *testing.T) {
+	t.Parallel()
+	t.Run("preserves_explicit_false_on_untouched_sibling_and_clears_on_explicit_edit", func(t *testing.T) {
+		stored := `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","http-to-websockets":false},{"api-key":"k2"}]}]`
+		runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://codex.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://codex.test/v1"}]}`
+		gateway := &groupsGateway{family: string(ConfigFamilyCodex), stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Unrelated positional edit on sibling k2 must keep k1's explicit false pin.
+		entries[1].Headers = map[string]string{"X-Route": "unrelated"}
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyCodex, entries); err != nil {
+			t.Fatal(err)
+		}
+		wantUntouched := decodeGroups(t, `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","http-to-websockets":false},{"api-key":"k2","headers":{"X-Route":"unrelated"}}]}]`)
+		if !reflect.DeepEqual(gateway.written, wantUntouched) {
+			t.Fatalf("unrelated positional write dropped explicit false pin:\n got: %#v\nwant: %#v", gateway.written, wantUntouched)
+		}
+
+		// Explicitly editing k1's http-to-websockets to false clears the marker and omits the key.
+		entries[0].SetHTTPToWebsockets(false)
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyCodex, entries); err != nil {
+			t.Fatal(err)
+		}
+		wantCleared := decodeGroups(t, `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1"},{"api-key":"k2","headers":{"X-Route":"unrelated"}}]}]`)
+		if !reflect.DeepEqual(gateway.written, wantCleared) {
+			t.Fatalf("explicit false edit kept stale pin:\n got: %#v\nwant: %#v", gateway.written, wantCleared)
+		}
+	})
+
+	t.Run("preserves_explicit_false_on_standalone_group_split", func(t *testing.T) {
+		stored := `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","http-to-websockets":false},{"api-key":"k2"}]}]`
+		runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://codex.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://codex.test/v1"}]}`
+		gateway := &groupsGateway{family: string(ConfigFamilyCodex), stored: stored, runtime: runtime}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries[0].BaseURL = "https://codex-split.test/v1"
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyCodex, entries); err != nil {
+			t.Fatal(err)
+		}
+		wantSplit := decodeGroups(t, `[
+			{"name":"codex-ws-2","base-url":"https://codex-split.test/v1","keys":[{"api-key":"k1","http-to-websockets":false}]},
+			{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k2"}]}
+		]`)
+		if !reflect.DeepEqual(gateway.written, wantSplit) {
+			t.Fatalf("standalone split dropped explicit false pin:\n got: %#v\nwant: %#v", gateway.written, wantSplit)
+		}
+	})
 }

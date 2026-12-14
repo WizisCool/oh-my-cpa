@@ -118,7 +118,7 @@ export const PROVIDER_FAMILIES: ProviderFamilyMeta[] = [
     protocolMatchers: ['openai responses', 'response'],
     requiresBaseURL: true,
     supportsErrorRules: true,
-    behaviorSwitches: ['websockets', 'alpha_search', 'codex_cloaking', 'disable_image_generation'],
+    behaviorSwitches: ['websockets', 'http_to_websockets', 'alpha_search', 'codex_cloaking', 'disable_image_generation'],
   },
   {
     id: 'claude',
@@ -203,8 +203,8 @@ export const PROVIDER_FAMILIES: ProviderFamilyMeta[] = [
     baseURLPlaceholder: 'https://example.com',
     protocolMatchers: ['vertex'],
     supportsErrorRules: true,
-    behaviorSwitches: ['interactions', 'openapi', 'openapi_location'],
-    modelOptionFields: ['openapi'],
+    behaviorSwitches: ['interactions', 'stream_function_call_arguments', 'openapi', 'openapi_location'],
+    modelOptionFields: ['openapi', 'max_context_length'],
   },
 ];
 

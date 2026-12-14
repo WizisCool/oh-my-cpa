@@ -10,6 +10,8 @@ import { installOmcApi, json } from './support/omcApi';
 import { openSelect, renderWithOmc } from './support/render';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import { PluginsPage } from '../src/features/plugins/PluginsPage';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { FILTER_GLIDING_LIMIT } from '../src/shared/motion/filter';
 
 const entry: StorePluginItem = {
   store_id: 'registry-source/stable-plugin', source_id: 'registry-source', source_name: 'Publisher registry',
@@ -46,7 +48,7 @@ function Catalog() {
 it('updates catalog display, search and an open confirmation without changing installation identity', async () => {
   const server = installOmcApi();
   server.on('POST', `/management/plugin-store/${entry.id}/install`, () => ({ status: 'ok', id: entry.id, version: entry.version, plugins_enabled: true }));
-  const { container } = renderWithOmc(<ThemeProvider><Catalog /></ThemeProvider>);
+  const { container } = renderWithOmc(<ThemeProvider><Catalog /></ThemeProvider>, { route: '/plugins/store' });
   const storePanel = await waitFor(() => {
     const panel = container.querySelector<HTMLElement>('[data-plugin-panel="store"]');
     expect(panel).not.toBeNull();
@@ -354,7 +356,7 @@ it('installs an OMC-Community plugin in one step, asks a curated one for its id,
   server.on('POST', `/management/plugin-store/${own.id}/install`, () => ({ status: 'ok', id: own.id, version: own.version, plugins_enabled: true }));
   const emptySource = { id: 'empty', name: 'empty.example', url: 'https://empty.example/registry.json', is_official: false, is_omc: false };
   const omcStore: PluginStoreResponse = { ...store, sources: [omcSource, emptySource], plugins: [curated, own, entry] };
-  const { container, unmount } = renderWithOmc(<ThemeProvider><PluginStorePanel store={omcStore} isLoading={false} isDemo={false} onRefresh={() => {}} isRefreshing={false} onManage={() => {}} onOpenSettings={() => {}} /></ThemeProvider>);
+  const { container, unmount } = renderWithOmc(<ThemeProvider><PluginStorePanel store={omcStore} isLoading={false} isDemo={false} onRefresh={() => {}} isRefreshing={false} onManage={() => {}} onOpenSettings={() => {}} /></ThemeProvider>, { route: '/plugins/store' });
   const showcase = await waitFor(() => container.querySelector<HTMLElement>('[data-store-source="omc"]')!);
   const orgLink = within(showcase).getByRole('link', { name: 'OMC-Community' });
   expect(orgLink.getAttribute('href')).toBe('https://github.com/omc-community');
@@ -393,7 +395,7 @@ it('installs an OMC-Community plugin in one step, asks a curated one for its id,
   // Switched off, the section offers the switch rather than sending the operator elsewhere.
   unmount();
   server.state.preferences.omc_plugin_source_enabled = false;
-  renderWithOmc(<ThemeProvider><PluginStorePanel store={{ ...store, plugins: [entry] }} isLoading={false} isDemo={false} onRefresh={() => {}} isRefreshing={false} onManage={() => {}} onOpenSettings={() => {}} /></ThemeProvider>);
+  renderWithOmc(<ThemeProvider><PluginStorePanel store={{ ...store, plugins: [entry] }} isLoading={false} isDemo={false} onRefresh={() => {}} isRefreshing={false} onManage={() => {}} onOpenSettings={() => {}} /></ThemeProvider>, { route: '/plugins/store' });
   fireEvent.click(await screen.findByRole('button', { name: (name) => name.replace(/\s/g, '') === t('plugin.omc_source_enable').replace(/\s/g, '') }));
   await waitFor(() => expect(server.preferenceWrites()).toEqual([{ key: 'omc_plugin_source_enabled', value: true }]));
 });
@@ -437,4 +439,61 @@ it('opens an installed plugin\'s settings from the store without leaving it', as
   expect(container.querySelector('[data-plugin-panel="store"]')).not.toBeNull();
   // The modal drawer hides the page from assistive technology; the page underneath is still the store.
   expect(screen.getByRole('heading', { level: 1, name: t('nav.plugin_store'), hidden: true })).toBeTruthy();
+});
+
+it('opens a registry from its shelf as a step that Back takes back to the whole store', async () => {
+  const t = makeT('en');
+  installOmcApi();
+  const officialSource = { id: 'official', name: 'official', url: 'https://official.example/registry.json', is_official: true, is_omc: false };
+  const listed = Array.from({ length: 10 }, (_, index): StorePluginItem => ({
+    ...entry, locales: undefined, store_id: `official/p${index}`, source_id: 'official', source_name: 'official',
+    id: `p${index}`, name: `Listed ${index}`, is_official: true,
+  }));
+  function Back() {
+    const navigate = useNavigate();
+    const location = useLocation();
+    return <button type="button" data-location={`${location.pathname}${location.search}`} onClick={() => navigate(-1)}>Back</button>;
+  }
+  const { container } = renderWithOmc(
+    <ThemeProvider>
+      <PluginStorePanel store={{ ...store, sources: [officialSource], plugins: listed, total: listed.length }} isLoading={false} isDemo={false} onRefresh={() => {}} isRefreshing={false} onManage={() => {}} onOpenSettings={() => {}} />
+      <Back />
+    </ThemeProvider>,
+    { route: '/plugins/store' },
+  );
+  const cards = () => container.querySelectorAll('[data-store-source="official"] [data-plugin-id]').length;
+  const more = await screen.findByRole('button', { name: new RegExp(t('plugin.section_more')) });
+  expect(cards()).toBe(7);
+
+  fireEvent.click(more);
+  await waitFor(() => expect(cards()).toBe(10));
+  // The cards past the shelf are dealt out of the deck's cell, the first of them at once.
+  const dealt = () => [...container.querySelectorAll<HTMLElement>('[data-plugin-id]')].filter((card) => card.style.getPropertyValue('--deal-order') !== '');
+  expect(dealt().map((card) => card.style.getPropertyValue('--deal-order'))).toEqual(['0', '1', '2']);
+  const back = screen.getByRole('button', { name: 'Back' });
+  expect(back.getAttribute('data-location')).toBe('/plugins/store?source=official');
+
+  fireEvent.click(back);
+  await waitFor(() => expect(cards()).toBe(7));
+  expect(back.getAttribute('data-location')).toBe('/plugins/store');
+  expect(screen.getByRole('button', { name: new RegExp(t('plugin.section_more')) })).toBeTruthy();
+});
+
+it('lands a registry too long to glide without dealing its cards', async () => {
+  const t = makeT('en');
+  installOmcApi();
+  const officialSource = { id: 'official', name: 'official', url: 'https://official.example/registry.json', is_official: true, is_omc: false };
+  const listed = Array.from({ length: FILTER_GLIDING_LIMIT + 1 }, (_, index): StorePluginItem => ({
+    ...entry, locales: undefined, store_id: `official/p${index}`, source_id: 'official', source_name: 'official',
+    id: `p${index}`, name: `Listed ${index}`, is_official: true,
+  }));
+  const { container } = renderWithOmc(
+    <ThemeProvider>
+      <PluginStorePanel store={{ ...store, sources: [officialSource], plugins: listed, total: listed.length }} isLoading={false} isDemo={false} onRefresh={() => {}} isRefreshing={false} onManage={() => {}} onOpenSettings={() => {}} />
+    </ThemeProvider>,
+    { route: '/plugins/store' },
+  );
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(t('plugin.section_more')) }));
+  await waitFor(() => expect(container.querySelectorAll('[data-plugin-id]')).toHaveLength(FILTER_GLIDING_LIMIT + 1));
+  expect([...container.querySelectorAll<HTMLElement>('[data-plugin-id]')].some((card) => card.style.getPropertyValue('--deal-order') !== '')).toBe(false);
 });

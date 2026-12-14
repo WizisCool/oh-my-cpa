@@ -2291,6 +2291,19 @@ func applyRawGroupPolicy(rawGroup map[string]any, policy providerPolicyEdit, leg
 			delete(rawGroup, "allow-vertex-signatures")
 		}
 	}
+	if policy.behavior != nil && policy.behavior.StreamFunctionCallArguments != nil && policy.capabilities.hasStreamFunctionCallArguments {
+		if *policy.behavior.StreamFunctionCallArguments {
+			rawGroup["stream-function-call-arguments"] = true
+		} else {
+			delete(rawGroup, "stream-function-call-arguments")
+		}
+	}
+	if policy.behavior != nil && policy.behavior.Websockets != nil && !*policy.behavior.Websockets {
+		delete(rawGroup, "websockets")
+	}
+	if policy.behavior != nil && policy.behavior.HTTPToWebsockets != nil && !*policy.behavior.HTTPToWebsockets {
+		delete(rawGroup, "http-to-websockets")
+	}
 	if policy.behavior != nil && policy.behavior.DisableImageGeneration != "" && policy.capabilities.hasDisableImageGeneration {
 		if mode, ok := parseDisableImageGenerationOverride(policy.behavior.DisableImageGeneration); ok {
 			if mode == nil {
@@ -2328,6 +2341,7 @@ func inheritRawKeyBehavior(dst, anchor map[string]any) {
 	for _, field := range []string{
 		"alpha-search",
 		"websockets",
+		"http-to-websockets",
 		"disable-codex-cloaking",
 		"rebuild-mid-system-message",
 		"native-tool-search",
@@ -2358,6 +2372,13 @@ func applyRawKeyBehavior(rawKey map[string]any, policy providerPolicyEdit) {
 			rawKey["websockets"] = true
 		} else {
 			delete(rawKey, "websockets")
+		}
+	}
+	if behavior.HTTPToWebsockets != nil {
+		if *behavior.HTTPToWebsockets {
+			rawKey["http-to-websockets"] = true
+		} else {
+			delete(rawKey, "http-to-websockets")
 		}
 	}
 	if behavior.CodexCloaking != "" {

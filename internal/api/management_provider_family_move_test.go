@@ -530,6 +530,110 @@ func TestProviderProtocolChangeCarriesOrStripsAllowVertexSignatures(t *testing.T
 	})
 }
 
+func TestProviderProtocolChangeHandlesVertexStreamArgsAndContextLength(t *testing.T) {
+	t.Parallel()
+	t.Run("vertex_to_gemini_strips_stream_args_and_keeps_max_context_length", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		*fixture.state.providerList("vertex") = []map[string]any{{
+			"api-key":                        "sk-vx-1",
+			"auth-index":                     "vx-1",
+			"base-url":                       "https://relay.test/v1",
+			"stream-function-call-arguments": true,
+			"models": []any{map[string]any{
+				"name": "gemini-2.5-pro", "alias": "pro", "openapi": true, "max-context-length": float64(400000),
+			}},
+		}}
+		fixture.state.mu.Unlock()
+
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/vertex-0",
+			`{"family":"gemini","name":"Gemini Relay","base_url":"https://relay.test/v1","model_entries":[{"name":"gemini-2.5-pro","alias":"pro"}]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("vertex -> gemini failed: %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		geminiEntries := *fixture.state.providerList("gemini")
+		moved := geminiEntries[len(geminiEntries)-1]
+		fixture.state.mu.Unlock()
+		if _, has := moved["stream-function-call-arguments"]; has {
+			t.Fatalf("moved gemini key = %#v, want stream-function-call-arguments stripped", moved)
+		}
+		model := storedModel(t, moved, "gemini-2.5-pro")
+		if model["max-context-length"] != float64(400000) {
+			t.Fatalf("moved model = %#v, want max-context-length preserved", model)
+		}
+		if _, has := model["openapi"]; has {
+			t.Fatalf("moved model = %#v, want vertex-only openapi stripped", model)
+		}
+	})
+
+	t.Run("grouped_vertex_to_claude_strips_stream_args_and_gemini_to_vertex_sets_it", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"vertex": {{
+				"name":                           "vx-team",
+				"base-url":                       "https://vx.test/v1",
+				"stream-function-call-arguments": true,
+				"keys": []any{
+					map[string]any{"api-key": "vk-1", "stream-function-call-arguments": true},
+					map[string]any{"api-key": "vk-2", "stream-function-call-arguments": false},
+				},
+			}},
+		}
+		*fixture.state.providerList("vertex") = flattenGroups("vertex", fixture.state.storedGroups["vertex"], []map[string]any{
+			{"api-key": "vk-1", "auth-index": "va-1"},
+			{"api-key": "vk-2", "auth-index": "va-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/vertex-0?connection=true",
+			`{"family":"claude","name":"Claude Moved","base_url":"https://vx.test/v1","expected_auth_indexes":["va-1","va-2"],"keys":[{"source_index":0,"api_key":""},{"source_index":1,"api_key":""}]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("vertex -> claude grouped move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		claudeGroups := fixture.state.storedGroups["claude"]
+		fixture.state.mu.Unlock()
+		movedGroup := claudeGroups[len(claudeGroups)-1]
+		if _, has := movedGroup["stream-function-call-arguments"]; has {
+			t.Fatalf("claude group retained stream-function-call-arguments: %#v", movedGroup)
+		}
+		for idx, rawKey := range anyList(movedGroup["keys"]) {
+			if _, has := rawKey.(map[string]any)["stream-function-call-arguments"]; has {
+				t.Fatalf("claude key %d retained stream-function-call-arguments: %#v", idx, rawKey)
+			}
+		}
+
+		// Moving claude -> vertex honors behavior.stream_function_call_arguments=true and keeps max-context-length.
+		fixture.state.mu.Lock()
+		claudeEntries := *fixture.state.providerList("claude")
+		expectedAuths := []string{
+			claudeEntries[len(claudeEntries)-2]["auth-index"].(string),
+			claudeEntries[len(claudeEntries)-1]["auth-index"].(string),
+		}
+		fixture.state.mu.Unlock()
+		moveBackBody := fmt.Sprintf(
+			`{"family":"vertex","name":"Vertex Back","base_url":"https://vx.test/v1","expected_auth_indexes":[%q,%q],"behavior":{"stream_function_call_arguments":true},"model_entries":[{"name":"gemini-2.5-pro","alias":"pro","options":{"max_context_length":400000}}],"keys":[{"source_index":0,"api_key":""}]}`,
+			expectedAuths[0], expectedAuths[1],
+		)
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/claude-1?connection=true", moveBackBody)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("claude -> vertex grouped move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		vertexGroups := fixture.state.storedGroups["vertex"]
+		fixture.state.mu.Unlock()
+		vertexGroup := vertexGroups[len(vertexGroups)-1]
+		if vertexGroup["stream-function-call-arguments"] != true {
+			t.Fatalf("vertex group = %#v, want stream-function-call-arguments=true", vertexGroup)
+		}
+		if model := storedModel(t, vertexGroup, "gemini-2.5-pro"); model["max-context-length"] != float64(400000) {
+			t.Fatalf("vertex model = %#v, want max-context-length=400000", model)
+		}
+	})
+}
+
 func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
 	t.Parallel()
 	t.Run("openai_compat_multi_key_to_codex_stays_one_group_and_checks_auth_indexes", func(t *testing.T) {
@@ -1329,6 +1433,56 @@ func TestProviderProtocolChangeStripsOrAppliesCodexDisableImageGeneration(t *tes
 		}
 		if _, has := movedKeys[1].(map[string]any)["disable-image-generation"]; has {
 			t.Fatalf("moved key 1 unexpectedly got override: %#v", movedKeys[1])
+		}
+	})
+
+	t.Run("grouped_codex_to_xai_strips_http_to_websockets", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"codex": {{
+				"name":               "codex-ws",
+				"base-url":           "https://relay.example.test/v1",
+				"http-to-websockets": true,
+				"keys": []any{
+					map[string]any{"api-key": "sk-cx-1", "websockets": true, "http-to-websockets": true},
+					map[string]any{"api-key": "sk-cx-2", "http-to-websockets": true},
+				},
+			}},
+		}
+		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "sk-cx-1", "auth-index": "cx-1"},
+			{"api-key": "sk-cx-2", "auth-index": "cx-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		// Moving codex -> xai with http_to_websockets in request payload must fail 400 before CPA writes.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"xai","name":"Moved xAI","base_url":"https://relay.example.test/v1","expected_auth_indexes":["cx-1","cx-2"],"behavior":{"http_to_websockets":true}}`)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("codex->xai with http_to_websockets = %d %s, want 400", resp.StatusCode, payload)
+		}
+
+		// Valid move codex -> xai strips http-to-websockets from both group and keys.
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/codex-0?connection=true",
+			`{"family":"xai","name":"Moved xAI","base_url":"https://relay.example.test/v1","expected_auth_indexes":["cx-1","cx-2"],"behavior":{"websockets":true},"keys":[{"api_key":"","source_index":0},{"api_key":"","source_index":1}]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("codex->xai move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		xaiGroups := fixture.state.storedGroups["xai"]
+		fixture.state.mu.Unlock()
+		movedGroup := xaiGroups[len(xaiGroups)-1]
+		if _, has := movedGroup["http-to-websockets"]; has {
+			t.Fatalf("xai group retained http-to-websockets: %#v", movedGroup)
+		}
+		for i, rawKey := range anyList(movedGroup["keys"]) {
+			if _, has := rawKey.(map[string]any)["http-to-websockets"]; has {
+				t.Fatalf("xai key %d retained http-to-websockets: %#v", i, rawKey)
+			}
+			if rawKey.(map[string]any)["websockets"] != true {
+				t.Fatalf("xai key %d = %#v, want websockets=true preserved from target behavior", i, rawKey)
+			}
 		}
 	})
 }

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import {
   BOARD_METRIC_KIND,
+  RANKING_PAGE_SIZE,
   computePreviewModelShares,
   computeRankingMetricRatio,
+  createRankingMetricRatioFn,
   describeRankingRollover,
   describeRankingWindow,
   filterRankingEntries,
@@ -16,8 +18,12 @@ import {
   formatRankingMetric,
   formatRankingPercent,
   formatRankingUTCDay,
+  hasRankingSnapshotMismatch,
   indexRankingReadings,
   isRankingBoard,
+  mergeRankingLeaderboardPages,
+  mergeRefreshedRankingPages,
+  nextRankingPageOffset,
   rankingNeighborGap,
   rankingTopPercent,
   isRankingPeriod,
@@ -260,4 +266,132 @@ test('resolveRankingClient resolves known client slugs including ECPA aliases an
   assert.equal(resolveRankingClient('ecpa'), ecpa);
   assert.equal(resolveRankingClient('homelab-panel'), undefined);
   assert.equal(resolveRankingClient('toString'), undefined);
+});
+
+test('rankingNeighborGap supports fallback neighbor on top-50 sliced boards and ratio factory matches computeRankingMetricRatio', () => {
+  assert.equal(RANKING_PAGE_SIZE, 50);
+  const entry = (client_id: string, rank: number, metric: string): RankingLeaderboardEntry => ({
+    rank, client_id, display_name: client_id, avatar_id: '1', metric,
+  });
+  const top50 = Array.from({ length: 50 }, (_, i) => entry(`c_${i + 1}`, i + 1, String((100 - i) * 1000)));
+  const mine = entry('c_75', 75, '25000');
+  const above = entry('c_74', 74, '26000');
+  assert.deepEqual(rankingNeighborGap(top50, 'c_75', 'usage', mine, above), {
+    kind: 'behind',
+    neighbor: above,
+    gap: '1000',
+  });
+  assert.equal(rankingNeighborGap(top50, 'c_75', 'usage', mine, null), null);
+
+  const usageRatio = createRankingMetricRatioFn('usage', '2305843009213693952');
+  assert.equal(usageRatio('1152921504606846976'), computeRankingMetricRatio('1152921504606846976', 'usage', '2305843009213693952'));
+  const costRatio = createRankingMetricRatioFn('cost', '1234.50');
+  assert.equal(costRatio('617.25'), 0.5);
+  const ttftRatio = createRankingMetricRatioFn('ttft', '200.00');
+  assert.equal(ttftRatio('400.00'), 0.5);
+});
+
+test('nextRankingPageOffset and mergeRankingLeaderboardPages handle paged infinite scroll, shifted ranks, and static exports', () => {
+  const mkEntry = (rank: number, id = `c_${rank}`): RankingLeaderboardEntry => ({
+    rank, client_id: id, display_name: id, avatar_id: '1', metric: String((200 - rank) * 100),
+  });
+  const mkPage = (entries: RankingLeaderboardEntry[], total: number): RankingLeaderboardResponse => ({
+    board: 'usage',
+    period: 'today',
+    start: '2026-04-20',
+    end: '2026-04-21',
+    generated_at: '2026-04-20T12:00:00Z',
+    total_entries: total,
+    entries,
+  });
+
+  const page0 = mkPage(Array.from({ length: 50 }, (_, i) => mkEntry(i + 1)), 120);
+  assert.equal(nextRankingPageOffset(page0, [page0], 0, 50), 50);
+
+  // Page 1 overlaps client c_50 due to rank shift between fetches; merge deduplicates cleanly.
+  const page1 = mkPage([mkEntry(50, 'c_50'), ...Array.from({ length: 49 }, (_, i) => mkEntry(i + 51))], 120);
+  assert.equal(nextRankingPageOffset(page1, [page0, page1], 50, 50), 100);
+  const merged = mergeRankingLeaderboardPages([page0, page1]);
+  assert.equal(merged?.entries.length, 99);
+  assert.equal(merged?.total_entries, 120);
+
+  // Short final page stops infinite scroll.
+  const page2 = mkPage(Array.from({ length: 20 }, (_, i) => mkEntry(i + 101)), 120);
+  assert.equal(nextRankingPageOffset(page2, [page0, page1, page2], 100, 50), undefined);
+
+  // Static/demo response returning all rows at once stops on page 0.
+  const demoFull = mkPage(Array.from({ length: 50 }, (_, i) => mkEntry(i + 1)), 50);
+  assert.equal(nextRankingPageOffset(demoFull, [demoFull], 0, 50), undefined);
+
+  // Guard against mock/static server that repeats page 0 despite offset.
+  assert.equal(nextRankingPageOffset(page0, [page0, page0], 50, 50), undefined);
+
+  // Pages from a newer upstream snapshot must not be stitched onto page 0.
+  const newerSnapshotPage1: RankingLeaderboardResponse = {
+    ...page1,
+    generated_at: '2026-04-20T12:05:00Z',
+  };
+  assert.equal(hasRankingSnapshotMismatch([page0, page1]), false);
+  assert.equal(hasRankingSnapshotMismatch([page0, newerSnapshotPage1]), true);
+  assert.equal(nextRankingPageOffset(newerSnapshotPage1, [page0, newerSnapshotPage1], 50, 50), undefined);
+  assert.equal(mergeRankingLeaderboardPages([page0, newerSnapshotPage1]), page0);
+
+  // Content-derived snapshot_version catches standings changes even when generated_at is reused.
+  const versionedPage0: RankingLeaderboardResponse = { ...page0, snapshot_version: 'snap-v1' };
+  const versionedPage1Same: RankingLeaderboardResponse = { ...page1, snapshot_version: 'snap-v1' };
+  const versionedPage1Changed: RankingLeaderboardResponse = { ...page1, snapshot_version: 'snap-v2' };
+  assert.equal(hasRankingSnapshotMismatch([versionedPage0, versionedPage1Same]), false);
+  assert.equal(hasRankingSnapshotMismatch([versionedPage0, versionedPage1Changed]), true);
+  assert.equal(mergeRankingLeaderboardPages([versionedPage0, versionedPage1Changed]), versionedPage0);
+
+  // Refresh retains loaded tail pages and offsets when the snapshot is unchanged, propagates
+  // updated/cleared reader metadata onto retained tails, and resets when the snapshot changes.
+  const boundPage0: RankingLeaderboardResponse = {
+    ...versionedPage0,
+    my_client_id: 'c_75',
+    my_entry: mkEntry(75),
+    my_neighbor: mkEntry(74),
+  };
+  const boundPage1: RankingLeaderboardResponse = {
+    ...versionedPage1Same,
+    my_client_id: 'c_75',
+    my_entry: mkEntry(75),
+    my_neighbor: mkEntry(74),
+  };
+  const refreshedSame = mergeRefreshedRankingPages(
+    { pages: [boundPage0, boundPage1], pageParams: [0, 50] },
+    { ...versionedPage0, my_client_id: 'c_1', my_entry: mkEntry(1), my_neighbor: mkEntry(2) },
+    false,
+  );
+  assert.deepEqual(refreshedSame.pageParams, [0, 50]);
+  assert.equal(refreshedSame.pages.length, 2);
+  assert.equal(refreshedSame.pages[0]?.my_client_id, 'c_1');
+  assert.equal(refreshedSame.pages[1]?.entries, boundPage1.entries);
+  const mergedRefreshedSame = mergeRankingLeaderboardPages(refreshedSame.pages);
+  assert.equal(mergedRefreshedSame?.my_client_id, 'c_1');
+  assert.equal(mergedRefreshedSame?.my_entry?.rank, 1);
+  assert.equal(mergedRefreshedSame?.entries.length, 99);
+
+  // Clearing reader binding in another tab must clear stale reader metadata on retained tail pages.
+  const refreshedUnbound = mergeRefreshedRankingPages(
+    { pages: [boundPage0, boundPage1], pageParams: [0, 50] },
+    { ...versionedPage0, my_client_id: undefined, my_entry: undefined, my_neighbor: undefined },
+    false,
+  );
+  assert.deepEqual(refreshedUnbound.pageParams, [0, 50]);
+  assert.equal(refreshedUnbound.pages.length, 2);
+  const mergedRefreshedUnbound = mergeRankingLeaderboardPages(refreshedUnbound.pages);
+  assert.equal(mergedRefreshedUnbound?.my_client_id, undefined);
+  assert.equal(mergedRefreshedUnbound?.my_entry, undefined);
+  assert.equal(mergedRefreshedUnbound?.my_neighbor, undefined);
+  assert.equal(mergedRefreshedUnbound?.entries.length, 99);
+
+  const refreshedChanged = mergeRefreshedRankingPages(
+    { pages: [versionedPage0, versionedPage1Same], pageParams: [0, 50] },
+    { ...versionedPage0, snapshot_version: 'snap-v2' },
+    false,
+  );
+  assert.deepEqual(refreshedChanged.pageParams, [0]);
+  assert.equal(refreshedChanged.pages.length, 1);
+  assert.equal(refreshedChanged.pages[0]?.snapshot_version, 'snap-v2');
 });
