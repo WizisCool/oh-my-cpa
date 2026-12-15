@@ -8,6 +8,7 @@ import { parseDocument } from 'yaml';
 
 import { getFieldSemanticValue, isConfigSemanticallyEqual, updateFieldWithBaseline } from '../../src/features/config/components/configDirty.ts';
 import { computeConfigChanges, rebaseDraft } from '../../src/features/config/components/configPatch.ts';
+import { visualDiff } from '../../src/features/config/components/configDiff.ts';
 import {
   findRe2PatternProblem,
   patternRulesRowsToWire,
@@ -2718,4 +2719,61 @@ test('Meta upstream connection pool computes sparse patches and rebases cleanly 
   assert.equal(rebased.getIn(enabled.yamlPath), true);
   assert.equal(rebased.hasIn(idleTimeout.yamlPath), false);
   assert.equal(rebased.getIn(maxIdle.yamlPath), 0);
+});
+
+test('visualDiff masks replaced, added, context, collection, and proxy credentials without altering non-secret diffs', () => {
+  const baseline = parseDocument([
+    'server:',
+    '  port: 8317',
+    '  github-token: __OMCPA_UNCHANGED__',
+    'requests:',
+    '  proxy-url: http://proxy.example:3128',
+    'oauth:',
+    '  providers:',
+    '    google-ultra:',
+    '      client-id: pub-client',
+    '      client-secret: __OMCPA_UNCHANGED__',
+    'upstream:',
+    '  codex:',
+    '    live-media-relay:',
+    '      ice-servers:',
+    '        - urls:',
+    '            - turn:relay.example:3478',
+    '          username: __OMCPA_UNCHANGED__',
+    '          credential: __OMCPA_UNCHANGED__',
+    '',
+  ].join('\n'));
+
+  const diff = visualDiff(baseline, [
+    { path: ['server', 'port'], value: 8318 },
+    { path: ['requests', 'proxy-url'], value: 'http://user:proxy-pass@proxy.example:3128?token=qsecret' },
+    { path: ['oauth', 'providers', 'google-ultra', 'client-secret'], value: 'GOCSPX-plain-secret' },
+    {
+      path: ['upstream', 'codex', 'live-media-relay', 'ice-servers'],
+      value: [
+        { urls: ['turn:relay.example:3478'], username: '__OMCPA_UNCHANGED__', credential: 'turn-plain-secret' },
+      ],
+    },
+  ]);
+
+  const allText = diff.hunks.flat().map((line) => `${line.kind}:${line.text}`).join('\n');
+  assert.ok(allText.includes('removed:  port: 8317'));
+  assert.ok(allText.includes('added:  port: 8318'));
+  assert.ok(allText.includes('context:  github-token: ••••••••'));
+  assert.ok(allText.includes('added:  proxy-url: http://••••••••@proxy.example:3128?••••••••'));
+  assert.ok(allText.includes('removed:      client-secret: ••••••••'));
+  assert.ok(allText.includes('added:      client-secret: ••••••••'));
+  assert.ok(allText.includes('context:          username: ••••••••'));
+  assert.ok(allText.includes('removed:          credential: ••••••••'));
+  assert.ok(allText.includes('added:          credential: ••••••••'));
+  for (const leaked of ['GOCSPX-plain-secret', 'turn-plain-secret', 'proxy-pass', 'qsecret', '__OMCPA_UNCHANGED__']) {
+    assert.ok(!allText.includes(leaked), `preview leaked ${leaked}:\n${allText}`);
+  }
+
+  // Non-map baselines and duplicate object references in a patch never throw or emit YAML anchors.
+  const shared = { name: 'gpt-5' };
+  const scalarDiff = visualDiff(parseDocument('scalar-baseline'), [{ path: ['items'], value: [shared, shared] }]);
+  const scalarText = scalarDiff.hunks.flat().map((line) => line.text).join('\n');
+  assert.ok(scalarText.includes('name: gpt-5'));
+  assert.ok(!scalarText.includes('&a1'));
 });

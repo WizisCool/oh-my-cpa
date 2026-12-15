@@ -52,8 +52,8 @@ del.line { background: color-mix(in srgb, var(--danger) 12%, transparent); }
   font-weight: 600;
 }
 
-.added, ins .sign { color: var(--success); }
-.removed, del .sign { color: var(--danger); }
+.added, ins .sign { color: color-mix(in srgb, var(--success) var(--status-ink-share), var(--fg)); }
+.removed, del .sign { color: color-mix(in srgb, var(--danger) var(--status-ink-share), var(--fg)); }
 ins .sign::before { content: '+'; }
 del .sign::before { content: '−'; }
 

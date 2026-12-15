@@ -1344,7 +1344,8 @@ describe('Config form-grid layout separation', () => {
       });
       fireEvent.keyDown(window, { key: 's', ctrlKey: true });
       const review = await screen.findByRole('dialog');
-      expect(review.querySelector('ins code')?.textContent).toContain('client-secret:');
+      expect(review.querySelector('ins code')?.textContent).toContain('client-secret: ••••••••');
+      expect(review.textContent).not.toContain('GOCSPX-new-secret');
       await act(async () => { fireEvent.click(within(review).getByRole('button', { name: 'Save' })); });
       expect(patchSpy).toHaveBeenCalledWith(
         [{ path: ['oauth', 'providers', 'google-ultra', 'client-secret'], value: 'GOCSPX-new-secret' }],
