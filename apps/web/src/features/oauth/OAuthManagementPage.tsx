@@ -700,6 +700,7 @@ export const OAuthManagementPage: React.FC = () => {
     pluginTitles,
     reorder: sectionOrder.reorder,
     isOverlayBlocked: hasActiveOverlay,
+    isSelectionDisabled: !isViewLoaded,
   };
   const clearSelection = () => {
     selectionAnchor.current = null;

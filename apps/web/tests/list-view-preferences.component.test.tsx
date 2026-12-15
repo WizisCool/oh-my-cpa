@@ -232,6 +232,58 @@ describe('list view preference persistence', () => {
     expect(api.state.preferences.oauth_management_view_v1).toEqual({ provider: 'codex', pageSize: 24, status: 'disabled', quota: 'all', sort: 'name-desc' });
   });
 
+  it('rolls back every rejected view param when queued OAuth preference writes fail', async () => {
+    api.state.preferences.oauth_management_view_v1 = {
+      provider: 'codex',
+      pageSize: 12,
+      layout: 'list',
+      status: 'all',
+      quota: 'all',
+      sort: 'custom',
+    };
+    const firstView = mount(<OAuthView />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Select Antigravity' }) as HTMLButtonElement).disabled).toBe(false));
+
+    // Queue provider then layout while the first PUT is still pending; reject both.
+    const firstWrite = api.hold('PUT', /^\/preferences\/oauth_management_view_v1$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Select Antigravity' }));
+    await firstWrite.arrived;
+    expect(readView()).toMatchObject({ provider: 'antigravity', layout: 'list' });
+
+    refuseWrites();
+    fireEvent.click(screen.getByRole('button', { name: 'Cards OAuth' }));
+    expect(readView()).toMatchObject({ provider: 'antigravity', layout: 'cards' });
+
+    await act(async () => { firstWrite.release(json({ error: 'write_busy' }, 503)); });
+    await waitFor(() => expect(readView()).toMatchObject({ provider: 'codex', layout: 'list' }));
+    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex', layout: 'list' });
+    firstView.unmount();
+
+    // When the first queued write succeeds and only the second fails, retain the first confirmed value.
+    api = installOmcApi();
+    api.state.preferences.oauth_management_view_v1 = {
+      provider: 'codex',
+      pageSize: 12,
+      layout: 'list',
+      status: 'all',
+      quota: 'all',
+      sort: 'custom',
+    };
+    mount(<OAuthView />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Select Antigravity' }) as HTMLButtonElement).disabled).toBe(false));
+    const okWrite = api.hold('PUT', /^\/preferences\/oauth_management_view_v1$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Select Antigravity' }));
+    const firstReq = await okWrite.arrived;
+    refuseWrites();
+    fireEvent.click(screen.getByRole('button', { name: 'Cards OAuth' }));
+    await act(async () => {
+      api.state.preferences.oauth_management_view_v1 = firstReq.body;
+      okWrite.release(json({ key: 'oauth_management_view_v1', value: firstReq.body }));
+    });
+    await waitFor(() => expect(readView()).toMatchObject({ provider: 'antigravity', layout: 'list' }));
+    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'antigravity', layout: 'list' });
+  });
+
   for (const route of ['/', '/?preset=24h&model=linked-model']) {
     it(`restores request grouping and advanced filters after remount from ${route}`, async () => {
       const first = mount(<RequestView />, route);

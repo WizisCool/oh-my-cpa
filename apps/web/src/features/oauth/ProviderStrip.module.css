@@ -42,9 +42,14 @@
   transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
 }
 
-.tab:hover {
+.tab:hover:not(:disabled) {
   background: color-mix(in srgb, var(--fg) 5%, transparent);
   color: var(--fg);
+}
+
+.tab:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 
 .tab:focus-visible {
@@ -124,9 +129,14 @@
   transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
 }
 
-.item-button:hover {
+.item-button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--fg) 5%, transparent);
   color: var(--fg);
+}
+
+.item-button:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 
 .item-button:focus-visible {

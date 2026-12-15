@@ -148,12 +148,12 @@ export const DEFAULT_OAUTH_MANAGEMENT_VIEW: OAuthManagementViewPreference = {
   sort: DEFAULT_OAUTH_SORT,
 };
 
-const VIEW_PREFERENCE_QUERY_KEYS = ['provider', 'status', 'quota', 'sort', 'page_size', 'layout'] as const;
+export const OAUTH_VIEW_PREFERENCE_QUERY_KEYS = ['provider', 'status', 'quota', 'sort', 'page_size', 'layout'] as const;
 
 export function hasOAuthManagementViewChange(
   changes: Record<string, string | number | null | undefined>,
 ): boolean {
-  return VIEW_PREFERENCE_QUERY_KEYS.some((key) => key in changes);
+  return OAUTH_VIEW_PREFERENCE_QUERY_KEYS.some((key) => key in changes);
 }
 
 /**
