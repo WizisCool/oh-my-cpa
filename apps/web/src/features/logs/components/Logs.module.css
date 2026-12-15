@@ -1,3 +1,18 @@
+/* Let the portalled gateway panel fill the same slot as the service panel. */
+.panel-host,
+.panel-host > div {
+  display: contents;
+}
+
+.panel,
+.panel :global([data-slot='tabs']),
+.panel :global([data-slot='tabs-content']:not([hidden])),
+.panel :global(.logs-tail) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
 .panel {
   position: relative;
   min-width: 0;
@@ -99,59 +114,32 @@
   position: fixed;
   inset: 0;
   z-index: 900;
-  display: flex;
-  flex-direction: column;
+  overflow: auto;
   padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   background: var(--bg);
 }
 
-.panel-fullscreen :global([data-slot='tabs']),
-.panel-fullscreen :global([data-slot='tabs-content']) {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.panel-fullscreen :global(.logs-tail) {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-
+/* `.log-list` (`flex: 1 1 0px; overflow: auto`) already caps its ancestors' automatic min-height to
+   `6lh`, so normal viewports scroll inside the list while short screens scroll the panel with
+   `.logs-tail` (and `.logs-jump`) still sized to the list. */
 .panel-fullscreen :global(.log-list) {
-  flex: 1;
-  height: auto;
-  min-height: 0;
+  min-height: 6lh;
 }
 
 /* ── service log ─────────────────────────────────────────────────────────── */
 .service-message {
-  flex: none;
   color: var(--fg);
 }
 
 .service-attr {
-  flex: none;
-  color: var(--muted);
+  color: var(--fg-2);
   font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
 }
 
 .service-attr-key {
-  color: var(--meta);
+  color: var(--muted);
   font-family: var(--font-mono);
-}
-
-.service-detail {
-  position: relative;
-  cursor: auto;
-}
-
-.service-copy {
-  position: absolute;
-  top: 6px;
-  right: 10px;
 }
 
 .service-gap {
@@ -181,10 +169,19 @@
     margin-left: 0;
   }
 
+  .toolbar-summary,
+  .toolbar-actions {
+    gap: 6px;
+  }
+
   .panel :global(.logs-counts) {
     flex: 1 1 0;
     width: auto;
     min-width: 0;
+  }
+
+  .panel :global(.logs-counts .meta-line-item:last-child) {
+    text-wrap: balance;
   }
 
   .filter-field,
@@ -198,16 +195,37 @@
   }
 }
 
-/* ── log file viewer: one request's log read in place ── */
+/* ── error log files ── */
 .file-actions {
   display: inline-flex;
   gap: 2px;
 }
 
+.file-name,
+.file-summary {
+  font-size: var(--text-caption);
+}
+
+.file-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.file-summary .file-actions {
+  gap: 12px;
+}
+
+.file-name,
 .viewer-title {
   font-family: var(--font-mono);
-  font-size: var(--text-body);
   overflow-wrap: anywhere;
+}
+
+/* ── log file viewer: one request's log read in place ── */
+.viewer-title {
+  font-size: var(--text-body);
 }
 
 .viewer-meta {

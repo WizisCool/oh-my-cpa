@@ -17,7 +17,6 @@ import {
   PauseCircleOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
-  WrapTextOutlined,
 } from '../../../shared/components/icons';
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import dayjs from '../../../shared/utils/time';
@@ -27,6 +26,7 @@ import { useT } from '../../../shared/i18n';
 import { useLogTail } from '../../../shared/hooks/useLogTail';
 import { usePreference } from '../../../shared/hooks/usePreference';
 import { useIsPhoneViewport } from '../../../shared/hooks/useIsPhoneViewport';
+import { PhoneRow } from '../../../shared/components/common/PhoneRow';
 import { RefreshButton } from '../../../shared/components/common/RefreshButton';
 import { ResponsiveList } from '../../../shared/components/common/ResponsiveList';
 import { saveBlob } from '../../../shared/utils/download';
@@ -52,7 +52,7 @@ import {
   type LogViewerTarget,
 } from '../../../shared/types/logs';
 import { LogFileViewer } from './LogFileViewer';
-import { LogList } from './LogList';
+import { LogList, LogWrapButton } from './LogList';
 import styles from './Logs.module.css';
 import { useToast } from '../../../shared/components/feedback';
 import { LoadFailure, Notice } from '../../../shared/components/feedback';
@@ -96,20 +96,21 @@ const STATUS_CLASS_LABELS: Record<LogStatusClass, string> = {
  */
 const CpaLogLine: React.FC<{
   parts: LogLineParts;
-  isOpen: boolean;
   /** Absent where a request log may not be read at all; the id is then plain text. */
   onViewRequest?: (requestId: string) => void;
-}> = ({ parts, isOpen, onViewRequest }) => {
+}> = ({ parts, onViewRequest }) => {
   useTimeZone();
   const t = useT();
   const tone = statusTone(parts.status);
   const requestId = parts.requestId;
   return (
     <>
-      <div className="log-line">
-        <span className="log-time">{parts.timestamp ? formatGatewayTimestamp(parts.timestamp) : ''}</span>
+      <div className="log-header">
+        {parts.timestamp && <span className="log-time">{formatGatewayTimestamp(parts.timestamp)}</span>}
+        {parts.level && <span className={`log-level is-${parts.level}`}>{parts.level}</span>}
+      </div>{' '}
+      <div className="log-content">
         {requestId && (onViewRequest && isViewableRequestId(requestId) ? (
-          // The row itself toggles its raw text, so the id keeps its own click and keys.
           <button
             type="button"
             className="log-req is-link"
@@ -119,21 +120,19 @@ const CpaLogLine: React.FC<{
               event.stopPropagation();
               onViewRequest(requestId);
             }}
-            onKeyDown={(event) => event.stopPropagation()}
           >
             {requestId}
           </button>
-        ) : <span className="log-req">{requestId}</span>)}
-        {parts.level && <span className={`log-level is-${parts.level}`}>{parts.level}</span>}
+        ) : <span className="log-req">{requestId}</span>)}{' '}
         {parts.status !== undefined && (
           <span className={`log-status${tone ? ` is-${tone}` : ''}`}>{parts.status}</span>
-        )}
-        {parts.method && <span className="log-method">{parts.method}</span>}
-        {parts.path && <span className="log-path">{parts.path}</span>}
-        {parts.latency && <span className="log-latency">{parts.latency}</span>}
+        )}{' '}
+        {parts.latency && <span className="log-latency">{parts.latency}</span>}{' '}
+        {parts.ip && <span className="log-ip">{parts.ip}</span>}{' '}
+        {parts.method && <span className="log-method">{parts.method}&nbsp;</span>}
+        {parts.path && <span className="log-path">{parts.path}</span>}{' '}
         {parts.message && <span className="log-msg">{parts.message}</span>}
       </div>
-      {isOpen && <pre className="log-raw">{parts.raw}</pre>}
     </>
   );
 };
@@ -210,8 +209,6 @@ const ErrorLogFiles: React.FC<{ onView: (file: ErrorLogFile) => void }> = ({ onV
     },
   ];
 
-  // Below 640px one file per row: the file name is the headline, the size and the
-  // modified time are labelled fields, and the download control gets its own line.
   return (
     <ResponsiveList
       columns={columns}
@@ -219,7 +216,19 @@ const ErrorLogFiles: React.FC<{ onView: (file: ErrorLogFile) => void }> = ({ onV
       rowKey="name"
       isLoading={false}
       emptyText={t('logs.errors_empty')}
-      phone={{ identity: 'name', actions: ['actions'] }}
+      phone={{
+        render: (file, cell) => (
+          <PhoneRow
+            identity={<span className={styles['file-name']}>{file.name}</span>}
+            summary={(
+              <div className={styles['file-summary']}>
+                <MetaLine>{cell('size')}{cell('modified')}</MetaLine>
+                {cell('actions')}
+              </div>
+            )}
+          />
+        ),
+      }}
       tableProps={{ size: 'sm' }}
     />
   );
@@ -370,7 +379,7 @@ export const CpaLogPanel: React.FC = () => {
   const isTail = tab === 'tail';
 
   return (
-    <div ref={slotRef}>
+    <div ref={slotRef} className={styles['panel-host']}>
       {createPortal((
         <section
           ref={panelRef}
@@ -434,15 +443,7 @@ export const CpaLogPanel: React.FC = () => {
                   </Tooltip>
                 )}
                 {isTail && (
-                  <Tooltip title={t('logs.wrap')}>
-                    <Button
-                      icon={<WrapTextOutlined />}
-                      variant={isWrapped ? 'active' : 'secondary'}
-                      aria-pressed={isWrapped}
-                      aria-label={t('logs.wrap')}
-                      onClick={() => patchFilters({ wrapLines: !isWrapped })}
-                    />
-                  </Tooltip>
+                  <LogWrapButton isWrapped={isWrapped} onClick={() => patchFilters({ wrapLines: !isWrapped })} />
                 )}
                 <Tooltip title={isFullscreen ? t('logs.fullscreen_exit') : t('logs.fullscreen')}>
                   <Button
@@ -571,7 +572,9 @@ export const CpaLogPanel: React.FC = () => {
                         isLoading={isLoading}
                         isWrapped={isWrapped}
                         emptyText={parsed.length > 0 ? t('logs.filter_empty') : t('logs.tail_empty')}
-                        renderItem={(parts, isOpen) => <CpaLogLine parts={parts} isOpen={isOpen} onViewRequest={viewRequest} />}
+                        renderItem={(parts) => <CpaLogLine parts={parts} onViewRequest={viewRequest} />}
+                        formatDetail={(parts) => parts.raw}
+                        copyLabel={t('logs.copy_line')}
                       />
                     )}
                   </div>

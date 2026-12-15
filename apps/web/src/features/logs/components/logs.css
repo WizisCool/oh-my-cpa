@@ -1,3 +1,9 @@
+.logs-page {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - var(--app-header-height) - var(--app-body-inset) * 2);
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
 .logs-search { width: 216px; }
 .logs-levels { display: inline-flex; gap: 4px; }
 .log-level-chip {
@@ -22,13 +28,8 @@
 .logs-tail { position: relative; }
 .logs-alert { margin-bottom: 10px; }
 .log-list {
-  border: 0;
-  /* `dvh` rather than `vh`: the logs tail is sized against a fixed chrome budget, and on a
-     phone the URL bar changes what `100vh` means continuously - the list grew and shrank
-     under the reader as they scrolled. The `vh` line stays first as the fallback for a
-     browser without dynamic viewport units. */
-  height: calc(100vh - 330px);
-  height: calc(100dvh - 330px);
+  /* Fill the space left by the toolbar and filters, regardless of the number of rows. */
+  flex: 1 1 0px;
   min-height: 300px;
   overflow: auto;
   /* Reserving the vertical scrollbar gutter keeps `100cqi` equal to `clientWidth` on classic-scrollbar
@@ -47,7 +48,7 @@
   container-type: inline-size;
 }
 /* Keep expanded details and their copy control in view as the log lines scroll sideways. */
-.log-list:not(.is-wrapped) .log-line + * {
+.log-list:not(.is-wrapped) .log-detail {
   position: sticky;
   inset-inline-start: 0;
   width: 100cqi;
@@ -66,28 +67,66 @@
   cursor: pointer;
 }
 .log-more:hover { color: var(--fg); }
-.log-row { border-bottom: 1px solid var(--border-soft); cursor: pointer; }
+.log-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-bottom: 1px solid var(--border-soft);
+}
 .log-row:hover { background: var(--surface); }
-.log-line { display: flex; gap: 8px; padding: 4px 12px; font-size: var(--text-body); line-height: var(--leading-relaxed); white-space: pre; }
-.log-time, .log-req, .log-latency { flex: none; color: var(--meta); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.log-header { display: inline-flex; flex: none; align-items: baseline; gap: var(--log-gap); word-spacing: normal; }
+.log-header:empty { display: none; }
+.log-line {
+  --log-gap: 8px;
+  display: flex;
+  align-items: baseline;
+  gap: var(--log-gap);
+  grid-area: 1 / 1;
+  min-height: 28px;
+  padding: 3px 40px 3px 12px;
+  font-size: var(--text-body);
+  line-height: var(--leading-relaxed);
+  white-space: nowrap;
+  /* Keep real spaces between fields for selection and copy, with the same gap as the header. */
+  word-spacing: calc(var(--log-gap) - 0.25em);
+  cursor: pointer;
+}
+.log-content > :not(.log-method, .log-path) {
+  display: inline-block;
+  max-width: 100%;
+  white-space: pre;
+  word-spacing: normal;
+}
+.log-time, .log-latency { color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
+.log-req, .log-ip { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-caption); }
 /* The request id opens that request's log file; it reads as the id it is until pointed at. */
-.log-req.is-link { padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.log-req.is-link { padding: 0; border: 0; background: none; line-height: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .log-req.is-link:hover, .log-req.is-link:focus-visible { color: var(--accent); text-decoration-style: solid; }
-.log-level { flex: none; font-size: var(--text-caption); letter-spacing: var(--tracking-caps); text-transform: uppercase; }
-.log-level.is-info { color: var(--muted); }
-.log-level.is-debug, .log-level.is-trace { color: var(--meta); }
+.log-level { min-width: 3.75em; font-size: var(--text-caption); font-weight: 600; letter-spacing: var(--tracking-caps); text-transform: uppercase; }
+.log-level.is-info { color: var(--fg-2); }
+.log-level.is-debug, .log-level.is-trace { color: var(--muted); }
 .log-level.is-warn { color: var(--warn); }
 .log-level.is-error, .log-level.is-fatal { color: var(--danger); }
-.log-status { flex: none; font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.log-status { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .log-status.is-success { color: var(--success); }
 .log-status.is-warn { color: var(--warn); }
 .log-status.is-danger { color: var(--danger); }
-.log-method { flex: none; color: var(--fg-2); }
-.log-path { flex: none; color: var(--fg-2); font-family: var(--font-mono); }
-.log-msg { flex: none; color: var(--muted); }
+.log-method { font-size: var(--text-caption); font-weight: 500; color: var(--fg-2); }
+.log-path { color: var(--fg); font-family: var(--font-mono); }
+.log-msg { color: var(--fg-2); }
+.log-quick-copy {
+  grid-area: 1 / 1;
+  place-self: start end;
+  position: sticky;
+  right: 4px;
+}
+/* Moving the panel into fullscreen can detach a hovered row without a pointerleave. */
+.log-row:not(:hover, :focus-within) .log-quick-copy { display: none; }
+.log-quick-copy [data-slot='button'] { background: var(--surface); }
+.log-detail { position: relative; }
+.log-detail [data-slot='button'] { position: absolute; top: 4px; right: 6px; }
 .log-raw {
   margin: 0;
-  padding: 6px 12px 10px 14px;
+  padding: 6px 40px 10px 12px;
   background: var(--surface);
   color: var(--fg-2);
   font-size: var(--text-body);
@@ -95,19 +134,29 @@
   white-space: pre-wrap;
   word-break: break-all;
 }
-.log-list.is-wrapped .log-line { flex-wrap: wrap; white-space: pre-wrap; }
-.log-list.is-wrapped .log-path { flex: 0 1 auto; overflow-wrap: anywhere; }
-/* The message keeps the rest of the row while that leaves it a readable measure, and takes
-   a row of its own only once the fields before it have used the width up. */
-.log-list.is-wrapped .log-msg { flex: 1 1 28ch; min-width: 0; overflow-wrap: anywhere; }
+.log-list.is-wrapped .log-line {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.log-list.is-wrapped .log-content { min-width: 0; }
+.log-list.is-wrapped .log-content > :not(.log-method, .log-path) { white-space: pre-wrap; }
 .logs-jump { position: absolute; right: 14px; bottom: 14px; }
 .log-files { min-height: 220px; }
 .log-files-state { color: var(--muted); font-size: var(--text-caption); padding: 24px 0; }
 .log-state { padding: 24px 12px; color: var(--muted); font-size: var(--text-caption); }
 @media (max-width: 900px) {
   .logs-search { width: 148px; }
-  .log-list { border: 0; height: calc(100vh - 380px); height: calc(100dvh - 380px); }
+}
+@media (max-width: 640px) {
+  .log-line { --log-gap: 6px; padding-inline-start: 8px; }
+  .log-list.is-wrapped .log-line { display: block; }
+  .log-list.is-wrapped .log-content { display: inline; }
+  .log-path { font-size: var(--text-caption); }
+}
+@media (max-width: 640px) and (hover: none) {
+  /* Touch readers only need the end gutter when keyboard focus reveals quick copy. */
+  .log-row:not(:has(> .log-quick-copy)) .log-line { padding-inline-end: 8px; }
 }
 @media (pointer: coarse) and (max-height: 640px) {
-  .log-list { border: 0; min-height: 240px; }
+  .log-list { min-height: 240px; }
 }

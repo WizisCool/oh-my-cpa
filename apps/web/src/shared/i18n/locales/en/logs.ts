@@ -60,6 +60,7 @@ export default {
   'logs.service_search': 'Search messages and fields',
   'logs.service_failed': 'Could not read the service log',
   'logs.copy_record': 'Copy JSON',
+  'logs.copy_line': 'Copy log line',
   'audit.outcome_unfinished': 'Unfinished',
   'audit.outcome_filter': 'Filter by outcome',
   'audit.stat_all': 'All operations',

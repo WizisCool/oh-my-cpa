@@ -57,6 +57,7 @@ export default {
   'logs.service_search': '搜索消息或字段',
   'logs.service_failed': '服务日志读取失败',
   'logs.copy_record': '复制 JSON',
+  'logs.copy_line': '复制日志行',
   'audit.outcome_unfinished': '未完成',
   'audit.outcome_filter': '按结果筛选',
   'audit.stat_all': '全部操作',
