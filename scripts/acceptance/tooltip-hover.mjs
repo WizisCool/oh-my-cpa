@@ -21,13 +21,59 @@ async function hoverCenter(page, target) {
   return point;
 }
 
-/** Moves the pointer onto the open hint, the way a reader following the text would. */
-async function restOn(page, hint) {
-  const box = await hint.boundingBox();
-  if (!box) return false;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+/**
+ * Walks the pointer in paced steps across the gap/corridor from `trigger` into `hint` over >200ms
+ * (exceeding the fixed 160ms exit grace), verifying at every step and after landing that the
+ * original reading and its trigger association survive intact rather than switching to a neighbor.
+ */
+async function crossSlowlyInto(page, trigger, hint) {
+  const tBox = await trigger.boundingBox();
+  const hBox = await hint.boundingBox();
+  if (!tBox || !hBox) return false;
+  const originalText = (await hint.innerText()).trim();
+  const originalId = await hint.getAttribute('id');
+  const triggerDescribedBy = (await trigger.getAttribute('aria-describedby')) ?? '';
+  if (!originalId || !triggerDescribedBy.split(/\s+/).includes(originalId)) return false;
+
+  const isOriginalPreserved = async () => {
+    if (!(await hint.isVisible())) return false;
+    if ((await hint.innerText()).trim() !== originalText) return false;
+    if ((await hint.getAttribute('id')) !== originalId) return false;
+    const current = (await trigger.getAttribute('aria-describedby')) ?? '';
+    return current.split(/\s+/).includes(originalId);
+  };
+
+  if (!(await isOriginalPreserved())) return false;
+
+  const target = { x: hBox.x + hBox.width * 0.75, y: hBox.y + hBox.height / 2 };
+  let start;
+  let end;
+  if (hBox.y + hBox.height <= tBox.y + 2) {
+    start = { x: tBox.x + tBox.width / 2, y: tBox.y - 1 };
+    end = { x: target.x, y: hBox.y + hBox.height + 1 };
+  } else if (hBox.y >= tBox.y + tBox.height - 2) {
+    start = { x: tBox.x + tBox.width / 2, y: tBox.y + tBox.height + 1 };
+    end = { x: target.x, y: hBox.y - 1 };
+  } else if (hBox.x + hBox.width <= tBox.x + 2) {
+    start = { x: tBox.x - 1, y: tBox.y + tBox.height / 2 };
+    end = { x: hBox.x + hBox.width + 1, y: target.y };
+  } else {
+    start = { x: tBox.x + tBox.width + 1, y: tBox.y + tBox.height / 2 };
+    end = { x: hBox.x - 1, y: target.y };
+  }
+  const corridorSteps = 4;
+  for (let i = 0; i < corridorSteps; i += 1) {
+    const ratio = i / (corridorSteps - 1);
+    await page.mouse.move(
+      start.x + (end.x - start.x) * ratio,
+      start.y + (end.y - start.y) * ratio,
+    );
+    await page.waitForTimeout(55);
+    if (!(await isOriginalPreserved())) return false;
+  }
+  await page.mouse.move(target.x, target.y);
   await page.waitForTimeout(REST_MS);
-  return hint.isVisible();
+  return isOriginalPreserved();
 }
 
 /**
@@ -81,8 +127,8 @@ export async function runTooltipHoverAcceptance({ appURL, page, check }) {
     check('an open hint can be reached by the pointer', reach.own !== 'none' && reach.holder !== 'none',
       `popup=${reach.own} positioner=${reach.holder}`);
 
-    const rested = await restOn(page, hint);
-    check('the hint stays readable while the pointer rests on it', rested);
+    const rested = await crossSlowlyInto(page, control, hint);
+    check('the hint stays readable while the pointer crosses into and rests on it', rested);
 
     await page.keyboard.press('Escape');
     await hint.waitFor({ state: 'detached', timeout: 5_000 }).catch(() => {});
@@ -96,8 +142,8 @@ export async function runTooltipHoverAcceptance({ appURL, page, check }) {
   const reading = page.locator('.request-cell-tooltip');
   await hoverCenter(page, cell);
   await reading.waitFor({ state: 'visible', timeout: 5_000 });
-  const rested = await restOn(page, reading);
-  check('the request reading stays open while the pointer rests on it', rested);
+  const rested = await crossSlowlyInto(page, cell, reading);
+  check('the request reading stays open while the pointer crosses into and rests on it', rested);
   await page.keyboard.press('Escape');
   await reading.waitFor({ state: 'detached', timeout: 5_000 }).catch(() => {});
   check('Escape dismisses the request reading', (await reading.count()) === 0);

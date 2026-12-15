@@ -1752,3 +1752,120 @@ it('updates phone card transport description across state changes and opens edit
     window.matchMedia = originalMatchMedia;
   }
 });
+
+it('keeps the DeepSeek balance dialog open when the pointer crosses price-marker, rename, and icon triggers on its way into the card', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-04T04:15:00Z'));
+  const mockRect = (el: HTMLElement, left: number, top: number, width: number, height: number) => {
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+      left,
+      top,
+      width,
+      height,
+      right: left + width,
+      bottom: top + height,
+      x: left,
+      y: top,
+      toJSON: () => ({}),
+    } as DOMRect);
+  };
+  const onRefreshBalance = vi.fn();
+  const row: ProviderItem = {
+    id: 'openai-compat-0',
+    family: 'openai-compatibility',
+    name: 'DeepSeek',
+    protocol: 'OpenAI Chat Completions',
+    base_url: 'https://api.deepseek.com/v1',
+    website: 'https://platform.deepseek.com',
+    disabled: false,
+    key_configured: true,
+  };
+  const balances = new Map<string, ProviderBalanceItem>([
+    ['openai-compat-0', {
+      provider_id: 'openai-compat-0',
+      official_provider: 'deepseek',
+      display_name: 'DeepSeek',
+      base_url: 'https://api.deepseek.com/v1',
+      keys: [{
+        key_index: 0,
+        key_mask: 'sk-ds••••1234',
+        status: 'ok',
+        observed_at_ms: Date.now(),
+        deepseek: {
+          is_available: true,
+          balances: [{ currency: 'CNY', total_balance: '13.04', granted_balance: '0.00', topped_up_balance: '13.04' }],
+        },
+      }],
+    }],
+  ]);
+  const client = createTestQueryClient();
+  const view = renderWithOmc(
+    <ApiConnectionTable
+      apiConnections={[row]}
+      isApiConnectionsLoading={false}
+      emptyText="Empty"
+      traffic={undefined}
+      balancesByConnectionId={balances}
+      deepSeekHolidays={[{ year: 2027, off_days: [] }]}
+      onRefreshBalance={onRefreshBalance}
+      providerIcons={{}}
+      toggleApiConnectionStatus={vi.fn()}
+      busyApiConnectionIds={new Set()}
+      deleteApiConnectionMutation={{ mutate: vi.fn(), isPending: false } as never}
+      handleOpenEdit={vi.fn()}
+      setIconPickerOpen={vi.fn()}
+      setTargetApiConnectionForIcon={vi.fn()}
+      onRename={async () => true}
+    />,
+    { client },
+  );
+  try {
+    const badge = screen.getByTestId('api-connection-balance-badge');
+    const priceMarker = screen.getByTestId('deepseek-price-marker');
+    const renameButton = screen.getByTestId('api-connection-rename');
+    const iconTile = screen.getByRole('button', { name: 'Change icon: DeepSeek' });
+    mockRect(iconTile, 72, 237, 36, 36);
+    mockRect(badge, 120, 255, 66, 20);
+    mockRect(priceMarker, 182, 233, 16, 20);
+    mockRect(renameButton, 206, 233, 20, 20);
+
+    fireEvent.pointerMove(badge, { pointerType: 'mouse', clientX: 160, clientY: 262 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByTestId('balance-key-card')).toBeTruthy();
+    mockRect(dialog, 40, 42, 288, 207); // bottom = 249, sideOffset = 6 above badge
+    dialog.dataset.side = 'top';
+    if (dialog.parentElement) dialog.parentElement.style.opacity = '';
+
+    // Cross diagonally from the balance badge toward the bottom-right refresh button over 260ms,
+    // brushing the delegated icon tile, DeepSeek price marker, and rename button in the corridor.
+    fireEvent.pointerLeave(badge, { pointerType: 'mouse', clientX: 186, clientY: 254 });
+    fireEvent.pointerMove(priceMarker, { pointerType: 'mouse', clientX: 190, clientY: 253 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(90); });
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    fireEvent.pointerLeave(priceMarker, { pointerType: 'mouse', clientX: 98, clientY: 252 });
+    fireEvent.pointerMove(iconTile, { pointerType: 'mouse', clientX: 98, clientY: 252 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(85); });
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    fireEvent.pointerMove(renameButton, { pointerType: 'mouse', clientX: 214, clientY: 251 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(85); });
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    // Arrive in the dialog and click its footer refresh button.
+    fireEvent.pointerLeave(renameButton, { pointerType: 'mouse', clientX: 240, clientY: 240 });
+    fireEvent.pointerEnter(dialog, { pointerType: 'mouse', clientX: 240, clientY: 240 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Check balance' }));
+    expect(onRefreshBalance).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    now.mockRestore();
+    vi.useRealTimers();
+  }
+});
