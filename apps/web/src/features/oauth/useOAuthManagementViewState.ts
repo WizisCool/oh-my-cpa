@@ -1,15 +1,55 @@
 import React from 'react';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useLocation } from 'react-router-dom';
 import { useViewSearchParams, type ViewChangeOptions } from '../../shared/hooks/useViewSearchParams';
 import { usePreference } from '../../shared/hooks/usePreference';
+import type { ManagementAuthFile } from '../../shared/types/managementAuthFile';
 import { OAUTH_MANAGEMENT_VIEW_PREFERENCE, writeStoredOAuthLayout } from '../../shared/types/oauth';
 import {
+  applyOAuthManagementViewChanges,
   DEFAULT_OAUTH_MANAGEMENT_VIEW,
+  hasOAuthManagementViewChange,
   parseOAuthManagementView,
   parseOAuthWorkspaceQuery,
+  resolveOAuthWorkspaceProvider,
   updateWorkspaceSearch,
 } from './oauthWorkspaceLogic';
 
-export function useOAuthManagementViewState() {
+const MAX_HISTORY_PROVIDER_ENTRIES = 200;
+// Scoped to the app's QueryClient so snapshots survive OAuth route unmounts and remounts
+// during browser Back/Forward without leaking across isolated test renders.
+const historyProvidersByClient = new WeakMap<QueryClient, Map<string, string>>();
+
+function getHistoryProviders(queryClient: QueryClient): Map<string, string> {
+  let entries = historyProvidersByClient.get(queryClient);
+  if (!entries) {
+    entries = new Map();
+    historyProvidersByClient.set(queryClient, entries);
+  }
+  return entries;
+}
+
+function rememberHistoryProvider(queryClient: QueryClient, locationKey: string, provider: string): void {
+  const entries = getHistoryProviders(queryClient);
+  entries.delete(locationKey);
+  entries.set(locationKey, provider);
+  while (entries.size > MAX_HISTORY_PROVIDER_ENTRIES) {
+    const oldest = entries.keys().next().value;
+    if (oldest === undefined) break;
+    entries.delete(oldest);
+  }
+}
+
+export interface OAuthViewProviderAvailability {
+  availableProviders: readonly string[];
+  files?: readonly ManagementAuthFile[];
+  isPluginsPending?: boolean;
+  isQuotaPending?: boolean;
+}
+
+export function useOAuthManagementViewState(availability?: OAuthViewProviderAvailability) {
+  const queryClient = useQueryClient();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useViewSearchParams();
   const preference = usePreference(
     OAUTH_MANAGEMENT_VIEW_PREFERENCE,
@@ -20,26 +60,81 @@ export function useOAuthManagementViewState() {
   React.useEffect(() => {
     if (preference.loaded) writeStoredOAuthLayout(preference.value.layout);
   }, [preference.loaded, preference.value.layout]);
+
+  const hasUrlProvider = searchParams.has('provider');
+  const pinnedProvider = hasUrlProvider ? undefined : getHistoryProviders(queryClient).get(location.key);
+
   // Links override only the dimensions they name; the saved view supplies the rest.
   const resolvedParams = React.useMemo(() => {
     const next = new URLSearchParams(searchParams);
+    if (!next.has('provider')) next.set('provider', pinnedProvider ?? preference.value.provider);
     for (const key of ['status', 'quota', 'sort', 'layout'] as const) {
       if (!next.has(key)) next.set(key, preference.value[key]);
     }
     if (!next.has('page_size')) next.set('page_size', String(preference.value.pageSize));
     return next;
-  }, [searchParams, preference.value]);
-  const queryState = React.useMemo(() => parseOAuthWorkspaceQuery(resolvedParams), [resolvedParams]);
+  }, [searchParams, pinnedProvider, preference.value]);
+  const rawQueryState = React.useMemo(() => parseOAuthWorkspaceQuery(resolvedParams), [resolvedParams]);
+  const effectiveProvider = React.useMemo(
+    () => (availability
+      ? resolveOAuthWorkspaceProvider(rawQueryState.provider, { hasUrlProvider, ...availability })
+      : rawQueryState.provider),
+    [availability, hasUrlProvider, rawQueryState.provider],
+  );
+  const queryState = React.useMemo(
+    () => (effectiveProvider === rawQueryState.provider ? rawQueryState : { ...rawQueryState, provider: effectiveProvider }),
+    [effectiveProvider, rawQueryState],
+  );
+
+  // Capture a bare history entry's provider when leaving it via route navigation or unmount,
+  // so stepping Back restores that entry's original scope even across OAuth route unmounts.
+  const activeEntryRef = React.useRef({
+    key: location.key,
+    hasUrlProvider,
+    loaded: preference.loaded,
+    provider: effectiveProvider,
+  });
+  React.useEffect(() => {
+    const previous = activeEntryRef.current;
+    if (previous.key !== location.key && !previous.hasUrlProvider && previous.loaded) {
+      const entries = getHistoryProviders(queryClient);
+      if (!entries.has(previous.key)) rememberHistoryProvider(queryClient, previous.key, previous.provider);
+    }
+    activeEntryRef.current = {
+      key: location.key,
+      hasUrlProvider,
+      loaded: preference.loaded,
+      provider: effectiveProvider,
+    };
+  }, [effectiveProvider, hasUrlProvider, location.key, preference.loaded, queryClient]);
+  React.useEffect(() => () => {
+    const latest = activeEntryRef.current;
+    if (latest.hasUrlProvider || !latest.loaded) return;
+    const entries = getHistoryProviders(queryClient);
+    if (!entries.has(latest.key)) rememberHistoryProvider(queryClient, latest.key, latest.provider);
+  }, [queryClient]);
 
   const intentRef = React.useRef(0);
   React.useEffect(() => () => { intentRef.current += 1; }, []);
   const setSearch = React.useCallback((changes: Record<string, string | number | null | undefined>, options?: ViewChangeOptions) => {
     const intent = ++intentRef.current;
-    const nextParams = updateWorkspaceSearch(searchParams, changes);
-    const viewKeys = ['status', 'quota', 'sort', 'page_size', 'layout'];
-    if (preference.loaded && viewKeys.some((key) => key in changes)) {
-      const next = parseOAuthWorkspaceQuery(updateWorkspaceSearch(resolvedParams, changes));
-      void preference.set({ pageSize: next.pageSize, layout: next.layout, status: next.status, quota: next.quota, sort: next.sort }).then(({ ok }) => {
+    // Preserve a pinned history entry's effective provider if the user refines search/filters/layout
+    // on it without switching providers, so the new step does not jump to a later saved provider.
+    const urlChanges = !hasUrlProvider
+      && pinnedProvider !== undefined
+      && !('provider' in changes)
+      && pinnedProvider !== preference.value.provider
+      ? { provider: effectiveProvider, ...changes }
+      : changes;
+    const nextParams = updateWorkspaceSearch(searchParams, urlChanges);
+
+    if (!options?.replace && !hasUrlProvider && preference.loaded) {
+      rememberHistoryProvider(queryClient, location.key, effectiveProvider);
+    }
+
+    if (preference.loaded && hasOAuthManagementViewChange(changes)) {
+      const nextPreference = applyOAuthManagementViewChanges(preference.value, changes);
+      void preference.set(nextPreference).then(({ ok }) => {
         // An unsaved URL override must not hide the preference's rollback. A later
         // edit or navigation owns the URL by then and must never be undone here.
         if (ok || intentRef.current !== intent) return;
@@ -49,7 +144,18 @@ export function useOAuthManagementViewState() {
     // Each change is a step of Back; a search typed out folds into one.
     const isTyping = Object.keys(changes).every((key) => key === 'q' || key === 'page');
     setSearchParams(nextParams, options ?? (isTyping && 'q' in changes ? { coalesce: 'q' } : undefined));
-  }, [searchParams, setSearchParams, resolvedParams, preference.loaded, preference.set]);
+  }, [
+    effectiveProvider,
+    hasUrlProvider,
+    location.key,
+    pinnedProvider,
+    preference.loaded,
+    preference.set,
+    preference.value,
+    queryClient,
+    searchParams,
+    setSearchParams,
+  ]);
 
   return { searchParams, setSearchParams, queryState, setSearch, isViewLoaded: preference.ready };
 }

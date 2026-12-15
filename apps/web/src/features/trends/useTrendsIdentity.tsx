@@ -31,7 +31,7 @@ export function resolveTrendsManagementTarget(
   if (dimension === 'credential') {
     const file = credentials.get(id);
     if (file && !file.is_archived) {
-      return { target: 'oauth', href: `/oauth-management?q=${encodeURIComponent(id)}` };
+      return { target: 'oauth', href: `/oauth-management?provider=all&q=${encodeURIComponent(id)}` };
     }
     const claiming = configuredProviders.filter(
       (entry) => entry.auth_index === id || entry.auth_indexes?.includes(id),

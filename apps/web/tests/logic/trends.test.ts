@@ -739,7 +739,7 @@ test('stability failure attribution rolls up model, provider, credential and lan
   ];
   assert.deepEqual(resolveTrendsManagementTarget('credential', 'oauth-live', credentials, providers), {
     target: 'oauth',
-    href: '/oauth-management?q=oauth-live',
+    href: '/oauth-management?provider=all&q=oauth-live',
   });
   assert.deepEqual(resolveTrendsManagementTarget('credential', 'key-idx-1', credentials, providers), {
     target: 'provider',

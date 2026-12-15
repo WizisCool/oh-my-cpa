@@ -29,14 +29,18 @@ import {
   quotaPartialExhaustionOf,
 } from '../../src/shared/types/quotaPolicy.ts';
 import {
+  applyOAuthManagementViewChanges,
   buildOAuthWorkspaceProjection,
   buildQuotaRefreshTargets,
   consumeOneShotIntent,
+  DEFAULT_OAUTH_MANAGEMENT_VIEW,
   filterOAuthWorkspaceRecords,
   legacyOAuthManagementRedirect,
   matchesQuotaFilter,
+  parseOAuthManagementView,
   parseOAuthWorkspaceQuery,
   resolveAuthorizationProviderId,
+  resolveOAuthWorkspaceProvider,
   quotaRefreshOutcomeKind,
   sortOAuthWorkspaceRecords,
   updateWorkspaceSearch,
@@ -1900,4 +1904,71 @@ test('unperiodized group buckets localize TOKENS/REQUESTS names and pack two per
   assert.equal(quotaDetailWindowName(groupWindows[1]!, makeT('en'), groupWindows.slice(0, 2)), 'Requests');
   assert.equal(quotaDetailWindowName(groupWindows[1]!, makeT('zh'), groupWindows.slice(0, 2)), '请求数');
   assert.equal(quotaDetailWindowFullName(groupWindows[0]!, makeT('en'), groupWindows.slice(0, 2)), 'gemini-4-hydrogen Tokens');
+});
+
+test('OAuth view preference parses, patches, and resolves saved provider availability cleanly', () => {
+  assert.deepEqual(parseOAuthManagementView({ pageSize: 24 }), {
+    ...DEFAULT_OAUTH_MANAGEMENT_VIEW,
+    pageSize: 24,
+  });
+  assert.equal(parseOAuthManagementView({ provider: ' CODEX ' })?.provider, 'codex');
+  assert.equal(parseOAuthManagementView({ provider: 'zcode-bigmodel' })?.provider, 'zcode-bigmodel');
+  assert.equal(parseOAuthManagementView({ provider: '   ' })?.provider, 'all');
+  assert.equal(parseOAuthManagementView({ provider: 42 })?.provider, 'all');
+
+  // Patching one view dimension keeps unrelated saved dimensions intact (no deep-link bleed).
+  const saved = { ...DEFAULT_OAUTH_MANAGEMENT_VIEW, provider: 'codex', pageSize: 24 as const, status: 'enabled' as const };
+  assert.deepEqual(applyOAuthManagementViewChanges(saved, { layout: 'cards' }), {
+    ...saved,
+    layout: 'cards',
+  });
+  assert.deepEqual(
+    applyOAuthManagementViewChanges(saved, { q: null, status: null, quota: null, sort: null, health: null, page: null }),
+    { ...saved, status: 'all' },
+  );
+  assert.equal(applyOAuthManagementViewChanges(saved, { provider: 'all' }).provider, 'all');
+  assert.equal(applyOAuthManagementViewChanges(saved, { provider: null }).provider, 'all');
+  assert.equal(applyOAuthManagementViewChanges(saved, { provider: 'ANTIGRAVITY' }).provider, 'antigravity');
+
+  const claudeFile = file({ name: 'claude.json', type: 'claude', provider: 'claude' });
+  const portalFile = file({ name: 'zcode.json', type: 'zcode', provider: 'zcode', oauth_provider: 'zcode-bigmodel' });
+  const unknownFile = file({ name: 'mystery.json', type: '', provider: '' });
+
+  // Explicit URL override always wins, even when the provider currently has no credentials.
+  assert.equal(
+    resolveOAuthWorkspaceProvider('xai', { hasUrlProvider: true, availableProviders: ['claude'], files: [claudeFile] }),
+    'xai',
+  );
+  // Restored preference waits until auth files have loaded before evaluating availability.
+  assert.equal(
+    resolveOAuthWorkspaceProvider('codex', { hasUrlProvider: false, availableProviders: [] }),
+    'codex',
+  );
+  // Available saved provider is restored; unavailable saved provider falls back to "all".
+  assert.equal(
+    resolveOAuthWorkspaceProvider('claude', { hasUrlProvider: false, availableProviders: ['claude'], files: [claudeFile] }),
+    'claude',
+  );
+  assert.equal(
+    resolveOAuthWorkspaceProvider('xai', { hasUrlProvider: false, availableProviders: ['claude'], files: [claudeFile], isPluginsPending: true, isQuotaPending: true }),
+    'all',
+  );
+  // Multi-portal plugin provider waits for pluginsQuery when a credential carries that oauth_provider.
+  assert.equal(
+    resolveOAuthWorkspaceProvider('zcode-bigmodel', { hasUrlProvider: false, availableProviders: ['zcode'], files: [portalFile], isPluginsPending: true }),
+    'zcode-bigmodel',
+  );
+  assert.equal(
+    resolveOAuthWorkspaceProvider('zcode-bigmodel', { hasUrlProvider: false, availableProviders: ['zcode'], files: [portalFile], isPluginsPending: false }),
+    'all',
+  );
+  // Unknown-family credential waits for quotaQuery before falling back.
+  assert.equal(
+    resolveOAuthWorkspaceProvider('codex', { hasUrlProvider: false, availableProviders: ['unknown'], files: [unknownFile], isQuotaPending: true }),
+    'codex',
+  );
+  assert.equal(
+    resolveOAuthWorkspaceProvider('codex', { hasUrlProvider: false, availableProviders: ['unknown'], files: [unknownFile], isQuotaPending: false }),
+    'all',
+  );
 });

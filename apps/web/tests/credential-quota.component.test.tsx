@@ -1130,6 +1130,72 @@ describe('provider sections across pages', () => {
     }
   });
 
+  it('restores the remembered provider tab, honors deep links, and falls back to all when unavailable', async () => {
+    const files = [
+      file('codex-main', { type: 'codex', provider: 'codex' }),
+      file('claude-main', { type: 'claude', provider: 'claude' }),
+    ];
+    const api = installOmcApi({ authFiles: files.map(entry => ({ file: entry, fields: {} })) });
+    api.on('GET', '/management/quota', () => ({ quotas: [] }));
+    const drawnProviders = () => screen.getAllByTestId('oauth-credential-section').map(section => section.getAttribute('data-provider'));
+    const viewWrites = () => api.preferenceWrites().filter(write => write.key === 'oauth_management_view_v1');
+
+    // Selecting Codex saves it and a fresh bare visit restores Codex.
+    const first = renderWithOmc(
+      <RouterProvider router={createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] })} />,
+    );
+    try {
+      await waitFor(() => expect(drawnProviders()).toEqual(['claude', 'codex']));
+      fireEvent.click(screen.getByTestId('oauth-provider-codex'));
+      await waitFor(() => expect(drawnProviders()).toEqual(['codex']));
+      await waitFor(() => expect(viewWrites()).toHaveLength(1));
+      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex' });
+    } finally {
+      first.unmount();
+    }
+
+    const restored = renderWithOmc(
+      <RouterProvider router={createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] })} />,
+    );
+    try {
+      await waitFor(() => expect(drawnProviders()).toEqual(['codex']));
+      expect(screen.getByTestId('oauth-provider-codex').getAttribute('aria-current')).toBe('true');
+      expect(viewWrites()).toHaveLength(1);
+    } finally {
+      restored.unmount();
+    }
+
+    // A deep link overrides the restored provider without overwriting the saved preference.
+    const deepLink = renderWithOmc(
+      <RouterProvider router={createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management?provider=claude'] })} />,
+    );
+    try {
+      await waitFor(() => expect(drawnProviders()).toEqual(['claude']));
+      expect(screen.getByTestId('oauth-provider-claude').getAttribute('aria-current')).toBe('true');
+      expect(viewWrites()).toHaveLength(1);
+      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex' });
+    } finally {
+      deepLink.unmount();
+    }
+
+    // An unavailable saved provider falls back to "All accounts" without writing preferences.
+    api.state.preferences.oauth_management_view_v1 = { provider: 'xai', pageSize: 12, layout: 'list', status: 'all', quota: 'all', sort: 'custom' };
+    const fallback = renderWithOmc(
+      <RouterProvider router={createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] })} />,
+    );
+    try {
+      await waitFor(() => expect(drawnProviders()).toEqual(['claude', 'codex']));
+      expect(screen.getByTestId('oauth-provider-all').getAttribute('aria-current')).toBe('true');
+      expect(viewWrites()).toHaveLength(1);
+      // Clicking "All accounts" explicitly persists "all".
+      fireEvent.click(screen.getByTestId('oauth-provider-all'));
+      await waitFor(() => expect(viewWrites()).toHaveLength(2));
+      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'all' });
+    } finally {
+      fallback.unmount();
+    }
+  });
+
   it('sorts a provider by quota across pages and exposes SIWC and reset credit badges', async () => {
     const files = Array.from({ length: 13 }, (_, index) => file(`account-${String(index + 1).padStart(2, '0')}`,
       index === 12 ? { siwc_bound: true, siwc_status: 'valid', use_siwc: true } : {}));
