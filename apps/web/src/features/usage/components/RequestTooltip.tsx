@@ -1,7 +1,24 @@
 import React from 'react';
 import { Popover, PopoverContent } from '@/shared/components/ui/popover';
-import { TipCardView, TooltipContent, TooltipRoot, TOOLTIP_HOVER_GRACE_MS } from '@/shared/components/ui/tooltip';
+import {
+  TipCardView,
+  TooltipContent,
+  TooltipRoot,
+  TOOLTIP_HOVER_GRACE_MS,
+  TOOLTIP_PROTECTED_SWITCH_MS,
+} from '@/shared/components/ui/tooltip';
 import { readTipCard, tipCardText, type TipCard } from '../../../shared/components/common/tipCard';
+import {
+  CORRIDOR_BACKTRACK_PX,
+  createHoverCorridor,
+  distanceToPopup,
+  isPointInHoverCorridor,
+  isPointInTrough,
+  isPositionedPopup,
+  MAX_CORRIDOR_TRANSIT_MS,
+  type CorridorPoint,
+  type HoverCorridorSnapshot,
+} from '../../../shared/components/common/tooltipCorridor';
 import { RequestFailureDetail } from './RequestFailureDetail';
 import { hoverIntentDelay, noteHintClosed, repeatsVisibleText } from '../../../shared/components/common/tooltipIntent';
 import './requestMarks.css';
@@ -61,8 +78,18 @@ export function RequestTooltipLayer({
 }) {
   const [target, setTarget] = React.useState<TooltipTarget | null>(null);
   const popupId = React.useId();
+  const popupRef = React.useRef<HTMLDivElement | null>(null);
+  const committedTargetRef = React.useRef<{ element: HTMLElement | null; isOpen: boolean }>({
+    element: null,
+    isOpen: false,
+  });
   const resolveTipRef = React.useRef(resolveTip);
-  resolveTipRef.current = resolveTip;
+  React.useLayoutEffect(() => {
+    committedTargetRef.current = { element: target?.element ?? null, isOpen: Boolean(target?.isOpen) };
+  }, [target]);
+  React.useLayoutEffect(() => {
+    resolveTipRef.current = resolveTip;
+  }, [resolveTip]);
 
   const readElementTip = React.useCallback((element: HTMLElement): { title: string; card: TipCard | null } => {
     if (element.dataset.requestTip && resolveTipRef.current) {
@@ -80,10 +107,15 @@ export function RequestTooltipLayer({
     if (!host) return;
     let pending: ReturnType<typeof setTimeout> | undefined;
     let hovered: HTMLElement | null = null;
+    let activeElement: HTMLElement | null = null;
     let focused: HTMLElement | null = null;
     let pressed: HTMLElement | null = null;
     let lastPointerTarget: EventTarget | null = null;
+    let lastTriggerPoint: CorridorPoint | null = null;
+    let corridor: { snapshot: HoverCorridorSnapshot; startedAt: number; bestDistance: number } | null = null;
+    let corridorExhausted = false;
     let isShowing = false;
+    let isOnPopup = false;
 
     const cancelPending = () => {
       if (pending !== undefined) clearTimeout(pending);
@@ -95,7 +127,60 @@ export function RequestTooltipLayer({
       return element && host.contains(element) ? element : null;
     };
     const isInsidePopup = (node: EventTarget | null) =>
-      node instanceof Element && node.closest(`.${POPUP_CLASS}`) !== null;
+      (node instanceof Node && popupRef.current?.contains(node) === true) ||
+      (node instanceof Element && node.closest(`.${POPUP_CLASS}`) !== null);
+    const scheduleDismiss = () => {
+      cancelPending();
+      pending = setTimeout(() => {
+        if (focused) activate(focused);
+        else dismiss();
+      }, TOOLTIP_EXIT_GRACE_MS);
+    };
+    const advanceCorridor = (point: CorridorPoint, fromPopup: boolean): boolean => {
+      if (!isShowing || focused || !activeElement || corridorExhausted) return false;
+      const popup = popupRef.current;
+      if (!isPositionedPopup(popup)) {
+        corridor = null;
+        return false;
+      }
+      const triggerRect = activeElement.getBoundingClientRect();
+      const popupRect = popup.getBoundingClientRect();
+      if (!corridor) {
+        const snapshot = createHoverCorridor(
+          fromPopup ? 'trough' : 'approach',
+          point,
+          lastTriggerPoint,
+          triggerRect,
+          popupRect,
+          popup.dataset.side,
+        );
+        if (!snapshot) {
+          corridorExhausted = true;
+          return false;
+        }
+        corridor = {
+          snapshot,
+          startedAt: performance.now(),
+          bestDistance: distanceToPopup(point, popupRect, snapshot.side),
+        };
+        return true;
+      }
+      if (!isPointInHoverCorridor(point, corridor.snapshot, triggerRect, popupRect)) {
+        corridor = null;
+        corridorExhausted = true;
+        return false;
+      }
+      const dist = distanceToPopup(point, popupRect, corridor.snapshot.side);
+      const inTrough = isPointInTrough(point, triggerRect, popupRect, corridor.snapshot.side);
+      const isRetreating = !inTrough && dist > corridor.bestDistance + CORRIDOR_BACKTRACK_PX;
+      if (isRetreating || performance.now() - corridor.startedAt > MAX_CORRIDOR_TRANSIT_MS) {
+        corridor = null;
+        corridorExhausted = true;
+        return false;
+      }
+      corridor.bestDistance = Math.min(corridor.bestDistance, dist);
+      return true;
+    };
     const activate = (element: HTMLElement) => {
       cancelPending();
       const { title, card } = readElementTip(element);
@@ -112,26 +197,64 @@ export function RequestTooltipLayer({
         return;
       }
       isShowing = true;
+      isOnPopup = false;
+      activeElement = element;
+      corridor = null;
+      corridorExhausted = false;
       setTarget({ element, title, card, isOpen: true });
     };
     const dismiss = () => {
       const wasShowing = isShowing;
       cancelPending();
       lastPointerTarget = null;
+      activeElement = null;
+      corridor = null;
+      corridorExhausted = false;
       isShowing = false;
+      isOnPopup = false;
       if (wasShowing) {
         setTarget((current) => current?.isOpen ? { ...current, isOpen: false } : current);
       }
     };
     const handlePointerMove = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
-      if (event.target === lastPointerTarget) return;
+      const point: CorridorPoint = { x: event.clientX, y: event.clientY };
       if (isInsidePopup(event.target)) {
+        isOnPopup = true;
         lastPointerTarget = event.target;
+        corridor = null;
+        corridorExhausted = false;
         cancelPending();
         return;
       }
+      const wasOnPopup = isOnPopup;
+      isOnPopup = false;
       const element = findTarget(event.target);
+      if (element && element === activeElement) {
+        lastTriggerPoint = point;
+        corridor = null;
+        corridorExhausted = false;
+      }
+      if (corridor && element !== activeElement) {
+        if (advanceCorridor(point, false)) {
+          lastPointerTarget = event.target;
+          hovered = element;
+          if (!element) {
+            scheduleDismiss();
+          } else if (element !== pressed) {
+            cancelPending();
+            const { clientX, clientY } = event;
+            pending = setTimeout(() => {
+              const current = element.isConnected ? element : findTarget(document.elementFromPoint(clientX, clientY));
+              if (!current) return;
+              hovered = current;
+              activate(current);
+            }, TOOLTIP_PROTECTED_SWITCH_MS);
+          }
+          return;
+        }
+      }
+      if (event.target === lastPointerTarget) return;
       if (!element) {
         lastPointerTarget = null;
         return;
@@ -141,28 +264,37 @@ export function RequestTooltipLayer({
       hovered = element;
       cancelPending();
       if (element === pressed) return;
+      if (committedTargetRef.current.isOpen && committedTargetRef.current.element === element) return;
+      const isProtected = isShowing && element !== activeElement && advanceCorridor(point, wasOnPopup);
       const { clientX, clientY } = event;
       pending = setTimeout(() => {
         const current = element.isConnected ? element : findTarget(document.elementFromPoint(clientX, clientY));
         if (!current) return;
         hovered = current;
         activate(current);
-      }, isShowing ? TOOLTIP_SWITCH_DELAY_MS : hoverIntentDelay());
+      }, isProtected ? TOOLTIP_PROTECTED_SWITCH_MS : isShowing ? TOOLTIP_SWITCH_DELAY_MS : hoverIntentDelay());
     };
     const handlePointerOut = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
       lastPointerTarget = null;
       const next = findTarget(event.relatedTarget);
       if (next === hovered && next !== null) return;
-      if (!findTarget(event.target) && !isInsidePopup(event.target)) return;
+      const leftPopup = isInsidePopup(event.target);
+      if (!findTarget(event.target) && !leftPopup) return;
       if (pressed && !pressed.contains(event.relatedTarget as Node | null)) pressed = null;
       hovered = null;
-      if (isInsidePopup(event.relatedTarget)) return;
-      cancelPending();
-      pending = setTimeout(() => {
-        if (focused) activate(focused);
-        else dismiss();
-      }, TOOLTIP_EXIT_GRACE_MS);
+      if (isInsidePopup(event.relatedTarget)) {
+        isOnPopup = true;
+        corridor = null;
+        corridorExhausted = false;
+        cancelPending();
+        return;
+      }
+      if (leftPopup) isOnPopup = false;
+      if (isShowing && !focused) {
+        advanceCorridor({ x: event.clientX, y: event.clientY }, leftPopup);
+      }
+      scheduleDismiss();
     };
     const handleFocusIn = (event: FocusEvent) => {
       const element = findTarget(event.target);
@@ -285,6 +417,7 @@ export function RequestTooltipLayer({
         afterOpenChange={afterOpenChange}
       >
         <PopoverContent
+          ref={popupRef}
           anchor={target.element}
           placement="bottomLeft"
           initialFocus={false}
@@ -299,7 +432,7 @@ export function RequestTooltipLayer({
 
   return (
     <TooltipRoot open={isOpen} onOpenChangeComplete={afterOpenChange}>
-      <TooltipContent id={popupId} role="tooltip" anchor={target.element} side="top" sideOffset={6} className={card ? `${POPUP_CLASS} px-3 py-2` : POPUP_CLASS}>
+      <TooltipContent ref={popupRef} id={popupId} role="tooltip" anchor={target.element} side="top" sideOffset={6} className={card ? `${POPUP_CLASS} px-3 py-2` : POPUP_CLASS}>
         {card ? <TipCardView card={card} /> : title}
       </TooltipContent>
     </TooltipRoot>

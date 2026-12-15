@@ -10,6 +10,12 @@ import {
   type ToastTone,
 } from '../../src/shared/components/feedback/toastContent.ts';
 import { ToastScheduler, type ToastSchedulerClock } from '../../src/shared/components/feedback/toastScheduler.ts';
+import {
+  createHoverCorridor,
+  distanceToPopup,
+  isPointInHoverCorridor,
+  type CorridorRect,
+} from '../../src/shared/components/common/tooltipCorridor.ts';
 
 function createFakeClock() {
   let currentTime = 0;
@@ -200,4 +206,88 @@ test('ToastScheduler recomputes focus pause when a focused toast closes while an
 
   advanceBy(3000);
   assert.deepEqual(expired, ['t2']);
+});
+
+function makeRect(left: number, top: number, width: number, height: number): CorridorRect {
+  return { left, top, width, height, right: left + width, bottom: top + height };
+}
+
+test('hover corridor covers straight gap and diagonal approach to a wider dialog tooltip across all four sides', () => {
+  // Narrow balance badge beneath a wide DeepSeek balance dialog positioned on top (sideOffset = 6).
+  const trigger = makeRect(120, 255, 66, 20);
+  const popup = makeRect(40, 42, 288, 207); // bottom = 249
+  const corridor = createHoverCorridor('approach', { x: 192, y: 253 }, { x: 160, y: 260 }, trigger, popup, 'top');
+  assert.ok(corridor);
+
+  // Straight up through the 6px gap and diagonally toward the far bottom-right refresh button.
+  assert.equal(isPointInHoverCorridor({ x: 155, y: 252 }, corridor, trigger, popup), true);
+  assert.equal(isPointInHoverCorridor({ x: 215, y: 252 }, corridor, trigger, popup), true);
+  assert.equal(isPointInHoverCorridor({ x: 95, y: 254 }, corridor, trigger, popup), true);
+  assert.equal(distanceToPopup({ x: 215, y: 252 }, popup, 'top'), 3);
+
+  // Moving downward off the trigger or past the popup width leaves the corridor immediately.
+  assert.equal(isPointInHoverCorridor({ x: 160, y: 280 }, corridor, trigger, popup), false);
+  assert.equal(isPointInHoverCorridor({ x: 350, y: 252 }, corridor, trigger, popup), false);
+  assert.equal(createHoverCorridor('approach', { x: 160, y: 276 }, { x: 160, y: 265 }, trigger, popup, 'top'), null);
+
+  // Exiting laterally out the right edge near the bottom corner while moving upward toward a top-right popup starts a corridor.
+  const lateralTrigger = makeRect(100, 250, 40, 20);
+  const lateralPopup = makeRect(130, 120, 160, 124); // bottom = 244
+  const lateralCorridor = createHoverCorridor('approach', { x: 140.2, y: 269.5 }, { x: 139.8, y: 269.7 }, lateralTrigger, lateralPopup, 'top');
+  assert.ok(lateralCorridor);
+  assert.equal(isPointInHoverCorridor({ x: 155, y: 264 }, lateralCorridor, lateralTrigger, lateralPopup), true);
+
+  // Flipped bottom placement protects diagonal transit downward toward the popup.
+  const bottomPopup = makeRect(40, 281, 288, 200);
+  const bottomCorridor = createHoverCorridor('approach', { x: 195, y: 278 }, { x: 160, y: 265 }, trigger, bottomPopup, 'bottom');
+  assert.ok(bottomCorridor);
+  assert.equal(isPointInHoverCorridor({ x: 230, y: 279 }, bottomCorridor, trigger, bottomPopup), true);
+  assert.equal(isPointInHoverCorridor({ x: 160, y: 250 }, bottomCorridor, trigger, bottomPopup), false);
+
+  // Left and right placements handle horizontal transit symmetrically.
+  const rightPopup = makeRect(192, 200, 220, 140);
+  const rightCorridor = createHoverCorridor('approach', { x: 189, y: 265 }, { x: 180, y: 265 }, trigger, rightPopup, 'right');
+  assert.ok(rightCorridor);
+  assert.equal(isPointInHoverCorridor({ x: 190, y: 240 }, rightCorridor, trigger, rightPopup), true);
+  assert.equal(isPointInHoverCorridor({ x: 110, y: 265 }, rightCorridor, trigger, rightPopup), false);
+
+  const leftPopup = makeRect(10, 200, 104, 140); // right = 114
+  const leftCorridor = createHoverCorridor('approach', { x: 117, y: 265 }, { x: 125, y: 265 }, trigger, leftPopup, 'left');
+  assert.ok(leftCorridor);
+  assert.equal(isPointInHoverCorridor({ x: 116, y: 230 }, leftCorridor, trigger, leftPopup), true);
+  assert.equal(isPointInHoverCorridor({ x: 190, y: 265 }, leftCorridor, trigger, leftPopup), false);
+});
+
+test('hover corridor excludes horizontal toolbar scrubbing, trough-only exits, and unmeasured rects', () => {
+  // Adjacent toolbar buttons [Edit] -> [Delete] moving horizontally stay outside [Edit]'s cone,
+  // even a few pixels past the trigger edge before clearing the padded quad.
+  const editTrigger = makeRect(100, 200, 28, 28);
+  const editPopup = makeRect(70, 168, 88, 26); // bottom = 194
+  assert.equal(
+    createHoverCorridor('approach', { x: 129, y: 214 }, { x: 126, y: 214 }, editTrigger, editPopup, 'top'),
+    null,
+  );
+  assert.equal(
+    createHoverCorridor('approach', { x: 136, y: 214 }, { x: 126, y: 214 }, editTrigger, editPopup, 'top'),
+    null,
+  );
+
+  // Narrow popup above a wider trigger still covers the silhouette cone from the far end of the trigger.
+  const wideTrigger = makeRect(100, 200, 200, 24);
+  const narrowPopup = makeRect(170, 168, 60, 26); // bottom = 194
+  const narrowCorridor = createHoverCorridor('approach', { x: 150, y: 190 }, { x: 120, y: 205 }, wideTrigger, narrowPopup, 'top');
+  assert.ok(narrowCorridor);
+  assert.equal(isPointInHoverCorridor({ x: 160, y: 185 }, narrowCorridor, wideTrigger, narrowPopup), true);
+
+  // Leaving a popup only protects the direct trough back to the trigger, not a wide diagonal wing.
+  const trigger = makeRect(120, 255, 66, 20);
+  const popup = makeRect(40, 42, 288, 207);
+  const trough = createHoverCorridor('trough', { x: 150, y: 252 }, null, trigger, popup, 'top');
+  assert.ok(trough);
+  assert.equal(isPointInHoverCorridor({ x: 150, y: 253 }, trough, trigger, popup), true);
+  assert.equal(isPointInHoverCorridor({ x: 240, y: 253 }, trough, trigger, popup), false);
+
+  // Degenerate unmeasured rects (e.g., jsdom without layout mocks) never fabricate a corridor.
+  const zero = makeRect(0, 0, 0, 0);
+  assert.equal(createHoverCorridor('approach', { x: 0, y: 0 }, { x: 0, y: 0 }, zero, zero, 'top'), null);
 });

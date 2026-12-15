@@ -1,5 +1,17 @@
 import * as React from 'react';
 import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip';
+import {
+  CORRIDOR_BACKTRACK_PX,
+  createHoverCorridor,
+  distanceToPopup,
+  isPointInHoverCorridor,
+  isPointInRect,
+  isPointInTrough,
+  isPositionedPopup,
+  MAX_CORRIDOR_TRANSIT_MS,
+  type CorridorPoint,
+  type HoverCorridorSnapshot,
+} from '@/shared/components/common/tooltipCorridor';
 import { hasOpenPopup, hoverIntentDelay, noteHintClosed, repeatsVisibleText } from '@/shared/components/common/tooltipIntent';
 import { readTipCard, type TipCard, type TipTone } from '@/shared/components/common/tipCard';
 import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
@@ -13,15 +25,29 @@ export const DEFAULT_TOOLTIP_DELAY_MS = 350;
  * it and closes this long after leaving both.
  */
 export const TOOLTIP_HOVER_GRACE_MS = 160;
+/** Delay applied to a sibling trigger while an open tooltip owns the pointer or holds an interactive dialog. */
+export const TOOLTIP_PROTECTED_SWITCH_MS = TOOLTIP_HOVER_GRACE_MS + 40;
 export const DEFAULT_TOOLTIP_CLOSE_DELAY_MS = TOOLTIP_HOVER_GRACE_MS;
 export const DEFAULT_TOOLTIP_TIMEOUT_MS = 400;
+
+export interface TooltipActiveRegistration {
+  isValid?: () => boolean;
+  /** True for control-surface popups (`Tooltip isInteractive`) that must not be preempted in 0ms. */
+  isInteractive?: boolean;
+  /** True when the pointer at `(x, y)` is inside this tooltip's popup or active hover corridor. */
+  isPointerProtected?: (x: number, y: number) => boolean;
+}
 
 export interface TooltipGroupContextValue {
   delay: number;
   closeDelay: number;
   timeout: number;
   isWarm: () => boolean;
-  noteOpen: (id: string, close: () => void, isValid?: () => boolean) => void;
+  /** True when another active tooltip in the group owns the pointer at `(x, y)`. */
+  isPointerProtected: (x: number, y: number, excludeId?: string) => boolean;
+  /** True when another active tooltip in the group is an interactive dialog surface. */
+  hasActiveInteractive: (excludeId?: string) => boolean;
+  noteOpen: (id: string, close: () => void, meta?: (() => boolean) | TooltipActiveRegistration) => void;
   noteClose: (id: string) => void;
 }
 
@@ -31,12 +57,36 @@ export function useTooltipGroup(): TooltipGroupContextValue | null {
   return React.useContext(TooltipGroupContext);
 }
 
+export interface NestedTooltipHostValue {
+  registerPopup: (element: HTMLElement) => () => void;
+  onNestedPointerEnter: () => void;
+  onNestedPointerLeave: () => void;
+}
+
+const NestedTooltipHostContext = React.createContext<NestedTooltipHostValue | null>(null);
+
+export function useNestedTooltipHost(): NestedTooltipHostValue | null {
+  return React.useContext(NestedTooltipHostContext);
+}
+
 /**
  * Hints named inside a control-surface popup (`Tooltip isInteractive`) belong to that popup, not
  * to the page's group: in the group, opening one would close the card that holds it.
  */
-export function NestedTooltipScope({ children }: { children: React.ReactNode }) {
-  return <TooltipGroupContext.Provider value={null}>{children}</TooltipGroupContext.Provider>;
+export function NestedTooltipScope({
+  host = null,
+  children,
+}: {
+  host?: NestedTooltipHostValue | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <TooltipGroupContext.Provider value={null}>
+      <NestedTooltipHostContext.Provider value={host}>
+        {children}
+      </NestedTooltipHostContext.Provider>
+    </TooltipGroupContext.Provider>
+  );
 }
 
 /**
@@ -50,7 +100,13 @@ function TooltipProvider({
   timeout = DEFAULT_TOOLTIP_TIMEOUT_MS,
   children,
 }: TooltipPrimitive.Provider.Props) {
-  const activeRef = React.useRef<{ id: string; close: () => void; isValid?: () => boolean } | null>(null);
+  const activeRef = React.useRef<{
+    id: string;
+    close: () => void;
+    isValid?: () => boolean;
+    isInteractive?: boolean;
+    isPointerProtected?: (x: number, y: number) => boolean;
+  } | null>(null);
   const isWarmRef = React.useRef(false);
   const cooldownTimerRef = React.useRef<number | undefined>(undefined);
 
@@ -67,29 +123,48 @@ function TooltipProvider({
     isWarmRef.current = false;
   }, [clearCooldown]);
 
-  const groupValue = React.useMemo<TooltipGroupContextValue>(
-    () => ({
+  const groupValue = React.useMemo<TooltipGroupContextValue>(() => {
+    const readValidActive = () => {
+      const active = activeRef.current;
+      if (!active) return null;
+      if (active.isValid && !active.isValid()) {
+        activeRef.current = null;
+        isWarmRef.current = false;
+        clearCooldown();
+        active.close();
+        return null;
+      }
+      return active;
+    };
+    return {
       delay,
       closeDelay,
       timeout,
       isWarm: () => {
-        const active = activeRef.current;
-        if (active) {
-          if (active.isValid && !active.isValid()) {
-            activeRef.current = null;
-            isWarmRef.current = false;
-            clearCooldown();
-            active.close();
-            return false;
-          }
-          return true;
-        }
+        if (readValidActive()) return true;
         return isWarmRef.current;
       },
-      noteOpen: (id, close, isValid) => {
+      isPointerProtected: (x, y, excludeId) => {
+        const active = readValidActive();
+        if (!active || active.id === excludeId) return false;
+        return active.isPointerProtected?.(x, y) ?? false;
+      },
+      hasActiveInteractive: (excludeId) => {
+        const active = readValidActive();
+        if (!active || active.id === excludeId) return false;
+        return Boolean(active.isInteractive);
+      },
+      noteOpen: (id, close, meta) => {
         clearCooldown();
         const prev = activeRef.current;
-        activeRef.current = { id, close, isValid };
+        const normalized = typeof meta === 'function' ? { isValid: meta } : meta;
+        activeRef.current = {
+          id,
+          close,
+          isValid: normalized?.isValid,
+          isInteractive: normalized?.isInteractive,
+          isPointerProtected: normalized?.isPointerProtected,
+        };
         isWarmRef.current = true;
         if (prev && prev.id !== id) {
           prev.close();
@@ -115,9 +190,8 @@ function TooltipProvider({
           isWarmRef.current = false;
         }
       },
-    }),
-    [clearCooldown, closeDelay, delay, timeout],
-  );
+    };
+  }, [clearCooldown, closeDelay, delay, timeout]);
 
   return (
     <TooltipGroupContext.Provider value={groupValue}>
@@ -498,7 +572,7 @@ interface DelegatedTipState {
 
 const DELEGATED_SWITCH_DELAY_MS = 80;
 /** The exit grace that lets the pointer cross from the trigger into the open card. */
-const DELEGATED_EXIT_GRACE_MS = 150;
+const DELEGATED_EXIT_GRACE_MS = TOOLTIP_HOVER_GRACE_MS;
 
 function isOverflowing(element: HTMLElement): boolean {
   return element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1;
@@ -522,12 +596,18 @@ function DelegatedTooltipLayer() {
   React.useEffect(() => {
     let pending: ReturnType<typeof setTimeout> | undefined;
     let hovered: HTMLElement | null = null;
+    let activeElement: HTMLElement | null = null;
     let focused: HTMLElement | null = null;
     let isShowing = false;
     // Whether the pointer is resting on the open card. Its own flag, because a pointer that
     // crossed the gap to reach the card has already left its trigger (`hovered` is null), and the
     // move that leaves the card again must still start the exit grace.
     let isOnPopup = false;
+    let hasLandedInPopup = false;
+    let lastPoint: CorridorPoint | null = null;
+    let lastTriggerPoint: CorridorPoint | null = null;
+    let corridor: { snapshot: HoverCorridorSnapshot; startedAt: number; bestDistance: number } | null = null;
+    let corridorExhausted = false;
 
     const cancel = () => {
       if (pending !== undefined) clearTimeout(pending);
@@ -541,6 +621,23 @@ function DelegatedTooltipLayer() {
 
     const isInsidePopup = (node: EventTarget | null): boolean =>
       node instanceof Node && popupRef.current?.contains(node) === true;
+
+    const isPointerProtected = (x: number, y: number): boolean => {
+      if (!isShowing) return false;
+      if (isOnPopup) return true;
+      const popup = popupRef.current;
+      if (!activeElement || !isPositionedPopup(popup)) return false;
+      const triggerRect = activeElement.getBoundingClientRect();
+      const popupRect = popup.getBoundingClientRect();
+      if (isPointInRect({ x, y }, popupRect, 1)) return true;
+      if (corridor) {
+        return isPointInHoverCorridor({ x, y }, corridor.snapshot, triggerRect, popupRect);
+      }
+      if (!corridorExhausted && hovered === activeElement && !hasLandedInPopup && lastTriggerPoint) {
+        return createHoverCorridor('approach', { x, y }, lastTriggerPoint, triggerRect, popupRect, popup.dataset.side) !== null;
+      }
+      return false;
+    };
 
     const canShow = (element: HTMLElement): string | null => {
       const text = element.dataset.tip?.trim();
@@ -565,6 +662,10 @@ function DelegatedTooltipLayer() {
       cancel();
       isShowing = false;
       isOnPopup = false;
+      hasLandedInPopup = false;
+      activeElement = null;
+      corridor = null;
+      corridorExhausted = false;
       if (wasShowing) {
         groupRef.current?.noteClose(popupId);
         noteHintClosed();
@@ -581,32 +682,134 @@ function DelegatedTooltipLayer() {
         return;
       }
       isShowing = true;
-      groupRef.current?.noteOpen(popupId, hide, () => element.isConnected);
+      isOnPopup = false;
+      hasLandedInPopup = false;
+      activeElement = element;
+      corridor = null;
+      corridorExhausted = false;
+      groupRef.current?.noteOpen(popupId, hide, {
+        isValid: () => element.isConnected,
+        isPointerProtected,
+      });
       setTarget({ element, text, card: readTipCard(element.dataset.tipCard), side: resolveSide(element), isOpen: true });
+    };
+
+    const scheduleDeferredShow = (element: HTMLElement, delayMs: number) => {
+      cancel();
+      pending = setTimeout(() => {
+        pending = undefined;
+        if (hovered !== element) return;
+        const point = lastPoint;
+        if (point && groupRef.current?.isPointerProtected(point.x, point.y, popupId)) {
+          scheduleDeferredShow(element, DELEGATED_EXIT_GRACE_MS);
+          return;
+        }
+        show(element);
+      }, delayMs);
+    };
+
+    const advanceOwnCorridor = (point: CorridorPoint, fromPopup: boolean): boolean => {
+      if (!isShowing || focused || !activeElement || corridorExhausted) return false;
+      const popup = popupRef.current;
+      if (!isPositionedPopup(popup)) {
+        corridor = null;
+        return false;
+      }
+      const triggerRect = activeElement.getBoundingClientRect();
+      const popupRect = popup.getBoundingClientRect();
+      if (!corridor) {
+        const snapshot = createHoverCorridor(
+          fromPopup ? 'trough' : 'approach',
+          point,
+          lastTriggerPoint,
+          triggerRect,
+          popupRect,
+          popup.dataset.side,
+        );
+        if (!snapshot) {
+          corridorExhausted = true;
+          return false;
+        }
+        corridor = {
+          snapshot,
+          startedAt: performance.now(),
+          bestDistance: distanceToPopup(point, popupRect, snapshot.side),
+        };
+        return true;
+      }
+      if (!isPointInHoverCorridor(point, corridor.snapshot, triggerRect, popupRect)) {
+        corridor = null;
+        corridorExhausted = true;
+        return false;
+      }
+      const dist = distanceToPopup(point, popupRect, corridor.snapshot.side);
+      const inTrough = isPointInTrough(point, triggerRect, popupRect, corridor.snapshot.side);
+      const isRetreating = !inTrough && dist > corridor.bestDistance + CORRIDOR_BACKTRACK_PX;
+      if (isRetreating || performance.now() - corridor.startedAt > MAX_CORRIDOR_TRANSIT_MS) {
+        corridor = null;
+        corridorExhausted = true;
+        return false;
+      }
+      corridor.bestDistance = Math.min(corridor.bestDistance, dist);
+      return true;
     };
 
     const onPointerMove = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
+      const point: CorridorPoint = { x: event.clientX, y: event.clientY };
+      lastPoint = point;
       // The pointer is reading the open card: keep it up while it is there.
       if (isInsidePopup(event.target)) {
         isOnPopup = true;
+        hasLandedInPopup = true;
+        corridor = null;
+        corridorExhausted = false;
         hovered = null;
         cancel();
         return;
       }
       const element = findTipElement(event.target);
+      if (element && element === activeElement) {
+        lastTriggerPoint = point;
+        corridor = null;
+        corridorExhausted = false;
+      }
       // Leaving the card is a move even when it lands on nothing: the pointer is no longer on a
       // trigger, so `hovered` alone cannot tell that the reading has to end.
       const wasOnPopup = isOnPopup;
       isOnPopup = false;
-      if (element === hovered && !wasOnPopup) return;
+      if (element === hovered && !wasOnPopup) {
+        if (isShowing && !focused && corridor && element !== activeElement && advanceOwnCorridor(point, false)) {
+          cancel();
+          if (element) scheduleDeferredShow(element, TOOLTIP_PROTECTED_SWITCH_MS);
+          else pending = setTimeout(hide, DELEGATED_EXIT_GRACE_MS);
+        }
+        return;
+      }
       hovered = element;
       cancel();
       if (!element) {
         if (isShowing && !focused) {
+          advanceOwnCorridor(point, wasOnPopup);
           pending = setTimeout(hide, DELEGATED_EXIT_GRACE_MS);
         }
         return;
+      }
+      if (isShowing && element === activeElement) {
+        corridor = null;
+        return;
+      }
+      if (isShowing && element !== activeElement && advanceOwnCorridor(point, wasOnPopup)) {
+        scheduleDeferredShow(element, TOOLTIP_PROTECTED_SWITCH_MS);
+        return;
+      }
+      if (!isShowing) {
+        const isGroupProtected = groupRef.current?.isPointerProtected(point.x, point.y, popupId) ?? false;
+        const isInteractiveActive = groupRef.current?.hasActiveInteractive(popupId) ?? false;
+        if (isGroupProtected || isInteractiveActive) {
+          scheduleDeferredShow(element, TOOLTIP_PROTECTED_SWITCH_MS);
+          return;
+        }
       }
       const openDelay = isShowing
         ? DELEGATED_SWITCH_DELAY_MS
@@ -616,9 +819,7 @@ function DelegatedTooltipLayer() {
       if (openDelay === 0) {
         show(element);
       } else {
-        pending = setTimeout(() => {
-          if (hovered === element) show(element);
-        }, openDelay);
+        scheduleDeferredShow(element, openDelay);
       }
     };
 
@@ -688,15 +889,16 @@ function DelegatedTooltipLayer() {
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && isShowing) {
+      if (event.key === 'Escape' && (isShowing || pending !== undefined)) {
         hovered = null;
         focused = null;
         hide();
       }
     };
 
-    const onViewportChange = () => {
+    const onViewportChange = (event?: Event) => {
       if (!isShowing && pending === undefined) return;
+      if (event?.type === 'scroll' && isInsidePopup(event.target)) return;
       hovered = null;
       focused = null;
       activeTouchElement = null;

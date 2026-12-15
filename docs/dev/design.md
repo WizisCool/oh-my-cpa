@@ -499,12 +499,17 @@ card shape (`TipCard` in [`tipCard.ts`](../../apps/web/src/shared/components/com
 
 Every hint, a single phrase or a card, is hoverable, dismissible and persistent, as WCAG 2.1
 SC 1.4.13 requires: it takes pointer events, so the reader can rest on it and select or copy what
-it says; it closes one `TOOLTIP_HOVER_GRACE_MS` after the pointer has left both the trigger and the
-hint, which is also what lets the pointer reach a card at all; Escape closes it without the pointer
-moving; and a press outside both closes it. A press on the hint selects its text rather than
-dismissing it, and does not count as the trigger losing focus. A readout that follows the pointer
-opts out of pointer events, so it never blocks the marks beneath it; it answers Escape from
-wherever focus is, and a finger pins the reading it wants to keep (`StackedColumns`).
+it says; it keeps a `TOOLTIP_HOVER_GRACE_MS` fallback exit grace after the pointer has left both
+the trigger and the hint, while `Tooltip`, `DelegatedTooltipLayer` and `RequestTooltipLayer` also
+track a trigger-to-popup hover corridor that extends the grace while the pointer continues moving
+toward the popup (up to the `MAX_CORRIDOR_TRANSIT_MS` limit). During that bounded transit, `Tooltip`
+and `DelegatedTooltipLayer` coordinate through the shared tooltip group to defer competing sibling
+triggers, whereas `RequestTooltipLayer` defers switches locally between its own request cells
+without registering corridor protection in the shared group; Escape closes any open hint (and
+cancels a pending deferred handoff) without the pointer moving; and a press outside both closes it. A press on the hint selects its text rather than dismissing it, and does
+not count as the trigger losing focus. A readout that follows the pointer opts out of pointer
+events, so it never blocks the marks beneath it; it answers Escape from wherever focus is, and a
+finger pins the reading it wants to keep (`StackedColumns`).
 
 In a card the labels sit in the secondary ink and the values right-aligned and tabular; a value may
 take a tone (`up`/`down` for a change, `warn`/`danger` for a degraded or failing reading) and how a

@@ -9,7 +9,8 @@ import * as chunkRecovery from '../src/shared/utils/chunkRecovery';
 import { api, ApiError } from '../src/shared/api/client';
 import { clearReloadRecoveryState, consumeStandaloneRoute, readAuthShellHint, saveStandaloneRoute, writeAuthShellHint } from '../src/shared/utils/reloadRecovery';
 import { Tooltip } from '../src/shared/components/common/Tooltip';
-import { TooltipContent, TooltipRoot, TooltipTrigger, TOOLTIP_HOVER_GRACE_MS } from '../src/shared/components/ui/tooltip';
+import { TooltipContent, TooltipRoot, TooltipTrigger, TOOLTIP_HOVER_GRACE_MS, TOOLTIP_PROTECTED_SWITCH_MS } from '../src/shared/components/ui/tooltip';
+import { RequestTooltipLayer } from '../src/features/usage/components/RequestTooltip';
 import { resetHintWarmup } from '../src/shared/components/common/tooltipIntent';
 import { progressTasks } from '../src/shared/utils/progressTasks';
 import { AppDrawer } from '../src/shared/components/common/AppDrawer';
@@ -695,6 +696,259 @@ describe('Tooltip', () => {
         fireEvent.pointerMove(expandedBtn, { pointerType: 'mouse' });
         await act(async () => { await vi.advanceTimersByTimeAsync(500); });
         expect(screen.queryByRole('tooltip')).toBeNull();
+      } finally {
+        view.unmount();
+      }
+    } finally {
+      resetHintWarmup();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps an interactive dialog tooltip open while crossing intervening Tooltip and data-tip siblings toward it, yet opens a sibling when the pointer stops there', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const mockRect = (el: HTMLElement, left: number, top: number, width: number, height: number) => {
+      const rect = {
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      } as DOMRect;
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(rect);
+    };
+    try {
+      resetHintWarmup();
+      const onRefresh = vi.fn();
+      const view = renderWithOmc(
+        <div>
+          <span data-testid="row-icon" data-tip="Change icon">Icon</span>
+          <Tooltip title="DeepSeek off-peak-price period">
+            <span data-testid="price-marker" tabIndex={0}>Leaf</span>
+          </Tooltip>
+          <Tooltip
+            isInteractive
+            overlay={(
+              <div>
+                <div>DeepSeek balance</div>
+                <Tooltip title="Check balance">
+                  <button type="button" aria-label="Check balance" onClick={onRefresh}>Refresh</button>
+                </Tooltip>
+              </div>
+            )}
+          >
+            <button type="button" aria-label="DeepSeek balance" data-testid="balance-trigger">¥13.04</button>
+          </Tooltip>
+        </div>,
+      );
+      try {
+        const balanceTrigger = screen.getByTestId('balance-trigger');
+        const priceMarker = screen.getByTestId('price-marker');
+        const rowIcon = screen.getByTestId('row-icon');
+        mockRect(balanceTrigger, 120, 255, 66, 20);
+        mockRect(priceMarker, 182, 233, 20, 20);
+        mockRect(rowIcon, 72, 237, 36, 36);
+
+        // Open the interactive balance dialog via hover.
+        fireEvent.pointerMove(balanceTrigger, { pointerType: 'mouse', clientX: 160, clientY: 260 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+        const dialog = screen.getByRole('dialog', { name: 'DeepSeek balance' });
+        mockRect(dialog, 40, 42, 288, 207);
+        dialog.dataset.side = 'top';
+        if (dialog.parentElement) dialog.parentElement.style.opacity = '';
+
+        // 1. Slow diagonal transit (260ms > TOOLTIP_HOVER_GRACE_MS) crossing BOTH a sibling Tooltip
+        //    and a delegated [data-tip] element inside the corridor must NEVER close the dialog.
+        fireEvent.pointerLeave(balanceTrigger, { pointerType: 'mouse', clientX: 188, clientY: 254 });
+        fireEvent.pointerMove(priceMarker, { pointerType: 'mouse', clientX: 192, clientY: 253 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(110); });
+        expect(screen.getByRole('dialog', { name: 'DeepSeek balance' })).toBe(dialog);
+        expect(screen.queryByRole('tooltip')).toBeNull();
+
+        fireEvent.pointerLeave(priceMarker, { pointerType: 'mouse', clientX: 100, clientY: 252 });
+        fireEvent.pointerMove(rowIcon, { pointerType: 'mouse', clientX: 100, clientY: 252 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(110); });
+        expect(screen.getByRole('dialog', { name: 'DeepSeek balance' })).toBe(dialog);
+        expect(screen.queryByRole('tooltip')).toBeNull();
+
+        fireEvent.pointerMove(document.body, { pointerType: 'mouse', clientX: 220, clientY: 250 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(40); });
+        expect(screen.getByRole('dialog', { name: 'DeepSeek balance' })).toBe(dialog);
+
+        // Land inside the dialog and verify hovering its nested ToolButton tooltip keeps the dialog open.
+        fireEvent.pointerEnter(dialog, { pointerType: 'mouse', clientX: 240, clientY: 230 });
+        const refreshButton = within(dialog).getByRole('button', { name: 'Check balance' });
+        fireEvent.pointerMove(refreshButton, { pointerType: 'mouse', clientX: 300, clientY: 225 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+        const nestedTip = screen.getByRole('tooltip');
+        expect(nestedTip.textContent).toBe('Check balance');
+        fireEvent.pointerLeave(dialog, { pointerType: 'mouse', relatedTarget: nestedTip, clientX: 300, clientY: 195 });
+        fireEvent.pointerEnter(nestedTip, { pointerType: 'mouse', clientX: 300, clientY: 195 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+        expect(screen.getByRole('dialog', { name: 'DeepSeek balance' })).toBe(dialog);
+        fireEvent.pointerLeave(nestedTip, { pointerType: 'mouse', relatedTarget: dialog, clientX: 300, clientY: 225 });
+        fireEvent.pointerEnter(dialog, { pointerType: 'mouse', clientX: 300, clientY: 225 });
+        fireEvent.click(refreshButton);
+        expect(onRefresh).toHaveBeenCalledTimes(1);
+
+        // 2. Re-open and leave onto priceMarker, then STOP there: dialog closes after exit grace and
+        //    priceMarker opens cleanly without deadlocking.
+        fireEvent.pointerLeave(dialog, { pointerType: 'mouse', clientX: 380, clientY: 320 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_HOVER_GRACE_MS); });
+        expect(screen.queryByRole('dialog')).toBeNull();
+
+        fireEvent.pointerMove(balanceTrigger, { pointerType: 'mouse', clientX: 160, clientY: 260 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+        const reopened = screen.getByRole('dialog', { name: 'DeepSeek balance' });
+        mockRect(reopened, 40, 42, 288, 207);
+        reopened.dataset.side = 'top';
+        if (reopened.parentElement) reopened.parentElement.style.opacity = '';
+
+        fireEvent.pointerLeave(balanceTrigger, { pointerType: 'mouse', clientX: 192, clientY: 253 });
+        fireEvent.pointerMove(priceMarker, { pointerType: 'mouse', clientX: 192, clientY: 253 });
+        // Still open right after touching the sibling (no 0ms hijack).
+        expect(screen.getByRole('dialog', { name: 'DeepSeek balance' })).toBe(reopened);
+
+        // Once the pointer stops on priceMarker, the dialog closes and the sibling opens smoothly.
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_PROTECTED_SWITCH_MS); });
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.getByRole('tooltip').textContent).toBe('DeepSeek off-peak-price period');
+
+        // 3. Re-open and stop on the delegated [data-tip] sibling (mounted via Toaster -> DelegatedTooltipLayer):
+        //    the dialog stays up on initial entry, then hands over cleanly once the pointer pauses there.
+        fireEvent.pointerLeave(priceMarker, { pointerType: 'mouse', clientX: 380, clientY: 320 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_HOVER_GRACE_MS + 450); });
+        fireEvent.pointerMove(balanceTrigger, { pointerType: 'mouse', clientX: 160, clientY: 260 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+        const thirdDialog = screen.getByRole('dialog', { name: 'DeepSeek balance' });
+        mockRect(thirdDialog, 40, 42, 288, 207);
+        thirdDialog.dataset.side = 'top';
+        if (thirdDialog.parentElement) thirdDialog.parentElement.style.opacity = '';
+
+        fireEvent.pointerLeave(balanceTrigger, { pointerType: 'mouse', clientX: 98, clientY: 253 });
+        fireEvent.pointerMove(rowIcon, { pointerType: 'mouse', clientX: 98, clientY: 253 });
+        expect(screen.getByRole('dialog', { name: 'DeepSeek balance' })).toBe(thirdDialog);
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_PROTECTED_SWITCH_MS); });
+        expect(screen.queryByRole('dialog')).toBeNull();
+        const delegatedTip = screen.getByText('Change icon');
+        expect(delegatedTip.getAttribute('data-slot')).toBe('tooltip');
+        expect(rowIcon.getAttribute('aria-describedby')).toBe(delegatedTip.id);
+
+        // 4. Pressing Escape while a deferred sibling handoff (React Tooltip or delegated [data-tip])
+        //    is pending closes the dialog and cancels the pending sibling open cleanly.
+        fireEvent.pointerMove(document.body, { pointerType: 'mouse', clientX: 380, clientY: 320 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_HOVER_GRACE_MS + 450); });
+        fireEvent.pointerMove(balanceTrigger, { pointerType: 'mouse', clientX: 160, clientY: 260 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+        const fourthDialog = screen.getByRole('dialog', { name: 'DeepSeek balance' });
+        mockRect(fourthDialog, 40, 42, 288, 207);
+        fourthDialog.dataset.side = 'top';
+        if (fourthDialog.parentElement) fourthDialog.parentElement.style.opacity = '';
+        fireEvent.pointerLeave(balanceTrigger, { pointerType: 'mouse', clientX: 192, clientY: 253 });
+        fireEvent.pointerMove(priceMarker, { pointerType: 'mouse', clientX: 192, clientY: 253 });
+        fireEvent.keyDown(document, { key: 'Escape' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_PROTECTED_SWITCH_MS + 100); });
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByRole('tooltip')).toBeNull();
+
+        fireEvent.pointerMove(balanceTrigger, { pointerType: 'mouse', clientX: 160, clientY: 260 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(460); });
+        const fifthDialog = screen.getByRole('dialog', { name: 'DeepSeek balance' });
+        mockRect(fifthDialog, 40, 42, 288, 207);
+        fifthDialog.dataset.side = 'top';
+        if (fifthDialog.parentElement) fifthDialog.parentElement.style.opacity = '';
+        fireEvent.pointerLeave(balanceTrigger, { pointerType: 'mouse', clientX: 98, clientY: 253 });
+        fireEvent.pointerMove(rowIcon, { pointerType: 'mouse', clientX: 98, clientY: 253 });
+        fireEvent.keyDown(document, { key: 'Escape' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_PROTECTED_SWITCH_MS + 100); });
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByText('Change icon')).toBeNull();
+      } finally {
+        view.unmount();
+      }
+    } finally {
+      resetHintWarmup();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps RequestTooltipLayer popups open while crossing a neighboring cell inside the hover corridor', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const mockRect = (el: HTMLElement, left: number, top: number, width: number, height: number) => {
+      const rect = {
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      } as DOMRect;
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(rect);
+    };
+    function RequestCorridorFixture() {
+      const hostRef = React.useRef<HTMLDivElement | null>(null);
+      return (
+        <div ref={hostRef}>
+          <span data-testid="row1-cell" data-request-tooltip="Row 1 exact detail">Row 1</span>
+          <span data-testid="row2-cell" data-request-tooltip="Row 2 neighbor">Row 2</span>
+          <RequestTooltipLayer hostRef={hostRef} />
+        </div>
+      );
+    }
+    try {
+      resetHintWarmup();
+      const view = renderWithOmc(<RequestCorridorFixture />);
+      try {
+        const row1 = screen.getByTestId('row1-cell');
+        const row2 = screen.getByTestId('row2-cell');
+        mockRect(row1, 100, 200, 60, 20);
+        mockRect(row2, 100, 178, 120, 20);
+
+        fireEvent.pointerMove(row1, { pointerType: 'mouse', clientX: 130, clientY: 205 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(460); });
+        const popup = screen.getByRole('tooltip');
+        expect(popup.textContent).toBe('Row 1 exact detail');
+        mockRect(popup, 60, 140, 220, 54); // bottom = 194, sideOffset = 6
+        popup.dataset.side = 'top';
+        if (popup.parentElement) popup.parentElement.style.opacity = '';
+
+        // Crossing row2 in the 6px gap/corridor for 140ms (> 100ms switch delay) must not replace row1's popup.
+        fireEvent.pointerOut(row1, { pointerType: 'mouse', clientX: 150, clientY: 197, relatedTarget: row2 });
+        fireEvent.pointerMove(row2, { pointerType: 'mouse', clientX: 155, clientY: 196 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(140); });
+        expect(screen.getByRole('tooltip').textContent).toBe('Row 1 exact detail');
+
+        // Landing in the popup cancels the close and keeps row1's popup open indefinitely.
+        fireEvent.pointerMove(popup, { pointerType: 'mouse', clientX: 160, clientY: 180 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(screen.getByRole('tooltip').textContent).toBe('Row 1 exact detail');
+
+        // Leaving the popup outside its return trough rejects corridor tracking so moving onto
+        // row2 switches at the normal 100ms delay rather than re-arming a 200ms approach corridor.
+        fireEvent.pointerOut(popup, { pointerType: 'mouse', clientX: 250, clientY: 196, relatedTarget: document.body });
+        fireEvent.pointerMove(row2, { pointerType: 'mouse', clientX: 210, clientY: 196 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(110); });
+        expect(screen.getByRole('tooltip').textContent).toBe('Row 2 neighbor');
+        fireEvent.pointerMove(row1, { pointerType: 'mouse', clientX: 130, clientY: 205 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(110); });
+        expect(screen.getByRole('tooltip').textContent).toBe('Row 1 exact detail');
+
+        // Leaving and re-entering row1 after its tooltip was cleared by a mutation reopens once the text returns.
+        row1.dataset.requestTooltip = '';
+        await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+        expect(screen.queryByRole('tooltip')).toBeNull();
+        row1.dataset.requestTooltip = 'Row 1 exact detail';
+        fireEvent.pointerOut(row1, { pointerType: 'mouse', clientX: 150, clientY: 225, relatedTarget: document.body });
+        fireEvent.pointerMove(row1, { pointerType: 'mouse', clientX: 130, clientY: 205 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(460); });
+        expect(screen.getByRole('tooltip').textContent).toBe('Row 1 exact detail');
       } finally {
         view.unmount();
       }
