@@ -347,7 +347,7 @@ it('associates every single-control Field label with its focusable control in Ap
   } finally { view.unmount(); }
 });
 
-it('shows five primary protocols by default, reveals secondary drivers via Show more, renders mono icons, and updates name & Base URL guidance per protocol', async () => {
+it('shows five primary protocols by default, reveals secondary drivers via Show more, renders color icons, and updates name & Base URL guidance per protocol', async () => {
   const client = createTestQueryClient();
   client.setQueryData(['management-plugins'], { plugins: [] });
   installOmcApi({ providers: [PROVIDER] });
@@ -381,13 +381,13 @@ it('shows five primary protocols by default, reveals secondary drivers via Show 
       'Gemini GenerateContent',
       'Gemini Interactions',
     ]);
-    // Every visible option renders a monochrome brand mark (CSS mask, never color <img>).
+    // Every visible option renders its brand mark, using color artwork where available.
     expect(listbox.querySelectorAll('[role="option"] [data-remote-image]').length).toBe(5);
-    expect(listbox.querySelectorAll('[role="option"] img').length).toBe(0);
-    expect(listbox.querySelector('[role="option"] [data-remote-image] span[style*="codex.svg"]')).toBeTruthy();
+    expect(listbox.querySelector('[role="option"] img[src*="codex-color.svg"]')).toBeTruthy();
+    expect(listbox.querySelectorAll('[role="option"] img[src*="gemini-color.svg"]').length).toBe(2);
     expect(screen.queryByRole('option', { name: 'Vertex AI' })).toBeNull();
 
-    // Expanding "Show more" keeps the dropdown open and reveals xAI, Meta Muse, and Vertex AI with mono icons.
+    // Expanding "Show more" keeps the dropdown open and reveals xAI, Meta Muse, and Vertex AI with color icons where available.
     const showMore = screen.getByRole('button', { name: 'Show more' });
     fireEvent.click(showMore);
     const expandedOptions = Array.from(listbox.querySelectorAll('[role="option"]')).map((node) => node.textContent?.trim());
@@ -402,9 +402,8 @@ it('shows five primary protocols by default, reveals secondary drivers via Show 
       'Vertex AI',
     ]);
     expect(listbox.querySelectorAll('[role="option"] [data-remote-image]').length).toBe(8);
-    expect(listbox.querySelectorAll('[role="option"] img').length).toBe(0);
-    expect(listbox.querySelector('[role="option"] [data-remote-image] span[style*="vertexai.svg"]')).toBeTruthy();
-    expect(listbox.querySelector('[role="option"] [data-remote-image] span[style*="meta.svg"]')).toBeTruthy();
+    expect(listbox.querySelector('[role="option"] img[src*="vertexai-color.svg"]')).toBeTruthy();
+    expect(listbox.querySelector('[role="option"] img[src*="meta-color.svg"]')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
 
     // Switching to Vertex AI switches name placeholder, Base URL placeholder, and concise no-/v1 hint.

@@ -379,7 +379,7 @@ function ComboboxSeparator({
   return (
     <ComboboxPrimitive.Separator
       data-slot="combobox-separator"
-      className={mergeClassName('my-1 h-[var(--hairline)] bg-border-soft', className)}
+      className={mergeClassName('my-1 h-[var(--hairline)] shrink-0 bg-float-rule', className)}
       {...props}
     />
   );
@@ -1360,7 +1360,7 @@ export function Combobox<
           {isSearchable ? (
             <div
               data-slot="combobox"
-              className="flex items-center gap-2 border-b-[length:var(--hairline)] border-b-border-soft px-3 py-2"
+              className="flex items-center gap-2 border-b-[length:var(--hairline)] border-b-float-rule px-3 py-2"
             >
               <Search className="size-3.5 shrink-0 text-muted-foreground" />
               <ComboboxInput

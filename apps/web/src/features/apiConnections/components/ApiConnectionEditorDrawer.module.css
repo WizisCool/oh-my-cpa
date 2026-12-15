@@ -47,7 +47,7 @@
 .protocol-more-footer {
   margin-top: 4px;
   padding-top: 4px;
-  border-top: var(--hairline) solid var(--border-soft);
+  border-top: var(--hairline) solid var(--float-rule);
 }
 
 .protocol-more-btn {

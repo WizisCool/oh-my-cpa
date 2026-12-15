@@ -65,11 +65,11 @@
   content: "";
   position: absolute;
   inset: -3px 0 auto;
-  border-top: 1px solid var(--border-soft);
+  border-top: var(--hairline) solid var(--float-rule);
 }
 .time-range-custom-caret { color: var(--meta); font-size: var(--text-caption); }
 .time-range-custom-toggle[aria-expanded="true"] { background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg); }
-.time-range-panel[data-mode="custom"] > .time-range-rail { border-right: 1px solid var(--border-soft); }
+.time-range-panel[data-mode="custom"] > .time-range-rail { border-right: var(--hairline) solid var(--float-rule); }
 .time-range-option {
   display: block;
   width: 100%;

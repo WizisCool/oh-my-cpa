@@ -257,7 +257,7 @@ function AutocompleteSeparator({
   return (
     <AutocompletePrimitive.Separator
       data-slot="autocomplete-separator"
-      className={cn('my-1 h-[var(--hairline)] bg-border-soft', className)}
+      className={cn('my-0.5 h-[var(--hairline)] shrink-0 bg-float-rule', className)}
       {...props}
     />
   );

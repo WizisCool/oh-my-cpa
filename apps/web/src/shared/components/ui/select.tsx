@@ -212,7 +212,7 @@ function SelectSeparator({ className, ...props }: SelectPrimitive.Separator.Prop
   return (
     <SelectPrimitive.Separator
       data-slot="select-separator"
-      className={cn('my-1 h-[var(--hairline)] bg-border-soft', className)}
+      className={cn('my-0.5 h-[var(--hairline)] shrink-0 bg-float-rule', className)}
       {...props}
     />
   );

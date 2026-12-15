@@ -278,7 +278,7 @@ export function ApiConnectionEditorDrawer({
   const familyMeta = lookupProviderFamily(formFamily);
   const renderFamilyLabel = (family: ProviderFamilyMeta) => (
     <>
-      <LobeIcon iconId={family.iconId} size={15} variant="mono" />
+      <LobeIcon iconId={family.iconId} size={15} />
       {t(family.labelKey)}
     </>
   );
