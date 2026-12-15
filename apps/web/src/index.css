@@ -1638,15 +1638,15 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   gap: 4px;
   margin-inline-start: auto;
   padding-inline-start: 12px;
-  border-inline-start: 1px solid var(--border-soft);
+  border-inline-start: var(--hairline) solid var(--float-rule);
 }
 /* A destructive action stands apart from the rest by the same rule that sets the actions apart. */
 .selection-bar-divider {
   flex: none;
-  width: 1px;
+  width: var(--hairline);
   height: 16px;
   margin-inline: 6px;
-  background: var(--border-soft);
+  background: var(--float-rule);
 }
 @keyframes selection-dock-in {
   from { opacity: 0; transform: translateY(8px); }
