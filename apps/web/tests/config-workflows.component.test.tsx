@@ -376,6 +376,24 @@ async function confirmConfigSave() {
   fireEvent.click(within(review).getByRole('button', { name: 'Save' }));
 }
 
+it('reports YAML alias expansion errors without saving or discarding the visual draft', async () => {
+  const client = createTestQueryClient();
+  const patch = vi.spyOn(api, 'patchConfig');
+  client.setQueryData(['management-config'], {
+    ...TEST_SCALARS_STUB,
+    revision: 'rev-1',
+    safe_yaml: 'server:\n  port: 8317\nregion: &region east\nregions:\n' + '  - *region\n'.repeat(101),
+  });
+  renderWithOmc(<ConfigServiceDraft />, { client });
+  fireEvent.change(await screen.findByLabelText('Port'), { target: { value: '8318' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+  expect(await screen.findByText(/cannot resolve YAML aliases/i)).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByTestId('service-draft').textContent).toContain('port: 8318');
+  expect(patch).not.toHaveBeenCalled();
+});
+
 describe('ServerIdField configuration workflow', () => {
   it('validates nonzero hyphenated UUIDs before sending, supports regenerate and cancel, and renders CPA readback after save', async () => {
     const initialUUID = '11111111-1111-4111-8111-111111111111';

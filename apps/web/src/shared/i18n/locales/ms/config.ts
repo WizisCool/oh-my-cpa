@@ -102,6 +102,7 @@ export default {
   "cfg.outline_aria": "Navigasi kumpulan tetapan",
   "cfg.save_shortcut": "{key} untuk disimpan",
   "cfg.yaml_syntax_error": "Ralat sintaks YAML, sila periksa dalam mod Sumber",
+  "cfg.yaml_alias_error": "Editor visual tidak dapat menyelesaikan alias YAML",
   "cfg.api_key_empty_warning": "Kunci API tidak boleh kosong",
   "cfg.api_keys_add": "Tambah kunci API",
   "cfg.api_keys_generate": "Jana kunci rawak",

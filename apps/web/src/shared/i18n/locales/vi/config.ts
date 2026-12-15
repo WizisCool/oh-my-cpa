@@ -102,6 +102,7 @@ export default {
   'cfg.outline_aria': 'Điều hướng các nhóm cài đặt',
   'cfg.save_shortcut': '{key} để lưu',
   'cfg.yaml_syntax_error': 'Lỗi cú pháp YAML, hãy kiểm tra ở chế độ mã nguồn',
+  'cfg.yaml_alias_error': 'Trình chỉnh sửa trực quan không thể phân giải bí danh YAML',
   'cfg.api_key_empty_warning': 'API key không được để trống',
   'cfg.api_keys_add': 'Thêm API key',
   'cfg.api_keys_generate': 'Tạo khóa ngẫu nhiên',

@@ -102,6 +102,7 @@ export default {
   'cfg.outline_aria': 'Навигация по группам настроек',
   'cfg.save_shortcut': '{key} для сохранения',
   'cfg.yaml_syntax_error': 'Синтаксическая ошибка YAML, проверьте в режиме исходного кода',
+  'cfg.yaml_alias_error': 'Визуальный редактор не может разрешить псевдонимы YAML',
   'cfg.api_key_empty_warning': 'Ключ API не может быть пустым',
   'cfg.api_keys_add': 'Добавить API-ключ',
   'cfg.api_keys_generate': 'Сгенерировать случайный ключ',

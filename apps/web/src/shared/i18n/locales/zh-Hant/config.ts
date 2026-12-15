@@ -102,6 +102,7 @@ export default {
   "cfg.outline_aria": "設定卡片導航",
   "cfg.save_shortcut": "{key} 儲存",
   "cfg.yaml_syntax_error": "YAML 語法錯誤，請切換到原始碼模式檢查",
+  "cfg.yaml_alias_error": "視覺化編輯器無法解析 YAML 別名",
   "cfg.api_key_empty_warning": "API 金鑰不能為空",
   "cfg.api_keys_add": "新增 API 金鑰",
   "cfg.api_keys_generate": "生成隨機金鑰",

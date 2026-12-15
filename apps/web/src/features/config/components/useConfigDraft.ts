@@ -702,11 +702,21 @@ export function useConfigDraft() {
 
     const revision = serverRevisionRef.current;
     const baseline = serverDocRef.current;
-    const changes = isVisual ? computeConfigChanges(baseline, draftDoc) : undefined;
-    if (changes?.length === 0) {
-      // A formatting-only difference can be cleared without discarding pending inputs.
-      if (yamlToSave !== serverYamlRef.current) replaceDraft(serverYamlRef.current);
-      return null;
+    let changes: ConfigChange[] | undefined;
+    if (isVisual) {
+      try {
+        changes = computeConfigChanges(baseline, draftDoc);
+      } catch (err) {
+        // YAML resolves aliases in toJS(), after syntax validation has passed.
+        if (!(err instanceof ReferenceError)) throw err;
+        toast.error(t('cfg.yaml_alias_error'));
+        return null;
+      }
+      if (changes.length === 0) {
+        // A formatting-only difference can be cleared without discarding pending inputs.
+        if (yamlToSave !== serverYamlRef.current) replaceDraft(serverYamlRef.current);
+        return null;
+      }
     }
 
     const warningCount = issues.length - blockingCount;

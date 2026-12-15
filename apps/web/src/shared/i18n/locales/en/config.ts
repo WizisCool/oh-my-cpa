@@ -102,6 +102,7 @@ export default {
   'cfg.outline_aria': 'Settings group navigation',
   'cfg.save_shortcut': '{key} to save',
   'cfg.yaml_syntax_error': 'YAML syntax error, please inspect in Source mode',
+  'cfg.yaml_alias_error': 'The visual editor cannot resolve YAML aliases',
   'cfg.api_key_empty_warning': 'API key cannot be empty',
   'cfg.api_keys_add': 'Add API key',
   'cfg.api_keys_generate': 'Generate random key',
