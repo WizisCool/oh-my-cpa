@@ -1089,6 +1089,7 @@ describe('Delegated tooltip cards', () => {
     fireEvent.pointerUp(card, { pointerType: 'touch', clientX: 10, clientY: 10 });
     await waitFor(() => expect(document.querySelector('[data-slot="tooltip-readout"]')).not.toBeNull());
     const popup = document.querySelector('[data-slot="tooltip"]')!;
+    expect(popup.className).toContain('max-w-[min(420px,calc(100vw-24px))]');
     expect(popup.textContent).toContain('Change');
     expect(popup.textContent).toContain('+40.2%');
     expect(popup.textContent).toContain('Scaled from the robust average');

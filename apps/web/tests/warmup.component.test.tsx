@@ -273,7 +273,18 @@ it.each(['list', 'cards'] as const)('marks each credential\'s warmup as an icon 
     act(() => alphaBadge.focus());
     const okTip = await screen.findByRole('tooltip');
     expect(okTip.textContent).toContain('Warmup (2)');
-    expect(okTip.querySelector('.text-success')?.textContent).toContain('Succeeded');
+    expect(okTip.className).toContain('max-w-[min(420px,calc(100vw-24px))]');
+    const okValue = okTip.querySelector('.text-success');
+    expect(okValue?.textContent).toContain('Succeeded');
+    // Warmup status/timestamp values stay on one line while long trigger labels shrink/truncate if tight.
+    expect(okValue?.className).toContain('whitespace-nowrap');
+    expect(okValue?.className).not.toContain('overflow-wrap:anywhere');
+    expect(okValue?.parentElement?.className).toContain('shrink-0');
+    const okLabelWrap = okValue?.parentElement?.previousElementSibling;
+    expect(okLabelWrap?.className).toContain('min-w-0');
+    expect(okLabelWrap?.className).not.toContain('shrink-0');
+    expect(okLabelWrap?.firstElementChild?.className).toContain('min-w-0');
+    expect(okLabelWrap?.firstElementChild?.className).not.toContain('max-w-[196px]');
     expect(okTip.innerHTML).not.toContain('--trend-up');
     act(() => alphaBadge.blur());
     act(() => bravoBadge.focus());
