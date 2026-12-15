@@ -18,7 +18,7 @@ export interface TipRow {
   color?: string;
   /** The row's part of the whole, beside its value. */
   share?: string;
-  /** A count or a measure rather than a name: drawn with tabular numerals, on one line. */
+  /** A compact single-line reading (count, measure, timestamp or status): drawn with tabular numerals, on one line. */
   isFigure?: boolean;
   /** A machine identifier or code token (e.g. a model id): drawn in the mono role. */
   isMono?: boolean;

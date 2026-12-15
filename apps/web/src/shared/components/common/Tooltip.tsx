@@ -3,6 +3,7 @@ import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
 import {
   DEFAULT_TOOLTIP_CLOSE_DELAY_MS,
   NestedTooltipScope,
+  TIP_CARD_POPUP_CLASS,
   TipCardView,
   TooltipPrimitive,
   TOOLTIP_HOVER_GRACE_MS,
@@ -866,7 +867,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
                   } : undefined}
                   className={cn(
                     'omc-float-surface max-w-[min(320px,calc(100vw-24px))] rounded-md bg-popover text-caption leading-tight text-popover-foreground shadow-float break-words',
-                    hasCard ? 'px-3 py-2' : 'px-2.5 py-1.5',
+                    hasCard ? TIP_CARD_POPUP_CLASS : 'px-2.5 py-1.5',
                     classNames?.container,
                   )}
                 >

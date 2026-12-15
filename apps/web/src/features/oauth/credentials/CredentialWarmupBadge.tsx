@@ -69,6 +69,8 @@ function buildWarmupTipCard(warmup: CredentialWarmup, label: string, locale: str
       label: taskTitle,
       value,
       tone: outcomeTipTone(item),
+      // Status and timestamp readings stay on one line; long task labels shrink/truncate first when tight.
+      isFigure: true,
     };
   });
   const notes = warmup.tasks

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Popover, PopoverContent } from '@/shared/components/ui/popover';
 import {
+  TIP_CARD_POPUP_CLASS,
   TipCardView,
   TooltipContent,
   TooltipRoot,
@@ -432,7 +433,7 @@ export function RequestTooltipLayer({
 
   return (
     <TooltipRoot open={isOpen} onOpenChangeComplete={afterOpenChange}>
-      <TooltipContent ref={popupRef} id={popupId} role="tooltip" anchor={target.element} side="top" sideOffset={6} className={card ? `${POPUP_CLASS} px-3 py-2` : POPUP_CLASS}>
+      <TooltipContent ref={popupRef} id={popupId} role="tooltip" anchor={target.element} side="top" sideOffset={6} className={card ? `${POPUP_CLASS} ${TIP_CARD_POPUP_CLASS}` : POPUP_CLASS}>
         {card ? <TipCardView card={card} /> : title}
       </TooltipContent>
     </TooltipRoot>

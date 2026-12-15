@@ -19,6 +19,12 @@ import { cn } from '@/shared/lib/utils';
 
 export const DEFAULT_TOOLTIP_DELAY_MS = 350;
 /**
+ * Two-column structured `TipCard` popups need wider breathing room than single-column prose hints
+ * so label/value rows (task triggers + timestamps, reset credits, model IDs) fit on one line while
+ * short cards still hug their content. Shared across every tooltip surface so routes stay aligned.
+ */
+export const TIP_CARD_POPUP_CLASS = 'max-w-[min(420px,calc(100vw-24px))] px-3 py-2';
+/**
  * The exit grace every hint keeps after the pointer leaves its trigger, and the one a browsing card
  * has always kept. It is what lets a slow pointer cross the gap into the popup instead of losing
  * the hint on the way (WCAG 2.1 SC 1.4.13, Hoverable); the hint then stays while the pointer is on
@@ -466,7 +472,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
                   {row.name !== undefined && (
                     <span
                       className={cn(
-                        'max-w-[196px] truncate',
+                        row.isText ? 'max-w-[196px] truncate' : 'min-w-0 truncate',
                         row.isTotal || isReceded ? 'text-muted-foreground' : hasSwatches ? 'text-foreground' : 'text-fg-2',
                         row.isTotal && 'font-medium',
                       )}
@@ -966,7 +972,7 @@ function DelegatedTooltipLayer() {
         anchor={target.element}
         side={target.side}
         sideOffset={6}
-        className={target.card ? 'px-3 py-2' : 'whitespace-pre-line'}
+        className={target.card ? TIP_CARD_POPUP_CLASS : 'whitespace-pre-line'}
       >
         {target.card ? <TipCardView card={target.card} /> : target.text}
       </TooltipContent>
