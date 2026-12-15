@@ -60,6 +60,7 @@ export default {
   "logs.service_search": "搜尋訊息或欄位",
   "logs.service_failed": "服務日誌讀取失敗",
   "logs.copy_record": "複製 JSON",
+  "logs.copy_line": "複製日誌行",
   "audit.outcome_unfinished": "未完成",
   "audit.outcome_filter": "依結果篩選",
   "audit.stat_all": "全部操作",

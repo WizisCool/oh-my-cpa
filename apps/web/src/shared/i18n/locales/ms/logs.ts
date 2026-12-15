@@ -60,6 +60,7 @@ export default {
   "logs.service_search": "Cari mesej dan medan",
   "logs.service_failed": "Tidak dapat membaca log perkhidmatan",
   "logs.copy_record": "Salin JSON",
+  "logs.copy_line": "Salin baris log",
   "audit.outcome_unfinished": "Belum selesai",
   "audit.outcome_filter": "Tapis mengikut kesudahan",
   "audit.stat_all": "Semua operasi",

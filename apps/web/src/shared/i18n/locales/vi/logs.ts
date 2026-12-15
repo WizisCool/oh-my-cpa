@@ -60,6 +60,7 @@ export default {
   'logs.service_search': 'Tìm trong thông điệp và trường',
   'logs.service_failed': 'Không thể đọc nhật ký dịch vụ',
   'logs.copy_record': 'Sao chép JSON',
+  'logs.copy_line': 'Sao chép dòng nhật ký',
   'audit.outcome_unfinished': 'Chưa hoàn tất',
   'audit.outcome_filter': 'Lọc theo kết quả',
   'audit.stat_all': 'Mọi thao tác',

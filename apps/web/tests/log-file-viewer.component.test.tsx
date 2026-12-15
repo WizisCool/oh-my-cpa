@@ -8,6 +8,7 @@ import { CpaLogPanel } from '../src/features/logs/components/CpaLogPanel';
 import { LogFileViewer } from '../src/features/logs/components/LogFileViewer';
 import { LogList } from '../src/features/logs/components/LogList';
 import { I18nProvider } from '../src/shared/i18n';
+import { sharedResizeObserverHub } from '../src/shared/performance/resizeObserverHub';
 import { MAX_LOG_PREVIEW_BYTES, type LogViewerTarget } from '../src/shared/types/logs';
 import { installOmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
@@ -139,6 +140,16 @@ describe('LogFileViewer', () => {
 });
 
 describe('LogList', () => {
+  const listContaining = (line: string) => screen.getByText(line).closest<HTMLDivElement>('.log-list')!;
+  const lineProps = {
+    itemKey: String,
+    renderItem: String,
+    formatDetail: (line: string) => `detail ${line}`,
+    copyLabel: 'Copy',
+    isLoading: false,
+    emptyText: 'No logs',
+  };
+
   it('holds the reading position until the reader jumps back or a filter leaves no history to scroll', () => {
     let setLineCount!: (count: number) => void;
     function Tail() {
@@ -146,16 +157,13 @@ describe('LogList', () => {
       setLineCount = setCount;
       return (
         <LogList
+          {...lineProps}
           items={Array.from({ length: count }, (_, index) => `Line ${index + 1}`)}
-          itemKey={(line) => line}
-          renderItem={(line) => line}
-          isLoading={false}
-          emptyText="No logs"
         />
       );
     }
     renderWithOmc(<Tail />);
-    const list = screen.getByText('Line 310').parentElement!;
+    const list = listContaining('Line 310');
     Object.defineProperties(list, {
       clientHeight: { value: 200 },
       scrollHeight: { get: () => Math.max(list.clientHeight, list.childElementCount * 20) },
@@ -188,19 +196,11 @@ describe('LogList', () => {
     function Tail() {
       const [items, _setItems] = React.useState(() => range(1, 350));
       setItems = _setItems;
-      return (
-        <LogList
-          items={items}
-          itemKey={(line) => line}
-          renderItem={(line) => line}
-          isLoading={false}
-          emptyText="No logs"
-        />
-      );
+      return <LogList {...lineProps} items={items} />;
     }
 
     renderWithOmc(<Tail />);
-    const list = screen.getByText('Line 350').parentElement!;
+    const list = listContaining('Line 350');
     Object.defineProperties(list, {
       clientHeight: { value: 200 },
       scrollHeight: { get: () => Math.max(list.clientHeight, list.childElementCount * 20) },
@@ -241,17 +241,14 @@ describe('LogList', () => {
       setCount = _setCount;
       return (
         <LogList
+          {...lineProps}
           items={Array.from({ length: count }, (_, index) => `Line ${index + 1}`)}
-          itemKey={(line) => line}
-          renderItem={(line) => line}
-          isLoading={false}
-          emptyText="No logs"
         />
       );
     }
 
     renderWithOmc(<Tail />);
-    const list = screen.getByText('Line 310').parentElement!;
+    const list = listContaining('Line 310');
     Object.defineProperties(list, {
       clientHeight: { value: 200 },
       scrollHeight: { get: () => Math.max(list.clientHeight, list.childElementCount * 20) },
@@ -286,23 +283,17 @@ describe('LogList', () => {
       triggerRerender = bump;
       return (
         <LogList
+          {...lineProps}
           items={Array.from({ length: 350 }, (_, index) => `Line ${index + 1}`)}
-          itemKey={(line) => line}
           isWrapped={wrapped}
-          renderItem={(line, isOpen) => (
-            <>
-              <div className="log-line">{line}</div>
-              {isOpen && <pre className="log-raw">detail {line}</pre>}
-            </>
-          )}
-          isLoading={false}
-          emptyText="No logs"
         />
       );
     }
 
+    const observe = vi.spyOn(sharedResizeObserverHub, 'observe');
     renderWithOmc(<Tail />);
-    const list = screen.getByText('Line 350').closest('.log-list') as HTMLDivElement;
+    const list = listContaining('Line 350');
+    const [, resize] = observe.mock.calls.find(([element]) => element === list)!;
     let visibleHeight = 200;
     Object.defineProperties(list, {
       clientHeight: { get: () => visibleHeight },
@@ -337,6 +328,14 @@ describe('LogList', () => {
     expect(list.scrollHeight - list.scrollTop - list.clientHeight).toBeGreaterThanOrEqual(24);
     expect(list.scrollTop).toBeGreaterThan(32);
     fireEvent.scroll(list, { target: { scrollTop: list.scrollTop } });
+    expect(screen.getByText('Back to newest')).toBeTruthy();
+
+    // A taller viewport can clamp scrollTop to the bottom before the resize observer runs.
+    fireEvent.scroll(list, { target: { scrollTop: list.scrollHeight - list.clientHeight - 100 } });
+    visibleHeight += 200;
+    fireEvent.scroll(list, { target: { scrollTop: list.scrollHeight - visibleHeight } });
+    act(() => resize({ width: 1024, height: visibleHeight }));
+    fireEvent.scroll(list);
     expect(screen.getByText('Back to newest')).toBeTruthy();
   });
 });

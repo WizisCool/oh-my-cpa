@@ -31,6 +31,13 @@ const requestLine = (method: string, path: string, status = 200) =>
 const startupLine = parseLogLine('[2026-09-27 23:30:00] [--------] [info ] [main.go:10] server started');
 const withFilters = (overrides: Partial<LogFilters>): LogFilters => ({ ...DEFAULT_LOG_FILTERS, ...overrides });
 
+test('a long-running gateway request keeps its duration and IPv6 address out of the message', () => {
+  const line = parseLogLine('[2026-12-15 11:59:26] [83f21b80] [info] [gin_logger.go:101] 200 | 20m20s | 2001:db8::1 | GET "/v1/responses" | stream closed');
+  assert.equal(line.latency, '20m20s');
+  assert.equal(line.ip, '2001:db8::1');
+  assert.equal(line.message, 'stream closed');
+});
+
 test('a method or path filter keeps only the requests it names', () => {
   const post = requestLine('POST', '/v1/responses?stream=true');
   assert.equal(matchesLogFilters(post, withFilters({ methods: ['POST'] })), true);

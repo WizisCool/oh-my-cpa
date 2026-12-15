@@ -60,6 +60,7 @@ export default {
   'logs.service_search': 'Поиск по сообщениям и полям',
   'logs.service_failed': 'Не удалось прочитать журнал сервиса',
   'logs.copy_record': 'Скопировать JSON',
+  'logs.copy_line': 'Скопировать строку журнала',
   'audit.outcome_unfinished': 'Не завершено',
   'audit.outcome_filter': 'Фильтр по результату',
   'audit.stat_all': 'Все операции',

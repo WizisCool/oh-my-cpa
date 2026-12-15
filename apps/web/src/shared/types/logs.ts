@@ -49,7 +49,7 @@ const LEVEL_WORDS: Record<string, LogLevel> = {
 export const LOG_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const;
 export type LogMethod = (typeof LOG_METHODS)[number];
 const HTTP_METHODS: readonly string[] = LOG_METHODS;
-const LATENCY = /^[\d.]+\s*(?:µs|us|ms|s|m)$/;
+const LATENCY = /^(?:\d+(?:\.\d+)?\s*(?:ns|µs|us|ms|s|m|h))+$/;
 const IPV4 = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 const EMPTY_REQUEST_ID = /^-+$/;
 
@@ -98,7 +98,7 @@ export function parseLogLine(raw: string): LogLineParts {
       parts.latency = segment.replace(/\s+/g, '');
       continue;
     }
-    if (IPV4.test(segment)) {
+    if (IPV4.test(segment) || (segment.includes(':') && URL.canParse(`http://[${segment}]`))) {
       parts.ip = segment;
       continue;
     }
