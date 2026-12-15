@@ -2774,7 +2774,7 @@ test('visualDiff masks replaced, added, context, collection, caller-key, and pro
     assert.ok(!allText.includes(leaked), `preview leaked ${leaked}:\n${allText}`);
   }
 
-  // Schemeless proxy URLs with `@` inside query/fragment keep the host and mask all secret parts.
+  // Schemeless and malformed scheme-qualified proxy URLs keep host/scheme while masking credentials and query/fragment.
   const schemelessDiff = visualDiff(
     parseDocument('requests:\n  proxy-url: proxy.example:3128\n'),
     [{ path: ['requests', 'proxy-url'], value: 'proxy.example:3128?token=a@b-secret' }],
@@ -2782,6 +2782,15 @@ test('visualDiff masks replaced, added, context, collection, caller-key, and pro
   const schemelessText = schemelessDiff.hunks.flat().map((line) => `${line.kind}:${line.text}`).join('\n');
   assert.ok(schemelessText.includes('added:  proxy-url: proxy.example:3128?••••••••'));
   assert.ok(!schemelessText.includes('b-secret'));
+
+  const malformedProxyDiff = visualDiff(
+    parseDocument('requests:\n  proxy-url: http://proxy.example:3128\n'),
+    [{ path: ['requests', 'proxy-url'], value: 'http://user:proxy-pass@host:bad/path?token=a@b-secret' }],
+  );
+  const malformedProxyText = malformedProxyDiff.hunks.flat().map((line) => `${line.kind}:${line.text}`).join('\n');
+  assert.ok(malformedProxyText.includes('added:  proxy-url: http://••••••••@host:bad/path?••••••••'));
+  assert.ok(!malformedProxyText.includes('proxy-pass'));
+  assert.ok(!malformedProxyText.includes('b-secret'));
 
   // Legacy top-level caller api-keys stay masked in context while v8 provider maps keep non-secret fields readable.
   const legacyDiff = visualDiff(

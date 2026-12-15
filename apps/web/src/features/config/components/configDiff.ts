@@ -88,20 +88,23 @@ function redactProxyUrl(raw: string, mask: string): string {
       return `${parsed.protocol}//${auth}${parsed.host}${pathname}${suffix}`;
     }
   } catch {
-    // Fall through to schemeless user:pass@host:port handling.
+    // Fall through to manual authority/query masking for schemeless or malformed URLs.
   }
   const separator = trimmed.search(/[?#]/);
   const beforeSuffix = separator >= 0 ? trimmed.slice(0, separator) : trimmed;
   const suffixDelim = separator >= 0 ? trimmed[separator] : '';
-  const pathStart = beforeSuffix.indexOf('/');
-  const authority = pathStart >= 0 ? beforeSuffix.slice(0, pathStart) : beforeSuffix;
-  const pathPart = pathStart >= 0 ? beforeSuffix.slice(pathStart) : '';
+  const schemeMatch = /^((?:[a-zA-Z][a-zA-Z\d+.-]*:)?\/\/)/.exec(beforeSuffix);
+  const schemePrefix = schemeMatch ? schemeMatch[1] : '';
+  const withoutScheme = schemePrefix ? beforeSuffix.slice(schemePrefix.length) : beforeSuffix;
+  const pathStart = withoutScheme.indexOf('/');
+  const authority = pathStart >= 0 ? withoutScheme.slice(0, pathStart) : withoutScheme;
+  const pathPart = pathStart >= 0 ? withoutScheme.slice(pathStart) : '';
   const at = authority.lastIndexOf('@');
   if (at < 0 && separator < 0) return raw;
   const host = at >= 0 ? authority.slice(at + 1) : authority;
   const auth = at >= 0 ? `${mask}@` : '';
   const suffix = suffixDelim ? `${suffixDelim}${mask}` : '';
-  return `${auth}${host}${pathPart}${suffix}`;
+  return `${schemePrefix}${auth}${host}${pathPart}${suffix}`;
 }
 
 function isDeepEqual(left: unknown, right: unknown): boolean {
