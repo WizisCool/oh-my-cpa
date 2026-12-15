@@ -26,6 +26,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "country-flag-icons": "^1.6.20",
+    "diff": "9.0.0",
     "highlight.js": "11.11.1",
     "lowlight": "3.3.0",
     "lucide-react": "^1.54.0",

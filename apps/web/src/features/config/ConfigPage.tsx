@@ -19,6 +19,7 @@ import {
 import { useT } from '../../shared/i18n';
 import { useTheme } from '../../shared/theme/ThemeContext';
 import { ConfigDirtyBar } from './components/ConfigDirtyBar';
+import { ConfigSaveDialog } from './components/ConfigSaveDialog';
 import { useConfigDraft } from './components/useConfigDraft';
 import { ConfigBackupsButton } from './components/ConfigBackupsButton';
 import { ConfigOutline, type ConfigOutlineEntry } from './components/ConfigOutline';
@@ -49,7 +50,6 @@ import { LoadFailure, Notice, useToast } from '../../shared/components/feedback'
 import { SearchInput } from '../../shared/components/common/SearchInput';
 import { SectionHeading } from '../../shared/components/common/SectionHeading';
 import { StatusLabel } from '../../shared/components/common/StatusLabel';
-import { ConfirmAction } from '../../shared/components/common/ConfirmAction';
 import { CopyButton } from '../../shared/components/common/CopyButton';
 import { ToolButton } from '../../shared/components/common/ToolButton';
 import './components/config.css';
@@ -101,10 +101,9 @@ export const ConfigPage: React.FC = () => {
     numberDrafts,
     firstFieldErrorMessage,
     hasYamlErrors,
-    hasConfigErrors,
     hasPendingPayloadEdits,
-    saveConfirmDescription,
-    saveConfig,
+    saveReview,
+    cancelSaveReview,
     requestSaveConfirmation,
     handleViewModeChange,
   } = draft;
@@ -461,39 +460,15 @@ export const ConfigPage: React.FC = () => {
                 disabled={isDirty}
               />
 
-              {/* Save. Blocking validation errors are reported by saveConfig itself,
-                  so that branch does not confirm first: there is nothing to confirm
-                  when the save cannot proceed. A valid document goes through the
-                  popconfirm and then straight to saveConfig - the bottom bar owns
-                  that confirmation, so it must not ask a second time through the
-                  global modal the keyboard path uses. */}
-              {hasConfigErrors ? (
-                <Button
-                  variant="primary"
-                  icon={<SaveOutlined />}
-                  loading={saveMutation.isPending}
-                  disabled={!isDirty}
-                  onClick={saveConfig}
-                >
-                  {t('cfg.source_save')}
-                </Button>
-              ) : (
-                <ConfirmAction
-                  title={t('cfg.source_save_confirm')}
-                  description={saveConfirmDescription}
-                  onConfirm={saveConfig}
-                  disabled={!isDirty || saveMutation.isPending}
-                >
-                  <Button
-                    variant="primary"
-                    icon={<SaveOutlined />}
-                    loading={saveMutation.isPending}
-                    disabled={!isDirty}
-                  >
-                    {t('cfg.source_save')}
-                  </Button>
-                </ConfirmAction>
-              )}
+              <Button
+                variant="primary"
+                icon={<SaveOutlined />}
+                loading={saveMutation.isPending}
+                disabled={!isDirty}
+                onClick={requestSaveConfirmation}
+              >
+                {t('cfg.source_save')}
+              </Button>
             </div>
           </div>
         </div>
@@ -672,10 +647,6 @@ export const ConfigPage: React.FC = () => {
         </div>
       )}
 
-      {/* Floating Bottom Dirty Action Bar.
-          It owns its own confirmation, so it is handed the save itself rather
-          than the confirming entry point: chaining the two produced a popconfirm
-          followed by a second global modal asking the same question. */}
       <ConfigDirtyBar
         container={isSourceFocused ? sourceRef.current : undefined}
         onHeightChange={updateDirtyHeight}
@@ -686,10 +657,11 @@ export const ConfigPage: React.FC = () => {
         payloadIssuesCount={blockingPayloadIssuesCount}
         validationError={firstFieldErrorMessage}
         showErrorFeedback={showErrorFeedback}
-        confirmDescription={saveConfirmDescription}
-        onSave={saveConfig}
+        onSave={requestSaveConfirmation}
         onDiscard={handleDiscardChanges}
       />
+
+      <ConfigSaveDialog review={saveReview} onCancel={cancelSaveReview} />
 
       {/* ── Conflict Modal ────────────────────────────────────────────── */}
       <AppModal
