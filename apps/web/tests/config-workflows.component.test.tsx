@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useConfigDraft } from '../src/features/config/components/useConfigDraft';
 import { renderGroupPanel } from '../src/features/config/components/configSectionRenderers';
 import { ConfigDirtyBar } from '../src/features/config/components/ConfigDirtyBar';
+import { ConfigSaveDialog } from '../src/features/config/components/ConfigSaveDialog';
 import { ConfigOutline } from '../src/features/config/components/ConfigOutline';
 import { CONFIG_GROUPS } from '../src/shared/types/configSchema';
 import { getGoogleUltraPreset } from '../src/features/config/components/googleUltraPresets';
@@ -43,12 +44,12 @@ function ConfigPayloadDraft() {
   return <>
     {renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)}
     <output data-testid="payload-draft">{draft.rawYaml}</output>
+    <ConfigSaveDialog review={draft.saveReview} onCancel={draft.cancelSaveReview} />
     <ConfigDirtyBar
       isDirty={draft.isDirty}
       isSaving={draft.saveMutation.isPending}
       payloadIssuesCount={draft.blockingPayloadIssuesCount}
-      confirmDescription={draft.saveConfirmDescription}
-      onSave={draft.saveConfig}
+      onSave={draft.requestSaveConfirmation}
       onDiscard={draft.handleDiscardChanges}
     />
   </>;
@@ -82,7 +83,7 @@ function ConfigProviderMapDraft({ saveRef }: { saveRef: React.MutableRefObject<(
   const draft = useConfigDraft();
   const t = useT();
   const group = CONFIG_GROUPS.find((item) => item.id === 'grp_antigravity_behavior')!;
-  saveRef.current = draft.saveConfig;
+  saveRef.current = async () => draft.prepareSave()?.confirm();
   return <>
     {renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)}
     <output data-testid="provider-map-draft">{draft.rawYaml}</output>
@@ -355,6 +356,7 @@ function ConfigServiceDraft({ searchQuery = '' }: { searchQuery?: string }) {
         },
         serviceGroup,
       )}
+      <ConfigSaveDialog review={draft.saveReview} onCancel={draft.cancelSaveReview} />
       <ConfigDirtyBar
         isDirty={draft.isDirty}
         isSaving={draft.saveMutation.isPending}
@@ -362,11 +364,16 @@ function ConfigServiceDraft({ searchQuery = '' }: { searchQuery?: string }) {
         payloadIssuesCount={draft.blockingPayloadIssuesCount}
         validationError={draft.firstFieldErrorMessage}
         showErrorFeedback={draft.showErrorFeedback}
-        onSave={() => void draft.saveConfig()}
+        onSave={draft.requestSaveConfirmation}
         onDiscard={draft.handleDiscardChanges}
       />
     </div>
   );
+}
+
+async function confirmConfigSave() {
+  const review = await screen.findByRole('dialog');
+  fireEvent.click(within(review).getByRole('button', { name: 'Save' }));
 }
 
 describe('ServerIdField configuration workflow', () => {
@@ -436,7 +443,7 @@ describe('ServerIdField configuration workflow', () => {
       expect(screen.getByTestId('service-errors').textContent).toBe('false');
 
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+      await confirmConfigSave();
 
       await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
       expect(patchSpy).toHaveBeenCalledWith(
@@ -537,7 +544,7 @@ describe('ServerIdField configuration workflow', () => {
       fireEvent.click(screen.getByTestId('cfg-server-id-edit'));
       fireEvent.change(screen.getByTestId('cfg-server-id-input'), { target: { value: idB } });
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+      await confirmConfigSave();
       await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
 
       // While the save of B is in flight, continue editing to C.
@@ -641,7 +648,7 @@ describe('thoughtSignatureTTL configuration workflow', () => {
       expect(screen.getByTestId('service-errors').textContent).toBe('false');
 
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+      await confirmConfigSave();
 
       await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
       expect(patchSpy).toHaveBeenNthCalledWith(
@@ -655,7 +662,7 @@ describe('thoughtSignatureTTL configuration workflow', () => {
       // Clearing a configured TTL emits a removal patch so CPA falls back to its 168h default.
       fireEvent.change(ttlInput, { target: { value: '' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+      await confirmConfigSave();
 
       await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(2));
       expect(patchSpy).toHaveBeenNthCalledWith(
@@ -783,7 +790,7 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
 
       // Save writes only the modified kv-store leaves while preserving thought-signature-ttl.
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+      await confirmConfigSave();
 
       await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
       expect(patchSpy).toHaveBeenNthCalledWith(
@@ -805,7 +812,7 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
       fireEvent.change(thresholdInput, { target: { value: '0' } });
 
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+      await confirmConfigSave();
 
       await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(2));
       expect(patchSpy).toHaveBeenNthCalledWith(
@@ -826,7 +833,7 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
       fireEvent.change(thresholdInput, { target: { value: '' } });
 
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+      await confirmConfigSave();
 
       await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(3));
       expect(patchSpy).toHaveBeenNthCalledWith(
@@ -917,7 +924,7 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
 
       fireEvent.change(portInput, { target: { value: '8318' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+      await confirmConfigSave();
 
       await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
       expect(patchSpy).toHaveBeenNthCalledWith(
@@ -931,7 +938,7 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
       fireEvent.click(screen.getByRole('combobox', { name: 'Local KV sync mode' }));
       fireEvent.click(await screen.findByRole('option', { name: 'batch (coalesce concurrent fsyncs)' }));
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+      await confirmConfigSave();
 
       await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(2));
       expect(await screen.findByText(/check whether CPA is updated to the latest version/)).toBeTruthy();
@@ -981,7 +988,6 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
       expect(screen.getByTestId('service-errors').textContent).toBe('true');
 
       fireEvent.keyDown(window, { key: 's', ctrlKey: true });
-      expect(screen.queryByRole('alertdialog')).toBeNull();
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(patchSpy).not.toHaveBeenCalled();
 
@@ -1000,7 +1006,10 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
       expect(screen.getByTestId('service-dirty').textContent).toBe('true');
 
       fireEvent.keyDown(window, { key: 's', ctrlKey: true });
-      const confirmDelete = await screen.findByRole('alertdialog');
+      const confirmDelete = await screen.findByRole('dialog');
+      expect(confirmDelete.textContent).toContain('kv-store:');
+      expect(confirmDelete.querySelector('del code')?.textContent).toContain('ttl-refresh-threshold: 0.5');
+      expect(confirmDelete.querySelector('ins')).toBeNull();
       fireEvent.click(within(confirmDelete).getByRole('button', { name: 'Cancel' }));
       expect(patchSpy).not.toHaveBeenCalled();
 
@@ -1015,7 +1024,7 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
       expect(screen.getByTestId('service-dirty').textContent).toBe('true');
       expect(screen.getByTestId('service-errors').textContent).toBe('true');
       fireEvent.keyDown(window, { key: 's', ctrlKey: true });
-      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(screen.queryByRole('dialog')).toBeNull();
 
       // Typing a valid decimal/scientific literal clears the draft error and saves as a YAML number.
       fireEvent.change(thresholdInput, { target: { value: '.5' } });
@@ -1031,8 +1040,9 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
       expect(screen.getByTestId('service-errors').textContent).toBe('false');
 
       fireEvent.keyDown(window, { key: 's', ctrlKey: true });
-      const confirmScientific = await screen.findByRole('alertdialog');
-      fireEvent.click(within(confirmScientific).getByRole('button', { name: 'Confirm' }));
+      const confirmScientific = await screen.findByRole('dialog');
+      expect(confirmScientific.querySelector('ins code')?.textContent).toContain('ttl-refresh-threshold: 0.1');
+      fireEvent.click(within(confirmScientific).getByRole('button', { name: 'Save' }));
 
       await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
       expect(patchSpy).toHaveBeenCalledWith(
@@ -1235,7 +1245,6 @@ describe('Config form-grid layout separation', () => {
   it('manages Google AI Ultra client-secret keep/replace/clear transitions and rejects HTTP control chars in client-version', async () => {
     const patchSpy = vi.spyOn(api, 'patchConfig');
     const getScalarsSpy = vi.spyOn(api, 'getConfigScalars');
-    const saveRef: React.MutableRefObject<(() => Promise<unknown>) | null> = { current: null };
     const initialYaml = [
       'oauth:',
       '  providers:',
@@ -1257,9 +1266,9 @@ describe('Config form-grid layout separation', () => {
       const draft = useConfigDraft();
       const t = useT();
       const group = CONFIG_GROUPS.find((item) => item.id === 'grp_google_ultra')!;
-      saveRef.current = draft.saveConfig;
       return (
         <>
+          <ConfigSaveDialog review={draft.saveReview} onCancel={draft.cancelSaveReview} />
           {renderGroupPanel(
             { ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => undefined, searchMatchedGroups: [], t },
             group,
@@ -1301,7 +1310,8 @@ describe('Config form-grid layout separation', () => {
       fireEvent.change(versionInput, { target: { value: '1.2.3\x7f' } });
       expect(screen.getByTestId('ultra-errors').textContent).toBe('true');
       expect(screen.getByRole('alert').textContent).toContain('HTTP control characters');
-      await act(async () => { await saveRef.current?.(); });
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+      expect(screen.queryByRole('dialog')).toBeNull();
       expect(patchSpy).not.toHaveBeenCalled();
 
       // Restoring a valid client-version lets the secret replacement save cleanly.
@@ -1314,7 +1324,10 @@ describe('Config form-grid layout separation', () => {
         safe_yaml: initialYaml,
         stored_layout: 'v8',
       });
-      await act(async () => { await saveRef.current?.(); });
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+      const review = await screen.findByRole('dialog');
+      expect(review.querySelector('ins code')?.textContent).toContain('client-secret:');
+      await act(async () => { fireEvent.click(within(review).getByRole('button', { name: 'Save' })); });
       expect(patchSpy).toHaveBeenCalledWith(
         [{ path: ['oauth', 'providers', 'google-ultra', 'client-secret'], value: 'GOCSPX-new-secret' }],
         'fixture-r1',
@@ -1355,7 +1368,7 @@ describe('Config form-grid layout separation', () => {
       const t = useT();
       const [partialFilter, setPartialFilter] = React.useState(false);
       const group = CONFIG_GROUPS.find((item) => item.id === 'grp_google_ultra')!;
-      saveRef.current = draft.saveConfig;
+      saveRef.current = async () => draft.prepareSave()?.confirm();
       discardRef.current = draft.handleDiscardChanges;
       return (
         <>
