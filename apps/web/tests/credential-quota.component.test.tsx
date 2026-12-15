@@ -36,7 +36,7 @@ import { ProviderStrip } from '../src/features/oauth/ProviderStrip';
 import type { CredentialActions } from '../src/features/oauth/CredentialParts';
 import { OAuthManagementPage } from '../src/features/oauth/OAuthManagementPage';
 import { BatchActionBar } from '../src/features/oauth/credentials/BatchActionBar';
-import { installOmcApi } from './support/omcApi';
+import { installOmcApi, json } from './support/omcApi';
 import { renderWithOmc, preferReducedMotionForTest } from './support/render';
 import { buildCredentialSections } from '../src/features/oauth/credentialSections';
 import { buildOAuthWorkspaceProjection } from '../src/features/oauth/oauthWorkspaceLogic';
@@ -1125,6 +1125,106 @@ describe('provider sections across pages', () => {
       fireEvent.keyDown(within(codexSection).getByRole('button', { name: 'Drag to reorder: Codex' }), { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 });
       await waitFor(() => expect(sectionWrites().at(-1)).toEqual({ key: 'omc_oauth_section_order', value: { sections: ['claude', 'codex'] } }));
       expect(drawnProviders()).toEqual(['claude', 'codex']);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('restores the remembered provider tab, honors deep links, and falls back to all when unavailable', async () => {
+    const files = [
+      file('codex-main', { type: 'codex', provider: 'codex' }),
+      file('claude-main', { type: 'claude', provider: 'claude' }),
+    ];
+    const api = installOmcApi({ authFiles: files.map(entry => ({ file: entry, fields: {} })) });
+    api.on('GET', '/management/quota', () => ({ quotas: [] }));
+    const drawnProviders = () => screen.getAllByTestId('oauth-credential-section').map(section => section.getAttribute('data-provider'));
+    const viewWrites = () => api.preferenceWrites().filter(write => write.key === 'oauth_management_view_v1');
+
+    // Selecting Codex saves it and a fresh bare visit restores Codex.
+    const first = renderWithOmc(
+      <RouterProvider router={createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] })} />,
+    );
+    try {
+      await waitFor(() => expect(drawnProviders()).toEqual(['claude', 'codex']));
+      fireEvent.click(screen.getByTestId('oauth-provider-codex'));
+      await waitFor(() => expect(drawnProviders()).toEqual(['codex']));
+      await waitFor(() => expect(viewWrites()).toHaveLength(1));
+      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex' });
+    } finally {
+      first.unmount();
+    }
+
+    const restored = renderWithOmc(
+      <RouterProvider router={createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] })} />,
+    );
+    try {
+      await waitFor(() => expect(drawnProviders()).toEqual(['codex']));
+      expect(screen.getByTestId('oauth-provider-codex').getAttribute('aria-current')).toBe('true');
+      expect(viewWrites()).toHaveLength(1);
+    } finally {
+      restored.unmount();
+    }
+
+    // A deep link overrides the restored provider without overwriting the saved preference.
+    const deepLink = renderWithOmc(
+      <RouterProvider router={createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management?provider=claude'] })} />,
+    );
+    try {
+      await waitFor(() => expect(drawnProviders()).toEqual(['claude']));
+      expect(screen.getByTestId('oauth-provider-claude').getAttribute('aria-current')).toBe('true');
+      expect(viewWrites()).toHaveLength(1);
+      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex' });
+    } finally {
+      deepLink.unmount();
+    }
+
+    // An unavailable saved provider falls back to "All accounts" without writing preferences.
+    api.state.preferences.oauth_management_view_v1 = { provider: 'xai', pageSize: 12, layout: 'list', status: 'all', quota: 'all', sort: 'custom' };
+    const fallback = renderWithOmc(
+      <RouterProvider router={createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] })} />,
+    );
+    try {
+      await waitFor(() => expect(drawnProviders()).toEqual(['claude', 'codex']));
+      expect(screen.getByTestId('oauth-provider-all').getAttribute('aria-current')).toBe('true');
+      expect(viewWrites()).toHaveLength(1);
+      // Clicking "All accounts" explicitly persists "all".
+      fireEvent.click(screen.getByTestId('oauth-provider-all'));
+      await waitFor(() => expect(viewWrites()).toHaveLength(2));
+      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'all' });
+    } finally {
+      fallback.unmount();
+    }
+  });
+
+  it('disables provider selection while preferences load and allows URL-only switching after a failed read', async () => {
+    const files = [
+      file('codex-main', { type: 'codex', provider: 'codex' }),
+      file('claude-main', { type: 'claude', provider: 'claude' }),
+    ];
+    const api = installOmcApi({ authFiles: files.map(entry => ({ file: entry, fields: {} })) });
+    api.state.preferences.oauth_management_view_v1 = { provider: 'claude', pageSize: 12, layout: 'list', status: 'all', quota: 'all', sort: 'custom' };
+    api.on('GET', '/management/quota', () => ({ quotas: [] }));
+    const prefsRead = api.hold('GET', '/preferences');
+    const view = renderWithOmc(
+      <RouterProvider router={createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] })} />,
+    );
+    const drawnProviders = () => screen.getAllByTestId('oauth-credential-section').map(section => section.getAttribute('data-provider'));
+    try {
+      await waitFor(() => expect(drawnProviders()).toEqual(['claude', 'codex']));
+      const codexTab = screen.getByTestId('oauth-provider-codex') as HTMLButtonElement;
+      expect(codexTab.disabled).toBe(true);
+      expect((screen.getByTestId('oauth-provider-all') as HTMLButtonElement).disabled).toBe(true);
+      // Clicking while preferences are still loading must not switch prematurely.
+      fireEvent.click(codexTab);
+      expect(drawnProviders()).toEqual(['claude', 'codex']);
+
+      // After a failed read, URL-only switching is re-enabled without overwriting unread preferences.
+      await act(async () => { prefsRead.release(json({ error: 'read_unavailable' }, 503)); });
+      await waitFor(() => expect(codexTab.disabled).toBe(false));
+      fireEvent.click(codexTab);
+      await waitFor(() => expect(drawnProviders()).toEqual(['codex']));
+      expect(api.preferenceWrites().filter(write => write.key === 'oauth_management_view_v1')).toHaveLength(0);
+      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'claude' });
     } finally {
       view.unmount();
     }

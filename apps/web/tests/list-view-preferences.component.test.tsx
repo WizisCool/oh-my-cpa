@@ -1,4 +1,5 @@
 import React from 'react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
@@ -25,6 +26,11 @@ function OAuthView() {
   const { queryState, setSearch, isViewLoaded } = useOAuthManagementViewState();
   return <>
     <output aria-label="view">{JSON.stringify(queryState)}</output>
+    <button disabled={!isViewLoaded} onClick={() => setSearch({ provider: 'codex', page: null })}>Select Codex</button>
+    <button disabled={!isViewLoaded} onClick={() => setSearch({ provider: 'antigravity', page: null })}>Select Antigravity</button>
+    <button disabled={!isViewLoaded} onClick={() => setSearch({ provider: 'all', page: null })}>Select All</button>
+    <button disabled={!isViewLoaded} onClick={() => setSearch({ layout: 'cards' })}>Cards OAuth</button>
+    <button disabled={!isViewLoaded} onClick={() => setSearch({ q: 'ops', page: null })}>Search OAuth</button>
     <button disabled={!isViewLoaded} onClick={() => setSearch({ status: 'enabled', quota: 'attention', sort: 'priority-desc', page: null })}>Filter OAuth</button>
     <button disabled={!isViewLoaded} onClick={() => setSearch({ page_size: 24, page: null })}>Resize OAuth</button>
     <button disabled={!isViewLoaded} onClick={() => setSearch({ q: null, status: null, quota: null, sort: null, page: null })}>Reset OAuth</button>
@@ -67,9 +73,9 @@ beforeEach(() => {
 
 describe('list view preference persistence', () => {
   it('preserves old OAuth page sizes and normalizes unknown filter values', () => {
-    expect(parseOAuthManagementView({ pageSize: 48, density: 'expanded' })).toEqual({ pageSize: 48, layout: 'list', status: 'all', quota: 'all', sort: 'custom' });
-    expect(parseOAuthManagementView({ pageSize: '24', status: 'bogus', quota: 'bogus', sort: 'bogus', layout: 'bogus' })).toEqual({ pageSize: 12, layout: 'list', status: 'all', quota: 'all', sort: 'custom' });
-    expect(parseOAuthManagementView({ layout: 'cards', sort: 'quota-asc' })).toMatchObject({ layout: 'cards', sort: 'quota-asc' });
+    expect(parseOAuthManagementView({ pageSize: 48, density: 'expanded' })).toEqual({ provider: 'all', pageSize: 48, layout: 'list', status: 'all', quota: 'all', sort: 'custom' });
+    expect(parseOAuthManagementView({ provider: '   ', pageSize: '24', status: 'bogus', quota: 'bogus', sort: 'bogus', layout: 'bogus' })).toEqual({ provider: 'all', pageSize: 12, layout: 'list', status: 'all', quota: 'all', sort: 'custom' });
+    expect(parseOAuthManagementView({ provider: 'CODEX', layout: 'cards', sort: 'quota-asc' })).toMatchObject({ provider: 'codex', layout: 'cards', sort: 'quota-asc' });
   });
 
   it('saves OAuth filters and sorting with page size, restores them with a fresh cache and persists reset', async () => {
@@ -79,28 +85,119 @@ describe('list view preference persistence', () => {
     await waitFor(() => expect(writes()).toHaveLength(1));
     fireEvent.click(screen.getByRole('button', { name: 'Resize OAuth' }));
     await waitFor(() => expect(writes()).toHaveLength(2));
-    expect(api.state.preferences.oauth_management_view_v1).toEqual({ pageSize: 24, layout: 'list', status: 'enabled', quota: 'attention', sort: 'priority-desc' });
+    expect(api.state.preferences.oauth_management_view_v1).toEqual({ provider: 'all', pageSize: 24, layout: 'list', status: 'enabled', quota: 'attention', sort: 'priority-desc' });
     first.unmount();
     const second = mount(<OAuthView />);
-    await waitFor(() => expect(readView()).toMatchObject({ pageSize: 24, status: 'enabled', quota: 'attention', sort: 'priority-desc' }));
+    await waitFor(() => expect(readView()).toMatchObject({ provider: 'all', pageSize: 24, status: 'enabled', quota: 'attention', sort: 'priority-desc' }));
     expect(writes()).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Reset OAuth' }));
     await waitFor(() => expect(writes()).toHaveLength(3));
-    expect(api.state.preferences.oauth_management_view_v1).toEqual({ pageSize: 24, layout: 'list', status: 'all', quota: 'all', sort: 'custom' });
+    expect(api.state.preferences.oauth_management_view_v1).toEqual({ provider: 'all', pageSize: 24, layout: 'list', status: 'all', quota: 'all', sort: 'custom' });
     second.unmount();
     mount(<OAuthView />);
-    await waitFor(() => expect(readView()).toMatchObject({ pageSize: 24, status: 'all', quota: 'all', sort: 'custom' }));
+    await waitFor(() => expect(readView()).toMatchObject({ provider: 'all', pageSize: 24, status: 'all', quota: 'all', sort: 'custom' }));
+  });
+
+  it('remembers selected OAuth provider including explicit all, while keeping deep links non-destructive', async () => {
+    const first = mount(<OAuthView />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Select Codex' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Select Codex' }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex' });
+    first.unmount();
+
+    // Entering bare route restores saved provider without writing.
+    const second = mount(<OAuthView />);
+    await waitFor(() => expect(readView().provider).toBe('codex'));
+    expect(writes()).toHaveLength(1);
+    second.unmount();
+
+    // Opening a deep link overrides display without clobbering the saved provider, even when editing layout.
+    const deepLink = mount(<OAuthView />, '/?provider=antigravity');
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Cards OAuth' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(readView().provider).toBe('antigravity');
+    expect(writes()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cards OAuth' }));
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(readView()).toMatchObject({ provider: 'antigravity', layout: 'cards' });
+    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex', layout: 'cards' });
+    deepLink.unmount();
+
+    // Explicit "all" saves and survives remount; resetting filters keeps the selected provider.
+    const third = mount(<OAuthView />);
+    await waitFor(() => expect(readView()).toMatchObject({ provider: 'codex', layout: 'cards' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset OAuth' }));
+    await waitFor(() => expect(writes()).toHaveLength(3));
+    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex', layout: 'cards' });
+    fireEvent.click(screen.getByRole('button', { name: 'Select All' }));
+    await waitFor(() => expect(writes()).toHaveLength(4));
+    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'all', layout: 'cards' });
+    third.unmount();
+
+    mount(<OAuthView />);
+    await waitFor(() => expect(readView()).toMatchObject({ provider: 'all', layout: 'cards' }));
+  });
+
+  it('preserves browser Back and Forward semantics across restored, switched, and unmounted OAuth routes', async () => {
+    api.state.preferences.oauth_management_view_v1 = { provider: 'codex', pageSize: 12, layout: 'list', status: 'all', quota: 'all', sort: 'custom' };
+    const router = createMemoryRouter(
+      [
+        { path: '/oauth-management', element: <OAuthView /> },
+        { path: '/dashboard', element: <div>Dashboard</div> },
+      ],
+      { initialEntries: ['/oauth-management'] },
+    );
+    const view = renderWithOmc(<RouterProvider router={router} />, { isStrict: true });
+    try {
+      await waitFor(() => expect(readView().provider).toBe('codex'));
+      fireEvent.click(screen.getByRole('button', { name: 'Select Antigravity' }));
+      await waitFor(() => expect(readView().provider).toBe('antigravity'));
+      fireEvent.click(screen.getByRole('button', { name: 'Select All' }));
+      await waitFor(() => expect(readView().provider).toBe('all'));
+      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'all' });
+
+      // Leave OAuth management so the route unmounts, then step Back through history.
+      await act(async () => { await router.navigate('/dashboard'); });
+      expect(screen.getByText('Dashboard')).toBeTruthy();
+      await act(async () => { await router.navigate(-1); });
+      await waitFor(() => expect(readView().provider).toBe('all'));
+      await act(async () => { await router.navigate(-1); });
+      expect(readView().provider).toBe('antigravity');
+      await act(async () => { await router.navigate(-1); });
+      expect(readView().provider).toBe('codex');
+
+      // Refining search while stepped back to the pinned bare entry stays on Codex without overwriting saved "all".
+      fireEvent.click(screen.getByRole('button', { name: 'Search OAuth' }));
+      await waitFor(() => expect(readView()).toMatchObject({ provider: 'codex', query: 'ops' }));
+      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'all' });
+
+      // Leaving again and arriving via a fresh bare navigation reads the latest saved preference ("all").
+      await act(async () => { await router.navigate('/dashboard'); });
+      await act(async () => { await router.navigate('/oauth-management'); });
+      await waitFor(() => expect(readView().provider).toBe('all'));
+
+      // Starting from bare "all", selecting Codex, leaving to Dashboard, and stepping Back twice restores "all".
+      fireEvent.click(screen.getByRole('button', { name: 'Select Codex' }));
+      await waitFor(() => expect(readView().provider).toBe('codex'));
+      await act(async () => { await router.navigate('/dashboard'); });
+      await act(async () => { await router.navigate(-1); });
+      await waitFor(() => expect(readView().provider).toBe('codex'));
+      await act(async () => { await router.navigate(-1); });
+      await waitFor(() => expect(readView().provider).toBe('all'));
+    } finally {
+      view.unmount();
+    }
   });
 
   it('honors explicit OAuth link dimensions without saving navigation or one-shot intent', async () => {
-    api.state.preferences.oauth_management_view_v1 = { pageSize: 24, status: 'enabled', quota: 'attention', sort: 'priority-desc' };
-    mount(<OAuthView />, '/?status=all&sort=name-desc&page=2&action=connect&connect_provider=codex');
-    await waitFor(() => expect(readView()).toMatchObject({ pageSize: 24, status: 'all', quota: 'attention', sort: 'name-desc', page: 2, action: 'connect' }));
+    api.state.preferences.oauth_management_view_v1 = { provider: 'codex', pageSize: 24, status: 'enabled', quota: 'attention', sort: 'priority-desc' };
+    mount(<OAuthView />, '/?provider=claude&status=all&sort=name-desc&page=2&action=connect&connect_provider=codex');
+    await waitFor(() => expect(readView()).toMatchObject({ provider: 'claude', pageSize: 24, status: 'all', quota: 'attention', sort: 'name-desc', page: 2, action: 'connect' }));
     expect(writes()).toHaveLength(0);
   });
 
   it('enables URL-only OAuth controls after a failed read without overwriting unread preferences', async () => {
-    const unreadPreference = { pageSize: 48, status: 'disabled', quota: 'all', sort: 'name-desc' };
+    const unreadPreference = { provider: 'codex', pageSize: 48, status: 'disabled', quota: 'all', sort: 'name-desc' };
     api.state.preferences.oauth_management_view_v1 = unreadPreference;
     const read = api.hold('GET', '/preferences');
     mount(<OAuthView />);
@@ -108,25 +205,83 @@ describe('list view preference persistence', () => {
     expect(filterButton.disabled).toBe(true);
     await act(async () => { read.release(json({ error: 'read_unavailable' }, 503)); });
     await waitFor(() => expect(filterButton.disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Select Antigravity' }));
+    expect(readView().provider).toBe('antigravity');
     fireEvent.click(filterButton);
-    expect(readView()).toMatchObject({ status: 'enabled', quota: 'attention', sort: 'priority-desc' });
+    expect(readView()).toMatchObject({ provider: 'antigravity', status: 'enabled', quota: 'attention', sort: 'priority-desc' });
     fireEvent.click(screen.getByRole('button', { name: 'Resize OAuth' }));
     expect(readView().pageSize).toBe(24);
     fireEvent.click(screen.getByRole('button', { name: 'Reset OAuth' }));
-    expect(readView()).toMatchObject({ status: 'all', quota: 'all', sort: 'custom', pageSize: 24 });
+    expect(readView()).toMatchObject({ provider: 'antigravity', status: 'all', quota: 'all', sort: 'custom', pageSize: 24 });
     expect(writes()).toHaveLength(0);
     expect(api.state.preferences.oauth_management_view_v1).toEqual(unreadPreference);
   });
 
   it('rolls OAuth controls back when a save fails instead of retaining an unsaved URL override', async () => {
-    api.state.preferences.oauth_management_view_v1 = { pageSize: 24, status: 'disabled', quota: 'all', sort: 'name-desc' };
+    api.state.preferences.oauth_management_view_v1 = { provider: 'codex', pageSize: 24, status: 'disabled', quota: 'all', sort: 'name-desc' };
     mount(<OAuthView />, '/?sort=weight-desc');
     await waitFor(() => expect((screen.getByRole('button', { name: 'Filter OAuth' }) as HTMLButtonElement).disabled).toBe(false));
     refuseWrites();
     fireEvent.click(screen.getByRole('button', { name: 'Filter OAuth' }));
     await screen.findByText('write_busy');
-    await waitFor(() => expect(readView()).toMatchObject({ status: 'disabled', quota: 'all', sort: 'weight-desc' }));
-    expect(api.state.preferences.oauth_management_view_v1).toEqual({ pageSize: 24, status: 'disabled', quota: 'all', sort: 'name-desc' });
+    await waitFor(() => expect(readView()).toMatchObject({ provider: 'codex', status: 'disabled', quota: 'all', sort: 'weight-desc' }));
+    expect(api.state.preferences.oauth_management_view_v1).toEqual({ provider: 'codex', pageSize: 24, status: 'disabled', quota: 'all', sort: 'name-desc' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select Antigravity' }));
+    await waitFor(() => expect(readView()).toMatchObject({ provider: 'codex', sort: 'weight-desc' }));
+    expect(api.state.preferences.oauth_management_view_v1).toEqual({ provider: 'codex', pageSize: 24, status: 'disabled', quota: 'all', sort: 'name-desc' });
+  });
+
+  it('rolls back every rejected view param when queued OAuth preference writes fail', async () => {
+    api.state.preferences.oauth_management_view_v1 = {
+      provider: 'codex',
+      pageSize: 12,
+      layout: 'list',
+      status: 'all',
+      quota: 'all',
+      sort: 'custom',
+    };
+    const firstView = mount(<OAuthView />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Select Antigravity' }) as HTMLButtonElement).disabled).toBe(false));
+
+    // Queue provider then layout while the first PUT is still pending; reject both.
+    const firstWrite = api.hold('PUT', /^\/preferences\/oauth_management_view_v1$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Select Antigravity' }));
+    await firstWrite.arrived;
+    expect(readView()).toMatchObject({ provider: 'antigravity', layout: 'list' });
+
+    refuseWrites();
+    fireEvent.click(screen.getByRole('button', { name: 'Cards OAuth' }));
+    expect(readView()).toMatchObject({ provider: 'antigravity', layout: 'cards' });
+
+    await act(async () => { firstWrite.release(json({ error: 'write_busy' }, 503)); });
+    await waitFor(() => expect(readView()).toMatchObject({ provider: 'codex', layout: 'list' }));
+    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex', layout: 'list' });
+    firstView.unmount();
+
+    // When the first queued write succeeds and only the second fails, retain the first confirmed value.
+    api = installOmcApi();
+    api.state.preferences.oauth_management_view_v1 = {
+      provider: 'codex',
+      pageSize: 12,
+      layout: 'list',
+      status: 'all',
+      quota: 'all',
+      sort: 'custom',
+    };
+    mount(<OAuthView />);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Select Antigravity' }) as HTMLButtonElement).disabled).toBe(false));
+    const okWrite = api.hold('PUT', /^\/preferences\/oauth_management_view_v1$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Select Antigravity' }));
+    const firstReq = await okWrite.arrived;
+    refuseWrites();
+    fireEvent.click(screen.getByRole('button', { name: 'Cards OAuth' }));
+    await act(async () => {
+      api.state.preferences.oauth_management_view_v1 = firstReq.body;
+      okWrite.release(json({ key: 'oauth_management_view_v1', value: firstReq.body }));
+    });
+    await waitFor(() => expect(readView()).toMatchObject({ provider: 'antigravity', layout: 'list' }));
+    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'antigravity', layout: 'list' });
   });
 
   for (const route of ['/', '/?preset=24h&model=linked-model']) {

@@ -58,6 +58,8 @@ export interface ProviderStripProps {
   };
   /** Suppresses opening the provider-picker modal while a page-level overlay is active/loading. */
   isOverlayBlocked?: boolean;
+  /** Disables switching provider scope while the initial view preferences are still loading. */
+  isSelectionDisabled?: boolean;
 }
 
 /**
@@ -72,7 +74,18 @@ export interface ProviderStripProps {
  */
 export function ProviderStrip(props: ProviderStripProps) {
   const t = useT();
-  const { summaries, total, attention, warmupAttention = 0, active, onChange, pluginLogos, pluginTitles, isOverlayBlocked = false } = props;
+  const {
+    summaries,
+    total,
+    attention,
+    warmupAttention = 0,
+    active,
+    onChange,
+    pluginLogos,
+    pluginTitles,
+    isOverlayBlocked = false,
+    isSelectionDisabled = false,
+  } = props;
   const [isOpen, setIsOpen] = React.useState(false);
   React.useEffect(() => {
     if (isOverlayBlocked && isOpen) setIsOpen(false);
@@ -90,6 +103,7 @@ export function ProviderStrip(props: ProviderStripProps) {
       type="button"
       className={cn(styles.tab, active === provider && styles['tab-active'])}
       aria-current={active === provider ? 'true' : undefined}
+      disabled={isSelectionDisabled}
       onClick={() => onChange(provider)}
       data-testid={testId}
     >
@@ -130,6 +144,7 @@ export function ProviderStrip(props: ProviderStripProps) {
       <nav className={styles.strip} aria-label={t('omc.fleet_providers')}>
         <Button
           className={styles.scope}
+          disabled={isSelectionDisabled}
           onClick={() => { if (!isOverlayBlocked) setIsOpen(true); }}
           aria-haspopup="dialog"
           data-testid="oauth-provider-switcher"
@@ -180,7 +195,7 @@ export function ProviderStrip(props: ProviderStripProps) {
 
 /** Every provider as a list: find one by name, arrange them, or connect another account. */
 function ProviderList({
-  summaries, total, attention, warmupAttention = 0, active, onChange, onConnect, pluginLogos, pluginTitles, reorder,
+  summaries, total, attention, warmupAttention = 0, active, onChange, onConnect, pluginLogos, pluginTitles, reorder, isSelectionDisabled = false,
 }: ProviderStripProps) {
   const t = useT();
   const [query, setQuery] = React.useState('');
@@ -205,6 +220,7 @@ function ProviderList({
           total={total}
           attention={attention}
           warmupAttention={warmupAttention}
+          disabled={isSelectionDisabled}
           onClick={() => onChange('all')}
         />
       )}
@@ -220,6 +236,7 @@ function ProviderList({
             total={entry.total}
             attention={entry.attention}
             warmupAttention={entry.warmupAttention}
+            disabled={isSelectionDisabled}
             onClick={() => onChange(entry.provider)}
           />
         ))}
@@ -240,10 +257,11 @@ interface RailItemProps {
   total: number;
   attention: number;
   warmupAttention: number;
+  disabled?: boolean;
   onClick: () => void;
 }
 
-function RailItem({ isActive, mark, name, total, attention, warmupAttention, onClick, handle, rowProps }: RailItemProps & {
+function RailItem({ isActive, mark, name, total, attention, warmupAttention, disabled = false, onClick, handle, rowProps }: RailItemProps & {
   handle?: React.ReactNode;
   rowProps?: ReturnType<typeof useReorderRow>['row'];
 }) {
@@ -254,6 +272,7 @@ function RailItem({ isActive, mark, name, total, attention, warmupAttention, onC
         type="button"
         className={styles['item-button']}
         aria-current={isActive ? 'true' : undefined}
+        disabled={disabled}
         onClick={onClick}
       >
         <span className={styles['item-mark']}>

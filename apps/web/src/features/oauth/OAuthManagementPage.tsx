@@ -123,7 +123,6 @@ export const OAuthManagementPage: React.FC = () => {
   const modal = useConfirmModal();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { searchParams, setSearchParams, queryState, setSearch, isViewLoaded } = useOAuthManagementViewState();
   const visibleNow = useVisibleNow();
   const [isConnectOpen, setIsConnectOpen] = React.useState(false);
   const isPhone = useIsPhoneViewport();
@@ -198,11 +197,22 @@ export const OAuthManagementPage: React.FC = () => {
   const warmupByRecord = React.useMemo(() => credentialWarmupByRecord(records, warmupQuery.data), [records, warmupQuery.data]);
   const warmupIssues = React.useMemo(() => warmupIssueKeys(warmupByRecord), [warmupByRecord]);
   const providerOptions = React.useMemo(() => workspaceProviderOptions(records, choices), [choices, records]);
+  // The section arrangement is over every provider the workspace has, not just the page on screen, so
+  // a drag moves the providers themselves and the pages are cut in that order.
+  const sectionProviders = React.useMemo(() => providersInSectionOrder(records), [records]);
+  const providerAvailability = React.useMemo(() => ({
+    availableProviders: sectionProviders,
+    files: filesQuery.data?.files,
+    isPluginsPending: pluginsQuery.isPending,
+    isQuotaPending: quotaQuery.isPending,
+  }), [filesQuery.data?.files, pluginsQuery.isPending, quotaQuery.isPending, sectionProviders]);
+  const { searchParams, setSearchParams, queryState, setSearch, isViewLoaded } = useOAuthManagementViewState(providerAvailability);
+  const scopeProvider = queryState.provider;
   // The scope is everything the provider, the search and the filters let through; the health band
   // counts it, and its lens narrows it to one verdict.
   const scopedRecords = React.useMemo(
-    () => filterOAuthWorkspaceRecords(records, queryState.query, queryState.provider, queryState.status, queryState.quota),
-    [queryState.provider, queryState.query, queryState.quota, queryState.status, records],
+    () => filterOAuthWorkspaceRecords(records, queryState.query, scopeProvider, queryState.status, queryState.quota),
+    [scopeProvider, queryState.query, queryState.quota, queryState.status, records],
   );
   const scopeCounts = React.useMemo(() => healthCounts(scopedRecords), [scopedRecords]);
   const sortedRecords = React.useMemo(
@@ -212,9 +222,6 @@ export const OAuthManagementPage: React.FC = () => {
   // A page is cut from the record order, which keeps a provider's credentials together, so a page
   // groups into the same sections the next page continues.
   const credentialOrder = useCredentialOrder();
-  // The section arrangement is over every provider the workspace has, not just the page on screen, so
-  // a drag moves the providers themselves and the pages are cut in that order.
-  const sectionProviders = React.useMemo(() => providersInSectionOrder(records), [records]);
   const sectionOrder = useOAuthSectionOrder(sectionProviders);
   const isCustomOrder = queryState.sort === 'custom';
   const quotaDirection = queryState.sort === 'quota-asc' ? 'asc' : queryState.sort === 'quota-desc' ? 'desc' : undefined;
@@ -515,8 +522,8 @@ export const OAuthManagementPage: React.FC = () => {
     if (hasActiveOverlay) return;
     setConnectRecoveryTarget(undefined);
     for (const provider of Object.keys(sessions.states)) { if (!sessions.activeProviders.includes(provider)) sessions.reset(provider); }
-    const selectedProvider = queryState.provider !== 'all'
-      ? resolveAuthorizationProviderId(queryState.provider, choices)
+    const selectedProvider = scopeProvider !== 'all'
+      ? resolveAuthorizationProviderId(scopeProvider, choices)
       : undefined;
     setConnectProviderId(selectedProvider ?? '');
     setIsConnectOpen(true);
@@ -680,8 +687,7 @@ export const OAuthManagementPage: React.FC = () => {
 
   const selectablePage = pagedRecords.filter((record) => record.canSelectForFileBatch);
   const selectedOnPage = selectablePage.filter((record) => selectedKeySet.has(record.key)).length;
-  const scopeProvider = queryState.provider;
-  const changeScope = (provider: string) => setSearch({ provider: provider === 'all' ? null : provider, page: null });
+  const changeScope = (provider: string) => setSearch({ provider, page: null });
   const railProps = {
     summaries: railSummaries,
     total: records.length,
@@ -694,6 +700,7 @@ export const OAuthManagementPage: React.FC = () => {
     pluginTitles,
     reorder: sectionOrder.reorder,
     isOverlayBlocked: hasActiveOverlay,
+    isSelectionDisabled: !isViewLoaded,
   };
   const clearSelection = () => {
     selectionAnchor.current = null;
