@@ -70,22 +70,23 @@ automatically. Each task keeps its newest 50 run records.
 
 ## Auto-pause
 
-OAuth management's **Auto-pause** drawer (`omc_quota_auto_pause`) configures global 5-hour
-and weekly used-percentage thresholds (`1–99%` active; `100%` or unset disables pausing),
-with optional per-credential overrides (`inherit`, `custom`, or `off`) in the credential
-details drawer. The console states each rule as remaining quota with a per-window switch:
-"stop scheduling when remaining quota reaches 10%" stores a used threshold of `90`.
+OAuth management's **Auto-pause** drawer (`omc_quota_auto_pause`) configures global 5-hour,
+weekly, and monthly used-percentage thresholds (`1–99%` active; `100%` or unset disables
+pausing), with optional per-credential overrides (`inherit`, `custom`, or `off`) in the
+credential details drawer. The console states each rule as remaining quota with a per-window
+switch: "stop scheduling when remaining quota reaches 10%" stores a used threshold of `90`.
 
-Auto-pause applies to every credential whose quota is read as one account-wide five-hour or
-weekly window: Codex, Claude, Kimi, xAI, Devin and Meta. Disabling such a credential is a
-faithful expression of either window's threshold, and `capabilities.auto_pause_supported`
-reports the same rule to the console, which hides the per-credential editor on credentials
-it does not cover. A window is identified by the kind the provider declares, or by its
-length when it declares only a duration — Meta reports `window_duration_mins`, so its
-300-minute window is the 5-hour window. A declared kind wins over a similar length: a
-window a provider calls custom keeps that verdict even when it is close to five hours. A
-provider's other windows stay out of it: a model-scoped quota, a daily bucket, or a
-monthly allowance never gates.
+Auto-pause applies to every credential whose quota is read as an account-wide five-hour,
+weekly, or monthly window: Codex, Claude, Kimi, xAI, Devin, Meta, and Google AI Ultra.
+Disabling such a credential is a faithful expression of any of those windows' thresholds, and
+`capabilities.auto_pause_supported` reports the same rule to the console, which hides the
+per-credential editor on credentials it does not cover. A window is identified by the kind
+the provider declares, or by its length when it declares only a duration — Meta reports
+`window_duration_mins`, so its 300-minute window is the 5-hour window, and a 28-to-32-day
+span without a declared kind is the monthly window. A declared kind wins over a similar
+length: a window a provider calls custom keeps that verdict even when it is close to five
+hours or a month. A provider's other windows stay out of it: a model-scoped quota, a
+model-group pool, or a daily bucket never gates.
 
 Antigravity and plugin credentials publish one quota pool per model group instead. A pool
 exhausting says nothing about the models another pool still serves, and OMC's only

@@ -281,11 +281,13 @@ it('saves per-credential auto-pause override from AuthFileDetailDrawer without t
     expect(api.writes('/preferences/omc_quota_auto_pause')[0].body).toEqual({
       five_hour_max_used_percent: null,
       weekly_max_used_percent: null,
+      monthly_max_used_percent: null,
       overrides: {
         [FILE.auth_index!]: {
           mode: 'custom',
           five_hour_max_used_percent: 85,
           weekly_max_used_percent: null,
+          monthly_max_used_percent: null,
         },
       },
     });
@@ -405,6 +407,10 @@ it('renders global auto-pause thresholds and resumes an actively paused credenti
     fireEvent.click(screen.getByTestId('auto-pause-weekly-switch'));
     expect((await screen.findByTestId('auto-pause-weekly-input') as HTMLInputElement).value).toBe('5');
     fireEvent.click(screen.getByTestId('auto-pause-weekly-switch'));
+    fireEvent.click(screen.getByTestId('auto-pause-monthly-switch'));
+    const monthlyInput = await screen.findByTestId('auto-pause-monthly-input') as HTMLInputElement;
+    fireEvent.change(monthlyInput, { target: { value: '1' } });
+    fireEvent.blur(monthlyInput);
     fireEvent.blur(fiveHourInput);
 
     const saveBtn = screen.getByTestId('quota-auto-pause-save') as HTMLButtonElement;
@@ -414,6 +420,7 @@ it('renders global auto-pause thresholds and resumes an actively paused credenti
     expect(api.writes('/preferences/omc_quota_auto_pause')[0].body).toEqual({
       five_hour_max_used_percent: 88,
       weekly_max_used_percent: null,
+      monthly_max_used_percent: 99,
     });
 
     const resumeBtn = screen.getByTestId(`auto-pause-resume-${FILE.auth_index}`);
@@ -544,7 +551,7 @@ it('shows retry state in QuotaAutoPauseDrawer when preferences fail to load and 
     expect(fiveHourInput.value).toBe('15');
     expect(screen.queryByTestId('auto-pause-weekly-input')).toBeNull();
     // A stored threshold of 100 reads as off; 90% used reads as 10% remaining.
-    expect(screen.getByTestId('quota-auto-pause-overrides-list').textContent).toContain('5-hour off, weekly pauses at 10% remaining');
+    expect(screen.getByTestId('quota-auto-pause-overrides-list').textContent).toContain('5-hour off, weekly pauses at 10% remaining, monthly off');
   } finally {
     view.unmount();
   }
@@ -593,6 +600,7 @@ it('initializes safe fields when auto-pause is edited first and preserves partia
     expect(api.writes('/preferences/omc_quota_auto_pause')[1].body).toEqual({
       five_hour_max_used_percent: 90,
       weekly_max_used_percent: null,
+      monthly_max_used_percent: null,
     });
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
   } finally {

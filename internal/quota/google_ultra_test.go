@@ -52,7 +52,7 @@ func TestGoogleUltraCapabilitiesAndPolicy(t *testing.T) {
 	}
 
 	caps := CapabilitiesForProvider("google-ultra")
-	if !caps.RefreshSupported || !caps.ClearCooldownSupported || caps.ResetCreditSupported || caps.AutoPauseSupported {
+	if !caps.RefreshSupported || !caps.ClearCooldownSupported || caps.ResetCreditSupported || !caps.AutoPauseSupported {
 		t.Fatalf("CapabilitiesForProvider(google-ultra) = %+v", caps)
 	}
 

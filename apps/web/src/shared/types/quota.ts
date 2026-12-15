@@ -247,7 +247,7 @@ export interface QuotaRefreshAttempt {
 
 export interface QuotaAutoPause {
   is_active: boolean;
-  reason_window?: 'five_hour' | 'weekly' | string;
+  reason_window?: 'five_hour' | 'weekly' | 'monthly' | string;
   used_percent: number;
   threshold_percent: number;
   paused_at_ms: number;

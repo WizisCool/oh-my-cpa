@@ -90,7 +90,7 @@ func newAutoPauseTestEnv(t *testing.T, fixture *autoPauseFixture, isDemo bool) (
 			writer.Header().Set("Content-Type", "application/yaml")
 			_, _ = writer.Write([]byte("observability:\n  logs:\n    debug: false\n"))
 		case "/v8/management/config":
-			_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
+			_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}},"oauth":{"providers":{"google-ultra":{"client-version":"opencode/2.5.1"}}}}`))
 		case "/v8/management/credentials":
 			fixture.mu.Lock()
 			onRead := fixture.onAuthFilesRead
@@ -221,6 +221,25 @@ func newAutoPauseTestEnv(t *testing.T, fixture *autoPauseFixture, isDemo bool) (
 				}}`, used, resetsAt)
 				return
 			}
+			if payload.URL == quota.GoogleUltraUsageURL {
+				fixture.mu.Lock()
+				fixture.usageReads[payload.AuthIndex]++
+				used := fixture.usageUsed[payload.AuthIndex]
+				errCode := fixture.usageErrCode[payload.AuthIndex]
+				resetSec := fixture.resetAtSec[payload.AuthIndex]
+				fixture.mu.Unlock()
+				if errCode != 0 {
+					_, _ = fmt.Fprintf(writer, `{"status_code": %d, "body": {"error":"upstream error"}}`, errCode)
+					return
+				}
+				resetAt := time.Unix(resetSec, 0).UTC()
+				if resetSec <= 0 {
+					resetAt = time.Now().Add(16 * 24 * time.Hour).UTC()
+				}
+				remaining := max(0, 100-used)
+				_, _ = fmt.Fprintf(writer, `{"status_code": 200, "body": {"remainingPercentage": %d, "resetTime": %q}}`, remaining, resetAt.Format(time.RFC3339))
+				return
+			}
 			_, _ = writer.Write([]byte(`{"status_code": 404, "body": {}}`))
 		default:
 			writer.WriteHeader(http.StatusNotFound)
@@ -293,8 +312,11 @@ func TestQuotaAutoPausePreferenceValidation(t *testing.T) {
 		`null`,
 		`{"five_hour_max_used_percent":0}`,
 		`{"weekly_max_used_percent":101}`,
+		`{"monthly_max_used_percent":0}`,
+		`{"monthly_max_used_percent":101}`,
 		`{"five_hour_max_used_percent":90,"extra":1}`,
 		`{"overrides":{"a1":{"mode":"bad"}}}`,
+		`{"overrides":{"a1":{"mode":"custom","monthly_max_used_percent":101}}}`,
 	} {
 		status, msg := put(bad)
 		if status != http.StatusBadRequest || msg != "invalid_quota_auto_pause" {
@@ -302,13 +324,13 @@ func TestQuotaAutoPausePreferenceValidation(t *testing.T) {
 		}
 	}
 
-	valid := `{"five_hour_max_used_percent":90,"weekly_max_used_percent":95,"overrides":{"c1":{"mode":"custom","five_hour_max_used_percent":80},"c2":{"mode":"off"}}}`
+	valid := `{"five_hour_max_used_percent":90,"weekly_max_used_percent":95,"monthly_max_used_percent":null,"overrides":{"c1":{"mode":"custom","five_hour_max_used_percent":80,"weekly_max_used_percent":null,"monthly_max_used_percent":99},"c2":{"mode":"off"}}}`
 	status, msg := put(valid)
 	if status != http.StatusOK {
 		t.Fatalf("valid put failed: status=%d err=%q", status, msg)
 	}
 	stored, isStored, err := handler.repo.GetPreference(context.Background(), repository.PreferenceQuotaAutoPause)
-	if err != nil || !isStored || !strings.Contains(stored, `"five_hour_max_used_percent":90`) {
+	if err != nil || !isStored || !strings.Contains(stored, `"five_hour_max_used_percent":90`) || !strings.Contains(stored, `"monthly_max_used_percent":99`) {
 		t.Fatalf("stored=%q isStored=%v err=%v", stored, isStored, err)
 	}
 }
@@ -1817,5 +1839,77 @@ func TestQuotaAutoPauseSkipsProvidersWithoutWholeScheduleWindows(t *testing.T) {
 	if fixture.statusPatchAttempts != 0 {
 		t.Fatalf("CPA status writes attempted = %d, want 0", fixture.statusPatchAttempts)
 	}
+}
 
+func TestQuotaAutoPauseGoogleUltraMonthly429AndResume(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 0, 52, 0, 0, time.UTC)
+	resetAt := now.Add(16*24*time.Hour + 15*time.Hour)
+
+	fixture := &autoPauseFixture{
+		files: []map[string]any{
+			{
+				"id":         "f-ultra-1",
+				"name":       "google-ultra-user@example.com.json",
+				"auth_index": "ultra-1",
+				"type":       "google-ultra",
+				"provider":   "google-ultra",
+				"email":      "user@example.com",
+			},
+		},
+		usageUsed:  map[string]int{"ultra-1": 100},
+		resetAtSec: map[string]int64{"ultra-1": resetAt.Unix()},
+	}
+	handler, _, _ := newAutoPauseTestEnv(t, fixture, false)
+	handler.nowFn = func() time.Time { return now }
+
+	if err := handler.repo.PutPreference(ctx, repository.PreferenceQuotaAutoPause, `{"monthly_max_used_percent":99}`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate CPA emitting a 429 error event for the exhausted Google AI Ultra credential.
+	handler.processAutoPauseSignals(ctx, map[string]quotaAutoPauseSignal{
+		"ultra-1": {timestampMS: now.UnixMilli(), is429: true},
+	})
+
+	rec, err := handler.repo.GetQuotaAutoPause(ctx, "ultra-1")
+	if err != nil || rec == nil || !rec.IsActivePause() || rec.PendingVerify {
+		t.Fatalf("expected active confirmed auto-pause record, got %+v err=%v", rec, err)
+	}
+	expectedRecover := resetAt.Add(quota.AUTO_REFRESH_RESET_GRACE).UnixMilli()
+	if rec.ReasonWindow != "monthly" || rec.UsedPercent != 100 || rec.ThresholdPercent != 99 ||
+		rec.ResetAtMS != resetAt.UnixMilli() || rec.RecoverAtMS != expectedRecover {
+		t.Fatalf("unexpected google-ultra pause record: %+v", rec)
+	}
+
+	fixture.mu.Lock()
+	reads := fixture.usageReads["ultra-1"]
+	disabled, _ := fixture.files[0]["disabled"].(bool)
+	fixture.mu.Unlock()
+	if reads != 1 || !disabled {
+		t.Fatalf("reads=%d disabled=%v, want 1 and true", reads, disabled)
+	}
+
+	// Before the monthly reset passes, an auto-refresh round must keep the credential paused.
+	now = resetAt.Add(-time.Minute)
+	if round, err := handler.runQuotaAutoRefreshRound(ctx); err != nil || round.AutoResumed != 0 {
+		t.Fatalf("early round = %+v err=%v, want no auto-resume before reset", round, err)
+	}
+
+	// Once the monthly reset + 60s grace passes, OMC automatically re-enables the credential.
+	now = resetAt.Add(quota.AUTO_REFRESH_RESET_GRACE)
+	round, err := handler.runQuotaAutoRefreshRound(ctx)
+	if err != nil || round.AutoResumed != 1 {
+		t.Fatalf("recovery round = %+v err=%v, want AutoResumed=1", round, err)
+	}
+	if after, err := handler.repo.GetQuotaAutoPause(ctx, "ultra-1"); err != nil || after != nil {
+		t.Fatalf("expected pause row cleared after monthly auto-resume, got %+v err=%v", after, err)
+	}
+	fixture.mu.Lock()
+	disabledAfter, _ := fixture.files[0]["disabled"].(bool)
+	fixture.mu.Unlock()
+	if disabledAfter {
+		t.Fatal("google-ultra credential stayed disabled after monthly reset")
+	}
 }

@@ -33,12 +33,14 @@ type AutoPauseOverride struct {
 	Mode                   string `json:"mode"`
 	FiveHourMaxUsedPercent *int   `json:"five_hour_max_used_percent,omitempty"`
 	WeeklyMaxUsedPercent   *int   `json:"weekly_max_used_percent,omitempty"`
+	MonthlyMaxUsedPercent  *int   `json:"monthly_max_used_percent,omitempty"`
 }
 
 // AutoPauseSettings is the proactive auto-pause policy stored in `omc_quota_auto_pause`.
 type AutoPauseSettings struct {
 	FiveHourMaxUsedPercent *int                         `json:"five_hour_max_used_percent"`
 	WeeklyMaxUsedPercent   *int                         `json:"weekly_max_used_percent"`
+	MonthlyMaxUsedPercent  *int                         `json:"monthly_max_used_percent"`
 	Overrides              map[string]AutoPauseOverride `json:"overrides,omitempty"`
 }
 
@@ -46,6 +48,7 @@ type AutoPauseSettings struct {
 type EffectiveAutoPauseThresholds struct {
 	FiveHourMaxUsedPercent *int
 	WeeklyMaxUsedPercent   *int
+	MonthlyMaxUsedPercent  *int
 }
 
 func isActiveAutoPauseThreshold(v *int) bool {
@@ -61,6 +64,8 @@ func (t EffectiveAutoPauseThresholds) ThresholdForWindow(windowID string) (int, 
 		v = t.FiveHourMaxUsedPercent
 	case "weekly":
 		v = t.WeeklyMaxUsedPercent
+	case "monthly":
+		v = t.MonthlyMaxUsedPercent
 	}
 	if !isActiveAutoPauseThreshold(v) {
 		return 0, false
@@ -70,7 +75,9 @@ func (t EffectiveAutoPauseThresholds) ThresholdForWindow(windowID string) (int, 
 
 // IsActive reports whether at least one active threshold (1-99) is configured for this credential.
 func (t EffectiveAutoPauseThresholds) IsActive() bool {
-	return isActiveAutoPauseThreshold(t.FiveHourMaxUsedPercent) || isActiveAutoPauseThreshold(t.WeeklyMaxUsedPercent)
+	return isActiveAutoPauseThreshold(t.FiveHourMaxUsedPercent) ||
+		isActiveAutoPauseThreshold(t.WeeklyMaxUsedPercent) ||
+		isActiveAutoPauseThreshold(t.MonthlyMaxUsedPercent)
 }
 
 // DefaultAutoPauseSettings returns the opt-in default policy (no thresholds set).
@@ -81,11 +88,16 @@ func DefaultAutoPauseSettings() AutoPauseSettings {
 // AnyEnabled reports whether global settings or any per-credential custom override
 // has an active threshold (1-99) configured.
 func (s AutoPauseSettings) AnyEnabled() bool {
-	if isActiveAutoPauseThreshold(s.FiveHourMaxUsedPercent) || isActiveAutoPauseThreshold(s.WeeklyMaxUsedPercent) {
+	if isActiveAutoPauseThreshold(s.FiveHourMaxUsedPercent) ||
+		isActiveAutoPauseThreshold(s.WeeklyMaxUsedPercent) ||
+		isActiveAutoPauseThreshold(s.MonthlyMaxUsedPercent) {
 		return true
 	}
 	for _, override := range s.Overrides {
-		if override.Mode == AutoPauseModeCustom && (isActiveAutoPauseThreshold(override.FiveHourMaxUsedPercent) || isActiveAutoPauseThreshold(override.WeeklyMaxUsedPercent)) {
+		if override.Mode == AutoPauseModeCustom &&
+			(isActiveAutoPauseThreshold(override.FiveHourMaxUsedPercent) ||
+				isActiveAutoPauseThreshold(override.WeeklyMaxUsedPercent) ||
+				isActiveAutoPauseThreshold(override.MonthlyMaxUsedPercent)) {
 			return true
 		}
 	}
@@ -104,6 +116,7 @@ func (s AutoPauseSettings) EffectiveFor(authIndex string) EffectiveAutoPauseThre
 				return EffectiveAutoPauseThresholds{
 					FiveHourMaxUsedPercent: copyIntPtr(override.FiveHourMaxUsedPercent),
 					WeeklyMaxUsedPercent:   copyIntPtr(override.WeeklyMaxUsedPercent),
+					MonthlyMaxUsedPercent:  copyIntPtr(override.MonthlyMaxUsedPercent),
 				}
 			}
 		}
@@ -111,6 +124,7 @@ func (s AutoPauseSettings) EffectiveFor(authIndex string) EffectiveAutoPauseThre
 	return EffectiveAutoPauseThresholds{
 		FiveHourMaxUsedPercent: copyIntPtr(s.FiveHourMaxUsedPercent),
 		WeeklyMaxUsedPercent:   copyIntPtr(s.WeeklyMaxUsedPercent),
+		MonthlyMaxUsedPercent:  copyIntPtr(s.MonthlyMaxUsedPercent),
 	}
 }
 
@@ -138,6 +152,7 @@ func ParseAutoPauseSettings(raw []byte) (AutoPauseSettings, error) {
 	var doc struct {
 		FiveHourMaxUsedPercent *int                         `json:"five_hour_max_used_percent"`
 		WeeklyMaxUsedPercent   *int                         `json:"weekly_max_used_percent"`
+		MonthlyMaxUsedPercent  *int                         `json:"monthly_max_used_percent"`
 		Overrides              map[string]AutoPauseOverride `json:"overrides"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(trimmed))
@@ -149,7 +164,9 @@ func ParseAutoPauseSettings(raw []byte) (AutoPauseSettings, error) {
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return AutoPauseSettings{}, ErrInvalidAutoPauseSettings
 	}
-	if !validateThresholdPercent(doc.FiveHourMaxUsedPercent) || !validateThresholdPercent(doc.WeeklyMaxUsedPercent) {
+	if !validateThresholdPercent(doc.FiveHourMaxUsedPercent) ||
+		!validateThresholdPercent(doc.WeeklyMaxUsedPercent) ||
+		!validateThresholdPercent(doc.MonthlyMaxUsedPercent) {
 		return AutoPauseSettings{}, ErrInvalidAutoPauseSettings
 	}
 	if len(doc.Overrides) > MaxAutoPauseOverrides {
@@ -170,7 +187,9 @@ func ParseAutoPauseSettings(raw []byte) (AutoPauseSettings, error) {
 			seenKeys[key] = struct{}{}
 			switch ov.Mode {
 			case AutoPauseModeInherit, AutoPauseModeOff:
-				if !validateThresholdPercent(ov.FiveHourMaxUsedPercent) || !validateThresholdPercent(ov.WeeklyMaxUsedPercent) {
+				if !validateThresholdPercent(ov.FiveHourMaxUsedPercent) ||
+					!validateThresholdPercent(ov.WeeklyMaxUsedPercent) ||
+					!validateThresholdPercent(ov.MonthlyMaxUsedPercent) {
 					return AutoPauseSettings{}, ErrInvalidAutoPauseSettings
 				}
 				// Canonicalize inherit/off overrides without thresholds.
@@ -178,13 +197,16 @@ func ParseAutoPauseSettings(raw []byte) (AutoPauseSettings, error) {
 					normalizedOverrides[key] = AutoPauseOverride{Mode: AutoPauseModeOff}
 				}
 			case AutoPauseModeCustom:
-				if !validateThresholdPercent(ov.FiveHourMaxUsedPercent) || !validateThresholdPercent(ov.WeeklyMaxUsedPercent) {
+				if !validateThresholdPercent(ov.FiveHourMaxUsedPercent) ||
+					!validateThresholdPercent(ov.WeeklyMaxUsedPercent) ||
+					!validateThresholdPercent(ov.MonthlyMaxUsedPercent) {
 					return AutoPauseSettings{}, ErrInvalidAutoPauseSettings
 				}
 				normalizedOverrides[key] = AutoPauseOverride{
 					Mode:                   AutoPauseModeCustom,
 					FiveHourMaxUsedPercent: copyIntPtr(ov.FiveHourMaxUsedPercent),
 					WeeklyMaxUsedPercent:   copyIntPtr(ov.WeeklyMaxUsedPercent),
+					MonthlyMaxUsedPercent:  copyIntPtr(ov.MonthlyMaxUsedPercent),
 				}
 			default:
 				return AutoPauseSettings{}, ErrInvalidAutoPauseSettings
@@ -197,6 +219,7 @@ func ParseAutoPauseSettings(raw []byte) (AutoPauseSettings, error) {
 	return AutoPauseSettings{
 		FiveHourMaxUsedPercent: copyIntPtr(doc.FiveHourMaxUsedPercent),
 		WeeklyMaxUsedPercent:   copyIntPtr(doc.WeeklyMaxUsedPercent),
+		MonthlyMaxUsedPercent:  copyIntPtr(doc.MonthlyMaxUsedPercent),
 		Overrides:              normalizedOverrides,
 	}, nil
 }
@@ -222,6 +245,12 @@ func ResolveAutoPauseSettings(raw string, isStored bool) AutoPauseSettings {
 		var pct int
 		if json.Unmarshal(v, &pct) == nil && validateThresholdPercent(&pct) {
 			settings.WeeklyMaxUsedPercent = &pct
+		}
+	}
+	if v := bytes.TrimSpace(fields["monthly_max_used_percent"]); len(v) > 0 && !bytes.Equal(v, []byte("null")) {
+		var pct int
+		if json.Unmarshal(v, &pct) == nil && validateThresholdPercent(&pct) {
+			settings.MonthlyMaxUsedPercent = &pct
 		}
 	}
 	if v := bytes.TrimSpace(fields["overrides"]); len(v) > 0 && !bytes.Equal(v, []byte("null")) {
@@ -250,10 +279,14 @@ func ResolveAutoPauseSettings(raw string, isStored bool) AutoPauseSettings {
 					if !validateThresholdPercent(ov.WeeklyMaxUsedPercent) {
 						ov.WeeklyMaxUsedPercent = nil
 					}
+					if !validateThresholdPercent(ov.MonthlyMaxUsedPercent) {
+						ov.MonthlyMaxUsedPercent = nil
+					}
 					parsed[key] = AutoPauseOverride{
 						Mode:                   AutoPauseModeCustom,
 						FiveHourMaxUsedPercent: copyIntPtr(ov.FiveHourMaxUsedPercent),
 						WeeklyMaxUsedPercent:   copyIntPtr(ov.WeeklyMaxUsedPercent),
+						MonthlyMaxUsedPercent:  copyIntPtr(ov.MonthlyMaxUsedPercent),
 					}
 				}
 			}
@@ -274,53 +307,60 @@ type AutoPauseBreach struct {
 	RecoverAtMS      int64
 }
 
-// classifyAutoPauseWindow decides whether a window is the account-wide 5-hour or
-// weekly limit that gates a credential's whole schedule.
+// classifyAutoPauseWindow decides whether a window is an account-wide 5-hour,
+// weekly, or monthly limit that gates a credential's whole schedule.
 //
 // A window is named by the kind its provider declares, or by its ID for the providers
 // that name the slot instead, and only a window with no declared kind falls back to its
 // stated length: xAI's credit window and Meta's usage window report how long they are
-// rather than a fixed kind, so a 5-hour window there is still a 5-hour window. Everything
-// else stays out -- a declared custom kind, a model-scoped quota, a daily bucket, a
-// monthly allowance -- because reaching a threshold in those says nothing about the
-// credential's whole schedule.
-func classifyAutoPauseWindow(window QuotaWindow) (isFiveHour, isWeekly bool) {
+// rather than a fixed kind, so a 5-hour, weekly, or monthly window there is still
+// recognized. Everything else stays out -- a declared custom kind, a model-scoped quota,
+// a model-group pool, or a daily bucket -- because reaching a threshold in those says
+// nothing about the credential's whole schedule.
+func classifyAutoPauseWindow(window QuotaWindow) (string, bool) {
 	if window.Scope != "standard" {
-		return false, false
+		return "", false
 	}
 	switch window.ID {
 	case "seven_day_oauth_apps", "seven_day_cowork":
-		return false, false
+		return "", false
 	case "five_hour":
-		return true, false
+		return "five_hour", true
 	case "weekly", "seven_day":
-		return false, true
+		return "weekly", true
+	case "monthly":
+		return "monthly", true
 	}
 	switch window.Kind {
 	case "five_hour":
-		return true, false
+		return "five_hour", true
 	case "weekly":
-		return false, true
+		return "weekly", true
+	case "monthly":
+		return "monthly", true
 	}
 	// A kind the provider declares is authoritative: Codex reports a primary window of
 	// 16200 seconds as `custom_4.5h`, and reading that as the five-hour limit would pause a
 	// credential on a window the provider says is not that limit.
 	if window.Kind != "" {
-		return false, false
+		return "", false
 	}
 	if window.PeriodHours == nil {
-		return false, false
+		return "", false
 	}
 	// The same tolerances the window-kind classifiers use elsewhere: a stated length
-	// is rounded to the period it names, and a seven-day span may arrive either as a
-	// week or as the 6-to-8-day billing span upstream reported.
+	// is rounded to the period it names, a seven-day span may arrive either as a week
+	// or as the 6-to-8-day billing span upstream reported, and a calendar month spans
+	// 28 to 32 days (672 to 768 hours).
 	switch hours := *window.PeriodHours; {
 	case math.Abs(hours-5) < 1:
-		return true, false
+		return "five_hour", true
 	case hours >= 144 && hours <= 192:
-		return false, true
+		return "weekly", true
+	case hours >= 672 && hours <= 768:
+		return "monthly", true
 	default:
-		return false, false
+		return "", false
 	}
 }
 
@@ -342,7 +382,7 @@ func windowUsedPercent(window QuotaWindow) (float64, bool) {
 	return 0, false
 }
 
-// EvaluateAutoPause checks whether any standard 5h/weekly window meets or exceeds
+// EvaluateAutoPause checks whether any standard 5h/weekly/monthly window meets or exceeds
 // its threshold AND has a valid future reset_at_ms. Multiple breached windows pick
 // the latest reset_at_ms + AUTO_REFRESH_RESET_GRACE.
 func EvaluateAutoPause(thresholds EffectiveAutoPauseThresholds, windows []QuotaWindow, nowMS int64) *AutoPauseBreach {
@@ -352,15 +392,9 @@ func EvaluateAutoPause(thresholds EffectiveAutoPauseThresholds, windows []QuotaW
 	var best *AutoPauseBreach
 	graceMS := AUTO_REFRESH_RESET_GRACE.Milliseconds()
 	for _, window := range windows {
-		isFiveHour, isWeekly := classifyAutoPauseWindow(window)
-		if !isFiveHour && !isWeekly {
+		windowKind, ok := classifyAutoPauseWindow(window)
+		if !ok {
 			continue
-		}
-		windowKind := ""
-		if isFiveHour {
-			windowKind = "five_hour"
-		} else if isWeekly {
-			windowKind = "weekly"
 		}
 		threshold, active := thresholds.ThresholdForWindow(windowKind)
 		if !active {
@@ -394,20 +428,16 @@ func EvaluateAutoPause(thresholds EffectiveAutoPauseThresholds, windows []QuotaW
 	return best
 }
 
-// ShouldDirtyRefreshNearThreshold reports whether any standard 5h/weekly window is
+// ShouldDirtyRefreshNearThreshold reports whether any standard 5h/weekly/monthly window is
 // within AutoPauseNearThresholdMarginPercent of its configured pause threshold.
 func ShouldDirtyRefreshNearThreshold(thresholds EffectiveAutoPauseThresholds, windows []QuotaWindow) bool {
 	if !thresholds.IsActive() || len(windows) == 0 {
 		return false
 	}
 	for _, window := range windows {
-		isFiveHour, isWeekly := classifyAutoPauseWindow(window)
-		if !isFiveHour && !isWeekly {
+		windowKind, ok := classifyAutoPauseWindow(window)
+		if !ok {
 			continue
-		}
-		windowKind := "weekly"
-		if isFiveHour {
-			windowKind = "five_hour"
 		}
 		threshold, active := thresholds.ThresholdForWindow(windowKind)
 		if !active {
