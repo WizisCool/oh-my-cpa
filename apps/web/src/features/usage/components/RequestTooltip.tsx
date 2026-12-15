@@ -83,9 +83,13 @@ export function RequestTooltipLayer({
     element: null,
     isOpen: false,
   });
-  committedTargetRef.current = { element: target?.element ?? null, isOpen: Boolean(target?.isOpen) };
   const resolveTipRef = React.useRef(resolveTip);
-  resolveTipRef.current = resolveTip;
+  React.useLayoutEffect(() => {
+    committedTargetRef.current = { element: target?.element ?? null, isOpen: Boolean(target?.isOpen) };
+  }, [target]);
+  React.useLayoutEffect(() => {
+    resolveTipRef.current = resolveTip;
+  }, [resolveTip]);
 
   const readElementTip = React.useCallback((element: HTMLElement): { title: string; card: TipCard | null } => {
     if (element.dataset.requestTip && resolveTipRef.current) {
@@ -111,6 +115,7 @@ export function RequestTooltipLayer({
     let corridor: { snapshot: HoverCorridorSnapshot; startedAt: number; bestDistance: number } | null = null;
     let corridorExhausted = false;
     let isShowing = false;
+    let isOnPopup = false;
 
     const cancelPending = () => {
       if (pending !== undefined) clearTimeout(pending);
@@ -149,7 +154,10 @@ export function RequestTooltipLayer({
           popupRect,
           popup.dataset.side,
         );
-        if (!snapshot) return false;
+        if (!snapshot) {
+          corridorExhausted = true;
+          return false;
+        }
         corridor = {
           snapshot,
           startedAt: performance.now(),
@@ -189,6 +197,7 @@ export function RequestTooltipLayer({
         return;
       }
       isShowing = true;
+      isOnPopup = false;
       activeElement = element;
       corridor = null;
       corridorExhausted = false;
@@ -202,6 +211,7 @@ export function RequestTooltipLayer({
       corridor = null;
       corridorExhausted = false;
       isShowing = false;
+      isOnPopup = false;
       if (wasShowing) {
         setTarget((current) => current?.isOpen ? { ...current, isOpen: false } : current);
       }
@@ -210,12 +220,15 @@ export function RequestTooltipLayer({
       if (event.pointerType === 'touch') return;
       const point: CorridorPoint = { x: event.clientX, y: event.clientY };
       if (isInsidePopup(event.target)) {
+        isOnPopup = true;
         lastPointerTarget = event.target;
         corridor = null;
         corridorExhausted = false;
         cancelPending();
         return;
       }
+      const wasOnPopup = isOnPopup;
+      isOnPopup = false;
       const element = findTarget(event.target);
       if (element && element === activeElement) {
         lastTriggerPoint = point;
@@ -252,7 +265,7 @@ export function RequestTooltipLayer({
       cancelPending();
       if (element === pressed) return;
       if (committedTargetRef.current.isOpen && committedTargetRef.current.element === element) return;
-      const isProtected = isShowing && element !== activeElement && advanceCorridor(point, false);
+      const isProtected = isShowing && element !== activeElement && advanceCorridor(point, wasOnPopup);
       const { clientX, clientY } = event;
       pending = setTimeout(() => {
         const current = element.isConnected ? element : findTarget(document.elementFromPoint(clientX, clientY));
@@ -271,11 +284,13 @@ export function RequestTooltipLayer({
       if (pressed && !pressed.contains(event.relatedTarget as Node | null)) pressed = null;
       hovered = null;
       if (isInsidePopup(event.relatedTarget)) {
+        isOnPopup = true;
         corridor = null;
         corridorExhausted = false;
         cancelPending();
         return;
       }
+      if (leftPopup) isOnPopup = false;
       if (isShowing && !focused) {
         advanceCorridor({ x: event.clientX, y: event.clientY }, leftPopup);
       }

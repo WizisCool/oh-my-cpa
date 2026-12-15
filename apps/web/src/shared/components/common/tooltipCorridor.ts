@@ -332,6 +332,23 @@ export function isPointInHoverCorridor(
   return isPointInApproachPolygon(point, corridor.apex, corridor.leavePoint, trigger, popup, corridor.side);
 }
 
+function isMovingTowardPopup(
+  apex: CorridorPoint,
+  leavePoint: CorridorPoint,
+  side: CorridorSide,
+): boolean {
+  switch (side) {
+    case 'top':
+      return leavePoint.y < apex.y;
+    case 'bottom':
+      return leavePoint.y > apex.y;
+    case 'left':
+      return leavePoint.x < apex.x;
+    case 'right':
+      return leavePoint.x > apex.x;
+  }
+}
+
 /**
  * Starts a hover corridor when the pointer leaves `trigger` (approach) or `popup` (trough back
  * to trigger), returning `null` if the pointer is already outside the protected zone.
@@ -346,10 +363,20 @@ export function createHoverCorridor(
 ): HoverCorridorSnapshot | null {
   if (!hasUsableRect(trigger) || !hasUsableRect(popup)) return null;
   const side = resolvePopupSide(trigger, popup, explicitSide);
-  const apex = kind === 'approach' && lastTriggerPoint && isPointInRect(lastTriggerPoint, trigger, 2)
-    ? lastTriggerPoint
-    : leavePoint;
+  const hasLastTriggerPoint =
+    kind === 'approach' && lastTriggerPoint !== null && isPointInRect(lastTriggerPoint, trigger, 2);
+  const apex = hasLastTriggerPoint ? lastTriggerPoint : leavePoint;
   if (kind === 'approach' && isLeavingOppositeSide(apex, leavePoint, trigger, side)) return null;
+  if (
+    kind === 'approach' &&
+    hasLastTriggerPoint &&
+    !isPointInRect(leavePoint, popup, 1) &&
+    !isPointInRect(leavePoint, trigger, 0) &&
+    !isPointInTrough(leavePoint, trigger, popup, side) &&
+    !isMovingTowardPopup(apex, leavePoint, side)
+  ) {
+    return null;
+  }
   const snapshot: HoverCorridorSnapshot = { kind, side, apex, leavePoint };
   return isPointInHoverCorridor(leavePoint, snapshot, trigger, popup) ? snapshot : null;
 }

@@ -259,9 +259,14 @@ test('hover corridor covers straight gap and diagonal approach to a wider dialog
 });
 
 test('hover corridor excludes horizontal toolbar scrubbing, trough-only exits, and unmeasured rects', () => {
-  // Adjacent toolbar buttons [Edit] -> [Delete] moving horizontally stay outside [Edit]'s cone.
+  // Adjacent toolbar buttons [Edit] -> [Delete] moving horizontally stay outside [Edit]'s cone,
+  // even a few pixels past the trigger edge before clearing the padded quad.
   const editTrigger = makeRect(100, 200, 28, 28);
   const editPopup = makeRect(70, 168, 88, 26); // bottom = 194
+  assert.equal(
+    createHoverCorridor('approach', { x: 129, y: 214 }, { x: 126, y: 214 }, editTrigger, editPopup, 'top'),
+    null,
+  );
   assert.equal(
     createHoverCorridor('approach', { x: 136, y: 214 }, { x: 126, y: 214 }, editTrigger, editPopup, 'top'),
     null,

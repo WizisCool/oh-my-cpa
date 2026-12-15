@@ -215,6 +215,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
     const lastTriggerPointRef = React.useRef<CorridorPoint | null>(null);
     const corridorRef = React.useRef<{ snapshot: HoverCorridorSnapshot; startedAt: number; bestDistance: number } | null>(null);
     const corridorCleanupRef = React.useRef<(() => void) | null>(null);
+    const pendingEscapeCleanupRef = React.useRef<(() => void) | null>(null);
     const isOpenDeferredRef = React.useRef(false);
     const nestedPopupsRef = React.useRef<Set<HTMLElement>>(new Set());
     const nestedHoverCountRef = React.useRef(0);
@@ -261,13 +262,18 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       corridorCleanupRef.current?.();
       corridorCleanupRef.current = null;
     }, []);
-    const cancelTimers = React.useCallback(() => {
+    const cancelOpenTimer = React.useCallback(() => {
       if (openTimerRef.current !== undefined) window.clearTimeout(openTimerRef.current);
       openTimerRef.current = undefined;
       isOpenDeferredRef.current = false;
+      pendingEscapeCleanupRef.current?.();
+      pendingEscapeCleanupRef.current = null;
+    }, []);
+    const cancelTimers = React.useCallback(() => {
+      cancelOpenTimer();
       if (closeTimerRef.current !== undefined) window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = undefined;
-    }, []);
+    }, [cancelOpenTimer]);
     const releaseNestedPointer = React.useCallback(() => {
       if (!isPointerInPopupRef.current) return;
       isPointerInPopupRef.current = false;
@@ -327,11 +333,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       return Boolean(triggerRef.current?.contains(active) || isInsideOwnOrNestedPopup(active));
     }, [isInsideOwnOrNestedPopup]);
     const scheduleClose = React.useCallback(() => {
-      if (openTimerRef.current !== undefined) {
-        window.clearTimeout(openTimerRef.current);
-        openTimerRef.current = undefined;
-        isOpenDeferredRef.current = false;
-      }
+      cancelOpenTimer();
       if (!isOpenRef.current) return;
       if (isPointerInPopupRef.current || nestedHoverCountRef.current > 0) return;
       if (isInteractive && hasFocusInside()) return;
@@ -342,16 +344,12 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
         if (isInteractive && hasFocusInside()) return;
         closeImmediately();
       }, closeGraceMs);
-    }, [closeImmediately, closeGraceMs, hasFocusInside, isInteractive]);
+    }, [cancelOpenTimer, closeImmediately, closeGraceMs, hasFocusInside, isInteractive]);
     const startCorridorOrScheduleClose = React.useCallback(
       (kind: 'approach' | 'trough', leavePoint: CorridorPoint) => {
         clearCorridor();
         if (!isOpenRef.current) {
-          if (openTimerRef.current !== undefined) {
-            window.clearTimeout(openTimerRef.current);
-            openTimerRef.current = undefined;
-            isOpenDeferredRef.current = false;
-          }
+          cancelOpenTimer();
           return;
         }
         const trigger = triggerRef.current;
@@ -424,7 +422,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
         }
         scheduleClose();
       },
-      [cancelTimers, clearCorridor, isInsideOwnOrNestedPopup, scheduleClose],
+      [cancelOpenTimer, cancelTimers, clearCorridor, isInsideOwnOrNestedPopup, scheduleClose],
     );
     const nestedHostValue = React.useMemo<NestedTooltipHostValue | null>(() => {
       if (!isInteractive) return null;
@@ -542,11 +540,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       isHoverEligibleRef.current = isHoverEligible;
       isEchoRef.current = isEcho;
       if (!isHoverEligible || (triggerRef.current && isEcho(triggerRef.current))) {
-        if (openTimerRef.current !== undefined) {
-          window.clearTimeout(openTimerRef.current);
-          openTimerRef.current = undefined;
-          isOpenDeferredRef.current = false;
-        }
+        cancelOpenTimer();
       }
       if (isShown && triggerRef.current) {
         setPopupTarget(triggerRef.current);
@@ -586,6 +580,7 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       isEcho,
       disabled,
       afterOpenChange,
+      cancelOpenTimer,
       clearCorridor,
       closeImmediately,
       group,
@@ -620,19 +615,25 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
 
       if (openTimerRef.current !== undefined) {
         if (isOpenDeferredRef.current && !isDeferred) {
-          window.clearTimeout(openTimerRef.current);
-          openTimerRef.current = undefined;
-          isOpenDeferredRef.current = false;
+          cancelOpenTimer();
         } else {
           return;
         }
       }
 
       const scheduleOpen = (waitMs: number, deferred: boolean) => {
+        cancelOpenTimer();
         isOpenDeferredRef.current = deferred;
+        const onPendingEscape = (event: KeyboardEvent) => {
+          if (event.key !== 'Escape') return;
+          cancelOpenTimer();
+        };
+        document.addEventListener('keydown', onPendingEscape, true);
+        pendingEscapeCleanupRef.current = () => {
+          document.removeEventListener('keydown', onPendingEscape, true);
+        };
         openTimerRef.current = window.setTimeout(() => {
-          openTimerRef.current = undefined;
-          isOpenDeferredRef.current = false;
+          cancelOpenTimer();
           if (
             !isHoverEligibleRef.current ||
             !element.isConnected ||

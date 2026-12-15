@@ -726,7 +726,10 @@ function DelegatedTooltipLayer() {
           popupRect,
           popup.dataset.side,
         );
-        if (!snapshot) return false;
+        if (!snapshot) {
+          corridorExhausted = true;
+          return false;
+        }
         corridor = {
           snapshot,
           startedAt: performance.now(),
@@ -886,7 +889,7 @@ function DelegatedTooltipLayer() {
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && isShowing) {
+      if (event.key === 'Escape' && (isShowing || pending !== undefined)) {
         hovered = null;
         focused = null;
         hide();

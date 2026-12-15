@@ -837,6 +837,36 @@ describe('Tooltip', () => {
         const delegatedTip = screen.getByText('Change icon');
         expect(delegatedTip.getAttribute('data-slot')).toBe('tooltip');
         expect(rowIcon.getAttribute('aria-describedby')).toBe(delegatedTip.id);
+
+        // 4. Pressing Escape while a deferred sibling handoff (React Tooltip or delegated [data-tip])
+        //    is pending closes the dialog and cancels the pending sibling open cleanly.
+        fireEvent.pointerMove(document.body, { pointerType: 'mouse', clientX: 380, clientY: 320 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_HOVER_GRACE_MS + 450); });
+        fireEvent.pointerMove(balanceTrigger, { pointerType: 'mouse', clientX: 160, clientY: 260 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(350); });
+        const fourthDialog = screen.getByRole('dialog', { name: 'DeepSeek balance' });
+        mockRect(fourthDialog, 40, 42, 288, 207);
+        fourthDialog.dataset.side = 'top';
+        if (fourthDialog.parentElement) fourthDialog.parentElement.style.opacity = '';
+        fireEvent.pointerLeave(balanceTrigger, { pointerType: 'mouse', clientX: 192, clientY: 253 });
+        fireEvent.pointerMove(priceMarker, { pointerType: 'mouse', clientX: 192, clientY: 253 });
+        fireEvent.keyDown(document, { key: 'Escape' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_PROTECTED_SWITCH_MS + 100); });
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByRole('tooltip')).toBeNull();
+
+        fireEvent.pointerMove(balanceTrigger, { pointerType: 'mouse', clientX: 160, clientY: 260 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(460); });
+        const fifthDialog = screen.getByRole('dialog', { name: 'DeepSeek balance' });
+        mockRect(fifthDialog, 40, 42, 288, 207);
+        fifthDialog.dataset.side = 'top';
+        if (fifthDialog.parentElement) fifthDialog.parentElement.style.opacity = '';
+        fireEvent.pointerLeave(balanceTrigger, { pointerType: 'mouse', clientX: 98, clientY: 253 });
+        fireEvent.pointerMove(rowIcon, { pointerType: 'mouse', clientX: 98, clientY: 253 });
+        fireEvent.keyDown(document, { key: 'Escape' });
+        await act(async () => { await vi.advanceTimersByTimeAsync(TOOLTIP_PROTECTED_SWITCH_MS + 100); });
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByText('Change icon')).toBeNull();
       } finally {
         view.unmount();
       }
@@ -898,6 +928,16 @@ describe('Tooltip', () => {
         // Landing in the popup cancels the close and keeps row1's popup open indefinitely.
         fireEvent.pointerMove(popup, { pointerType: 'mouse', clientX: 160, clientY: 180 });
         await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(screen.getByRole('tooltip').textContent).toBe('Row 1 exact detail');
+
+        // Leaving the popup outside its return trough rejects corridor tracking so moving onto
+        // row2 switches at the normal 100ms delay rather than re-arming a 200ms approach corridor.
+        fireEvent.pointerOut(popup, { pointerType: 'mouse', clientX: 250, clientY: 196, relatedTarget: document.body });
+        fireEvent.pointerMove(row2, { pointerType: 'mouse', clientX: 210, clientY: 196 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(110); });
+        expect(screen.getByRole('tooltip').textContent).toBe('Row 2 neighbor');
+        fireEvent.pointerMove(row1, { pointerType: 'mouse', clientX: 130, clientY: 205 });
+        await act(async () => { await vi.advanceTimersByTimeAsync(110); });
         expect(screen.getByRole('tooltip').textContent).toBe('Row 1 exact detail');
 
         // Leaving and re-entering row1 after its tooltip was cleared by a mutation reopens once the text returns.
