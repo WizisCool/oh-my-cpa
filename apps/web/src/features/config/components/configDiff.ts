@@ -28,24 +28,37 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Mirrors `isSensitivePath` in `internal/cpa/configyaml/configyaml.go`. */
+/**
+ * Mirrors `isSensitivePath` in `internal/cpa/configyaml/configyaml.go`, plus
+ * preview-only masking for caller API keys (`access.api-keys`, legacy `api-keys`)
+ * so unchanged credentials in diff context lines are never shown in plaintext.
+ */
 function isSensitivePath(path: readonly string[]): boolean {
   const joined = path.join('.').toLowerCase().replace(/_/g, '-');
   if (
     joined === 'remote-management.secret-key'
     || joined === 'server.github-token'
+    || joined === 'github-token'
     || joined === 'tls.key'
+    || joined === 'access.api-keys'
   ) {
     return true;
   }
   return (
     joined.endsWith('.secret-key')
+    || joined.endsWith('.github-token')
     || joined.endsWith('.key')
     || joined.endsWith('.api-key')
     || joined.endsWith('.client-secret')
     || joined.endsWith('.ice-servers.username')
     || joined.endsWith('.ice-servers.credential')
   );
+}
+
+function isLegacyCallerApiKeys(path: readonly string[], before: unknown, after: unknown): boolean {
+  return path.length === 1
+    && path[0].toLowerCase().replace(/_/g, '-') === 'api-keys'
+    && (Array.isArray(before) || Array.isArray(after));
 }
 
 function isProxyUrlPath(path: readonly string[]): boolean {
@@ -77,14 +90,18 @@ function redactProxyUrl(raw: string, mask: string): string {
   } catch {
     // Fall through to schemeless user:pass@host:port handling.
   }
-  const at = trimmed.lastIndexOf('@');
   const separator = trimmed.search(/[?#]/);
+  const beforeSuffix = separator >= 0 ? trimmed.slice(0, separator) : trimmed;
+  const suffixDelim = separator >= 0 ? trimmed[separator] : '';
+  const pathStart = beforeSuffix.indexOf('/');
+  const authority = pathStart >= 0 ? beforeSuffix.slice(0, pathStart) : beforeSuffix;
+  const pathPart = pathStart >= 0 ? beforeSuffix.slice(pathStart) : '';
+  const at = authority.lastIndexOf('@');
   if (at < 0 && separator < 0) return raw;
-  const hostStart = at >= 0 ? at + 1 : 0;
-  const hostEnd = separator >= 0 && separator > hostStart ? separator : trimmed.length;
+  const host = at >= 0 ? authority.slice(at + 1) : authority;
   const auth = at >= 0 ? `${mask}@` : '';
-  const suffix = separator >= 0 && separator > hostStart ? `?${mask}` : '';
-  return `${auth}${trimmed.slice(hostStart, hostEnd)}${suffix}`;
+  const suffix = suffixDelim ? `${suffixDelim}${mask}` : '';
+  return `${auth}${host}${pathPart}${suffix}`;
 }
 
 function isDeepEqual(left: unknown, right: unknown): boolean {
@@ -100,23 +117,53 @@ function isDeepEqual(left: unknown, right: unknown): boolean {
   return false;
 }
 
+function redactSensitiveValue(
+  before: unknown,
+  after: unknown,
+  changedMarker: string,
+): [unknown, unknown] {
+  if (Array.isArray(before) || Array.isArray(after)) {
+    const beforeArr = Array.isArray(before) ? before : undefined;
+    const afterArr = Array.isArray(after) ? after : undefined;
+    const length = Math.max(beforeArr?.length ?? 0, afterArr?.length ?? 0);
+    const beforeOut = beforeArr ? new Array<unknown>(beforeArr.length) : undefined;
+    const afterOut = afterArr ? new Array<unknown>(afterArr.length) : undefined;
+    for (let index = 0; index < length; index++) {
+      const inBefore = Boolean(beforeArr && index < beforeArr.length);
+      const inAfter = Boolean(afterArr && index < afterArr.length);
+      const [nextBefore, nextAfter] = redactSensitiveValue(
+        inBefore ? beforeArr![index] : undefined,
+        inAfter ? afterArr![index] : undefined,
+        changedMarker,
+      );
+      if (inBefore && beforeOut) beforeOut[index] = nextBefore;
+      if (inAfter && afterOut) afterOut[index] = nextAfter;
+    }
+    return [
+      beforeOut ?? (isNonEmptySensitiveValue(before) ? REDACTED_MASK : before),
+      afterOut ?? (isNonEmptySensitiveValue(after) ? (after === CONFIG_UNCHANGED_SENTINEL ? REDACTED_MASK : changedMarker) : after),
+    ];
+  }
+  const hasBefore = isNonEmptySensitiveValue(before);
+  const hasAfter = isNonEmptySensitiveValue(after);
+  if (hasBefore && hasAfter) {
+    const same = isDeepEqual(before, after);
+    return [REDACTED_MASK, same ? REDACTED_MASK : changedMarker];
+  }
+  return [
+    hasBefore ? REDACTED_MASK : before,
+    hasAfter ? (after === CONFIG_UNCHANGED_SENTINEL ? REDACTED_MASK : changedMarker) : after,
+  ];
+}
+
 function redactPreviewPair(
   before: unknown,
   after: unknown,
   path: readonly string[],
   changedMarker: string,
 ): [unknown, unknown] {
-  if (path.length > 0 && isSensitivePath(path)) {
-    const hasBefore = isNonEmptySensitiveValue(before);
-    const hasAfter = isNonEmptySensitiveValue(after);
-    if (hasBefore && hasAfter) {
-      const same = isDeepEqual(before, after);
-      return [REDACTED_MASK, same ? REDACTED_MASK : changedMarker];
-    }
-    return [
-      hasBefore ? REDACTED_MASK : before,
-      hasAfter ? (after === CONFIG_UNCHANGED_SENTINEL ? REDACTED_MASK : changedMarker) : after,
-    ];
+  if (path.length > 0 && (isSensitivePath(path) || isLegacyCallerApiKeys(path, before, after))) {
+    return redactSensitiveValue(before, after, changedMarker);
   }
 
   if (path.length > 0 && isProxyUrlPath(path)) {

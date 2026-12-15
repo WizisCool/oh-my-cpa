@@ -2721,8 +2721,11 @@ test('Meta upstream connection pool computes sparse patches and rebases cleanly 
   assert.equal(rebased.getIn(maxIdle.yamlPath), 0);
 });
 
-test('visualDiff masks replaced, added, context, collection, and proxy credentials without altering non-secret diffs', () => {
+test('visualDiff masks replaced, added, context, collection, caller-key, and proxy credentials without altering non-secret diffs', () => {
   const baseline = parseDocument([
+    'access:',
+    '  api-keys:',
+    '    - sk-caller-key-context',
     'server:',
     '  port: 8317',
     '  github-token: __OMCPA_UNCHANGED__',
@@ -2757,6 +2760,7 @@ test('visualDiff masks replaced, added, context, collection, and proxy credentia
   ]);
 
   const allText = diff.hunks.flat().map((line) => `${line.kind}:${line.text}`).join('\n');
+  assert.ok(allText.includes('context:    - ••••••••'));
   assert.ok(allText.includes('removed:  port: 8317'));
   assert.ok(allText.includes('added:  port: 8318'));
   assert.ok(allText.includes('context:  github-token: ••••••••'));
@@ -2766,9 +2770,35 @@ test('visualDiff masks replaced, added, context, collection, and proxy credentia
   assert.ok(allText.includes('context:          username: ••••••••'));
   assert.ok(allText.includes('removed:          credential: ••••••••'));
   assert.ok(allText.includes('added:          credential: ••••••••'));
-  for (const leaked of ['GOCSPX-plain-secret', 'turn-plain-secret', 'proxy-pass', 'qsecret', '__OMCPA_UNCHANGED__']) {
+  for (const leaked of ['sk-caller-key-context', 'GOCSPX-plain-secret', 'turn-plain-secret', 'proxy-pass', 'qsecret', '__OMCPA_UNCHANGED__']) {
     assert.ok(!allText.includes(leaked), `preview leaked ${leaked}:\n${allText}`);
   }
+
+  // Schemeless proxy URLs with `@` inside query/fragment keep the host and mask all secret parts.
+  const schemelessDiff = visualDiff(
+    parseDocument('requests:\n  proxy-url: proxy.example:3128\n'),
+    [{ path: ['requests', 'proxy-url'], value: 'proxy.example:3128?token=a@b-secret' }],
+  );
+  const schemelessText = schemelessDiff.hunks.flat().map((line) => `${line.kind}:${line.text}`).join('\n');
+  assert.ok(schemelessText.includes('added:  proxy-url: proxy.example:3128?••••••••'));
+  assert.ok(!schemelessText.includes('b-secret'));
+
+  // Legacy top-level caller api-keys stay masked in context while v8 provider maps keep non-secret fields readable.
+  const legacyDiff = visualDiff(
+    parseDocument('api-keys:\n  - sk-legacy-caller\nport: 8317\n'),
+    [{ path: ['port'], value: 8318 }],
+  );
+  const legacyText = legacyDiff.hunks.flat().map((line) => line.text).join('\n');
+  assert.ok(legacyText.includes('- ••••••••'));
+  assert.ok(!legacyText.includes('sk-legacy-caller'));
+
+  const v8ProvidersDiff = visualDiff(
+    parseDocument('api-keys:\n  openai:\n    - api-key: __OMCPA_UNCHANGED__\n      base-url: https://api.example.com\n'),
+    [{ path: ['api-keys', 'openai'], value: [{ 'api-key': 'sk-upstream-new', 'base-url': 'https://api2.example.com' }] }],
+  );
+  const v8ProvidersText = v8ProvidersDiff.hunks.flat().map((line) => `${line.kind}:${line.text}`).join('\n');
+  assert.ok(v8ProvidersText.includes('added:      base-url: https://api2.example.com'));
+  assert.ok(!v8ProvidersText.includes('sk-upstream-new'));
 
   // Non-map baselines and duplicate object references in a patch never throw or emit YAML anchors.
   const shared = { name: 'gpt-5' };
