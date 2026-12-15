@@ -40,6 +40,15 @@ test('a long-running gateway request keeps its duration and IPv6 address out of 
   const bracketed = parseLogLine('[2026-12-15 11:59:26] [83f21b80] [warn] [proxy.go:42] 502 | 12ms | 2001:db8::1]:443/upstream');
   assert.equal(bracketed.ip, undefined);
   assert.equal(bracketed.message, '2001:db8::1]:443/upstream');
+
+  const secondIp = parseLogLine('[2026-12-15 11:59:26] [83f21b80] [info] [gin_logger.go:101] 200 | 1ms | 2001:db8::1 | GET "/v1/responses" | 2001:db8::2 | 5s');
+  assert.equal(secondIp.latency, '1ms');
+  assert.equal(secondIp.ip, '2001:db8::1');
+  assert.equal(secondIp.message, '2001:db8::2 | 5s');
+
+  const secondIpv4 = parseLogLine('[2026-12-15 11:59:26] [83f21b80] [info] [gin_logger.go:101] 200 | 1ms | 127.0.0.1 | GET "/v1/responses" | 10.0.0.2');
+  assert.equal(secondIpv4.ip, '127.0.0.1');
+  assert.equal(secondIpv4.message, '10.0.0.2');
 });
 
 test('a method or path filter keeps only the requests it names', () => {
