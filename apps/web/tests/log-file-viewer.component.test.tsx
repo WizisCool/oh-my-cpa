@@ -330,13 +330,16 @@ describe('LogList', () => {
     fireEvent.scroll(list, { target: { scrollTop: list.scrollTop } });
     expect(screen.getByText('Back to newest')).toBeTruthy();
 
-    // A taller viewport can clamp scrollTop to the bottom before the resize observer runs.
+    // With only 10px of overflow, even the restored top is inside the live-follow threshold.
     fireEvent.scroll(list, { target: { scrollTop: list.scrollHeight - list.clientHeight - 100 } });
-    visibleHeight += 200;
+    visibleHeight = list.scrollHeight - 10;
     fireEvent.scroll(list, { target: { scrollTop: list.scrollHeight - visibleHeight } });
     act(() => resize({ width: 1024, height: visibleHeight }));
     fireEvent.scroll(list);
     expect(screen.getByText('Back to newest')).toBeTruthy();
+
+    fireEvent.scroll(list, { target: { scrollTop: 10 } });
+    expect(screen.queryByText('Back to newest')).toBeNull();
   });
 });
 

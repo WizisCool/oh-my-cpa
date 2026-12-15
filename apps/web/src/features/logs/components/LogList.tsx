@@ -289,6 +289,8 @@ export function LogList<T>({
           const previous = lastLayoutRef.current;
           if (previous && (previous.clientHeight !== node.clientHeight || previous.clientWidth !== node.clientWidth)) return;
           snapshotLayout(node);
+          // A restored position can still be within the snap threshold on a short list.
+          if (isHistoryActive && previous?.scrollTop === node.scrollTop && node.scrollHeight > node.clientHeight) return;
           if (node.scrollHeight - node.scrollTop - node.clientHeight < BOTTOM_SNAP_PX) {
             if (laterCount > 0) showLater();
             else setHistory(null);

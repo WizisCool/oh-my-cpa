@@ -148,10 +148,14 @@
   .logs-search { width: 148px; }
 }
 @media (max-width: 640px) {
-  .log-line { --log-gap: 6px; padding-inline: 8px; }
+  .log-line { --log-gap: 6px; padding-inline-start: 8px; }
   .log-list.is-wrapped .log-line { display: block; }
   .log-list.is-wrapped .log-content { display: inline; }
   .log-path { font-size: var(--text-caption); }
+}
+@media (max-width: 640px) and (hover: none) {
+  /* Touch readers only need the end gutter when keyboard focus reveals quick copy. */
+  .log-row:not(:has(> .log-quick-copy)) .log-line { padding-inline-end: 8px; }
 }
 @media (pointer: coarse) and (max-height: 640px) {
   .log-list { min-height: 240px; }
