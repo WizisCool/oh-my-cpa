@@ -1059,7 +1059,7 @@ func TestGoogleUltraQuotaRefreshViaAPICall(t *testing.T) {
 	if refreshed.Quota.Windows[0].ResetAtMS == nil || *refreshed.Quota.Windows[0].ResetAtMS != wantResetAtMS || refreshed.Quota.Windows[0].ResetAccuracy != "exact" {
 		t.Fatalf("monthly reset = %v (%q), want %d (exact)", refreshed.Quota.Windows[0].ResetAtMS, refreshed.Quota.Windows[0].ResetAccuracy, wantResetAtMS)
 	}
-	if !refreshed.Quota.Capabilities.RefreshSupported || refreshed.Quota.Capabilities.AutoPauseSupported {
+	if !refreshed.Quota.Capabilities.RefreshSupported || !refreshed.Quota.Capabilities.AutoPauseSupported {
 		t.Fatalf("capabilities = %+v", refreshed.Quota.Capabilities)
 	}
 

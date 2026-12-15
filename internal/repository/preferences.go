@@ -176,7 +176,7 @@ const (
 	PreferenceQuotaAutoRefresh = "omc_quota_auto_refresh"
 
 	// PreferenceQuotaAutoPause stores the proactive quota threshold auto-pause policy and
-	// per-credential overrides (global and per-auth_index 5h / weekly max used percent).
+	// per-credential overrides (global and per-auth_index 5h / weekly / monthly max used percent).
 	PreferenceQuotaAutoPause = "omc_quota_auto_pause"
 
 	// PreferenceUpdateCheck is the deployment-wide scheduled update check intervals for

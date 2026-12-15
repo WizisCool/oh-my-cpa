@@ -39,11 +39,12 @@ function globalRules(settings: QuotaAutoPauseSettings): AutoPauseRuleValues {
   return {
     fiveHour: autoPauseRemainingThreshold(settings.five_hour_max_used_percent),
     weekly: autoPauseRemainingThreshold(settings.weekly_max_used_percent),
+    monthly: autoPauseRemainingThreshold(settings.monthly_max_used_percent),
   };
 }
 
 function sameRules(left: AutoPauseRuleValues, right: AutoPauseRuleValues): boolean {
-  return left.fiveHour === right.fiveHour && left.weekly === right.weekly;
+  return left.fiveHour === right.fiveHour && left.weekly === right.weekly && left.monthly === right.monthly;
 }
 
 export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
@@ -104,6 +105,7 @@ export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
       const result = await pref.set({
         five_hour_max_used_percent: autoPauseUsedThreshold(rules.fiveHour),
         weekly_max_used_percent: autoPauseUsedThreshold(rules.weekly),
+        monthly_max_used_percent: autoPauseUsedThreshold(rules.monthly),
         ...(pref.value.overrides ? { overrides: pref.value.overrides } : {}),
       });
       if (result.ok) {
@@ -235,7 +237,12 @@ export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
                     const label = record ? maskedCredentialLabel(record) : maskAccount(authIndex);
                     const summary = ov.mode === 'off'
                       ? t('auto_pause.override_off')
-                      : describeAutoPauseRules(ov.five_hour_max_used_percent, ov.weekly_max_used_percent, t);
+                      : describeAutoPauseRules(
+                        ov.five_hour_max_used_percent,
+                        ov.weekly_max_used_percent,
+                        ov.monthly_max_used_percent,
+                        t,
+                      );
                     return (
                       <div key={authIndex} className={styles['row']}>
                         <div className={styles['item-main']}>

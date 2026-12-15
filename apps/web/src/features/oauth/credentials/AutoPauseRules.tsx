@@ -13,9 +13,10 @@ export interface AutoPauseRuleValues {
   /** Remaining percent that stops scheduling; `null` leaves the window unpaused. */
   fiveHour: number | null;
   weekly: number | null;
+  monthly: number | null;
 }
 
-export const EMPTY_AUTO_PAUSE_RULES: AutoPauseRuleValues = { fiveHour: null, weekly: null };
+export const EMPTY_AUTO_PAUSE_RULES: AutoPauseRuleValues = { fiveHour: null, weekly: null, monthly: null };
 
 interface AutoPauseRulesProps {
   value: AutoPauseRuleValues;
@@ -94,7 +95,7 @@ const RuleRow: React.FC<RuleRowProps> = ({ id, label, value, onChange, restoreVa
   );
 };
 
-/** The 5-hour and weekly auto-pause rules, each a switch and a remaining-quota threshold. */
+/** The 5-hour, weekly, and monthly auto-pause rules, each a switch and a remaining-quota threshold. */
 export const AutoPauseRules: React.FC<AutoPauseRulesProps> = ({
   value,
   onChange,
@@ -130,6 +131,16 @@ export const AutoPauseRules: React.FC<AutoPauseRulesProps> = ({
         restoreValue={restoreValue('weekly')}
         onRemember={(weekly) => onRememberedChange({ ...remembered, weekly })}
         testId={testIdPrefix ? `${testIdPrefix}-weekly` : undefined}
+      />
+      <RuleRow
+        id={`${idPrefix}-monthly`}
+        label={t('auto_pause.monthly_label')}
+        value={value.monthly}
+        disabled={disabled}
+        onChange={(monthly) => onChange({ ...value, monthly })}
+        restoreValue={restoreValue('monthly')}
+        onRemember={(monthly) => onRememberedChange({ ...remembered, monthly })}
+        testId={testIdPrefix ? `${testIdPrefix}-monthly` : undefined}
       />
     </div>
   );

@@ -56,6 +56,7 @@ import { applyKeyOrder, moveKey, nearestSlot, parseGroupedOrder, parseRankOrder,
 import { credentialStatusOf, missingQuotaFallbackKey, compareSections, quotaCellsOf, quotaDetailWindowFullName, quotaDetailWindowName, quotaLinesOf, quotaReadingLabels, quotaReadingName, packQuotaLines, sortByQuotaColumn, isListQuotaFamilyExcluded, buildCredentialSections, orderBySection, providersInSectionOrder } from '../../src/features/oauth/credentialSections.ts';
 import {
   DEFAULT_QUOTA_AUTO_PAUSE,
+  autoPauseOverridesEqual,
   autoPauseRemainingThreshold,
   autoPauseUsedThreshold,
   describeAutoPause,
@@ -1521,6 +1522,8 @@ test('quota auto-pause policy helpers and credentialStatusOf distinction', () =>
   assert.equal(parseQuotaAutoPause(null), undefined);
   assert.equal(parseQuotaAutoPause({ five_hour_max_used_percent: 0 }), undefined);
   assert.equal(parseQuotaAutoPause({ weekly_max_used_percent: 101 }), undefined);
+  assert.equal(parseQuotaAutoPause({ monthly_max_used_percent: 0 }), undefined);
+  assert.equal(parseQuotaAutoPause({ monthly_max_used_percent: 101 }), undefined);
   assert.equal(isActiveAutoPausePercent(100), false);
   assert.equal(isActiveAutoPausePercent(99), true);
   assert.equal(isActiveAutoPausePercent(1), true);
@@ -1535,8 +1538,9 @@ test('quota auto-pause policy helpers and credentialStatusOf distinction', () =>
   const parsed = parseQuotaAutoPause({
     five_hour_max_used_percent: 90,
     weekly_max_used_percent: null,
+    monthly_max_used_percent: 99,
     overrides: {
-      'idx-1': { mode: 'custom', five_hour_max_used_percent: 80 },
+      'idx-1': { mode: 'custom', five_hour_max_used_percent: 80, monthly_max_used_percent: 95 },
       'idx-2': { mode: 'off' },
       'idx-3': { mode: 'inherit' },
     },
@@ -1544,8 +1548,9 @@ test('quota auto-pause policy helpers and credentialStatusOf distinction', () =>
   assert.deepEqual(parsed, {
     five_hour_max_used_percent: 90,
     weekly_max_used_percent: null,
+    monthly_max_used_percent: 99,
     overrides: {
-      'idx-1': { mode: 'custom', five_hour_max_used_percent: 80, weekly_max_used_percent: null },
+      'idx-1': { mode: 'custom', five_hour_max_used_percent: 80, weekly_max_used_percent: null, monthly_max_used_percent: 95 },
       'idx-2': { mode: 'off' },
     },
   });
@@ -1554,10 +1559,29 @@ test('quota auto-pause policy helpers and credentialStatusOf distinction', () =>
     mode: 'custom',
     five_hour_max_used_percent: 80,
     weekly_max_used_percent: null,
+    monthly_max_used_percent: 95,
   });
+  assert.equal(
+    autoPauseOverridesEqual(
+      { mode: 'custom', five_hour_max_used_percent: 80, weekly_max_used_percent: null, monthly_max_used_percent: 90 },
+      { mode: 'custom', five_hour_max_used_percent: 80, weekly_max_used_percent: null, monthly_max_used_percent: 85 },
+    ),
+    false,
+  );
+  assert.equal(
+    autoPauseOverridesEqual(
+      { mode: 'custom', five_hour_max_used_percent: 80, weekly_max_used_percent: null, monthly_max_used_percent: 90 },
+      { mode: 'custom', five_hour_max_used_percent: 80, weekly_max_used_percent: null, monthly_max_used_percent: 90 },
+    ),
+    true,
+  );
   const cleared = withAutoPauseOverride(parsed!, 'idx-1', { mode: 'inherit' });
   assert.equal(cleared.overrides?.['idx-1'], undefined);
-  assert.deepEqual(DEFAULT_QUOTA_AUTO_PAUSE, { five_hour_max_used_percent: null, weekly_max_used_percent: null });
+  assert.deepEqual(DEFAULT_QUOTA_AUTO_PAUSE, {
+    five_hour_max_used_percent: null,
+    weekly_max_used_percent: null,
+    monthly_max_used_percent: null,
+  });
 
   const en = makeT('en');
   const nowMS = 1_750_000_000_000;
@@ -1591,7 +1615,19 @@ test('quota auto-pause policy helpers and credentialStatusOf distinction', () =>
   assert.equal(manualStatus.tone, 'neutral');
   assert.equal(manualStatus.labelKey, 'af.disabled');
   assert.match(describeAutoPause(autoPausedProjection.records[0].quota!.auto_pause!, nowMS, en), /8% remaining \(threshold 10%\)/);
-  assert.equal(describeAutoPauseRules(90, 100, en), '5-hour pauses at 10% remaining, weekly off');
+  assert.match(
+    describeAutoPause({
+      is_active: true,
+      reason_window: 'monthly',
+      used_percent: 100,
+      threshold_percent: 99,
+      paused_at_ms: nowMS - 60_000,
+      reset_at_ms: nowMS + 16 * 86_400_000,
+      recover_at_ms: nowMS + 16 * 86_400_000 + 60_000,
+    }, nowMS, en),
+    /Monthly limit at 0% remaining \(threshold 1%\)/,
+  );
+  assert.equal(describeAutoPauseRules(90, 100, 99, en), '5-hour pauses at 10% remaining, weekly off, monthly pauses at 1% remaining');
 });
 
 test('independent pool policy prevents Antigravity partial exhaustion from blocking credential and supports policy adjustments', () => {

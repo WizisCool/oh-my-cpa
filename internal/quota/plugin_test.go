@@ -263,8 +263,8 @@ func TestCapabilitiesForFileFollowsTheQuotaReader(t *testing.T) {
 }
 
 // TestAutoPauseSupportedProviders pins which providers may be paused at all: those
-// whose quota is one account-wide 5-hour or weekly window. Pausing anything else
-// would disable capacity it still has, because CPA has no per-model or per-pool
+// whose quota is an account-wide 5-hour, weekly, or monthly window. Pausing anything
+// else would disable capacity it still has, because CPA has no per-model or per-pool
 // scheduling write.
 func TestAutoPauseSupportedProviders(t *testing.T) {
 	t.Parallel()
@@ -275,8 +275,8 @@ func TestAutoPauseSupportedProviders(t *testing.T) {
 		"xai":          true,
 		"devin":        true,
 		"meta":         true,
+		"google-ultra": true,
 		"antigravity":  false,
-		"google-ultra": false,
 		"codebuddy":    false,
 	}
 	for provider, want := range cases {

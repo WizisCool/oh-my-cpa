@@ -29,17 +29,20 @@ export interface QuotaAutoPauseOverride {
   mode: QuotaAutoPauseOverrideMode;
   five_hour_max_used_percent?: number | null;
   weekly_max_used_percent?: number | null;
+  monthly_max_used_percent?: number | null;
 }
 
 export interface QuotaAutoPauseSettings {
   five_hour_max_used_percent: number | null;
   weekly_max_used_percent: number | null;
+  monthly_max_used_percent: number | null;
   overrides?: Record<string, QuotaAutoPauseOverride>;
 }
 
 export const DEFAULT_QUOTA_AUTO_PAUSE: QuotaAutoPauseSettings = {
   five_hour_max_used_percent: null,
   weekly_max_used_percent: null,
+  monthly_max_used_percent: null,
 };
 
 export function isValidAutoPausePercent(value: unknown): value is number | null {
@@ -67,7 +70,8 @@ export function parseQuotaAutoPause(raw: unknown): QuotaAutoPauseSettings | unde
   const obj = raw as Record<string, unknown>;
   const fiveHour = normalizeThreshold(obj.five_hour_max_used_percent);
   const weekly = normalizeThreshold(obj.weekly_max_used_percent);
-  if (fiveHour === undefined || weekly === undefined) return undefined;
+  const monthly = normalizeThreshold(obj.monthly_max_used_percent);
+  if (fiveHour === undefined || weekly === undefined || monthly === undefined) return undefined;
 
   let overrides: Record<string, QuotaAutoPauseOverride> | undefined;
   if (obj.overrides !== undefined && obj.overrides !== null) {
@@ -85,11 +89,13 @@ export function parseQuotaAutoPause(raw: unknown): QuotaAutoPauseSettings | unde
       if (ov.mode !== 'custom') return undefined;
       const ovFive = normalizeThreshold(ov.five_hour_max_used_percent);
       const ovWeekly = normalizeThreshold(ov.weekly_max_used_percent);
-      if (ovFive === undefined || ovWeekly === undefined) return undefined;
+      const ovMonthly = normalizeThreshold(ov.monthly_max_used_percent);
+      if (ovFive === undefined || ovWeekly === undefined || ovMonthly === undefined) return undefined;
       nextOverrides[key] = {
         mode: 'custom',
         five_hour_max_used_percent: ovFive,
         weekly_max_used_percent: ovWeekly,
+        monthly_max_used_percent: ovMonthly,
       };
     }
     if (Object.keys(nextOverrides).length > 0) {
@@ -100,6 +106,7 @@ export function parseQuotaAutoPause(raw: unknown): QuotaAutoPauseSettings | unde
   return {
     five_hour_max_used_percent: fiveHour,
     weekly_max_used_percent: weekly,
+    monthly_max_used_percent: monthly,
     ...(overrides ? { overrides } : {}),
   };
 }
@@ -110,20 +117,21 @@ export function getAutoPauseOverride(
 ): QuotaAutoPauseOverride {
   const key = authIndex?.trim();
   if (!key || !settings.overrides?.[key]) {
-    return { mode: 'inherit', five_hour_max_used_percent: null, weekly_max_used_percent: null };
+    return { mode: 'inherit', five_hour_max_used_percent: null, weekly_max_used_percent: null, monthly_max_used_percent: null };
   }
   const ov = settings.overrides[key];
   if (ov.mode === 'off') {
-    return { mode: 'off', five_hour_max_used_percent: null, weekly_max_used_percent: null };
+    return { mode: 'off', five_hour_max_used_percent: null, weekly_max_used_percent: null, monthly_max_used_percent: null };
   }
   if (ov.mode === 'custom') {
     return {
       mode: 'custom',
       five_hour_max_used_percent: ov.five_hour_max_used_percent ?? null,
       weekly_max_used_percent: ov.weekly_max_used_percent ?? null,
+      monthly_max_used_percent: ov.monthly_max_used_percent ?? null,
     };
   }
-  return { mode: 'inherit', five_hour_max_used_percent: null, weekly_max_used_percent: null };
+  return { mode: 'inherit', five_hour_max_used_percent: null, weekly_max_used_percent: null, monthly_max_used_percent: null };
 }
 
 export function withAutoPauseOverride(
@@ -142,11 +150,13 @@ export function withAutoPauseOverride(
       mode: 'custom',
       five_hour_max_used_percent: override.five_hour_max_used_percent ?? null,
       weekly_max_used_percent: override.weekly_max_used_percent ?? null,
+      monthly_max_used_percent: override.monthly_max_used_percent ?? null,
     };
   }
   return {
     five_hour_max_used_percent: settings.five_hour_max_used_percent,
     weekly_max_used_percent: settings.weekly_max_used_percent,
+    monthly_max_used_percent: settings.monthly_max_used_percent,
     ...(Object.keys(nextOverrides).length > 0 ? { overrides: nextOverrides } : {}),
   };
 }
@@ -155,26 +165,34 @@ export function autoPauseOverridesEqual(left: QuotaAutoPauseOverride, right: Quo
   if (left.mode !== right.mode) return false;
   if (left.mode !== 'custom') return true;
   return (left.five_hour_max_used_percent ?? null) === (right.five_hour_max_used_percent ?? null)
-    && (left.weekly_max_used_percent ?? null) === (right.weekly_max_used_percent ?? null);
+    && (left.weekly_max_used_percent ?? null) === (right.weekly_max_used_percent ?? null)
+    && (left.monthly_max_used_percent ?? null) === (right.monthly_max_used_percent ?? null);
 }
 
-/** One line naming both window rules, e.g. "5-hour pauses at 10% remaining, weekly off". */
+/** One line naming all window rules, e.g. "5-hour pauses at 10% remaining, weekly off, monthly off". */
 export function describeAutoPauseRules(
   fiveHourUsedPercent: number | null | undefined,
   weeklyUsedPercent: number | null | undefined,
+  monthlyUsedPercent: number | null | undefined,
   t: TFunc,
 ): string {
   const rule = (usedPercent: number | null | undefined) => {
     const remaining = autoPauseRemainingThreshold(usedPercent);
     return remaining === null ? t('auto_pause.rule_off') : t('auto_pause.rule_below', { value: remaining });
   };
-  return t('auto_pause.rules_summary', { fiveHour: rule(fiveHourUsedPercent), weekly: rule(weeklyUsedPercent) });
+  return t('auto_pause.rules_summary', {
+    fiveHour: rule(fiveHourUsedPercent),
+    weekly: rule(weeklyUsedPercent),
+    monthly: rule(monthlyUsedPercent),
+  });
 }
 
 export function describeAutoPause(pause: QuotaAutoPause, nowMS: number, t: TFunc): string {
-  const windowLabel = pause.reason_window === 'weekly'
-    ? t('quota.window_weekly')
-    : t('quota.window_five_hour');
+  const windowLabel = pause.reason_window === 'monthly'
+    ? t('quota.window_monthly')
+    : pause.reason_window === 'weekly'
+      ? t('quota.window_weekly')
+      : t('quota.window_five_hour');
   const remaining = Math.max(0, Math.round((AUTO_PAUSE_MAX_PERCENT - pause.used_percent) * 10) / 10);
   return t('auto_pause.reason_detail', {
     window: windowLabel,

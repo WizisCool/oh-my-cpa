@@ -350,7 +350,12 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       setDraft({});
       setBaseline({});
       resetPolicy(EMPTY_CREDENTIAL_POLICY_DRAFT);
-      const emptyAutoPause: QuotaAutoPauseOverride = { mode: 'inherit', five_hour_max_used_percent: null, weekly_max_used_percent: null };
+      const emptyAutoPause: QuotaAutoPauseOverride = {
+        mode: 'inherit',
+        five_hour_max_used_percent: null,
+        weekly_max_used_percent: null,
+        monthly_max_used_percent: null,
+      };
       setAutoPauseBaseline(emptyAutoPause);
       setAutoPause(emptyAutoPause);
       setAutoPauseRemembered(EMPTY_AUTO_PAUSE_RULES);
@@ -1209,9 +1214,15 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                                     mode: 'custom',
                                     five_hour_max_used_percent: autoPause.five_hour_max_used_percent ?? autoPausePref.value.five_hour_max_used_percent,
                                     weekly_max_used_percent: autoPause.weekly_max_used_percent ?? autoPausePref.value.weekly_max_used_percent,
+                                    monthly_max_used_percent: autoPause.monthly_max_used_percent ?? autoPausePref.value.monthly_max_used_percent,
                                   });
                                 } else {
-                                  handleAutoPauseChange({ mode, five_hour_max_used_percent: null, weekly_max_used_percent: null });
+                                  handleAutoPauseChange({
+                                    mode,
+                                    five_hour_max_used_percent: null,
+                                    weekly_max_used_percent: null,
+                                    monthly_max_used_percent: null,
+                                  });
                                 }
                               }}
                               options={[
@@ -1223,7 +1234,12 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                             {autoPause.mode === 'inherit' && autoPausePref.loaded && (
                               <div className={styles['policy-desc']}>
                                 {t('auto_pause.inherit_summary', {
-                                  rules: describeAutoPauseRules(autoPausePref.value.five_hour_max_used_percent, autoPausePref.value.weekly_max_used_percent, t),
+                                  rules: describeAutoPauseRules(
+                                    autoPausePref.value.five_hour_max_used_percent,
+                                    autoPausePref.value.weekly_max_used_percent,
+                                    autoPausePref.value.monthly_max_used_percent,
+                                    t,
+                                  ),
                                 })}
                               </div>
                             )}
@@ -1234,17 +1250,20 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                                 value={{
                                   fiveHour: autoPauseRemainingThreshold(autoPause.five_hour_max_used_percent),
                                   weekly: autoPauseRemainingThreshold(autoPause.weekly_max_used_percent),
+                                  monthly: autoPauseRemainingThreshold(autoPause.monthly_max_used_percent),
                                 }}
                                 remembered={autoPauseRemembered}
                                 onRememberedChange={setAutoPauseRemembered}
                                 fallback={{
                                   fiveHour: autoPauseRemainingThreshold(autoPausePref.value.five_hour_max_used_percent),
                                   weekly: autoPauseRemainingThreshold(autoPausePref.value.weekly_max_used_percent),
+                                  monthly: autoPauseRemainingThreshold(autoPausePref.value.monthly_max_used_percent),
                                 }}
                                 onChange={(next) => handleAutoPauseChange({
                                   mode: 'custom',
                                   five_hour_max_used_percent: autoPauseUsedThreshold(next.fiveHour),
                                   weekly_max_used_percent: autoPauseUsedThreshold(next.weekly),
+                                  monthly_max_used_percent: autoPauseUsedThreshold(next.monthly),
                                 })}
                               />
                             )}

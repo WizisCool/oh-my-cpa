@@ -65,28 +65,33 @@ func TestPBTAutoPauseThresholdMonotonicityAndFutureReset(t *testing.T) {
 	for trial := 0; trial < 250; trial++ {
 		t5 := rng.IntN(101) // 0..100
 		tw := rng.IntN(101)
+		tm := rng.IntN(101)
 		u5 := float64(rng.IntN(101))
 		uw := float64(rng.IntN(101))
+		um := float64(rng.IntN(101))
 		r5 := nowMS + rng.Int64N(7200_000) - 3600_000
 		rw := nowMS + rng.Int64N(7200_000) - 3600_000
+		rm := nowMS + rng.Int64N(7200_000) - 3600_000
 
-		thresh := EffectiveAutoPauseThresholds{FiveHourMaxUsedPercent: &t5, WeeklyMaxUsedPercent: &tw}
+		thresh := EffectiveAutoPauseThresholds{FiveHourMaxUsedPercent: &t5, WeeklyMaxUsedPercent: &tw, MonthlyMaxUsedPercent: &tm}
 		windows := []QuotaWindow{
 			{ID: "five_hour", Kind: "five_hour", Scope: "standard", UsedPercent: &u5, ResetAtMS: &r5},
 			{ID: "weekly", Kind: "weekly", Scope: "standard", UsedPercent: &uw, ResetAtMS: &rw},
+			{ID: "monthly", Kind: "monthly", Scope: "standard", UsedPercent: &um, ResetAtMS: &rm},
 		}
 		breach := EvaluateAutoPause(thresh, windows, nowMS)
 
 		want5 := t5 >= 1 && t5 <= 99 && u5 >= float64(t5) && r5 > nowMS
 		wantW := tw >= 1 && tw <= 99 && uw >= float64(tw) && rw > nowMS
-		if !want5 && !wantW {
+		wantM := tm >= 1 && tm <= 99 && um >= float64(tm) && rm > nowMS
+		if !want5 && !wantW && !wantM {
 			if breach != nil {
 				t.Fatalf("trial %d: unexpected breach %+v", trial, breach)
 			}
 			continue
 		}
 		if breach == nil {
-			t.Fatalf("trial %d: missed expected breach (want5=%v wantW=%v)", trial, want5, wantW)
+			t.Fatalf("trial %d: missed expected breach (want5=%v wantW=%v wantM=%v)", trial, want5, wantW, wantM)
 		}
 		var wantMaxReset int64
 		if want5 {
@@ -94,6 +99,9 @@ func TestPBTAutoPauseThresholdMonotonicityAndFutureReset(t *testing.T) {
 		}
 		if wantW && rw > wantMaxReset {
 			wantMaxReset = rw
+		}
+		if wantM && rm > wantMaxReset {
+			wantMaxReset = rm
 		}
 		if breach.ResetAtMS != wantMaxReset || breach.RecoverAtMS < breach.ResetAtMS || breach.RecoverAtMS <= nowMS {
 			t.Fatalf("trial %d: bad breach times %+v (want reset=%d)", trial, breach, wantMaxReset)
