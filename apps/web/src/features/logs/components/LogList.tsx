@@ -23,6 +23,12 @@ interface HistoryWindow {
   count: number;
 }
 
+interface ScrollAnchor {
+  key: string;
+  mountedIndex: number;
+  offsetPx: number;
+}
+
 interface LayoutSnapshot {
   firstKey: string | null;
   endKey: string | null;
@@ -33,6 +39,64 @@ interface LayoutSnapshot {
   scrollTop: number;
   clientWidth: number;
   clientHeight: number;
+  anchor: ScrollAnchor | null;
+}
+
+function captureScrollAnchor<T>(
+  node: HTMLDivElement,
+  mounted: readonly T[],
+  offset: number,
+  itemKey: (item: T, index: number) => string,
+): ScrollAnchor | null {
+  if (mounted.length === 0) return null;
+  const startIndex = node.children.length - mounted.length;
+  if (startIndex < 0 || !node.children[startIndex]?.classList.contains('log-row')) return null;
+  const topEdge = node.getBoundingClientRect().top + node.clientTop;
+  let low = 0;
+  let high = mounted.length - 1;
+  let hit = -1;
+  let hitTop = 0;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const rect = node.children[startIndex + mid].getBoundingClientRect();
+    if (rect.height > 0 && rect.bottom > topEdge) {
+      hit = mid;
+      hitTop = rect.top;
+      high = mid - 1;
+    } else {
+      low = mid + 1;
+    }
+  }
+  if (hit < 0) return null;
+  return {
+    key: itemKey(mounted[hit], offset + hit),
+    mountedIndex: hit,
+    offsetPx: topEdge - hitTop,
+  };
+}
+
+function resolveAnchorScrollTop<T>(
+  node: HTMLDivElement,
+  anchor: ScrollAnchor | null,
+  mounted: readonly T[],
+  offset: number,
+  itemKey: (item: T, index: number) => string,
+): number | null {
+  if (!anchor || mounted.length === 0) return null;
+  const startIndex = node.children.length - mounted.length;
+  if (startIndex < 0 || !node.children[startIndex]?.classList.contains('log-row')) return null;
+  const mountedIndex = findKeyIndex(
+    mounted,
+    (item, index) => itemKey(item, offset + index),
+    anchor.key,
+    anchor.mountedIndex,
+  );
+  if (mountedIndex < 0) return null;
+  const rowRect = node.children[startIndex + mountedIndex].getBoundingClientRect();
+  if (rowRect.height <= 0) return null;
+  const topEdge = node.getBoundingClientRect().top + node.clientTop;
+  const clampedOffset = Math.min(anchor.offsetPx, Math.max(0, rowRect.height - 1));
+  return node.scrollTop + (rowRect.top - topEdge) + clampedOffset;
 }
 
 function findKeyIndex<T>(
@@ -171,6 +235,7 @@ export function LogList<T>({
       scrollTop: node.scrollTop,
       clientWidth: node.clientWidth,
       clientHeight: node.clientHeight,
+      anchor: isHistoryActive ? captureScrollAnchor(node, mounted, offset, itemKey) : null,
     };
   };
 
@@ -181,14 +246,18 @@ export function LogList<T>({
     node.scrollTop = Math.min(maxTop, Math.max(minTop, Math.round(scrollTop)));
   };
 
-  // Fullscreen resets both axes. Scale by content height so a height-only resize keeps the top row.
+  // Fullscreen resets both axes. Anchor to the top visible row so uneven wrapped rows below do not drift scrollTop.
   useSharedResizeObserver(listRef, () => {
     const node = listRef.current;
     if (!node) return;
     const previous = lastLayoutRef.current;
     if (previous) node.scrollLeft = previous.scrollLeft;
     if (isHistoryActive && previous) {
-      restoreHistoryScroll(node, previous.scrollTop / previous.scrollHeight * node.scrollHeight);
+      const anchoredTop = resolveAnchorScrollTop(node, previous.anchor, mounted, offset, itemKey);
+      const fallbackTop = previous.scrollHeight > 0
+        ? previous.scrollTop / previous.scrollHeight * node.scrollHeight
+        : previous.scrollTop;
+      restoreHistoryScroll(node, anchoredTop ?? fallbackTop);
     } else {
       node.scrollTop = node.scrollHeight;
     }
@@ -241,10 +310,15 @@ export function LogList<T>({
     } else if (distanceFromEndRef.current !== null) {
       node.scrollTop = Math.max(0, node.scrollHeight - distanceFromEndRef.current);
     } else if (isWrapChanged && prevLayout && node.clientHeight > 0) {
-      const prevMaxScroll = prevLayout.scrollHeight - prevLayout.clientHeight;
-      const nextMaxScroll = node.scrollHeight - node.clientHeight;
-      if (prevMaxScroll > 0 && nextMaxScroll > 0) {
-        restoreHistoryScroll(node, prevLayout.scrollTop / prevMaxScroll * nextMaxScroll);
+      const anchoredTop = resolveAnchorScrollTop(node, prevLayout.anchor, mounted, offset, itemKey);
+      if (anchoredTop !== null) {
+        restoreHistoryScroll(node, anchoredTop);
+      } else {
+        const prevMaxScroll = prevLayout.scrollHeight - prevLayout.clientHeight;
+        const nextMaxScroll = node.scrollHeight - node.clientHeight;
+        if (prevMaxScroll > 0 && nextMaxScroll > 0) {
+          restoreHistoryScroll(node, prevLayout.scrollTop / prevMaxScroll * nextMaxScroll);
+        }
       }
     } else if (
       offset === 0

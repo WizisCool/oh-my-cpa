@@ -119,7 +119,9 @@
   background: var(--bg);
 }
 
-/* On short screens, scroll the panel instead of letting the filters collapse the list. */
+/* `.log-list` (`flex: 1 1 0px; overflow: auto`) already caps its ancestors' automatic min-height to
+   `6lh`, so normal viewports scroll inside the list while short screens scroll the panel with
+   `.logs-tail` (and `.logs-jump`) still sized to the list. */
 .panel-fullscreen :global(.log-list) {
   min-height: 6lh;
 }

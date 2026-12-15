@@ -341,6 +341,66 @@ describe('LogList', () => {
     fireEvent.scroll(list, { target: { scrollTop: 10 } });
     expect(screen.queryByText('Back to newest')).toBeNull();
   });
+
+  it('keeps the top visible record anchored when wrapped rows change height unevenly on resize', () => {
+    const observe = vi.spyOn(sharedResizeObserverHub, 'observe');
+    renderWithOmc(
+      <LogList
+        {...lineProps}
+        items={Array.from({ length: 350 }, (_, index) => `Line ${index + 1}`)}
+        isWrapped
+      />,
+    );
+    const list = listContaining('Line 350');
+    const [, resize] = observe.mock.calls.find(([element]) => element === list)!;
+
+    let visibleWidth = 800;
+    const visibleHeight = 300;
+    let upperRowHeight = 20;
+    let lowerRowHeight = 20;
+    const rows = Array.from(list.querySelectorAll<HTMLDivElement>('.log-row'));
+    const headerHeight = 20;
+    const rowTop = (index: number) => {
+      const upperCount = Math.min(index, 100);
+      const lowerCount = Math.max(0, index - 100);
+      return headerHeight + upperCount * upperRowHeight + lowerCount * lowerRowHeight;
+    };
+    const rowHeight = (index: number) => (index < 100 ? upperRowHeight : lowerRowHeight);
+
+    Object.defineProperties(list, {
+      clientWidth: { get: () => visibleWidth },
+      clientHeight: { get: () => visibleHeight },
+      scrollHeight: { get: () => rowTop(rows.length) },
+    });
+    list.getBoundingClientRect = () => ({
+      top: 100, bottom: 100 + visibleHeight, left: 0, right: visibleWidth, width: visibleWidth, height: visibleHeight, x: 0, y: 100, toJSON: () => ({}),
+    });
+    rows.forEach((row, index) => {
+      row.getBoundingClientRect = () => {
+        const top = 100 + rowTop(index) - list.scrollTop;
+        const height = rowHeight(index);
+        return {
+          top, bottom: top + height, left: 0, right: visibleWidth, width: visibleWidth, height, x: 0, y: top, toJSON: () => ({}),
+        };
+      };
+    });
+
+    // View mounted row #50 (header 20px + 50 * 20px = 1020px) scrolled 8px past its top.
+    fireEvent.scroll(list, { target: { scrollTop: 1028 } });
+    expect(screen.getByText('Back to newest')).toBeTruthy();
+
+    // Narrowing wraps only rows below index 100: scrollHeight jumps without moving row #50.
+    visibleWidth = 500;
+    lowerRowHeight = 60;
+    act(() => resize({ width: visibleWidth, height: visibleHeight }));
+    expect(list.scrollTop).toBe(1028);
+
+    // Narrowing further wraps rows above index 100 too: row #50 shifts down by 50 * 10px = 500px.
+    visibleWidth = 360;
+    upperRowHeight = 30;
+    act(() => resize({ width: visibleWidth, height: visibleHeight }));
+    expect(list.scrollTop).toBe(1528);
+  });
 });
 
 describe('CpaLogPanel fullscreen Escape handling', () => {
