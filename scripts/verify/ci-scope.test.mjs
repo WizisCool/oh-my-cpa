@@ -353,7 +353,7 @@ test('workflow policy rejects ci.yml labeled triggers and bare always() gate job
   assert.ok(problems.some((line) => line.includes('pull_request.types must not include "labeled"')), problems.join('\n'));
   assert.ok(problems.some((line) => line.includes('must guard against cancellation with !cancelled()')), problems.join('\n'));
 
-  for (const name of ['ci.yml', 'release.yml']) {
+  for (const name of ['ci.yml', 'release.yml', 'pr-labeler.yml']) {
     const parsed = YAML.parse(fs.readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), 'utf8'));
     assert.deepEqual(pinningProblems(name, parsed), [], name);
   }

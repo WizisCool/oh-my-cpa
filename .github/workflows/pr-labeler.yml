@@ -1,11 +1,17 @@
 name: PR labeler
 
-# Uses pull_request (not pull_request_target, which GitHub restricts by default on
-# public repositories). Fork PRs receive a read-only GITHUB_TOKEN, so label writes
-# are skipped cleanly for cross-repo PRs instead of failing with 403.
+# Uses pull_request_target so labeling also works on PRs opened from forks, where
+# pull_request receives a read-only GITHUB_TOKEN. Public repositories block
+# pull_request_target by default, so this workflow requires the repository Actions
+# event policy scoped strictly to `.github/workflows/pr-labeler.yml`.
+#
+# Security boundary: this workflow runs only from the default branch, NEVER checks
+# out PR head code, NEVER interpolates untrusted PR fields into shell/script strings,
+# and reads PR metadata solely through `context.payload.pull_request` in the
+# SHA-pinned `actions/github-script` step.
 on:
-  pull_request:
-    types: [opened, edited, reopened]
+  pull_request_target:
+    types: [opened, edited, reopened, closed]
 
 permissions:
   pull-requests: write
@@ -17,6 +23,7 @@ concurrency:
 
 jobs:
   label-from-title:
+    if: github.event.action != 'closed' || github.event.pull_request.merged == true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -30,9 +37,10 @@ jobs:
               return;
             }
 
-            // Recompute on every event (including body-only edits): because this workflow
-            // uses cancel-in-progress per PR, a body edit can cancel an in-flight title
-            // sync, so the surviving run must always reconcile the label state.
+            // Recompute on every event (including body-only edits and final merge):
+            // because this workflow uses cancel-in-progress per PR, a body edit can
+            // cancel an in-flight title sync, so the surviving run must always
+            // reconcile the label state before release notes are generated.
             // Keep this map aligned with `.github/release.yml` and the PR contract in `AGENTS.md`.
             const TYPE_TO_LABEL = new Map([
               ['feat', 'feat'],
@@ -63,15 +71,9 @@ jobs:
             const isRevert = prefix === 'revert' || /^revert\s+"/i.test(title);
             if (!targetLabel && !isRevert) {
               core.warning(
-                `PR title "${title}" does not start with a recognized Conventional Commits prefix ` +
+                `PR title ${JSON.stringify(title)} does not start with a recognized Conventional Commits prefix ` +
                 `(${[...TYPE_TO_LABEL.keys()].join(', ')}, revert).`,
               );
-            }
-
-            const isFork = pr.head?.repo?.full_name !== pr.base?.repo?.full_name;
-            if (isFork) {
-              core.notice('Fork PR receives a read-only token under pull_request; skipping automatic label sync.');
-              return;
             }
 
             const { owner, repo } = context.repo;
