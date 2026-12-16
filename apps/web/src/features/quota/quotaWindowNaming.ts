@@ -259,6 +259,7 @@ export function packQuotaLines(lines: QuotaLine[]): { line: QuotaLine; cell: Quo
 
 /** The plan's limits are named by their period; any other by its period and name, or its name alone. */
 export function quotaReadingName(line: QuotaLine, cell: QuotaLineCell, t: TFunc): string {
+  if (cell.window.id === 'copilot_premium') return quotaDetailWindowName(cell.window, t);
   if (cell.window.id === 'xai_credit_usage' || quotaWindowKindOf(cell.window) === 'credit_usage') {
     return t('quota.window_credit_usage');
   }

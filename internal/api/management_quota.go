@@ -257,6 +257,13 @@ func (h *Handler) refreshQuotaReadingAs(ctx context.Context, svc *quota.Service,
 }
 
 func (h *Handler) refreshQuotaReadingWithPolicy(ctx context.Context, svc *quota.Service, file management.AuthFile, prior *quota.NormalizedQuota, isAutomatic bool, shouldReleaseCooldown bool) (*quota.NormalizedQuota, error) {
+	// Window warmups can request a read outside the quota scheduler.
+	if isAutomatic {
+		provider := quota.DetectProvider(file.Type, file.Provider)
+		if !quota.IsAutoRefreshProvider(provider) {
+			return nil, fmt.Errorf("%s quota requires a manual refresh", provider)
+		}
+	}
 	// Stamped before the read, on the same clock the service stamps the reading with: two reads of
 	// one credential can overlap, and the stored attempt must answer "which read started last", not
 	// "which response landed last". A slow failing read that started first may finish after a newer
@@ -420,13 +427,14 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 		return
 	}
 
-	// Meta's observation endpoint can mint a key. Fail closed before downloading
-	// its DCA credential or making that upstream call, including batch refreshes.
-	auditMetaAttempt := func(file management.AuthFile) error {
-		if quota.DetectProvider(file.Type, file.Provider) != "meta" || file.Disabled {
+	// Fail closed before downloading a credential, including batch refreshes.
+	auditCredentialRead := func(file management.AuthFile) error {
+		provider := quota.DetectProvider(file.Type, file.Provider)
+		action := quotaCredentialAction(provider)
+		if action == "" || file.Disabled {
 			return nil
 		}
-		return h.recordAudit(request, "quota.refresh", "quota", file.AuthIndex, "attempt", map[string]any{"provider": "meta", "upstream_action": "key_exchange"})
+		return h.recordAudit(request, "quota.refresh", "quota", file.AuthIndex, "attempt", map[string]any{"provider": provider, "upstream_action": action})
 	}
 
 	fileMap := make(map[string]management.AuthFile)
@@ -445,7 +453,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 			return
 		}
 
-		if err := auditMetaAttempt(file); err != nil {
+		if err := auditCredentialRead(file); err != nil {
 			writeAuditFailure(writer, "quota refresh attempt could not be audited")
 			return
 		}
@@ -464,7 +472,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 		h.attachQuotaCapacity(ctx, refreshed, h.now().UnixMilli())
 
 		outcome := "success"
-		if refreshed.Provider == "meta" && refreshed.Error != "" {
+		if quotaCredentialAction(refreshed.Provider) != "" && refreshed.Error != "" {
 			outcome = "failure"
 		}
 		_ = h.recordAudit(request, "quota.refresh", "quota", targetIndex, outcome, map[string]any{
@@ -500,7 +508,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 
 	for _, targetIndex := range targetIndexes {
 		if file, exists := fileMap[strings.TrimSpace(targetIndex)]; exists {
-			if err := auditMetaAttempt(file); err != nil {
+			if err := auditCredentialRead(file); err != nil {
 				writeAuditFailure(writer, "quota refresh attempt could not be audited")
 				return
 			}
@@ -601,10 +609,20 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 	}
 }
 
-// finishBatchReading audits a Meta read and attaches the quota forecasts before a batch reading is
-// answered, whichever wire format carries it.
+func quotaCredentialAction(provider string) string {
+	switch provider {
+	case "meta":
+		return "key_exchange"
+	case "copilot":
+		return "quota_read"
+	default:
+		return ""
+	}
+}
+
+// finishBatchReading audits credential downloads and attaches quota forecasts for both wire formats.
 func (h *Handler) finishBatchReading(request *http.Request, r *quota.NormalizedQuota) {
-	if r.Provider == "meta" && !r.Disabled {
+	if quotaCredentialAction(r.Provider) != "" && !r.Disabled {
 		outcome := "success"
 		if r.Error != "" {
 			outcome = "failure"

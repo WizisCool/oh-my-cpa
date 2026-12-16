@@ -71,14 +71,18 @@ export function formatSnapshotRenewalBound(targetMS: number): string {
 /** Relative "x minutes ago" for observation timestamps; the console's one relative-age reading. */
 export { formatTimeAgo as formatObservedAgo } from '../../shared/utils/format';
 
+type QuotaShare = Partial<Pick<QuotaWindow, 'id' | 'remaining_percent' | 'used_percent'>>;
+
 /** The share a window has left, clamped to 0-100, derived from usage when needed. */
-export function quotaRemainingPercent(window: { remaining_percent?: number; used_percent?: number }): number | undefined {
+export function quotaRemainingPercent(window: QuotaShare): number | undefined {
   const remaining = window.remaining_percent ?? (window.used_percent != null ? 100 - window.used_percent : undefined);
-  return remaining == null ? undefined : Math.round(Math.max(0, Math.min(100, remaining)));
+  if (remaining == null) return undefined;
+  const scale = window.id === 'copilot_premium' ? 10 : 1;
+  return Math.round(Math.max(0, Math.min(100, remaining)) * scale) / scale;
 }
 
 /** The remaining share of a window, as the progress bar prints it. */
-export function quotaRemainingText(window: { remaining_percent?: number; used_percent?: number }): string {
+export function quotaRemainingText(window: QuotaShare): string {
   const remaining = quotaRemainingPercent(window);
   return remaining == null ? '--' : `${remaining}%`;
 }

@@ -81,29 +81,13 @@ func buildMetaWindow(id, label, kind string, raw rawMetaWindow, nowMS int64) Quo
 
 // Meta's OAuth access_token can be a minted LLM key. The quota endpoint needs the
 // persisted DCA token instead; never fall back to another credential field.
-type metaCredentialDownloader interface {
-	DownloadAuthFile(context.Context, string) ([]byte, management.ResponseMeta, error)
-}
-
 func (s *Service) fetchMetaQuota(ctx context.Context, file management.AuthFile, nowMS int64) (*QuotaPlan, []QuotaWindow, error) {
-	if file.RuntimeOnly || strings.TrimSpace(file.Name) == "" || strings.TrimSpace(file.AuthIndex) == "" {
-		return nil, nil, errors.New("Meta quota requires a stored credential file and auth index")
-	}
-	downloader, ok := s.client.(metaCredentialDownloader)
-	if !ok {
-		return nil, nil, errors.New("Meta quota credential download is unavailable")
-	}
-	raw, _, err := downloader.DownloadAuthFile(ctx, file.Name)
-	if err != nil {
-		return nil, nil, errors.New("Meta quota credential download failed")
-	}
-	defer clear(raw)
 	var credential struct {
 		Type     string `json:"type"`
 		DcaToken string `json:"dca_token"`
 	}
-	if json.Unmarshal(raw, &credential) != nil {
-		return nil, nil, errors.New("invalid Meta quota credential file")
+	if err := s.readQuotaCredential(ctx, file, "Meta", &credential); err != nil {
+		return nil, nil, err
 	}
 	token := strings.TrimSpace(credential.DcaToken)
 	if (credential.Type != "" && DetectProvider(credential.Type, "") != "meta") || !strings.HasPrefix(token, "dca:") || len(token) <= 4 || strings.ContainsFunc(token, func(character rune) bool { return unicode.IsSpace(character) || unicode.IsControl(character) }) {

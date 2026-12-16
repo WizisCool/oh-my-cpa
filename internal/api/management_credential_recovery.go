@@ -124,6 +124,11 @@ func (h *Handler) verifyManagementAuthFile(writer http.ResponseWriter, request *
 // derived from context.WithoutCancel so it neither inherits an early client
 // disconnect nor starves http.Server.WriteTimeout on the completed 200 response.
 func (h *Handler) refreshQuotaAfterVerify(request *http.Request, file management.AuthFile, timeout time.Duration) {
+	provider := quota.DetectProvider(file.Type, file.Provider)
+	// Verifying inference does not request access to the stored GitHub OAuth token.
+	if provider == "copilot" {
+		return
+	}
 	authIndex := strings.TrimSpace(file.AuthIndex)
 	if authIndex == "" || file.Disabled || timeout <= 0 || !quota.CapabilitiesForFile(file).RefreshSupported {
 		return
@@ -135,7 +140,7 @@ func (h *Handler) refreshQuotaAfterVerify(request *http.Request, file management
 	if err != nil || client == nil {
 		return
 	}
-	isMeta := quota.DetectProvider(file.Type, file.Provider) == "meta"
+	isMeta := provider == "meta"
 	if isMeta {
 		// Meta's quota read can mint a key; keep its fail-closed audit gate.
 		if err := h.recordAudit(auditReq, "quota.refresh", "quota", authIndex, "attempt", map[string]any{

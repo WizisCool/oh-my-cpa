@@ -10,8 +10,8 @@ fresh reading confirms restored capacity: all-required providers require room ac
 every window, while independent-pool providers such as Antigravity require at least one
 independent model pool to state complete positive capacity. That release is
 credential-wide, so it is withheld while any model on the credential is still resting.
-Claude quota reads serialize and respect `Retry-After`
-backoff; Meta Muse credentials refresh only on manual request.
+Claude quota reads serialize and respect `Retry-After` backoff.
+Meta Muse and GitHub Copilot Premium quotas refresh only on manual request.
 Codex and Claude credentials also update their standard account-level quota
 windows and reset instants in real time from upstream response headers carried
 by ingested usage events, preserving previously observed subscription plans,

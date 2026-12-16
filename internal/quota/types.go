@@ -13,6 +13,7 @@ type QuotaWindow struct {
 	Limit            *float64 `json:"limit,omitempty"`
 	UsedPercent      *float64 `json:"used_percent,omitempty"`      // 0..100
 	RemainingPercent *float64 `json:"remaining_percent,omitempty"` // 0..100
+	IsUnlimited      bool     `json:"unlimited,omitempty"`
 	ResetAtMS        *int64   `json:"reset_at_ms,omitempty"`
 	ResetLabel       string   `json:"reset_label,omitempty"`
 	PeriodHours      *float64 `json:"period_hours,omitempty"`

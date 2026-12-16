@@ -11,12 +11,12 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 )
 
-type metaQuotaClient struct {
+type storedQuotaClient struct {
 	mockCPAClient
 	download func(context.Context, string) ([]byte, management.ResponseMeta, error)
 }
 
-func (client *metaQuotaClient) DownloadAuthFile(ctx context.Context, name string) ([]byte, management.ResponseMeta, error) {
+func (client *storedQuotaClient) DownloadAuthFile(ctx context.Context, name string) ([]byte, management.ResponseMeta, error) {
 	return client.download(ctx, name)
 }
 
@@ -25,7 +25,7 @@ func TestMetaQuotaUsesOnlyPersistedDcaAndRedactsFailures(t *testing.T) {
 	for _, scenario := range []string{"success", "missing-dca", "invalid-token", "download-error", "request-error", "http-error", "parse-error", "runtime-only", "disabled"} {
 		t.Run(scenario, func(t *testing.T) {
 			downloadCount, requestCount := 0, 0
-			client := &metaQuotaClient{download: func(ctx context.Context, name string) ([]byte, management.ResponseMeta, error) {
+			client := &storedQuotaClient{download: func(ctx context.Context, name string) ([]byte, management.ResponseMeta, error) {
 				downloadCount++
 				if name != "meta-fixture.json" {
 					t.Fatalf("unexpected filename: %q", name)
