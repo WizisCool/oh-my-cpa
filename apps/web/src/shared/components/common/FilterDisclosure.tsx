@@ -3,7 +3,7 @@ import { Button } from '@/shared/components/ui/button';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@/shared/components/ui/collapsible';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 import { useT } from '../../i18n';
-import { ClearOutlined, DownOutlined, UpOutlined } from '../icons';
+import { ClearOutlined, FilterOutlined } from '../icons';
 import { Tag } from './Tag';
 import { ToolButton } from './ToolButton';
 
@@ -24,6 +24,9 @@ type FilterLabel = string | { label: string; icon: React.ReactNode };
 /**
  * Search remains direct; additional filters keep their current selection in the summary. Each active
  * filter is its own quiet chip, so two selections read as two things rather than one joined phrase.
+ *
+ * On a phone the trigger is a glyph beside the search, like the toolbar tools around it: a worded
+ * button's width follows the locale, and every pixel it takes comes out of the search field.
  */
 export function FilterDisclosure({ children, activeLabel, actions, clear }: {
   children: React.ReactNode;
@@ -40,10 +43,8 @@ export function FilterDisclosure({ children, activeLabel, actions, clear }: {
   return (
     <Collapsible className="contents" open={isOpen} onOpenChange={setIsOpen}>
       <CollapsibleTrigger render={
-        <Button variant={isOpen ? 'active' : 'secondary'} icon={isOpen ? <UpOutlined /> : <DownOutlined />} iconPlacement="end" />
-      }>
-        {t('mobile.filters')}
-      </CollapsibleTrigger>
+        <ToolButton variant={isOpen ? 'active' : 'secondary'} icon={<FilterOutlined />} label={t('mobile.filters')} />
+      } />
       {/* A search or a status tile can narrow the list without producing a summary row. */}
       {!isOpen && !hasSummary && clear}
       <CollapsiblePanel className="phone-filter-content">

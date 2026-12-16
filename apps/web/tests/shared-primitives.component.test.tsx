@@ -23,6 +23,7 @@ import { Pager } from '../src/shared/components/common/Pager';
 import { SectionHeading } from '../src/shared/components/common/SectionHeading';
 import { SelectionBar } from '../src/shared/components/common/SelectionBar';
 import { EffortTag, Tag, ToggleTag } from '../src/shared/components/common/Tag';
+import { ClearFiltersButton, FilterDisclosure } from '../src/shared/components/common/FilterDisclosure';
 import { GlyphBadge } from '../src/shared/components/common/GlyphBadge';
 import { Button } from '../src/shared/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '../src/shared/components/ui/tabs';
@@ -260,6 +261,51 @@ describe('HeaderAction', () => {
       </HeaderAction>,
     );
     expect(folded.container.querySelector<HTMLElement>('.glyph-label')?.classList.contains('is-clipped')).toBe(true);
+  });
+});
+
+describe('FilterDisclosure', () => {
+  // The trigger shares the search's row with the toolbar's glyph tools, so its width must not follow
+  // the locale: a worded trigger took up to 104px of a 320px row away from the search field.
+  it('folds phone filters behind a named glyph and summarises the selection only while folded', () => {
+    const matchMedia = vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
+      matches: query.includes('max-width: 640px'),
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    } as MediaQueryList));
+    try {
+      renderWithOmc(
+        <FilterDisclosure
+          activeLabel={['Official', false]}
+          clear={<ClearFiltersButton label="Clear filters" onClick={() => undefined} />}
+        >
+          <Input aria-label="Source" />
+        </FilterDisclosure>,
+      );
+      const trigger = screen.getByRole('button', { name: 'Filters' });
+      expect(trigger.textContent).toBe('');
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(trigger.getAttribute('data-variant')).toBe('secondary');
+      expect(screen.getByText('Official')).toBeTruthy();
+
+      fireEvent.click(trigger);
+      expect(trigger.getAttribute('aria-expanded')).toBe('true');
+      expect(trigger.getAttribute('data-variant')).toBe('active');
+      expect(screen.getByRole('textbox', { name: 'Source' })).toBeTruthy();
+      expect(screen.queryByText('Official')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Clear filters' }).closest('.phone-filter-content')).not.toBeNull();
+
+      fireEvent.click(trigger);
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(screen.getByRole('button', { name: 'Clear filters' }).closest('.phone-filter-summary')).not.toBeNull();
+    } finally {
+      matchMedia.mockRestore();
+    }
   });
 });
 
