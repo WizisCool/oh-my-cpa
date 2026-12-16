@@ -2102,11 +2102,16 @@ test('every page stands on the page frame the top bar draws on', () => {
 
   // The classes a route puts beside `terminal-page` - global ones and its own module's - never
   // declare a width of their own (a rule on the page's children, such as a reading column, may).
-  const rules = (css: string) => [...css.matchAll(/(?:^|[{}])\s*([^{}@]+?)\s*\{([^{}]*)\}/g)]
+  // The boundary before a selector is looked behind rather than matched, so one rule's closing
+  // brace still opens the next: a consumed brace would skip every second rule in a row.
+  const rules = (css: string) => [...css.matchAll(/(?<=^|[{}])\s*([^{}@]+?)\s*\{([^{}]*)\}/g)]
     .map(([, selectors, body]) => ({ selectors: selectors!.split(',').map((s) => s.trim()), body: body! }));
   const widthOf = (css: string, className: string) => rules(css)
     .filter((rule) => rule.selectors.includes(`.${className}`) && /(?:^|;)\s*max-width\s*:/.test(rule.body))
     .map((rule) => rule.body.trim());
+  assert.deepEqual(widthOf('.page { max-width: 1440px; }', 'page'), ['max-width: 1440px;']);
+  assert.deepEqual(widthOf('.helper { display: grid; }\n.page { max-width: 1440px; }', 'page'), ['max-width: 1440px;']);
+  assert.deepEqual(widthOf('@media (max-width: 900px) { .a { gap: 0; } .page { max-width: 1440px; } }', 'page'), ['max-width: 1440px;']);
   const allCss = getSourceEntries().filter((entry) => entry.isCss).map((entry) => strippedSource(entry)).join('\n');
   const offenders: string[] = [];
   let pages = 0;
