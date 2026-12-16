@@ -72,6 +72,9 @@ type OpenAICompatibility struct {
 	// storedGroupIndexPlus1 is 1 + the group's index in CPA's stored
 	// api-keys.openai-compatibility list; 0 means unset.
 	storedGroupIndexPlus1 int
+	// storedSnapshot preserves stored-only (runtime-omitted) groups across
+	// whole-family writes so editing or deleting active entries never drops them.
+	storedSnapshot *storedOpenAICompatSnapshot
 }
 
 // RequestScopedErrorRule tells CPA how to treat one class of upstream error for

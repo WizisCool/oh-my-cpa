@@ -14,7 +14,7 @@ to its v8 contract (minimum CPA **v8.1.29**):
 | Retired `/v0/management` read | v8 replacement | Notes |
 | --- | --- | --- |
 | `GET /v0/management/config.yaml` | `GET /v8/management/config.yaml?raw=true` | Added in CPA v8.1.29; returns untouched on-disk YAML bytes with strong `ETag` (`If-Match`-compatible), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `X-CPA-SERVER-ID` for legacy layout detection and encrypted pre-write backups. |
-| `GET /v0/management/config` | `GET /v8/management/config/config-version` (`If-None-Match`) / `GET /v8/management/config.yaml` | CPA saves the configuration file and triggers hot reload asynchronously without exposing a separate applied-config revision on `/v8/management`; `StateCoordinator` reconciles via v8 config ETag / YAML revision checks, and the credential model cache applies a short post-write no-cache grace window (`configWriteReloadGrace`) after strong ETag transitions so pre-reload `/credentials/models` responses are not cached under the new ETag. |
+| `GET /v0/management/config` | `GET /v8/management/config/config-version` (`If-None-Match`) / `GET /v8/management/config.yaml` | CPA saves the configuration file and triggers hot reload asynchronously without exposing a separate applied-config revision on `/v8/management`; `StateCoordinator` reconciles via v8 config ETag / YAML revision checks with a bounded 30-second post-change reload-catchup window that re-checks v8 credential/API-key slices on `304`, and the credential model cache applies a 30-second post-write no-cache grace window (`configWriteReloadGrace`) after strong ETag transitions to reduce the risk of caching pre-reload `/credentials/models` responses under the new ETag (a pre-reload request completing after the 30-second window can still be cached for the regular 30–45 minute TTL). |
 | `GET /v0/management/debug` | `GET /v8/management/config/config-version` | Probed directly with no `/v0/management` fallback: `404`/`405`/`501` reports `cpa_management_disabled`; `2xx` bodies other than integer `8` report `cpa_v8_required`; transient/401/5xx errors remain undecided. |
 | `GET /v0/management/<family>-api-key`, `GET /v0/management/openai-compatibility` | `GET /v8/management/config/api-keys/<family>` | Since CPA v8.1.7, v8 JSON reads inject `auth_index` directly on each key (and on keyless `openai-compatibility` groups); OMC strips `auth_index` before writing groups back. |
 | Plugin routes `/v0/management/<plugin>/*` & resources `/v0/resource/plugins/<id>/*` | Exempted by CPA | Preserved exclusively inside OMC's trusted Plugin Host boundary (`internal/cpa/management/client_plugin_host.go`, `internal/api/management_plugin_host.go`). |
@@ -115,12 +115,20 @@ the write gate by periodically probing CPA's stored-file strong `ETag` via the l
 `/v8/management/config/config-version` endpoint (using `If-None-Match`). Because CPA saves
 configuration changes and applies hot reloads asynchronously without exposing a separate
 applied-config revision on `/v8/management`, `StateCoordinator` reconciles via v8 config ETag
-and YAML revision checks while the credential model cache defers caching `/credentials/models`
-results for a short time-bounded grace window (`configWriteReloadGrace`) after a strong ETag
-write or transition so pre-reload model membership cannot stick under the new ETag. When a
-gateway omits strong ETags or refuses conditional probes, or when
-`OMCPA_STATE_CONDITIONAL_REFRESH=false` is set, reconciliation falls back to a single
-`GET /v8/management/config.yaml` revision check per tick. A changed baseline replaces the
+and YAML revision checks and keeps a bounded 30-second reload-catchup window after any ETag
+or revision change during which unchanged `304` ticks still re-check v8 credential and API-key
+slices to adopt asynchronously updated `auth_index` values (returning to zero-overhead `304`
+short-circuiting once the window expires). The credential model cache likewise defers caching
+`/credentials/models` results for a 30-second grace window (`configWriteReloadGrace`) after a
+strong ETag write or transition to reduce the risk of pre-reload model membership sticking
+under the new ETag; a pre-reload request that finishes after the 30-second window expires can
+still be cached under the new ETag for the regular 30–45 minute TTL. Automatic fallback to a
+single `GET /v8/management/config.yaml` revision check per tick occurs when a gateway omits or
+weakens strong ETags, answers a conditional probe with `404`, `405` or `501`, or returns a
+non-`200`/`304` `2xx` or non-`8` probe response; other HTTP errors—including an intermediary
+proxy rejecting `If-None-Match` with `412`—propagate as refresh errors rather than falling
+back to YAML reads, and operators behind such proxies can manually disable conditional probing
+by setting `OMCPA_STATE_CONDITIONAL_REFRESH=false`. A changed baseline replaces the
 full in-memory projection before connected consoles are notified; failed reads retain the
 last successful baseline and are retried. Pending batches validate their baseline before
 their first write, and a stale batch reports a conflict and reloads upstream state.

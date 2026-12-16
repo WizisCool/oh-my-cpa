@@ -1043,9 +1043,9 @@ func TestStateCoordinatorRetriesFailedProviderSlicesOnUnchangedRevision(t *testi
 					}
 					writer.Header().Set("Content-Type", "application/json")
 					if family == "codex" {
-						_, _ = writer.Write([]byte(`[{"name":"codex-1","keys":[{"api-key":"v8-recovery-test-key","auth_index":"idx-1"}]}]`))
+						_, _ = writer.Write([]byte(`[{"name":"codex-1","base-url":"https://codex.example.test/v1","keys":[{"api-key":"v8-recovery-test-key","auth_index":"idx-1"}]}]`))
 					} else {
-						_, _ = writer.Write([]byte(`[{"name":"v8-recovered","keys":[{"api-key":"oai-key","auth_index":"idx-2"}]}]`))
+						_, _ = writer.Write([]byte(`[{"name":"v8-recovered","base-url":"https://oai.example.test/v1","keys":[{"api-key":"oai-key","auth_index":"idx-2"}]}]`))
 					}
 				default:
 					if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
@@ -1788,4 +1788,183 @@ func TestStateCoordinatorRefreshDoesNotBlockConcurrentWriteGate(t *testing.T) {
 			t.Fatalf("stale refresh Load overwrote concurrent write on wire /management/state: %s", stateRaw)
 		}
 	})
+}
+
+func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testing.T) {
+	t.Setenv(envStateConditionalRefresh, "true")
+
+	var (
+		mu                sync.Mutex
+		yamlDoc           = "config-version: 8\nobservability:\n  logs:\n    debug: false\n"
+		claudeAuthIndex   = "idx-initial"
+		clock             = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		counting          atomic.Bool
+		configVersionReqs atomic.Int64
+		apiKeyReqs        atomic.Int64
+		configYAMLReqs    atomic.Int64
+	)
+	nowFn := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return clock
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		clock = clock.Add(d)
+		mu.Unlock()
+	}
+
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		mu.Lock()
+		doc := yamlDoc
+		authIdx := claudeAuthIndex
+		mu.Unlock()
+		sum := sha256.Sum256([]byte(doc))
+		etag := `"` + hex.EncodeToString(sum[:]) + `"`
+		isCounting := counting.Load()
+
+		switch {
+		case strings.HasPrefix(request.URL.Path, "/v0/management/"):
+			t.Errorf("unexpected /v0/management request: %s %s", request.Method, request.URL.Path)
+			http.NotFound(writer, request)
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/config-version":
+			if isCounting {
+				configVersionReqs.Add(1)
+			}
+			if inm := strings.TrimSpace(request.Header.Get("If-None-Match")); inm != "" && inm == etag {
+				writer.Header().Set("ETag", etag)
+				writer.WriteHeader(http.StatusNotModified)
+				return
+			}
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte("8"))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml":
+			if isCounting {
+				configYAMLReqs.Add(1)
+			}
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/yaml")
+			_, _ = writer.Write([]byte(doc))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/api-keys/claude":
+			if isCounting {
+				apiKeyReqs.Add(1)
+			}
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(writer, `[{"name":"claude-1","base-url":"https://relay.test","keys":[{"api-key":"sk-claude","auth_index":%q}]}]`, authIdx)
+		case strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/"):
+			if isCounting {
+				apiKeyReqs.Add(1)
+			}
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`[]`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials":
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"files":[]}`))
+		default:
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	var handler *Handler
+	_, _, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+	inst, err := repo.GetInstance(t.Context(), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.BaseURL = cpaServer.URL
+	inst.UpdatedAt = time.Now().UTC()
+	if err := repo.UpsertInstance(t.Context(), inst); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+		RefreshInterval: time.Hour,
+		ReloadGrace:     30 * time.Second,
+		Now:             nowFn,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+	initial, err := handler.stateCoord.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := initial.Data.ConfigFamilies[management.ConfigFamilyClaude][0].AuthIndex; got != "idx-initial" {
+		t.Fatalf("bootstrap auth_index = %q, want idx-initial", got)
+	}
+
+	// Step 1: External edit changes the file ETag, while CPA's async hot reload
+	// has not yet regenerated auth_index (still returns idx-initial).
+	mu.Lock()
+	yamlDoc += "# external edit saved before async reload finishes\n"
+	mu.Unlock()
+	if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+		t.Fatalf("first RefreshNow after external edit failed: %v", err)
+	}
+	afterETagChange, err := handler.stateCoord.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterETagChange.Data.StoredETag == initial.Data.StoredETag {
+		t.Fatal("expected updated StoredETag after external edit")
+	}
+	if got := afterETagChange.Data.ConfigFamilies[management.ConfigFamilyClaude][0].AuthIndex; got != "idx-initial" {
+		t.Fatalf("expected stale pre-reload auth_index on initial read, got %q", got)
+	}
+
+	// Step 2: CPA completes async hot reload — ETag stays identical (304),
+	// while /v8/management/config/api-keys/claude now reports idx-reloaded.
+	advance(5 * time.Second)
+	mu.Lock()
+	claudeAuthIndex = "idx-reloaded"
+	mu.Unlock()
+	versionBeforeCatchup := handler.stateCoord.Version()
+	if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+		t.Fatalf("RefreshNow inside grace window failed: %v", err)
+	}
+	converged, err := handler.stateCoord.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := converged.Data.ConfigFamilies[management.ConfigFamilyClaude][0].AuthIndex; got != "idx-reloaded" {
+		t.Fatalf("auth_index did not converge inside grace window: got %q, want idx-reloaded", got)
+	}
+	if handler.stateCoord.Version() <= versionBeforeCatchup {
+		t.Fatalf("expected state version to advance on auth_index convergence: before=%d after=%d", versionBeforeCatchup, handler.stateCoord.Version())
+	}
+
+	// Step 3: Another tick inside the grace window with no further runtime drift
+	// must NOT bump version or emit redundant syncs.
+	advance(5 * time.Second)
+	settledVersion := handler.stateCoord.Version()
+	if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+		t.Fatalf("settled RefreshNow inside grace window failed: %v", err)
+	}
+	if handler.stateCoord.Version() != settledVersion {
+		t.Fatalf("settled tick inside grace bumped version: before=%d after=%d", settledVersion, handler.stateCoord.Version())
+	}
+
+	// Step 4: Once the 30s grace window expires, steady-state 304 short-circuits
+	// with zero api-keys/config.yaml reads.
+	advance(25 * time.Second)
+	configVersionReqs.Store(0)
+	apiKeyReqs.Store(0)
+	configYAMLReqs.Store(0)
+	counting.Store(true)
+	if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+		t.Fatalf("post-grace RefreshNow failed: %v", err)
+	}
+	counting.Store(false)
+	if configVersionReqs.Load() != 1 || apiKeyReqs.Load() != 0 || configYAMLReqs.Load() != 0 {
+		t.Fatalf("post-grace 304 did not short-circuit cleanly: configVersion=%d apiKeys=%d yaml=%d",
+			configVersionReqs.Load(), apiKeyReqs.Load(), configYAMLReqs.Load())
+	}
 }

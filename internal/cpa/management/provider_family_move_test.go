@@ -13,7 +13,7 @@ import (
 func TestMoveProviderFamilyKeepsUnrelatedStoredGroupsAndUsesOneGuardedWrite(t *testing.T) {
 	t.Parallel()
 	const sourceJSON = `[
-	 {"name":"hidden","base-url":"https://hidden.test","keys":[{"api-key":"unusable-key","auth_index":"hidden-index","operator-setting":true}]},
+	 {"name":"hidden","keys":[{"api-key":"","operator-setting":true}]},
 	 {"name":"team","base-url":"https://relay.test","priority":3,"keys":[{"api-key":"first","auth_index":"first-index"},{"api-key":"moved","auth_index":"move-index","weight":2},{"api-key":"last","auth_index":"last-index"}]}
 	]`
 	const targetJSON = `[{"name":"codex-1","base-url":"https://dest.test","keys":[{"api-key":"dest","auth_index":"dest-index","websockets":true}]}]`
@@ -62,7 +62,7 @@ func TestMoveProviderFamilyKeepsUnrelatedStoredGroupsAndUsesOneGuardedWrite(t *t
 		t.Fatal(err)
 	}
 	client.WithConfigBackup(backup)
-	start, count, err := client.MoveProviderFamily(context.Background(), "claude", "codex", 2, false, func(source ProviderFamilyEntry) (ProviderFamilyEntry, error) {
+	start, count, err := client.MoveProviderFamily(context.Background(), "claude", "codex", 1, false, func(source ProviderFamilyEntry) (ProviderFamilyEntry, error) {
 		if source.Keys[0].APIKey != "moved" || source.Keys[0].AuthIndex != "move-index" || *source.Keys[0].Priority != 3 {
 			t.Errorf("wrong source identity: %+v", source.Keys[0])
 		}

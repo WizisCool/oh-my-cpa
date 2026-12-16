@@ -275,7 +275,7 @@ func TestModelSquareCachesEveryCredentialWithoutPageEnrichment(t *testing.T) {
 		case "/v8/management/config/oauth/model-alias":
 			io.WriteString(writer, `{}`)
 		case "/v8/management/config/api-keys/openai-compatibility":
-			io.WriteString(writer, `[{"name":"relay","prefix":"team","models":[{"name":"scale-upstream","alias":"scale-native"}]}]`)
+			io.WriteString(writer, `[{"name":"relay","base-url":"https://relay.example.test/v1","prefix":"team","models":[{"name":"scale-upstream","alias":"scale-native"}]}]`)
 		default:
 			if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
 				io.WriteString(writer, `[]`)
@@ -341,7 +341,7 @@ func TestModelSquareNativeDefaultsRespectPrefixAndExclusions(t *testing.T) {
 		case "/v8/management/credentials":
 			io.WriteString(writer, `{"files":[]}`)
 		case "/v8/management/config/api-keys/codex":
-			io.WriteString(writer, `[{"name":"codex-1","prefix":"team","excluded-models":["*-mini"],"keys":[{"api-key":"private-native-key"}]}]`)
+			io.WriteString(writer, `[{"name":"codex-1","base-url":"https://codex.example.test/v1","prefix":"team","excluded-models":["*-mini"],"keys":[{"api-key":"private-native-key"}]}]`)
 		case "/v8/management/config/api-keys/openai-compatibility":
 			io.WriteString(writer, `[]`)
 		case "/v8/management/routing/model-definitions/codex":
@@ -389,7 +389,7 @@ func TestModelSquareRefreshDistinguishesMissingDefinitionsFromFailedReads(t *tes
 				case "/v8/management/credentials":
 					io.WriteString(writer, `{"files":[{"provider":"deepseek","models":[{"id":"plugin-model"}]}]}`)
 				case "/v8/management/config/api-keys/codex":
-					io.WriteString(writer, `[{"name":"codex-1","keys":[{"api-key":"first-fixture"},{"api-key":"second-fixture"}]}]`)
+					io.WriteString(writer, `[{"name":"codex-1","base-url":"https://codex.example.test/v1","keys":[{"api-key":"first-fixture"},{"api-key":"second-fixture"}]}]`)
 				case "/v8/management/routing/model-definitions/codex":
 					definitionReads.Add(1)
 					writer.WriteHeader(int(definitionStatus.Load()))

@@ -22,6 +22,14 @@
     {
       "keys": [
         {
+          "api-key": "dup"
+        }
+      ],
+      "name": "g-2"
+    },
+    {
+      "keys": [
+        {
           "api-key": "other",
           "prefix": " Team "
         }

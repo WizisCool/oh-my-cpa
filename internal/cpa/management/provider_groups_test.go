@@ -1200,3 +1200,275 @@ func TestUpdateConfigAPIKeysCodexHTTPToWebsocketsExplicitFalsePin(t *testing.T) 
 		}
 	})
 }
+
+func TestWholeFamilyWritesPreserveRuntimeFilteredStoredGroupsAndKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("gemini_duplicate_preserved_across_edit_routing_delete_and_empty_write", func(t *testing.T) {
+		stored := `[
+			{"name":"g-1","keys":[{"api-key":"dup","auth_index":"a"}]},
+			{"name":"g-2","keys":[{"api-key":"dup","auth_index":"a","operator-note":"keep-me"}]},
+			{"name":"g-3","keys":[{"api-key":"other","auth_index":"b"}]}
+		]`
+		gateway := &groupsGateway{family: string(ConfigFamilyGemini), stored: stored}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyGemini)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 2 || entries[0].APIKey != "dup" || entries[1].APIKey != "other" {
+			t.Fatalf("unexpected runtime-aligned gemini entries: %+v", entries)
+		}
+
+		// Routing / status edit via ConfigAPIKeysChange must keep g-2 intact.
+		cloned := CloneConfigAPIKeys(entries)
+		priority := 9
+		cloned[1].Priority = &priority
+		cloned[1].ExcludedModels = SetExcludedAll(cloned[1].ExcludedModels, true)
+		change, err := ConfigAPIKeysChange(ConfigFamilyGemini, cloned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantRouting := decodeGroups(t, `[
+			{"name":"g-1","keys":[{"api-key":"dup"}]},
+			{"name":"g-2","keys":[{"api-key":"dup","operator-note":"keep-me"}]},
+			{"name":"g-3","keys":[{"api-key":"other","priority":9,"excluded-models":["*"]}]}
+		]`)
+		if !reflect.DeepEqual(change.Value, wantRouting) {
+			t.Fatalf("ConfigAPIKeysChange dropped filtered duplicate:\n got: %#v\nwant: %#v", change.Value, wantRouting)
+		}
+
+		// Deleting sibling g-3 must keep g-2 intact.
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyGemini, entries[:1]); err != nil {
+			t.Fatal(err)
+		}
+		wantAfterDelete := decodeGroups(t, `[
+			{"name":"g-1","keys":[{"api-key":"dup"}]},
+			{"name":"g-2","keys":[{"api-key":"dup","operator-note":"keep-me"}]}
+		]`)
+		if !reflect.DeepEqual(gateway.written, wantAfterDelete) {
+			t.Fatalf("deleting sibling dropped filtered duplicate:\n got: %#v\nwant: %#v", gateway.written, wantAfterDelete)
+		}
+
+		// Deleting all visible entries must still preserve hidden g-2 instead of removing the family.
+		gateway.written = nil
+		gateway.removed = false
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyGemini, nil); err != nil {
+			t.Fatal(err)
+		}
+		wantOnlyHidden := decodeGroups(t, `[
+			{"name":"g-2","keys":[{"api-key":"dup","operator-note":"keep-me"}]}
+		]`)
+		if gateway.removed || !reflect.DeepEqual(gateway.written, wantOnlyHidden) {
+			t.Fatalf("emptying visible list removed hidden duplicate: removed=%v written=%#v want=%#v", gateway.removed, gateway.written, wantOnlyHidden)
+		}
+	})
+
+	t.Run("claude_stored_only_row_does_not_drift_indices_and_survives_writes", func(t *testing.T) {
+		stored := `[
+			{"name":"hidden","keys":[{"api-key":"","operator-setting":true}]},
+			{"name":"team","base-url":"https://relay.test","priority":3,"keys":[
+				{"api-key":"first","auth_index":"a1"},
+				{"api-key":"second","auth_index":"a2"}
+			]}
+		]`
+		gateway := &groupsGateway{family: string(ConfigFamilyClaude), stored: stored}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyClaude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 2 || entries[0].APIKey != "first" || entries[1].APIKey != "second" {
+			t.Fatalf("stored-only claude row drifted active indices: %+v", entries)
+		}
+
+		entries[1].ExcludedModels = SetExcludedAll(entries[1].ExcludedModels, true)
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyClaude, entries); err != nil {
+			t.Fatal(err)
+		}
+		want := decodeGroups(t, `[
+			{"name":"hidden","keys":[{"api-key":"","operator-setting":true}]},
+			{"name":"team","base-url":"https://relay.test","priority":3,"keys":[
+				{"api-key":"first"},
+				{"api-key":"second","excluded-models":["*"]}
+			]}
+		]`)
+		if !reflect.DeepEqual(gateway.written, want) {
+			t.Fatalf("whole-family claude write dropped stored-only row:\n got: %#v\nwant: %#v", gateway.written, want)
+		}
+
+		// Adding a brand-new entry when only the stored-only group exists preserves it too.
+		onlyHiddenGateway := &groupsGateway{
+			family: string(ConfigFamilyClaude),
+			stored: `[{"name":"claude-1","keys":[{"api-key":"","operator-setting":true}]}]`,
+		}
+		onlyHiddenClient := newGroupsClient(t, onlyHiddenGateway)
+		emptyEntries, err := onlyHiddenClient.EditableConfigAPIKeys(context.Background(), ConfigFamilyClaude)
+		if err != nil || len(emptyEntries) != 0 {
+			t.Fatalf("expected 0 visible entries for stored-only family, got %d err=%v", len(emptyEntries), err)
+		}
+		if err := onlyHiddenClient.UpdateConfigAPIKeys(context.Background(), ConfigFamilyClaude, []ConfigAPIKey{{APIKey: "fresh-key"}}); err != nil {
+			t.Fatal(err)
+		}
+		wantAppended := decodeGroups(t, `[
+			{"name":"claude-1","keys":[{"api-key":"","operator-setting":true}]},
+			{"name":"claude-2","keys":[{"api-key":"fresh-key"}]}
+		]`)
+		if !reflect.DeepEqual(onlyHiddenGateway.written, wantAppended) {
+			t.Fatalf("appending onto stored-only family dropped hidden group or collided on name:\n got: %#v\nwant: %#v", onlyHiddenGateway.written, wantAppended)
+		}
+	})
+
+	t.Run("mixed_group_preserves_hidden_key_settings_on_edit_split_and_delete", func(t *testing.T) {
+		stored := `[{
+			"name":"team",
+			"priority":3,
+			"keys":[
+				{"api-key":"","operator-note":"placeholder"},
+				{"api-key":"live-key","auth_index":"a1"}
+			]
+		}]`
+		gateway := &groupsGateway{family: string(ConfigFamilyClaude), stored: stored}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyClaude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].APIKey != "live-key" {
+			t.Fatalf("unexpected mixed-group editable entries: %+v", entries)
+		}
+
+		// Editing visible key priority must keep group priority 3 for the hidden key.
+		edited := CloneConfigAPIKeys(entries)
+		p := 7
+		edited[0].Priority = &p
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyClaude, edited); err != nil {
+			t.Fatal(err)
+		}
+		wantEdited := decodeGroups(t, `[{
+			"name":"team",
+			"priority":3,
+			"keys":[
+				{"api-key":"","operator-note":"placeholder"},
+				{"api-key":"live-key","priority":7}
+			]
+		}]`)
+		if !reflect.DeepEqual(gateway.written, wantEdited) {
+			t.Fatalf("mixed-group edit mutated or dropped hidden key:\n got: %#v\nwant: %#v", gateway.written, wantEdited)
+		}
+
+		// Moving the visible key out via base-url keeps the original group for the hidden key.
+		split := CloneConfigAPIKeys(entries)
+		split[0].BaseURL = "https://custom.test"
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyClaude, split); err != nil {
+			t.Fatal(err)
+		}
+		wantSplit := decodeGroups(t, `[
+			{"name":"team-2","base-url":"https://custom.test","priority":3,"keys":[{"api-key":"live-key"}]},
+			{"name":"team","priority":3,"keys":[{"api-key":"","operator-note":"placeholder"}]}
+		]`)
+		if !reflect.DeepEqual(gateway.written, wantSplit) {
+			t.Fatalf("mixed-group split dropped hidden key:\n got: %#v\nwant: %#v", gateway.written, wantSplit)
+		}
+	})
+
+	t.Run("all_families_filter_cpa_omitted_rows_and_preserve_them_on_write", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			family      ConfigKeyFamily
+			stored      string
+			wantVisible []string
+		}{
+			{
+				name:   "codex_missing_base_url",
+				family: ConfigFamilyCodex,
+				stored: `[
+					{"name":"incomplete","keys":[{"api-key":"no-url"}]},
+					{"name":"active","base-url":"https://codex.test/v1","keys":[{"api-key":"live","auth_index":"c1"}]}
+				]`,
+				wantVisible: []string{"live"},
+			},
+			{
+				name:   "xai_missing_base_url",
+				family: ConfigFamilyXAI,
+				stored: `[
+					{"name":"incomplete","keys":[{"api-key":"no-url"}]},
+					{"name":"active","base-url":"https://xai.test/v1","keys":[{"api-key":"live","auth_index":"x1"}]}
+				]`,
+				wantVisible: []string{"live"},
+			},
+			{
+				name:   "meta_blank_and_dca_prefix",
+				family: ConfigFamilyMeta,
+				stored: `[
+					{"name":"oauth-token","keys":[{"api-key":"dca:oauth-only"},{"api-key":""}]},
+					{"name":"active","keys":[{"api-key":"sk-meta-live","auth_index":"m1"}]}
+				]`,
+				wantVisible: []string{"sk-meta-live"},
+			},
+			{
+				name:   "vertex_blank_and_duplicate",
+				family: ConfigFamilyVertex,
+				stored: `[
+					{"name":"empty","base-url":"https://vertex.test","keys":[{"api-key":""}]},
+					{"name":"first","base-url":"https://vertex.test","keys":[{"api-key":"vk1","auth_index":"v1"}]},
+					{"name":"dup","base-url":"https://vertex.test","keys":[{"api-key":"vk1","auth_index":"v1"}]}
+				]`,
+				wantVisible: []string{"vk1"},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				gateway := &groupsGateway{family: string(tc.family), stored: tc.stored}
+				client := newGroupsClient(t, gateway)
+				entries, err := client.EditableConfigAPIKeys(context.Background(), tc.family)
+				if err != nil {
+					t.Fatal(err)
+				}
+				gotKeys := make([]string, len(entries))
+				for i, e := range entries {
+					gotKeys[i] = e.APIKey
+				}
+				if !reflect.DeepEqual(gotKeys, tc.wantVisible) {
+					t.Fatalf("visible keys = %v, want %v", gotKeys, tc.wantVisible)
+				}
+				if err := client.UpdateConfigAPIKeys(context.Background(), tc.family, entries); err != nil {
+					t.Fatal(err)
+				}
+				want := stripAuthIndexesFromGroups(decodeGroups(t, tc.stored))
+				if !reflect.DeepEqual(gateway.written, want) {
+					t.Fatalf("write did not preserve filtered stored groups:\n got: %#v\nwant: %#v", gateway.written, want)
+				}
+			})
+		}
+
+		// OpenAI-compatibility drops entries missing base-url at runtime and preserves them on write.
+		oaiStored := `[
+			{"name":"incomplete","keys":[{"api-key":"k0"}]},
+			{"name":"active","base-url":"https://oai.test/v1","keys":[{"api-key":"k1","auth_index":"o1"}]}
+		]`
+		oaiGateway := &groupsGateway{family: "openai-compatibility", stored: oaiStored}
+		oaiClient := newGroupsClient(t, oaiGateway)
+		oaiEntries, err := oaiClient.EditableOpenAICompatibility(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(oaiEntries) != 1 || oaiEntries[0].Name != "active" {
+			t.Fatalf("unexpected openai-compatibility entries: %+v", oaiEntries)
+		}
+		oaiEntries[0].Disabled = true
+		if err := oaiClient.UpdateOpenAICompatibility(context.Background(), oaiEntries); err != nil {
+			t.Fatal(err)
+		}
+		wantOAI := decodeGroups(t, `[
+			{"name":"incomplete","keys":[{"api-key":"k0"}]},
+			{"name":"active","base-url":"https://oai.test/v1","disabled":true,"keys":[{"api-key":"k1"}]}
+		]`)
+		if !reflect.DeepEqual(oaiGateway.written, wantOAI) {
+			t.Fatalf("openai-compatibility write dropped stored-only group:\n got: %#v\nwant: %#v", oaiGateway.written, wantOAI)
+		}
+	})
+}

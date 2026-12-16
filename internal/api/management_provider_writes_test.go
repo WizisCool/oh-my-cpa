@@ -233,7 +233,7 @@ func TestProviderStatusToggleRefreshesPricing(t *testing.T) {
 	fixture.handler.SetPricing(priceSync)
 
 	fixture.state.mu.Lock()
-	fixture.state.codexProviders = []map[string]any{{"api-key": "sk-codex-first", "auth-index": "c-1"}}
+	fixture.state.codexProviders = []map[string]any{{"api-key": "sk-codex-first", "base-url": "https://codex.example.test/v1", "auth-index": "c-1"}}
 	fixture.state.mu.Unlock()
 
 	resp, payload := doJSON(t, fixture.client, http.MethodPatch,
@@ -302,18 +302,18 @@ func TestProviderStatusToggleChecksIdentityBeforeWriting(t *testing.T) {
 
 	state.mu.Lock()
 	state.codexProviders = []map[string]any{
-		{"api-key": "sk-codex-first", "auth-index": "c-1"},
-		{"api-key": "sk-codex-second", "auth-index": "c-2"},
+		{"api-key": "sk-codex-first", "base-url": "https://codex.example.test/v1", "auth-index": "c-1"},
+		{"api-key": "sk-codex-second", "base-url": "https://codex.example.test/v1", "auth-index": "c-2"},
 	}
 	state.mu.Unlock()
 
 	// The click was on position 1, which was c-2 when the operator saw it.
 	// Position 1 is now c-1, because a provider ahead of it was removed.
 	state.mu.Lock()
-	state.codexProviders = []map[string]any{{"api-key": "sk-codex-first", "auth-index": "c-1"}}
+	state.codexProviders = []map[string]any{{"api-key": "sk-codex-first", "base-url": "https://codex.example.test/v1", "auth-index": "c-1"}}
 	state.mu.Unlock()
 	state.mu.Lock()
-	state.codexProviders = append(state.codexProviders, map[string]any{"api-key": "sk-codex-third", "auth-index": "c-3"})
+	state.codexProviders = append(state.codexProviders, map[string]any{"api-key": "sk-codex-third", "base-url": "https://codex.example.test/v1", "auth-index": "c-3"})
 	state.mu.Unlock()
 
 	before := countProviderWrites(state)
