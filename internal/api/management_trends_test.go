@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
@@ -2177,20 +2178,22 @@ func TestTrendsQuotaResetsRechargeCardsAndAccountSwitch(t *testing.T) {
 
 	// 1. Credential replacement (OwnerFingerprint changes on the same auth_index):
 	//    Old account hit 80%; new account started at 10% and rose to 20% over 1h -> rate ~10%/h.
+	ownerOldFP := headerCredentialIdentity(management.AuthFile{Name: "owner.json", Type: "codex", Provider: "codex", Email: "old@example.test"})
+	ownerNewFP := headerCredentialIdentity(management.AuthFile{Name: "owner.json", Type: "codex", Provider: "codex"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "owner-old", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: "acct-old",
+		ID: "owner-old", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: ownerOldFP,
 		ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
 	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(80), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "owner-new-1", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: "acct-new",
+		ID: "owner-new-1", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: ownerNewFP,
 		ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
 	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(10), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "owner-new-2", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: "acct-new",
+		ID: "owner-new-2", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: ownerNewFP,
 		ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
 	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(20), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "owner-new-3", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: "acct-new",
+		ID: "owner-new-3", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: ownerNewFP,
 		ObservedAtMS: now.UnixMilli(),
 	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(30), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 

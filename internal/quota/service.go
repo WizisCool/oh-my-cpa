@@ -1,14 +1,17 @@
 package quota
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -152,12 +155,104 @@ func hasStoredQuotaCredential(file management.AuthFile) bool {
 	return !file.RuntimeOnly && strings.TrimSpace(file.Name) != "" && strings.TrimSpace(file.AuthIndex) != ""
 }
 
-// Meta and Copilot require a stored token distinct from CPA's inference token.
-// CPA's /v8/management/credentials/download addresses files only by name (not by
-// runtime auth_index or an immutable revision/ETag), and stored auth JSON files
-// do not embed runtime auth_index. Verify optional email agreement when both the
-// listing and the downloaded file carry one (each reader also checks provider
-// type), decode only the requested fields, and keep download errors out of snapshots.
+func normalizeOptionalJSONRaw(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	return string(trimmed)
+}
+
+func jsonStringOrInt(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(trimmed, &text) == nil {
+		return strings.TrimSpace(text)
+	}
+	var number int64
+	if json.Unmarshal(trimmed, &number) == nil {
+		return strconv.FormatInt(number, 10)
+	}
+	return ""
+}
+
+func copilotFilenameAccountID(name string) (string, bool) {
+	base := strings.TrimSpace(name)
+	if idx := strings.LastIndexAny(base, "/\\"); idx >= 0 {
+		base = base[idx+1:]
+	}
+	lower := strings.ToLower(base)
+	if !strings.HasPrefix(lower, "copilot-") || !strings.HasSuffix(lower, ".json") {
+		return "", false
+	}
+	digits := base[len("copilot-") : len(base)-len(".json")]
+	if digits == "" {
+		return "", false
+	}
+	for _, r := range digits {
+		if r < '0' || r > '9' {
+			return "", false
+		}
+	}
+	return digits, true
+}
+
+func sameQuotaCredentialInstance(expected, live management.AuthFile) bool {
+	if live.Disabled || live.RuntimeOnly {
+		return false
+	}
+	if strings.TrimSpace(live.AuthIndex) != strings.TrimSpace(expected.AuthIndex) ||
+		strings.TrimSpace(live.Name) != strings.TrimSpace(expected.Name) ||
+		strings.TrimSpace(live.ID) != strings.TrimSpace(expected.ID) ||
+		DetectProvider(live.Type, live.Provider) != DetectProvider(expected.Type, expected.Provider) ||
+		!strings.EqualFold(strings.TrimSpace(live.Email), strings.TrimSpace(expected.Email)) ||
+		strings.TrimSpace(live.Account) != strings.TrimSpace(expected.Account) ||
+		strings.TrimSpace(live.Label) != strings.TrimSpace(expected.Label) {
+		return false
+	}
+	return normalizeOptionalJSONRaw(live.CreatedAt) == normalizeOptionalJSONRaw(expected.CreatedAt) &&
+		normalizeOptionalJSONRaw(live.UpdatedAt) == normalizeOptionalJSONRaw(expected.UpdatedAt) &&
+		normalizeOptionalJSONRaw(live.ModTime) == normalizeOptionalJSONRaw(expected.ModTime)
+}
+
+func (s *Service) verifyLiveQuotaCredential(ctx context.Context, file management.AuthFile, provider string) error {
+	targetIndex := strings.TrimSpace(file.AuthIndex)
+	if targetIndex == "" || s.client == nil {
+		return fmt.Errorf("%s quota credential changed during refresh", provider)
+	}
+	filesResp, err := s.client.AuthFiles(ctx)
+	if err != nil {
+		return fmt.Errorf("%s quota credential verification failed", provider)
+	}
+	var matched *management.AuthFile
+	matches := 0
+	for i := range filesResp.Files {
+		candidate := filesResp.Files[i]
+		if strings.TrimSpace(candidate.AuthIndex) != targetIndex {
+			continue
+		}
+		matches++
+		if matches == 1 {
+			c := candidate
+			matched = &c
+		}
+	}
+	if matches != 1 || matched == nil || !sameQuotaCredentialInstance(file, *matched) {
+		return fmt.Errorf("%s quota credential changed during refresh", provider)
+	}
+	return nil
+}
+
+// Meta and built-in Copilot require a stored token distinct from CPA's inference
+// token. CPA's /v8/management/credentials/download addresses files only by name
+// (not by runtime auth_index or an immutable revision/ETag), and stored auth JSON
+// files do not embed runtime auth_index. Re-verify the live CPA listing entry
+// after download, bind downloaded type/email/Copilot identity fields against the
+// listing, decode only the requested fields, and keep sensitive errors out of
+// snapshots.
 func (s *Service) readQuotaCredential(ctx context.Context, file management.AuthFile, provider string, dst any) error {
 	if !hasStoredQuotaCredential(file) {
 		return fmt.Errorf("%s quota requires a stored credential file and auth index", provider)
@@ -171,17 +266,56 @@ func (s *Service) readQuotaCredential(ctx context.Context, file management.AuthF
 		return fmt.Errorf("%s quota credential download failed", provider)
 	}
 	defer clear(raw)
-	if fileEmail := strings.TrimSpace(file.Email); fileEmail != "" {
-		var identity struct {
-			Email string `json:"email"`
+	if err := s.verifyLiveQuotaCredential(ctx, file, provider); err != nil {
+		return err
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return fmt.Errorf("invalid %s quota credential file", provider)
+	}
+	var meta struct {
+		Type      string          `json:"type"`
+		Email     string          `json:"email"`
+		Username  string          `json:"username"`
+		AccountID json.RawMessage `json:"account_id"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	if err := decoder.Decode(&meta); err != nil {
+		return fmt.Errorf("invalid %s quota credential file", provider)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("invalid %s quota credential file", provider)
+	}
+	expectedProvider := DetectProvider(provider, "")
+	if strings.TrimSpace(meta.Type) == "" || DetectProvider(meta.Type, "") != expectedProvider {
+		return fmt.Errorf("%s quota credential type mismatch", provider)
+	}
+	fileEmail := strings.TrimSpace(file.Email)
+	downloadedEmail := strings.TrimSpace(meta.Email)
+	if fileEmail != "" && downloadedEmail != "" && !strings.EqualFold(fileEmail, downloadedEmail) {
+		return fmt.Errorf("%s quota credential identity mismatch", provider)
+	}
+	if fileEmail == "" && downloadedEmail != "" {
+		if fileAccount := strings.TrimSpace(file.Account); strings.Contains(fileAccount, "@") && !strings.EqualFold(fileAccount, downloadedEmail) {
+			return fmt.Errorf("%s quota credential identity mismatch", provider)
 		}
-		if json.Unmarshal(raw, &identity) == nil {
-			if downloadedEmail := strings.TrimSpace(identity.Email); downloadedEmail != "" && !strings.EqualFold(fileEmail, downloadedEmail) {
+	}
+	if expectedProvider == "copilot" {
+		// Label is not user-editable in OMC (management_auth_file_fields.go); CPA
+		// projects Copilot's stored username onto file.Label.
+		if fileLabel := strings.TrimSpace(file.Label); fileLabel != "" {
+			if downloadedUsername := strings.TrimSpace(meta.Username); downloadedUsername != "" && !strings.EqualFold(fileLabel, downloadedUsername) {
+				return fmt.Errorf("%s quota credential identity mismatch", provider)
+			}
+		}
+		if downloadedAccountID := jsonStringOrInt(meta.AccountID); downloadedAccountID != "" {
+			if expectedID, ok := copilotFilenameAccountID(file.Name); ok && expectedID != downloadedAccountID {
 				return fmt.Errorf("%s quota credential identity mismatch", provider)
 			}
 		}
 	}
-	if json.Unmarshal(raw, dst) != nil {
+	if json.Unmarshal(trimmed, dst) != nil {
 		return fmt.Errorf("invalid %s quota credential file", provider)
 	}
 	return nil
@@ -285,7 +419,7 @@ func DetectProvider(fileType, provider string) string {
 // cannot tell them apart either. That trade-off is pre-existing quota-detection
 // behaviour, not something the auto-pause capability should out-guess.
 func CapabilitiesForFile(file management.AuthFile) QuotaCapabilities {
-	if isPluginQuotaFile(file) {
+	if IsPluginQuotaFile(file) {
 		return pluginQuotaCapabilities()
 	}
 	provider := DetectProvider(file.Type, file.Provider)
@@ -496,9 +630,9 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 	var claudePlanOnFailure *QuotaPlan
 
 	// Plugin-provided credentials resolve through the installed plugin list
-	// rather than the built-in readers below; built-ins win even when a plugin
-	// also advertises quota for the same provider.
-	if isPluginQuotaFile(file) {
+	// rather than the built-in readers below; built-ins listed in
+	// builtInQuotaProviders win even when a plugin also advertises quota.
+	if IsPluginQuotaFile(file) {
 		pluginID, err := s.pluginQuotaTarget(ctx, file)
 		if err != nil {
 			fetchErr = err

@@ -350,6 +350,9 @@ func TestRefreshNowWaitsForEventsToBecomeQueryable(t *testing.T) {
 	t.Parallel()
 	store := newStore(t)
 	upstream := newFakeUpstream()
+	// Bar the start-up poll until this test installs its batch so the initial
+	// background pull cannot steal records before RefreshNow runs.
+	upstream.holdPops()
 	config := syncConfig(ModeHTTPPull)
 	runner, err := NewRunner("default", upstream, store, nil, nil, config)
 	if err != nil {
@@ -365,10 +368,9 @@ func TestRefreshNowWaitsForEventsToBecomeQueryable(t *testing.T) {
 	}
 	startRunner(t, runner)
 	waitForMode(t, runner, ModeHTTPPull)
+	upstream.waitForHeldPop(t)
 
-	upstream.mu.Lock()
-	upstream.httpBatches = [][]string{{usagePayload("queryable-1"), usagePayload("queryable-2")}}
-	upstream.mu.Unlock()
+	upstream.releasePops([][]string{{}, {usagePayload("queryable-1"), usagePayload("queryable-2")}})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

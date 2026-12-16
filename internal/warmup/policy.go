@@ -762,8 +762,12 @@ func ValidateTask(input TaskInput) error {
 	}
 	switch input.Trigger.Kind {
 	case "window":
-		if strings.TrimSpace(input.Trigger.Window) == "" {
+		window := strings.TrimSpace(input.Trigger.Window)
+		if window == "" {
 			return errors.New("missing_window")
+		}
+		if strings.EqualFold(window, "copilot_premium") {
+			return errors.New("invalid_window")
 		}
 	case "daily":
 		if _, _, ok := ParseClock(input.Trigger.Time); !ok {

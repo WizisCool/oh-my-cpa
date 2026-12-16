@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 )
 
 // Automatic quota refresh bounds. The interval is a floor and a ceiling on how often a
@@ -166,6 +168,7 @@ type WindowReset struct {
 // AutoRefreshCandidate is what the scheduler knows about one credential at a tick.
 type AutoRefreshCandidate struct {
 	Provider             string
+	IsPluginQuota        bool
 	IsDisabled           bool
 	IsSupported          bool
 	LastObservedAtMS     int64 // zero when the credential has never been read
@@ -189,12 +192,25 @@ type AutoRefreshCandidate struct {
 	IsNearAutoPause  bool
 }
 
-// IsAutoRefreshProvider reports whether the scheduler may read a provider on its own.
+// IsAutoRefreshProvider reports whether the scheduler may read a built-in provider
+// on its own.
 //
-// Meta exchanges a stored DCA token for a key. Copilot reads the stored GitHub OAuth
-// token. Both downloads require a credential-specific audit before the read.
+// Meta exchanges a stored DCA token for a key. Built-in Copilot reads the stored
+// GitHub OAuth token. Both downloads require a credential-specific audit before
+// the read.
 func IsAutoRefreshProvider(provider string) bool {
 	return provider != "meta" && provider != "copilot"
+}
+
+// IsAutoRefreshFile reports whether the scheduler may read a credential on its own.
+// Plugin-hosted credentials (including Copilot credentials served by a CPA quota
+// plugin) query CPA's plugin quota endpoint without downloading stored credential
+// files and remain eligible for automatic refresh.
+func IsAutoRefreshFile(file management.AuthFile) bool {
+	if IsPluginQuotaFile(file) {
+		return true
+	}
+	return IsAutoRefreshProvider(DetectProvider(file.Type, file.Provider))
 }
 
 // AutoRefreshTrigger decides whether a credential is due for an automatic read.
@@ -212,7 +228,7 @@ func AutoRefreshTrigger(settings AutoRefreshSettings, candidate AutoRefreshCandi
 	// Clearing a cooldown is not a read: it needs no probe and exchanges no key, so it
 	// applies to every enabled credential. A due reset read still goes first, because a
 	// read that finds capacity releases the cooldown as well.
-	isReadable := candidate.IsSupported && IsAutoRefreshProvider(candidate.Provider) && candidate.ReadBackoffUntilMS <= nowMS
+	isReadable := candidate.IsSupported && (candidate.IsPluginQuota || IsAutoRefreshProvider(candidate.Provider)) && candidate.ReadBackoffUntilMS <= nowMS
 	if isReadable && settings.IsRefreshOnResetEnabled && candidate.LastObservedAtMS > 0 {
 		graceMS := AUTO_REFRESH_RESET_GRACE.Milliseconds()
 		checkReset := func(resetAtMS, observedAtMS int64) bool {

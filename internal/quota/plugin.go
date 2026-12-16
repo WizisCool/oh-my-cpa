@@ -14,12 +14,14 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pluginregistry"
 )
 
-// builtInQuotaProviders are the credentials with a dedicated quota reader in
-// RefreshCredentialQuota. A plugin card is generic by definition: built-ins win
-// even when a plugin also advertises quota for the same provider.
+// builtInQuotaProviders are the credentials whose built-in reader always takes
+// precedence over a plugin advertisement in RefreshCredentialQuota. Copilot is
+// intentionally excluded so CPA plugin-hosted Copilot credentials keep using
+// their plugin quota endpoint (without downloading GitHub OAuth tokens), while
+// unadvertised Copilot credentials fall back to the built-in Premium reader.
 var builtInQuotaProviders = map[string]bool{
 	"codex": true, "claude": true, "antigravity": true, "kimi": true,
-	"xai": true, "meta": true, "devin": true, "google-ultra": true, "copilot": true,
+	"xai": true, "meta": true, "devin": true, "google-ultra": true,
 }
 
 // pluginQuotaCapabilities is what a plugin-provided credential supports: live
@@ -34,18 +36,18 @@ func pluginQuotaCapabilities() QuotaCapabilities {
 	}
 }
 
-// isPluginQuotaFile reports a credential whose quota comes from a plugin: a
-// non-built-in provider carrying CPA's quota advertisement (`supports_quota` /
-// `quota_provider`, or a declarative `quota_probe` that resolves to an explicit
-// unsupported message instead of a fetch).
-func isPluginQuotaFile(file management.AuthFile) bool {
+// IsPluginQuotaFile reports a credential whose quota comes from a plugin: a
+// non-built-in provider carrying CPA's quota advertisement (`supports_quota`,
+// `quota_provider`, `quota_plugin_id`, or a declarative `quota_probe` that
+// resolves to an explicit unsupported message instead of a fetch).
+func IsPluginQuotaFile(file management.AuthFile) bool {
 	if builtInQuotaProviders[DetectProvider(file.Type, file.Provider)] {
 		return false
 	}
 	if len(nonNullJSON(file.QuotaProbe)) > 0 {
 		return true
 	}
-	return file.SupportsQuota || strings.TrimSpace(file.QuotaProvider) != ""
+	return file.SupportsQuota || strings.TrimSpace(file.QuotaProvider) != "" || strings.TrimSpace(file.QuotaPluginID) != ""
 }
 
 func nonNullJSON(raw json.RawMessage) json.RawMessage {
@@ -136,7 +138,7 @@ func (s *Service) fetchPluginQuota(ctx context.Context, pluginID, authIndex stri
 // same quota owner selection as a live read. Older CPA versions report only
 // quota_provider; consult the plugin catalog only for the known WorkBuddy family.
 func RestorePluginQuotaAvailability(file management.AuthFile, windows []QuotaWindow, plugins func() []management.PluginItem) {
-	if len(windows) == 0 || !isPluginQuotaFile(file) || slices.ContainsFunc(windows, func(w QuotaWindow) bool { return w.IsDisplayOnly }) {
+	if len(windows) == 0 || !IsPluginQuotaFile(file) || slices.ContainsFunc(windows, func(w QuotaWindow) bool { return w.IsDisplayOnly }) {
 		return // New snapshots already carry the roles observed on their live read.
 	}
 	id := strings.TrimSpace(file.QuotaPluginID)

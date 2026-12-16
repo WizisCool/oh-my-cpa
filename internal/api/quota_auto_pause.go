@@ -634,15 +634,16 @@ func (h *Handler) processAutoPauseSignals(ctx context.Context, batch map[string]
 	h.processAutoPauseSignalsWithState(ctx, batch, settings, client, filesByIndex, claims, snapshots, attempts, false)
 }
 
-func (h *Handler) hasNewerAcceptedSnapshot(ctx context.Context, authIndex string, observationMS int64, snapshots map[string]repository.QuotaSnapshotRecord) bool {
-	if observationMS <= 0 {
+func (h *Handler) hasNewerAcceptedSnapshot(ctx context.Context, file management.AuthFile, observationMS int64, snapshots map[string]repository.QuotaSnapshotRecord) bool {
+	authIndex := strings.TrimSpace(file.AuthIndex)
+	if authIndex == "" || observationMS <= 0 {
 		return false
 	}
 	if h.quotaAutoPause.hasNewerAcceptedEvidence(authIndex, observationMS) {
 		return true
 	}
 	if snapshots != nil {
-		if latest, ok := snapshots[authIndex]; ok && latest.ObservedAtMS > observationMS {
+		if latest, ok := snapshots[authIndex]; ok && snapshotMatchesFile(file, latest) && latest.ObservedAtMS > observationMS {
 			return true
 		}
 		return false
@@ -655,7 +656,7 @@ func (h *Handler) hasNewerAcceptedSnapshot(ctx context.Context, authIndex string
 		return false
 	}
 	latest, ok := fetched[authIndex]
-	return ok && latest.ObservedAtMS > observationMS
+	return ok && snapshotMatchesFile(file, latest) && latest.ObservedAtMS > observationMS
 }
 
 func (h *Handler) processAutoPauseSignalsWithFiles(
@@ -745,7 +746,7 @@ func (h *Handler) processAutoPauseSignalsWithState(
 				h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
 				continue
 			}
-			if isRetry && h.hasNewerAcceptedSnapshot(ctx, authIndex, item.timestampMS, snapshots) {
+			if isRetry && h.hasNewerAcceptedSnapshot(ctx, file, item.timestampMS, snapshots) {
 				h.quotaAutoPause.clearDirtyUpTo(authIndex, item.timestampMS)
 				continue
 			}
@@ -779,8 +780,7 @@ func (h *Handler) processAutoPauseSignalsWithState(
 		}
 
 		if item.is429 {
-			provider := quota.DetectProvider(file.Type, file.Provider)
-			if !quota.IsAutoRefreshProvider(provider) || !quota.CapabilitiesForFile(file).RefreshSupported {
+			if !quota.IsAutoRefreshFile(file) || !quota.CapabilitiesForFile(file).RefreshSupported {
 				continue
 			}
 			if gate := h.quotaReadGates.forFile(file); gate != nil && gate.scheduledReadAt(authIndex) > nowMS {
@@ -792,7 +792,7 @@ func (h *Handler) processAutoPauseSignalsWithState(
 			if svc == nil {
 				svc = h.newQuotaService(client)
 			}
-			prior := h.loadPriorNormalizedQuota(ctx, authIndex)
+			prior := h.loadPriorNormalizedQuota(ctx, file)
 			refreshed, rErr := h.refreshAutomaticQuotaReading(ctx, svc, file, prior)
 			if rErr != nil || refreshed == nil || refreshed.IsDeferred {
 				continue
@@ -890,6 +890,17 @@ func credentialAutoPauseIdentity(file management.AuthFile) (provider, accountID 
 	id := strings.TrimSpace(file.ID)
 	email := strings.ToLower(strings.TrimSpace(file.Email))
 	acct := strings.TrimSpace(file.Account)
+	if provider == "copilot" {
+		// Copilot credentials typically omit email/account and project GitHub's
+		// username into Label. Include normalized Label for Copilot only so
+		// existing owner fingerprints for other providers stay stable.
+		label := strings.ToLower(strings.TrimSpace(file.Label))
+		if chatgptAcct == "" && id == "" && email == "" && acct == "" && label == "" {
+			return provider, ""
+		}
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s", chatgptAcct, id, email, acct, label)))
+		return provider, "sha256:" + hex.EncodeToString(sum[:16])
+	}
 	if chatgptAcct == "" && id == "" && email == "" && acct == "" {
 		return provider, ""
 	}
@@ -1106,7 +1117,7 @@ func (h *Handler) applyQuotaAutoPause(
 			if snapErr != nil {
 				return snapErr
 			}
-			if latest, ok := snapshots[authIndex]; ok && latest.ObservedAtMS > observationMS {
+			if latest, ok := snapshots[authIndex]; ok && snapshotMatchesFile(live, latest) && latest.ObservedAtMS > observationMS {
 				return errAutoPauseStateMismatch
 			}
 		}
@@ -1615,7 +1626,7 @@ func (h *Handler) reconcileExtendedAutoPause(ctx context.Context, live managemen
 		return true, err
 	}
 	snapshot, ok := snapshots[index]
-	if !ok || snapshot.Provider != current.Provider || snapshot.ObservedAtMS < current.UpdatedAtMS {
+	if !ok || !snapshotMatchesFile(live, snapshot) || snapshot.ObservedAtMS < current.UpdatedAtMS {
 		return false, nil
 	}
 	raw, isStored, err := h.repo.GetPreference(ctx, repository.PreferenceQuotaAutoPause)

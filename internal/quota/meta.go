@@ -90,7 +90,7 @@ func (s *Service) fetchMetaQuota(ctx context.Context, file management.AuthFile, 
 		return nil, nil, err
 	}
 	token := strings.TrimSpace(credential.DcaToken)
-	if (credential.Type != "" && DetectProvider(credential.Type, "") != "meta") || !strings.HasPrefix(token, "dca:") || len(token) <= 4 || strings.ContainsFunc(token, func(character rune) bool { return unicode.IsSpace(character) || unicode.IsControl(character) }) {
+	if DetectProvider(credential.Type, "") != "meta" || !strings.HasPrefix(token, "dca:") || len(token) <= 4 || strings.ContainsFunc(token, func(character rune) bool { return unicode.IsSpace(character) || unicode.IsControl(character) }) {
 		return nil, nil, errors.New("Meta quota credential is missing a valid DCA token")
 	}
 	headers := map[string]string{"Accept": "application/json", "Content-Type": "application/json", "Authorization": "Bearer " + token, "x-api-version": "1.0.0"}

@@ -12,11 +12,13 @@ independent model pool to state complete positive capacity. That release is
 credential-wide, so it is withheld while any model on the credential is still resting.
 Claude quota reads serialize and respect `Retry-After` backoff.
 Global automatic quota refreshes (scheduled sweeps and post-reset reads) skip
-Meta Muse and GitHub Copilot; both download their stored credential token from
+Meta Muse and built-in GitHub Copilot; both download their stored credential token from
 CPA only after a fail-closed per-credential audit and dispatch the upstream
 probe (`api.meta.ai` or `api.github.com`) through CPA's `api-call` endpoint.
+Copilot credentials advertised by a CPA quota plugin continue using CPA's plugin
+quota endpoint (including automatic refreshes) without downloading stored tokens.
 An operator-configured Meta window warmup task may still perform an audited
-Meta quota read after reset; GitHub Copilot quota refreshes only on manual
+Meta quota read after reset; built-in GitHub Copilot quota refreshes only on manual
 request.
 Codex and Claude credentials also update their standard account-level quota
 windows and reset instants in real time from upstream response headers carried

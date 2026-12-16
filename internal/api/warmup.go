@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -49,7 +50,8 @@ type warmupRuntime struct {
 	// fileModels caches one credential's model list by file name, because a catalog build
 	// asks for the same credential twice: once for the account and again for the provider scan.
 	fileModels map[string]warmupModelCacheEntry
-	// refreshBackoff holds the auth indices whose quota read failed, until the next attempt.
+	// refreshBackoff holds failed credential identities (auth_index + owner fingerprint)
+	// until their next warmup quota read attempt.
 	refreshBackoff map[string]time.Time
 	// aliasRules caches the OAuth model aliases CPA applies: one entry per credential file, read
 	// by downloading it, and the provider-wide map under globalAliasCacheKey. Both the warmup
@@ -334,12 +336,15 @@ func (h *Handler) warmupStoredCatalog(ctx context.Context, tasks []warmup.Task) 
 		return catalog
 	}
 	resolver := h.newStoredWarmupTargetResolver(ctx)
-	type target struct{ provider, authIndex, name string }
+	type target struct {
+		provider, authIndex, name string
+		file                      *management.AuthFile
+	}
 	targets := make([]target, 0, len(tasks))
 	targetPos := make(map[string]int, len(tasks))
 	indices := make([]string, 0, len(tasks))
 	for _, task := range tasks {
-		provider, idx, name := resolver.resolve(task)
+		provider, idx, name, file := resolver.resolve(task)
 		if idx == "" {
 			continue
 		}
@@ -348,10 +353,13 @@ func (h *Handler) warmupStoredCatalog(ctx context.Context, tasks []warmup.Task) 
 			if taskAccount := strings.TrimSpace(task.Account); taskAccount != "" && targets[pos].name == targets[pos].authIndex {
 				targets[pos].name = taskAccount
 			}
+			if targets[pos].file == nil && file != nil {
+				targets[pos].file = file
+			}
 			continue
 		}
 		targetPos[key] = len(targets)
-		targets = append(targets, target{provider: provider, authIndex: idx, name: firstNonEmpty(name, idx)})
+		targets = append(targets, target{provider: provider, authIndex: idx, name: firstNonEmpty(name, idx), file: file})
 		indices = append(indices, idx)
 	}
 	if len(targets) == 0 {
@@ -361,7 +369,7 @@ func (h *Handler) warmupStoredCatalog(ctx context.Context, tasks []warmup.Task) 
 	byProvider := make(map[string][]warmup.CatalogAccount)
 	providers := make([]string, 0)
 	for _, entry := range targets {
-		windows, snapshotAt := warmupAccountWindows(entry.provider, entry.authIndex, snapshots)
+		windows, snapshotAt := warmupAccountWindows(entry.provider, entry.authIndex, entry.file, snapshots)
 		if _, ok := byProvider[entry.provider]; !ok {
 			providers = append(providers, entry.provider)
 		}
@@ -394,6 +402,7 @@ type storedLiveAuthFile struct {
 	authIndex string
 	name      string
 	provider  string
+	file      management.AuthFile
 }
 
 func (h *Handler) newStoredWarmupTargetResolver(ctx context.Context) *storedWarmupTargetResolver {
@@ -431,6 +440,7 @@ func (h *Handler) newStoredWarmupTargetResolver(ctx context.Context) *storedWarm
 				authIndex: idx,
 				name:      firstNonEmpty(strings.TrimSpace(file.Name), idx),
 				provider:  provider,
+				file:      file,
 			}
 			r.liveByIndex[idx] = append(r.liveByIndex[idx], entry)
 			r.liveByName[entry.name] = append(r.liveByName[entry.name], entry)
@@ -449,7 +459,7 @@ func (r *storedWarmupTargetResolver) ensureStored() []repository.StoredOAuthIden
 	return r.stored
 }
 
-func (r *storedWarmupTargetResolver) resolve(task warmup.Task) (provider, authIndex, name string) {
+func (r *storedWarmupTargetResolver) resolve(task warmup.Task) (provider, authIndex, name string, file *management.AuthFile) {
 	taskProvider := strings.ToLower(strings.TrimSpace(task.Provider))
 	taskIdx := strings.TrimSpace(task.AuthIndex)
 	taskAccount := strings.TrimSpace(task.Account)
@@ -458,28 +468,30 @@ func (r *storedWarmupTargetResolver) resolve(task warmup.Task) (provider, authIn
 	if r.hasLiveFiles {
 		if taskIdx != "" {
 			if matches := filterLiveAuthFilesByProvider(r.liveByIndex[taskIdx], taskProvider); len(matches) == 1 {
-				return firstNonEmpty(taskProvider, matches[0].provider), matches[0].authIndex, matches[0].name
+				live := matches[0].file
+				return firstNonEmpty(taskProvider, matches[0].provider), matches[0].authIndex, matches[0].name, &live
 			}
 		}
 		if taskAccount != "" {
 			if matches := filterLiveAuthFilesByProvider(r.liveByName[taskAccount], taskProvider); len(matches) == 1 {
-				return firstNonEmpty(taskProvider, matches[0].provider), matches[0].authIndex, matches[0].name
+				live := matches[0].file
+				return firstNonEmpty(taskProvider, matches[0].provider), matches[0].authIndex, matches[0].name, &live
 			}
 		}
 		// When live files are loaded and neither index nor account matches any live credential,
 		// avoid attaching a deleted or ambiguous credential's snapshot.
-		return taskProvider, "", taskAccount
+		return taskProvider, "", taskAccount, nil
 	}
 
 	// 2. Otherwise fall back to locally persisted SQLite identities (discovered_resources, then archived_credentials).
 	stored := r.ensureStored()
 	if len(stored) > 0 && taskAccount != "" {
 		if resolved, ok := resolveStoredOAuthIdentity(stored, taskProvider, taskIdx, taskAccount); ok {
-			return firstNonEmpty(taskProvider, warmupStoredProvider(resolved)), resolved.AuthIndex, taskAccount
+			return firstNonEmpty(taskProvider, warmupStoredProvider(resolved)), resolved.AuthIndex, taskAccount, nil
 		}
 	}
 
-	return taskProvider, taskIdx, firstNonEmpty(taskAccount, taskIdx)
+	return taskProvider, taskIdx, firstNonEmpty(taskAccount, taskIdx), nil
 }
 
 func filterLiveAuthFilesByProvider(files []storedLiveAuthFile, provider string) []storedLiveAuthFile {
@@ -688,7 +700,7 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 	if c, err := h.capabilityClient(ctx); err == nil {
 		client = c
 	}
-	catalog, _ := h.warmupCatalogWithFiles(ctx, client)
+	catalog, filesByIndex := h.warmupCatalogWithFiles(ctx, client)
 	if account := findCatalogAccount(&catalog, warmup.Task{Provider: input.Provider, AuthIndex: input.AuthIndex, Account: input.Account}); account != nil {
 		if input.AuthIndex == "" {
 			input.AuthIndex = account.AuthIndex
@@ -699,6 +711,25 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 	}
 	if input.Account == "" {
 		input.Account = input.AuthIndex
+	}
+	var targetFile *management.AuthFile
+	if input.AuthIndex != "" {
+		if f, ok := filesByIndex[input.AuthIndex]; ok {
+			targetFile = &f
+		}
+	}
+	if targetFile == nil && input.Account != "" {
+		for _, candidate := range filesByIndex {
+			if firstNonEmpty(strings.TrimSpace(candidate.Name), strings.TrimSpace(candidate.AuthIndex)) == input.Account &&
+				(input.Provider == "" || warmupProvider(candidate) == input.Provider) {
+				f := candidate
+				targetFile = &f
+				break
+			}
+		}
+	}
+	if err := h.validateWarmupWindowTarget(ctx, client, input, targetFile); err != nil {
+		return warmup.StateView{}, err
 	}
 
 	now := h.now().UTC()
@@ -760,6 +791,56 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 	}
 	h.publishStateSync(warmupStateScope)
 	return h.buildWarmupStateView(ctx, &catalog)
+}
+
+func (h *Handler) validateWarmupWindowTarget(ctx context.Context, client *management.Client, input warmup.TaskInput, targetFile *management.AuthFile) error {
+	if input.Trigger.Kind != "window" {
+		return nil
+	}
+	windowID := strings.TrimSpace(input.Trigger.Window)
+	if strings.EqualFold(windowID, "copilot_premium") {
+		return errors.New("invalid_window")
+	}
+	// Built-in Copilot only exposes a manual, display-only Premium allowance and
+	// must never persist a window-triggered warmup task. Plugin-hosted Copilot
+	// credentials may keep window warmup on their non-display-only plugin windows.
+	if targetFile != nil {
+		if quota.DetectProvider(targetFile.Type, targetFile.Provider) == "copilot" && !quota.IsPluginQuotaFile(*targetFile) {
+			return errors.New("invalid_window_target")
+		}
+	} else if quota.DetectProvider("", input.Provider) == "copilot" {
+		return errors.New("invalid_window_target")
+	}
+	authIndex := strings.TrimSpace(input.AuthIndex)
+	if authIndex == "" && targetFile != nil {
+		authIndex = strings.TrimSpace(targetFile.AuthIndex)
+	}
+	if h.repo != nil && authIndex != "" {
+		if snapshots, err := h.repo.GetLatestQuotaSnapshots(ctx, []string{authIndex}); err == nil {
+			if snapshot, ok := snapshots[authIndex]; ok {
+				matches := false
+				if targetFile != nil {
+					matches = snapshotMatchesFile(*targetFile, snapshot)
+				} else {
+					matches = snapshot.Provider == "" || snapshot.Provider == quota.DetectProvider("", input.Provider)
+				}
+				if matches && snapshot.WindowsJSON != "" && snapshot.WindowsJSON != "[]" {
+					var windows []quota.QuotaWindow
+					if json.Unmarshal([]byte(snapshot.WindowsJSON), &windows) == nil {
+						if targetFile != nil && client != nil {
+							quota.RestorePluginQuotaAvailability(*targetFile, windows, quotaSnapshotPlugins(ctx, client))
+						}
+						for _, w := range windows {
+							if strings.EqualFold(strings.TrimSpace(w.ID), windowID) && w.IsDisplayOnly {
+								return errors.New("invalid_window")
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func isWarmupTaskTargetChanged(existing, saved warmup.Task) bool {
@@ -1129,25 +1210,25 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 		if !ok || file.Disabled || file.Unavailable {
 			continue
 		}
-		if h.warmupRefreshBackoffActive(authIndex, now) {
+		if h.warmupRefreshBackoffActive(file, now) {
 			continue
 		}
 		if warmup.NeedsWindowQuotaRefresh(task, account, marksMap[task.ID], now) {
 			refreshedIndices[authIndex] = struct{}{}
 			switch h.refreshWarmupQuota(ctx, client, file) {
 			case warmupQuotaRefreshed:
-				h.clearWarmupRefreshBackoff(authIndex)
+				h.clearWarmupRefreshBackoff(file)
 				refreshedAny = true
 			case warmupQuotaDeferred:
 				// Provider Retry-After or per-credential read gate deferred the request without an
 				// upstream failure; let the gate's own deadline govern when reading resumes.
 			case warmupQuotaFailed:
-				h.deferWarmupRefresh(authIndex, now)
+				h.deferWarmupRefresh(file, now)
 			}
 		}
 	}
 	if refreshedAny {
-		h.refreshWarmupCatalogSnapshots(ctx, &catalog)
+		h.refreshWarmupCatalogSnapshots(ctx, &catalog, filesByIndex)
 	}
 
 	now = h.now().UTC()
@@ -1257,22 +1338,26 @@ const (
 
 func (h *Handler) refreshWarmupQuota(ctx context.Context, client *management.Client, file management.AuthFile) warmupQuotaRefreshOutcome {
 	service := h.newQuotaService(client)
-	prior := h.loadPriorNormalizedQuota(ctx, file.AuthIndex)
-	read := h.refreshAutomaticQuotaReading
+	prior := h.loadPriorNormalizedQuota(ctx, file)
 	isMeta := quota.DetectProvider(file.Type, file.Provider) == "meta"
 	// An operator-configured Meta window task needs a fresh reading after
-	// reset. Its key exchange requires admission on every read.
+	// reset. Its key exchange requires admission on every read, and post-read
+	// side effects wait until the fail-closed outcome audit lands.
+	var (
+		reading       *quota.NormalizedQuota
+		attemptedAtMS int64
+		err           error
+	)
 	if isMeta {
 		if err := h.auditQuotaReadWithoutRequest(ctx, file, "warmup"); err != nil {
 			return warmupQuotaFailed
 		}
-		read = h.refreshQuotaReading
-	}
-	reading, err := read(ctx, service, file, prior)
-	if isMeta {
+		reading, attemptedAtMS, err = h.refreshQuotaReadingWithAttempt(ctx, service, file, prior)
 		if auditErr := h.recordQuotaReadOutcomeWithoutRequest(ctx, file, "warmup", reading, err); auditErr != nil {
 			return warmupQuotaFailed
 		}
+	} else {
+		reading, err = h.refreshAutomaticQuotaReading(ctx, service, file, prior)
 	}
 	if err != nil || reading == nil {
 		return warmupQuotaFailed
@@ -1283,22 +1368,28 @@ func (h *Handler) refreshWarmupQuota(ctx context.Context, client *management.Cli
 	if isUsable, _ := quota.ReadOutcome(reading, nil); !isUsable {
 		return warmupQuotaFailed
 	}
-	if h.persistNormalizedQuotaSnapshotForFile(ctx, file, reading) != nil {
+	if h.commitQuotaReadAfterAudit(ctx, service, file, reading, attemptedAtMS) != nil {
 		return warmupQuotaFailed
 	}
 	return warmupQuotaRefreshed
 }
 
-func (h *Handler) warmupRefreshBackoffActive(authIndex string, now time.Time) bool {
+func warmupRefreshBackoffKey(file management.AuthFile) string {
+	return strings.TrimSpace(file.AuthIndex) + "\x00" + headerCredentialIdentity(file)
+}
+
+func (h *Handler) warmupRefreshBackoffActive(file management.AuthFile, now time.Time) bool {
+	key := warmupRefreshBackoffKey(file)
 	h.warmupRuntime.mu.Lock()
 	defer h.warmupRuntime.mu.Unlock()
-	until, ok := h.warmupRuntime.refreshBackoff[authIndex]
+	until, ok := h.warmupRuntime.refreshBackoff[key]
 	return ok && now.Before(until)
 }
 
 // deferWarmupRefresh records a failed read; the expired entries it drops on the way keep the
 // map as small as the credentials that currently fail.
-func (h *Handler) deferWarmupRefresh(authIndex string, now time.Time) {
+func (h *Handler) deferWarmupRefresh(file management.AuthFile, now time.Time) {
+	backoffKey := warmupRefreshBackoffKey(file)
 	h.warmupRuntime.mu.Lock()
 	defer h.warmupRuntime.mu.Unlock()
 	if h.warmupRuntime.refreshBackoff == nil {
@@ -1309,13 +1400,14 @@ func (h *Handler) deferWarmupRefresh(authIndex string, now time.Time) {
 			delete(h.warmupRuntime.refreshBackoff, key)
 		}
 	}
-	h.warmupRuntime.refreshBackoff[authIndex] = now.Add(warmupRefreshBackoff)
+	h.warmupRuntime.refreshBackoff[backoffKey] = now.Add(warmupRefreshBackoff)
 }
 
-func (h *Handler) clearWarmupRefreshBackoff(authIndex string) {
+func (h *Handler) clearWarmupRefreshBackoff(file management.AuthFile) {
+	key := warmupRefreshBackoffKey(file)
 	h.warmupRuntime.mu.Lock()
 	defer h.warmupRuntime.mu.Unlock()
-	delete(h.warmupRuntime.refreshBackoff, authIndex)
+	delete(h.warmupRuntime.refreshBackoff, key)
 }
 
 func (h *Handler) warmupCatalogWithFiles(ctx context.Context, client *management.Client) (warmup.Catalog, map[string]management.AuthFile) {
@@ -1472,7 +1564,7 @@ func (h *Handler) buildWarmupCatalogAccount(
 	upstream := h.warmupModelUpstreams(ctx, client, file, models)
 	models = warmup.FilterWarmupModels(models, upstream)
 	autoModel := h.pickWarmupAutoModel(ctx, provider, models, upstream)
-	windows, snapshotAt := warmupAccountWindows(provider, idx, snapshots)
+	windows, snapshotAt := warmupAccountWindows(provider, idx, &file, snapshots)
 	return warmup.CatalogAccount{
 		AuthIndex:     idx,
 		Name:          firstNonEmpty(strings.TrimSpace(file.Name), idx),
@@ -1491,7 +1583,7 @@ func (h *Handler) buildWarmupCatalogAccount(
 // refreshWarmupCatalogSnapshots reloads only the local SQLite quota windows for
 // accounts already in catalog after a background quota refresh, avoiding a
 // redundant CPA credential sweep in the same round.
-func (h *Handler) refreshWarmupCatalogSnapshots(ctx context.Context, catalog *warmup.Catalog) {
+func (h *Handler) refreshWarmupCatalogSnapshots(ctx context.Context, catalog *warmup.Catalog, filesByIndex map[string]management.AuthFile) {
 	if catalog == nil || h.repo == nil {
 		return
 	}
@@ -1514,13 +1606,27 @@ func (h *Handler) refreshWarmupCatalogSnapshots(ctx context.Context, catalog *wa
 		provider := catalog.Providers[pIdx].Provider
 		for aIdx := range catalog.Providers[pIdx].Accounts {
 			acc := &catalog.Providers[pIdx].Accounts[aIdx]
-			acc.Windows, acc.SnapshotAt = warmupAccountWindows(provider, acc.AuthIndex, snapshots)
+			var filePtr *management.AuthFile
+			if f, ok := filesByIndex[acc.AuthIndex]; ok {
+				fileCopy := f
+				filePtr = &fileCopy
+			}
+			acc.Windows, acc.SnapshotAt = warmupAccountWindows(provider, acc.AuthIndex, filePtr, snapshots)
 		}
 	}
 }
 
-func warmupAccountWindows(provider, authIndex string, snapshots map[string]repository.QuotaSnapshotRecord) ([]warmup.QuotaWindow, string) {
+func warmupAccountWindows(provider, authIndex string, file *management.AuthFile, snapshots map[string]repository.QuotaSnapshotRecord) ([]warmup.QuotaWindow, string) {
 	snapshot, hasSnapshot := snapshots[authIndex]
+	if hasSnapshot {
+		if file != nil {
+			if !snapshotMatchesFile(*file, snapshot) {
+				hasSnapshot = false
+			}
+		} else if snapProvider := strings.TrimSpace(snapshot.Provider); snapProvider != "" && provider != "" && snapProvider != provider {
+			hasSnapshot = false
+		}
+	}
 	windows := make([]warmup.QuotaWindow, 0)
 	snapshotAt := ""
 	if hasSnapshot {

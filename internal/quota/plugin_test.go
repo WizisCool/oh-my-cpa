@@ -17,33 +17,86 @@ func pluginTestItems() []management.PluginItem {
 	}
 }
 
-// Built-ins win even when a plugin also advertises quota for the same provider:
-// a Codex credential carrying CPA's quota advertisement stays on its reader.
+// Built-ins listed in builtInQuotaProviders win even when a plugin also advertises
+// quota for the same provider. Copilot is deliberately outside that map so a
+// plugin-hosted Copilot credential keeps using CPA's plugin quota path instead of
+// downloading GitHub OAuth tokens.
 func TestIsPluginQuotaFilePrefersBuiltIn(t *testing.T) {
 	t.Parallel()
 	for _, builtIn := range []management.AuthFile{
 		{Type: "codex", Provider: "codex", SupportsQuota: true, QuotaProvider: "codex"},
-		{Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProvider: "copilot"},
+		{Type: "meta", Provider: "meta", SupportsQuota: true, QuotaProvider: "meta"},
 	} {
-		if isPluginQuotaFile(builtIn) {
-			t.Fatalf("isPluginQuotaFile(%s) = true, want false", builtIn.Type)
+		if IsPluginQuotaFile(builtIn) {
+			t.Fatalf("IsPluginQuotaFile(%s) = true, want false", builtIn.Type)
 		}
 	}
 	for _, plugin := range []management.AuthFile{
 		{Type: "codebuddy", Provider: "codebuddy", SupportsQuota: true, QuotaProvider: "codebuddy"},
 		{Type: "custom-copilot", Provider: "custom-copilot", SupportsQuota: true, QuotaProvider: "custom-copilot"},
+		{Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProvider: "copilot"},
+		{Type: "copilot", Provider: "copilot", QuotaPluginID: "copilot-quota-plugin"},
+		{Type: "copilot", Provider: "copilot", QuotaProbe: json.RawMessage(`{"kind":"declarative"}`)},
 	} {
-		if !isPluginQuotaFile(plugin) {
-			t.Fatalf("isPluginQuotaFile(%s) = false, want true", plugin.Type)
+		if !IsPluginQuotaFile(plugin) {
+			t.Fatalf("IsPluginQuotaFile(%+v) = false, want true", plugin)
 		}
 	}
-	plain := management.AuthFile{Type: "codebuddy", Provider: "codebuddy"}
-	if isPluginQuotaFile(plain) {
-		t.Fatal("isPluginQuotaFile without advertisement = true, want false")
+	for _, plain := range []management.AuthFile{
+		{Type: "codebuddy", Provider: "codebuddy"},
+		{Type: "copilot", Provider: "copilot"},
+	} {
+		if IsPluginQuotaFile(plain) {
+			t.Fatalf("IsPluginQuotaFile(%+v) without advertisement = true, want false", plain)
+		}
 	}
 	probe := management.AuthFile{Type: "codebuddy", QuotaProbe: json.RawMessage(`{"kind":"declarative"}`)}
-	if !isPluginQuotaFile(probe) {
-		t.Fatal("isPluginQuotaFile(probe) = false, want true")
+	if !IsPluginQuotaFile(probe) {
+		t.Fatal("IsPluginQuotaFile(probe) = false, want true")
+	}
+}
+
+func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
+	t.Parallel()
+	file := management.AuthFile{
+		AuthIndex:     "copilot-plugin-idx",
+		Name:          "copilot-plugin.json",
+		Type:          "copilot",
+		Provider:      "copilot",
+		RuntimeOnly:   true,
+		SupportsQuota: true,
+		QuotaPluginID: "copilot-quota-plugin",
+	}
+	if !CapabilitiesForFile(file).RefreshSupported {
+		t.Fatal("plugin-hosted runtime-only Copilot credential must support refresh")
+	}
+	if !IsAutoRefreshFile(file) {
+		t.Fatal("plugin-hosted Copilot credential must remain eligible for auto-refresh")
+	}
+	var pluginCalled bool
+	client := &storedQuotaClient{
+		download: func(context.Context, string) ([]byte, management.ResponseMeta, error) {
+			t.Fatal("plugin-hosted Copilot must not download stored credential file")
+			return nil, management.ResponseMeta{}, nil
+		},
+	}
+	client.pluginQuotaFn = func(_ context.Context, pluginID, authIndex string) (json.RawMessage, error) {
+		pluginCalled = true
+		if pluginID != "copilot-quota-plugin" || authIndex != file.AuthIndex {
+			t.Fatalf("unexpected plugin target: %q %q", pluginID, authIndex)
+		}
+		return json.RawMessage(`{"groups":[{"displayName":"Copilot","buckets":[{"bucketId":"premium","displayName":"Premium","window":"monthly","remainingFraction":0}]}]}`), nil
+	}
+	client.apiCallFunc = func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
+		t.Fatal("plugin-hosted Copilot must not call GitHub directly")
+		return management.ApiCallResponse{}, nil
+	}
+	reading, err := NewService(client).RefreshCredentialQuota(t.Context(), file, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pluginCalled || reading.Status != "exhausted" || len(reading.Windows) != 1 {
+		t.Fatalf("unexpected plugin-hosted Copilot reading: pluginCalled=%t reading=%+v", pluginCalled, reading)
 	}
 }
 

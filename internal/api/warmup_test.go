@@ -994,35 +994,81 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 		}
 	})
 
-	t.Run("copilot window task never downloads credential or calls GitHub", func(t *testing.T) {
+	t.Run("built-in copilot and display-only window tasks are rejected on create and update", func(t *testing.T) {
 		fixture := &warmupFixture{provider: "copilot", credentialFile: `{"type":"copilot","refresh_token":"private-github"}`}
 		handler := newWarmupHandler(t, fixture)
-		if _, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+
+		// Built-in Copilot rejects window tasks regardless of window ID or enabled state.
+		for _, tc := range []warmup.TaskInput{
+			{Provider: "copilot", AuthIndex: "exact-copilot", Enabled: true, Trigger: warmup.Trigger{Kind: "window", Window: "copilot_premium"}},
+			{Provider: "copilot", AuthIndex: "exact-copilot", Enabled: false, Trigger: warmup.Trigger{Kind: "window", Window: "copilot_premium"}},
+			{Provider: "copilot", AuthIndex: "exact-copilot", Enabled: true, Trigger: warmup.Trigger{Kind: "window", Window: "monthly"}},
+		} {
+			if _, err := handler.saveWarmupTask(ctx, "", tc); err == nil {
+				t.Fatalf("expected saveWarmupTask to reject built-in Copilot window task: %+v", tc)
+			}
+		}
+
+		// Daily tasks on Copilot remain allowed, but updating one into a window task is rejected.
+		created, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
 			Provider: "copilot", AuthIndex: "exact-copilot", Enabled: true,
-			Trigger: warmup.Trigger{Kind: "window", Window: "copilot_premium"},
+			Trigger: warmup.Trigger{Kind: "daily", Time: "08:00", TimeZone: "UTC"},
+		})
+		if err != nil || len(created.Tasks) != 1 {
+			t.Fatalf("expected daily Copilot warmup task to succeed, got state=%+v err=%v", created, err)
+		}
+		if _, err := handler.saveWarmupTask(ctx, created.Tasks[0].ID, warmup.TaskInput{
+			Provider: "copilot", AuthIndex: "exact-copilot", Enabled: true,
+			Trigger: warmup.Trigger{Kind: "window", Window: "monthly"},
+		}); err == nil {
+			t.Fatal("expected updating a Copilot task into a window trigger to be rejected")
+		}
+
+		// Any display-only window on another provider is also rejected.
+		metaFixture := &warmupFixture{provider: "meta", credentialFile: `{"type":"meta","dca_token":"dca:fixture"}`}
+		metaHandler := newWarmupHandler(t, metaFixture)
+		metaFile := management.AuthFile{ID: "meta-file", Name: "meta.json", Type: "meta", Provider: "meta", AuthIndex: "exact-meta"}
+		if err := metaHandler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+			AuthIndex:        "exact-meta",
+			Provider:         "meta",
+			OwnerFingerprint: headerCredentialIdentity(metaFile),
+			Status:           "healthy",
+			WindowsJSON:      `[{"id":"meta_breakdown","label":"Breakdown","kind":"monthly","scope":"standard","remaining_percent":50,"is_display_only":true}]`,
+			ObservedAtMS:     metaHandler.now().UnixMilli(),
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if err := handler.runCredentialWarmupRound(ctx); err != nil {
-			t.Fatal(err)
+		if _, err := metaHandler.saveWarmupTask(ctx, "", warmup.TaskInput{
+			Provider: "meta", AuthIndex: "exact-meta", Enabled: true,
+			Trigger: warmup.Trigger{Kind: "window", Window: "meta_breakdown"},
+		}); err == nil {
+			t.Fatal("expected display-only window warmup task to be rejected")
 		}
-		events, err := handler.repo.ListAuditEvents(ctx, 20)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, event := range events {
-			if event.Action == "quota.refresh" && event.TargetID == "exact-copilot" {
-				t.Fatalf("unexpected Copilot warmup quota audit event: %+v", event)
+
+		// Plugin-hosted Copilot with a non-display-only plugin window remains allowed.
+		pluginServer := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				_, _ = w.Write([]byte(`{"files":[{"id":"copilot-plugin-file","name":"copilot-plugin.json","auth_index":"plugin-copilot","type":"copilot","provider":"copilot","supports_quota":true,"quota_plugin_id":"copilot-quota-plugin"}]}`))
+			case "/v8/management/credentials/models":
+				_, _ = w.Write([]byte(`{"models":[{"id":"gpt-5.4-mini"}]}`))
+			default:
+				_, _ = w.Write([]byte(`{}`))
 			}
-		}
-		fixture.mu.Lock()
-		defer fixture.mu.Unlock()
-		if fixture.usageReads != 0 || fixture.sends != 0 {
-			t.Fatalf("copilot window warmup triggered read/send: usageReads=%d sends=%d", fixture.usageReads, fixture.sends)
+		}))
+		t.Cleanup(pluginServer.Close)
+		pluginFixture := newProviderTestFixture(t)
+		pointPlaygroundAt(t, pluginFixture.handler, pluginServer.URL)
+		if _, err := pluginFixture.handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+			Provider: "copilot", AuthIndex: "plugin-copilot", Enabled: true,
+			Trigger: warmup.Trigger{Kind: "window", Window: "plugin_monthly"},
+		}); err != nil {
+			t.Fatalf("expected plugin-hosted Copilot non-display-only window task to succeed, got %v", err)
 		}
 	})
 
-	t.Run("saved display-only copilot snapshot is excluded from catalog and never triggers inference", func(t *testing.T) {
+	t.Run("pre-existing copilot window task in SQLite never downloads credential or triggers inference", func(t *testing.T) {
 		fixture := &warmupFixture{provider: "copilot", credentialFile: `{"type":"copilot","refresh_token":"private-github"}`}
 		handler := newWarmupHandler(t, fixture)
 		if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
@@ -1041,21 +1087,143 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 		if acc := findCatalogAccount(state.Catalog, warmup.Task{Provider: "copilot", AuthIndex: "exact-copilot"}); acc == nil || len(acc.Windows) != 0 {
 			t.Fatalf("display-only Copilot window leaked into warmup catalog: %+v", acc)
 		}
-		if _, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
-			Provider: "copilot", AuthIndex: "exact-copilot", Enabled: true,
+		// Simulate a legacy/pre-existing row directly in SQLite to confirm runtime defense-in-depth.
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, warmup.Task{
+			ID: "legacy-copilot-window", Name: "Legacy Copilot", Enabled: true,
+			Provider: "copilot", AuthIndex: "exact-copilot", Account: "copilot.json",
 			Trigger: warmup.Trigger{Kind: "window", Window: "copilot_premium"},
-		}); err != nil {
+		}, handler.now().UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
 		if err := handler.runCredentialWarmupRound(ctx); err != nil {
 			t.Fatal(err)
 		}
+		events, err := handler.repo.ListAuditEvents(ctx, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if event.Action == "quota.refresh" && event.TargetID == "exact-copilot" {
+				t.Fatalf("unexpected Copilot warmup quota audit event: %+v", event)
+			}
+		}
 		fixture.mu.Lock()
 		defer fixture.mu.Unlock()
 		if fixture.usageReads != 0 || fixture.sends != 0 {
-			t.Fatalf("display-only copilot snapshot triggered warmup: usageReads=%d sends=%d", fixture.usageReads, fixture.sends)
+			t.Fatalf("pre-existing copilot window task triggered read/send: usageReads=%d sends=%d", fixture.usageReads, fixture.sends)
 		}
 	})
+}
+
+func TestWarmupRefreshBackoffAndCatalogIsolatedAcrossCredentialReplacement(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	now := time.Date(2026, 4, 15, 10, 0, 0, 0, time.UTC)
+
+	var mu sync.Mutex
+	currentFile := management.AuthFile{
+		ID: "meta-id-a", Name: "meta-a.json", AuthIndex: "exact-meta",
+		Type: "meta", Provider: "meta", Email: "alice@example.test",
+	}
+	credentialRaw := `{"type":"meta","email":"alice@example.test","dca_token":"dca:alice"}`
+	usageReads := 0
+
+	cpaServer := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		liveFile := currentFile
+		credRaw := credentialRaw
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/v8/management/credentials":
+			_ = json.NewEncoder(w).Encode(map[string]any{"files": []management.AuthFile{liveFile}})
+		case "/v8/management/credentials/models":
+			_, _ = w.Write([]byte(`{"models":[{"id":"meta-mini"}]}`))
+		case "/v8/management/credentials/download":
+			_, _ = w.Write([]byte(credRaw))
+		case "/v8/management/requests/api-call":
+			mu.Lock()
+			usageReads++
+			mu.Unlock()
+			resetSec := now.Add(4 * time.Hour).Unix()
+			_, _ = fmt.Fprintf(w, `{"status_code":200,"body":{"subs_tier_name":"Muse Pro","is_subs_active":true,"subs_usage":{"window":{"used_percent":20,"window_duration_mins":300,"resets_at":%d},"weekly":{"used_percent":10}}}}`, resetSec)
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	fixture := newProviderTestFixture(t)
+	handler := fixture.handler
+	handler.nowFn = func() time.Time { return now }
+	pointPlaygroundAt(t, handler, cpaServer.URL)
+
+	// Persist Alice's snapshot with her owner fingerprint.
+	if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		AuthIndex:        "exact-meta",
+		Provider:         "meta",
+		OwnerFingerprint: headerCredentialIdentity(currentFile),
+		Status:           "healthy",
+		WindowsJSON:      fmt.Sprintf(`[{"id":"meta_window","label":"5-hour window","scope":"standard","used_percent":25,"remaining_percent":75,"reset_at_ms":%d}]`, now.Add(-2*time.Minute).UnixMilli()),
+		ObservedAtMS:     now.Add(-10 * time.Minute).UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+		Provider: "meta", AuthIndex: "exact-meta", Enabled: true,
+		Trigger: warmup.Trigger{Kind: "window", Window: "meta_window"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Trigger an audit failure on Alice so Alice enters the 5-minute warmup refresh backoff.
+	if _, err := handler.repo.SQL().Exec(`CREATE TRIGGER fail_meta_alice_audit BEFORE INSERT ON audit_events
+		WHEN NEW.action = 'quota.refresh' AND NEW.target_id = 'exact-meta' AND NEW.result = 'attempt'
+		BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.runCredentialWarmupRound(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !handler.warmupRefreshBackoffActive(currentFile, now) {
+		t.Fatal("expected Alice to enter warmup refresh backoff after failed audit")
+	}
+
+	// Restore audit writes and replace exact-meta with Bob without advancing the clock.
+	if _, err := handler.repo.SQL().Exec(`DROP TRIGGER fail_meta_alice_audit`); err != nil {
+		t.Fatal(err)
+	}
+	bobFile := management.AuthFile{
+		ID: "meta-id-b", Name: "meta-b.json", AuthIndex: "exact-meta",
+		Type: "meta", Provider: "meta", Email: "bob@example.test",
+	}
+	mu.Lock()
+	currentFile = bobFile
+	credentialRaw = `{"type":"meta","email":"bob@example.test","dca_token":"dca:bob"}`
+	mu.Unlock()
+
+	// Warmup catalog must not expose Alice's stored window onto Bob.
+	state, err := handler.warmupState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acc := findCatalogAccount(state.Catalog, warmup.Task{Provider: "meta", AuthIndex: "exact-meta"}); acc == nil || len(acc.Windows) != 0 || acc.SnapshotAt != "" {
+		t.Fatalf("warmup catalog leaked Alice's snapshot onto Bob: %+v", acc)
+	}
+
+	// Bob must not inherit Alice's backoff and refreshes immediately in the same minute.
+	if handler.warmupRefreshBackoffActive(bobFile, now) {
+		t.Fatal("Bob unexpectedly inherited Alice's warmup refresh backoff")
+	}
+	if err := handler.runCredentialWarmupRound(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	gotReads := usageReads
+	mu.Unlock()
+	if gotReads != 1 {
+		t.Fatalf("expected Bob to refresh immediately without Alice's backoff, usageReads=%d", gotReads)
+	}
 }
 
 func TestWarmupWindowTriggerIdleAndResetGrace(t *testing.T) {

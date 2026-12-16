@@ -213,6 +213,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 		canAutoPause := caps.AutoPauseSupported && effectivePause.IsActive()
 		candidate := quota.AutoRefreshCandidate{
 			Provider:             quota.DetectProvider(file.Type, file.Provider),
+			IsPluginQuota:        quota.IsPluginQuotaFile(file),
 			IsDisabled:           file.Disabled,
 			IsSupported:          caps.RefreshSupported,
 			LastAttemptAtMS:      lastAttempts[authIndex],
@@ -221,7 +222,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 			DirtyAtMS:            dirtyMap[authIndex],
 		}
 		var prior *quota.NormalizedQuota
-		if snapshot, ok := snapshots[authIndex]; ok {
+		if snapshot, ok := snapshots[authIndex]; ok && snapshotMatchesFile(file, snapshot) {
 			prior = normalizedQuotaFromSnapshot(authIndex, snapshot)
 			candidate.LastObservedAtMS = snapshot.ObservedAtMS
 			candidate.ResetAtMS = quota.WindowResetTimes(prior.Windows)
@@ -270,7 +271,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 			if file.Disabled {
 				continue
 			}
-			if snapshot, ok := snapshots[authIndex]; ok {
+			if snapshot, ok := snapshots[authIndex]; ok && snapshotMatchesFile(file, snapshot) {
 				prior := normalizedQuotaFromSnapshot(authIndex, snapshot)
 				if h.evaluateAutoPauseForReadingWithSettings(ctx, file, prior, pauseSettings, "policy_sync") {
 					round.AutoPaused++

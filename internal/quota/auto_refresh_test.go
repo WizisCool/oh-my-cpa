@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 )
 
 func TestParseAutoRefreshSettingsIsStrict(t *testing.T) {
@@ -113,6 +115,12 @@ func TestAutoRefreshTrigger(t *testing.T) {
 		{"unsupported provider", both, func() AutoRefreshCandidate { c := read(31*minute, 2*minute); c.IsSupported = false; return c }(), AutoRefreshTriggerNone},
 		{"meta is never read on its own", both, func() AutoRefreshCandidate { c := read(31*minute, 2*minute); c.Provider = "meta"; return c }(), AutoRefreshTriggerNone},
 		{"copilot requires a manual read", both, func() AutoRefreshCandidate { c := read(31*minute, 2*minute); c.Provider = "copilot"; return c }(), AutoRefreshTriggerNone},
+		{"plugin-hosted copilot stays eligible for automatic read", both, func() AutoRefreshCandidate {
+			c := read(31*minute, 2*minute)
+			c.Provider = "copilot"
+			c.IsPluginQuota = true
+			return c
+		}(), AutoRefreshTriggerReset},
 		{"failed reset attempt is not repeated", both, func() AutoRefreshCandidate {
 			c := read(3*60*minute, 2*minute)
 			c.LastAttemptAtMS = nowMS - minute/2
@@ -288,5 +296,26 @@ func TestWindowResetTimesSkipsUnstatedResets(t *testing.T) {
 	got := WindowResetTimes([]QuotaWindow{{ID: "a", ResetAtMS: &reset}, {ID: "b"}, {ID: "c", ResetAtMS: &zero}})
 	if len(got) != 1 || got[0] != reset {
 		t.Fatalf("resets = %v, want [42]", got)
+	}
+}
+
+func TestIsAutoRefreshFile(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		file management.AuthFile
+		want bool
+	}{
+		{"built-in codex", management.AuthFile{Type: "codex"}, true},
+		{"built-in meta", management.AuthFile{Type: "meta"}, false},
+		{"built-in meta with plugin flag still stays manual", management.AuthFile{Type: "meta", SupportsQuota: true, QuotaProvider: "meta"}, false},
+		{"built-in copilot", management.AuthFile{Type: "copilot"}, false},
+		{"plugin-hosted copilot", management.AuthFile{Type: "copilot", SupportsQuota: true, QuotaProvider: "copilot"}, true},
+		{"plugin-id copilot", management.AuthFile{Type: "copilot", QuotaPluginID: "copilot-quota"}, true},
+	}
+	for _, tc := range cases {
+		if got := IsAutoRefreshFile(tc.file); got != tc.want {
+			t.Errorf("%s: IsAutoRefreshFile = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

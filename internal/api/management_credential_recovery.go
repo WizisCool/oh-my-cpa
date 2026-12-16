@@ -126,7 +126,8 @@ func (h *Handler) verifyManagementAuthFile(writer http.ResponseWriter, request *
 func (h *Handler) refreshQuotaAfterVerify(request *http.Request, file management.AuthFile, timeout time.Duration) {
 	provider := quota.DetectProvider(file.Type, file.Provider)
 	// Verifying inference does not request access to the stored GitHub OAuth token.
-	if provider == "copilot" {
+	// Plugin-hosted Copilot credentials read via CPA's plugin endpoint instead.
+	if provider == "copilot" && !quota.IsPluginQuotaFile(file) {
 		return
 	}
 	authIndex := strings.TrimSpace(file.AuthIndex)
@@ -150,11 +151,8 @@ func (h *Handler) refreshQuotaAfterVerify(request *http.Request, file management
 			return
 		}
 	}
-	prior := h.loadPriorNormalizedQuota(refreshCtx, authIndex)
+	prior := h.loadPriorNormalizedQuota(refreshCtx, file)
 	refreshed, err := h.refreshQuotaReadingWithoutCooldownRelease(refreshCtx, h.newQuotaService(client), file, prior)
-	if err == nil && refreshed != nil && !refreshed.IsDeferred {
-		_ = h.persistNormalizedQuotaSnapshotForFile(refreshCtx, file, refreshed)
-	}
 	if isMeta {
 		outcome := "success"
 		details := map[string]any{}
@@ -166,6 +164,13 @@ func (h *Handler) refreshQuotaAfterVerify(request *http.Request, file management
 		}
 		outcomeCtx, outcomeCancel := context.WithTimeout(context.WithoutCancel(request.Context()), verifyPostRefreshAuditTimeout)
 		defer outcomeCancel()
-		_ = h.recordAudit(request.WithContext(outcomeCtx), "quota.refresh", "quota", authIndex, outcome, details)
+		if auditErr := h.recordAudit(request.WithContext(outcomeCtx), "quota.refresh", "quota", authIndex, outcome, details); auditErr != nil {
+			// Skip persisting the unaudited Meta reading without failing the
+			// already-completed inference verification response.
+			return
+		}
+	}
+	if err == nil && refreshed != nil && !refreshed.IsDeferred {
+		_ = h.persistNormalizedQuotaSnapshotForFile(refreshCtx, file, refreshed)
 	}
 }

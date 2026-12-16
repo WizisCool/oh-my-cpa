@@ -325,8 +325,9 @@ func (h *Handler) readTrendsQuota(ctx context.Context, providers, indexes []stri
 		}
 		matchedAuths := make([]string, 0, len(authIndexes))
 		for _, index := range authIndexes {
-			provider := quota.DetectProvider(files[index].Type, files[index].Provider)
-			if snap, ok := latestByAuth[index]; ok && snap.Provider != "" {
+			file, hasFile := files[index]
+			provider := quota.DetectProvider(file.Type, file.Provider)
+			if snap, ok := latestByAuth[index]; ok && snap.Provider != "" && (!hasFile || snapshotMatchesFile(file, snap)) {
 				provider = snap.Provider
 			}
 			if trendsMatches(providers, provider) {
@@ -379,6 +380,18 @@ func (h *Handler) readTrendsQuota(ctx context.Context, providers, indexes []stri
 			continue
 		}
 		history := historyByAuth[index]
+		if isLive {
+			// Walk newest-first and stop at the first owner mismatch against the live
+			// credential so replaced accounts at the same auth_index never surface here.
+			matched := make([]repository.QuotaSnapshotRecord, 0, len(history))
+			for _, record := range history {
+				if !snapshotMatchesFile(file, record) {
+					break
+				}
+				matched = append(matched, record)
+			}
+			history = matched
+		}
 		var snapshot repository.QuotaSnapshotRecord
 		hasStoredReading := len(history) > 0
 		if hasStoredReading {

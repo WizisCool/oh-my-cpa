@@ -97,18 +97,12 @@ func TestRunnerShutdownFlushPreservesBufferedItems(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- runner.Run(ctx) }()
 
-	// Wait until subscription is established
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if runner.Status().Mode == ModeSubscribe {
-			break
-		}
-		time.Sleep(1 * time.Millisecond)
-	}
+	// Wait until subscription is established before pushing into the stream buffer.
+	waitForMode(t, runner, ModeSubscribe)
 
-	// Push one payload to the subscription channel
+	// Push one payload to the subscription channel and immediately trigger shutdown;
+	// runSubscribe must drain already-delivered stream messages before exiting.
 	fakeUpstream.push("usage", `{"request_id":"req-shutdown-flush","model":"m"}`)
-	time.Sleep(2 * time.Millisecond)
 
 	// Cancel context to trigger shutdown flush
 	cancel()

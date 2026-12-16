@@ -251,14 +251,15 @@ func (h *Handler) operationsService() *operations.Service {
 				if err := h.auditQuotaReadWithoutRequest(ctx, file, "capability"); err != nil {
 					return operations.Quota{}, errors.New(auditWriteFailedCode)
 				}
-				value, err := h.refreshQuotaReading(ctx, h.newQuotaService(client), file, h.loadPriorNormalizedQuota(ctx, targetIndex))
+				svc := h.newQuotaService(client)
+				value, attemptedAtMS, err := h.refreshQuotaReadingWithAttempt(ctx, svc, file, h.loadPriorNormalizedQuota(ctx, file))
 				if auditErr := h.recordQuotaReadOutcomeWithoutRequest(ctx, file, "capability", value, err); auditErr != nil {
 					return operations.Quota{}, errors.New(auditWriteFailedCode)
 				}
 				if err != nil {
 					return operations.Quota{}, err
 				}
-				if err = h.persistNormalizedQuotaSnapshotForFile(ctx, file, value); err != nil {
+				if err = h.commitQuotaReadAfterAudit(ctx, svc, file, value, attemptedAtMS); err != nil {
 					return operations.Quota{}, err
 				}
 				h.attachQuotaCapacity(ctx, value, h.now().UnixMilli())
