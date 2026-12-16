@@ -433,7 +433,6 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 		store.prune(scope, liveNames)
 
 		aliases := map[string][]OAuthModelAlias{}
-		configKey := ""
 		for _, file := range authResp.Files {
 			if file.Disabled {
 				continue
@@ -444,8 +443,7 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 				errs = append(errs, fmt.Errorf("oauth model aliases: %w", aliasErr))
 			} else {
 				aliases = stored
-				configKey = oauthAliasesConfigKey(aliasMeta, aliases)
-				store.observeConfigKeyIfSeq(scope, configKey, aliasReadSeq)
+				store.observeConfigKeyIfSeq(scope, oauthAliasesConfigKey(aliasMeta, aliases), aliasReadSeq)
 			}
 			hasOAuthAliases = aliasErr == nil
 			break
@@ -465,7 +463,10 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 			needsAliases bool
 		}
 		pending := make([]credentialReadItem, 0, len(authResp.Files))
-		effectiveConfigKey, _ := store.resolveModelsConfigKey(scope, configKey)
+		// Resolve the authoritative config key from the write-sequence-guarded
+		// store rather than reusing aliasMeta's tag directly, so a delayed
+		// pre-write alias read cannot revert the cache key after a newer write.
+		effectiveConfigKey, _ := store.resolveModelsConfigKey(scope, "")
 
 		for i, file := range authResp.Files {
 			if file.Disabled {
@@ -549,7 +550,7 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 							itemWG.Add(2)
 							go func() {
 								defer itemWG.Done()
-								models, _, err := c.cachedAuthFileModels(ctx, item.file, configKey)
+								models, _, err := c.cachedAuthFileModels(ctx, item.file, "")
 								if err != nil {
 									// Named here rather than at the aggregate, because this is the only
 									// place the file the failure belongs to is still in hand.
@@ -572,7 +573,7 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 							continue
 						}
 						if item.needsModels {
-							models, _, err := c.cachedAuthFileModels(ctx, item.file, configKey)
+							models, _, err := c.cachedAuthFileModels(ctx, item.file, "")
 							if err != nil {
 								failures[item.index] = fmt.Errorf("auth-file %q models: %w", item.file.Name, err)
 								continue

@@ -85,7 +85,11 @@ keep base metadata.
 The stored layout is read independently via `GET /v8/management/config.yaml?raw=true`
 before a configuration write. Reads do not migrate it. The first v8 write can make CPA
 convert a legacy file, including reformatting and handling unknown sections; preserve the
-exact pre-write file before asking CPA to do that.
+exact pre-write file before asking CPA to do that. Because CPA v8.0.31–v8.1.28 answer `8`
+on `/v8/management/config/config-version` while ignoring `?raw=true` (returning v8-projected
+YAML alongside the SHA-256 `ETag` of the untouched on-disk bytes), `StoredConfigYAML` verifies
+that a returned SHA-256 `ETag` matches the response body bytes and refuses any mismatch with
+`ErrManagementV8Required` (`cpa_v8_required`) before saving a backup or sending a write.
 
 ## Read and write boundaries
 

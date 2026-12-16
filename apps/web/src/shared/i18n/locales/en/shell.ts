@@ -172,7 +172,7 @@ export default {
   'shell.cpa_v8_required_title': 'Upgrade CPA to v8',
   'shell.cpa_v8_required_desc': 'Connected CLIProxyAPI version is older than v8.1.29; please upgrade to v8.1.29 or later.',
   'shell.cpa_v8_required_compose': 'With the bundled Compose deployment, upgrade CPA like this:',
-  'shell.cpa_v8_required_config': 'CPA v8 reads an existing v7 configuration file as it is. This page lifts on its own once CPA answers as v8.',
+  'shell.cpa_v8_required_config': 'CPA v8 reads an existing v7 configuration file as it is. This page lifts on its own once CPA v8.1.29 or later answers.',
   'shell.logout_failed': 'Sign out failed: {msg}',
   'auth.checking': 'Checking session',
   'auth.connect_failed': 'Cannot reach the auth service',

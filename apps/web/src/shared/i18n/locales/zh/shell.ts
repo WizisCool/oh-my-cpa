@@ -169,7 +169,7 @@ export default {
   'shell.cpa_v8_required_title': '请将 CPA 升级到 v8',
   'shell.cpa_v8_required_desc': '当前 CLIProxyAPI 版本过低，请升级到 v8.1.29 或更高版本。',
   'shell.cpa_v8_required_compose': '使用仓库自带的 Compose 部署时，可以这样升级 CPA：',
-  'shell.cpa_v8_required_config': 'CPA v8 可以直接读取现有的 v7 配置文件。本页会在 CPA 以 v8 身份响应后自动解除。',
+  'shell.cpa_v8_required_config': 'CPA v8 可以直接读取现有的 v7 配置文件。本页会在 CPA 升级到 v8.1.29 或更高版本并响应后自动解除。',
   'shell.logout_failed': '退出登录失败：{msg}',
   'auth.checking': '正在检查登录状态',
   'auth.connect_failed': '无法连接认证服务',

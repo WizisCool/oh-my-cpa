@@ -172,7 +172,7 @@ export default {
   'shell.cpa_v8_required_title': 'Обновите CPA до v8',
   'shell.cpa_v8_required_desc': 'Подключённая версия CLIProxyAPI старее v8.1.29; обновитесь до v8.1.29 или новее.',
   'shell.cpa_v8_required_compose': 'При развёртывании через поставляемый Compose обновите CPA так:',
-  'shell.cpa_v8_required_config': 'CPA v8 читает существующий файл конфигурации v7 как есть. Эта страница исчезнет сама, как только CPA начнёт отвечать как v8.',
+  'shell.cpa_v8_required_config': 'CPA v8 читает существующий файл конфигурации v7 как есть. Эта страница исчезнет сама, как только ответит CPA v8.1.29 или новее.',
   'shell.logout_failed': 'Не удалось выйти: {msg}',
   'auth.checking': 'Проверка сессии',
   'auth.connect_failed': 'Не удалось связаться со службой аутентификации',

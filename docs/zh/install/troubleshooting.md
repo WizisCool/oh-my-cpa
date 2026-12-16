@@ -19,5 +19,5 @@ curl -fsS http://127.0.0.1:8080/api/healthz
 | CPA 启动失败且 `config.yaml` 变成目录 | 首次启动前未创建 `config.yaml` 文件 | 停服删除 `config.yaml/` 目录，重新下载 `cpa.config.example.yaml` 为 `config.yaml` 后启动 |
 | `/api/healthz` 返回 `degraded`（`cpa_connected: false`） | `OMCPA_CPA_BASE_URL` / `OMCPA_CPA_MANAGEMENT_KEY` 有误或 CPA 拒绝远程管理 | 对照[连接现有 CPA](standalone.md#连接现有-cpa) 检查网络与地址，必要时在 CPA `config.yaml` 设置 `management.allow-remote: true` |
 | 登录成功后立刻跳回登录页 | `OMCPA_PUBLIC_URL` 以 `https://` 开头（Cookie 标记 `Secure`），但当前通过 `http://` 访问 | 本地 HTTP 访问请留空 `OMCPA_PUBLIC_URL`，或改由 HTTPS 反代地址访问 |
-| 控制台提示升级 CPA 或管理接口未开启 | CPA 版本低于 v8.1.29 或未配置管理密钥 | 配置 CPA 管理密钥并将 CPA 升级至 v8.1.29 或更高版本 |
+| 控制台提示升级 CPA 或管理接口未开启 | CPA 版本低于 v8.1.29、未配置管理密钥，或运行在 Home 模式（即使已配置管理密钥也会禁用本地管理接口） | 请改用独立部署的 CPA（Home 模式节点无法暴露本地管理接口），配置 CPA 管理密钥并将 CPA 升级至 v8.1.29 或更高版本 |
 | 请求记录长期为空 | 设置了 `OMCPA_USAGE_INGEST_MODE=off`、CPA 未开启统计，或被其他面板抢先消费队列 | 开启 CPA 用量统计并确保仅有一个消费者读取用量队列 |

@@ -247,8 +247,33 @@ func (c *Client) StoredConfigYAML(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	c.observeConfigETagIfSeq(meta.Header.Get("ETag"), readSeq)
+	etag := strings.TrimSpace(meta.Header.Get("ETag"))
+	// CPA v8.0.31-v8.1.28 ignore ?raw=true and return v8-projected YAML while
+	// still tagging the response with the SHA-256 ETag of the untouched on-disk
+	// bytes. Refuse any mismatch before legacy-layout detection or a pre-write
+	// backup can treat transformed YAML as the exact stored file.
+	if isSHA256StrongETag(etag) && !strings.EqualFold(etag, storedConfigVersion(string(data))) {
+		return "", fmt.Errorf("%w: /v8/management/config.yaml?raw=true returned projected YAML instead of raw stored bytes", ErrManagementV8Required)
+	}
+	c.observeConfigETagIfSeq(etag, readSeq)
 	return string(data), nil
+}
+
+// isSHA256StrongETag reports whether tag is a quoted 64-character hex SHA-256
+// strong entity tag matching CPA's stored-file ETag format (`"<sha256-hex>"`).
+func isSHA256StrongETag(tag string) bool {
+	tag = strings.TrimSpace(tag)
+	if len(tag) != 66 || tag[0] != '"' || tag[len(tag)-1] != '"' {
+		return false
+	}
+	for i := 1; i < len(tag)-1; i++ {
+		b := tag[i]
+		isHex := (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+		if !isHex {
+			return false
+		}
+	}
+	return true
 }
 
 // ConfigETagCheckResult summarizes a lightweight conditional probe against CPA's

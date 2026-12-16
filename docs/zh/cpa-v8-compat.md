@@ -19,7 +19,7 @@ OMC 已彻底移除全部非插件 `/v0/management/*` 读取，对应 v8 替代�
 - **v8 门禁**：`internal/cpa/management/v8_gate.go` 直接探测 `/v8/management/config/config-version` 且不再访问 `/v0/management`：`404`/`405`/`501` 报告“管理接口不可用（`cpa_management_disabled`）”，`2xx` 但返回值不为整数 `8` 时报告“版本不兼容（`cpa_v8_required`）”，临时网络错误、`401` 与 `5xx` 不缓存为失败。
 - **插件多入口身份识别**：插件声明的 `oauth_provider_entries` 会映射为各自的登录卡片、品牌图标与发行凭据分组，同时以插件主图标作为回退，确保凭据列表、配额与请求日志中的显示一致。OAuth 登录报错信息经统一脱敏截断（去除回调参数、会话 ID、表单密钥与邮箱，最长 300 字符）后再展示。
 - **插件商店多语言元数据**：目录中的标题与描述按控制台语言精准匹配并保留简繁体差异，未译字段自动回退至基础元数据，而插件 ID、来源信任等级与安装目标不受翻译字段影响。
-- **旧版配置文件无损兼容**：仅读取或浏览页面不会改写 CPA 的旧格式 `config.yaml`；首次在控制台执行配置写入时，OMC 会先通过 `GET /v8/management/config.yaml?raw=true` 完整读取并加密保存原 YAML 备份（支持随时下载恢复），再委托 CPA 完成配置合并与结构升级。
+- **旧版配置文件无损兼容**：仅读取或浏览页面不会改写 CPA 的旧格式 `config.yaml`；首次在控制台执行配置写入时，OMC 会先通过 `GET /v8/management/config.yaml?raw=true` 完整读取并加密保存原 YAML 备份（支持随时下载恢复），再委托 CPA 完成配置合并与结构升级。针对 CPA v8.0.31–v8.1.28 会通过 `/config/config-version` 返回 `8` 但忽略 `?raw=true`（响应体为 v8 投影 YAML 而 `ETag` 仍为原始磁盘字节 SHA-256）的情况，`StoredConfigYAML` 会在保存备份或发起写入前核对返回的 SHA-256 `ETag` 与响应体字节是否一致，不匹配时立即返回 `ErrManagementV8Required`（`cpa_v8_required`）。
 
 ## 读写语义与一致性保障
 

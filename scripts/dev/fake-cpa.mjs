@@ -55,6 +55,21 @@ function groupEntries(family, entries, includeAuthIndex = false) {
   });
 }
 
+function stripAuthIndexesFromGroup(group) {
+  const copy = structuredClone(group);
+  delete copy.auth_index;
+  delete copy['auth-index'];
+  if (Array.isArray(copy.keys)) {
+    for (const key of copy.keys) {
+      if (key && typeof key === 'object') {
+        delete key.auth_index;
+        delete key['auth-index'];
+      }
+    }
+  }
+  return copy;
+}
+
 function attachV8AuthIndexes(family, groups, flatList) {
   const cloned = structuredClone(groups);
   if (family === 'openai-compatibility') {
@@ -334,16 +349,11 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
     }
     if (historical === null) delete document.oauth.providers.codex;
   };
-  const syncOAuthExcludedModelsConfig = () => {
-    if (!isPlainObject(configDoc.oauth)) configDoc.oauth = {};
-    configDoc.oauth['excluded-models'] = structuredClone(oauthExcludedModels);
-  };
   const oauthRequestScopedErrorsStore = () => {
     if (!isPlainObject(configDoc.oauth)) configDoc.oauth = {};
     if (!isPlainObject(configDoc.oauth['request-scoped-errors'])) configDoc.oauth['request-scoped-errors'] = {};
     return configDoc.oauth['request-scoped-errors'];
   };
-  syncOAuthExcludedModelsConfig();
   const mergeConfig = (target, patch) => {
     for (const [key, value] of Object.entries(patch)) {
       if (isPlainObject(value) && isPlainObject(target[key])) mergeConfig(target[key], value);
@@ -355,16 +365,12 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
     const alias = CODEX_BEHAVIOR_ALIASES.find(({ key }) => parts.join('.') === `oauth.providers.codex.${key}`);
     return alias ? [alias.root, 'codex', alias.key] : parts;
   };
-  const renderConfigYaml = () => stringifyYaml(configDoc);
-  let configWriteRev = 0;
-  let rawConfigYaml = `# Stored fixture config (rev 0)\n${renderConfigYaml()}`;
-  const computeConfigETag = (text) => `"${crypto.createHash('sha256').update(text, 'utf8').digest('hex')}"`;
-  const refreshRawConfigYaml = (nextRaw) => {
-    configWriteRev += 1;
-    rawConfigYaml = typeof nextRaw === 'string'
-      ? nextRaw
-      : `# Stored fixture config (rev ${configWriteRev})\n${renderConfigYaml()}`;
-    return computeConfigETag(rawConfigYaml);
+  const storedGroupsForFamily = (family) => {
+    const list = providerLists[family]?.get() ?? [];
+    if (storedProviderGroups.has(family)) {
+      return storedProviderGroups.get(family).map(stripAuthIndexesFromGroup);
+    }
+    return groupEntries(family, list, false);
   };
   const v8GroupsForFamily = (family) => {
     const list = providerLists[family]?.get() ?? [];
@@ -422,6 +428,48 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       plugin.configured = true;
       if (typeof config.enabled === 'boolean') plugin.enabled = config.enabled;
     }
+  };
+  // Synchronize dedicated provider, OAuth, and plugin stores into configDoc
+  // without leaking runtime auth_index values, so rendered and raw YAML stay
+  // consistent after structured writes and deletes.
+  const syncDedicatedStoresToConfigDoc = () => {
+    const apiKeys = {};
+    for (const family of Object.keys(providerLists)) {
+      const groups = storedGroupsForFamily(family);
+      if (groups.length > 0) apiKeys[family] = groups;
+    }
+    if (Object.keys(apiKeys).length > 0) configDoc['api-keys'] = apiKeys;
+    else delete configDoc['api-keys'];
+
+    if (!isPlainObject(configDoc.oauth)) configDoc.oauth = {};
+    if (Object.keys(oauthModelAliases).length > 0) configDoc.oauth['model-alias'] = structuredClone(oauthModelAliases);
+    else delete configDoc.oauth['model-alias'];
+    if (Object.keys(oauthExcludedModels).length > 0) configDoc.oauth['excluded-models'] = structuredClone(oauthExcludedModels);
+    else delete configDoc.oauth['excluded-models'];
+
+    if (!isPlainObject(configDoc.plugins)) configDoc.plugins = {};
+    if (pluginConfigs.size > 0) {
+      configDoc.plugins.configs = Object.fromEntries(
+        Array.from(pluginConfigs.entries(), ([id, cfg]) => [id, structuredClone(cfg)]),
+      );
+    } else {
+      delete configDoc.plugins.configs;
+    }
+  };
+  const renderConfigYaml = () => stringifyYaml(configDoc);
+  syncDedicatedStoresToConfigDoc();
+  let configWriteRev = 0;
+  let rawConfigYaml = `# Stored fixture config (rev 0)\n${renderConfigYaml()}`;
+  const computeConfigETag = (text) => `"${crypto.createHash('sha256').update(text, 'utf8').digest('hex')}"`;
+  const refreshRawConfigYaml = (nextRaw) => {
+    configWriteRev += 1;
+    if (typeof nextRaw === 'string') {
+      rawConfigYaml = nextRaw;
+    } else {
+      syncDedicatedStoresToConfigDoc();
+      rawConfigYaml = `# Stored fixture config (rev ${configWriteRev})\n${renderConfigYaml()}`;
+    }
+    return computeConfigETag(rawConfigYaml);
   };
   const storePlugins = [
     {
@@ -762,7 +810,7 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       return;
     }
     if (settingPath.join('/') === 'oauth/model-alias' && request.method === 'GET') {
-      json(response, 200, oauthModelAliases);
+      json(response, 200, oauthModelAliases, { ETag: computeConfigETag(rawConfigYaml), 'Cache-Control': 'no-store' });
       return;
     }
     if (settingPath[0] === 'oauth' && settingPath[1] === 'model-alias' && settingPath.length === 3 && request.method === 'DELETE') {
@@ -784,7 +832,6 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
         return;
       }
       delete oauthExcludedModels[settingPath[2]];
-      syncOAuthExcludedModelsConfig();
       json(response, 200, { status: 'ok', 'config-version': 8 }, { ETag: refreshRawConfigYaml() });
       return;
     }
@@ -820,6 +867,15 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
         json(response, 200, { status: 'ok', 'config-version': 8 }, { ETag: refreshRawConfigYaml() });
         return;
       }
+      if (request.method === 'DELETE') {
+        if (!pluginConfigs.has(id)) {
+          json(response, 404, { error: 'not_found' });
+          return;
+        }
+        pluginConfigs.delete(id);
+        json(response, 200, { status: 'ok', 'config-version': 8 }, { ETag: refreshRawConfigYaml() });
+        return;
+      }
     }
     if (request.method === 'PATCH' && url.pathname === '/v8/management/config') {
       let patch = {};
@@ -846,7 +902,6 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       for (const [channel, rules] of Object.entries(patch.oauth?.['request-scoped-errors'] ?? {})) {
         oauthRequestScopedErrorsStore()[channel] = structuredClone(rules);
       }
-      syncOAuthExcludedModelsConfig();
       for (const [id, config] of Object.entries(patch.plugins?.configs ?? {})) {
         applyPluginConfig(id, { ...(pluginConfigs.get(id) ?? {}), ...config });
       }
@@ -1196,6 +1251,7 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
         metadata: { name: entry.name, version: entry.version, author: entry.author, github_repository: entry.repository, logo: '', config_fields: [] },
       });
       pluginConfigs.set(id, { enabled: true });
+      refreshRawConfigYaml();
       json(response, 200, { status: 'installed', source_id: entry.source_id, source_name: entry.source_name, id, version: entry.version, install_type: 'github_release', path: `plugins/${id}.so`, plugins_enabled: true, restart_required: false });
       return;
     }
@@ -1204,6 +1260,7 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       const id = decodeURIComponent(pluginDeleteMatch[1]);
       const existed = plugins.delete(id);
       pluginConfigs.delete(id);
+      if (existed) refreshRawConfigYaml();
       json(response, existed ? 200 : 404, existed
         ? { status: 'deleted', id, path: `plugins/${id}.so`, file_deleted: true, configured_removed: true, restart_required: false }
         : { error: 'plugin_not_found', message: 'plugin not found' });

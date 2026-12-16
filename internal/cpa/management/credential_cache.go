@@ -692,10 +692,18 @@ func (c *Client) cachedAuthFileModels(ctx context.Context, file AuthFile, explic
 	}
 	store := c.credentialCache()
 	scope := c.cacheScope()
-	configKey, isStrongConfig := store.resolveModelsConfigKey(scope, explicitConfigKey)
 	gw := store.gateway(scope, true)
+	if gw == nil {
+		models, err := c.AuthFileModels(ctx, name)
+		return models, false, err
+	}
 	now := store.clock()
 	gw.mu.RLock()
+	configKey := explicitConfigKey
+	if configKey == "" {
+		configKey = gw.lastConfigKey
+	}
+	isStrongConfig := strings.HasPrefix(configKey, "etag:")
 	if entry, ok := gw.models[name]; ok && entry.watermark == watermark && now.Before(entry.expiresAt) && (configKey == "" || entry.configKey == configKey) {
 		cached := cloneAuthModels(entry.models)
 		gw.mu.RUnlock()

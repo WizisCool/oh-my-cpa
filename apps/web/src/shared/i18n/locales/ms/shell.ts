@@ -172,7 +172,7 @@ export default {
   "shell.cpa_v8_required_title": "Naik taraf CPA ke v8",
   "shell.cpa_v8_required_desc": "Versi CLIProxyAPI yang disambungkan lebih lama daripada v8.1.29; sila naik taraf ke v8.1.29 atau lebih baharu.",
   "shell.cpa_v8_required_compose": "Dengan pelaksanaan Compose yang disertakan, naik taraf CPA seperti ini:",
-  "shell.cpa_v8_required_config": "CPA v8 membaca fail konfigurasi v7 sedia ada seperti biasa. Halaman ini hilang dengan sendirinya sebaik sahaja CPA menjawab sebagai v8.",
+  "shell.cpa_v8_required_config": "CPA v8 membaca fail konfigurasi v7 sedia ada seperti biasa. Halaman ini hilang dengan sendirinya sebaik sahaja CPA v8.1.29 atau lebih baharu menjawab.",
   "shell.logout_failed": "Log keluar gagal: {msg}",
   "auth.checking": "Sesi menyemak",
   "auth.connect_failed": "Tidak dapat mencapai perkhidmatan pengesahan",

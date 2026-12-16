@@ -1095,3 +1095,117 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndConfigETag(t *testing
 		t.Fatal("pre-deletion in-flight fetch repopulated cache after prune removed credGen")
 	}
 }
+
+func TestListConfiguredModelSnapshotIgnoresDelayedPreWriteAliasETag(t *testing.T) {
+	t.Parallel()
+
+	aliasStarted := make(chan struct{})
+	releaseAlias := make(chan struct{})
+	var (
+		mu         sync.Mutex
+		modelReads atomic.Int32
+		configETag = `"etag-v1"`
+		modelsBody = `{"models":[{"id":"pre-write-model"}]}`
+	)
+	warmedFile := AuthFile{
+		Name:      "acct.json",
+		Provider:  "codex",
+		UpdatedAt: json.RawMessage(`"2026-04-01T00:00:00Z"`),
+	}
+	uncachedFile := AuthFile{
+		Name:      "acct-cold.json",
+		Provider:  "codex",
+		UpdatedAt: json.RawMessage(`"2026-04-01T00:00:00Z"`),
+	}
+
+	server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials":
+			_, _ = w.Write([]byte(`{"files":[{"name":"acct.json","provider":"codex","updated_at":"2026-04-01T00:00:00Z"},{"name":"acct-cold.json","provider":"codex","updated_at":"2026-04-01T00:00:00Z"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/oauth/model-alias":
+			// Hold the first alias read across a concurrent config write so it
+			// returns the stale pre-write ETag after the cache advanced to v2.
+			close(aliasStarted)
+			<-releaseAlias
+			w.Header().Set("ETag", `"etag-v1"`)
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials/models":
+			modelReads.Add(1)
+			mu.Lock()
+			body := modelsBody
+			mu.Unlock()
+			_, _ = w.Write([]byte(body))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/"):
+			mu.Lock()
+			tag := configETag
+			mu.Unlock()
+			w.Header().Set("ETag", tag)
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := NewClient(server.URL, "key", 5*time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := newCredentialCacheStore()
+	client.credCache = cache
+
+	type snapshotResult struct {
+		snapshot ConfiguredModelSnapshot
+		err      error
+	}
+	snapshotDone := make(chan snapshotResult, 1)
+	go func() {
+		snapshot, snapErr := client.listConfiguredModelSnapshot(context.Background(), 10, false)
+		snapshotDone <- snapshotResult{snapshot: snapshot, err: snapErr}
+	}()
+
+	<-aliasStarted
+	// A config write completes and warms acct.json under etag-v2 while the
+	// delayed pre-write alias read is still in flight.
+	mu.Lock()
+	configETag = `"etag-v2"`
+	modelsBody = `{"models":[{"id":"post-write-model"}]}`
+	mu.Unlock()
+	client.invalidateCredentialModelsAfterConfigWrite(`"etag-v2"`)
+	warmed, hitWarm, err := client.cachedAuthFileModels(context.Background(), warmedFile, "")
+	if err != nil || hitWarm || len(warmed) != 1 || warmed[0].ID != "post-write-model" {
+		t.Fatalf("warm under etag-v2 = (%v, hit=%v, err=%v), want fresh post-write-model", warmed, hitWarm, err)
+	}
+
+	// Release the stale etag-v1 alias read; it must hit the fresh etag-v2 entry
+	// for acct.json AND store the cold acct-cold.json fetch under etag-v2.
+	close(releaseAlias)
+	res := <-snapshotDone
+	if res.err != nil {
+		t.Fatalf("listConfiguredModelSnapshot error = %v", res.err)
+	}
+	if _, ok := res.snapshot.Models["post-write-model"]; !ok {
+		t.Fatalf("expected post-write-model from fresh v2 cache, got %v", res.snapshot.Models)
+	}
+	// Expect exactly 2 reads total: 1 warm read for acct.json + 1 cold read for acct-cold.json.
+	if got := modelReads.Load(); got != 2 {
+		t.Fatalf("delayed pre-write alias ETag caused unexpected refetch: modelReads = %d, want 2", got)
+	}
+
+	gw := cache.gateway(client.cacheScope(), false)
+	gw.mu.RLock()
+	gotLastKey := gw.lastConfigKey
+	gotWarmKey := gw.models["acct.json"].configKey
+	gotColdKey := gw.models["acct-cold.json"].configKey
+	gw.mu.RUnlock()
+	if gotLastKey != `etag:"etag-v2"` || gotWarmKey != `etag:"etag-v2"` || gotColdKey != `etag:"etag-v2"` {
+		t.Fatalf("cache keys reverted after stale alias read: lastConfigKey=%q warm=%q cold=%q", gotLastKey, gotWarmKey, gotColdKey)
+	}
+	for _, f := range []AuthFile{warmedFile, uncachedFile} {
+		after, hitAfter, err := client.cachedAuthFileModels(context.Background(), f, "")
+		if err != nil || !hitAfter || len(after) != 1 || after[0].ID != "post-write-model" || modelReads.Load() != 2 {
+			t.Fatalf("post-snapshot read(%s) = (%v, hit=%v, reads=%d, err=%v), want cached post-write-model", f.Name, after, hitAfter, modelReads.Load(), err)
+		}
+	}
+}

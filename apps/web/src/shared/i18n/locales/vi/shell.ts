@@ -172,7 +172,7 @@ export default {
   'shell.cpa_v8_required_title': 'Nâng cấp CPA lên v8',
   'shell.cpa_v8_required_desc': 'Phiên bản CLIProxyAPI đang kết nối cũ hơn v8.1.29. Hãy nâng cấp lên v8.1.29 trở lên.',
   'shell.cpa_v8_required_compose': 'Với bản triển khai Compose đi kèm, nâng cấp CPA như sau:',
-  'shell.cpa_v8_required_config': 'CPA v8 đọc nguyên trạng tệp cấu hình v7 hiện có. Trang này tự đóng khi CPA phản hồi dưới dạng v8.',
+  'shell.cpa_v8_required_config': 'CPA v8 đọc nguyên trạng tệp cấu hình v7 hiện có. Trang này tự đóng khi CPA v8.1.29 trở lên phản hồi.',
   'shell.logout_failed': 'Đăng xuất thất bại: {msg}',
   'auth.checking': 'Đang kiểm tra phiên',
   'auth.connect_failed': 'Không thể kết nối dịch vụ xác thực',
