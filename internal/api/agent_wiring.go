@@ -252,7 +252,9 @@ func (h *Handler) operationsService() *operations.Service {
 					return operations.Quota{}, errors.New(auditWriteFailedCode)
 				}
 				value, err := h.refreshQuotaReading(ctx, h.newQuotaService(client), file, h.loadPriorNormalizedQuota(ctx, targetIndex))
-				h.recordQuotaReadOutcomeWithoutRequest(ctx, file, "capability", value, err)
+				if auditErr := h.recordQuotaReadOutcomeWithoutRequest(ctx, file, "capability", value, err); auditErr != nil {
+					return operations.Quota{}, errors.New(auditWriteFailedCode)
+				}
 				if err != nil {
 					return operations.Quota{}, err
 				}

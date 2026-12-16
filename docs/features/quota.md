@@ -11,11 +11,13 @@ every window, while independent-pool providers such as Antigravity require at le
 independent model pool to state complete positive capacity. That release is
 credential-wide, so it is withheld while any model on the credential is still resting.
 Claude quota reads serialize and respect `Retry-After` backoff.
-Scheduled and post-reset quota refreshes skip Meta Muse and GitHub Copilot; both
-download their stored credential token from CPA only after a fail-closed
-per-credential audit and dispatch the upstream probe (`api.meta.ai` or
-`api.github.com`) through CPA's `api-call` endpoint. Refresh Copilot quota
-manually.
+Global automatic quota refreshes (scheduled sweeps and post-reset reads) skip
+Meta Muse and GitHub Copilot; both download their stored credential token from
+CPA only after a fail-closed per-credential audit and dispatch the upstream
+probe (`api.meta.ai` or `api.github.com`) through CPA's `api-call` endpoint.
+An operator-configured Meta window warmup task may still perform an audited
+Meta quota read after reset; GitHub Copilot quota refreshes only on manual
+request.
 Codex and Claude credentials also update their standard account-level quota
 windows and reset instants in real time from upstream response headers carried
 by ingested usage events, preserving previously observed subscription plans,
@@ -60,7 +62,9 @@ burns a premium model nor lands on the free model that starts no window; when th
 prices none of them, the lightest name answers. An OAuth model alias counts as the model it
 reaches, and the alias is what is sent. A run is a credential-pinned text completion through
 CPA's `credentials/verify`, so a successful run is recorded as `ok`. Window tasks read the
-credential's quota first and retry a failed read after five minutes.
+credential's quota first and retry a failed read after five minutes; display-only windows
+(such as GitHub Copilot Premium) are excluded from window warmup triggers, and Meta
+window tasks record a fail-closed per-credential audit before each quota read.
 
 ## Warmup safety
 

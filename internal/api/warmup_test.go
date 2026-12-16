@@ -1021,6 +1021,41 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 			t.Fatalf("copilot window warmup triggered read/send: usageReads=%d sends=%d", fixture.usageReads, fixture.sends)
 		}
 	})
+
+	t.Run("saved display-only copilot snapshot is excluded from catalog and never triggers inference", func(t *testing.T) {
+		fixture := &warmupFixture{provider: "copilot", credentialFile: `{"type":"copilot","refresh_token":"private-github"}`}
+		handler := newWarmupHandler(t, fixture)
+		if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+			AuthIndex:    "exact-copilot",
+			Provider:     "copilot",
+			Status:       "healthy",
+			WindowsJSON:  `[{"id":"copilot_premium","label":"Premium","kind":"monthly","scope":"standard","remaining_percent":5.7,"used_percent":94.3,"is_display_only":true,"description":"1150.9 / 20000"}]`,
+			ObservedAtMS: handler.now().UnixMilli(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		state, err := handler.warmupState(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if acc := findCatalogAccount(state.Catalog, warmup.Task{Provider: "copilot", AuthIndex: "exact-copilot"}); acc == nil || len(acc.Windows) != 0 {
+			t.Fatalf("display-only Copilot window leaked into warmup catalog: %+v", acc)
+		}
+		if _, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+			Provider: "copilot", AuthIndex: "exact-copilot", Enabled: true,
+			Trigger: warmup.Trigger{Kind: "window", Window: "copilot_premium"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.runCredentialWarmupRound(ctx); err != nil {
+			t.Fatal(err)
+		}
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		if fixture.usageReads != 0 || fixture.sends != 0 {
+			t.Fatalf("display-only copilot snapshot triggered warmup: usageReads=%d sends=%d", fixture.usageReads, fixture.sends)
+		}
+	})
 }
 
 func TestWarmupWindowTriggerIdleAndResetGrace(t *testing.T) {
