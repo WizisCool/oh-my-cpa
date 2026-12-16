@@ -14,6 +14,47 @@ const version = '1.7.12';
  * because a tag can be moved under a release, and a checkout does not leave its token
  * in the working tree for later steps to read.
  */
+function extractWorkflowExpressions(text) {
+  const expressions = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const start = text.indexOf('${{', cursor);
+    if (start === -1) break;
+    let index = start + 3;
+    let inString = false;
+    while (index < text.length) {
+      const ch = text[index];
+      if (inString) {
+        if (ch === '\'') {
+          if (text[index + 1] === '\'') {
+            index += 2;
+            continue;
+          }
+          inString = false;
+        }
+        index += 1;
+        continue;
+      }
+      if (ch === '\'') {
+        inString = true;
+        index += 1;
+        continue;
+      }
+      if (ch === '}' && text[index + 1] === '}') {
+        expressions.push(text.slice(start + 3, index));
+        index += 2;
+        break;
+      }
+      index += 1;
+    }
+    if (index >= text.length && text.slice(index - 2, index) !== '}}') {
+      expressions.push(text.slice(start + 3));
+    }
+    cursor = index;
+  }
+  return expressions;
+}
+
 export function pinningProblems(file, workflow) {
   const problems = [];
   const jobs = workflow.runs?.using === 'composite' ? { composite: workflow.runs } : workflow.jobs ?? {};
@@ -62,7 +103,9 @@ export function pinningProblems(file, workflow) {
     if (hasContentsWrite(workflow.permissions)) {
       problems.push(`${file}: pull_request_target workflow must not grant contents: write`);
     }
-    const untrustedPrInterpolation = /\$\{\{[^}]*\bgithub(?:\.event|\[\s*['"]event['"]\s*\])(?:\.pull_request|\[\s*['"]pull_request['"]\s*\])(?:\.(?:title|body|head\b)|\[\s*['"](?:title|body|head)['"]\s*\])/i;
+    const untrustedPrRef = /\bgithub(?:\.event|\[\s*['"]event['"]\s*\])(?:\.pull_request|\[\s*['"]pull_request['"]\s*\])(?:\.(?:title|body|head\b)|\[\s*['"](?:title|body|head)['"]\s*\])/i;
+    const hasUntrustedPrInterpolation = (value) => typeof value === 'string'
+      && extractWorkflowExpressions(value).some((expr) => untrustedPrRef.test(expr));
     for (const [jobName, job] of Object.entries(jobs)) {
       if (hasContentsWrite(job.permissions)) {
         problems.push(`${file} ${jobName}: pull_request_target job must not grant contents: write`);
@@ -71,12 +114,12 @@ export function pinningProblems(file, workflow) {
         if (typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@')) {
           problems.push(`${file} ${jobName}: pull_request_target workflow must not check out code`);
         }
-        if (typeof step.run === 'string' && untrustedPrInterpolation.test(step.run)) {
+        if (hasUntrustedPrInterpolation(step.run)) {
           problems.push(`${file} ${jobName}: pull_request_target step must not interpolate untrusted PR metadata into run`);
         }
         if (step.with && typeof step.with === 'object') {
           for (const [inputName, value] of Object.entries(step.with)) {
-            if (typeof value === 'string' && untrustedPrInterpolation.test(value)) {
+            if (hasUntrustedPrInterpolation(value)) {
               problems.push(`${file} ${jobName}: pull_request_target step must not interpolate untrusted PR metadata into with.${inputName}`);
             }
           }
