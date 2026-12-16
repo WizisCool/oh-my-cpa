@@ -14,6 +14,7 @@ import { PluginStorePanel } from './components/PluginStorePanel';
 import { PluginSettingsPanel } from './components/PluginSettingsPanel';
 import { PluginConfigDrawer } from './components/PluginConfigDrawer';
 import { storeListingsByPluginId } from './components/pluginStoreLogic';
+import { isPluginRunning } from './components/pluginRuntime';
 import styles from './components/Plugins.module.css';
 import { LoadFailure, Notice, useToast } from '../../shared/components/feedback';
 import { Panel } from '../../shared/components/common/Panel';
@@ -183,7 +184,7 @@ export const PluginsPage: React.FC = () => {
   // and settings stay under plugin management, which is the entry that owns them.
   const pageTitle = tab === 'store' ? t('nav.plugin_store') : t('nav.plugins');
 
-  const effectiveCount = plugins.filter((plugin) => plugin.effective_enabled).length;
+  const effectiveCount = plugins.filter(isPluginRunning).length;
   const activeError = tab === 'store' ? storeQuery.error : pluginsQuery.error;
   const isActiveError = tab === 'store' ? storeQuery.isError : pluginsQuery.isError;
 

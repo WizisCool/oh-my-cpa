@@ -37,6 +37,12 @@ import {
   type PluginItem,
   type StorePluginItem,
 } from '../../src/shared/types/plugin.ts';
+import {
+  ARTIFACT_DIGEST_PREFIX_LENGTH,
+  isPluginRunning,
+  pluginRuntimeIdentity,
+  shortArtifactDigest,
+} from '../../src/features/plugins/components/pluginRuntime.ts';
 import { test } from 'vitest';
 import { selectInstalledPluginMetadata, selectStorePluginMetadata } from '../../src/shared/types/pluginStoreMetadata.ts';
 
@@ -339,6 +345,11 @@ test('plugin config', () => {
     (['running', 'stopped'] as const).map((state) => [multiPortalPlugin, { ...multiPortalPlugin, effective_enabled: false }].filter((plugin) => matchesInstalledState(plugin, state)).length),
     [1, 1],
   );
+  // A panic-fused plugin stays loaded and switched on, yet serves nothing: it is not running.
+  const fusedPlugin = { ...multiPortalPlugin, fused: true };
+  assert.equal(isPluginRunning(fusedPlugin), false);
+  assert.equal(isPluginRunning({ ...multiPortalPlugin, fused: false }), true);
+  assert.deepEqual((['running', 'stopped'] as const).map((state) => matchesInstalledState(fusedPlugin, state)), [false, true]);
   assert.equal(storeInstallConfirmToken(entry({ id: 'deepseek-search' })), 'deepseek-search');
 
   // ── plugin system settings ─────────────────────────────────────────────────
@@ -398,4 +409,14 @@ test('plugin config', () => {
   assert.deepEqual(pluginScopedRouteHeaders({ runtime_generation: 512, artifact_sha256: 'not-hex' }), {
     [PLUGIN_GENERATION_HEADER]: '512',
   });
+
+  // The drawer's runtime identity: an older gateway reports none of it, and an explicit 0 priority is kept.
+  assert.equal(pluginRuntimeIdentity({}), undefined);
+  assert.equal(pluginRuntimeIdentity({ artifact_sha256: '' }), undefined);
+  assert.deepEqual(pluginRuntimeIdentity({ priority: 0 }), { generation: undefined, artifactSHA256: undefined, priority: 0 });
+  assert.deepEqual(pluginRuntimeIdentity({ runtime_generation: 7, artifact_sha256: sha, priority: -3 }), { generation: 7, artifactSHA256: sha, priority: -3 });
+  const digest = '0123456789abcdef'.repeat(4);
+  assert.equal(shortArtifactDigest(digest), `${digest.slice(0, ARTIFACT_DIGEST_PREFIX_LENGTH)}\u2026`);
+  assert.equal(shortArtifactDigest(digest).length, ARTIFACT_DIGEST_PREFIX_LENGTH + 1);
+  assert.equal(shortArtifactDigest('abc'), 'abc');
 });

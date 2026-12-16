@@ -36,6 +36,7 @@ import {
 import { formatPluginVersion, PluginLinks, PluginLogo, PluginOriginBadge, PluginStateLabel } from './PluginParts';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
 import { collectPluginPages } from './pluginPages';
+import { PluginRuntimeDetails } from './PluginRuntimeDetails';
 import styles from './Plugins.module.css';
 import { useConfirmModal, useToast } from '../../../shared/components/feedback';
 import { LoadFailure, Notice } from '../../../shared/components/feedback';
@@ -279,6 +280,8 @@ export function PluginConfigDrawer({ plugin, listing, isPluginSystemEnabled, isD
               />
             </span>
           </header>
+
+          <PluginRuntimeDetails plugin={plugin} name={name} />
 
           <SectionHeading
             className={styles['config-mode-head']}

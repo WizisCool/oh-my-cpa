@@ -955,6 +955,78 @@
   font-size: var(--text-caption);
 }
 
+/* The loaded copy: machine identifiers in the mono face, each with its own copy control. */
+.runtime-facts {
+  margin-bottom: 4px;
+}
+
+.runtime-copyable {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.runtime-mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+
+.runtime-digest {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
+}
+
+.runtime-routes {
+  margin-top: 12px;
+}
+
+.route-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A short list of entities keeps its soft row rules; the method column holds one width so the
+   paths start on one line. */
+.route-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  border-top: 1px solid var(--border-soft);
+}
+
+.route-row:first-child {
+  border-top: 0;
+}
+
+.route-method {
+  flex: none;
+  justify-content: center;
+  min-width: calc(6ch + 14px);
+  font-family: var(--font-mono);
+}
+
+.route-path {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.route-empty {
+  margin: 0;
+  color: var(--meta);
+  font-size: var(--text-caption);
+}
+
 .drawer-footer-note {
   color: var(--muted);
   font-size: var(--text-caption);
