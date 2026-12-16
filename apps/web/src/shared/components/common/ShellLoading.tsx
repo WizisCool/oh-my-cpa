@@ -197,55 +197,57 @@ export const ShellLoading: React.FC = () => {
       </aside>
       <div className="app-body shell-loading-main">
         <header className="app-header shell-loading-header">
-          <div className="app-header-left">
-            <span className="shell-loading-icon-slot" aria-hidden="true">
-              <Placeholder width={16} height={16} />
-            </span>
-            <div className="app-breadcrumb" aria-hidden="true">
-              <ol className="app-breadcrumb-list">
-                <li className="app-breadcrumb-group">
-                  <Placeholder width={30} className="placeholder-line is-meta" />
-                </li>
-                <li className="app-breadcrumb-sep" aria-hidden="true">
-                  <RightOutlined />
-                </li>
-                <li className="app-breadcrumb-item">
-                  <Placeholder width={64} className="placeholder-line" />
-                </li>
-              </ol>
-            </div>
-          </div>
-          <div className="app-header-actions" aria-hidden="true">
-            {isDemo && (
-              <span className="shell-loading-desktop-only">
-                <Placeholder width={48} height={18} />
+          <div className="app-header-frame">
+            <div className="app-header-left">
+              <span className="shell-loading-icon-slot" aria-hidden="true">
+                <Placeholder width={16} height={16} />
               </span>
-            )}
-            <span className="shell-loading-icon-slot shell-loading-desktop-only">
-              <Placeholder width={16} height={16} className="is-circle" />
-            </span>
-            <span className="app-header-divider shell-loading-desktop-only" />
-            <span className="shell-loading-icon-slot shell-loading-desktop-only">
-              <Placeholder width={16} height={16} />
-            </span>
-            <span className="shell-loading-icon-slot shell-loading-desktop-only">
-              <Placeholder width={16} height={16} />
-            </span>
-            <span className="shell-loading-lang-slot shell-loading-desktop-only">
-              <Placeholder width={16} height={16} className="is-circle" />
-              <Placeholder width={18} height={10} />
-            </span>
-            {!isDemo && (
+              <div className="app-breadcrumb" aria-hidden="true">
+                <ol className="app-breadcrumb-list">
+                  <li className="app-breadcrumb-group">
+                    <Placeholder width={30} className="placeholder-line is-meta" />
+                  </li>
+                  <li className="app-breadcrumb-sep" aria-hidden="true">
+                    <RightOutlined />
+                  </li>
+                  <li className="app-breadcrumb-item">
+                    <Placeholder width={64} className="placeholder-line" />
+                  </li>
+                </ol>
+              </div>
+            </div>
+            <div className="app-header-actions" aria-hidden="true">
+              {isDemo && (
+                <span className="shell-loading-desktop-only">
+                  <Placeholder width={48} height={18} />
+                </span>
+              )}
+              <span className="shell-loading-icon-slot shell-loading-desktop-only">
+                <Placeholder width={16} height={16} className="is-circle" />
+              </span>
+              <span className="app-header-divider shell-loading-desktop-only" />
               <span className="shell-loading-icon-slot shell-loading-desktop-only">
                 <Placeholder width={16} height={16} />
               </span>
-            )}
-            <span className="shell-loading-icon-slot shell-loading-phone-only">
-              <Placeholder width={16} height={16} />
-            </span>
-            <span className="shell-loading-icon-slot shell-loading-phone-only">
-              <Placeholder width={16} height={16} />
-            </span>
+              <span className="shell-loading-icon-slot shell-loading-desktop-only">
+                <Placeholder width={16} height={16} />
+              </span>
+              <span className="shell-loading-lang-slot shell-loading-desktop-only">
+                <Placeholder width={16} height={16} className="is-circle" />
+                <Placeholder width={18} height={10} />
+              </span>
+              {!isDemo && (
+                <span className="shell-loading-icon-slot shell-loading-desktop-only">
+                  <Placeholder width={16} height={16} />
+                </span>
+              )}
+              <span className="shell-loading-icon-slot shell-loading-phone-only">
+                <Placeholder width={16} height={16} />
+              </span>
+              <span className="shell-loading-icon-slot shell-loading-phone-only">
+                <Placeholder width={16} height={16} />
+              </span>
+            </div>
           </div>
         </header>
         <div className="app-content shell-loading-content">

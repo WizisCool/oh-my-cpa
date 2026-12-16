@@ -896,34 +896,36 @@ export const AppLayout: React.FC = () => {
       )}
       <div className="app-body">
         <header className="app-header">
-          <div className="app-header-left">
-            {isMobile ? (
-              <Button variant="ghost" icon={<MenuUnfoldOutlined />} onClick={() => setIsMobileNavOpen(true)} aria-label={t('header.open_nav')} />
-            ) : (
-              <Tooltip title={isCollapsed ? t('header.expand_sidebar') : t('header.collapse_sidebar')}>
-                <Button variant="ghost" icon={isCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={() => setIsCollapsed(!isCollapsed)} disabled={!sidebarPreference.loaded} aria-label={t(isCollapsed ? 'header.expand_sidebar' : 'header.collapse_sidebar')} />
-              </Tooltip>
-            )}
-            <nav aria-label="Breadcrumb" className="app-breadcrumb">
-              <ol className="app-breadcrumb-list">
-                {currentGroup && (
-                  <>
-                    <li className="app-breadcrumb-group">{t(currentGroup.labelKey)}</li>
-                    <li className="app-breadcrumb-sep" aria-hidden="true"><RightOutlined /></li>
-                  </>
-                )}
-                <li className="app-breadcrumb-item" aria-current="page">
-                  <span className="app-breadcrumb-current" data-tip={currentLabel} data-tip-overflow="">{currentLabel}</span>
-                </li>
-              </ol>
-            </nav>
+          <div className="app-header-frame">
+            <div className="app-header-left">
+              {isMobile ? (
+                <Button variant="ghost" icon={<MenuUnfoldOutlined />} onClick={() => setIsMobileNavOpen(true)} aria-label={t('header.open_nav')} />
+              ) : (
+                <Tooltip title={isCollapsed ? t('header.expand_sidebar') : t('header.collapse_sidebar')}>
+                  <Button variant="ghost" icon={isCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={() => setIsCollapsed(!isCollapsed)} disabled={!sidebarPreference.loaded} aria-label={t(isCollapsed ? 'header.expand_sidebar' : 'header.collapse_sidebar')} />
+                </Tooltip>
+              )}
+              <nav aria-label="Breadcrumb" className="app-breadcrumb">
+                <ol className="app-breadcrumb-list">
+                  {currentGroup && (
+                    <>
+                      <li className="app-breadcrumb-group">{t(currentGroup.labelKey)}</li>
+                      <li className="app-breadcrumb-sep" aria-hidden="true"><RightOutlined /></li>
+                    </>
+                  )}
+                  <li className="app-breadcrumb-item" aria-current="page">
+                    <span className="app-breadcrumb-current" data-tip={currentLabel} data-tip-overflow="">{currentLabel}</span>
+                  </li>
+                </ol>
+              </nav>
+            </div>
+            <HeaderNav
+              isDiscovering={false}
+              onDiscover={() => { void queryClient.invalidateQueries(); toast.success(t('common.refresh')); }}
+              onLogout={() => logoutMutation.mutate()}
+              isLoggingOut={logoutMutation.isPending}
+            />
           </div>
-          <HeaderNav
-            isDiscovering={false}
-            onDiscover={() => { void queryClient.invalidateQueries(); toast.success(t('common.refresh')); }}
-            onLogout={() => logoutMutation.mutate()}
-            isLoggingOut={logoutMutation.isPending}
-          />
         </header>
         <main
           className={cn('app-content', isWorkspaceView && 'is-workspace')}

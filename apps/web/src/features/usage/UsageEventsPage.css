@@ -6,9 +6,6 @@
   row-gap: 16px;
   height: calc(100dvh - var(--app-header-height) - var(--app-body-inset) * 2);
   min-height: 640px;
-  /* Wider than the console's other pages: the request table is the densest, and a large screen's
-     room goes into its gaps and its names (`requestSpareRoom`). */
-  max-width: 2240px;
   padding-bottom: 24px;
 }
 .request-events-page .terminal-page-head {

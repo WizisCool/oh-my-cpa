@@ -414,6 +414,14 @@
      becomes the screen). Full-height pages subtract both edges so they fit `.app-content`
      without creating a spurious 16px outer scroll range. */
   --app-body-inset: 8px;
+  /* The page frame every console page and the top bar share (docs/dev/design.md, Page frame).
+     The gutter grows with the window - 32px on a laptop, 48px on a 2K or wider screen - so the
+     margin keeps its proportion to the panel instead of thinning into a hairline at 2560px. The
+     content inside the gutters fills the panel up to `--page-max`, the measure past which a row
+     of a table or a band of tiles stops being one line the eye can run along; only a screen wider
+     than that (an ultrawide) shows the frame centred, with the top bar centred on the same axis. */
+  --page-gutter: clamp(32px, 1.25vw + 14px, 48px);
+  --page-max: 2240px;
   /* Shared duration steps for CSS transitions and the runtime motion tokens in `themeConfig.ts`. */
   --motion-fast: 120ms;
   --motion-base: 180ms;
@@ -993,10 +1001,12 @@ a[data-slot='button'][data-variant='primary'] { color: var(--primary-on); }
 h1, h2, h3, h4 { font-family: inherit; }
 [data-slot="panel-body"] { padding: 20px; }
 
+/* A page fills the frame: the cap is the content's, so the gutters stay outside it and a capped
+   page's edges still sit on the top bar's axis. */
 .terminal-page {
-  max-width: 1440px;
+  max-width: calc(var(--page-max) + var(--page-gutter) * 2);
   margin: 0 auto;
-  padding: 32px 32px 48px;
+  padding: 32px var(--page-gutter) 48px;
 }
 /* The title row is pinned to the top and drawn at the action row's height, so every page's title
    lands on the same line whether or not a subtitle follows it. Aligned to the bottom, a page
@@ -2216,7 +2226,26 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
    to the chrome that touches an edge rather than to `.app-content`, because a scroll
    container given a bottom inset scrolls its last line out from under itself. Each inset
    is a floor beneath the design system's own padding, never a replacement for it. */
-.app-header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; height: var(--app-header-height); padding: 0 max(16px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); background: var(--bg); contain: layout style; }
+/* The top bar draws its row on the page frame (`--page-gutter`, `--page-max`), so the breadcrumb and
+   the shell's tools stand on the same two edges as the page's title and actions below them: the
+   ghost buttons' 8px of inner padding is taken out of the gutter, which puts the sidebar toggle's
+   glyph over the title's first letter and the last tool's glyph over the page's last action. The
+   bar reserves the scroll gutter the page scroller does, so the right edges agree on platforms
+   whose scrollbar takes room; a full-bleed workspace has no gutter and no cap, and neither does
+   its bar. */
+.app-header { flex: none; height: var(--app-header-height); overflow: hidden; scrollbar-gutter: stable; background: var(--bg); contain: layout style; }
+.app-header-frame {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 100%;
+  max-width: calc(var(--page-max) + var(--page-gutter) * 2);
+  margin-inline: auto;
+  padding-inline: max(calc(var(--page-gutter) - 8px), env(safe-area-inset-left)) max(calc(var(--page-gutter) - 8px), env(safe-area-inset-right));
+}
+.app-body:has(> .app-content.is-workspace) > .app-header { scrollbar-gutter: auto; }
+.app-body:has(> .app-content.is-workspace) .app-header-frame { max-width: none; }
 .app-header-left, .app-header-actions, .app-breadcrumb { display: flex; align-items: center; }
 .app-header-left { min-width: 0; gap: 8px; }
 .app-header-actions { gap: 6px; flex-shrink: 0; }
@@ -2360,14 +2389,15 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .legend-dot.neutral { background: var(--meta); }
 
 @media (max-width: 900px) {
-  .terminal-page { padding: 24px 16px 40px; }
+  :root { --page-gutter: 16px; }
+  .terminal-page { padding: 24px var(--page-gutter) 40px; }
 }
 
 @media (max-width: 900px) {
   /* Both breadcrumb rows are hidden rather than the whole list: the current page's own name
      is the one piece of orientation a phone can still use, and it is the *last* item. The
      group is what the sheet's Highlight already carries when the reader went through it. */
-  .app-header { gap: 8px; padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right)); }
+  .app-header-frame { gap: 8px; padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right)); }
   .app-header-actions { gap: 4px; }
   .app-breadcrumb li:not(:last-child) { display: none; }
 }
@@ -3002,9 +3032,15 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .placeholder-code-body { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; }
 .placeholder-workbench {
   display: grid;
-  grid-template-columns: 216px minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: var(--config-rail) minmax(0, 1fr);
+  gap: var(--config-gap);
   align-items: start;
+}
+/* The loaded workbench's third track is the card outline; the frame keeps it as empty room so the
+   cards' placeholders already stand where the cards will. */
+@container config-page (min-width: 1416px) {
+  .placeholder-workbench { grid-template-columns: var(--config-rail) minmax(0, 1fr) var(--config-rail); }
+  .placeholder-workbench > :nth-child(2) { justify-self: center; width: 100%; max-width: var(--config-column); }
 }
 .placeholder-workbench-nav { display: flex; flex-direction: column; gap: 4px; }
 .placeholder-workbench-nav-item {
@@ -3262,12 +3298,17 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .config-page {
   container: config-page / inline-size;
   --config-toolbar-height: 63px;
-  max-width: none !important;
-  margin: 0 !important;
+  /* The workbench's tracks (`config.css`), read by the loaded page and its loading frame alike:
+     the two rails, the gaps beside them and the settings column's measure. `cqi` resolves against
+     this page wherever the tracks are used, so the rails widen a little with the frame. */
+  --config-rail: clamp(216px, 12cqi, 280px);
+  --config-gap: clamp(32px, 2.2cqi, 48px);
+  --config-column: 1360px;
   /* With the toolbar's own 14px, the title lands on the 32px line every other page's does. */
-  padding: 18px 32px 48px;
-  width: 100%;
-  box-sizing: border-box;
+  padding: 18px var(--page-gutter) 48px;
+}
+@media (max-width: 1100px) {
+  .config-page { --config-rail: 200px; --config-gap: 24px; }
 }
 
 .config-toolbar {
@@ -3548,7 +3589,7 @@ label.settings-toggle-title,
    sidebar leaves at 900px, and a tablet-width window met the defect with the desktop toolbar. */
 @media (max-width: 900px) {
   .config-page {
-    padding: 16px 16px 40px;
+    padding: 16px var(--page-gutter) 40px;
   }
   .config-toolbar {
     position: static;
@@ -3632,12 +3673,25 @@ label.settings-toggle-title,
 }
 
 /* ── OMC settings page ─────────────────────────────────────────────────────
-   A page of one-line preferences is read top to bottom like a form, so it takes a reading
-   column rather than the console's full 1440px: at full width a label and its control sat a
-   screen apart. The groups are the config panel's own, with the group's name lifted out of the
-   enclosure into a caption above it - the caption names the section, the enclosure holds its
-   settings, and nothing inside the card competes with the rows. */
-.omc-settings-page { max-width: 920px; }
+   A page of one-line preferences is read top to bottom like a form, so a row never grows past a
+   reading measure: across a whole 2K frame a label and its control would sit a screen apart. On a
+   laptop the page is one column across the frame, standing on the top bar's edges like every other
+   page; once the frame holds two columns of at least ~640px (a 1080p or wider screen) the groups
+   split into two - behaviour and data on the leading column, look and navigation on the trailing
+   one - in the page's own reading order, so the single column reads exactly as the pair does. The
+   groups are the config panel's own, with the group's name lifted out of the enclosure into a
+   caption above it - the caption names the section, the enclosure holds its settings, and nothing
+   inside the card competes with the rows. */
+.omc-settings-page { container: omc-settings / inline-size; }
+.omc-settings-column { min-width: 0; }
+@container omc-settings (min-width: 1320px) {
+  .omc-settings-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 32px;
+    align-items: start;
+  }
+}
 .omc-settings-group { margin-bottom: 28px; }
 .omc-settings-group > .settings-group-head { padding: 0 2px 8px; border: 0; }
 .omc-settings-group > .settings-group-head .section-head-title { color: var(--fg-2); font-size: var(--text-body); font-weight: 500; }
@@ -4065,8 +4119,8 @@ button.menu-row:disabled,
 }
 
 @media (max-width: 640px) {
-  :root { --app-header-height: 48px; }
-  .terminal-page { padding: 12px 12px 24px; }
+  :root { --app-header-height: 48px; --page-gutter: 12px; }
+  .terminal-page { padding: 12px var(--page-gutter) 24px; }
   .terminal-page-head { gap: 8px 12px; margin-bottom: 12px; align-items: center; }
   /* The top bar already names the page one line above, so the page's own title is kept for a
      screen reader and the document outline and not drawn a second time. What it shared a row
@@ -4114,7 +4168,7 @@ button.menu-row:disabled,
     min-width: 0;
     width: auto;
   }
-  .config-page { padding: 12px 12px 24px; }
+  .config-page { padding: 12px var(--page-gutter) 24px; }
   .config-toolbar-phone { display: flex; flex-direction: column; align-items: stretch; position: static; padding: 0 0 12px; margin-bottom: 12px; gap: 8px; border-bottom: var(--hairline) solid var(--border-soft); }
   .config-toolbar-phone .config-toolbar-left { flex-wrap: nowrap; gap: 8px; width: 100%; justify-content: space-between; }
   .config-toolbar-phone [data-slot="segmented"] { flex-shrink: 0; }

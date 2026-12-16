@@ -2,7 +2,6 @@
    trend also draws; every other mark is ink. */
 
 .page {
-  max-width: 1440px;
   /* useScrollAnchor keeps a pressed row in place; the browser's anchoring would correct it twice. */
   overflow-anchor: none;
   display: flex;
