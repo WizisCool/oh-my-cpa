@@ -50,7 +50,7 @@ async function arrangeAndApply(reply: Response | object) {
   fireEvent.click(screen.getByText('Fill first'));
 
   expect(await screen.findByText('2 changes')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
   return api;
 }
@@ -223,4 +223,52 @@ it('disables other members session-affinity release actions while a release is p
 
   held.release({ status: 'ok', removed: 1, cache_removed: 1, lcp_removed: 0, active: true });
   expect(await screen.findByText('Released 1 session-affinity binding')).toBeTruthy();
+});
+
+it('saves weekly expiry priority boost policy and displays active boosted credentials', async () => {
+  const api = installOmcApi({
+    preferences: {
+      omc_quota_priority_boost: { enabled: false, window_hours: 24, priority_delta: 10 },
+    },
+  });
+  api.on('GET', '/management/routing', () => ({
+    ...board,
+    members: [
+      {
+        ...board.members[0]!,
+        priority: 10,
+        priority_boost: {
+          original_priority: 0,
+          boosted_priority: 10,
+          reset_at_ms: Date.now() + 6 * 3600_000,
+          boosted_at_ms: Date.now() - 60_000,
+        },
+      },
+      board.members[1]!,
+    ],
+  }));
+  api.on('PUT', '/preferences/omc_quota_priority_boost', (request) => ({
+    key: 'omc_quota_priority_boost',
+    value: request.body,
+  }));
+  renderRoutingPage();
+
+  const panel = await screen.findByTestId('routing-priority-boost-panel');
+  expect(within(panel).getByText('0 → 10')).toBeTruthy();
+
+  const saveButton = within(panel).getByTestId('routing-priority-boost-save') as HTMLButtonElement;
+  expect(saveButton.disabled).toBe(true);
+
+  fireEvent.click(within(panel).getByRole('switch', { name: 'Auto-boost expiring accounts' }));
+  await waitFor(() => expect(saveButton.disabled).toBe(false));
+  fireEvent.click(saveButton);
+
+  await waitFor(() => {
+    expect(api.writes('/preferences/omc_quota_priority_boost')).toHaveLength(1);
+  });
+  expect(api.writes('/preferences/omc_quota_priority_boost')[0]?.body).toEqual({
+    enabled: true,
+    window_hours: 24,
+    priority_delta: 10,
+  });
 });

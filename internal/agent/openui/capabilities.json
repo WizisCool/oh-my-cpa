@@ -8884,6 +8884,33 @@
                   },
                   "is_runtime_only": {
                     "type": "boolean"
+                  },
+                  "priority_boost": {
+                    "type": [
+                      "null",
+                      "object"
+                    ],
+                    "properties": {
+                      "original_priority": {
+                        "type": "integer"
+                      },
+                      "boosted_priority": {
+                        "type": "integer"
+                      },
+                      "reset_at_ms": {
+                        "type": "integer"
+                      },
+                      "boosted_at_ms": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "original_priority",
+                      "boosted_priority",
+                      "reset_at_ms",
+                      "boosted_at_ms"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -9056,6 +9083,33 @@
               },
               "is_runtime_only": {
                 "type": "boolean"
+              },
+              "priority_boost": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "original_priority": {
+                    "type": "integer"
+                  },
+                  "boosted_priority": {
+                    "type": "integer"
+                  },
+                  "reset_at_ms": {
+                    "type": "integer"
+                  },
+                  "boosted_at_ms": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "original_priority",
+                  "boosted_priority",
+                  "reset_at_ms",
+                  "boosted_at_ms"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [

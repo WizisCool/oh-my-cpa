@@ -95,4 +95,13 @@ export default {
   'orch.affinity_release_unsupported': 'This CPA version does not support releasing session-affinity bindings',
   'orch.affinity_release_failed': 'Failed to release session affinity: {msg}',
   'orch.affinity_release_partial': '{n, plural, one {Released # session-affinity binding} other {Released # session-affinity bindings}}, but {failed, plural, one {# credential failed} other {# credentials failed}}: {msg}',
+  'orch.boost_title': 'Weekly expiry boost',
+  'orch.boost_hint': 'Temporarily raises priority for OAuth credentials whose weekly quota resets within the configured hours, then restores their original priority after reset.',
+  'orch.boost_enabled': 'Auto-boost expiring accounts',
+  'orch.boost_window_hours': 'Remaining hours',
+  'orch.boost_priority_delta': 'Priority boost',
+  'orch.boost_save': 'Save policy',
+  'orch.boost_saved': 'Weekly expiry boost policy saved',
+  'orch.boost_active': 'Boosted now',
+  'orch.boost_priority_change': '{from} → {to}',
 } satisfies Translation<typeof source>;

@@ -24869,6 +24869,9 @@
         "priority": {
           "type": "integer"
         },
+        "priority_boost": {
+          "$ref": "#/definitions/api.routingPriorityBoostDTO"
+        },
         "weights": {
           "type": "array",
           "items": {
@@ -24913,6 +24916,23 @@
           "items": {
             "$ref": "#/definitions/api.routingResultDTO"
           }
+        }
+      }
+    },
+    "api.routingPriorityBoostDTO": {
+      "type": "object",
+      "properties": {
+        "boosted_at_ms": {
+          "type": "integer"
+        },
+        "boosted_priority": {
+          "type": "integer"
+        },
+        "original_priority": {
+          "type": "integer"
+        },
+        "reset_at_ms": {
+          "type": "integer"
         }
       }
     },

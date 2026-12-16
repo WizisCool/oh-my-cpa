@@ -12,6 +12,7 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
 // The routing board is a configuration surface: CPA's priority tiers, weights and
@@ -29,20 +30,28 @@ type routingWeightDTO struct {
 	Weight    *int64 `json:"weight"`
 }
 
+type routingPriorityBoostDTO struct {
+	OriginalPriority int   `json:"original_priority"`
+	BoostedPriority  int   `json:"boosted_priority"`
+	ResetAtMS        int64 `json:"reset_at_ms"`
+	BoostedAtMS      int64 `json:"boosted_at_ms"`
+}
+
 type routingMemberDTO struct {
-	Key           string             `json:"key"`
-	Kind          string             `json:"kind"`
-	ID            string             `json:"id"`
-	Family        string             `json:"family"`
-	OAuthProvider string             `json:"oauth_provider,omitempty"`
-	Name          string             `json:"name"`
-	Prefix        string             `json:"prefix,omitempty"`
-	Priority      int                `json:"priority"`
-	Weights       []routingWeightDTO `json:"weights"`
-	KeyCount      int                `json:"key_count"`
-	IsDisabled    bool               `json:"is_disabled"`
-	IsUnavailable bool               `json:"is_unavailable"`
-	IsRuntimeOnly bool               `json:"is_runtime_only"`
+	Key           string                   `json:"key"`
+	Kind          string                   `json:"kind"`
+	ID            string                   `json:"id"`
+	Family        string                   `json:"family"`
+	OAuthProvider string                   `json:"oauth_provider,omitempty"`
+	Name          string                   `json:"name"`
+	Prefix        string                   `json:"prefix,omitempty"`
+	Priority      int                      `json:"priority"`
+	Weights       []routingWeightDTO       `json:"weights"`
+	KeyCount      int                      `json:"key_count"`
+	IsDisabled    bool                     `json:"is_disabled"`
+	IsUnavailable bool                     `json:"is_unavailable"`
+	IsRuntimeOnly bool                     `json:"is_runtime_only"`
+	PriorityBoost *routingPriorityBoostDTO `json:"priority_boost,omitempty"`
 }
 
 type routingSettingsDTO struct {
@@ -117,10 +126,20 @@ func projectRoutingBoard(board operations.RoutingBoard) routingBoardDTO {
 		for _, weight := range member.Weights {
 			weights = append(weights, routingWeightDTO{Index: weight.Index, AuthIndex: weight.AuthIndex, Weight: weight.Weight})
 		}
+		var boostDTO *routingPriorityBoostDTO
+		if member.PriorityBoost != nil {
+			boostDTO = &routingPriorityBoostDTO{
+				OriginalPriority: member.PriorityBoost.OriginalPriority,
+				BoostedPriority:  member.PriorityBoost.BoostedPriority,
+				ResetAtMS:        member.PriorityBoost.ResetAtMS,
+				BoostedAtMS:      member.PriorityBoost.BoostedAtMS,
+			}
+		}
 		dto.Members = append(dto.Members, routingMemberDTO{
 			Key: member.Key, Kind: member.Kind, ID: member.ID, Family: member.Family, OAuthProvider: member.OAuthProvider, Name: member.Name,
 			Prefix: member.Prefix, Priority: member.Priority, Weights: weights, KeyCount: member.KeyCount,
 			IsDisabled: member.IsDisabled, IsUnavailable: member.IsUnavailable, IsRuntimeOnly: member.IsRuntimeOnly,
+			PriorityBoost: boostDTO,
 		})
 	}
 	return dto
@@ -209,17 +228,28 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 		partial = append(partial, "auth-files")
 	} else {
 		displayNames := map[string]string{}
+		activeBoosts := map[string]repository.QuotaPriorityBoostRecord{}
 		if h.repo != nil {
 			if stored, err := h.repo.ListCredentialDisplayNames(ctx, defaultInstanceID()); err == nil {
 				for name, entry := range stored {
 					displayNames[name] = entry.DisplayName
 				}
 			}
+			authIndexes := make([]string, 0, len(files.Files))
+			for _, file := range files.Files {
+				authIndexes = append(authIndexes, file.AuthIndex)
+			}
+			if boosts, err := h.repo.BatchActiveQuotaPriorityBoosts(ctx, authIndexes); err != nil {
+				h.logger.Warn("routing board shows no priority boosts: boost lookup failed", "error", err.Error())
+			} else {
+				activeBoosts = boosts
+			}
 		}
 		for _, file := range files.Files {
 			if strings.TrimSpace(file.Name) == "" {
 				continue
 			}
+			boostRec, hasBoost := activeBoosts[strings.TrimSpace(file.AuthIndex)]
 			members = append(members, operations.RoutingMember{
 				Key: operations.RoutingKey(operations.ROUTING_MEMBER_CREDENTIAL, file.Name), Kind: operations.ROUTING_MEMBER_CREDENTIAL,
 				ID:            file.Name,
@@ -233,6 +263,7 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 				IsDisabled:    file.Disabled,
 				IsUnavailable: file.Unavailable,
 				IsRuntimeOnly: file.RuntimeOnly,
+				PriorityBoost: projectRoutingPriorityBoost(file, boostRec, hasBoost),
 			})
 		}
 	}
@@ -477,6 +508,9 @@ func (h *Handler) applyRoutingPlan(ctx context.Context, client *management.Clien
 	for position, edit := range credentialEdits {
 		_, err := h.applyManagementAuthFileFields(ctx, client, edit.member.ID, edit.member.Weights[0].AuthIndex, edit.fields)
 		if err == nil {
+			if _, editedPriority := edit.fields["priority"]; editedPriority && h.repo != nil {
+				h.yieldPriorityBoost(ctx, edit.member.Weights[0].AuthIndex)
+			}
 			results = append(results, operations.RoutingResult{Key: edit.member.Key, Status: operations.ROUTING_APPLIED})
 			continue
 		}

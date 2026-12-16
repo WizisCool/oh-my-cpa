@@ -122,6 +122,8 @@ type Handler struct {
 	quotaAutoRefresh quotaAutoRefreshState
 	// quotaAutoPause tracks dirty headerless traffic and serializes real-time header evaluations.
 	quotaAutoPause quotaAutoPauseState
+	// quotaPriorityBoost serializes weekly-expiry priority boost reconciliation.
+	quotaPriorityBoost quotaPriorityBoostState
 	// quotaReadGates paces the providers that rate-limit quota reads; see quota_read_gate.go.
 	quotaReadGates quotaReadGates
 	// claudeResetGrantsDelay overrides quota.DefaultClaudeResetGrantsDelay; tests set it to 0.
@@ -192,6 +194,7 @@ func NewHandler(cfg config.Config, repo *repository.Repository, cipher *appcrypt
 		providerKeyMasks: newProviderKeyMaskCache(),
 		pluginIdentities: newPluginIdentityCache(),
 		analyticsCache:   newAnalyticsCache(),
+		quotaAutoRefresh: quotaAutoRefreshState{wake: make(chan struct{}, 1)},
 	}
 	if handler.logger == nil {
 		// A handler built without a logger - which several tests do - must still be able
