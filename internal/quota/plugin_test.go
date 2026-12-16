@@ -243,6 +243,59 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 			t.Fatal("HasRestoredCapacity = false, want true while Group B still states positive capacity")
 		}
 	})
+
+	// Raw plugin group names containing display separators (such as " · ") must
+	// remain distinct pools on both live reads and JSON snapshot round-trips.
+	t.Run("plugin groups sharing separator prefix stay distinct across snapshot round-trip", func(t *testing.T) {
+		pluginFile := management.AuthFile{
+			AuthIndex:     "copilot-sep-pools",
+			Name:          "copilot-plugin.json",
+			Type:          "copilot",
+			Provider:      "copilot",
+			SupportsQuota: true,
+			QuotaPluginID: "copilot-quota-plugin",
+		}
+		c := &storedQuotaClient{}
+		c.pluginQuotaFn = func(context.Context, string, string) (json.RawMessage, error) {
+			return json.RawMessage(`{"groups":[
+				{"displayName":"Alpha · Fast","buckets":[{"bucketId":"fast_monthly","displayName":"Monthly","window":"monthly","remainingFraction":0}]},
+				{"displayName":"Alpha · Slow","buckets":[{"bucketId":"slow_monthly","displayName":"Monthly","window":"monthly","remainingFraction":0.8}]}
+			]}`), nil
+		}
+		live, err := NewService(c).RefreshCredentialQuota(t.Context(), pluginFile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if live.Status != "warning" || len(live.ExhaustedPools) != 1 || live.ExhaustedPools[0] != "Alpha · Fast" {
+			t.Fatalf("live reading merged separator-prefixed groups: status=%q exhausted=%v windows=%+v", live.Status, live.ExhaustedPools, live.Windows)
+		}
+		if !HasRestoredCapacity(live, live.ObservedAtMS) {
+			t.Fatal("live reading must report restored capacity while Alpha · Slow is at 80%")
+		}
+
+		// Simulate SQLite windows_json round-trip and re-evaluation.
+		encodedWindows, err := json.Marshal(live.Windows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var restoredWindows []QuotaWindow
+		if err := json.Unmarshal(encodedWindows, &restoredWindows); err != nil {
+			t.Fatal(err)
+		}
+		reloaded := &NormalizedQuota{
+			AuthIndex:    live.AuthIndex,
+			Provider:     "copilot",
+			ObservedAtMS: live.ObservedAtMS,
+			Windows:      restoredWindows,
+		}
+		EvaluateStatusAndRecommendation(reloaded, live.ObservedAtMS)
+		if reloaded.Status != "warning" || len(reloaded.ExhaustedPools) != 1 || reloaded.ExhaustedPools[0] != "Alpha · Fast" {
+			t.Fatalf("snapshot round-trip merged separator-prefixed groups: status=%q exhausted=%v windows=%+v", reloaded.Status, reloaded.ExhaustedPools, reloaded.Windows)
+		}
+		if !HasRestoredCapacity(reloaded, reloaded.ObservedAtMS) {
+			t.Fatal("reloaded reading must still report restored capacity while Alpha · Slow is at 80%")
+		}
+	})
 }
 
 func TestResolvePluginQuotaID(t *testing.T) {

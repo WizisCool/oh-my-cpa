@@ -95,11 +95,13 @@ func hasOnlyGroupWindows(q *NormalizedQuota) bool {
 func GroupScopeQuotaPool(window QuotaWindow) (key, label string) {
 	switch strings.ToLower(strings.TrimSpace(window.Scope)) {
 	case "group":
-		group := ""
-		if idx := strings.Index(window.Label, quotaGroupLabelSeparator); idx >= 0 {
-			group = strings.TrimSpace(window.Label[:idx])
-		} else {
-			group = strings.TrimSpace(window.Label)
+		group := strings.TrimSpace(window.Group)
+		if group == "" {
+			if idx := strings.Index(window.Label, quotaGroupLabelSeparator); idx >= 0 {
+				group = strings.TrimSpace(window.Label[:idx])
+			} else {
+				group = strings.TrimSpace(window.Label)
+			}
 		}
 		if group == "" && len(window.ModelFamilies) > 0 {
 			group = strings.Join(window.ModelFamilies, ", ")

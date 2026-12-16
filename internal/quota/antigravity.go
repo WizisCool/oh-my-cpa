@@ -243,6 +243,7 @@ func parseGroupedQuota(raw []byte, nowMS int64, serverOffsetMS int64, isKeepingD
 			windows = append(windows, QuotaWindow{
 				ID:               fmt.Sprintf("ag_%s_%s", gName, bucketID),
 				Label:            fullLabel,
+				Group:            gName,
 				Scope:            "group",
 				ModelFamilies:    AntigravityModelFamilies(gName),
 				UsedPercent:      usedPercent,

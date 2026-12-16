@@ -170,7 +170,13 @@ func applyPluginQuotaAvailability(windows []QuotaWindow, pluginID string) {
 		w.IsDisplayOnly = true
 		// WorkBuddy's SDK bucket has a `window` name and no separate bucket
 		// `displayName`, so the normalized label preserves that name.
-		group, bucket, _ := strings.Cut(w.Label, quotaGroupLabelSeparator)
+		group := strings.TrimSpace(w.Group)
+		bucket := ""
+		if group != "" && strings.HasPrefix(w.Label, group+quotaGroupLabelSeparator) {
+			bucket = w.Label[len(group)+len(quotaGroupLabelSeparator):]
+		} else {
+			group, bucket, _ = strings.Cut(w.Label, quotaGroupLabelSeparator)
+		}
 		if group != "WorkBuddy" || w.Scope != "group" {
 			continue
 		}

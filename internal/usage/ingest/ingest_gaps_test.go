@@ -199,7 +199,7 @@ func TestRunnerShutdownDrainBoundsBlockedGapRecording(t *testing.T) {
 			gapHadDeadline := sink.gapHadDeadline
 			gapCtxErr := sink.gapCtxErr
 			sink.mu.Unlock()
-			if gapCalls != 1 || !gapHadDeadline || (!errors.Is(gapCtxErr, context.DeadlineExceeded) && !errors.Is(gapCtxErr, context.Canceled)) {
+			if gapCalls != 1 || !gapHadDeadline || !errors.Is(gapCtxErr, context.DeadlineExceeded) {
 				t.Fatalf("unexpected gap recording context behavior: calls=%d hasDeadline=%t err=%v", gapCalls, gapHadDeadline, gapCtxErr)
 			}
 			if runner.Status().CoverageGaps != 1 {
@@ -207,4 +207,30 @@ func TestRunnerShutdownDrainBoundsBlockedGapRecording(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("canceled append context still persists durable gap when storage is responsive", func(t *testing.T) {
+		t.Parallel()
+		store := newStore(t)
+		runner, err := NewRunner("default", newFakeUpstream(), store, nil, nil, fastConfig(ModeRESPPull))
+		if err != nil {
+			t.Fatal(err)
+		}
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		batch := []string{`{"request_id":"req-lost-1"}`, `{"request_id":"req-lost-2"}`}
+		if err := runner.flush(canceledCtx, ModeRESPPull, &batch); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected append to fail with context.Canceled, got %v", err)
+		}
+		gaps, err := store.ListIngestGaps(context.Background(), "default", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(gaps) != 1 || gaps[0].EstimatedCount != 2 || gaps[0].ReasonCode != "append_failure" {
+			t.Fatalf("expected 1 durable gap persisted after canceled append, got %+v", gaps)
+		}
+		if runner.Status().CoverageGaps != 1 {
+			t.Fatalf("expected coverage_gaps=1, got %d", runner.Status().CoverageGaps)
+		}
+	})
 }

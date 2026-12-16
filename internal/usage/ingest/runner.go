@@ -273,14 +273,16 @@ func (r *Runner) shutdownFlushTimeout() time.Duration {
 	return finalFlushTimeout
 }
 
-// gapRecordContext bounds durable gap persistence so an active maintenance write
-// lock (such as VACUUM) never hangs shutdown past the caller's deadline while
-// normal runtime append failures still record a durable gap within timeout.
+// gapRecordContext grants durable gap persistence an independent bounded
+// timeout detached from parent cancellation. When a destructive pop succeeded
+// just before ctx canceled or append timed out, RecordIngestGap can still land
+// a durable gap if storage is responsive while never hanging shutdown behind
+// an exclusive maintenance lock (such as VACUUM).
 func gapRecordContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	if ctx == nil {
 		return context.WithTimeout(context.Background(), timeout)
 	}
-	return context.WithTimeout(ctx, timeout)
+	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
 }
 
 // persistContext is the context a write of pushed records runs under. A pushed

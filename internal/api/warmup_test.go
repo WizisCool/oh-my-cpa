@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
@@ -1249,6 +1251,171 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 		mu.Unlock()
 		if gotPluginReads != 0 || gotAPICalls != 0 || gotDownloads != 0 || gotVerifies != 0 {
 			t.Fatalf("withdrawn Copilot plugin triggered upstream calls: pluginReads=%d apiCalls=%d downloads=%d verifies=%d", gotPluginReads, gotAPICalls, gotDownloads, gotVerifies)
+		}
+
+		// 3. Operator can still disable the existing task after plugin withdrawal,
+		//    while re-enabling or retargeting it remains rejected with 400.
+		putWarmupTask := func(body string) *httptest.ResponseRecorder {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPut, "/api/v1/management/quota/warmup/tasks/"+taskID, strings.NewReader(body))
+			routeCtx := chi.NewRouteContext()
+			routeCtx.URLParams.Add("id", taskID)
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, routeCtx))
+			handler.updateWarmupTask(rec, req)
+			return rec
+		}
+		disableRec := putWarmupTask(`{"enabled":false,"provider":"copilot","auth_index":"copilot-withdrawn","account":"copilot-1.json","trigger":{"kind":"window","window":"ag_Copilot_premium"}}`)
+		if disableRec.Code != http.StatusOK {
+			t.Fatalf("expected pure disable after plugin withdrawal to return 200, got %d body=%s", disableRec.Code, disableRec.Body.String())
+		}
+		persisted, err := handler.repo.ReadWarmupTask(ctx, warmupInstanceID, taskID)
+		if err != nil || persisted == nil || persisted.Enabled {
+			t.Fatalf("expected disabled task to persist enabled=false, got task=%+v err=%v", persisted, err)
+		}
+
+		reenableRec := putWarmupTask(`{"enabled":true,"provider":"copilot","auth_index":"copilot-withdrawn","account":"copilot-1.json","trigger":{"kind":"window","window":"ag_Copilot_premium"}}`)
+		if reenableRec.Code != http.StatusBadRequest {
+			t.Fatalf("expected re-enabling withdrawn Copilot window task to fail with 400, got %d body=%s", reenableRec.Code, reenableRec.Body.String())
+		}
+
+		retargetRec := putWarmupTask(`{"enabled":false,"provider":"copilot","auth_index":"copilot-withdrawn","account":"copilot-1.json","trigger":{"kind":"window","window":"other_window"}}`)
+		if retargetRec.Code != http.StatusBadRequest {
+			t.Fatalf("expected retargeting withdrawn Copilot window task while disabled to fail with 400, got %d body=%s", retargetRec.Code, retargetRec.Body.String())
+		}
+	})
+
+	t.Run("mid-round copilot plugin withdrawal before slot reservation and dispatch preserves ResetKeys and sends 0 verifies", func(t *testing.T) {
+		now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
+		var mu sync.Mutex
+		credListCalls := 0
+		withdrawAfterCalls := 0 // 0 means stay advertised
+		verifyCalls := 0
+
+		pluginFile := management.AuthFile{
+			ID: "copilot-mid-1", Name: "copilot-mid.json", AuthIndex: "copilot-mid",
+			Type: "copilot", Provider: "copilot", Label: "octoalice",
+			SupportsQuota: true, QuotaPluginID: "copilot-quota-plugin",
+		}
+		withdrawnFile := management.AuthFile{
+			ID: "copilot-mid-1", Name: "copilot-mid.json", AuthIndex: "copilot-mid",
+			Type: "copilot", Provider: "copilot", Label: "octoalice",
+		}
+
+		cpaServer := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				mu.Lock()
+				credListCalls++
+				callNum := credListCalls
+				limit := withdrawAfterCalls
+				mu.Unlock()
+				file := pluginFile
+				if limit > 0 && callNum > limit {
+					file = withdrawnFile
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"files": []management.AuthFile{file}})
+			case "/v8/management/credentials/models":
+				_, _ = w.Write([]byte(`{"models":[{"id":"gpt-5.4-mini"}]}`))
+			case "/v8/management/credentials/download":
+				_, _ = w.Write([]byte(`{"type":"copilot","username":"octoalice","refresh_token":"private-github"}`))
+			case "/v8/management/plugins/copilot-quota-plugin/quota":
+				// Return a fresh reading whose window reset is already due so Loop 3 reaches reservation.
+				resetISO := now.Add(-5 * time.Minute).Format(time.RFC3339)
+				_, _ = fmt.Fprintf(w, `{"groups":[{"displayName":"Copilot","buckets":[{"bucketId":"premium","displayName":"Premium","window":"24h","remainingFraction":0.5,"resetTime":%q}]}]}`, resetISO)
+			case "/v8/management/credentials/verify":
+				mu.Lock()
+				verifyCalls++
+				mu.Unlock()
+				_, _ = w.Write([]byte(`{"status":"ok"}`))
+			default:
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}))
+		t.Cleanup(cpaServer.Close)
+
+		fixture := newProviderTestFixture(t)
+		handler := fixture.handler
+		handler.nowFn = func() time.Time { return now }
+		pointPlaygroundAt(t, handler, cpaServer.URL)
+
+		saved, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+			Provider: "copilot", AuthIndex: "copilot-mid", Enabled: true,
+			Trigger: warmup.Trigger{Kind: "window", Window: "ag_Copilot_premium"},
+		})
+		if err != nil || len(saved.Tasks) != 1 {
+			t.Fatalf("saveWarmupTask failed: state=%+v err=%v", saved, err)
+		}
+		task := saved.Tasks[0]
+
+		// Seed a fresh snapshot observed after the window reset so NeedsWindowQuotaRefresh
+		// is false and runCredentialWarmupRound advances directly from catalog load
+		// (1st AuthFiles call) to pre-reservation live re-check (2nd AuthFiles call).
+		dueResetMS := now.Add(-5 * time.Minute).UnixMilli()
+		periodHours := 24.0
+		used := 0.0
+		rem := 100.0
+		winRaw, _ := json.Marshal([]quota.QuotaWindow{{
+			ID: "ag_Copilot_premium", Label: "Copilot · Premium", Group: "Copilot", Scope: "group",
+			UsedPercent: &used, RemainingPercent: &rem, ResetAtMS: &dueResetMS, PeriodHours: &periodHours,
+		}})
+		if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+			AuthIndex:        "copilot-mid",
+			Provider:         "copilot",
+			OwnerFingerprint: headerCredentialIdentity(pluginFile),
+			Status:           "healthy",
+			WindowsJSON:      string(winRaw),
+			ObservedAtMS:     now.Add(-1 * time.Minute).UnixMilli(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Allow the round's initial catalog fetch (1st call) to see pluginFile, then
+		// withdraw the plugin advertisement on the pre-reservation live re-check (2nd call).
+		mu.Lock()
+		credListCalls = 0
+		withdrawAfterCalls = 1
+		verifyCalls = 0
+		mu.Unlock()
+
+		if err := handler.runCredentialWarmupRound(ctx); err != nil {
+			t.Fatal(err)
+		}
+		marks, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(marks.ResetKeys) != 0 {
+			t.Fatalf("mid-round withdrawal before reservation must not consume ResetKeys: %+v", marks)
+		}
+		runs, err := handler.repo.ListWarmupRuns(ctx, warmupInstanceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(runs) != 0 {
+			t.Fatalf("mid-round withdrawal before reservation must not create runs: %+v", runs)
+		}
+
+		// Also verify executeTaskRun's own pre-dispatch re-check rejects a stale
+		// filesByIndex containing pluginFile when live AuthFiles has withdrawn it.
+		mgmtClient, err := handler.capabilityClient(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		staleFiles := map[string]management.AuthFile{"copilot-mid": pluginFile}
+		staleCatalog := &warmup.Catalog{}
+		if _, err := handler.executeTaskRun(ctx, mgmtClient, staleCatalog, staleFiles, task, "schedule", now.Format(time.RFC3339), "reset-key-1"); !errors.Is(err, errWarmupTaskNotFound) {
+			t.Fatalf("expected executeTaskRun to abort on pre-dispatch live withdrawal, got err=%v", err)
+		}
+		runs, err = handler.repo.ListWarmupRuns(ctx, warmupInstanceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		gotVerifies := verifyCalls
+		mu.Unlock()
+		if len(runs) != 0 || gotVerifies != 0 {
+			t.Fatalf("pre-dispatch live withdrawal must send 0 verifies and write 0 runs: runs=%d verifies=%d", len(runs), gotVerifies)
 		}
 	})
 }

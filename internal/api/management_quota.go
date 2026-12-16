@@ -279,7 +279,7 @@ func (h *Handler) refreshQuotaReadingWithPolicy(ctx context.Context, svc *quota.
 	// effects behind their fail-closed outcome audit; callers release cooldowns
 	// through commitQuotaReadAfterAudit only after that audit succeeds.
 	if shouldReleaseCooldown && !isCredentialQuotaRead(file) && err == nil && quota.HasRestoredCapacity(refreshed, attemptedAtMS) {
-		h.releaseRestoredCooldown(ctx, svc, refreshed)
+		h.releaseRestoredCooldown(ctx, svc, file, refreshed)
 	}
 	return refreshed, attemptedAtMS, err
 }
@@ -289,9 +289,62 @@ func (h *Handler) refreshQuotaReadingWithPolicy(ctx context.Context, svc *quota.
 // the caller's fail-closed outcome audit has succeeded.
 func (h *Handler) commitQuotaReadAfterAudit(ctx context.Context, svc *quota.Service, file management.AuthFile, reading *quota.NormalizedQuota, attemptedAtMS int64) error {
 	if isCredentialQuotaRead(file) && reading != nil && !reading.IsDeferred && quota.HasRestoredCapacity(reading, attemptedAtMS) {
-		h.releaseRestoredCooldown(ctx, svc, reading)
+		h.releaseRestoredCooldown(ctx, svc, file, reading)
 	}
 	return h.persistNormalizedQuotaSnapshotForFile(ctx, file, reading)
+}
+
+// sameLivePluginQuotaCredential reports whether live still refers to the same
+// plugin-hosted credential identity as expected (allowing runtime-only plugin
+// credentials while rejecting disabled, unavailable, replaced, or withdrawn
+// plugin entries).
+func sameLivePluginQuotaCredential(expected, live management.AuthFile) bool {
+	if live.Disabled || live.Unavailable || live.RuntimeOnly != expected.RuntimeOnly {
+		return false
+	}
+	if !quota.IsPluginQuotaFile(live) {
+		return false
+	}
+	if strings.TrimSpace(live.AuthIndex) != strings.TrimSpace(expected.AuthIndex) ||
+		strings.TrimSpace(live.Name) != strings.TrimSpace(expected.Name) ||
+		strings.TrimSpace(live.ID) != strings.TrimSpace(expected.ID) ||
+		quota.DetectProvider(live.Type, live.Provider) != quota.DetectProvider(expected.Type, expected.Provider) ||
+		!strings.EqualFold(strings.TrimSpace(live.Email), strings.TrimSpace(expected.Email)) ||
+		strings.TrimSpace(live.Account) != strings.TrimSpace(expected.Account) ||
+		strings.TrimSpace(live.Label) != strings.TrimSpace(expected.Label) ||
+		strings.TrimSpace(live.QuotaPluginID) != strings.TrimSpace(expected.QuotaPluginID) ||
+		strings.TrimSpace(live.QuotaProvider) != strings.TrimSpace(expected.QuotaProvider) {
+		return false
+	}
+	return headerCredentialIdentity(live) == headerCredentialIdentity(expected)
+}
+
+func verifyLivePluginQuotaCredential(ctx context.Context, list func(context.Context) (management.AuthFilesResponse, error), expected management.AuthFile) (*management.AuthFile, bool) {
+	targetIndex := strings.TrimSpace(expected.AuthIndex)
+	if targetIndex == "" || list == nil {
+		return nil, false
+	}
+	filesResp, err := list(ctx)
+	if err != nil {
+		return nil, false
+	}
+	var matched *management.AuthFile
+	matches := 0
+	for i := range filesResp.Files {
+		candidate := filesResp.Files[i]
+		if strings.TrimSpace(candidate.AuthIndex) != targetIndex {
+			continue
+		}
+		matches++
+		if matches == 1 {
+			c := candidate
+			matched = &c
+		}
+	}
+	if matches != 1 || matched == nil || !sameLivePluginQuotaCredential(expected, *matched) {
+		return nil, false
+	}
+	return matched, true
 }
 
 // releaseRestoredCooldown lifts a CPA cooldown once a fresh read shows the credential has
@@ -300,7 +353,7 @@ func (h *Handler) commitQuotaReadAfterAudit(ctx context.Context, svc *quota.Serv
 //
 // It runs for every read, so a manual refresh, the background loop and the warmup probe all
 // release the credential the same way. Best effort: the read itself already succeeded.
-func (h *Handler) releaseRestoredCooldown(ctx context.Context, svc *quota.Service, reading *quota.NormalizedQuota) {
+func (h *Handler) releaseRestoredCooldown(ctx context.Context, svc *quota.Service, file management.AuthFile, reading *quota.NormalizedQuota) {
 	authIndex := strings.TrimSpace(reading.AuthIndex)
 	if h.repo == nil || authIndex == "" {
 		return
@@ -319,6 +372,17 @@ func (h *Handler) releaseRestoredCooldown(ctx context.Context, svc *quota.Servic
 	hasForceEvidence, err := h.repo.HasActiveForceCooldownEvidence(ctx, authIndex, nowMS)
 	if err != nil || hasForceEvidence {
 		return
+	}
+	// Plugin quota reads can trigger a credential-wide CPA cooldown reset by
+	// auth_index; re-verify the live CPA listing first so an intervening account
+	// replacement or plugin withdrawal never clears a successor's cooldown.
+	if quota.IsPluginQuotaFile(file) {
+		if _, ok := verifyLivePluginQuotaCredential(ctx, svc.AuthFiles, file); !ok {
+			if h.logger != nil {
+				h.logger.Warn("skipping CPA cooldown release: live credential changed after plugin quota read", "auth_index", authIndex)
+			}
+			return
+		}
 	}
 	clearErr := svc.ClearCPACooldown(ctx, authIndex)
 	var evidenceErr error

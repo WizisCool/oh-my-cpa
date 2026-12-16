@@ -68,9 +68,12 @@ burns a premium model nor lands on the free model that starts no window; when th
 prices none of them, the lightest name answers. An OAuth model alias counts as the model it
 reaches, and the alias is what is sent. A run is a credential-pinned text completion through
 CPA's `credentials/verify`, so a successful run is recorded as `ok`. Window tasks read the
-credential's quota first and retry a failed read after five minutes; display-only windows
-(such as GitHub Copilot Premium) are excluded from window warmup triggers, and Meta
-window tasks record a fail-closed per-credential audit before each quota read.
+credential's quota first and retry a failed read after five minutes; built-in
+GitHub Copilot and display-only windows (such as built-in Copilot Premium) are
+excluded from window warmup triggers (plugin-hosted Copilot credentials may use
+their non-display-only plugin windows while the plugin advertisement remains
+active), and Meta window tasks record a fail-closed per-credential audit before
+each quota read.
 
 ## Warmup safety
 
@@ -107,9 +110,11 @@ exhausting says nothing about the models another pool still serves, and OMC's on
 scheduling write disables the whole credential — CPA exposes no per-model or per-pool
 write, and its provider-wide `oauth.excluded-models` list would affect every credential of
 that provider. Pausing those credentials is therefore unoffered rather than approximated.
-GitHub Copilot publishes only its monthly Premium allowance as a display-only window;
-spending it does not stop the credential from serving included models, so auto-pause is
-not offered for Copilot either.
+Built-in GitHub Copilot (when not hosted by a CPA quota plugin) publishes only
+its monthly Premium allowance as a display-only window; spending it does not
+stop the credential from serving included models, so auto-pause is not offered
+for built-in Copilot either, while plugin-hosted Copilot credentials follow the
+plugin model-group rule above.
 
 When an eligible window meets or exceeds an active threshold (`1–99%`) and reports a valid
 future reset time, OMC disables the credential in CPA and re-enables it automatically after

@@ -3,6 +3,7 @@
     {
       "id": "ag_Cline Pass_bucket_0_0",
       "label": "Cline Pass · 5小时限制 (5-Hour)",
+      "group": "Cline Pass",
       "scope": "group",
       "used_percent": 0,
       "remaining_percent": 100,
@@ -12,6 +13,7 @@
     {
       "id": "ag_Cline Pass_bucket_0_1",
       "label": "Cline Pass · 每周限制 (Weekly)",
+      "group": "Cline Pass",
       "scope": "group",
       "used_percent": 59,
       "remaining_percent": 41,
@@ -21,6 +23,7 @@
     {
       "id": "ag_Cline Pass_bucket_0_2",
       "label": "Cline Pass · monthly",
+      "group": "Cline Pass",
       "scope": "group",
       "used_percent": 75,
       "remaining_percent": 25,
@@ -32,6 +35,7 @@
     {
       "id": "ag_Cline Pass_bucket_0_3",
       "label": "Cline Pass · Burst budget",
+      "group": "Cline Pass",
       "scope": "group",
       "used_percent": 50,
       "remaining_percent": 50,
@@ -41,6 +45,7 @@
     {
       "id": "ag_Cline Pass_bucket_0_4",
       "label": "Cline Pass · Image credits",
+      "group": "Cline Pass",
       "scope": "group",
       "used_percent": 25,
       "remaining_percent": 75,

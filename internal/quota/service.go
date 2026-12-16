@@ -1449,6 +1449,15 @@ func compareCreditInstant(left, right *int64) int {
 	return cmp.Compare(*left, *right)
 }
 
+// AuthFiles fetches the live CPA credential listing without caching so callers
+// can re-verify credential identity before applying sensitive post-read actions.
+func (s *Service) AuthFiles(ctx context.Context) (management.AuthFilesResponse, error) {
+	if s.client == nil {
+		return management.AuthFilesResponse{}, errors.New("CPA client is not configured")
+	}
+	return s.client.AuthFiles(ctx)
+}
+
 // ClearCPACooldown resets the CPA error cooldown for an auth_index.
 func (s *Service) ClearCPACooldown(ctx context.Context, authIndex string) error {
 	if s.client == nil {

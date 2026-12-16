@@ -655,6 +655,66 @@ func TestPluginHostedCopilotAutoRefreshAndVerifyWithoutDownload(t *testing.T) {
 	if aliceCopilotID == bareCopilotID || aliceCopilotID == bobCopilotID {
 		t.Fatalf("labeled Copilot fingerprints must distinguish empty and different labels: bare=%q alice=%q bob=%q", bareCopilotID, aliceCopilotID, bobCopilotID)
 	}
+
+	// 6. Plugin-hosted Copilot cooldown release re-verifies live CPA credential
+	// identity after the plugin quota read; if auth_index was replaced before
+	// ResetQuota, the cooldown reset must be skipped.
+	t.Run("plugin copilot skips cooldown clear when auth_index is replaced before reset", func(t *testing.T) {
+		var swapMu sync.Mutex
+		liveLabel := "octoalice"
+		swapResetCalls := 0
+		var swapHandler *Handler
+		swapClient, swapBaseURL, swapRepo := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				swapMu.Lock()
+				label := liveLabel
+				swapMu.Unlock()
+				fmt.Fprintf(w, `{"files":[{"name":"copilot-plugin.json","auth_index":"copilot-swap","type":"copilot","provider":"copilot","label":%q,"runtime_only":true,"supports_quota":true,"quota_plugin_id":"copilot-quota-plugin"}]}`, label)
+			case "/v8/management/plugins/copilot-quota-plugin/quota":
+				// Simulate CPA swapping auth_index to a different GitHub account
+				// right as the plugin quota read completes.
+				swapMu.Lock()
+				liveLabel = "octobob"
+				swapMu.Unlock()
+				io.WriteString(w, `{"groups":[{"displayName":"Alpha · Fast","buckets":[{"bucketId":"a","displayName":"Monthly","window":"monthly","remainingFraction":0}]},{"displayName":"Alpha · Slow","buckets":[{"bucketId":"b","displayName":"Monthly","window":"monthly","remainingFraction":0.8}]}]}`)
+			case "/v8/management/routing/cooldown/reset":
+				swapMu.Lock()
+				swapResetCalls++
+				swapMu.Unlock()
+				io.WriteString(w, `{"status":"ok"}`)
+			default:
+				io.WriteString(w, `{}`)
+			}
+		}, func(h *Handler) { swapHandler = h })
+
+		swapNow := swapHandler.now().UTC()
+		swapCooldown := fmt.Sprintf(`{"timestamp":%q,"auth_index":"copilot-swap","auth_status":{"quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":%q,"backoff_level":2}}}`,
+			swapNow.Format(time.RFC3339), swapNow.Add(10*time.Minute).Format(time.RFC3339))
+		if err := swapRepo.CaptureErrorEvent(ctx, "default", swapCooldown, swapNow); err != nil {
+			t.Fatal(err)
+		}
+
+		resp, err := swapClient.Post(swapBaseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"copilot-swap"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("refresh status=%d, want 200", resp.StatusCode)
+		}
+		swapMu.Lock()
+		gotSwapResets := swapResetCalls
+		swapMu.Unlock()
+		if gotSwapResets != 0 {
+			t.Fatalf("expected 0 cooldown resets when live identity changed before reset, got %d", gotSwapResets)
+		}
+		hasEvidence, err := swapRepo.HasCooldownEvidence(ctx, "copilot-swap")
+		if err != nil || !hasEvidence {
+			t.Fatalf("expected local cooldown evidence to remain intact after identity mismatch: hasEvidence=%t err=%v", hasEvidence, err)
+		}
+	})
 }
 
 func TestManagementQuotaEndpoints(t *testing.T) {
