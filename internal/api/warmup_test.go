@@ -1113,6 +1113,144 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 			t.Fatalf("pre-existing copilot window task triggered read/send: usageReads=%d sends=%d", fixture.usageReads, fixture.sends)
 		}
 	})
+
+	t.Run("withdrawn copilot plugin advertisement ignores cached plugin windows and never consumes reset key", func(t *testing.T) {
+		now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
+		var mu sync.Mutex
+		pluginAdvertised := true
+		pluginReads, apiCalls, downloadCalls, verifyCalls := 0, 0, 0, 0
+
+		pluginFile := management.AuthFile{
+			ID: "copilot-plugin-1", Name: "copilot-1.json", AuthIndex: "copilot-withdrawn",
+			Type: "copilot", Provider: "copilot", Label: "octoalice",
+			SupportsQuota: true, QuotaPluginID: "copilot-quota-plugin",
+		}
+		withdrawnFile := management.AuthFile{
+			ID: "copilot-plugin-1", Name: "copilot-1.json", AuthIndex: "copilot-withdrawn",
+			Type: "copilot", Provider: "copilot", Label: "octoalice",
+		}
+
+		cpaServer := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			mu.Lock()
+			advertised := pluginAdvertised
+			mu.Unlock()
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				file := withdrawnFile
+				if advertised {
+					file = pluginFile
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"files": []management.AuthFile{file}})
+			case "/v8/management/credentials/models":
+				_, _ = w.Write([]byte(`{"models":[{"id":"gpt-5.4-mini"}]}`))
+			case "/v8/management/plugins/copilot-quota-plugin/quota":
+				mu.Lock()
+				pluginReads++
+				mu.Unlock()
+				_, _ = w.Write([]byte(`{"groups":[{"displayName":"Copilot","buckets":[{"bucketId":"premium","displayName":"Premium","window":"monthly","remainingFraction":0.5}]}]}`))
+			case "/v8/management/credentials/download":
+				mu.Lock()
+				downloadCalls++
+				mu.Unlock()
+				_, _ = w.Write([]byte(`{"type":"copilot","username":"octoalice","refresh_token":"private-github"}`))
+			case "/v8/management/requests/api-call":
+				mu.Lock()
+				apiCalls++
+				mu.Unlock()
+				w.WriteHeader(http.StatusForbidden)
+			case "/v8/management/credentials/verify":
+				mu.Lock()
+				verifyCalls++
+				mu.Unlock()
+				_, _ = w.Write([]byte(`{"status":"ok"}`))
+			default:
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}))
+		t.Cleanup(cpaServer.Close)
+
+		fixture := newProviderTestFixture(t)
+		handler := fixture.handler
+		handler.nowFn = func() time.Time { return now }
+		pointPlaygroundAt(t, handler, cpaServer.URL)
+
+		// 1. While CPA advertises plugin quota, create an enabled window warmup task
+		//    and persist an owner-matched plugin snapshot whose window is already due.
+		state, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+			Provider: "copilot", AuthIndex: "copilot-withdrawn", Enabled: true,
+			Trigger: warmup.Trigger{Kind: "window", Window: "ag_Copilot_premium"},
+		})
+		if err != nil {
+			t.Fatalf("expected plugin-hosted Copilot window task creation to succeed, got %v", err)
+		}
+		if len(state.Tasks) != 1 {
+			t.Fatalf("expected 1 saved warmup task, got %+v", state.Tasks)
+		}
+		taskID := state.Tasks[0].ID
+
+		dueResetMS := now.Add(-10 * time.Minute).UnixMilli()
+		periodHours := 24.0
+		used := 100.0
+		rem := 0.0
+		winRaw, err := json.Marshal([]quota.QuotaWindow{{
+			ID: "ag_Copilot_premium", Label: "Copilot · Premium", Scope: "group",
+			UsedPercent: &used, RemainingPercent: &rem, ResetAtMS: &dueResetMS, PeriodHours: &periodHours,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+			AuthIndex:        "copilot-withdrawn",
+			Provider:         "copilot",
+			OwnerFingerprint: headerCredentialIdentity(pluginFile),
+			Status:           "exhausted",
+			WindowsJSON:      string(winRaw),
+			ObservedAtMS:     now.Add(-20 * time.Minute).UnixMilli(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// 2. CPA withdraws the plugin quota advertisement (credential reverts to built-in Copilot).
+		mu.Lock()
+		pluginAdvertised = false
+		pluginReads, apiCalls, downloadCalls, verifyCalls = 0, 0, 0, 0
+		mu.Unlock()
+
+		// Live warmupState must no longer surface cached plugin windows.
+		afterState, err := handler.warmupState(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if acc := findCatalogAccount(afterState.Catalog, warmup.Task{Provider: "copilot", AuthIndex: "copilot-withdrawn"}); acc == nil || len(acc.Windows) != 0 {
+			t.Fatalf("withdrawn Copilot plugin windows leaked into warmup catalog: %+v", acc)
+		}
+
+		// Scheduler round must neither consume reset keys nor perform quota/download/verify calls.
+		if err := handler.runCredentialWarmupRound(ctx); err != nil {
+			t.Fatal(err)
+		}
+		marks, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, taskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(marks.ResetKeys) != 0 || marks.LastReset != "" {
+			t.Fatalf("withdrawn Copilot plugin task must not consume reset keys or mutate marks: %+v", marks)
+		}
+		runs, err := handler.repo.ListWarmupRuns(ctx, warmupInstanceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(runs) != 0 {
+			t.Fatalf("withdrawn Copilot plugin task must not execute warmup runs: %+v", runs)
+		}
+		mu.Lock()
+		gotPluginReads, gotAPICalls, gotDownloads, gotVerifies := pluginReads, apiCalls, downloadCalls, verifyCalls
+		mu.Unlock()
+		if gotPluginReads != 0 || gotAPICalls != 0 || gotDownloads != 0 || gotVerifies != 0 {
+			t.Fatalf("withdrawn Copilot plugin triggered upstream calls: pluginReads=%d apiCalls=%d downloads=%d verifies=%d", gotPluginReads, gotAPICalls, gotDownloads, gotVerifies)
+		}
+	})
 }
 
 func TestWarmupRefreshBackoffAndCatalogIsolatedAcrossCredentialReplacement(t *testing.T) {

@@ -55,16 +55,30 @@ var quotaEvaluationPolicies = []QuotaEvaluationPolicy{
 		PoolOf:   GroupScopeQuotaPool,
 		// Keep independent-pool evaluation only for stored legacy per-model
 		// group readings until a refresh replaces them with the pooled monthly window.
-		Matches: hasOnlyLegacyGroupWindows,
+		Matches: hasOnlyGroupWindows,
+	},
+	{
+		Provider: "copilot",
+		Mode:     QuotaPoolModeIndependentPools,
+		PoolOf:   GroupScopeQuotaPool,
+		// Plugin-hosted Copilot credentials emit grouped pools via parseGroupedQuota
+		// (Scope == "group"), whereas built-in Copilot emits only the display-only
+		// standard Premium window. Evaluating grouped Copilot pools independently
+		// prevents exhausting one model group from marking healthy groups exhausted
+		// or blocking cooldown recovery while another pool still has capacity.
+		Matches: hasOnlyGroupWindows,
 	},
 }
 
-func hasOnlyLegacyGroupWindows(q *NormalizedQuota) bool {
+func hasOnlyGroupWindows(q *NormalizedQuota) bool {
 	if q == nil {
 		return false
 	}
 	hasGroup := false
 	for _, w := range q.Windows {
+		if w.IsDisplayOnly {
+			continue
+		}
 		scope := strings.ToLower(strings.TrimSpace(w.Scope))
 		if scope == "standard" {
 			return false

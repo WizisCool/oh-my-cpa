@@ -528,8 +528,9 @@ func TestMetaOutcomeAuditFailureDefersCooldownClearAndSnapshot(t *testing.T) {
 func TestPluginHostedCopilotAutoRefreshAndVerifyWithoutDownload(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	var pluginCalls, downloadCalls, apiCalls int
+	var pluginCalls, downloadCalls, apiCalls, resetCalls int
 	var mu sync.Mutex
+	pluginPayload := `{"groups":[{"displayName":"Group A","buckets":[{"bucketId":"a","displayName":"Monthly","window":"monthly","remainingFraction":0}]},{"displayName":"Group B","buckets":[{"bucketId":"b","displayName":"Monthly","window":"monthly","remainingFraction":0.8}]}]}`
 	var handler *Handler
 	client, baseURL, repo := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -546,15 +547,31 @@ func TestPluginHostedCopilotAutoRefreshAndVerifyWithoutDownload(t *testing.T) {
 			apiCalls++
 			mu.Unlock()
 			w.WriteHeader(http.StatusForbidden)
+		case r.URL.Path == "/v8/management/routing/cooldown/reset":
+			mu.Lock()
+			resetCalls++
+			mu.Unlock()
+			io.WriteString(w, `{"status":"ok"}`)
 		case r.URL.Path == "/v8/management/plugins/copilot-quota-plugin/quota":
 			mu.Lock()
 			pluginCalls++
+			payload := pluginPayload
 			mu.Unlock()
-			io.WriteString(w, `{"groups":[{"displayName":"Copilot","buckets":[{"bucketId":"premium","displayName":"Premium","window":"monthly","remainingFraction":0.6}]}]}`)
+			io.WriteString(w, payload)
 		default:
 			io.WriteString(w, `{}`)
 		}
 	}, func(h *Handler) { handler = h })
+
+	// Seed credential-wide cooldown evidence to confirm that a multi-group plugin
+	// Copilot reading (Group A 0%, Group B 80%) still reports restored capacity
+	// and releases the CPA cooldown via independent_pools semantics.
+	now := handler.now().UTC()
+	credCooldown := fmt.Sprintf(`{"timestamp":%q,"auth_index":"copilot-plugin","auth_status":{"quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":%q,"backoff_level":2}}}`,
+		now.Format(time.RFC3339), now.Add(10*time.Minute).Format(time.RFC3339))
+	if err := repo.CaptureErrorEvent(ctx, "default", credCooldown, now); err != nil {
+		t.Fatal(err)
+	}
 
 	// 1. Background auto-refresh reads plugin-hosted Copilot via CPA plugin endpoint.
 	round, err := handler.runQuotaAutoRefreshRound(ctx)
@@ -583,10 +600,30 @@ func TestPluginHostedCopilotAutoRefreshAndVerifyWithoutDownload(t *testing.T) {
 	}, 2*time.Second)
 
 	mu.Lock()
-	gotPlugin, gotDownloads, gotAPI := pluginCalls, downloadCalls, apiCalls
+	gotPlugin, gotDownloads, gotAPI, gotResets := pluginCalls, downloadCalls, apiCalls, resetCalls
 	mu.Unlock()
-	if gotPlugin != 3 || gotDownloads != 0 || gotAPI != 0 {
-		t.Fatalf("pluginCalls=%d downloadCalls=%d apiCalls=%d, want 3/0/0", gotPlugin, gotDownloads, gotAPI)
+	if gotPlugin != 3 || gotDownloads != 0 || gotAPI != 0 || gotResets != 1 {
+		t.Fatalf("pluginCalls=%d downloadCalls=%d apiCalls=%d resetCalls=%d, want 3/0/0/1", gotPlugin, gotDownloads, gotAPI, gotResets)
+	}
+
+	// Verify stored snapshot readback preserves independent_pools warning status
+	// with only Group A marked exhausted.
+	overviewResp, overviewBody := getJSON(t, client, baseURL+"/omc/api/v1/management/quota")
+	if overviewResp.StatusCode != http.StatusOK {
+		t.Fatalf("quota overview status=%d body=%s", overviewResp.StatusCode, overviewBody)
+	}
+	var overview struct {
+		Quotas []struct {
+			AuthIndex      string   `json:"auth_index"`
+			Status         string   `json:"status"`
+			ExhaustedPools []string `json:"exhausted_pools"`
+		} `json:"quotas"`
+	}
+	if err := json.Unmarshal(overviewBody, &overview); err != nil {
+		t.Fatal(err)
+	}
+	if len(overview.Quotas) != 1 || overview.Quotas[0].Status != "warning" || !slices.Equal(overview.Quotas[0].ExhaustedPools, []string{"Group A"}) {
+		t.Fatalf("expected stored plugin Copilot snapshot to evaluate as warning with ExhaustedPools=[Group A], got %+v", overview.Quotas)
 	}
 
 	events, err := repo.ListAuditEvents(ctx, 50)

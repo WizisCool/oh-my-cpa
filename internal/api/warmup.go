@@ -804,11 +804,7 @@ func (h *Handler) validateWarmupWindowTarget(ctx context.Context, client *manage
 	// Built-in Copilot only exposes a manual, display-only Premium allowance and
 	// must never persist a window-triggered warmup task. Plugin-hosted Copilot
 	// credentials may keep window warmup on their non-display-only plugin windows.
-	if targetFile != nil {
-		if quota.DetectProvider(targetFile.Type, targetFile.Provider) == "copilot" && !quota.IsPluginQuotaFile(*targetFile) {
-			return errors.New("invalid_window_target")
-		}
-	} else if quota.DetectProvider("", input.Provider) == "copilot" {
+	if !isWindowWarmupEligibleFile(input.Provider, targetFile) {
 		return errors.New("invalid_window_target")
 	}
 	authIndex := strings.TrimSpace(input.AuthIndex)
@@ -1009,26 +1005,9 @@ func (h *Handler) executeTaskRun(
 
 	started := h.now().UTC()
 	account := findCatalogAccount(catalog, task)
-	var file *management.AuthFile
-	if task.AuthIndex != "" {
-		if f, ok := filesByIndex[task.AuthIndex]; ok {
-			file = &f
-		}
-	}
-	if file == nil && account != nil && account.AuthIndex != "" {
-		if f, ok := filesByIndex[account.AuthIndex]; ok {
-			file = &f
-		}
-	}
-	if file == nil && task.Account != "" {
-		for _, candidate := range filesByIndex {
-			if firstNonEmpty(strings.TrimSpace(candidate.Name), strings.TrimSpace(candidate.AuthIndex)) == task.Account &&
-				(task.Provider == "" || warmupProvider(candidate) == task.Provider) {
-				f := candidate
-				file = &f
-				break
-			}
-		}
+	file := warmupTaskFile(task, account, filesByIndex)
+	if source != "manual" && !isWindowWarmupEligibleTask(task, account, filesByIndex) {
+		return warmup.Run{}, errWarmupTaskNotFound
 	}
 	// If a task's target credential changed after warmupCatalogForTasks filtered
 	// the catalog for the round, resolve that credential on demand so Auto model
@@ -1181,6 +1160,9 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 			continue
 		}
 		account := findCatalogAccount(&catalog, task)
+		if !isWindowWarmupEligibleTask(task, account, filesByIndex) {
+			continue
+		}
 		if updated, err := h.repo.UpdateWarmupMarks(ctx, warmupInstanceID, task.ID, now.UnixMilli(), func(current warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
 			reconciled, isChanged := warmup.ReconcileWindowMarks(task, account, current, now)
 			return reconciled, isChanged, nil
@@ -1196,6 +1178,9 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 			continue
 		}
 		account := findCatalogAccount(&catalog, task)
+		if !isWindowWarmupEligibleTask(task, account, filesByIndex) {
+			continue
+		}
 		authIndex := task.AuthIndex
 		if authIndex == "" && account != nil {
 			authIndex = account.AuthIndex
@@ -1207,7 +1192,7 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 			continue
 		}
 		file, ok := filesByIndex[authIndex]
-		if !ok || file.Disabled || file.Unavailable {
+		if !ok || file.Disabled || file.Unavailable || !isWindowWarmupEligibleFile(task.Provider, &file) {
 			continue
 		}
 		if h.warmupRefreshBackoffActive(file, now) {
@@ -1238,6 +1223,9 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 		}
 		if task.Trigger.Kind == "window" {
 			account := findCatalogAccount(&catalog, task)
+			if !isWindowWarmupEligibleTask(task, account, filesByIndex) {
+				continue
+			}
 			var due *warmup.WindowDueResult
 			updatedMarks, err := h.repo.UpdateWarmupMarks(ctx, warmupInstanceID, task.ID, now.UnixMilli(), func(current warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
 				reconciled, isChanged := warmup.ReconcileWindowMarks(task, account, current, now)
@@ -1616,7 +1604,58 @@ func (h *Handler) refreshWarmupCatalogSnapshots(ctx context.Context, catalog *wa
 	}
 }
 
+// warmupTaskFile resolves the live CPA credential targeted by task, if present.
+func warmupTaskFile(task warmup.Task, account *warmup.CatalogAccount, filesByIndex map[string]management.AuthFile) *management.AuthFile {
+	if task.AuthIndex != "" {
+		if f, ok := filesByIndex[task.AuthIndex]; ok {
+			return &f
+		}
+	}
+	if account != nil && account.AuthIndex != "" {
+		if f, ok := filesByIndex[account.AuthIndex]; ok {
+			return &f
+		}
+	}
+	if task.Account != "" {
+		for _, candidate := range filesByIndex {
+			if firstNonEmpty(strings.TrimSpace(candidate.Name), strings.TrimSpace(candidate.AuthIndex)) == task.Account &&
+				(task.Provider == "" || warmupProvider(candidate) == task.Provider) {
+				f := candidate
+				return &f
+			}
+		}
+	}
+	return nil
+}
+
+// isWindowWarmupEligibleFile reports whether a credential may expose or consume
+// quota-window warmup schedules. Built-in Copilot only carries a manual,
+// display-only Premium allowance; when CPA withdraws a Copilot plugin quota
+// advertisement, any previously cached plugin windows become ineligible.
+func isWindowWarmupEligibleFile(provider string, file *management.AuthFile) bool {
+	if file != nil {
+		if quota.DetectProvider(file.Type, file.Provider) == "copilot" && !quota.IsPluginQuotaFile(*file) {
+			return false
+		}
+		return true
+	}
+	return quota.DetectProvider("", provider) != "copilot"
+}
+
+func isWindowWarmupEligibleTask(task warmup.Task, account *warmup.CatalogAccount, filesByIndex map[string]management.AuthFile) bool {
+	if task.Trigger.Kind != "window" {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(task.Trigger.Window), "copilot_premium") {
+		return false
+	}
+	return isWindowWarmupEligibleFile(task.Provider, warmupTaskFile(task, account, filesByIndex))
+}
+
 func warmupAccountWindows(provider, authIndex string, file *management.AuthFile, snapshots map[string]repository.QuotaSnapshotRecord) ([]warmup.QuotaWindow, string) {
+	if !isWindowWarmupEligibleFile(provider, file) {
+		return []warmup.QuotaWindow{}, ""
+	}
 	snapshot, hasSnapshot := snapshots[authIndex]
 	if hasSnapshot {
 		if file != nil {

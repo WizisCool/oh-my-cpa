@@ -61,10 +61,6 @@ func (g *quotaReadGates) forgetExcept(current map[string]management.AuthFile) {
 	g.claudeGate().forgetExcept(current)
 }
 
-func (g *quotaReadGates) claudeResetGrantsError(authIndex string) string {
-	return g.claudeGate().resetGrantsError(authIndex)
-}
-
 func (g *quotaReadGates) claudeResetGrantsErrorForFile(file management.AuthFile) string {
 	return g.claudeGate().resetGrantsErrorForFile(file)
 }
@@ -401,12 +397,6 @@ func (g *quotaProviderGate) completeRead(authIndex string, file management.AuthF
 		}
 	}
 	g.supplementary[authIndex] = reads
-}
-
-func (g *quotaProviderGate) resetGrantsError(authIndex string) string {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.supplementary[authIndex].resetGrantsError
 }
 
 func (g *quotaProviderGate) resetGrantsErrorForFile(file management.AuthFile) string {

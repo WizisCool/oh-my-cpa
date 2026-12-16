@@ -119,3 +119,92 @@ func TestRunnerShutdownFlushPreservesBufferedItems(t *testing.T) {
 		t.Fatalf("expected 1 inbox item flushed on shutdown, found %d", count)
 	}
 }
+
+type blockingGapSink struct {
+	mu               sync.Mutex
+	failAppendFast   bool
+	gapCalls         int
+	gapHadDeadline   bool
+	gapCtxErr        error
+	appendCtxBlocked bool
+}
+
+func (b *blockingGapSink) AppendUsageInbox(ctx context.Context, instanceID, sourceMode string, payloads []string, poppedAt time.Time) (int, error) {
+	if b.failAppendFast {
+		return 0, errors.New("simulated storage error")
+	}
+	<-ctx.Done()
+	b.mu.Lock()
+	b.appendCtxBlocked = true
+	b.mu.Unlock()
+	return 0, ctx.Err()
+}
+
+func (b *blockingGapSink) RecordIngestGap(ctx context.Context, gap repository.IngestGap) (int64, error) {
+	_, hasDeadline := ctx.Deadline()
+	<-ctx.Done()
+	b.mu.Lock()
+	b.gapCalls++
+	b.gapHadDeadline = hasDeadline
+	b.gapCtxErr = ctx.Err()
+	b.mu.Unlock()
+	return 0, ctx.Err()
+}
+
+func TestRunnerShutdownDrainBoundsBlockedGapRecording(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		failAppendFast bool
+	}{
+		{name: "write lock blocks append and gap recording", failAppendFast: false},
+		{name: "append fails immediately while write lock blocks gap recording", failAppendFast: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fakeUpstream := newFakeUpstream()
+			sink := &blockingGapSink{failAppendFast: tc.failAppendFast}
+			runner, err := NewRunner("default", fakeUpstream, sink, nil, nil, Config{
+				Mode:         ModeSubscribe,
+				IdleInterval: 10 * time.Second,
+				BatchSize:    100,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runner.finalFlushTimeout = 100 * time.Millisecond
+
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() { done <- runner.Run(ctx) }()
+
+			waitForMode(t, runner, ModeSubscribe)
+			fakeUpstream.push("usage", `{"request_id":"req-shutdown-blocked","model":"m"}`)
+
+			start := time.Now()
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("runner.Run returned unexpected error: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("shutdown drain hung indefinitely on blocked gap recording")
+			}
+			if elapsed := time.Since(start); elapsed > time.Second {
+				t.Fatalf("shutdown drain took %v, want bounded near %v", elapsed, runner.finalFlushTimeout)
+			}
+			sink.mu.Lock()
+			gapCalls := sink.gapCalls
+			gapHadDeadline := sink.gapHadDeadline
+			gapCtxErr := sink.gapCtxErr
+			sink.mu.Unlock()
+			if gapCalls != 1 || !gapHadDeadline || (!errors.Is(gapCtxErr, context.DeadlineExceeded) && !errors.Is(gapCtxErr, context.Canceled)) {
+				t.Fatalf("unexpected gap recording context behavior: calls=%d hasDeadline=%t err=%v", gapCalls, gapHadDeadline, gapCtxErr)
+			}
+			if runner.Status().CoverageGaps != 1 {
+				t.Fatalf("expected coverage_gaps=1, got %d", runner.Status().CoverageGaps)
+			}
+		})
+	}
+}

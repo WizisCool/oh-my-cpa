@@ -895,6 +895,13 @@ func credentialAutoPauseIdentity(file management.AuthFile) (provider, accountID 
 		// username into Label. Include normalized Label when non-empty so labeled
 		// accounts distinguish replacements while label-less Copilot credentials
 		// keep their 4-field fingerprint stable.
+		//
+		// Deliberate fail-closed boundary: accepting legacy 4-field label-less
+		// fingerprints for a currently labeled Copilot file would allow a different
+		// GitHub account reusing the same auth_index/name to inherit prior snapshots.
+		// Copilot never qualifies for auto-pause (AutoPauseSupported == false), so
+		// no persisted auto-pause migration is affected; one refresh after upgrade
+		// records the label-bound fingerprint.
 		if label := strings.ToLower(strings.TrimSpace(file.Label)); label != "" {
 			sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s", chatgptAcct, id, email, acct, label)))
 			return provider, "sha256:" + hex.EncodeToString(sum[:16])

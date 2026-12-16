@@ -385,6 +385,8 @@ func (h *Handler) readTrendsQuota(ctx context.Context, providers, indexes []stri
 			// Walk newest-first and stop at the first owner mismatch against the live
 			// credential so replaced accounts at the same auth_index never surface here,
 			// while carrying the owner boundary signal into forecast preparation.
+			// For labeled Copilot credentials, pre-upgrade label-less 4-field fingerprints
+			// intentionally fail closed rather than risking cross-account attribution.
 			matched := make([]repository.QuotaSnapshotRecord, 0, len(history))
 			for idx, record := range history {
 				if !snapshotMatchesFile(file, record) {

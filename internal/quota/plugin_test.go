@@ -197,6 +197,51 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 		if !downloaded || got.Status != "healthy" || len(got.Windows) != 1 || got.Windows[0].ID != "copilot_premium" {
 			t.Fatalf("expected built-in Copilot read to succeed, downloaded=%t reading=%+v", downloaded, got)
 		}
+		if HasRestoredCapacity(got, got.ObservedAtMS) {
+			t.Fatal("display-only built-in Copilot Premium window must not claim restored capacity")
+		}
+	})
+
+	// Multi-group plugin-hosted Copilot credentials evaluate pools independently:
+	// exhausting Group A while Group B stays at 80% reports warning with only
+	// Group A in ExhaustedPools and allows capacity-based cooldown recovery.
+	t.Run("multi-group plugin copilot uses independent pools", func(t *testing.T) {
+		pluginFile := management.AuthFile{
+			AuthIndex:     "copilot-multi-pool",
+			Name:          "copilot-plugin.json",
+			Type:          "copilot",
+			Provider:      "copilot",
+			SupportsQuota: true,
+			QuotaPluginID: "copilot-quota-plugin",
+		}
+		c := &storedQuotaClient{
+			download: func(context.Context, string) ([]byte, management.ResponseMeta, error) {
+				t.Fatal("plugin-hosted Copilot must not download stored credential file")
+				return nil, management.ResponseMeta{}, nil
+			},
+		}
+		c.pluginQuotaFn = func(context.Context, string, string) (json.RawMessage, error) {
+			return json.RawMessage(`{"groups":[
+				{"displayName":"Group A","buckets":[{"bucketId":"a_monthly","displayName":"Monthly","window":"monthly","remainingFraction":0}]},
+				{"displayName":"Group B","buckets":[{"bucketId":"b_monthly","displayName":"Monthly","window":"monthly","remainingFraction":0.8}]}
+			]}`), nil
+		}
+		got, err := NewService(c).RefreshCredentialQuota(t.Context(), pluginFile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if policy := ResolveQuotaEvaluationPolicy(got); policy.Mode != QuotaPoolModeIndependentPools {
+			t.Fatalf("ResolveQuotaEvaluationPolicy(plugin copilot).Mode = %q, want %q", policy.Mode, QuotaPoolModeIndependentPools)
+		}
+		if got.Status != "warning" {
+			t.Fatalf("status = %q, want warning when Group A is 0%% and Group B is 80%% (reading=%+v)", got.Status, got)
+		}
+		if len(got.ExhaustedPools) != 1 || got.ExhaustedPools[0] != "Group A" {
+			t.Fatalf("exhausted_pools = %v, want [Group A]", got.ExhaustedPools)
+		}
+		if !HasRestoredCapacity(got, got.ObservedAtMS) {
+			t.Fatal("HasRestoredCapacity = false, want true while Group B still states positive capacity")
+		}
 	})
 }
 

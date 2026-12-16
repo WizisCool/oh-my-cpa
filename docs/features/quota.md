@@ -16,7 +16,11 @@ Meta Muse and built-in GitHub Copilot; both download their stored credential tok
 CPA only after a fail-closed per-credential audit and dispatch the upstream
 probe (`api.meta.ai` or `api.github.com`) through CPA's `api-call` endpoint.
 Copilot credentials advertised by a CPA quota plugin continue using CPA's plugin
-quota endpoint (including automatic refreshes) without downloading stored tokens.
+quota endpoint (including automatic refreshes) without downloading stored tokens,
+and grouped Copilot plugin windows evaluate as independent pools.
+For labeled Copilot credentials, snapshot ownership binds the normalized GitHub
+label fail-closed (no legacy label-less fallback, and no auto-pause migration);
+one refresh after upgrading writes the label-bound fingerprint.
 An operator-configured Meta window warmup task may still perform an audited
 Meta quota read after reset; built-in GitHub Copilot quota refreshes only on manual
 request.
