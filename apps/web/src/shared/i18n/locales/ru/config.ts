@@ -526,6 +526,8 @@ export default {
   'cfg.f_codex_multi_agent_v2_desc': 'Оптимизировать мультиагентные запросы и адаптировать сообщения вышестоящего сервиса',
   'cfg.f_codex_apply_patch': 'Объявлять apply_patch',
   'cfg.f_codex_apply_patch_desc': 'Объявлять клиентам возможность инструмента apply_patch свободного формата',
+  'cfg.f_codex_extra_user_agents': 'Дополнительные User-Agent Codex',
+  'cfg.f_codex_extra_user_agents_desc': 'Идентификаторы продуктов без учёта регистра, сопоставляемые с заголовками User-Agent и Originator (/ на конце — по префиксу); встроенные клиенты Codex распознаются всегда',
   'cfg.f_codex_web_search_cache': 'Кэшировать результаты веб-поиска',
   'cfg.f_codex_web_search_cache_ttl': 'Время жизни результатов поиска',
   'cfg.f_codex_web_search_cache_limit': 'Лимит записей результатов поиска',

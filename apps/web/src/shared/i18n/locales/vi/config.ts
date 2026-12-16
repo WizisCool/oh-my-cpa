@@ -526,6 +526,8 @@ export default {
   'cfg.f_codex_multi_agent_v2_desc': 'Tối ưu request đa agent và điều chỉnh tin nhắn upstream',
   'cfg.f_codex_apply_patch': 'Công bố Apply Patch',
   'cfg.f_codex_apply_patch_desc': 'Khai báo với client khả năng dùng công cụ apply_patch dạng tự do',
+  'cfg.f_codex_extra_user_agents': 'User-Agent Codex bổ sung',
+  'cfg.f_codex_extra_user_agents_desc': 'Định danh sản phẩm không phân biệt hoa thường được khớp trên header User-Agent và Originator (dấu / ở cuối khớp theo tiền tố); client Codex có sẵn luôn được nhận diện',
   'cfg.f_codex_web_search_cache': 'Lưu cache kết quả tìm kiếm web',
   'cfg.f_codex_web_search_cache_ttl': 'Thời gian sống của kết quả tìm kiếm',
   'cfg.f_codex_web_search_cache_limit': 'Giới hạn số mục kết quả tìm kiếm',

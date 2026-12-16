@@ -226,6 +226,20 @@ for (const setting of [
     // CPA owns case folding and thinking-suffix normalization; transport raw model IDs.
     edited: ['claude-fable-5-2', 'Claude-Opus-4-6(high)'],
   },
+  {
+    id: 'codexExtraUserAgents',
+    groupId: 'grp_codex_behavior',
+    path: ['client', 'codex', 'extra-user-agents'],
+    yaml: `${SERVER_YAML}client:
+    codex:
+        optimize-multi-agent-v2: true
+        enable-apply-patch: true
+        extra-user-agents: [orca_desktop] # keep sibling settings
+`,
+    initial: ['orca_desktop'],
+    // CPA handles trimming, deduplication, and case-insensitive prefix matching.
+    edited: ['orca_desktop', 'orca_desktop/'],
+  },
 ]) {
   test(`${setting.id} reads, replaces and clears a list without changing sibling settings`, () => {
     const listField = field(setting.id);
@@ -261,6 +275,54 @@ for (const setting of [
     assert.equal(draft.toString(), server.toString(), 'reverting restores the original nodes and comments');
   });
 }
+
+test('codexExtraUserAgents sits beside client.codex fields, omits empty defaults, and removes the key when cleared', () => {
+  const extraUaField = field('codexExtraUserAgents');
+  assert.equal(extraUaField.sectionId, 'providers');
+  assert.equal(extraUaField.type, 'string_list');
+  assert.equal(extraUaField.labelKey, 'cfg.f_codex_extra_user_agents');
+  assert.equal(extraUaField.descKey, 'cfg.f_codex_extra_user_agents_desc');
+  assert.deepEqual(extraUaField.yamlPath, ['client', 'codex', 'extra-user-agents']);
+  assert.equal(extraUaField.legacyYamlPath, undefined);
+  assert.equal(extraUaField.defaultValue, undefined);
+  assert.equal(extraUaField.placeholder, 'orca_desktop');
+  assert.ok(extraUaField.keywords?.includes('codex'));
+  assert.ok(extraUaField.keywords?.includes('user-agent'));
+  assert.ok(extraUaField.keywords?.includes('originator'));
+
+  const codexGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_codex_behavior');
+  assert.ok(codexGroup);
+  assert.equal(
+    codexGroup.fieldIds.indexOf('codexExtraUserAgents'),
+    codexGroup.fieldIds.indexOf('codexEnableApplyPatch') + 1,
+  );
+
+  // Absent client section materializes client.codex on add and prunes empty ancestors on clear.
+  const bareServer = parseDocument(SERVER_YAML);
+  const bareDraft = bareServer.clone();
+  assert.equal(getFieldSemanticValue(bareServer, extraUaField), undefined);
+  updateFieldWithBaseline(bareDraft, bareServer, extraUaField, []);
+  assert.deepEqual(computeConfigChanges(bareServer, bareDraft), []);
+  assert.equal(bareDraft.toString(), bareServer.toString());
+
+  updateFieldWithBaseline(bareDraft, bareServer, extraUaField, ['orca_desktop', 'orca_desktop/']);
+  assert.deepEqual(computeConfigChanges(bareServer, bareDraft), [
+    { path: ['client'], value: { codex: { 'extra-user-agents': ['orca_desktop', 'orca_desktop/'] } } },
+  ]);
+  updateFieldWithBaseline(bareDraft, bareServer, extraUaField, []);
+  assert.equal(bareDraft.has('client'), false);
+  assert.equal(bareDraft.toString(), bareServer.toString());
+
+  // Existing explicit empty list stays clean until modified, and clearing removes the key.
+  const explicitEmptyYaml = 'client:\n  codex:\n    extra-user-agents: []\n';
+  const emptyServer = parseDocument(explicitEmptyYaml);
+  const emptyDraft = emptyServer.clone();
+  assert.deepEqual(getFieldSemanticValue(emptyServer, extraUaField), []);
+  assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, ALL_CONFIG_FIELDS), true);
+  updateFieldWithBaseline(emptyDraft, emptyServer, extraUaField, []);
+  assert.equal(emptyDraft.toString(), explicitEmptyYaml);
+  assert.deepEqual(computeConfigChanges(emptyServer, emptyDraft), []);
+});
 
 test('a draft is carried over onto a newer baseline without undoing what it did not see', () => {
   const base = parseDocument(SERVER_YAML);

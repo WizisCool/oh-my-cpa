@@ -523,6 +523,8 @@ export default {
   'cfg.f_codex_multi_agent_v2_desc': '优化多智能体请求并为非 Codex 上游转换消息格式',
   'cfg.f_codex_apply_patch': 'Apply Patch 能力宣告',
   'cfg.f_codex_apply_patch_desc': '向客户端额外宣告 freeform apply_patch 工具能力',
+  'cfg.f_codex_extra_user_agents': '额外 Codex User-Agent',
+  'cfg.f_codex_extra_user_agents_desc': '按产品标识不区分大小写匹配 User-Agent 与 Originator 请求头（末尾 / 按前缀匹配）；内置 Codex 客户端始终识别',
   'cfg.f_codex_web_search_cache': '缓存 Web 搜索结果',
   'cfg.f_codex_web_search_cache_ttl': '搜索结果保留时长',
   'cfg.f_codex_web_search_cache_limit': '搜索结果条目上限',

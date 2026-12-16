@@ -526,6 +526,8 @@ export default {
   "cfg.f_codex_multi_agent_v2_desc": "Optimumkan permintaan berbilang ejen dan suaikan mesej huluan",
   "cfg.f_codex_apply_patch": "Iklankan apply_patch",
   "cfg.f_codex_apply_patch_desc": "Isytiharkan keupayaan alat freeform apply_patch kepada klien",
+  "cfg.f_codex_extra_user_agents": "User-Agent Codex tambahan",
+  "cfg.f_codex_extra_user_agents_desc": "Pengecam produk tidak peka huruf besar/kecil yang dipadankan pada pengepala User-Agent dan Originator (/ di hujung memadankan awalan); klien Codex terbina dalam sentiasa dipadankan",
   "cfg.f_codex_web_search_cache": "Cache hasil carian web",
   "cfg.f_codex_web_search_cache_ttl": "Jangka hayat hasil carian",
   "cfg.f_codex_web_search_cache_limit": "Had entri hasil carian",

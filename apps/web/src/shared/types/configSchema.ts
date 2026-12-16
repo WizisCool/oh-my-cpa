@@ -335,6 +335,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
       'codexDisableCloaking',
       'codexOptimizeMultiAgentV2',
       'codexEnableApplyPatch',
+      'codexExtraUserAgents',
       'codexWebSearchCacheEnabled',
       'codexWebSearchCacheTtl',
       'codexWebSearchCacheLimit',
@@ -1392,6 +1393,16 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'switch',
     defaultValue: false,
     keywords: ['codex', 'apply', 'patch', 'freeform', 'tool'],
+  },
+  {
+    id: 'codexExtraUserAgents',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_codex_extra_user_agents',
+    descKey: 'cfg.f_codex_extra_user_agents_desc',
+    yamlPath: ['client', 'codex', 'extra-user-agents'],
+    type: 'string_list',
+    placeholder: 'orca_desktop',
+    keywords: ['codex', 'extra-user-agents', 'user-agent', 'originator', 'client'],
   },
   // CPA decodes this mapping strictly: `enabled` must be a boolean, `ttl` a
   // string or whole seconds and `limit` an integer, and any other key is
