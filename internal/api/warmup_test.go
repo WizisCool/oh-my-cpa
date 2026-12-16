@@ -21,6 +21,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/warmup"
@@ -31,7 +32,7 @@ type warmupFixture struct {
 	models   []string
 	// oauthProvider is the login portal CPA reports for the credential, when it reports one.
 	oauthProvider string
-	// credentialFile is what CPA serves when the credential file is downloaded (its model_aliases).
+	// credentialFile is what CPA serves when the credential file is downloaded.
 	credentialFile string
 	// globalAliases is CPA's oauth model-alias map as JSON.
 	globalAliases     string
@@ -183,6 +184,14 @@ func newWarmupHandler(t *testing.T, fixture *warmupFixture) *Handler {
 			_ = json.NewDecoder(request.Body).Decode(&payload)
 			if payload.URL == "https://api.anthropic.com/api/oauth/profile" {
 				_, _ = writer.Write([]byte(`{"status_code":200,"body":{"account":{"has_claude_max":true}}}`))
+				return
+			}
+			if payload.URL == quota.MetaUsageURL {
+				fixture.mu.Lock()
+				fixture.usageReads++
+				resetAt := fixture.resetAt
+				fixture.mu.Unlock()
+				fmt.Fprintf(writer, `{"status_code":200,"body":{"subs_usage":{"window":{"used_percent":0,"resets_at":%d,"window_duration_mins":300}}}}`, resetAt.Unix())
 				return
 			}
 			if strings.Contains(payload.URL, "retrieveUserQuotaSummary") {
@@ -909,6 +918,46 @@ func TestWarmupRunRereadsItsTask(t *testing.T) {
 	runs, err := handler.repo.ListWarmupRuns(ctx, warmupInstanceID)
 	if sends, _ := sent(); err != nil || sends != 1 || len(runs) != 0 {
 		t.Fatalf("a withdrawn task reached CPA or left a record: sends=%d runs=%+v err=%v", sends, runs, err)
+	}
+}
+
+func TestMetaWindowWarmupAuditsFreshReadingAfterReset(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	fixture := &warmupFixture{provider: "meta", credentialFile: `{"type":"meta","dca_token":"dca:fixture"}`}
+	handler := newWarmupHandler(t, fixture)
+	reset := handler.now().Add(time.Hour)
+	fixture.resetAt = reset
+	if _, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+		Provider: "meta", AuthIndex: "exact-meta", Enabled: true,
+		Trigger: warmup.Trigger{Kind: "window", Window: "meta_window"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.runCredentialWarmupRound(ctx); err != nil {
+		t.Fatal(err)
+	}
+	handler.nowFn = func() time.Time { return reset.Add(warmup.WINDOW_GRACE) }
+	fixture.mu.Lock()
+	fixture.resetAt = reset.Add(5 * time.Hour)
+	fixture.mu.Unlock()
+	if err := handler.runCredentialWarmupRound(ctx); err != nil {
+		t.Fatal(err)
+	}
+	events, err := handler.repo.ListAuditEvents(ctx, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts := 0
+	for _, event := range events {
+		if event.Action == "quota.refresh" && event.Result == "attempt" && event.TargetID == "exact-meta" && event.Details["upstream_action"] == "key_exchange" {
+			attempts++
+		}
+	}
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	if attempts != 2 || fixture.usageReads != 2 || fixture.sends != 1 {
+		t.Fatalf("audit attempts=%d, quota reads=%d, warmups=%d", attempts, fixture.usageReads, fixture.sends)
 	}
 }
 

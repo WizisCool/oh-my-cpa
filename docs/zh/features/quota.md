@@ -8,7 +8,7 @@ Claude 配额读取会串行执行并遵守 `Retry-After` 退避，并将最近�
 
 实时 profile 请求失败、返回不可用结果或因退避未发起时，优先沿用当前进程为该凭据缓存的 profile 计划。未取得该凭据的 profile 时，成功读取用量后可用 CPA 凭据列表中已识别的套餐元数据兜底，缺少提示则保留未知状态。用量读取失败或因退避推迟时，优先保留已有的本地陈旧套餐。CPA 的套餐提示不代表订阅已生效；实时或缓存的 profile 即使判定为免费，也优先于 CPA 提示。检测到同 `auth_index` 更换凭据时，会屏蔽旧凭据的套餐与用量窗口。退避结束后的下一次刷新会重试 profile。
 
-Meta Muse 和 GitHub Copilot Premium 配额仅支持手动刷新。
+定时刷新和窗口重置后的自动刷新会跳过 Meta Muse 和 GitHub Copilot。Copilot 配额需手动刷新。
 
 ## 窗口预热
 

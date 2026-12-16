@@ -22,6 +22,30 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
+func TestQuotaCapabilityRequiresCredentialAuditBeforeDownload(t *testing.T) {
+	t.Parallel()
+	var handler *Handler
+	_, _, repo := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v8/management/credentials":
+			io.WriteString(w, `{"files":[{"name":"copilot.json","auth_index":"copilot-fixture","type":"copilot"}]}`)
+		case "/v8/management/credentials/download":
+			t.Error("downloaded a credential without an audit attempt")
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			io.WriteString(w, `{}`)
+		}
+	}, func(h *Handler) { handler = h })
+	if _, err := repo.SQL().Exec(`CREATE TRIGGER reject_quota_attempt BEFORE INSERT ON audit_events
+		WHEN NEW.action = 'quota.refresh' AND NEW.target_type = 'quota' AND NEW.target_id = 'copilot-fixture' AND NEW.result = 'attempt'
+		BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handler.operationsService().RefreshQuota(t.Context(), "copilot-fixture"); err == nil || err.Error() != auditWriteFailedCode {
+		t.Fatalf("expected credential audit refusal, got %v", err)
+	}
+}
+
 func TestManagementQuotaEndpoints(t *testing.T) {
 	t.Parallel()
 	const managementKey = "management-secret"

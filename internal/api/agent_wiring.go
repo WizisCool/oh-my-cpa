@@ -247,6 +247,9 @@ func (h *Handler) operationsService() *operations.Service {
 				h.agent.lastRefresh[authIndex] = time.Now()
 				h.agent.refreshMu.Unlock()
 
+				if err := h.auditQuotaReadWithoutRequest(ctx, file, "capability"); err != nil {
+					return operations.Quota{}, errors.New(auditWriteFailedCode)
+				}
 				value, err := h.refreshQuotaReading(ctx, h.newQuotaService(client), file, h.loadPriorNormalizedQuota(ctx, authIndex))
 				if err != nil {
 					return operations.Quota{}, err

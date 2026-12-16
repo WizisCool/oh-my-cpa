@@ -249,21 +249,14 @@ func (h *Handler) refreshQuotaReadingWithoutCooldownRelease(ctx context.Context,
 // existing rule and waits only for the provider pause, because the operator is asking for the
 // answer now.
 func (h *Handler) refreshAutomaticQuotaReading(ctx context.Context, svc *quota.Service, file management.AuthFile, prior *quota.NormalizedQuota) (*quota.NormalizedQuota, error) {
+	provider := quota.DetectProvider(file.Type, file.Provider)
+	if !quota.IsAutoRefreshProvider(provider) {
+		return nil, fmt.Errorf("%s quota requires a manual refresh", provider)
+	}
 	return h.refreshQuotaReadingWithPolicy(ctx, svc, file, prior, true, true)
 }
 
-func (h *Handler) refreshQuotaReadingAs(ctx context.Context, svc *quota.Service, file management.AuthFile, prior *quota.NormalizedQuota, isAutomatic bool) (*quota.NormalizedQuota, error) {
-	return h.refreshQuotaReadingWithPolicy(ctx, svc, file, prior, isAutomatic, true)
-}
-
 func (h *Handler) refreshQuotaReadingWithPolicy(ctx context.Context, svc *quota.Service, file management.AuthFile, prior *quota.NormalizedQuota, isAutomatic bool, shouldReleaseCooldown bool) (*quota.NormalizedQuota, error) {
-	// Window warmups can request a read outside the quota scheduler.
-	if isAutomatic {
-		provider := quota.DetectProvider(file.Type, file.Provider)
-		if !quota.IsAutoRefreshProvider(provider) {
-			return nil, fmt.Errorf("%s quota requires a manual refresh", provider)
-		}
-	}
 	// Stamped before the read, on the same clock the service stamps the reading with: two reads of
 	// one credential can overlap, and the stored attempt must answer "which read started last", not
 	// "which response landed last". A slow failing read that started first may finish after a newer
@@ -427,14 +420,8 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 		return
 	}
 
-	// Fail closed before downloading a credential, including batch refreshes.
-	auditCredentialRead := func(file management.AuthFile) error {
-		provider := quota.DetectProvider(file.Type, file.Provider)
-		action := quotaCredentialAction(provider)
-		if action == "" || file.Disabled {
-			return nil
-		}
-		return h.recordAudit(request, "quota.refresh", "quota", file.AuthIndex, "attempt", map[string]any{"provider": provider, "upstream_action": action})
+	audit := func(action, targetType, targetID, result string, details map[string]any) error {
+		return h.recordAudit(request, action, targetType, targetID, result, details)
 	}
 
 	fileMap := make(map[string]management.AuthFile)
@@ -453,7 +440,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 			return
 		}
 
-		if err := auditCredentialRead(file); err != nil {
+		if err := auditQuotaCredentialRead(file, audit); err != nil {
 			writeAuditFailure(writer, "quota refresh attempt could not be audited")
 			return
 		}
@@ -508,7 +495,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 
 	for _, targetIndex := range targetIndexes {
 		if file, exists := fileMap[strings.TrimSpace(targetIndex)]; exists {
-			if err := auditCredentialRead(file); err != nil {
+			if err := auditQuotaCredentialRead(file, audit); err != nil {
 				writeAuditFailure(writer, "quota refresh attempt could not be audited")
 				return
 			}
@@ -607,6 +594,26 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 	if total > 0 {
 		h.publishStateSync("management-quota")
 	}
+}
+
+// A capability invocation or warmup task audit identifies the operation. Each
+// credential download also needs its own admission record before contacting CPA.
+func auditQuotaCredentialRead(file management.AuthFile, audit providerAudit) error {
+	provider := quota.DetectProvider(file.Type, file.Provider)
+	action := quotaCredentialAction(provider)
+	if action == "" || file.Disabled {
+		return nil
+	}
+	return audit("quota.refresh", "quota", strings.TrimSpace(file.AuthIndex), "attempt", map[string]any{
+		"provider": provider, "upstream_action": action,
+	})
+}
+
+func (h *Handler) auditQuotaReadWithoutRequest(ctx context.Context, file management.AuthFile, source string) error {
+	return auditQuotaCredentialRead(file, func(action, targetType, targetID, result string, details map[string]any) error {
+		details["source"] = source
+		return h.recordBackgroundAuditStrict(ctx, action, targetType, targetID, result, details)
+	})
 }
 
 func quotaCredentialAction(provider string) string {

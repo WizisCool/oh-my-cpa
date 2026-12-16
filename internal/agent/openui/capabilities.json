@@ -4366,7 +4366,7 @@
   },
   {
     "name": "quota_auto_refresh_set",
-    "description": "Set the automatic quota refresh policy. Automatic reads use each provider's credential. Meta and GitHub Copilot require manual refresh.",
+    "description": "Set the automatic quota refresh policy. Scheduled and post-reset reads skip Meta and GitHub Copilot.",
     "permission": "write",
     "input_schema": {
       "type": "object",
