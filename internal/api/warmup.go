@@ -1259,15 +1259,19 @@ func (h *Handler) refreshWarmupQuota(ctx context.Context, client *management.Cli
 	service := h.newQuotaService(client)
 	prior := h.loadPriorNormalizedQuota(ctx, file.AuthIndex)
 	read := h.refreshAutomaticQuotaReading
+	isMeta := quota.DetectProvider(file.Type, file.Provider) == "meta"
 	// An operator-configured Meta window task needs a fresh reading after
 	// reset. Its key exchange requires admission on every read.
-	if quota.DetectProvider(file.Type, file.Provider) == "meta" {
+	if isMeta {
 		if err := h.auditQuotaReadWithoutRequest(ctx, file, "warmup"); err != nil {
 			return warmupQuotaFailed
 		}
 		read = h.refreshQuotaReading
 	}
 	reading, err := read(ctx, service, file, prior)
+	if isMeta {
+		h.recordQuotaReadOutcomeWithoutRequest(ctx, file, "warmup", reading, err)
+	}
 	if err != nil || reading == nil {
 		return warmupQuotaFailed
 	}

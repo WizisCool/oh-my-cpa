@@ -16,6 +16,7 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/auth"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/config"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
@@ -44,6 +45,102 @@ func TestQuotaCapabilityRequiresCredentialAuditBeforeDownload(t *testing.T) {
 	if _, err := handler.operationsService().RefreshQuota(t.Context(), "copilot-fixture"); err == nil || err.Error() != auditWriteFailedCode {
 		t.Fatalf("expected credential audit refusal, got %v", err)
 	}
+}
+
+func TestCopilotQuotaAuditAndBackgroundExclusions(t *testing.T) {
+	t.Parallel()
+	var handler *Handler
+	var repo *repository.Repository
+	var downloads, upstreamCalls int
+	client, baseURL, testRepo := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v8/management/credentials":
+			io.WriteString(w, `{"files":[{"name":"copilot.json","auth_index":"copilot-fixture","type":"copilot","provider":"copilot","email":"dev@example.test"}]}`)
+		case "/v8/management/credentials/download":
+			downloads++
+			events, err := repo.ListAuditEvents(context.Background(), 50)
+			if err != nil {
+				t.Error(err)
+			}
+			attempts := 0
+			for _, event := range events {
+				if event.Action == "quota.refresh" && event.TargetType == "quota" && event.TargetID == "copilot-fixture" && event.Result == "attempt" && event.Details["upstream_action"] == "quota_read" {
+					attempts++
+				}
+			}
+			if attempts < downloads {
+				t.Errorf("downloaded Copilot credential #%d with only %d attempt audits", downloads, attempts)
+			}
+			io.WriteString(w, `{"type":"copilot","email":"dev@example.test","refresh_token":"private-github-token","access_token":"private-inference"}`)
+		case "/v8/management/requests/api-call":
+			upstreamCalls++
+			io.WriteString(w, `{"status_code":200,"body":{"quota_snapshots":{"premium_interactions":{"percent_remaining":5.7,"quota_remaining":1150.9,"entitlement":20000}}}}`)
+		default:
+			io.WriteString(w, `{}`)
+		}
+	}, func(h *Handler) { handler = h })
+	repo = testRepo
+
+	// 1. Background auto-refresh must skip Copilot completely.
+	if _, err := handler.runQuotaAutoRefreshRound(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if downloads != 0 || upstreamCalls != 0 {
+		t.Fatalf("auto-refresh touched Copilot: downloads=%d upstream=%d", downloads, upstreamCalls)
+	}
+
+	// 2. Post-verify quota refresh must skip Copilot completely.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/management/auth-files/verify", nil)
+	handler.refreshQuotaAfterVerify(req, handler.testAuthFileForCopilot(), time.Second)
+	if downloads != 0 || upstreamCalls != 0 {
+		t.Fatalf("post-verify touched Copilot: downloads=%d upstream=%d", downloads, upstreamCalls)
+	}
+
+	// 3. HTTP single refresh and batch refresh audit attempt before download and outcome after.
+	for _, body := range []string{`{"auth_index":"copilot-fixture"}`, `{"auth_indexes":["copilot-fixture"]}`} {
+		resp, err := client.Post(baseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || strings.Contains(string(raw), "private-") {
+			t.Fatalf("unexpected Copilot HTTP refresh response: %d %s", resp.StatusCode, raw)
+		}
+	}
+
+	// 4. Capability refresh audits both attempt and outcome with source=capability.
+	if _, err := handler.operationsService().RefreshQuota(t.Context(), "copilot-fixture"); err != nil {
+		t.Fatalf("capability RefreshQuota failed: %v", err)
+	}
+
+	events, err := repo.ListAuditEvents(t.Context(), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts, successes, capabilitySuccess := 0, 0, 0
+	for _, event := range events {
+		if event.Action != "quota.refresh" || event.TargetType != "quota" || event.TargetID != "copilot-fixture" {
+			continue
+		}
+		if event.Result == "attempt" && event.Details["provider"] == "copilot" && event.Details["upstream_action"] == "quota_read" {
+			attempts++
+		}
+		if event.Result == "success" {
+			successes++
+			if event.Details["source"] == "capability" {
+				capabilitySuccess++
+			}
+		}
+	}
+	if downloads != 3 || upstreamCalls != 3 || attempts != 3 || successes != 3 || capabilitySuccess != 1 {
+		t.Fatalf("downloads=%d upstream=%d attempts=%d successes=%d capSuccess=%d", downloads, upstreamCalls, attempts, successes, capabilitySuccess)
+	}
+}
+
+func (h *Handler) testAuthFileForCopilot() management.AuthFile {
+	return management.AuthFile{Name: "copilot.json", AuthIndex: "copilot-fixture", Type: "copilot", Provider: "copilot"}
 }
 
 func TestManagementQuotaEndpoints(t *testing.T) {

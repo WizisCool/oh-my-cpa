@@ -74,7 +74,7 @@ function QuotaWindowCard({ window, siblings, name, nowMS, owner, provider, obser
         <span className={styles.name} data-tip={quotaDetailWindowFullName(window, t, siblings)} data-tip-overflow="">{name}</span>
         <span className={styles.value}>
           {!window.unlimited && <span className={styles['value-prefix']}>{t('omc.quota_remaining_prefix')}</span>}
-          <b style={remaining != null && remaining < 70 ? { color: stroke } : undefined}>
+          <b style={!window.unlimited && remaining != null && remaining < 70 ? { color: stroke } : undefined}>
             {window.unlimited ? t('quota.credits_unlimited') : quotaRemainingText(window)}
           </b>
         </span>

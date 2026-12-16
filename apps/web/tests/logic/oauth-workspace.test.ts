@@ -39,6 +39,7 @@ import {
   matchesQuotaFilter,
   parseOAuthManagementView,
   parseOAuthWorkspaceQuery,
+  quotaConditionOf,
   resolveAuthorizationProviderId,
   resolveOAuthWorkspaceProvider,
   quotaRefreshOutcomeKind,
@@ -74,6 +75,8 @@ import {
   isUnusedFullCodexFiveHourWindow,
   orderClaudeResetGrants,
   quotaPlanLabel,
+  quotaRemainingPercent,
+  quotaRemainingText,
   quotaResetCountdown,
   quotaResetText,
   resetAccuracyMarker,
@@ -2007,4 +2010,90 @@ test('OAuth view preference parses, patches, and resolves saved provider availab
     resolveOAuthWorkspaceProvider('codex', { hasUrlProvider: false, availableProviders: ['unknown'], files: [unknownFile], isQuotaPending: false }),
     'all',
   );
+});
+
+test('Copilot Premium formats one decimal, suppresses numeric share when unlimited, and never marks credentials exhausted', () => {
+  assert.equal(quotaRemainingPercent({ id: 'copilot_premium', remaining_percent: 5.74 }), 5.7);
+  assert.equal(quotaRemainingPercent({ id: 'copilot_premium', remaining_percent: 5.76 }), 5.8);
+  assert.equal(quotaRemainingText({ id: 'copilot_premium', remaining_percent: 5.7 }), '5.7%');
+  assert.equal(quotaRemainingText({ id: 'copilot_premium', remaining_percent: 0 }), '0%');
+  assert.equal(quotaRemainingText({ id: 'copilot_premium', remaining_percent: 100 }), '100%');
+  assert.equal(quotaRemainingPercent({ id: 'copilot_premium', remaining_percent: -5 }), 0);
+  assert.equal(quotaRemainingPercent({ id: 'copilot_premium', remaining_percent: 120 }), 100);
+  assert.equal(quotaRemainingPercent({ id: 'copilot_premium', remaining_percent: Number.NaN }), undefined);
+  assert.equal(quotaRemainingText({ id: 'copilot_premium', remaining_percent: Number.POSITIVE_INFINITY }), '--');
+
+  // Non-Copilot windows keep integer rounding.
+  assert.equal(quotaRemainingText({ id: 'five_hour', remaining_percent: 5.7 }), '6%');
+
+  // Unlimited windows never expose a numeric share even when a payload includes 0% alongside unlimited.
+  assert.equal(quotaRemainingPercent({ id: 'copilot_premium', unlimited: true, remaining_percent: 0 }), undefined);
+  assert.equal(quotaRemainingPercent({ id: 'copilot_premium', unlimited: true, used_percent: 100 }), undefined);
+  assert.equal(quotaRemainingText({ id: 'copilot_premium', unlimited: true, remaining_percent: 0 }), '--');
+
+  const finitePremium: QuotaWindow = {
+    id: 'copilot_premium',
+    label: 'Premium',
+    kind: 'monthly',
+    scope: 'standard',
+    remaining_percent: 0,
+    used_percent: 100,
+    is_display_only: true,
+    description: '0 / 300',
+  };
+  const unlimitedPremium: QuotaWindow = {
+    id: 'copilot_premium',
+    label: 'Premium',
+    kind: 'monthly',
+    scope: 'standard',
+    unlimited: true,
+    is_display_only: true,
+  };
+
+  const placed = packQuotaLines(quotaLinesOf(quotaRecord('copilot', [finitePremium], 'copilot')));
+  assert.equal(quotaReadingName(placed[0]!.line, placed[0]!.cell, makeT('en')), 'Monthly limit');
+  assert.equal(quotaReadingName(placed[0]!.line, placed[0]!.cell, makeT('zh')), '每月限额');
+  assert.equal(quotaDetailWindowName(finitePremium, makeT('en')), 'Monthly limit');
+  assert.equal(quotaDetailWindowName(unlimitedPremium, makeT('zh')), '每月限额');
+
+  const spentQuota: QuotaItem = {
+    auth_index: 'idx-copilot-spent',
+    name: 'copilot-spent.json',
+    type: 'copilot',
+    provider: 'copilot',
+    disabled: false,
+    quota_exceeded: false,
+    status: 'healthy',
+    observed_at_ms: 1_700_000_000_000,
+    windows: [finitePremium],
+    recommendation: { status: 'healthy', priority: 'none', action: 'none', reason: '' },
+    capabilities: { refresh_supported: true, clear_cooldown_supported: true, reset_credit_supported: false, auto_pause_supported: false },
+  };
+  const unlimitedQuota: QuotaItem = {
+    ...spentQuota,
+    auth_index: 'idx-copilot-unlimited',
+    name: 'copilot-unlimited.json',
+    windows: [unlimitedPremium],
+  };
+
+  assert.equal(quotaConditionOf(spentQuota), 'healthy');
+  assert.equal(quotaConditionOf(unlimitedQuota), 'healthy');
+  assert.equal(evaluateQuotaWindows(spentQuota).hasReadable, false);
+  assert.equal(evaluateQuotaWindows(spentQuota).isAllExhausted, false);
+
+  // Display-only Copilot Premium does not sort ahead of real exhausted/low windows or block the dashboard board.
+  const spentRec = quotaRecord('spent', [finitePremium], 'copilot');
+  const unlimitedRec = quotaRecord('unlimited', [unlimitedPremium], 'copilot');
+  const sorted = sortByQuotaColumn([spentRec, unlimitedRec], 'asc');
+  assert.deepEqual(sorted.map((rec) => rec.file.name), [spentRec.file.name, unlimitedRec.file.name]);
+
+  const board = buildCredentialQuotaBoard(
+    [
+      file({ name: 'copilot-spent.json', auth_index: 'idx-copilot-spent', type: 'copilot', provider: 'copilot' }),
+      file({ name: 'copilot-unlimited.json', auth_index: 'idx-copilot-unlimited', type: 'copilot', provider: 'copilot' }),
+    ],
+    [spentQuota, unlimitedQuota],
+  );
+  assert.equal(board.blockedCount, 0);
+  assert.equal(board.servingCount, 2);
 });

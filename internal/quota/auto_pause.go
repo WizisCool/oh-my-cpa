@@ -318,7 +318,7 @@ type AutoPauseBreach struct {
 // a model-group pool, or a daily bucket -- because reaching a threshold in those says
 // nothing about the credential's whole schedule.
 func classifyAutoPauseWindow(window QuotaWindow) (string, bool) {
-	if window.Scope != "standard" {
+	if window.Scope != "standard" || window.IsDisplayOnly {
 		return "", false
 	}
 	switch window.ID {

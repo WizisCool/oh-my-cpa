@@ -948,17 +948,79 @@ func TestMetaWindowWarmupAuditsFreshReadingAfterReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	attempts := 0
+	attempts, outcomes := 0, 0
 	for _, event := range events {
-		if event.Action == "quota.refresh" && event.Result == "attempt" && event.TargetID == "exact-meta" && event.Details["upstream_action"] == "key_exchange" {
-			attempts++
+		if event.Action == "quota.refresh" && event.TargetID == "exact-meta" && event.Details["upstream_action"] == "key_exchange" && event.Details["source"] == "warmup" {
+			if event.Result == "attempt" {
+				attempts++
+			}
+			if event.Result == "success" {
+				outcomes++
+			}
 		}
 	}
 	fixture.mu.Lock()
 	defer fixture.mu.Unlock()
-	if attempts != 2 || fixture.usageReads != 2 || fixture.sends != 1 {
-		t.Fatalf("audit attempts=%d, quota reads=%d, warmups=%d", attempts, fixture.usageReads, fixture.sends)
+	if attempts != 2 || outcomes != 2 || fixture.usageReads != 2 || fixture.sends != 1 {
+		t.Fatalf("audit attempts=%d, outcomes=%d, quota reads=%d, warmups=%d", attempts, outcomes, fixture.usageReads, fixture.sends)
 	}
+}
+
+func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("meta fails closed when audit insert fails", func(t *testing.T) {
+		fixture := &warmupFixture{provider: "meta", credentialFile: `{"type":"meta","dca_token":"dca:fixture"}`}
+		handler := newWarmupHandler(t, fixture)
+		if _, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+			Provider: "meta", AuthIndex: "exact-meta", Enabled: true,
+			Trigger: warmup.Trigger{Kind: "window", Window: "meta_window"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := handler.repo.SQL().Exec(`CREATE TRIGGER reject_meta_warmup_audit BEFORE INSERT ON audit_events
+			WHEN NEW.action = 'quota.refresh' AND NEW.target_id = 'exact-meta' AND NEW.result = 'attempt'
+			BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`); err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.runCredentialWarmupRound(ctx); err != nil {
+			t.Fatal(err)
+		}
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		if fixture.usageReads != 0 || fixture.sends != 0 {
+			t.Fatalf("meta warmup read without audit: usageReads=%d sends=%d", fixture.usageReads, fixture.sends)
+		}
+	})
+
+	t.Run("copilot window task never downloads credential or calls GitHub", func(t *testing.T) {
+		fixture := &warmupFixture{provider: "copilot", credentialFile: `{"type":"copilot","refresh_token":"private-github"}`}
+		handler := newWarmupHandler(t, fixture)
+		if _, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+			Provider: "copilot", AuthIndex: "exact-copilot", Enabled: true,
+			Trigger: warmup.Trigger{Kind: "window", Window: "copilot_premium"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.runCredentialWarmupRound(ctx); err != nil {
+			t.Fatal(err)
+		}
+		events, err := handler.repo.ListAuditEvents(ctx, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if event.Action == "quota.refresh" && event.TargetID == "exact-copilot" {
+				t.Fatalf("unexpected Copilot warmup quota audit event: %+v", event)
+			}
+		}
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		if fixture.usageReads != 0 || fixture.sends != 0 {
+			t.Fatalf("copilot window warmup triggered read/send: usageReads=%d sends=%d", fixture.usageReads, fixture.sends)
+		}
+	})
 }
 
 func TestWarmupWindowTriggerIdleAndResetGrace(t *testing.T) {

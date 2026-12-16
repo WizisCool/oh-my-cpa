@@ -226,6 +226,7 @@ func (h *Handler) operationsService() *operations.Service {
 		return result, nil
 	}
 	service.RefreshQuota = func(ctx context.Context, authIndex string) (operations.Quota, error) {
+		targetIndex := strings.TrimSpace(authIndex)
 		client, err := h.capabilityClient(ctx)
 		if err != nil {
 			return operations.Quota{}, err
@@ -235,22 +236,23 @@ func (h *Handler) operationsService() *operations.Service {
 			return operations.Quota{}, err
 		}
 		for _, file := range files.Files {
-			if file.AuthIndex == authIndex {
+			if strings.TrimSpace(file.AuthIndex) == targetIndex {
 				h.agent.refreshMu.Lock()
-				if time.Since(h.agent.lastRefresh[authIndex]) < 30*time.Second {
+				if time.Since(h.agent.lastRefresh[targetIndex]) < 30*time.Second {
 					h.agent.refreshMu.Unlock()
 					return operations.Quota{}, errors.New("write_busy")
 				}
 				if h.agent.lastRefresh == nil {
 					h.agent.lastRefresh = map[string]time.Time{}
 				}
-				h.agent.lastRefresh[authIndex] = time.Now()
+				h.agent.lastRefresh[targetIndex] = time.Now()
 				h.agent.refreshMu.Unlock()
 
 				if err := h.auditQuotaReadWithoutRequest(ctx, file, "capability"); err != nil {
 					return operations.Quota{}, errors.New(auditWriteFailedCode)
 				}
-				value, err := h.refreshQuotaReading(ctx, h.newQuotaService(client), file, h.loadPriorNormalizedQuota(ctx, authIndex))
+				value, err := h.refreshQuotaReading(ctx, h.newQuotaService(client), file, h.loadPriorNormalizedQuota(ctx, targetIndex))
+				h.recordQuotaReadOutcomeWithoutRequest(ctx, file, "capability", value, err)
 				if err != nil {
 					return operations.Quota{}, err
 				}

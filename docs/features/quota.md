@@ -11,8 +11,11 @@ every window, while independent-pool providers such as Antigravity require at le
 independent model pool to state complete positive capacity. That release is
 credential-wide, so it is withheld while any model on the credential is still resting.
 Claude quota reads serialize and respect `Retry-After` backoff.
-Scheduled and post-reset quota refreshes skip Meta Muse and GitHub Copilot.
-Refresh Copilot quota manually.
+Scheduled and post-reset quota refreshes skip Meta Muse and GitHub Copilot; both
+download their stored credential token from CPA only after a fail-closed
+per-credential audit and dispatch the upstream probe (`api.meta.ai` or
+`api.github.com`) through CPA's `api-call` endpoint. Refresh Copilot quota
+manually.
 Codex and Claude credentials also update their standard account-level quota
 windows and reset instants in real time from upstream response headers carried
 by ingested usage events, preserving previously observed subscription plans,
@@ -94,6 +97,9 @@ exhausting says nothing about the models another pool still serves, and OMC's on
 scheduling write disables the whole credential — CPA exposes no per-model or per-pool
 write, and its provider-wide `oauth.excluded-models` list would affect every credential of
 that provider. Pausing those credentials is therefore unoffered rather than approximated.
+GitHub Copilot publishes only its monthly Premium allowance as a display-only window;
+spending it does not stop the credential from serving included models, so auto-pause is
+not offered for Copilot either.
 
 When an eligible window meets or exceeds an active threshold (`1–99%`) and reports a valid
 future reset time, OMC disables the credential in CPA and re-enables it automatically after

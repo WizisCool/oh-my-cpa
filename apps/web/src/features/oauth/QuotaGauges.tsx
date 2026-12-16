@@ -92,7 +92,7 @@ function QuotaReading({ cell, siblings, name, provider, observedAtMS, isMuted, n
         <span className={styles.value}>
           {!window.unlimited && <span className={styles['value-prefix']}>{t('omc.quota_remaining_prefix')}</span>}
           {/* The bar carries the tone; the figure takes it only once the window is nearly spent. */}
-          <b style={remaining != null && remaining < QUOTA_LOW_PERCENT ? { color: quotaRemainingStroke(remaining) } : undefined}>
+          <b style={!window.unlimited && remaining != null && remaining < QUOTA_LOW_PERCENT ? { color: quotaRemainingStroke(remaining) } : undefined}>
             {window.unlimited ? t('quota.credits_unlimited') : quotaRemainingText(window)}
           </b>
         </span>

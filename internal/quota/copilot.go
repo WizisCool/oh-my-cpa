@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 )
@@ -23,13 +24,13 @@ func (s *Service) fetchCopilotQuota(ctx context.Context, file management.AuthFil
 	if err := s.readQuotaCredential(ctx, file, "Copilot", &credential); err != nil {
 		return nil, err
 	}
-	if credential.Type != "copilot" || !copilotOAuthToken.MatchString(credential.RefreshToken) {
+	if DetectProvider(credential.Type, "") != "copilot" || !copilotOAuthToken.MatchString(credential.RefreshToken) {
 		return nil, errors.New("Copilot quota requires a valid GitHub OAuth token")
 	}
 	response, err := s.SafeApiCall(ctx, file.AuthIndex, http.MethodGet, CopilotUsageURL, map[string]string{
 		"Authorization": "Bearer " + credential.RefreshToken,
 		"Accept":        "application/json",
-		"User-Agent":    "copilot/1.0.114",
+		"User-Agent":    CopilotUserAgent,
 	}, "")
 	// Neither CPA errors nor GitHub response bodies are safe to persist.
 	if err != nil {
@@ -49,7 +50,7 @@ func (s *Service) fetchCopilotQuota(ctx context.Context, file management.AuthFil
 			} `json:"premium_interactions"`
 		} `json:"quota_snapshots"`
 	}
-	if err != nil || json.Unmarshal(body, &payload) != nil {
+	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(body)), "{") || json.Unmarshal(body, &payload) != nil {
 		return nil, errors.New("invalid Copilot quota response")
 	}
 	premium := payload.Snapshots.Premium
@@ -67,12 +68,21 @@ func (s *Service) fetchCopilotQuota(ctx context.Context, file management.AuthFil
 	if !ok || percent < 0 || percent > 100 {
 		return nil, errors.New("invalid Copilot Premium quota percentage")
 	}
+	if percent == 0 {
+		percent = 0
+	}
 	used := 100 - percent
+	if used == 0 {
+		used = 0
+	}
 	window.RemainingPercent = &percent
 	window.UsedPercent = &used
 	remaining, hasRemaining := toFloat(premium.QuotaRemaining)
 	entitlement, hasEntitlement := toFloat(premium.Entitlement)
 	if hasRemaining && remaining >= 0 && hasEntitlement && entitlement > 0 {
+		if remaining == 0 {
+			remaining = 0
+		}
 		window.Description = fmt.Sprintf("%g / %g", remaining, entitlement)
 	}
 	return []QuotaWindow{window}, nil

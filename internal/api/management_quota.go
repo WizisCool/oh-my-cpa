@@ -448,6 +448,9 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 		svc := h.newQuotaService(client)
 		refreshed, err := h.refreshQuotaReading(ctx, svc, file, prior)
 		if err != nil {
+			if !file.Disabled && quotaCredentialAction(quota.DetectProvider(file.Type, file.Provider)) != "" {
+				_ = h.recordAudit(request, "quota.refresh", "quota", targetIndex, "failure", nil)
+			}
 			writeError(writer, http.StatusBadGateway, fmt.Sprintf("refresh quota failed: %v", err))
 			return
 		}
@@ -459,7 +462,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 		h.attachQuotaCapacity(ctx, refreshed, h.now().UnixMilli())
 
 		outcome := "success"
-		if quotaCredentialAction(refreshed.Provider) != "" && refreshed.Error != "" {
+		if quotaCredentialAction(quota.DetectProvider(refreshed.Type, refreshed.Provider)) != "" && refreshed.Error != "" {
 			outcome = "failure"
 		}
 		_ = h.recordAudit(request, "quota.refresh", "quota", targetIndex, outcome, map[string]any{
@@ -502,7 +505,11 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 		}
 	}
 	svc := h.newQuotaService(client)
-	readings := make(chan *quota.NormalizedQuota)
+	type batchQuotaReading struct {
+		quota       *quota.NormalizedQuota
+		wasDisabled bool
+	}
+	readings := make(chan batchQuotaReading)
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
 
@@ -520,6 +527,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 				defer func() { <-sem }()
 			}
 
+			wasDisabled := f.Disabled
 			prior := h.loadPriorNormalizedQuota(ctx, authIdx)
 			refreshed, rErr := h.refreshQuotaReading(ctx, svc, f, prior)
 			if rErr == nil && refreshed != nil {
@@ -527,7 +535,9 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 				if !h.cfg.IsDemoMode && h.evaluateAutoPauseForReading(ctx, f, refreshed, "manual_refresh") {
 					refreshed.Disabled = true
 				}
-				readings <- refreshed
+				readings <- batchQuotaReading{quota: refreshed, wasDisabled: wasDisabled}
+			} else if !wasDisabled && quotaCredentialAction(quota.DetectProvider(f.Type, f.Provider)) != "" {
+				_ = h.recordAudit(request, "quota.refresh", "quota", authIdx, "failure", nil)
 			}
 		}(cleanIdx, file)
 	}
@@ -542,9 +552,9 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 	// one JSON answer in request order.
 	if !strings.Contains(request.Header.Get("Accept"), "text/event-stream") {
 		byIndex := make(map[string]*quota.NormalizedQuota, len(targetIndexes))
-		for r := range readings {
-			h.finishBatchReading(request, r)
-			byIndex[r.AuthIndex] = r
+		for entry := range readings {
+			h.finishBatchReading(request, entry.quota, entry.wasDisabled)
+			byIndex[entry.quota.AuthIndex] = entry.quota
 		}
 		out := make([]*quota.NormalizedQuota, 0, len(byIndex))
 		for _, idx := range targetIndexes {
@@ -585,10 +595,10 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 
 	// Drained to the end even after the client has gone, so no read is left blocked on the channel.
 	total := 0
-	for r := range readings {
-		h.finishBatchReading(request, r)
+	for entry := range readings {
+		h.finishBatchReading(request, entry.quota, entry.wasDisabled)
 		total++
-		writeFrame("quota", r)
+		writeFrame("quota", entry.quota)
 	}
 	writeFrame("done", map[string]any{"status": "ok", "total": total})
 	if total > 0 {
@@ -616,6 +626,29 @@ func (h *Handler) auditQuotaReadWithoutRequest(ctx context.Context, file managem
 	})
 }
 
+func (h *Handler) recordQuotaReadOutcomeWithoutRequest(ctx context.Context, file management.AuthFile, source string, reading *quota.NormalizedQuota, readErr error) {
+	provider := quota.DetectProvider(file.Type, file.Provider)
+	action := quotaCredentialAction(provider)
+	if action == "" || file.Disabled {
+		return
+	}
+	outcome := "success"
+	details := map[string]any{
+		"provider":        provider,
+		"upstream_action": action,
+		"source":          source,
+	}
+	if readErr != nil || reading == nil || reading.Error != "" {
+		outcome = "failure"
+	}
+	if reading != nil && reading.Status != "" {
+		details["status"] = reading.Status
+	}
+	// The upstream read already executed; detach from caller cancellation so
+	// the outcome audit still lands within the bounded write timeout.
+	_ = h.recordBackgroundAuditStrict(context.WithoutCancel(ctx), "quota.refresh", "quota", strings.TrimSpace(file.AuthIndex), outcome, details)
+}
+
 func quotaCredentialAction(provider string) string {
 	switch provider {
 	case "meta":
@@ -628,8 +661,8 @@ func quotaCredentialAction(provider string) string {
 }
 
 // finishBatchReading audits credential downloads and attaches quota forecasts for both wire formats.
-func (h *Handler) finishBatchReading(request *http.Request, r *quota.NormalizedQuota) {
-	if quotaCredentialAction(r.Provider) != "" && !r.Disabled {
+func (h *Handler) finishBatchReading(request *http.Request, r *quota.NormalizedQuota, wasDisabled bool) {
+	if quotaCredentialAction(quota.DetectProvider(r.Type, r.Provider)) != "" && !wasDisabled {
 		outcome := "success"
 		if r.Error != "" {
 			outcome = "failure"

@@ -64,6 +64,7 @@ const (
 	XaiGrokClientVersion = "1.0.46"
 	XaiGrokUserAgent     = "grok-pager/" + XaiGrokClientVersion + " grok-shell/" + XaiGrokClientVersion + " (macos; aarch64)"
 	XaiPaidHealthModel   = "grok-4.5"
+	CopilotUserAgent     = "copilot/1.0.114"
 )
 
 // AllowedURLPrefixes strictly limits which upstream domains and endpoints may be called via CPA api-call.
@@ -152,7 +153,11 @@ func hasStoredQuotaCredential(file management.AuthFile) bool {
 }
 
 // Meta and Copilot require a stored token distinct from CPA's inference token.
-// Decode only the requested fields and keep download errors out of snapshots.
+// CPA's /v8/management/credentials/download addresses files only by name (not by
+// runtime auth_index or an immutable revision/ETag), and stored auth JSON files
+// do not embed runtime auth_index. Verify optional email agreement when both the
+// listing and the downloaded file carry one (each reader also checks provider
+// type), decode only the requested fields, and keep download errors out of snapshots.
 func (s *Service) readQuotaCredential(ctx context.Context, file management.AuthFile, provider string, dst any) error {
 	if !hasStoredQuotaCredential(file) {
 		return fmt.Errorf("%s quota requires a stored credential file and auth index", provider)
@@ -166,6 +171,16 @@ func (s *Service) readQuotaCredential(ctx context.Context, file management.AuthF
 		return fmt.Errorf("%s quota credential download failed", provider)
 	}
 	defer clear(raw)
+	if fileEmail := strings.TrimSpace(file.Email); fileEmail != "" {
+		var identity struct {
+			Email string `json:"email"`
+		}
+		if json.Unmarshal(raw, &identity) == nil {
+			if downloadedEmail := strings.TrimSpace(identity.Email); downloadedEmail != "" && !strings.EqualFold(fileEmail, downloadedEmail) {
+				return fmt.Errorf("%s quota credential identity mismatch", provider)
+			}
+		}
+	}
 	if json.Unmarshal(raw, dst) != nil {
 		return fmt.Errorf("invalid %s quota credential file", provider)
 	}
