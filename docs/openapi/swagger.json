@@ -13347,6 +13347,617 @@
         }
       }
     },
+    "/v1/plugin-host/v8/management/plugin-routes/{id}/{path}": {
+      "get": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Forward authenticated GET, HEAD, or DELETE calls to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions and fail-closed audit logging.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "PluginHost"
+        ],
+        "summary": "Invoke scoped plugin management route (read / delete)",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "CPA plugin ID",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "Canonical plugin-owned management subpath",
+            "name": "path",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "integer",
+            "description": "Expected positive CPA plugin runtime generation",
+            "name": "X-CPA-Plugin-Generation",
+            "in": "header",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "Optional 64-character hex SHA-256 artifact digest",
+            "name": "X-CPA-Plugin-SHA256",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "type": "object"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      },
+      "put": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Forward authenticated POST, PUT, or PATCH calls with an optional payload to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions, write serialization, pre-write encrypted backup, and fail-closed audit logging.",
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "PluginHost"
+        ],
+        "summary": "Invoke scoped plugin management write route",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "CPA plugin ID",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "Canonical plugin-owned management subpath",
+            "name": "path",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "integer",
+            "description": "Expected positive CPA plugin runtime generation",
+            "name": "X-CPA-Plugin-Generation",
+            "in": "header",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "Optional 64-character hex SHA-256 artifact digest",
+            "name": "X-CPA-Plugin-SHA256",
+            "in": "header"
+          },
+          {
+            "description": "Optional JSON payload forwarded to the plugin-owned management route",
+            "name": "body",
+            "in": "body",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "type": "object"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "413": {
+            "description": "Request Entity Too Large",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      },
+      "post": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Forward authenticated POST, PUT, or PATCH calls with an optional payload to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions, write serialization, pre-write encrypted backup, and fail-closed audit logging.",
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "PluginHost"
+        ],
+        "summary": "Invoke scoped plugin management write route",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "CPA plugin ID",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "Canonical plugin-owned management subpath",
+            "name": "path",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "integer",
+            "description": "Expected positive CPA plugin runtime generation",
+            "name": "X-CPA-Plugin-Generation",
+            "in": "header",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "Optional 64-character hex SHA-256 artifact digest",
+            "name": "X-CPA-Plugin-SHA256",
+            "in": "header"
+          },
+          {
+            "description": "Optional JSON payload forwarded to the plugin-owned management route",
+            "name": "body",
+            "in": "body",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "type": "object"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "413": {
+            "description": "Request Entity Too Large",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      },
+      "delete": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Forward authenticated GET, HEAD, or DELETE calls to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions and fail-closed audit logging.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "PluginHost"
+        ],
+        "summary": "Invoke scoped plugin management route (read / delete)",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "CPA plugin ID",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "Canonical plugin-owned management subpath",
+            "name": "path",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "integer",
+            "description": "Expected positive CPA plugin runtime generation",
+            "name": "X-CPA-Plugin-Generation",
+            "in": "header",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "Optional 64-character hex SHA-256 artifact digest",
+            "name": "X-CPA-Plugin-SHA256",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "type": "object"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      },
+      "head": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Forward authenticated GET, HEAD, or DELETE calls to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions and fail-closed audit logging.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "PluginHost"
+        ],
+        "summary": "Invoke scoped plugin management route (read / delete)",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "CPA plugin ID",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "Canonical plugin-owned management subpath",
+            "name": "path",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "integer",
+            "description": "Expected positive CPA plugin runtime generation",
+            "name": "X-CPA-Plugin-Generation",
+            "in": "header",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "Optional 64-character hex SHA-256 artifact digest",
+            "name": "X-CPA-Plugin-SHA256",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "type": "object"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      },
+      "patch": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Forward authenticated POST, PUT, or PATCH calls with an optional payload to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions, write serialization, pre-write encrypted backup, and fail-closed audit logging.",
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "PluginHost"
+        ],
+        "summary": "Invoke scoped plugin management write route",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "CPA plugin ID",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "Canonical plugin-owned management subpath",
+            "name": "path",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "integer",
+            "description": "Expected positive CPA plugin runtime generation",
+            "name": "X-CPA-Plugin-Generation",
+            "in": "header",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "Optional 64-character hex SHA-256 artifact digest",
+            "name": "X-CPA-Plugin-SHA256",
+            "in": "header"
+          },
+          {
+            "description": "Optional JSON payload forwarded to the plugin-owned management route",
+            "name": "body",
+            "in": "body",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "type": "object"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "413": {
+            "description": "Request Entity Too Large",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      }
+    },
     "/v1/plugin-host/v8/management/{path}": {
       "get": {
         "security": [
@@ -17598,6 +18209,10 @@
     "api.PluginItemDTO": {
       "type": "object",
       "properties": {
+        "artifact_sha256": {
+          "description": "ArtifactSHA256 is the 64-character lowercase hex SHA-256 digest of the loaded plugin artifact.",
+          "type": "string"
+        },
         "config_fields": {
           "type": "array",
           "items": {
@@ -17613,11 +18228,22 @@
         "enabled": {
           "type": "boolean"
         },
+        "fused": {
+          "description": "Fused reports whether CPA panic-fused this loaded plugin (`false` is preserved; omitted when unregistered or unsupported).",
+          "type": "boolean"
+        },
         "id": {
           "type": "string"
         },
         "logo": {
           "type": "string"
+        },
+        "management_routes": {
+          "description": "ManagementRoutes lists active plugin-owned management routes on CPA v8.1.29+ (empty array when disabled or fused; omitted when unregistered or unsupported).",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/api.PluginManagementRouteDTO"
+          }
         },
         "metadata": {
           "$ref": "#/definitions/api.PluginMetadataDTO"
@@ -17647,6 +18273,10 @@
         "path": {
           "type": "string"
         },
+        "priority": {
+          "description": "Priority is the plugin's runtime execution priority on CPA v8.1.29+ (`0` is preserved; omitted when unregistered or unsupported).",
+          "type": "integer"
+        },
         "quota_provider": {
           "type": "string"
         },
@@ -17655,6 +18285,10 @@
         },
         "repository_url": {
           "type": "string"
+        },
+        "runtime_generation": {
+          "description": "RuntimeGeneration is CPA's per-process monotonic positive runtime generation (omitted when unregistered or 0).",
+          "type": "integer"
         },
         "supports_oauth": {
           "type": "boolean"
@@ -17681,6 +18315,17 @@
         },
         "total": {
           "type": "integer"
+        }
+      }
+    },
+    "api.PluginManagementRouteDTO": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
         }
       }
     },

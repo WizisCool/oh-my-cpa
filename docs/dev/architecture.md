@@ -121,6 +121,7 @@ The authenticated host deliberately exposes native, possibly secret-bearing resp
 only from the configured CPA origin:
 
 - plugin resources under `/v0/resource/plugins/<id>/`, with no injected credential;
+- scoped plugin-owned management routes under `/v8/management/plugin-routes/<id>/<subpath>`, isolated from core `/v8/management/*`, `/v0/management/*` and `<provider>-auth-url` handlers, requiring `X-CPA-Plugin-Generation` and forwarding optional `X-CPA-Plugin-SHA256` (when a hosted page or console call invokes a plugin-owned `/v0/management/<subpath>` route on a gateway reporting v8 runtime identity, OMC prefers this scoped route and resolves `runtime_generation` and `artifact_sha256` from the plugin's v8 entry while honoring explicit caller assertion headers);
 - the `/v0/management/` and `/v8/management/` trees;
 - `GET /v1/models` with the caller's client authorization, never a server-key fallback.
 
@@ -140,11 +141,13 @@ carry it, and the plugin host still judges a page's own credential before CPA se
 The frame's parent document also carries the console's colour mode and reading
 language, which is what CPAMC's own document supplies to a page it embeds.
 
-API reads and writes record fixed surface/method/status, not caller path suffixes,
-queries, bodies, credentials or upstream transport errors. Responses are `no-store`.
-Configuration-affecting native writes join the same serialization and encrypted backup
-gate as console writes. Native plugin writes retain CPA's last-write semantics;
-do not promise the console's revision-checked editing contract for those calls.
+Unscoped API reads and writes record fixed surface/method/status, while validated scoped
+`/v8/management/plugin-routes/<id>/<subpath>` calls record the owning plugin ID and
+canonical route path; queries, bodies, credentials and upstream transport errors are
+never recorded. Responses are `no-store`.
+Configuration-affecting native writes and scoped plugin writes join the same serialization
+and encrypted backup gate as console writes. Native plugin writes retain CPA's last-write
+semantics; do not promise the console's revision-checked editing contract for those calls.
 These rules live in `management_plugin_host.go` and
 `internal/cpa/management/client_plugin_host.go`; they do not widen ordinary DTOs.
 

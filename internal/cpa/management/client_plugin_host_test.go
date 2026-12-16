@@ -282,3 +282,316 @@ func TestPluginHostTransportBoundsResponseBodies(t *testing.T) {
 		t.Fatalf("oversized body returned: bytes=%d err=%v", len(response.Body), err)
 	}
 }
+
+type noopPluginConfigBackup struct{}
+
+func (noopPluginConfigBackup) KeepConfig(context.Context, ConfigSnapshot) error { return nil }
+
+func TestPluginListDecodesV8RuntimeIdentityAndOmissions(t *testing.T) {
+	t.Parallel()
+	const validSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/v8/management/config/config-version":
+			_, _ = writer.Write([]byte("8"))
+		case "/v8/management/plugins":
+			_, _ = writer.Write([]byte(`{
+				"plugins_enabled": true,
+				"plugins_dir": "plugins",
+				"plugins": [
+					{
+						"id": "alpha",
+						"registered": true,
+						"enabled": true,
+						"effective_enabled": true,
+						"priority": 0,
+						"fused": false,
+						"artifact_sha256": "` + validSHA + `",
+						"runtime_generation": 1099511627777,
+						"management_routes": [
+							{"method": "GET", "path": "/v0/management/example/status"},
+							{"method": "POST", "path": "/v0/management/example/checkin"}
+						]
+					},
+					{
+						"id": "fused-plugin",
+						"registered": true,
+						"enabled": true,
+						"effective_enabled": true,
+						"priority": -5,
+						"fused": true,
+						"runtime_generation": 1099511627778,
+						"management_routes": []
+					},
+					{
+						"id": "unregistered-only",
+						"configured": true,
+						"registered": false,
+						"enabled": true,
+						"effective_enabled": false
+					}
+				]
+			}`))
+		default:
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	client, err := NewClient(server.URL, "synthetic-server-key", time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := client.PluginList(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Plugins) != 3 {
+		t.Fatalf("plugins len = %d, want 3", len(list.Plugins))
+	}
+
+	alpha := list.Plugins[0]
+	if alpha.Priority == nil || *alpha.Priority != 0 {
+		t.Fatalf("alpha priority = %v, want explicit 0", alpha.Priority)
+	}
+	if alpha.Fused == nil || *alpha.Fused {
+		t.Fatalf("alpha fused = %v, want explicit false", alpha.Fused)
+	}
+	if alpha.ArtifactSHA256 != validSHA {
+		t.Fatalf("alpha sha256 = %q, want %q", alpha.ArtifactSHA256, validSHA)
+	}
+	if alpha.RuntimeGeneration == nil || *alpha.RuntimeGeneration != 1099511627777 {
+		t.Fatalf("alpha runtime_generation = %v, want 1099511627777", alpha.RuntimeGeneration)
+	}
+	if alpha.ManagementRoutes == nil || len(*alpha.ManagementRoutes) != 2 {
+		t.Fatalf("alpha management_routes = %#v, want 2 routes", alpha.ManagementRoutes)
+	}
+
+	fused := list.Plugins[1]
+	if fused.Priority == nil || *fused.Priority != -5 || fused.Fused == nil || !*fused.Fused {
+		t.Fatalf("fused plugin priority/fused = %v / %v", fused.Priority, fused.Fused)
+	}
+	if fused.ManagementRoutes == nil || len(*fused.ManagementRoutes) != 0 {
+		t.Fatalf("fused management_routes = %#v, want non-nil empty slice", fused.ManagementRoutes)
+	}
+
+	unreg := list.Plugins[2]
+	if unreg.Priority != nil || unreg.Fused != nil || unreg.ArtifactSHA256 != "" || unreg.RuntimeGeneration != nil || unreg.ManagementRoutes != nil {
+		t.Fatalf("unregistered plugin decoded unexpected runtime fields: %#v", unreg)
+	}
+}
+
+func TestScopedPluginRouteValidationAndHeaderForwarding(t *testing.T) {
+	t.Parallel()
+	for _, valid := range []string{
+		"/v8/management/plugin-routes/alpha/example/status",
+		"/v8/management/plugin-routes/store/install",
+		"/v8/management/plugin-routes/alpha..beta/dotdot/status",
+	} {
+		if got, ok := PluginRoutePath(valid); !ok || got != valid {
+			t.Errorf("PluginRoutePath(%q) = (%q, %v), want (%q, true)", valid, got, ok, valid)
+		}
+	}
+	for _, invalid := range []string{
+		"/v8/management/plugin-routes",
+		"/v8/management/plugin-routes/",
+		"/v8/management/plugin-routes/alpha",
+		"/v8/management/plugin-routes/alpha/",
+		"/v8/management/plugin-routes/../config",
+		"/v8/management/plugin-routes/./status",
+		"/v8/management/plugin-routes/alpha..beta/dotdot/../secret",
+		"/v8/management/plugin-routes/alpha/example/status/",
+		"/v8/management/plugin-routes/alpha/ex%61mple/status",
+		"/v8/management/plugin-routes/alpha/example/status\u00a0",
+		"/v8/management/plugin-routes/alpha/config",
+		"/v8/management/plugin-routes/alpha/plugins/beta/config",
+		"/v8/management/plugin-routes/alpha/anthropic-auth-url",
+		"/v8/management/plugin-routes/alpha/customoauth-auth-url",
+		"/v8/management/plugin-routes/alpha/api-call",
+	} {
+		if got, ok := PluginRoutePath(invalid); ok {
+			t.Errorf("PluginRoutePath(%q) = %q, want refused", invalid, got)
+		}
+	}
+
+	const validSHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	var forwarded []struct{ path, gen, sha string }
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/v8/management/config/config-version":
+			_, _ = writer.Write([]byte("8"))
+		case "/v8/management/config.yaml", "/v0/management/config.yaml":
+			writer.Header().Set("Content-Type", "application/yaml")
+			_, _ = writer.Write([]byte("config-version: 8\n"))
+		default:
+			forwarded = append(forwarded, struct{ path, gen, sha string }{
+				path: request.URL.Path,
+				gen:  request.Header.Get(PluginHeaderGeneration),
+				sha:  request.Header.Get(PluginHeaderSHA256),
+			})
+			_, _ = writer.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer server.Close()
+
+	client, err := NewClient(server.URL, "synthetic-server-key", time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.WithConfigBackup(noopPluginConfigBackup{})
+
+	for _, bad := range []struct {
+		name   string
+		header http.Header
+		code   string
+	}{
+		{"missing generation", http.Header{}, "missing_plugin_generation"},
+		{"zero generation", http.Header{PluginHeaderGeneration: {"0"}}, "invalid_plugin_generation"},
+		{"non-numeric generation", http.Header{PluginHeaderGeneration: {"abc"}}, "invalid_plugin_generation"},
+		{"overflow generation", http.Header{PluginHeaderGeneration: {"18446744073709551616"}}, "invalid_plugin_generation"},
+		{"duplicate generation", http.Header{PluginHeaderGeneration: {"7", "7"}}, "invalid_plugin_generation"},
+		{"empty sha256", http.Header{PluginHeaderGeneration: {"7"}, PluginHeaderSHA256: {""}}, "invalid_plugin_sha256"},
+		{"malformed sha256", http.Header{PluginHeaderGeneration: {"7"}, PluginHeaderSHA256: {"not-a-sha"}}, "invalid_plugin_sha256"},
+		{"duplicate sha256", http.Header{PluginHeaderGeneration: {"7"}, PluginHeaderSHA256: {validSHA, validSHA}}, "invalid_plugin_sha256"},
+	} {
+		resp, callErr := client.PluginRoute(context.Background(), http.MethodPost, "/v8/management/plugin-routes/alpha/example/checkin", "", bad.header, []byte(`{}`))
+		if callErr != nil || resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(resp.Body), bad.code) {
+			t.Fatalf("%s: status=%d body=%s err=%v, want 400 %s", bad.name, resp.StatusCode, resp.Body, callErr, bad.code)
+		}
+	}
+	if len(forwarded) != 0 {
+		t.Fatalf("rejected scoped headers reached CPA: %#v", forwarded)
+	}
+
+	validHeader := http.Header{
+		PluginHeaderGeneration: {" 42 "},
+		PluginHeaderSHA256:     {" " + strings.ToUpper(validSHA) + " "},
+	}
+	resp, err := client.PluginRoute(context.Background(), http.MethodPost, "/v8/management/plugin-routes/alpha/example/checkin", "mode=strict", validHeader, []byte(`{"ok":true}`))
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid scoped route: status=%d body=%s err=%v", resp.StatusCode, resp.Body, err)
+	}
+	// Non-scoped surfaces must never leak plugin identity assertion headers.
+	if _, err := client.PluginRoute(context.Background(), http.MethodGet, "/v0/management/config", "", validHeader, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.PluginResource(context.Background(), "/v0/resource/plugins/alpha/ui", "", validHeader); err != nil {
+		t.Fatal(err)
+	}
+	if len(forwarded) != 3 {
+		t.Fatalf("forwarded len = %d, want 3", len(forwarded))
+	}
+	if forwarded[0].path != "/v8/management/plugin-routes/alpha/example/checkin" || forwarded[0].gen != "42" || forwarded[0].sha != validSHA {
+		t.Fatalf("scoped forwarded = %#v", forwarded[0])
+	}
+	if forwarded[1].gen != "" || forwarded[1].sha != "" || forwarded[2].gen != "" || forwarded[2].sha != "" {
+		t.Fatalf("non-scoped calls leaked assertion headers: %#v", forwarded[1:])
+	}
+}
+
+func TestInvokeAndResolvePluginScopedRoute(t *testing.T) {
+	t.Parallel()
+	const alphaSHA = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	var scopedCalls []struct{ path, gen, sha string }
+	pluginsPayload := `{
+		"plugins_enabled": true,
+		"plugins_dir": "plugins",
+		"plugins": [
+			{
+				"id": "alpha",
+				"registered": true,
+				"enabled": true,
+				"effective_enabled": true,
+				"priority": 10,
+				"fused": false,
+				"artifact_sha256": "` + alphaSHA + `",
+				"runtime_generation": 501,
+				"management_routes": [{"method": "GET", "path": "/v0/management/example/status"}]
+			},
+			{
+				"id": "beta",
+				"registered": true,
+				"enabled": true,
+				"effective_enabled": true,
+				"priority": 5,
+				"fused": false,
+				"runtime_generation": 502,
+				"management_routes": [{"method": "GET", "path": "/v0/management/beta/only"}]
+			},
+			{
+				"id": "fused-one",
+				"registered": true,
+				"enabled": true,
+				"effective_enabled": true,
+				"fused": true,
+				"runtime_generation": 503,
+				"management_routes": []
+			},
+			{
+				"id": "disabled-one",
+				"registered": true,
+				"enabled": false,
+				"effective_enabled": false,
+				"fused": false,
+				"runtime_generation": 504,
+				"management_routes": []
+			}
+		]
+	}`
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/v8/management/config/config-version":
+			_, _ = writer.Write([]byte("8"))
+		case "/v8/management/plugins":
+			_, _ = writer.Write([]byte(pluginsPayload))
+		default:
+			scopedCalls = append(scopedCalls, struct{ path, gen, sha string }{
+				path: request.URL.Path,
+				gen:  request.Header.Get(PluginHeaderGeneration),
+				sha:  request.Header.Get(PluginHeaderSHA256),
+			})
+			_, _ = writer.Write([]byte(`{"owner":"alpha"}`))
+		}
+	}))
+	defer server.Close()
+
+	client, err := NewClient(server.URL, "synthetic-server-key", time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := client.InvokePluginRoute(context.Background(), "alpha", http.MethodGet, "/example/status", "", nil, nil)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("InvokePluginRoute(alpha): status=%d body=%s err=%v", resp.StatusCode, resp.Body, err)
+	}
+	if len(scopedCalls) != 1 || scopedCalls[0].path != "/v8/management/plugin-routes/alpha/example/status" || scopedCalls[0].gen != "501" || scopedCalls[0].sha != alphaSHA {
+		t.Fatalf("InvokePluginRoute forwarded = %#v", scopedCalls)
+	}
+
+	// Owner mismatch, fused plugin, disabled plugin, stale generation, and artifact mismatch are caught before dispatch.
+	for _, tc := range []struct {
+		name     string
+		pluginID string
+		subpath  string
+		header   http.Header
+		status   int
+		code     string
+	}{
+		{"owner mismatch", "beta", "/example/status", nil, http.StatusConflict, "plugin_route_owner_mismatch"},
+		{"fused plugin", "fused-one", "/fused/status", nil, http.StatusConflict, "plugin_fused"},
+		{"disabled plugin", "disabled-one", "/disabled/status", nil, http.StatusNotFound, "plugin_route_not_found"},
+		{"stale caller generation", "alpha", "/example/status", http.Header{PluginHeaderGeneration: {"500"}}, http.StatusConflict, "plugin_generation_mismatch"},
+		{"mismatched caller sha256", "alpha", "/example/status", http.Header{PluginHeaderSHA256: {strings.Repeat("d", 64)}}, http.StatusConflict, "plugin_artifact_mismatch"},
+		{"reserved core path", "alpha", "/config", nil, http.StatusNotFound, "plugin_route_not_found"},
+		{"reserved auth-url", "alpha", "/customoauth-auth-url", nil, http.StatusNotFound, "plugin_route_not_found"},
+	} {
+		before := len(scopedCalls)
+		got, callErr := client.InvokePluginRoute(context.Background(), tc.pluginID, http.MethodGet, tc.subpath, "", tc.header, nil)
+		if callErr != nil || got.StatusCode != tc.status || !strings.Contains(string(got.Body), tc.code) {
+			t.Fatalf("%s: status=%d body=%s err=%v, want %d %s", tc.name, got.StatusCode, got.Body, callErr, tc.status, tc.code)
+		}
+		if len(scopedCalls) != before {
+			t.Fatalf("%s dispatched upstream unexpectedly", tc.name)
+		}
+	}
+}

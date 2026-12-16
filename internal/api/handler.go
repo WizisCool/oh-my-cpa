@@ -505,6 +505,12 @@ func (h *Handler) routes() chi.Router {
 				v1.Get("/management/cpa-credential", h.getCPACredential)
 				// A plugin's own page and the plugin routes its script calls.
 				v1.Get(PLUGIN_HOST_ROUTE+"/v0/resource/plugins/*", h.servePluginResource)
+				for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodDelete} {
+					v1.Method(method, PLUGIN_HOST_ROUTE+management.PluginScopedRoutePrefix+"{id}/*", http.HandlerFunc(h.serveScopedPluginRoute))
+				}
+				for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch} {
+					v1.Method(method, PLUGIN_HOST_ROUTE+management.PluginScopedRoutePrefix+"{id}/*", http.HandlerFunc(h.serveScopedPluginRouteWithBody))
+				}
 				for _, prefix := range []string{management.PluginRoutePrefix, management.PluginRouteV8Prefix} {
 					for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodDelete} {
 						v1.Method(method, PLUGIN_HOST_ROUTE+prefix+"*", http.HandlerFunc(h.servePluginRoute))

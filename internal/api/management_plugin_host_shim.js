@@ -1,16 +1,26 @@
 (function(){var P="__OMC_PLUGIN_HOST_PREFIX__";
   const nativePaths = /^(?:\/v0\/resource\/plugins\/|\/v[08]\/management\/|\/v1\/models$)/;
-  function hostURL(input) {
+  const managementPaths = /^\/v[08]\/management\//;
+  function hostMatch(input) {
     try {
       const url = new URL(input, location.href);
       if (url.origin !== location.origin) return null;
       const path = url.pathname.startsWith(P + '/') ? url.pathname.slice(P.length) : url.pathname;
       if (!nativePaths.test(path)) return null;
       url.pathname = P + path;
-      return url.href;
+      return { href: url.href, path };
     } catch {
       return null;
     }
+  }
+  function hostURL(input) {
+    const matched = hostMatch(input);
+    return matched ? matched.href : null;
+  }
+  function pageOwnerFor(path) {
+    if (!managementPaths.test(path)) return '';
+    const match = /^\/v0\/resource\/plugins\/([^/]+)\//.exec(location._omcPath);
+    return match && match[1] ? match[1] : '';
   }
 
   // An equal-width property alias keeps adapted scripts' source-map coordinates
@@ -39,27 +49,51 @@
 
   const nativeFetch = window.fetch;
   if (nativeFetch) window.fetch = function(input, init) {
-    const target = hostURL(typeof input === 'string' || input instanceof URL ? String(input) : input && input.url);
-    if (!target) return nativeFetch.call(this, input, init);
+    const matched = hostMatch(typeof input === 'string' || input instanceof URL ? String(input) : input && input.url);
+    if (!matched) return nativeFetch.call(this, input, init);
+    const owner = pageOwnerFor(matched.path);
     if (input && input.url) {
       const request = new Request(input, init);
+      if (owner && !request.headers.has('X-OMC-Plugin-ID')) request.headers.set('X-OMC-Plugin-ID', owner);
       const options = {};
       for (const key of ['method', 'headers', 'mode', 'credentials', 'cache', 'redirect', 'referrer', 'referrerPolicy', 'integrity', 'keepalive', 'signal']) options[key] = request[key];
       options.credentials = 'same-origin';
       // HTTP/1 cannot upload a Request's ReadableStream, even for an original JSON body.
-      if (request.body) return request.arrayBuffer().then(body => nativeFetch.call(this, target, {...options, body}));
-      return nativeFetch.call(this, target, options);
+      if (request.body) return request.arrayBuffer().then(body => nativeFetch.call(this, matched.href, {...options, body}));
+      return nativeFetch.call(this, matched.href, options);
     }
-    return nativeFetch.call(this, target, {...init, credentials: 'same-origin'});
+    const nextInit = {...init, credentials: 'same-origin'};
+    if (owner) {
+      const headers = new Request(matched.href, init && init.headers ? {headers: init.headers} : undefined).headers;
+      if (!headers.has('X-OMC-Plugin-ID')) headers.set('X-OMC-Plugin-ID', owner);
+      nextInit.headers = headers;
+    }
+    return nativeFetch.call(this, matched.href, nextInit);
   };
 
   const XHR = window.XMLHttpRequest;
   if (XHR) {
     const open = XHR.prototype.open;
+    const send = XHR.prototype.send;
     XHR.prototype.open = function() {
-      if (arguments.length > 1) arguments[1] = hostURL(String(arguments[1])) || arguments[1];
+      this._omcOwner = '';
+      if (arguments.length > 1) {
+        const matched = hostMatch(String(arguments[1]));
+        if (matched) {
+          arguments[1] = matched.href;
+          this._omcOwner = pageOwnerFor(matched.path);
+        }
+      }
       return open.apply(this, arguments);
     };
+    if (send) {
+      XHR.prototype.send = function() {
+        if (this._omcOwner && typeof this.setRequestHeader === 'function') {
+          try { this.setRequestHeader('X-OMC-Plugin-ID', this._omcOwner); } catch {}
+        }
+        return send.apply(this, arguments);
+      };
+    }
   }
   const NativeEventSource = window.EventSource;
   if (NativeEventSource) {

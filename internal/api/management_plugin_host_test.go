@@ -522,3 +522,221 @@ func TestPluginHostManagementHEAD(t *testing.T) {
 		t.Fatalf("HEAD audit count=%d, want two", count)
 	}
 }
+
+func TestPluginHostScopedPluginRoutesAndAutomaticV8Upgrade(t *testing.T) {
+	t.Parallel()
+	client, baseURL, repo, state := startPluginTestServer(t)
+	host := baseURL + "/omc/api/v1/plugin-host"
+	validSHA := strings.Repeat("e", 64)
+
+	// 1. Direct scoped route calls: valid invocation, write backup, and audit target with plugin ID & route path (no query leaks).
+	scopedReq, _ := http.NewRequest(http.MethodPost, host+"/v8/management/plugin-routes/alpha..beta/dotdot/checkin?token=query-secret-123", strings.NewReader(`{"hello":"world"}`))
+	scopedReq.Header.Set("Origin", baseURL)
+	scopedReq.Header.Set("Content-Type", "application/json")
+	scopedReq.Header.Set("X-CPA-Plugin-Generation", "9001")
+	scopedReq.Header.Set("X-CPA-Plugin-SHA256", strings.ToUpper(validSHA))
+	scopedResp, err := client.Do(scopedReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopedBody, _ := io.ReadAll(scopedResp.Body)
+	scopedResp.Body.Close()
+	if scopedResp.StatusCode != http.StatusOK || !strings.Contains(string(scopedBody), `"/v8/management/plugin-routes/alpha..beta/dotdot/checkin"`) {
+		t.Fatalf("scoped POST: status=%d body=%s", scopedResp.StatusCode, scopedBody)
+	}
+
+	var backups int
+	if err := repo.SQL().QueryRow("SELECT COUNT(*) FROM cpa_config_backups").Scan(&backups); err != nil || backups != 1 {
+		t.Fatalf("scoped write backups=%d err=%v, want 1", backups, err)
+	}
+
+	state.mu.Lock()
+	if len(state.routeCalls) != 1 {
+		state.mu.Unlock()
+		t.Fatalf("scoped route calls = %#v, want 1", state.routeCalls)
+	}
+	firstCall := state.routeCalls[0]
+	state.mu.Unlock()
+	if firstCall.generation != "9001" || firstCall.sha256 != validSHA || firstCall.authorization != "Bearer cpa-secret-key" || firstCall.omcPluginID != "" {
+		t.Fatalf("scoped call headers = %#v", firstCall)
+	}
+
+	events, err := repo.ListAuditEvents(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopedAuditCount := 0
+	for _, event := range events {
+		if event.Action != "plugin.route_call" {
+			continue
+		}
+		if event.TargetID == "/v8/management/plugin-routes/alpha..beta/dotdot/checkin" {
+			scopedAuditCount++
+		}
+		encoded, _ := json.Marshal(event)
+		if strings.Contains(string(encoded), "query-secret-123") {
+			t.Fatalf("scoped audit leaked query string: %s", encoded)
+		}
+		if !strings.Contains(string(encoded), `"plugin_id":"alpha..beta"`) {
+			t.Fatalf("scoped audit missing plugin_id: %s", encoded)
+		}
+	}
+	if scopedAuditCount != 2 {
+		t.Fatalf("scoped audit rows = %d, want 2 (attempt + outcome)", scopedAuditCount)
+	}
+
+	// 2. Missing/invalid headers, traversal, percent-encoding, trailing slash, and reserved core/OAuth paths fail closed before CPA or backup.
+	for _, rejected := range []struct {
+		name    string
+		method  string
+		path    string
+		headers map[string]string
+		status  int
+		code    string
+	}{
+		{"missing generation", http.MethodPost, "/v8/management/plugin-routes/alpha/example/status", nil, http.StatusBadRequest, "missing_plugin_generation"},
+		{"zero generation", http.MethodPost, "/v8/management/plugin-routes/alpha/example/status", map[string]string{"X-CPA-Plugin-Generation": "0"}, http.StatusBadRequest, "invalid_plugin_generation"},
+		{"malformed sha256", http.MethodPost, "/v8/management/plugin-routes/alpha/example/status", map[string]string{"X-CPA-Plugin-Generation": "9", "X-CPA-Plugin-SHA256": "bad"}, http.StatusBadRequest, "invalid_plugin_sha256"},
+		{"dotdot plugin id", http.MethodGet, "/v8/management/plugin-routes/../config", map[string]string{"X-CPA-Plugin-Generation": "9"}, http.StatusBadRequest, "invalid_plugin_id"},
+		{"subpath traversal", http.MethodGet, "/v8/management/plugin-routes/alpha..beta/dotdot/../secret", map[string]string{"X-CPA-Plugin-Generation": "9"}, http.StatusBadRequest, "invalid_plugin_route_path"},
+		{"trailing slash", http.MethodGet, "/v8/management/plugin-routes/alpha/example/status/", map[string]string{"X-CPA-Plugin-Generation": "9"}, http.StatusBadRequest, "invalid_plugin_route_path"},
+		{"percent-encoded smuggling", http.MethodGet, "/v8/management/plugin-routes/alpha/ex%61mple/status", map[string]string{"X-CPA-Plugin-Generation": "9"}, http.StatusBadRequest, "invalid_plugin_route_path"},
+		{"unicode nbsp", http.MethodGet, "/v8/management/plugin-routes/alpha/example/status%C2%A0", map[string]string{"X-CPA-Plugin-Generation": "9"}, http.StatusBadRequest, "invalid_plugin_route_path"},
+		{"reserved core config", http.MethodGet, "/v8/management/plugin-routes/alpha/config", map[string]string{"X-CPA-Plugin-Generation": "9"}, http.StatusNotFound, "plugin_route_not_found"},
+		{"reserved plugin config", http.MethodPut, "/v8/management/plugin-routes/alpha/plugins/beta/config", map[string]string{"X-CPA-Plugin-Generation": "9"}, http.StatusNotFound, "plugin_route_not_found"},
+		{"reserved plugin delete", http.MethodDelete, "/v8/management/plugin-routes/alpha/plugins/beta", map[string]string{"X-CPA-Plugin-Generation": "9"}, http.StatusNotFound, "plugin_route_not_found"},
+		{"reserved auth-url", http.MethodGet, "/v8/management/plugin-routes/alpha/customoauth-auth-url", map[string]string{"X-CPA-Plugin-Generation": "9"}, http.StatusNotFound, "plugin_route_not_found"},
+		{"reserved api-call", http.MethodPost, "/v8/management/plugin-routes/alpha/api-call", map[string]string{"X-CPA-Plugin-Generation": "9"}, http.StatusNotFound, "plugin_route_not_found"},
+	} {
+		req, _ := http.NewRequest(rejected.method, host+rejected.path, strings.NewReader(`{}`))
+		req.Header.Set("Origin", baseURL)
+		for k, v := range rejected.headers {
+			req.Header.Set(k, v)
+		}
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			t.Fatal(doErr)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != rejected.status || !strings.Contains(string(body), rejected.code) {
+			t.Fatalf("%s: status=%d body=%s, want %d %s", rejected.name, resp.StatusCode, body, rejected.status, rejected.code)
+		}
+	}
+	if err := repo.SQL().QueryRow("SELECT COUNT(*) FROM cpa_config_backups").Scan(&backups); err != nil || backups != 1 {
+		t.Fatalf("rejected calls created backups=%d err=%v, want still 1", backups, err)
+	}
+	state.mu.Lock()
+	if len(state.routeCalls) != 1 {
+		state.mu.Unlock()
+		t.Fatalf("rejected calls reached CPA: %#v", state.routeCalls)
+	}
+	state.mu.Unlock()
+
+	// 3. Hosted page / console calling plugin-owned `/v0/management/...` routes prefers v8 scoped dispatch
+	// when CPA advertises v8.1.29 runtime identity, catching owner mismatch, fused plugins, and generation drift.
+	loggerSHA := strings.Repeat("f", 64)
+	state.mu.Lock()
+	state.pluginsResponse = `{
+		"plugins_enabled": true,
+		"plugins_dir": "plugins",
+		"plugins": [
+			{
+				"id": "logger",
+				"configured": true,
+				"registered": true,
+				"enabled": true,
+				"effective_enabled": true,
+				"priority": 10,
+				"fused": false,
+				"artifact_sha256": "` + loggerSHA + `",
+				"runtime_generation": 777,
+				"management_routes": [
+					{"method": "GET", "path": "/v0/management/logger/status"},
+					{"method": "POST", "path": "/v0/management/plugins/logger/sync"}
+				]
+			},
+			{
+				"id": "other-plugin",
+				"configured": true,
+				"registered": true,
+				"enabled": true,
+				"effective_enabled": true,
+				"priority": 5,
+				"fused": false,
+				"runtime_generation": 778,
+				"management_routes": []
+			},
+			{
+				"id": "fused-logger",
+				"configured": true,
+				"registered": true,
+				"enabled": true,
+				"effective_enabled": true,
+				"fused": true,
+				"runtime_generation": 779,
+				"management_routes": []
+			}
+		]
+	}`
+	state.mu.Unlock()
+
+	upgradeResp, upgradeBody := doJSON(t, client, http.MethodGet, host+"/v0/management/logger/status", "")
+	if upgradeResp.StatusCode != http.StatusOK || !strings.Contains(string(upgradeBody), `"/v8/management/plugin-routes/logger/logger/status"`) {
+		t.Fatalf("upgraded GET: status=%d body=%s", upgradeResp.StatusCode, upgradeBody)
+	}
+	state.mu.Lock()
+	lastCall := state.routeCalls[len(state.routeCalls)-1]
+	state.mu.Unlock()
+	if lastCall.path != "/v8/management/plugin-routes/logger/logger/status" || lastCall.generation != "777" || lastCall.sha256 != loggerSHA || lastCall.omcPluginID != "" {
+		t.Fatalf("upgraded call = %#v", lastCall)
+	}
+
+	// Owner mismatch: hosted page of `other-plugin` invoking `logger`'s route is rejected with 409 before handler runs.
+	mismatchReq, _ := http.NewRequest(http.MethodGet, host+"/v0/management/logger/status", nil)
+	mismatchReq.Header.Set(pluginHostOwnerHeader, "other-plugin")
+	mismatchResp, err := client.Do(mismatchReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mismatchBody, _ := io.ReadAll(mismatchResp.Body)
+	mismatchResp.Body.Close()
+	if mismatchResp.StatusCode != http.StatusConflict || !strings.Contains(string(mismatchBody), "plugin_route_owner_mismatch") {
+		t.Fatalf("owner mismatch: status=%d body=%s", mismatchResp.StatusCode, mismatchBody)
+	}
+
+	// Fused plugin is rejected with 409 plugin_fused before handler runs.
+	fusedResp, fusedBody := doJSON(t, client, http.MethodGet, host+"/v0/management/plugins/fused-logger/status", "")
+	if fusedResp.StatusCode != http.StatusConflict || !strings.Contains(string(fusedBody), "plugin_fused") {
+		t.Fatalf("fused plugin: status=%d body=%s", fusedResp.StatusCode, fusedBody)
+	}
+
+	// Stale caller generation header is preserved (never silently overwritten) and rejected with 409.
+	staleReq, _ := http.NewRequest(http.MethodGet, host+"/v0/management/logger/status", nil)
+	staleReq.Header.Set("X-CPA-Plugin-Generation", "776")
+	staleResp, err := client.Do(staleReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleBody, _ := io.ReadAll(staleResp.Body)
+	staleResp.Body.Close()
+	if staleResp.StatusCode != http.StatusConflict || !strings.Contains(string(staleBody), "plugin_generation_mismatch") {
+		t.Fatalf("stale generation: status=%d body=%s", staleResp.StatusCode, staleBody)
+	}
+
+	// Fail-closed audit on scoped read withholds response body when audit outcome write fails.
+	if _, err := repo.SQL().Exec(`CREATE TRIGGER reject_scoped_read_audit BEFORE INSERT ON audit_events WHEN NEW.action = 'plugin.route_call' AND NEW.result = 'success' BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	auditFailReq, _ := http.NewRequest(http.MethodGet, host+"/v8/management/plugin-routes/logger/logger/status", nil)
+	auditFailReq.Header.Set("X-CPA-Plugin-Generation", "777")
+	auditFailResp, err := client.Do(auditFailReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditFailBody, _ := io.ReadAll(auditFailResp.Body)
+	auditFailResp.Body.Close()
+	if auditFailResp.StatusCode != http.StatusInternalServerError || !strings.Contains(string(auditFailBody), auditWriteFailedCode) || strings.Contains(string(auditFailBody), `"scoped":true`) {
+		t.Fatalf("failed scoped audit leaked response: status=%d body=%s", auditFailResp.StatusCode, auditFailBody)
+	}
+}

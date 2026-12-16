@@ -85,14 +85,20 @@ import {
   ReleaseProduct,
   DataRetentionResponse,
 } from '../types/system';
-import type {
-  PluginConfigResponse,
-  PluginDeleteResponse,
-  PluginInstallResponse,
-  PluginSettings,
-  PluginSettingsUpdate,
-  PluginsResponse,
-  PluginStoreResponse,
+import {
+  normalizePluginRouteSubpath,
+  PLUGIN_LEGACY_MANAGEMENT_PREFIX,
+  pluginScopedRouteHeaders,
+  pluginScopedRoutePath,
+  type PluginConfigResponse,
+  type PluginDeleteResponse,
+  type PluginInstallResponse,
+  type PluginItem,
+  type PluginManagementRouteMethod,
+  type PluginSettings,
+  type PluginSettingsUpdate,
+  type PluginsResponse,
+  type PluginStoreResponse,
 } from '../types/plugin';
 import type {
   PricingAttention,
@@ -1507,6 +1513,37 @@ export const api = {
   // Plugins
   async getPlugins(): Promise<PluginsResponse> {
     return request<PluginsResponse>('/management/plugins', { method: 'GET' });
+  },
+
+  /**
+   * Invokes a plugin-owned management route through Plugin Host, preferring CPA
+   * v8.1.29+'s scoped `/v8/management/plugin-routes/<id>/<subpath>` endpoint with
+   * `runtime_generation` and `artifact_sha256` assertions from the plugin's v8 entry,
+   * and falling back to `/v0/management<subpath>` only when talking to an older gateway.
+   */
+  async invokePluginRoute<T = unknown>(
+    plugin: Pick<PluginItem, 'id' | 'runtime_generation' | 'artifact_sha256'>,
+    method: PluginManagementRouteMethod,
+    routeOrSubpath: string,
+    options: { query?: string; body?: BodyInit; headers?: Record<string, string>; signal?: AbortSignal } = {},
+  ): Promise<T> {
+    const subpath = normalizePluginRouteSubpath(routeOrSubpath);
+    if (!subpath) {
+      throw new Error('Invalid plugin management route path');
+    }
+    const scopedHeaders = pluginScopedRouteHeaders(plugin);
+    const scopedTarget = scopedHeaders ? pluginScopedRoutePath(plugin.id, subpath) : null;
+    const hostTarget = scopedTarget ?? `${PLUGIN_LEGACY_MANAGEMENT_PREFIX}${subpath}`;
+    const search = options.query ? `?${options.query.replace(/^\?/, '')}` : '';
+    return request<T>(`/plugin-host${hostTarget}${search}`, {
+      method,
+      body: options.body,
+      headers: {
+        ...(scopedHeaders ?? {}),
+        ...(options.headers ?? {}),
+      },
+      signal: options.signal,
+    });
   },
 
   /**

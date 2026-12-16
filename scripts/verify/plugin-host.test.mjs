@@ -93,10 +93,17 @@ function host(prefix) {
 for (const prefix of ['/api/v1/plugin-host', '/omc/api/v1/plugin-host', '/console/custom/api/v1/plugin-host']) {
   test(`hosted fetch sends the console session only to supported same-origin paths: ${prefix}`, async () => {
     const { window, requests } = host(prefix);
-    for (const path of ['/v0/management/plugins/example/state', '/v8/management/config', '/v1/models?kind=a', '/v0/resource/plugins/example/login_status']) {
+    for (const path of ['/v0/management/plugins/example/state', '/v8/management/config', '/v8/management/plugin-routes/example/status', '/v1/models?kind=a', '/v0/resource/plugins/example/login_status']) {
       for (const url of [`http://console.example${path}`, `http://console.example${prefix}${path}`]) {
         for (const kind of ['string', 'URL', 'Request']) {
-          const options = { credentials: 'omit', headers: { Authorization: 'Bearer synthetic-page-key', 'X-Management-Key': 'synthetic-page-key' } };
+          const options = {
+            credentials: 'omit',
+            headers: {
+              Authorization: 'Bearer synthetic-page-key',
+              'X-Management-Key': 'synthetic-page-key',
+              'X-CPA-Plugin-Generation': '42',
+            },
+          };
           const input = kind === 'Request' ? new Request(url, options) : kind === 'URL' ? new URL(url) : url;
           await window.fetch(input, kind === 'Request' ? undefined : options);
           const request = requests.at(-1);
@@ -104,6 +111,11 @@ for (const prefix of ['/api/v1/plugin-host', '/omc/api/v1/plugin-host', '/consol
           assert.equal(request.url, `http://console.example${prefix}${path}`);
           assert.equal(request.headers.get('Authorization'), 'Bearer synthetic-page-key');
           assert.equal(request.headers.get('X-Management-Key'), 'synthetic-page-key');
+          assert.equal(request.headers.get('X-CPA-Plugin-Generation'), '42');
+          assert.equal(
+            request.headers.get('X-OMC-Plugin-ID'),
+            path.startsWith('/v0/management/') || path.startsWith('/v8/management/') ? 'example' : null,
+          );
           assert.equal(options.credentials, 'omit');
         }
       }

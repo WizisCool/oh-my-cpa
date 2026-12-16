@@ -34,11 +34,28 @@ export interface PluginPage {
   description?: string;
 }
 
+export type PluginManagementRouteMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD';
+
+/** One active management route owned by a loaded plugin on CPA v8.1.29+. */
+export interface PluginManagementRoute {
+  method: PluginManagementRouteMethod;
+  /** CPA's canonical `/v0/management/<subpath>` route key; scoped calls use `/v8/management/plugin-routes/<id>/<subpath>`. */
+  path: string;
+}
+
 export interface PluginItem {
   id: string;
   path?: string;
   configured: boolean;
   registered: boolean;
+  /** Runtime execution priority reported on CPA v8.1.29+ for registered plugins (`0` is preserved). */
+  priority?: number;
+  /** True when CPA panic-fused this loaded plugin (`false` is preserved; omitted when unregistered or unsupported). */
+  fused?: boolean;
+  /** Lowercase 64-character hex SHA-256 digest of the loaded plugin artifact. */
+  artifact_sha256?: string;
+  /** Per-process monotonic positive runtime generation on CPA v8.1.29+; omitted when unregistered or 0. */
+  runtime_generation?: number;
   enabled: boolean;
   /** Enabled here, registered with the running host, and the plugin system switched on. */
   effective_enabled: boolean;
@@ -53,6 +70,8 @@ export interface PluginItem {
   quota_provider?: string;
   /** Present only while the plugin is running: a stopped plugin serves nothing. */
   pages?: PluginPage[];
+  /** Active plugin-owned management routes on CPA v8.1.29+ (empty when disabled or fused; absent when unregistered or unsupported). */
+  management_routes?: PluginManagementRoute[];
   logo?: string;
   repository_url?: string;
   config_fields: PluginConfigField[];
@@ -193,4 +212,63 @@ export type PluginSettingsUpdate = Pick<PluginSettings, 'revision' | 'enabled' |
 /** The name a plugin is called by in the console: its registered name, then its id. */
 export function pluginDisplayName(plugin: { id: string; metadata?: { name?: string } }): string {
   return plugin.metadata?.name?.trim() || plugin.id;
+}
+
+export const PLUGIN_LEGACY_MANAGEMENT_PREFIX = '/v0/management';
+export const PLUGIN_SCOPED_ROUTE_PREFIX = '/v8/management/plugin-routes';
+export const PLUGIN_GENERATION_HEADER = 'X-CPA-Plugin-Generation';
+export const PLUGIN_SHA256_HEADER = 'X-CPA-Plugin-SHA256';
+
+const PLUGIN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const PLUGIN_SHA256_PATTERN = /^[0-9a-f]{64}$/;
+
+/** Normalizes a plugin-owned `/v0/management/<subpath>` or `/<subpath>` into canonical `/<subpath>`. */
+export function normalizePluginRouteSubpath(routeOrSubpath: string): string | null {
+  const trimmed = routeOrSubpath.trim();
+  const subpath = trimmed.startsWith(`${PLUGIN_LEGACY_MANAGEMENT_PREFIX}/`)
+    ? trimmed.slice(PLUGIN_LEGACY_MANAGEMENT_PREFIX.length)
+    : trimmed;
+  if (
+    subpath.length <= 1 ||
+    subpath.length > 2048 ||
+    !subpath.startsWith('/') ||
+    subpath.endsWith('/') ||
+    subpath.includes('..') ||
+    subpath.includes('//') ||
+    /[\u0000-\u0020\u007f\s:*%\\;?#]/.test(subpath)
+  ) {
+    return null;
+  }
+  const segments = subpath.slice(1).split('/');
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    return null;
+  }
+  return subpath;
+}
+
+/** Builds CPA v8.1.29+'s scoped `/v8/management/plugin-routes/<id>/<subpath>` target, or null when invalid. */
+export function pluginScopedRoutePath(pluginId: string, routeOrSubpath: string): string | null {
+  const id = pluginId.trim();
+  if (!PLUGIN_ID_PATTERN.test(id)) return null;
+  const subpath = normalizePluginRouteSubpath(routeOrSubpath);
+  if (!subpath) return null;
+  return `${PLUGIN_SCOPED_ROUTE_PREFIX}/${id}${subpath}`;
+}
+
+/** Builds `X-CPA-Plugin-Generation` and optional `X-CPA-Plugin-SHA256` headers from a v8 plugin entry. */
+export function pluginScopedRouteHeaders(
+  plugin: Pick<PluginItem, 'runtime_generation' | 'artifact_sha256'>,
+): Record<string, string> | null {
+  const generation = plugin.runtime_generation;
+  if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation <= 0) {
+    return null;
+  }
+  const headers: Record<string, string> = {
+    [PLUGIN_GENERATION_HEADER]: String(generation),
+  };
+  const digest = plugin.artifact_sha256?.trim().toLowerCase();
+  if (digest && PLUGIN_SHA256_PATTERN.test(digest)) {
+    headers[PLUGIN_SHA256_HEADER] = digest;
+  }
+  return headers;
 }

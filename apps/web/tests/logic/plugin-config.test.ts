@@ -27,7 +27,16 @@ import {
   matchesInstalledState,
   validatePluginSettingsDraft,
 } from '../../src/features/plugins/components/pluginStoreLogic.ts';
-import type { PluginConfigField, PluginItem, StorePluginItem } from '../../src/shared/types/plugin.ts';
+import {
+  normalizePluginRouteSubpath,
+  PLUGIN_GENERATION_HEADER,
+  PLUGIN_SHA256_HEADER,
+  pluginScopedRouteHeaders,
+  pluginScopedRoutePath,
+  type PluginConfigField,
+  type PluginItem,
+  type StorePluginItem,
+} from '../../src/shared/types/plugin.ts';
 import { test } from 'vitest';
 import { selectInstalledPluginMetadata, selectStorePluginMetadata } from '../../src/shared/types/pluginStoreMetadata.ts';
 
@@ -370,4 +379,23 @@ test('plugin config', () => {
   assert.equal(pluginFieldDefaultText({ name: 'hosts', type: 'array', default: ['a', 'b'] }), '["a","b"]');
   assert.equal(pluginFieldDefaultText({ name: 'mode', type: 'string' }), undefined);
   assert.equal(pluginFieldDefaultText({ name: 'blob', type: 'string', default: 'x'.repeat(200) })?.length, 80);
+
+  // ── v8.1.29 scoped plugin routes & runtime identity helpers ────────────────
+  assert.equal(normalizePluginRouteSubpath('/v0/management/example/checkin'), '/example/checkin');
+  assert.equal(normalizePluginRouteSubpath('/example/status'), '/example/status');
+  for (const invalid of ['', '/', '/example/status/', '/example/../secret', '/ex%61mple/status', '/example:id', '/example/*']) {
+    assert.equal(normalizePluginRouteSubpath(invalid), null, invalid);
+  }
+  assert.equal(pluginScopedRoutePath('alpha..beta', '/v0/management/dotdot/status'), '/v8/management/plugin-routes/alpha..beta/dotdot/status');
+  assert.equal(pluginScopedRoutePath('../bad', '/example/status'), null);
+  assert.equal(pluginScopedRouteHeaders({ runtime_generation: undefined }), null);
+  assert.equal(pluginScopedRouteHeaders({ runtime_generation: 0 }), null);
+  const sha = 'a'.repeat(64);
+  assert.deepEqual(pluginScopedRouteHeaders({ runtime_generation: 512, artifact_sha256: ` ${sha.toUpperCase()} ` }), {
+    [PLUGIN_GENERATION_HEADER]: '512',
+    [PLUGIN_SHA256_HEADER]: sha,
+  });
+  assert.deepEqual(pluginScopedRouteHeaders({ runtime_generation: 512, artifact_sha256: 'not-hex' }), {
+    [PLUGIN_GENERATION_HEADER]: '512',
+  });
 });

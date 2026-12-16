@@ -56,7 +56,7 @@ type pluginMockState struct {
 }
 
 type pluginRouteCall struct {
-	method, path, query, authorization, cookie, managementKey, contentType, body string
+	method, path, query, authorization, cookie, managementKey, contentType, generation, sha256, omcPluginID, body string
 }
 
 // pluginConfigsPath is where the fake serves `plugins.configs.<id>`.
@@ -139,12 +139,38 @@ func startPluginTestServer(t *testing.T) (*http.Client, string, *repository.Repo
 			_, _ = writer.Write([]byte("/v0/management/raw-bytes"))
 		case strings.HasPrefix(path, "/v0/resource/plugins/"):
 			writer.WriteHeader(http.StatusNotFound)
+		case strings.HasPrefix(path, "/v8/management/plugin-routes/"):
+			body, _ := io.ReadAll(request.Body)
+			state.routeCalls = append(state.routeCalls, pluginRouteCall{
+				method: request.Method, path: path, query: request.URL.RawQuery,
+				authorization: request.Header.Get("Authorization"), cookie: request.Header.Get("Cookie"),
+				managementKey: request.Header.Get("X-Management-Key"), contentType: request.Header.Get("Content-Type"),
+				generation:  request.Header.Get(management.PluginHeaderGeneration),
+				sha256:      request.Header.Get(management.PluginHeaderSHA256),
+				omcPluginID: request.Header.Get(pluginHostOwnerHeader),
+				body:        string(body),
+			})
+			if strings.HasSuffix(path, "/stale") {
+				writer.WriteHeader(http.StatusConflict)
+				_, _ = writer.Write([]byte(`{"error":"plugin_generation_mismatch","message":"plugin runtime generation mismatch"}`))
+				return
+			}
+			if strings.HasSuffix(path, "/fused") {
+				writer.WriteHeader(http.StatusConflict)
+				_, _ = writer.Write([]byte(`{"error":"plugin_fused","message":"plugin is fused"}`))
+				return
+			}
+			_, _ = writer.Write([]byte(`{"scoped":true,"path":"` + path + `"}`))
 		case strings.HasPrefix(path, "/v0/management/logger/") || strings.HasPrefix(path, "/v0/management/plugins/example/"):
 			body, _ := io.ReadAll(request.Body)
 			state.routeCalls = append(state.routeCalls, pluginRouteCall{
 				method: request.Method, path: path, query: request.URL.RawQuery,
 				authorization: request.Header.Get("Authorization"), cookie: request.Header.Get("Cookie"),
-				managementKey: request.Header.Get("X-Management-Key"), contentType: request.Header.Get("Content-Type"), body: string(body),
+				managementKey: request.Header.Get("X-Management-Key"), contentType: request.Header.Get("Content-Type"),
+				generation:  request.Header.Get(management.PluginHeaderGeneration),
+				sha256:      request.Header.Get(management.PluginHeaderSHA256),
+				omcPluginID: request.Header.Get(pluginHostOwnerHeader),
+				body:        string(body),
 			})
 			if strings.HasSuffix(path, "/missing") {
 				writer.WriteHeader(http.StatusNotFound)
@@ -1095,5 +1121,140 @@ func TestSetPluginConfigAcceptsLargeDocumentAndReturns413WhenOversized(t *testin
 	resp, body = doJSON(t, client, http.MethodPut, baseURL+"/omc/api/v1/management/plugins/logger/config", oversized)
 	if resp.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(string(body), requestTooLargeCode) {
 		t.Fatalf("oversized plugin config status = %d body %s, want 413 request_too_large", resp.StatusCode, body)
+	}
+}
+
+func TestListPluginsProjectsBoundedV8RuntimeIdentity(t *testing.T) {
+	t.Parallel()
+	client, baseURL, _, state := startPluginTestServer(t)
+
+	validSHA := strings.Repeat("a1b2c3d4", 8)
+	rawRoutes := []string{
+		`{"method":" post ","path":"/v0/management/example/checkin"}`,
+		`{"method":"POST","path":"/v0/management/example/checkin"}`,
+		`{"method":"GET","path":"/v0/management/example/status"}`,
+		`{"method":"TRACE","path":"/v0/management/example/trace"}`,
+		`{"method":"GET","path":"/v0/management/config"}`,
+		`{"method":"PUT","path":"/v0/management/plugins/beta/config"}`,
+		`{"method":"GET","path":"/v0/management/customoauth-auth-url"}`,
+		`{"method":"POST","path":"/v0/management/api-call"}`,
+		`{"method":"GET","path":"/v0/management/example/../escape"}`,
+		`{"method":"GET","path":"/v0/management/example/trailing/"}`,
+	}
+	for index := 0; index < 80; index++ {
+		rawRoutes = append(rawRoutes, fmt.Sprintf(`{"method":"GET","path":"/v0/management/bulk/route-%02d"}`, index))
+	}
+
+	state.mu.Lock()
+	state.pluginsResponse = `{
+		"plugins_enabled": true,
+		"plugins_dir": "plugins",
+		"plugins": [
+			{
+				"id": "active-v8",
+				"configured": true,
+				"registered": true,
+				"enabled": true,
+				"effective_enabled": true,
+				"priority": 0,
+				"fused": false,
+				"artifact_sha256": " ` + strings.ToUpper(validSHA) + ` ",
+				"runtime_generation": 4294967301,
+				"management_routes": [` + strings.Join(rawRoutes, ",") + `],
+				"metadata": {"name": "Active V8", "version": "1.0.0"}
+			},
+			{
+				"id": "fused-v8",
+				"configured": true,
+				"registered": true,
+				"enabled": true,
+				"effective_enabled": true,
+				"priority": -10,
+				"fused": true,
+				"artifact_sha256": "not-a-valid-sha256",
+				"runtime_generation": 0,
+				"management_routes": [{"method":"GET","path":"/v0/management/fused/stale"}],
+				"metadata": {"name": "Fused V8", "version": "1.0.0"}
+			},
+			{
+				"id": "disabled-v8",
+				"configured": true,
+				"registered": true,
+				"enabled": false,
+				"effective_enabled": false,
+				"priority": 5,
+				"fused": false,
+				"runtime_generation": 4294967302,
+				"management_routes": [{"method":"GET","path":"/v0/management/disabled/stale"}],
+				"metadata": {"name": "Disabled V8", "version": "1.0.0"}
+			},
+			{
+				"id": "unregistered-v8",
+				"configured": true,
+				"registered": false,
+				"enabled": true,
+				"effective_enabled": false
+			}
+		]
+	}`
+	state.mu.Unlock()
+
+	resp, rawBody := doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/management/plugins", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /plugins: %d %s", resp.StatusCode, rawBody)
+	}
+
+	var rawDoc struct {
+		Plugins []map[string]json.RawMessage `json:"plugins"`
+	}
+	if err := json.Unmarshal(rawBody, &rawDoc); err != nil {
+		t.Fatal(err)
+	}
+	if len(rawDoc.Plugins) != 4 {
+		t.Fatalf("plugins len = %d, want 4", len(rawDoc.Plugins))
+	}
+
+	// Explicit 0 and false must stay present in JSON rather than collapsing to omitted.
+	activeRaw := rawDoc.Plugins[0]
+	if string(activeRaw["priority"]) != "0" || string(activeRaw["fused"]) != "false" {
+		t.Fatalf("active-v8 priority/fused = %s / %s, want 0 / false", activeRaw["priority"], activeRaw["fused"])
+	}
+	if string(activeRaw["artifact_sha256"]) != `"`+validSHA+`"` || string(activeRaw["runtime_generation"]) != "4294967301" {
+		t.Fatalf("active-v8 sha/gen = %s / %s", activeRaw["artifact_sha256"], activeRaw["runtime_generation"])
+	}
+	var activeRoutes []PluginManagementRouteDTO
+	if err := json.Unmarshal(activeRaw["management_routes"], &activeRoutes); err != nil {
+		t.Fatal(err)
+	}
+	if len(activeRoutes) != pluginListLimit {
+		t.Fatalf("active-v8 management_routes len = %d, want bounded %d", len(activeRoutes), pluginListLimit)
+	}
+	if activeRoutes[0] != (PluginManagementRouteDTO{Method: http.MethodPost, Path: "/v0/management/example/checkin"}) ||
+		activeRoutes[1] != (PluginManagementRouteDTO{Method: http.MethodGet, Path: "/v0/management/example/status"}) {
+		t.Fatalf("active-v8 leading routes = %#v", activeRoutes[:2])
+	}
+
+	// Fused and disabled plugins advertise explicit empty `management_routes: []`, and malformed digests / 0 generations are omitted.
+	fusedRaw := rawDoc.Plugins[1]
+	if string(fusedRaw["priority"]) != "-10" || string(fusedRaw["fused"]) != "true" || string(fusedRaw["management_routes"]) != "[]" {
+		t.Fatalf("fused-v8 raw = %s", rawBody)
+	}
+	if _, hasSHA := fusedRaw["artifact_sha256"]; hasSHA {
+		t.Fatalf("fused-v8 projected invalid artifact_sha256: %s", fusedRaw["artifact_sha256"])
+	}
+	if _, hasGen := fusedRaw["runtime_generation"]; hasGen {
+		t.Fatalf("fused-v8 projected zero runtime_generation: %s", fusedRaw["runtime_generation"])
+	}
+
+	disabledRaw := rawDoc.Plugins[2]
+	if string(disabledRaw["management_routes"]) != "[]" {
+		t.Fatalf("disabled-v8 management_routes = %s, want []", disabledRaw["management_routes"])
+	}
+
+	unregRaw := rawDoc.Plugins[3]
+	for _, omitted := range []string{"priority", "fused", "artifact_sha256", "runtime_generation", "management_routes"} {
+		if _, exists := unregRaw[omitted]; exists {
+			t.Fatalf("unregistered plugin exposed %s = %s", omitted, unregRaw[omitted])
+		}
 	}
 }
