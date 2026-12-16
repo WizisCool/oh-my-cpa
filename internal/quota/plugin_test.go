@@ -3,6 +3,7 @@ package quota
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -45,9 +46,10 @@ func TestIsPluginQuotaFilePrefersBuiltIn(t *testing.T) {
 	for _, plain := range []management.AuthFile{
 		{Type: "codebuddy", Provider: "codebuddy"},
 		{Type: "copilot", Provider: "copilot"},
+		{Type: "copilot", Provider: "copilot", SupportsQuota: true},
 	} {
 		if IsPluginQuotaFile(plain) {
-			t.Fatalf("IsPluginQuotaFile(%+v) without advertisement = true, want false", plain)
+			t.Fatalf("IsPluginQuotaFile(%+v) without plugin target = true, want false", plain)
 		}
 	}
 	probe := management.AuthFile{Type: "codebuddy", QuotaProbe: json.RawMessage(`{"kind":"declarative"}`)}
@@ -98,6 +100,104 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 	if !pluginCalled || reading.Status != "exhausted" || len(reading.Windows) != 1 {
 		t.Fatalf("unexpected plugin-hosted Copilot reading: pluginCalled=%t reading=%+v", pluginCalled, reading)
 	}
+
+	// Non-runtime-only Copilot with SupportsQuota+QuotaProvider (no QuotaPluginID)
+	// and ID-only Copilot (SupportsQuota=false, QuotaPluginID set) must remain
+	// strictly plugin-only across success, missing plugin, and plugin errors
+	// without ever falling back to DownloadAuthFile.
+	for _, tc := range []struct {
+		name       string
+		file       management.AuthFile
+		plugins    []management.PluginItem
+		pluginErr  error
+		wantStatus string
+	}{
+		{
+			name:       "provider-advertised stored file resolves plugin",
+			file:       management.AuthFile{AuthIndex: "copilot-p1", Name: "copilot.json", Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProvider: "copilot"},
+			plugins:    []management.PluginItem{{ID: "copilot-plugin", Registered: true, SupportsQuota: true, QuotaProvider: "copilot"}},
+			wantStatus: "exhausted",
+		},
+		{
+			name:       "provider-advertised stored file fails closed without download when plugin missing",
+			file:       management.AuthFile{AuthIndex: "copilot-p2", Name: "copilot.json", Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProvider: "copilot"},
+			plugins:    nil,
+			wantStatus: "error",
+		},
+		{
+			name:       "id-only stored file uses plugin endpoint",
+			file:       management.AuthFile{AuthIndex: "copilot-p3", Name: "copilot.json", Type: "copilot", Provider: "copilot", QuotaPluginID: "copilot-quota"},
+			wantStatus: "exhausted",
+		},
+		{
+			name:       "id-only stored file plugin error never falls back to download",
+			file:       management.AuthFile{AuthIndex: "copilot-p4", Name: "copilot.json", Type: "copilot", Provider: "copilot", QuotaPluginID: "copilot-quota"},
+			pluginErr:  errors.New("plugin unavailable"),
+			wantStatus: "error",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &storedQuotaClient{
+				files: []management.AuthFile{tc.file},
+				download: func(context.Context, string) ([]byte, management.ResponseMeta, error) {
+					t.Fatal("plugin-classified Copilot credential must never download stored OAuth token")
+					return nil, management.ResponseMeta{}, nil
+				},
+			}
+			c.pluginsFunc = func(context.Context) ([]management.PluginItem, error) {
+				return tc.plugins, nil
+			}
+			c.pluginQuotaFn = func(context.Context, string, string) (json.RawMessage, error) {
+				if tc.pluginErr != nil {
+					return nil, tc.pluginErr
+				}
+				return json.RawMessage(`{"groups":[{"displayName":"Copilot","buckets":[{"bucketId":"premium","displayName":"Premium","window":"monthly","remainingFraction":0}]}]}`), nil
+			}
+			c.apiCallFunc = func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
+				t.Fatal("plugin-classified Copilot credential must never call GitHub directly")
+				return management.ApiCallResponse{}, nil
+			}
+			got, err := NewService(c).RefreshCredentialQuota(t.Context(), tc.file, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != tc.wantStatus {
+				t.Fatalf("status=%q want %q (reading=%+v)", got.Status, tc.wantStatus, got)
+			}
+		})
+	}
+
+	// Bare SupportsQuota=true on Copilot without QuotaProvider/QuotaPluginID/QuotaProbe
+	// stays on the working built-in Copilot reader instead of failing plugin resolution.
+	t.Run("bare supports_quota copilot preserves built-in reader", func(t *testing.T) {
+		bareFile := management.AuthFile{
+			AuthIndex: "copilot-bare", Name: "copilot.json", Type: "copilot", Provider: "copilot", SupportsQuota: true,
+		}
+		if IsPluginQuotaFile(bareFile) {
+			t.Fatal("bare supports_quota Copilot file must not be classified as plugin quota")
+		}
+		downloaded := false
+		c := &storedQuotaClient{
+			files: []management.AuthFile{bareFile},
+			download: func(context.Context, string) ([]byte, management.ResponseMeta, error) {
+				downloaded = true
+				return []byte(`{"type":"copilot","refresh_token":"private-github"}`), management.ResponseMeta{}, nil
+			},
+		}
+		c.apiCallFunc = func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
+			return management.ApiCallResponse{
+				StatusCode: 200,
+				Body:       json.RawMessage(`{"quota_snapshots":{"premium_interactions":{"percent_remaining":75}}}`),
+			}, nil
+		}
+		got, err := NewService(c).RefreshCredentialQuota(t.Context(), bareFile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !downloaded || got.Status != "healthy" || len(got.Windows) != 1 || got.Windows[0].ID != "copilot_premium" {
+			t.Fatalf("expected built-in Copilot read to succeed, downloaded=%t reading=%+v", downloaded, got)
+		}
+	})
 }
 
 func TestResolvePluginQuotaID(t *testing.T) {

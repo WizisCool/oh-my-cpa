@@ -892,14 +892,13 @@ func credentialAutoPauseIdentity(file management.AuthFile) (provider, accountID 
 	acct := strings.TrimSpace(file.Account)
 	if provider == "copilot" {
 		// Copilot credentials typically omit email/account and project GitHub's
-		// username into Label. Include normalized Label for Copilot only so
-		// existing owner fingerprints for other providers stay stable.
-		label := strings.ToLower(strings.TrimSpace(file.Label))
-		if chatgptAcct == "" && id == "" && email == "" && acct == "" && label == "" {
-			return provider, ""
+		// username into Label. Include normalized Label when non-empty so labeled
+		// accounts distinguish replacements while label-less Copilot credentials
+		// keep their 4-field fingerprint stable.
+		if label := strings.ToLower(strings.TrimSpace(file.Label)); label != "" {
+			sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s", chatgptAcct, id, email, acct, label)))
+			return provider, "sha256:" + hex.EncodeToString(sum[:16])
 		}
-		sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s", chatgptAcct, id, email, acct, label)))
-		return provider, "sha256:" + hex.EncodeToString(sum[:16])
 	}
 	if chatgptAcct == "" && id == "" && email == "" && acct == "" {
 		return provider, ""

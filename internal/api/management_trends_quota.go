@@ -380,12 +380,20 @@ func (h *Handler) readTrendsQuota(ctx context.Context, providers, indexes []stri
 			continue
 		}
 		history := historyByAuth[index]
+		hasOwnerSwitch := false
 		if isLive {
 			// Walk newest-first and stop at the first owner mismatch against the live
-			// credential so replaced accounts at the same auth_index never surface here.
+			// credential so replaced accounts at the same auth_index never surface here,
+			// while carrying the owner boundary signal into forecast preparation.
 			matched := make([]repository.QuotaSnapshotRecord, 0, len(history))
-			for _, record := range history {
+			for idx, record := range history {
 				if !snapshotMatchesFile(file, record) {
+					for _, prior := range history[idx:] {
+						if prior.Status != "stale" && prior.Status != "error" && prior.ObservedAtMS > 0 {
+							hasOwnerSwitch = true
+							break
+						}
+					}
 					break
 				}
 				matched = append(matched, record)
@@ -463,6 +471,7 @@ func (h *Handler) readTrendsQuota(ctx context.Context, providers, indexes []stri
 			file:                 file,
 			snapshot:             snapshot,
 			history:              history,
+			hasOwnerSwitch:       hasOwnerSwitch,
 			item:                 item,
 			isTrustworthyReading: isTrustworthyReading,
 		}
@@ -628,6 +637,7 @@ type trendsQuotaPreparedCred struct {
 	file                 management.AuthFile
 	snapshot             repository.QuotaSnapshotRecord
 	history              []repository.QuotaSnapshotRecord
+	hasOwnerSwitch       bool
 	item                 TrendsQuotaCredentialDTO
 	isTrustworthyReading bool
 	windows              []*trendsQuotaPreparedWindow
@@ -742,7 +752,7 @@ func prepareTrendsQuotaCredentialWindows(cred *trendsQuotaPreparedCred, cyclesBy
 	// snapshots from a replaced account at the same auth_index never contaminate this cycle.
 	latestOwner := cred.snapshot.OwnerFingerprint
 	sameOwnerHistory := make([]repository.QuotaSnapshotRecord, 0, len(cred.history))
-	hasOwnerSwitch := false
+	hasOwnerSwitch := cred.hasOwnerSwitch
 	var ownerBoundaryAtMS int64
 	for _, record := range cred.history {
 		if record.Status == "stale" || record.Status == "error" || record.ObservedAtMS <= 0 {

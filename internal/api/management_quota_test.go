@@ -598,6 +598,26 @@ func TestPluginHostedCopilotAutoRefreshAndVerifyWithoutDownload(t *testing.T) {
 			t.Fatalf("plugin-hosted Copilot must not emit credential-download audit: %+v", event)
 		}
 	}
+
+	// 4. Bare SupportsQuota=true on Copilot (no QuotaProvider/QuotaPluginID/QuotaProbe)
+	// still requires the built-in credential-download audit action.
+	bareCopilot := management.AuthFile{Name: "copilot.json", AuthIndex: "copilot-bare", Type: "copilot", Provider: "copilot", SupportsQuota: true}
+	if action := quotaCredentialActionForFile(bareCopilot); action == "" {
+		t.Fatal("bare supports_quota Copilot must remain gated by credential-download audit")
+	}
+
+	// 5. Copilot identity fingerprint keeps 4-field stability when Label is empty
+	// and isolates replacements whenever Label is present or changes.
+	_, bareCopilotID := credentialAutoPauseIdentity(management.AuthFile{ID: "same-id", Type: "copilot", Provider: "copilot"})
+	_, bareCodexID := credentialAutoPauseIdentity(management.AuthFile{ID: "same-id", Type: "codex", Provider: "codex"})
+	_, aliceCopilotID := credentialAutoPauseIdentity(management.AuthFile{ID: "same-id", Type: "copilot", Provider: "copilot", Label: "octoalice"})
+	_, bobCopilotID := credentialAutoPauseIdentity(management.AuthFile{ID: "same-id", Type: "copilot", Provider: "copilot", Label: "octobob"})
+	if bareCopilotID == "" || bareCopilotID != bareCodexID {
+		t.Fatalf("empty-label Copilot fingerprint must match 4-field legacy fingerprint: copilot=%q codex=%q", bareCopilotID, bareCodexID)
+	}
+	if aliceCopilotID == bareCopilotID || aliceCopilotID == bobCopilotID {
+		t.Fatalf("labeled Copilot fingerprints must distinguish empty and different labels: bare=%q alice=%q bob=%q", bareCopilotID, aliceCopilotID, bobCopilotID)
+	}
 }
 
 func TestManagementQuotaEndpoints(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -260,6 +261,44 @@ func TestCopilotQuotaEdgeCasesAndIdentityBinding(t *testing.T) {
 				}
 			})
 		}
+
+		t.Run("verification and download errors preserve wrapped cause without leaking text", func(t *testing.T) {
+			client := &storedQuotaClient{
+				download: func(context.Context, string) ([]byte, management.ResponseMeta, error) {
+					return []byte(`{"type":"copilot","account_id":"42","username":"octoalice","refresh_token":"private-alice"}`), management.ResponseMeta{}, nil
+				},
+			}
+			client.authFilesFunc = func(context.Context) (management.AuthFilesResponse, error) {
+				return management.AuthFilesResponse{}, fmt.Errorf("secret-upstream-detail: %w", context.Canceled)
+			}
+			svc := NewService(client)
+			var dst map[string]any
+			readErr := svc.readQuotaCredential(t.Context(), baseFile, "Copilot", &dst)
+			if !errors.Is(readErr, context.Canceled) {
+				t.Fatalf("expected verification error to wrap context.Canceled, got %v", readErr)
+			}
+			if readErr.Error() != "Copilot quota credential verification failed" {
+				t.Fatalf("expected sanitized verification error message, got %q", readErr.Error())
+			}
+			q, err := svc.RefreshCredentialQuota(t.Context(), baseFile, nil)
+			if err != nil || q.Status != "error" || q.Error != "Copilot quota credential verification failed" {
+				t.Fatalf("expected sanitized error in reading without raw upstream detail, got %+v err=%v", q, err)
+			}
+
+			dlClient := &storedQuotaClient{
+				files: []management.AuthFile{baseFile},
+				download: func(context.Context, string) ([]byte, management.ResponseMeta, error) {
+					return nil, management.ResponseMeta{}, fmt.Errorf("secret-download-detail: %w", context.DeadlineExceeded)
+				},
+			}
+			dlErr := NewService(dlClient).readQuotaCredential(t.Context(), baseFile, "Copilot", &dst)
+			if !errors.Is(dlErr, context.DeadlineExceeded) {
+				t.Fatalf("expected download error to wrap context.DeadlineExceeded, got %v", dlErr)
+			}
+			if dlErr.Error() != "Copilot quota credential download failed" {
+				t.Fatalf("expected sanitized download error message, got %q", dlErr.Error())
+			}
+		})
 
 		// GitHub response login mismatching downloaded username or listing label rejects reading without leaking login.
 		for _, tc := range []struct {

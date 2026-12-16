@@ -310,6 +310,7 @@ func TestIsAutoRefreshFile(t *testing.T) {
 		{"built-in meta", management.AuthFile{Type: "meta"}, false},
 		{"built-in meta with plugin flag still stays manual", management.AuthFile{Type: "meta", SupportsQuota: true, QuotaProvider: "meta"}, false},
 		{"built-in copilot", management.AuthFile{Type: "copilot"}, false},
+		{"bare supports_quota copilot stays manual", management.AuthFile{Type: "copilot", SupportsQuota: true}, false},
 		{"plugin-hosted copilot", management.AuthFile{Type: "copilot", SupportsQuota: true, QuotaProvider: "copilot"}, true},
 		{"plugin-id copilot", management.AuthFile{Type: "copilot", QuotaPluginID: "copilot-quota"}, true},
 	}

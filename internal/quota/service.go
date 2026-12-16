@@ -218,6 +218,17 @@ func sameQuotaCredentialInstance(expected, live management.AuthFile) bool {
 		normalizeOptionalJSONRaw(live.ModTime) == normalizeOptionalJSONRaw(expected.ModTime)
 }
 
+// sanitizedCauseError keeps the underlying cause inspectable via errors.Is /
+// errors.As (such as context.Canceled) while ensuring Error() only returns the
+// sanitized public message so applyReadFailure never leaks raw upstream text.
+type sanitizedCauseError struct {
+	message string
+	cause   error
+}
+
+func (e sanitizedCauseError) Error() string { return e.message }
+func (e sanitizedCauseError) Unwrap() error { return e.cause }
+
 func (s *Service) verifyLiveQuotaCredential(ctx context.Context, file management.AuthFile, provider string) error {
 	targetIndex := strings.TrimSpace(file.AuthIndex)
 	if targetIndex == "" || s.client == nil {
@@ -225,7 +236,10 @@ func (s *Service) verifyLiveQuotaCredential(ctx context.Context, file management
 	}
 	filesResp, err := s.client.AuthFiles(ctx)
 	if err != nil {
-		return fmt.Errorf("%s quota credential verification failed", provider)
+		return sanitizedCauseError{
+			message: fmt.Sprintf("%s quota credential verification failed", provider),
+			cause:   err,
+		}
 	}
 	var matched *management.AuthFile
 	matches := 0
@@ -263,7 +277,10 @@ func (s *Service) readQuotaCredential(ctx context.Context, file management.AuthF
 	}
 	raw, _, err := downloader.DownloadAuthFile(ctx, file.Name)
 	if err != nil {
-		return fmt.Errorf("%s quota credential download failed", provider)
+		return sanitizedCauseError{
+			message: fmt.Sprintf("%s quota credential download failed", provider),
+			cause:   err,
+		}
 	}
 	defer clear(raw)
 	if err := s.verifyLiveQuotaCredential(ctx, file, provider); err != nil {

@@ -39,15 +39,25 @@ func pluginQuotaCapabilities() QuotaCapabilities {
 // IsPluginQuotaFile reports a credential whose quota comes from a plugin: a
 // non-built-in provider carrying CPA's quota advertisement (`supports_quota`,
 // `quota_provider`, `quota_plugin_id`, or a declarative `quota_probe` that
-// resolves to an explicit unsupported message instead of a fetch).
+// resolves to an explicit unsupported message instead of a fetch). For Copilot,
+// bare `supports_quota` without a plugin target (`quota_provider`,
+// `quota_plugin_id`, or `quota_probe`) stays on the audited built-in reader so
+// it is never routed into an unresolvable plugin target error.
 func IsPluginQuotaFile(file management.AuthFile) bool {
-	if builtInQuotaProviders[DetectProvider(file.Type, file.Provider)] {
+	provider := DetectProvider(file.Type, file.Provider)
+	if builtInQuotaProviders[provider] {
 		return false
 	}
 	if len(nonNullJSON(file.QuotaProbe)) > 0 {
 		return true
 	}
-	return file.SupportsQuota || strings.TrimSpace(file.QuotaProvider) != "" || strings.TrimSpace(file.QuotaPluginID) != ""
+	if strings.TrimSpace(file.QuotaProvider) != "" || strings.TrimSpace(file.QuotaPluginID) != "" {
+		return true
+	}
+	if provider == "copilot" {
+		return false
+	}
+	return file.SupportsQuota
 }
 
 func nonNullJSON(raw json.RawMessage) json.RawMessage {
