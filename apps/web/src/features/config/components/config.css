@@ -242,7 +242,8 @@
   line-height: var(--leading-normal);
   margin-top: 2px;
 }
-.settings-field-desc.is-warn {
+.settings-field-desc.is-warn,
+.settings-toggle-desc.is-warn {
   color: var(--warn);
 }
 .settings-field-error {

@@ -525,6 +525,49 @@ test('Claude upstream request compression switch preserves plain-bool semantics 
   assert.equal(isConfigSemanticallyEqual(trueDraft, trueServer, [field]), false);
 });
 
+test('Codex video reads switch preserves plain-bool semantics across absent, false, and true states', () => {
+  const field = schemaField('codexVideo');
+
+  // Absent setting defaults to false, stays omitted when set false, and prunes empty multimedia on revert.
+  const emptyYaml = 'server:\n  port: 8317\n';
+  const emptyServer = parseDocument(emptyYaml);
+  const emptyDraft = parseDocument(emptyYaml);
+  assert.equal(getFieldSemanticValue(emptyServer, field), false);
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, false);
+  assert.equal(emptyDraft.has('multimedia'), false);
+  assert.equal(emptyDraft.toString(), emptyYaml);
+
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, true);
+  assert.equal(emptyDraft.getIn(field.yamlPath), true);
+  assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, [field]), false);
+
+  updateFieldWithBaseline(emptyDraft, emptyServer, field, false);
+  assert.equal(emptyDraft.has('multimedia'), false);
+  assert.equal(emptyDraft.toString(), emptyYaml);
+  assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, [field]), true);
+
+  // Explicit false on server reads clean and restores the original node on revert.
+  const falseYaml = 'multimedia:\n  codex-video: false # opt-in default\n';
+  const falseServer = parseDocument(falseYaml);
+  const falseDraft = parseDocument(falseYaml);
+  assert.equal(getFieldSemanticValue(falseServer, field), false);
+  assert.equal(isConfigSemanticallyEqual(falseDraft, falseServer, [field]), true);
+  updateFieldWithBaseline(falseDraft, falseServer, field, true);
+  assert.equal(falseDraft.getIn(field.yamlPath), true);
+  updateFieldWithBaseline(falseDraft, falseServer, field, false);
+  assert.equal(falseDraft.toString(), falseYaml);
+
+  // Explicit true toggled off writes explicit false rather than deleting the key.
+  const trueYaml = 'multimedia:\n  codex-video: true\n';
+  const trueServer = parseDocument(trueYaml);
+  const trueDraft = parseDocument(trueYaml);
+  assert.equal(getFieldSemanticValue(trueServer, field), true);
+  updateFieldWithBaseline(trueDraft, trueServer, field, false);
+  assert.equal(trueDraft.hasIn(field.yamlPath), true);
+  assert.equal(trueDraft.getIn(field.yamlPath), false);
+  assert.equal(isConfigSemanticallyEqual(trueDraft, trueServer, [field]), false);
+});
+
 test('Meta connection pool keeps absent-when-unset semantics and prunes empty ancestors', () => {
   const enabled = schemaField('metaPoolEnabled');
   const idleTimeout = schemaField('metaPoolIdleConnTimeout');

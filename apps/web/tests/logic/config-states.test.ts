@@ -352,6 +352,22 @@ test('State Machine: moving image generation from everywhere to chat-only stays 
   updateFieldWithBaseline(currentDoc, serverDoc, imageGeneration, 'chat');
   assert.equal(currentDoc.getIn(['multimedia', 'disable-image-generation']), 'chat');
   assert.equal(isConfigSemanticallyEqual(currentDoc, serverDoc, ALL_CONFIG_FIELDS), false);
+
+  const codexVideo = schemaField('codexVideo');
+  assert.equal(codexVideo.sectionId, 'network');
+  assert.equal(codexVideo.type, 'switch');
+  assert.equal(codexVideo.labelKey, 'cfg.f_codex_video');
+  assert.equal(codexVideo.descKey, 'cfg.f_codex_video_desc');
+  assert.deepEqual(codexVideo.yamlPath, ['multimedia', 'codex-video']);
+  assert.equal(codexVideo.legacyYamlPath, undefined);
+  assert.equal(codexVideo.defaultValue, false);
+  assert.deepEqual(codexVideo.keywords, ['codex', 'video', 'mp4', 'files', 'experimental']);
+
+  const networkFlags = CONFIG_GROUPS.find((item) => item.id === 'grp_network_flags');
+  assert.equal(
+    networkFlags?.fieldIds.indexOf('codexVideo'),
+    (networkFlags?.fieldIds.indexOf('videoResultAuthCacheTTL') ?? -2) + 1,
+  );
 });
 
 // The card nav names the card being read while the operator scrolls by hand. A tall card must hand

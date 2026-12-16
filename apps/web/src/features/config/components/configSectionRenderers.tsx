@@ -37,6 +37,7 @@ import {
 } from './googleUltraPresets';
 
 import type { useT } from '../../../shared/i18n';
+import type { MessageKey } from '../../../shared/i18n/catalog';
 import {
   ALL_CONFIG_FIELDS,
   type ConfigFieldDefinition,
@@ -93,10 +94,16 @@ export function sectionIcon(view: ConfigSectionContext, id: ConfigSectionId) {
 
 }
 
+function activeFieldWarnKey(field: ConfigFieldDefinition, value: unknown): MessageKey | undefined {
+  if (field.id === 'kvStoreSyncMode' && value === 'periodic') return 'cfg.f_kv_store_sync_mode_periodic_warn';
+  if (field.id === 'codexVideo' && value === true) return 'cfg.f_codex_video_warn';
+  return undefined;
+}
+
 function resolveFieldGuidance(view: ConfigSectionContext, field: ConfigFieldDefinition) {
   const labelText = view.t(field.labelKey);
   const descText = field.descKey ? view.t(field.descKey) : '';
-  const isPeriodicWarn = field.id === 'kvStoreSyncMode' && view.getFieldValue(field) === 'periodic';
+  const warnKey = activeFieldWarnKey(field, view.getFieldValue(field));
   const query = view.searchQuery.trim().toLowerCase();
   const isSearchDescMatch = Boolean(
     query
@@ -105,7 +112,7 @@ function resolveFieldGuidance(view: ConfigSectionContext, field: ConfigFieldDefi
     && descText.toLowerCase().includes(query),
   );
 
-  if (isPeriodicWarn) {
+  if (warnKey) {
     const warnId = `desc-${field.id}`;
     const inlineId = isSearchDescMatch ? `match-${field.id}` : undefined;
     return {
@@ -113,7 +120,7 @@ function resolveFieldGuidance(view: ConfigSectionContext, field: ConfigFieldDefi
       hintText: isSearchDescMatch ? '' : descText,
       inlineText: isSearchDescMatch ? descText : '',
       inlineId,
-      warnText: view.t('cfg.f_kv_store_sync_mode_periodic_warn'),
+      warnText: view.t(warnKey),
       warnId,
       describedBy: [inlineId, warnId].filter(Boolean).join(' ') || undefined,
     };
@@ -512,7 +519,7 @@ export function renderToggleRow(view: ConfigSectionContext, field: ConfigFieldDe
     t,
   } = view;
 
-  const { labelText, hintText, inlineText, inlineId, describedBy } = resolveFieldGuidance(view, field);
+  const { labelText, hintText, inlineText, inlineId, warnText, warnId, describedBy } = resolveFieldGuidance(view, field);
   const isStacked = field.type === 'textarea' || field.type === 'json_editor';
   const scalarIssue = view.scalarFieldIssues[field.id];
   const scalarErrorText = scalarIssue ? formatConfigScalarIssue(scalarIssue, t) : '';
@@ -529,6 +536,11 @@ export function renderToggleRow(view: ConfigSectionContext, field: ConfigFieldDe
         {inlineText ? (
           <div id={inlineId} className="settings-toggle-desc">
             {inlineText}
+          </div>
+        ) : null}
+        {warnText ? (
+          <div id={warnId} className="settings-toggle-desc is-warn" role="status">
+            {warnText}
           </div>
         ) : null}
         {scalarErrorText ? (
