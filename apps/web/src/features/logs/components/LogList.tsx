@@ -114,11 +114,12 @@ function findKeyIndex<T>(
   return -1;
 }
 
-export function LogWrapButton({ isWrapped, onClick }: { isWrapped: boolean; onClick: () => void }) {
+export function LogWrapButton({ isWrapped, disabled, onClick }: { isWrapped: boolean; disabled?: boolean; onClick: () => void }) {
   const t = useT();
   return (
     <ToolButton
       label={t('logs.wrap')}
+      disabled={disabled}
       icon={<WrapTextOutlined />}
       variant={isWrapped ? 'active' : 'secondary'}
       aria-pressed={isWrapped}

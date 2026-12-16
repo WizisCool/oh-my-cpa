@@ -20,6 +20,7 @@
     "omc_plugin_order",
     "omc_warmup_task_order",
     "routing_card_order",
+    "service_log_filters",
     "omc_timezone",
     "omc_token_style",
     "omc_tps_calculation_mode",
