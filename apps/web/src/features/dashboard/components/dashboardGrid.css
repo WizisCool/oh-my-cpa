@@ -1,4 +1,3 @@
-.dashboard-page { max-width: 1440px; }
 /* ── dashboard board: every widget on one four-column grid ───────────────────
    The operator arranges the board (see `apps/web/src/shared/types/dashboardLayout.ts`): each widget is one cell,
    in the stored order, spanning the stored number of columns. Below 1100px the board has two

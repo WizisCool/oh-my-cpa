@@ -410,7 +410,7 @@ export const ConfigPage: React.FC = () => {
         </div>
       ) : (
         <div className="config-toolbar">
-          <div className="config-toolbar-inner config-shell-band">
+          <div className="config-toolbar-inner">
             <div className="config-toolbar-left">
               <h1 className="terminal-title">{t('nav.config')}</h1>
               <div className="config-toolbar-meta">
@@ -475,7 +475,7 @@ export const ConfigPage: React.FC = () => {
       )}
 
       {storedLayout === 'legacy' && (
-        <Notice tone="info" title={t('cfg.stored_layout_legacy')} className="config-notice config-shell-band" />
+        <Notice tone="info" title={t('cfg.stored_layout_legacy')} className="config-notice" />
       )}
 
       {/* A failed re-read over a document already on screen is a warning above it; a failed
@@ -483,7 +483,7 @@ export const ConfigPage: React.FC = () => {
       {configQuery.isError && rawYaml && (
         <LoadFailure
           tone="warning"
-          className="config-notice config-shell-band"
+          className="config-notice"
           title={t('cfg.load_failed')}
           detail={t('cfg.load_failed_desc')}
           onRetry={() => void configQuery.refetch()}
@@ -491,12 +491,9 @@ export const ConfigPage: React.FC = () => {
       )}
 
       {configQuery.isPending && !rawYaml ? (
-        <div className="config-shell-band">
-          <WorkbenchSkeleton hasHeader={false} />
-        </div>
+        <WorkbenchSkeleton hasHeader={false} />
       ) : configQuery.isError && !rawYaml ? (
         <LoadFailure
-          className="config-shell-band"
           title={t('cfg.load_failed')}
           detail={t('cfg.load_failed_desc')}
           onRetry={() => void configQuery.refetch()}
@@ -504,8 +501,8 @@ export const ConfigPage: React.FC = () => {
       ) : viewMode === 'visual' ? (
         /* Visual mode: sticky section nav beside the settings column, which on a
            wide viewport carries the section's card nav as its own second track. */
-        <div className="config-workbench config-shell-band">
-          {/* Left: sticky section navigation in the 216px track */}
+        <div className="config-workbench">
+          {/* Left: sticky section navigation on the frame's leading rail */}
           <aside className="config-section-nav scroll-fade-x" aria-label={t('cfg.nav_aria')}>
             {CONFIG_SECTIONS.map((sec) => {
               const isActive = !searchQuery && activeSection === sec.id;
@@ -535,7 +532,7 @@ export const ConfigPage: React.FC = () => {
             })}
           </aside>
 
-          {/* Right: Focused Settings Group Canvas (a 920px reading column) */}
+          {/* The settings column, centred between the rails once the frame outgrows its measure */}
           <main className="config-main">
             <SectionHeading
               level="section"
@@ -568,7 +565,7 @@ export const ConfigPage: React.FC = () => {
         /* ── Source Mode: YAML Editor ───────────────────────────────────── */
         <div
           ref={sourceRef}
-          className={`config-source-container config-shell-band${isSourceFocused ? ' is-focused' : ''}`}
+          className={`config-source-container${isSourceFocused ? ' is-focused' : ''}`}
           role={isSourceFocused ? 'dialog' : undefined}
           aria-modal={isSourceFocused ? true : undefined}
           aria-label={isSourceFocused ? t('cfg.source_focus') : undefined}

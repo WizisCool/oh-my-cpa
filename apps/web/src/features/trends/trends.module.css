@@ -3,7 +3,6 @@
    movers panel below, direction is told by sign and placement rather than by the state hues. */
 
 .page {
-  max-width: 1440px;
   overflow-anchor: none;
   display: flex;
   flex-direction: column;

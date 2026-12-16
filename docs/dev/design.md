@@ -31,8 +31,8 @@ is not guaranteed to hold a label.
 
 ## Visual language
 
-The navigation sits on a canvas; the working page is one inset rounded panel.
-Surfaces are edged by soft layered shadows rather than drawn borders (see
+The navigation sits on a canvas; the working page is one inset rounded panel, laid out on the
+[page frame](#page-frame). Surfaces are edged by soft layered shadows rather than drawn borders (see
 [Edges and elevation](#edges-and-elevation)). Group related content through enclosure rather
 than a stack of headings and dividers.
 
@@ -66,6 +66,33 @@ request detail and keeps the secondary ink. The duration ramp's stops are solved
 the blends they produce, on row, hover and selection fills, so every reading between them
 keeps its contrast; the cache-rate ramp holds only its two stops and promises nothing
 about the blends between them.
+
+## Page frame
+
+Every page and the top bar stand on one frame inside the panel: a gutter that grows with the
+window, from 32px on a laptop to 48px on a 2K screen (`--page-gutter`), and content that fills the
+panel up to a measure (`--page-max`) past which a table row or a band of tiles stops being one line
+the eye can run along. The top bar draws its row on the same frame, so the sidebar toggle's glyph
+stands over the page title's first letter and the last tool over the page's last action, and the
+bar reserves the page scroller's gutter so the right edges agree. A page never floats as a narrow
+island between two empty margins under a bar whose tools sit far from it. Only a screen wider than
+the measure shows the frame centred, and the bar centres with it; a full-bleed workspace (the
+Agent) takes the whole panel, and so does its bar.
+
+Inside the frame a page spends width by its kind:
+
+| Page | Wide-screen shape |
+| --- | --- |
+| A workspace of tiles, lists, tables or charts | Fills the frame; grids gain columns through `auto-fill` tracks or container queries instead of stretching a fixed set |
+| The configuration workbench | Section rail and card outline anchored to the frame's edges; the settings column grows to `--config-column` and then centres between them |
+| A page of one-line preferences (OMC Settings) | One column across the frame; its groups split into two columns, in reading order, once the frame holds two |
+
+A row with its label at one end and its control at the other never spans more than a reading
+measure: give spare width to more columns or to even air around the column, not to a longer row.
+Wide behaviour comes from container queries on the page rather than from new viewport
+breakpoints; the shell's own widths stay 900px and 640px (see
+[Small screens](#small-screens-keyboard-and-touch)). A page does not set a width of its own on
+`.terminal-page`.
 
 ## Typography
 

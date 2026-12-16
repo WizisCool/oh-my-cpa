@@ -2080,3 +2080,58 @@ test('skeleton breathing, sidebar selection highlight, and request stream avoid 
   assert.match(modelSquareCss, /\.model-details:focus-visible::after\s*\{[^}]*outline:/);
   assert.match(modelSquareCss, /@media\s*\(min-width:\s*641px\)\s*\{[^}]*\.maker-strip:global\(\.scroll-fade-x\)\s*\{[^}]*mask:\s*none;[^}]*animation:\s*none;/);
 });
+
+/*
+ * The page frame (docs/dev/design.md, Page frame). Every page and the top bar stand on one frame, so
+ * a page that caps itself with a width of its own floats as an island between two empty margins
+ * under a bar whose tools sit at the panel's edges - what a 2K screen showed while pages kept a
+ * fixed 1440px.
+ */
+test('every page stands on the page frame the top bar draws on', () => {
+  const indexCss = readStrippedSource('index.css');
+  const frameWidth = /max-width:\s*calc\(var\(--page-max\)\s*\+\s*var\(--page-gutter\)\s*\*\s*2\)/;
+  assert.match(indexCss.match(/\.terminal-page\s*\{([^}]*)\}/)?.[1] ?? '', frameWidth);
+  assert.match(indexCss.match(/\.terminal-page\s*\{([^}]*)\}/)?.[1] ?? '', /padding:[^;]*var\(--page-gutter\)/);
+  const headerFrame = indexCss.match(/\.app-header-frame\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(headerFrame, frameWidth);
+  assert.match(headerFrame, /padding-inline:[^;]*var\(--page-gutter\)/);
+  assert.match(indexCss.match(/\.app-header\s*\{([^}]*)\}/)?.[1] ?? '', /scrollbar-gutter:\s*stable/);
+  for (const shell of ['shared/components/common/AppLayout.tsx', 'shared/components/common/ShellLoading.tsx']) {
+    assert.match(readSource(shell), /className="app-header[^"]*">\s*<div className="app-header-frame">/, shell);
+  }
+
+  // The classes a route puts beside `terminal-page` - global ones and its own module's - never
+  // declare a width of their own (a rule on the page's children, such as a reading column, may).
+  // The boundary before a selector is looked behind rather than matched, so one rule's closing
+  // brace still opens the next: a consumed brace would skip every second rule in a row.
+  const rules = (css: string) => [...css.matchAll(/(?<=^|[{}])\s*([^{}@]+?)\s*\{([^{}]*)\}/g)]
+    .map(([, selectors, body]) => ({ selectors: selectors!.split(',').map((s) => s.trim()), body: body! }));
+  const widthOf = (css: string, className: string) => rules(css)
+    .filter((rule) => rule.selectors.includes(`.${className}`) && /(?:^|;)\s*max-width\s*:/.test(rule.body))
+    .map((rule) => rule.body.trim());
+  assert.deepEqual(widthOf('.page { max-width: 1440px; }', 'page'), ['max-width: 1440px;']);
+  assert.deepEqual(widthOf('.helper { display: grid; }\n.page { max-width: 1440px; }', 'page'), ['max-width: 1440px;']);
+  assert.deepEqual(widthOf('@media (max-width: 900px) { .a { gap: 0; } .page { max-width: 1440px; } }', 'page'), ['max-width: 1440px;']);
+  const allCss = getSourceEntries().filter((entry) => entry.isCss).map((entry) => strippedSource(entry)).join('\n');
+  const offenders: string[] = [];
+  let pages = 0;
+  for (const entry of getSourceEntries().filter((candidate) => candidate.isTsx)) {
+    const source = strippedSource(entry);
+    const moduleImport = /import\s+styles\s+from\s+['"]([^'"]+\.module\.css)['"]/.exec(source)?.[1];
+    for (const [attribute] of source.matchAll(/className=\{?[^\n]*?\bterminal-page(?![-\w])[^\n]*/g)) {
+      pages += 1;
+      for (const [, global] of attribute.matchAll(/(?<![\w-])([a-z][\w-]*-page)(?![-\w])/g)) {
+        if (global === 'terminal-page') continue;
+        for (const body of widthOf(allCss, global!)) offenders.push(`${entry.relative}: .${global} { ${body} }`);
+      }
+      if (!moduleImport) continue;
+      const moduleCss = stripCodeComments(readFileSync(path.resolve(path.dirname(entry.file), moduleImport), 'utf8'));
+      for (const [, dotted, bracketed] of attribute.matchAll(/styles(?:\.([\w]+)|\[\s*['"]([\w-]+)['"]\s*\])/g)) {
+        const className = dotted ?? bracketed!;
+        for (const body of widthOf(moduleCss, className)) offenders.push(`${entry.relative}: ${moduleImport} .${className} { ${body} }`);
+      }
+    }
+  }
+  assert.ok(pages >= 20, `expected every console route's page root, found ${pages}`);
+  assert.deepEqual([...new Set(offenders)], []);
+});
