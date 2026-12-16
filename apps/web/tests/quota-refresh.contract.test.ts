@@ -100,6 +100,27 @@ it('keeps what a cut stream delivered and fails only the credentials it never an
   expect(quotaRefreshFailureReason(outcome.failures[0], ((key: string) => key) as TFunc)).toBe('omc.quota_refresh_cut');
 });
 
+it('keeps earlier readings and surfaces an audit_write_failed SSE error frame instead of a cut stream', async () => {
+  vi.stubGlobal('window', { __OMCPA_CONFIG__: { basePath: '/omc' } });
+  const body = frame('quota', reading('fast'))
+    + frame('error', { error: 'quota refresh outcome could not be audited', code: 'audit_write_failed' });
+  vi.stubGlobal('fetch', async () => new Response(body, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+  }));
+
+  const landed: string[] = [];
+  const outcome = await refreshCredentialQuotas(['fast', 'copilot'], (item) => landed.push(item.auth_index));
+  expect(landed).toEqual(['fast']);
+  expect(outcome.succeeded).toBe(1);
+  expect(outcome.unknownIndexes).toEqual([]);
+  expect(outcome.failures).toHaveLength(1);
+  expect(outcome.failures[0].authIndex).toBe('copilot');
+  expect(outcome.failures[0].cause).toBeInstanceOf(ApiError);
+  expect((outcome.failures[0].cause as ApiError).data).toMatchObject({ code: 'audit_write_failed' });
+  expect(quotaRefreshFailureReason(outcome.failures[0], ((key: string) => key) as TFunc)).toBe('agent.error.audit');
+});
+
 it('redeemCodexResetCredit forwards an explicit credit_id and omits it when automatic', async () => {
   const bodies: unknown[] = [];
   vi.stubGlobal('window', { __OMCPA_CONFIG__: { basePath: '/omc' } });

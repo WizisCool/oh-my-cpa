@@ -65,7 +65,13 @@ export async function refreshCredentialQuotas(
 /** The reason a failed target is listed with, in the reader's language. */
 export function quotaRefreshFailureReason(failure: QuotaRefreshFailure, t: TFunc): string {
   if (failure.cause === undefined) return failure.error || t('quota.status_error');
-  if (failure.cause instanceof ApiError && failure.cause.status === 501) return t('af.unsupported');
+  if (failure.cause instanceof ApiError) {
+    if (failure.cause.status === 501) return t('af.unsupported');
+    const code = typeof failure.cause.data === 'object' && failure.cause.data !== null && 'code' in failure.cause.data
+      ? (failure.cause.data as { code?: unknown }).code
+      : undefined;
+    if (code === 'audit_write_failed') return t('agent.error.audit');
+  }
   if (failure.cause instanceof QuotaRefreshStreamCut) return t('omc.quota_refresh_cut');
   return failure.cause instanceof Error ? failure.cause.message : t('af.request_failed');
 }
