@@ -137,7 +137,7 @@ export default {
   'pricing.editor.lane_standard': 'Standard',
   'pricing.editor.lane_add': 'Add service tier',
   'pricing.editor.lane_title': 'Service tier pricing',
-  'pricing.editor.lane_hint': 'Configure price multipliers per upstream service tier; leave blank to use base rates.',
+  'pricing.editor.lane_hint': 'Price multipliers per upstream service tier; leave blank to use base rates.',
   'pricing.editor.lane_tiers': 'Service tiers',
   'pricing.editor.lane_tiers_placeholder': 'e.g. priority, fast',
   'pricing.editor.lane_remove': 'Remove this service tier pricing',

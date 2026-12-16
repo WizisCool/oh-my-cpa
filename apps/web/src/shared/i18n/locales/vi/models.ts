@@ -22,7 +22,7 @@ export default {
   'models.view_requests': 'Xem request',
   'models.copy_named': 'Sao chép tên gọi {model}',
   'models.search': 'Tìm model hoặc nhà phát triển',
-  'models.key_required': 'Cần một khóa client có sẵn để đọc danh mục model của CPA. Kiểm tra mục Quản lý khóa.',
+  'models.key_required': 'Cần một khóa client có sẵn để đọc danh mục model của CPA. Kiểm tra mục quản lý khóa.',
   'models.manage_keys': 'Quản lý khóa client',
   'models.provenance_partial': 'Một số ánh xạ model không khả dụng. Mọi model được công bố vẫn được hiển thị.',
   'models.empty': 'CPA hiện không công bố model nào',

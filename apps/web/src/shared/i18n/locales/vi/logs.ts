@@ -95,7 +95,7 @@ export default {
   'audit.field_result': 'Kết quả',
   'audit.field_time': 'Thời gian',
   'audit.field_request': 'ID request',
-  'audit.field_ip': 'Mạng nguồn',
+  'audit.field_ip': 'IP nguồn',
   'audit.field_agent': 'Client',
   'audit.field_details': 'Chi tiết',
   'audit.col_operation': 'Thao tác',

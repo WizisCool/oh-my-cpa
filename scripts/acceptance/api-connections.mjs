@@ -15,7 +15,7 @@ export async function runApiConnectionsAcceptance({ appURL, page, checkEventuall
   for (const { name, baseURL, key } of connections) {
     const kind = key ? 'keyed' : 'keyless';
     await list.getByRole('button', { name: /^(添加接入|Add API Connection)$/ }).first().click();
-    await drawer.getByRole('combobox', { name: /驱动类型 \/ 协议|Driver \/ Protocol/ }).waitFor({ state: 'visible' });
+    await drawer.getByRole('combobox', { name: /协议类型|Protocol/ }).waitFor({ state: 'visible' });
     await connectionName.fill(name);
     await drawer.getByRole('textbox', { name: /接入端点 Base URL|Endpoint Base URL/ }).fill(baseURL);
     if (key) {
@@ -54,7 +54,7 @@ export async function runApiConnectionsAcceptance({ appURL, page, checkEventuall
   const groupedBaseURL = 'https://responses-grouped.acceptance.test/v1';
   await page.goto(connectionsPath, { waitUntil: 'domcontentloaded' });
   await list.getByRole('button', { name: /^(添加接入|Add API Connection)$/ }).first().click();
-  await drawer.getByRole('combobox', { name: /驱动类型 \/ 协议|Driver \/ Protocol/ }).waitFor({ state: 'visible' });
+  await drawer.getByRole('combobox', { name: /协议类型|Protocol/ }).waitFor({ state: 'visible' });
   await connectionName.fill(groupedName);
   await drawer.getByRole('textbox', { name: /接入端点 Base URL|Endpoint Base URL/ }).fill(groupedBaseURL);
   await drawer.getByPlaceholder(/api key|API 密钥/i).first().fill('acceptance-multi-key-1');
@@ -76,7 +76,7 @@ export async function runApiConnectionsAcceptance({ appURL, page, checkEventuall
   // Open the saved 2-key connection and switch protocol to OpenAI Responses.
   await page.goto(`${connectionsPath}?provider=${encodeURIComponent(groupedCompatId)}`, { waitUntil: 'domcontentloaded' });
   await connectionName.waitFor({ state: 'visible' });
-  const familySelect = drawer.getByRole('combobox', { name: /驱动类型 \/ 协议|Driver \/ Protocol/ });
+  const familySelect = drawer.getByRole('combobox', { name: /协议类型|Protocol/ });
   await familySelect.click();
   await page.getByRole('option', { name: /OpenAI Responses/i }).click();
   await drawer.getByRole('button', { name: /^(保存|Save)$/ }).click();

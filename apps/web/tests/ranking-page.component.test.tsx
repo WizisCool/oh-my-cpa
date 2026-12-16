@@ -182,14 +182,14 @@ describe('RankingPage workflows', () => {
     const clientList = screen.getByTestId('ranking-row-clients');
     const clientMarks = within(clientList).getAllByRole('img');
     expect(clientMarks.map((mark) => mark.getAttribute('data-tip'))).toEqual([
-      'This user reports via the Oh-My-CPA client',
-      'This user reports via the Keeper client',
-      'This user reports via the EasyCLIProxyAPI client',
+      'This user reports via the Oh-My-CPA panel',
+      'This user reports via the Keeper panel',
+      'This user reports via the EasyCLIProxyAPI panel',
     ]);
     expect(clientMarks.map((mark) => mark.getAttribute('aria-label'))).toEqual([
-      'This user reports via the Oh-My-CPA client',
-      'This user reports via the Keeper client',
-      'This user reports via the EasyCLIProxyAPI client',
+      'This user reports via the Oh-My-CPA panel',
+      'This user reports via the Keeper panel',
+      'This user reports via the EasyCLIProxyAPI panel',
     ]);
     const ecpaImg = clientList.querySelector('img[aria-hidden="true"]');
     expect(ecpaImg).not.toBeNull();

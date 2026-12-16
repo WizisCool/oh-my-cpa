@@ -131,7 +131,7 @@ export default {
   'nav.auth_files': 'Quản lý OAuth',
   'nav.logs': 'Nhật ký',
   'nav.audit': 'Nhật ký kiểm toán',
-  'nav.usage_events': 'Sự kiện request',
+  'nav.usage_events': 'Bản ghi request',
   'nav.pricing': 'Định giá model',
   'nav.config': 'Cấu hình',
   'nav.omc_settings': 'Cài đặt OMC',

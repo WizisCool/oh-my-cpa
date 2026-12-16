@@ -31,7 +31,7 @@ export default {
   'plugin.state_waiting_register': 'CPA ещё не зарегистрировал этот плагин; может понадобиться перезагрузка или перезапуск шлюза.',
   'plugin.state_disabled': 'Выключен',
   'plugin.state_fused': 'Аварийно остановлен',
-  'plugin.state_fused_hint': 'CPA аварийно остановил этот плагин после паники; он не обрабатывает запросы, пока CPA не загрузит его снова.',
+  'plugin.state_fused_hint': 'CPA аварийно остановил этот плагин после критического сбоя; он не обрабатывает запросы, пока CPA не загрузит его снова.',
   'plugin.badge_not_registered': 'Не зарегистрирован',
   'plugin.badge_auth_provider': 'Провайдер аутентификации',
   'plugin.badge_quota': 'Квота',

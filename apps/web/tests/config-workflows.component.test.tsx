@@ -431,7 +431,7 @@ describe('ServerIdField configuration workflow', () => {
       expect(input.value).toBe(initialUUID);
 
       fireEvent.change(input, { target: { value: '00000000-0000-0000-0000-000000000000' } });
-      expect(screen.getByRole('alert').textContent).toContain('36-character nonzero hyphenated UUID');
+      expect(screen.getByRole('alert').textContent).toContain('36-character non-zero hyphenated UUID');
       expect(input.getAttribute('aria-invalid')).toBe('true');
       expect(screen.getByTestId('service-errors').textContent).toBe('true');
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
@@ -439,7 +439,7 @@ describe('ServerIdField configuration workflow', () => {
 
       // Clearing an existing server-id is also rejected so an empty/deleted write cannot reach CPA.
       fireEvent.change(input, { target: { value: '' } });
-      expect(screen.getByRole('alert').textContent).toContain('Enter a nonzero hyphenated UUID');
+      expect(screen.getByRole('alert').textContent).toContain('Enter a non-zero hyphenated UUID');
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
       expect(patchSpy).not.toHaveBeenCalled();
 

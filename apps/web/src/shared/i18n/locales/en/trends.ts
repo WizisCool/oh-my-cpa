@@ -72,7 +72,7 @@ export default {
   'trends.quota.projected_exhaust': 'Projected to hit the limit at {at}',
   'trends.quota.exhaust_marker': 'Limit {at}',
   'trends.quota.open_credentials': 'Open OAuth Management',
-  'trends.quota.chart_role': 'Quota trend chart',
+  'trends.quota.chart_role': 'Subscription quota trend chart',
   'trends.quota.chart_label': '{window} quota trend for {name}; step with the arrow keys',
   'trends.quota.measured': 'Measured',
   'trends.quota.forecast': 'Projected',
@@ -187,5 +187,5 @@ export default {
   'trends.stability.drawer.unassigned_unfilterable': 'Unassigned records cannot be filtered by credential',
   'trends.stability.drawer.unfilterable': 'This identifier is redacted and cannot be matched to request records',
   'trends.stability.drawer.lookup_unavailable': 'Matching request records cannot be queried for this scope',
-  'trends.stability.drawer.more_in_requests': 'Showing the latest {n} records; open Request records for the full list.',
+  'trends.stability.drawer.more_in_requests': 'Showing the latest {n} records; open Request Records for the full list.',
 } satisfies Translation<typeof source>;
