@@ -526,6 +526,8 @@ export default {
   "cfg.f_codex_multi_agent_v2_desc": "優化多智能體請求並為非 Codex 上游轉換消息格式",
   "cfg.f_codex_apply_patch": "Apply Patch 能力宣告",
   "cfg.f_codex_apply_patch_desc": "向客戶端額外宣告 freeform apply_patch 工具能力",
+  "cfg.f_codex_extra_user_agents": "額外 Codex User-Agent",
+  "cfg.f_codex_extra_user_agents_desc": "依產品識別不區分大小寫比對 User-Agent 與 Originator 請求標頭（結尾 / 按前綴比對）；內建 Codex 用戶端始終識別",
   "cfg.f_codex_web_search_cache": "快取 Web 搜尋結果",
   "cfg.f_codex_web_search_cache_ttl": "搜尋結果保留時長",
   "cfg.f_codex_web_search_cache_limit": "搜尋結果條目上限",

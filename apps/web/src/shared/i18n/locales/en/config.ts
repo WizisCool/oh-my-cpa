@@ -526,6 +526,8 @@ export default {
   'cfg.f_codex_multi_agent_v2_desc': 'Optimize multi-agent requests and adapt upstream messages',
   'cfg.f_codex_apply_patch': 'Advertise apply_patch',
   'cfg.f_codex_apply_patch_desc': 'Declare freeform apply_patch tool capability to clients',
+  'cfg.f_codex_extra_user_agents': 'Extra Codex User-Agents',
+  'cfg.f_codex_extra_user_agents_desc': 'Case-insensitive product identifiers matched on User-Agent and Originator headers (trailing / matches as a prefix); built-in Codex clients always match',
   'cfg.f_codex_web_search_cache': 'Cache web search results',
   'cfg.f_codex_web_search_cache_ttl': 'Search result lifetime',
   'cfg.f_codex_web_search_cache_limit': 'Search result entry limit',
