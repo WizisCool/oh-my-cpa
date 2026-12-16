@@ -83,10 +83,10 @@ type PluginManagementRouteDTO struct {
 }
 
 type PluginItemDTO struct {
-	ID               string                 `json:"id"`
-	Path             string                 `json:"path,omitempty"`
-	Configured       bool                   `json:"configured"`
-	Registered       bool                   `json:"registered"`
+	ID         string `json:"id"`
+	Path       string `json:"path,omitempty"`
+	Configured bool   `json:"configured"`
+	Registered bool   `json:"registered"`
 	// Priority is the plugin's runtime execution priority on CPA v8.1.29+ (`0` is preserved; omitted when unregistered or unsupported).
 	Priority *int `json:"priority,omitempty"`
 	// Fused reports whether CPA panic-fused this loaded plugin (`false` is preserved; omitted when unregistered or unsupported).
@@ -94,15 +94,15 @@ type PluginItemDTO struct {
 	// ArtifactSHA256 is the 64-character lowercase hex SHA-256 digest of the loaded plugin artifact.
 	ArtifactSHA256 string `json:"artifact_sha256,omitempty"`
 	// RuntimeGeneration is CPA's per-process monotonic positive runtime generation (omitted when unregistered or 0).
-	RuntimeGeneration *uint64                `json:"runtime_generation,omitempty"`
-	Enabled           bool                   `json:"enabled"`
-	EffectiveEnabled  bool                   `json:"effective_enabled"`
-	SupportsOAuth     bool                   `json:"supports_oauth,omitempty"`
-	OAuthProvider     string                 `json:"oauth_provider,omitempty"`
-	OAuthProviders    []string               `json:"oauth_providers,omitempty"`
-	SupportsQuota     bool                   `json:"supports_quota,omitempty"`
-	QuotaProvider     string                 `json:"quota_provider,omitempty"`
-	Pages             []PluginPageDTO        `json:"pages"`
+	RuntimeGeneration *uint64         `json:"runtime_generation,omitempty"`
+	Enabled           bool            `json:"enabled"`
+	EffectiveEnabled  bool            `json:"effective_enabled"`
+	SupportsOAuth     bool            `json:"supports_oauth,omitempty"`
+	OAuthProvider     string          `json:"oauth_provider,omitempty"`
+	OAuthProviders    []string        `json:"oauth_providers,omitempty"`
+	SupportsQuota     bool            `json:"supports_quota,omitempty"`
+	QuotaProvider     string          `json:"quota_provider,omitempty"`
+	Pages             []PluginPageDTO `json:"pages"`
 	// ManagementRoutes lists active plugin-owned management routes on CPA v8.1.29+ (empty array when disabled or fused; omitted when unregistered or unsupported).
 	ManagementRoutes *[]PluginManagementRouteDTO `json:"management_routes,omitempty"`
 	Logo             string                      `json:"logo,omitempty"`
