@@ -124,7 +124,6 @@ func cloneConfigAPIKeyBase(k ConfigAPIKey) ConfigAPIKey {
 	out.DisableImageGeneration = clonePtr(k.DisableImageGeneration)
 	out.extra = cloneWireExtras(k.extra)
 	out.pool = nil
-	out.runtimeView = nil
 	return out
 }
 
@@ -148,7 +147,9 @@ func CloneConfigAPIKeys(entries []ConfigAPIKey) []ConfigAPIKey {
 	return out
 }
 
-func cloneOpenAICompatibilityBase(o OpenAICompatibility) OpenAICompatibility {
+// Clone returns an isolated deep copy of OpenAICompatibility, including
+// unexported wire extras, without JSON round-tripping.
+func (o OpenAICompatibility) Clone() OpenAICompatibility {
 	out := o
 	out.ConnectionPool = o.ConnectionPool.Clone()
 	out.Priority = clonePtr(o.Priority)
@@ -165,15 +166,6 @@ func cloneOpenAICompatibilityBase(o OpenAICompatibility) OpenAICompatibility {
 	out.RequestRetry = clonePtr(o.RequestRetry)
 	out.RequestScopedErrors = cloneRequestScopedErrorRules(o.RequestScopedErrors)
 	out.extra = cloneWireExtras(o.extra)
-	out.runtimeView = nil
-	return out
-}
-
-// Clone returns an isolated deep copy of OpenAICompatibility, including
-// unexported wire extras and runtime metadata, without JSON round-tripping.
-func (o OpenAICompatibility) Clone() OpenAICompatibility {
-	out := cloneOpenAICompatibilityBase(o)
-	out.CopyRuntimeMetadataFrom(o)
 	return out
 }
 

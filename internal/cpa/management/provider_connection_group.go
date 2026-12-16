@@ -29,10 +29,15 @@ func StoredConfigKeyGroupFromMap(group map[string]any) StoredConfigKeyGroup {
 	}
 	rawKeysList, _ := rawGroup["keys"].([]any)
 	delete(rawGroup, "keys")
+	delete(rawGroup, "auth_index")
+	delete(rawGroup, "auth-index")
 	rawKeys := make([]map[string]any, 0, len(rawKeysList))
 	for _, item := range rawKeysList {
 		if m, ok := item.(map[string]any); ok {
-			rawKeys = append(rawKeys, DeepCloneJSONMap(m))
+			clonedKey := DeepCloneJSONMap(m)
+			delete(clonedKey, "auth_index")
+			delete(clonedKey, "auth-index")
+			rawKeys = append(rawKeys, clonedKey)
 		}
 	}
 	return StoredConfigKeyGroup{
@@ -165,7 +170,7 @@ func (e ConfigAPIKey) StoredGroupDefaults() (ConfigAPIKey, bool, error) {
 	}
 	fields := make(map[string]any, len(e.origin.group))
 	for field, value := range e.origin.group {
-		if field == "name" || field == "keys" {
+		if field == "name" || field == "keys" || field == "auth_index" || field == "auth-index" {
 			continue
 		}
 		fields[field] = value
@@ -205,6 +210,8 @@ func (e ConfigAPIKey) StoredGroupRaw() map[string]any {
 	}
 	cloned := DeepCloneJSONMap(e.origin.group)
 	delete(cloned, "keys")
+	delete(cloned, "auth_index")
+	delete(cloned, "auth-index")
 	return cloned
 }
 
@@ -220,7 +227,10 @@ func (e ConfigAPIKey) StoredKeyRaw() map[string]any {
 		return nil
 	}
 	keyMap, _ := rawKeys[idx].(map[string]any)
-	return DeepCloneJSONMap(keyMap)
+	cloned := DeepCloneJSONMap(keyMap)
+	delete(cloned, "auth_index")
+	delete(cloned, "auth-index")
+	return cloned
 }
 
 // ApplyGroupDisabledState toggles ONLY the excluded-all ("*") marker on a stored
@@ -352,13 +362,12 @@ func (c *Client) AppendConfigKeyGroup(
 	if err != nil {
 		return 0, err
 	}
-	runtime, err := c.ConfigAPIKeys(ctx, family)
+	entries, err := editableConfigAPIKeysFromGroups(family, groups)
 	if err != nil {
 		return 0, err
 	}
 	if verify != nil {
-		existing := append(slices.Clone(runtime), storedConfigKeyIdentities(groups, -1)...)
-		if err := verify(existing); err != nil {
+		if err := verify(slices.Clone(entries)); err != nil {
 			return 0, err
 		}
 	}
@@ -379,7 +388,7 @@ func (c *Client) AppendConfigKeyGroup(
 	if err := c.writeProviderGroups(ctx, stored, family.GroupsPath(), nextGroups); err != nil {
 		return 0, err
 	}
-	return len(runtime), nil
+	return len(entries), nil
 }
 
 // MutateConfigKeyGroup mutates or deletes the single stored v8 group anchored
@@ -400,16 +409,12 @@ func (c *Client) MutateConfigKeyGroup(
 	if err != nil {
 		return err
 	}
-	runtime, err := c.ConfigAPIKeys(ctx, family)
+	entries, err := editableConfigAPIKeysFromGroups(family, groups)
 	if err != nil {
 		return err
 	}
-	if index < 0 || index >= len(runtime) {
+	if index < 0 || index >= len(entries) {
 		return ErrProviderNotFound
-	}
-	entries, err := editableConfigAPIKeys(family, runtime, groups)
-	if err != nil {
-		return err
 	}
 	start, end, complete := ConfigKeyGroupSpan(entries, index)
 	if start != index || !complete {
@@ -421,8 +426,7 @@ func (c *Client) MutateConfigKeyGroup(
 	}
 	storedGroup := StoredConfigKeyGroupFromMap(groups[groupPos])
 	originalName := stringField(storedGroup.RawGroup["name"])
-	others := append(slices.Clone(runtime[:start]), runtime[end:]...)
-	others = append(others, storedConfigKeyIdentities(groups, groupPos)...)
+	others := append(slices.Clone(entries[:start]), entries[end:]...)
 
 	var nextNeighbor *ConfigAPIKey
 	if end < len(entries) {
@@ -510,17 +514,23 @@ func hasStoredKeyTwin(family ConfigKeyFamily, entries []ConfigAPIKey, groups []m
 	return false
 }
 
-func storedConfigKeyIdentities(groups []map[string]any, excludedGroup int) []ConfigAPIKey {
-	var result []ConfigAPIKey
-	for _, entry := range flattenKeyGroups(groups) {
-		if entry.groupIndex == excludedGroup {
-			continue
+func stripAuthIndexesFromGroups(groups []map[string]any) []map[string]any {
+	out := make([]map[string]any, len(groups))
+	for i, group := range groups {
+		cloned := DeepCloneJSONMap(group)
+		delete(cloned, "auth_index")
+		delete(cloned, "auth-index")
+		if rawKeys, ok := cloned["keys"].([]any); ok {
+			for _, rawKey := range rawKeys {
+				if keyMap, ok := rawKey.(map[string]any); ok {
+					delete(keyMap, "auth_index")
+					delete(keyMap, "auth-index")
+				}
+			}
 		}
-		apiKey, _ := entry.fields["api-key"].(string)
-		baseURL, _ := entry.fields["base-url"].(string)
-		result = append(result, ConfigAPIKey{APIKey: apiKey, BaseURL: baseURL})
+		out[i] = cloned
 	}
-	return result
+	return out
 }
 
 func (c *Client) writeProviderGroups(ctx context.Context, stored string, path []string, groups []map[string]any) error {
@@ -536,9 +546,10 @@ func (c *Client) writeProviderGroups(ctx context.Context, stored string, path []
 		}
 		return err
 	}
-	change := ConfigChange{Path: path, Value: groups}
+	cleaned := stripAuthIndexesFromGroups(groups)
+	change := ConfigChange{Path: path, Value: cleaned}
 	merge := map[string]any{}
-	setAt(merge, path, groups)
+	setAt(merge, path, cleaned)
 	data, err := json.Marshal(merge)
 	if err != nil {
 		return err

@@ -52,9 +52,9 @@ func startDashboardTestServerStoring(t *testing.T, storedYAML string, handler fu
 			_, _ = writer.Write([]byte("8"))
 			return
 		}
-		// A configuration write first reads the stored file, to decide whether it
-		// converts a legacy one.
-		if request.Method == http.MethodGet && request.URL.Path == "/v0/management/config.yaml" {
+		// A configuration write first reads the exact stored file via ?raw=true,
+		// to capture a pre-write backup and check whether it is a legacy layout.
+		if request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true" {
 			_, _ = writer.Write([]byte(storedYAML))
 			return
 		}
@@ -207,7 +207,7 @@ func newFakeCPAStoring(storedYAML string, handler http.Handler) *httptest.Server
 		switch {
 		case request.URL.Path == "/v8/management"+management.MANAGEMENT_V8_PROBE_ENDPOINT:
 			_, _ = writer.Write([]byte("8"))
-		case request.Method == http.MethodGet && request.URL.Path == "/v0/management/config.yaml":
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true":
 			_, _ = writer.Write([]byte(storedYAML))
 		default:
 			handler.ServeHTTP(writer, request)

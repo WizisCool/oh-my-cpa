@@ -11,19 +11,21 @@ import (
 	"time"
 )
 
-// generationGateway models a gateway with or without the /v8/management tree.
+// generationGateway models a gateway's /v8/management/config/config-version
+// response and management routes. Every non-plugin /v0/management path answers 404.
 type generationGateway struct {
-	mu       sync.Mutex
-	hasV8    bool
-	disabled bool // no management secret: every management path answers 404
-	probeErr int  // status the probe answers when non-zero
-	paths    []string
+	mu            sync.Mutex
+	hasV8         bool
+	configVersion string // body for config-version when hasV8 is true; defaults to "8"
+	disabled      bool   // no v8 management tree: every management path answers 404
+	probeErr      int    // status the probe answers when non-zero
+	paths         []string
 }
 
 func (g *generationGateway) serve(writer http.ResponseWriter, request *http.Request) {
 	g.mu.Lock()
 	g.paths = append(g.paths, request.Method+" "+request.URL.Path)
-	hasV8, disabled, probeErr := g.hasV8, g.disabled, g.probeErr
+	hasV8, configVersion, disabled, probeErr := g.hasV8, g.configVersion, g.disabled, g.probeErr
 	g.mu.Unlock()
 	writer.Header().Set("Content-Type", "application/json")
 	if disabled || strings.HasPrefix(request.URL.Path, "/v8/") && !hasV8 {
@@ -36,13 +38,15 @@ func (g *generationGateway) serve(writer http.ResponseWriter, request *http.Requ
 			writer.WriteHeader(probeErr)
 			return
 		}
-		_, _ = writer.Write([]byte("8"))
-	case "/v0/management/debug":
-		_, _ = writer.Write([]byte(`{"debug":false}`))
+		if configVersion == "" {
+			configVersion = "8"
+		}
+		_, _ = writer.Write([]byte(configVersion))
 	case "/v8/management/observability/usage/queue":
 		_, _ = writer.Write([]byte(`[{"model":"gpt"}]`))
-	case "/v0/management/usage-queue", "/v0/management/api-keys":
-		_, _ = writer.Write([]byte(`{"api-keys":["k"]}`))
+	case "/v8/management/config.yaml":
+		writer.Header().Set("Content-Type", "application/yaml")
+		_, _ = writer.Write([]byte("config-version: 8\n"))
 	default:
 		http.NotFound(writer, request)
 	}
@@ -104,11 +108,11 @@ func TestV8GatewayIsProbedOnceAndServedOnV8Routes(t *testing.T) {
 	}
 }
 
-// A gateway older than v8 is refused before any operation reaches it, v0 reads
-// included, so the console reports one fact instead of a scatter of 404s.
-func TestPreV8GatewayIsRefusedBeforeAnyRequest(t *testing.T) {
+// A gateway answering a non-8 config-version on /v8/management/config/config-version
+// is refused before any operation reaches it, using only the v8 probe.
+func TestUnsupportedConfigVersionIsRefusedBeforeAnyRequest(t *testing.T) {
 	t.Parallel()
-	gateway := &generationGateway{}
+	gateway := &generationGateway{hasV8: true, configVersion: "7"}
 	client := newGenerationClient(t, gateway)
 
 	if _, _, err := client.UsageQueue(context.Background(), 1); !errors.Is(err, ErrManagementV8Required) {
@@ -120,15 +124,16 @@ func TestPreV8GatewayIsRefusedBeforeAnyRequest(t *testing.T) {
 	if status := client.ManagementAPI(context.Background()); status != ManagementAPIUnsupported {
 		t.Fatalf("ManagementAPI = %s", status)
 	}
-	want := "GET /v8/management/config/config-version|GET /v0/management/debug"
+	want := "GET /v8/management/config/config-version"
 	if seen := strings.Join(gateway.seen(), "|"); seen != want {
-		t.Fatalf("only the probes may reach a pre-v8 gateway, got %v", seen)
+		t.Fatalf("only the v8 probe may reach an unsupported gateway, got %v", seen)
 	}
 }
 
-// A gateway with no management secret answers 404 on both trees. That is not a
-// pre-v8 gateway, so it must not be reported as one needing an upgrade.
-func TestGatewayWithoutManagementIsNotReportedAsPreV8(t *testing.T) {
+// When /v8/management/config/config-version answers 404 (disabled management or
+// absent v8 routes), the probe stops immediately without touching /v0/management
+// and classifies the gateway as disabled.
+func TestMissingV8ManagementRoutesAreReportedAsDisabled(t *testing.T) {
 	t.Parallel()
 	gateway := &generationGateway{hasV8: true, disabled: true}
 	client := newGenerationClient(t, gateway)
@@ -139,9 +144,9 @@ func TestGatewayWithoutManagementIsNotReportedAsPreV8(t *testing.T) {
 	if _, _, err := client.UsageQueue(context.Background(), 1); !errors.Is(err, ErrManagementDisabled) {
 		t.Fatalf("UsageQueue err = %v, want ErrManagementDisabled", err)
 	}
-	want := "GET /v8/management/config/config-version|GET /v0/management/debug"
+	want := "GET /v8/management/config/config-version"
 	if seen := strings.Join(gateway.seen(), "|"); seen != want {
-		t.Fatalf("only the probes may reach a gateway without management, got %v", seen)
+		t.Fatalf("only the v8 probe may reach a gateway without v8 management, got %v", seen)
 	}
 }
 
@@ -168,8 +173,8 @@ func TestUndecidedProbeIsNotRepeatedPerRequest(t *testing.T) {
 	}
 }
 
-// A v8 route answering "missing" drops the cached answer, so a gateway rolled
-// back behind the same URL is re-probed and then refused by the gate.
+// A v8 route answering "missing" drops the cached answer, so a gateway whose v8
+// management tree disappears behind the same URL is re-probed and then refused.
 func TestMissingV8RouteForcesReprobe(t *testing.T) {
 	t.Parallel()
 	gateway := &generationGateway{hasV8: true}
@@ -180,9 +185,9 @@ func TestMissingV8RouteForcesReprobe(t *testing.T) {
 	}
 	gateway.set(false)
 	if _, _, err := client.UsageQueue(context.Background(), 1); !IsMissingCapability(err) {
-		t.Fatalf("the first call after a rollback reports the missing route, got %v", err)
+		t.Fatalf("the first call after v8 routes disappear reports the missing route, got %v", err)
 	}
-	if _, _, err := client.UsageQueue(context.Background(), 1); !errors.Is(err, ErrManagementV8Required) {
+	if _, _, err := client.UsageQueue(context.Background(), 1); !errors.Is(err, ErrManagementDisabled) {
 		t.Fatalf("the next call must be refused by a fresh probe, got %v", err)
 	}
 	if count := strings.Count(strings.Join(gateway.seen(), "|"), "config-version"); count != 2 {
@@ -224,9 +229,9 @@ func TestProbeRejectsCatchAllAndDoesNotCacheFailures(t *testing.T) {
 	}
 }
 
-// The v0 tree is addressed only through client_v0.go; every other request path
-// names /v8/management.
-func TestOnlyDeclaredReadsUseV0(t *testing.T) {
+// Every management client request path uses the /v8/management tree; no
+// management client operation falls back to /v0/management.
+func TestNoManagementClientRequestsUseV0(t *testing.T) {
 	t.Parallel()
 	gateway := &generationGateway{hasV8: true}
 	client := newGenerationClient(t, gateway)
@@ -239,6 +244,9 @@ func TestOnlyDeclaredReadsUseV0(t *testing.T) {
 	_, _ = client.PluginStore(context.Background(), false)
 	_, _ = client.OAuthStatus(context.Background(), "state-1")
 	_ = client.ResetQuota(context.Background(), "idx-1")
+	_, _ = client.StoredConfigYAML(context.Background())
+	_, _ = client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
+	_, _ = client.EditableOpenAICompatibility(context.Background())
 	for _, path := range gateway.seen() {
 		if !strings.Contains(path, " /v8/management/") {
 			t.Errorf("%s left the v8 tree", path)

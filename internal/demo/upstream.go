@@ -3,6 +3,7 @@ package demo
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,14 +19,9 @@ import (
 	"time"
 )
 
-// managementPrefix and legacyManagementPrefix are the CPA management API prefixes
-// the client builds its URLs from, kept identical so the fixture exercises the real
-// request path. The fixture is a v8 gateway: it answers the v8 tree, and on v0 only
-// the reads the client still makes there (internal/cpa/management/client_v0.go).
-const (
-	managementPrefix       = "/v8/management"
-	legacyManagementPrefix = "/v0/management"
-)
+// managementPrefix is the CPA v8 Management API prefix the client builds its
+// URLs from, kept identical so the fixture exercises the real request path.
+const managementPrefix = "/v8/management"
 
 // demoRefusal names what the upstream answers when something is not part of the
 // demonstration. It is a second layer behind internal/api's route policy: a
@@ -78,6 +74,7 @@ type upstreamState struct {
 	files       []map[string]any
 	config      map[string]any
 	configYAML  string
+	configETag  string
 	plugins     map[string]any
 	pluginStore map[string]any
 	logLines    []string
@@ -231,6 +228,10 @@ func newUpstreamState(now time.Time) *upstreamState {
 	}
 
 	document := configDocument()
+	jsonDocument := configDocumentWithAuthIndexes()
+	renderedYAML := renderConfigYAML(document)
+	yamlSum := sha256.Sum256([]byte(renderedYAML))
+	configETag := `"` + hex.EncodeToString(yamlSum[:]) + `"`
 	plugins := make([]map[string]any, 0, len(pluginCatalog()))
 	for _, plugin := range pluginCatalog() {
 		plugins = append(plugins, map[string]any{
@@ -306,8 +307,9 @@ func newUpstreamState(now time.Time) *upstreamState {
 	pluginList := map[string]any{"plugins_enabled": true, "plugins_dir": "plugins", "plugins": plugins}
 	return &upstreamState{
 		files:       files,
-		config:      document,
-		configYAML:  renderConfigYAML(document),
+		config:      jsonDocument,
+		configYAML:  renderedYAML,
+		configETag:  configETag,
 		plugins:     pluginList,
 		pluginStore: store,
 		logLines:    logTail(now),
@@ -372,17 +374,6 @@ func (u *Upstream) serve(writer http.ResponseWriter, request *http.Request) {
 		writeFixtureJSON(writer, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
 		return
 	}
-	if path, isLegacy := strings.CutPrefix(request.URL.Path, legacyManagementPrefix); isLegacy {
-		// Everything the public demo must never perform is refused here as well as in
-		// internal/api, so the boundary does not depend on a single classification.
-		if u.refuseLegacy(writer, request, path) {
-			return
-		}
-		u.mu.Lock()
-		defer u.mu.Unlock()
-		u.serveLegacy(writer, request, path)
-		return
-	}
 	path, found := strings.CutPrefix(request.URL.Path, managementPrefix)
 	if !found {
 		writeFixtureJSON(writer, http.StatusNotFound, map[string]any{"error": "unknown endpoint"})
@@ -396,16 +387,31 @@ func (u *Upstream) serve(writer http.ResponseWriter, request *http.Request) {
 	defer u.mu.Unlock()
 	switch {
 	case request.Method == http.MethodGet && path == "/config/config-version":
+		writer.Header().Set("Cache-Control", "no-store")
+		writer.Header().Set("ETag", u.fixture.configETag)
+		if strings.TrimSpace(request.Header.Get("If-None-Match")) == u.fixture.configETag {
+			writer.Header().Set("X-CPA-Version", fixtureCPAVersion)
+			writer.Header().Set("X-CPA-SERVER-ID", fixtureCPAServerID)
+			writer.WriteHeader(http.StatusNotModified)
+			return
+		}
 		writeFixtureJSON(writer, http.StatusOK, 8)
 	case request.Method == http.MethodGet && path == "/config":
+		writer.Header().Set("Cache-Control", "no-store")
+		writer.Header().Set("ETag", u.fixture.configETag)
 		writeFixtureJSON(writer, http.StatusOK, u.fixture.config)
 	case request.Method == http.MethodGet && path == "/config.yaml":
 		writer.Header().Set("Content-Type", "application/yaml")
+		writer.Header().Set("Cache-Control", "no-store")
+		writer.Header().Set("X-Content-Type-Options", "nosniff")
+		writer.Header().Set("ETag", u.fixture.configETag)
 		writer.Header().Set("X-CPA-Version", fixtureCPAVersion)
 		writer.Header().Set("X-CPA-SERVER-ID", fixtureCPAServerID)
 		writer.WriteHeader(http.StatusOK)
 		_, _ = writer.Write([]byte(u.fixture.configYAML))
 	case request.Method == http.MethodGet && strings.HasPrefix(path, "/config/"):
+		writer.Header().Set("Cache-Control", "no-store")
+		writer.Header().Set("ETag", u.fixture.configETag)
 		u.serveConfigPath(writer, strings.TrimPrefix(path, "/config/"))
 	case request.Method == http.MethodGet && path == "/credentials":
 		writeFixtureJSON(writer, http.StatusOK, map[string]any{"files": u.fixture.files})
@@ -467,24 +473,6 @@ func (u *Upstream) serveConfigPath(writer http.ResponseWriter, path string) {
 	writeFixtureJSON(writer, http.StatusOK, value)
 }
 
-// serveLegacy answers the /v0/management reads the client still makes.
-func (u *Upstream) serveLegacy(writer http.ResponseWriter, request *http.Request, path string) {
-	switch {
-	case request.Method == http.MethodGet && path == "/config.yaml":
-		// The stored file, which the demo keeps in the v8 layout already.
-		writer.Header().Set("Content-Type", "application/yaml")
-		writer.WriteHeader(http.StatusOK)
-		_, _ = writer.Write([]byte(u.fixture.configYAML))
-	case request.Method == http.MethodGet && path == "/openai-compatibility":
-		writeFixtureJSON(writer, http.StatusOK, map[string]any{"openai-compatibility": compatibilitySection()})
-	case request.Method == http.MethodGet && isFamilyEndpoint(path):
-		family := strings.TrimSuffix(strings.TrimPrefix(path, "/"), "-api-key")
-		writeFixtureJSON(writer, http.StatusOK, map[string]any{family + "-api-key": familySection(family)})
-	default:
-		writeFixtureJSON(writer, http.StatusNotFound, map[string]any{"error": "unknown endpoint"})
-	}
-}
-
 // refuse answers the /v8/management requests the public demo must never carry out.
 // It covers credential movement, sign-in, plugin execution, raw log bodies,
 // configuration writes and anything that would make the process reach a real
@@ -508,15 +496,6 @@ func (u *Upstream) refuse(writer http.ResponseWriter, request *http.Request, pat
 	}
 	// Every other v8 write reaches CPA's configuration, credential store, plugin host
 	// or an upstream provider.
-	return refuseDemo(writer)
-}
-
-// refuseLegacy answers the /v0/management writes; the reads the client still makes
-// there are all permitted.
-func (u *Upstream) refuseLegacy(writer http.ResponseWriter, request *http.Request, _ string) bool {
-	if request.Method == http.MethodGet || request.Method == http.MethodHead {
-		return false
-	}
 	return refuseDemo(writer)
 }
 
@@ -655,15 +634,6 @@ func (u *Upstream) serveAPICall(writer http.ResponseWriter, request *http.Reques
 		// fixture has to produce the same doubling the real endpoint does.
 		"body": string(encoded),
 	})
-}
-
-func isFamilyEndpoint(path string) bool {
-	for _, family := range []string{"claude", "codex", "gemini", "meta", "xai", "vertex", "interactions"} {
-		if path == "/"+family+"-api-key" {
-			return true
-		}
-	}
-	return false
 }
 
 func decodeFixtureJSON(request *http.Request, target any) error {

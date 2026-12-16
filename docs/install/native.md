@@ -3,7 +3,7 @@
 [GitHub Releases](https://github.com/WizisCool/oh-my-cpa/releases) publish OMC for
 Darwin (macOS), Windows, Linux and FreeBSD, each on **amd64** and **arm64**. `x86_64`
 is amd64; `aarch64` and Apple Silicon are arm64. Unix archives are `.tar.gz`; Windows
-archives are `.zip`. CPA must already be installed separately (v8.0.0 or later).
+archives are `.zip`. CPA must already be installed separately (v8.1.29 or later).
 The console and IANA time-zone database are embedded, so neither Node, Go nor Docker
 is needed. HTTPS uses the operating system's certificate roots. Darwin/Windows
 binaries are unsigned; inspect the release and verify its checksum before handling

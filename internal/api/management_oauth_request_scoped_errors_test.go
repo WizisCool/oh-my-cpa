@@ -273,7 +273,7 @@ func TestManagementOAuthRequestScopedErrorsStateCoordinatorRoundTrip(t *testing.
 		defer mu.Unlock()
 		writer.Header().Set("Content-Type", "application/json")
 		switch {
-		case request.Method == http.MethodGet && (request.URL.Path == "/v8/management/config.yaml" || request.URL.Path == "/v0/management/config.yaml"):
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml":
 			_, _ = writer.Write([]byte("config-version: 8\n"))
 		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
 			_, _ = writer.Write([]byte(`{"config-version":8}`))

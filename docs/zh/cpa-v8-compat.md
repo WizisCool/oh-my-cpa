@@ -1,19 +1,31 @@
 # CLIProxyAPI v8 集成契约
 
-Oh My CPA 要求底层网关提供 **CLIProxyAPI（CPA）v8 及以上版本**的管理接口。网关支持 v8 接口与配置文件仍保持旧版 v7 YAML 格式是两件彼此独立的事（[英文原版](../cpa-v8-compat.md)）。
+Oh My CPA 要求底层网关为 **CLIProxyAPI（CPA）v8.1.29 及以上版本**，且除 CPA 豁免的插件托管路径外仅调用 `/v8/management` 管理接口。网关运行 CPA v8.1.29+ 与配置文件仍保持旧版 v7 YAML 格式是两件彼此独立的事（[英文原版](../cpa-v8-compat.md)）。
+
+## 最低 CPA 版本与 `/v0/management` 退役替换
+
+OMC 已彻底移除全部非插件 `/v0/management/*` 读取，对应 v8 替代契约如下（最低要求 CPA **v8.1.29**）：
+
+| 原 `/v0/management` 读取 | v8 替代接口 | 说明 |
+| --- | --- | --- |
+| `GET /v0/management/config.yaml` | `GET /v8/management/config.yaml?raw=true` | CPA v8.1.29 新增；原样返回磁盘字节（不做 v8 投影或改写），附带与常规 v8 GET 一致的强 `ETag`、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff` 与 `X-CPA-SERVER-ID`，用于旧版布局识别与写前加密备份。 |
+| `GET /v0/management/config` | `GET /v8/management/config/config-version`（`If-None-Match`）/ `GET /v8/management/config.yaml` | CPA 将配置热重载视为瞬时生效，不再在 `/v8/management` 暴露单独的运行态配置版本号；`StateCoordinator` 完全基于 v8 配置 ETag 与 YAML 修订号对账。 |
+| `GET /v0/management/debug` | `GET /v8/management/config/config-version` | 直接探测 v8 配置版本接口且不回退探测 `/v0/management`：`404`/`405`/`501` 归类为 `cpa_management_disabled`，非 `8` 的 `2xx` 响应归类为 `cpa_v8_required`，临时网络错误、`401` 或 `5xx` 保持未决状态。 |
+| `GET /v0/management/<family>-api-key`、`GET /v0/management/openai-compatibility` | `GET /v8/management/config/api-keys/<family>` | CPA v8.1.7+ 直接在 v8 配置树 JSON 读取结果中为各密钥（及无密钥的 `openai-compatibility` 分组）注入 `auth_index`；写回 CPA 前由 OMC 自动剥离。 |
+| 插件自定义管理路由 `/v0/management/<plugin>/*` 与资源 `/v0/resource/plugins/<id>/*` | CPA 明确豁免 | 仅保留在受信任的插件托管边界内（`internal/cpa/management/client_plugin_host.go`、`internal/api/management_plugin_host.go`）。 |
 
 ## 能力探测与插件协议边界
 
-- **v8 门禁**：`internal/cpa/management/v8_gate.go` 通过校验配置版本接口的返回值来区分“版本过低（`cpa_v8_required`）”“管理接口未启用（`cpa_management_disabled`）”与临时网络故障。
+- **v8 门禁**：`internal/cpa/management/v8_gate.go` 直接探测 `/v8/management/config/config-version` 且不再访问 `/v0/management`：`404`/`405`/`501` 报告“管理接口不可用（`cpa_management_disabled`）”，`2xx` 但返回值不为整数 `8` 时报告“版本不兼容（`cpa_v8_required`）”，临时网络错误、`401` 与 `5xx` 不缓存为失败。
 - **插件多入口身份识别**：插件声明的 `oauth_provider_entries` 会映射为各自的登录卡片、品牌图标与发行凭据分组，同时以插件主图标作为回退，确保凭据列表、配额与请求日志中的显示一致。OAuth 登录报错信息经统一脱敏截断（去除回调参数、会话 ID、表单密钥与邮箱，最长 300 字符）后再展示。
 - **插件商店多语言元数据**：目录中的标题与描述按控制台语言精准匹配并保留简繁体差异，未译字段自动回退至基础元数据，而插件 ID、来源信任等级与安装目标不受翻译字段影响。
-- **旧版配置文件无损兼容**：仅读取或浏览页面不会改写 CPA 的旧格式 `config.yaml`；首次在控制台执行配置写入时，OMC 会先完整读取并加密保存原 YAML 备份（支持随时下载恢复），再委托 CPA 完成配置合并与结构升级。
+- **旧版配置文件无损兼容**：仅读取或浏览页面不会改写 CPA 的旧格式 `config.yaml`；首次在控制台执行配置写入时，OMC 会先通过 `GET /v8/management/config.yaml?raw=true` 完整读取并加密保存原 YAML 备份（支持随时下载恢复），再委托 CPA 完成配置合并与结构升级。
 
 ## 读写语义与一致性保障
 
 - **DTO 严格投影**：普通控制台接口返回手写白名单结构体，严格区分缺失、`null`、显式 `0` 与显式 `false`；明文密钥与认证文件仅通过带审计门禁的专用端点释放。
 - **修订号校验与 250ms 写合并**：控制台外观层与 Agent 的配置编辑在服务端串行写锁下校验当前修订号与修改路径（冲突返回 `config_conflict`，校验失败返回 `config_rejected`），并在每次改写前自动保存一份加密快照；高频开关、标量与路由状态经 `StateCoordinator` 在 250ms 窗口内防抖合并写入（传递请求头 `X-OMC-Sync: 1` 可强制同步直写），而结构化整段配置保存与 Agent 写入前会自动排空挂起批次，保证修订号严格对齐。经由 OMC 代理的原生插件页面配置写入（`plugin_page_proxy`）同样受串行写锁与写前加密备份门禁约束，但保留 CPA 原生的后写覆盖（last-write）语义，不提供控制台外观层的修订号冲突校验契约（详见 [系统架构](../dev/architecture.md)）。
-- **外部配置同步**：OMC 在串行写门之外通过轻量的 `/v8/management/config/config-version` 强 `ETag` 探测与运行态配置指纹校验（配置变更后高频跟进热重载，稳态按较慢周期做运行态复核）定期对账外部文件修改或其他管理客户端写入；当网关未提供强 `ETag`、拒绝条件探测或显式配置 `OMCPA_STATE_CONDITIONAL_REFRESH=false` 时，自动回退为每周期拉取完整 YAML 与运行态指纹。发现基线变化后会先替换完整内存快照，再通知已连接的控制台；读取失败时保留上次成功的基线并继续重试。待写入批次在首次写入前校验基线，发现过期则报告冲突并重新加载上游状态。配置修订号标识已保存的文档，不代表 CPA 已完成运行态热加载；运行态变化独立检测，避免延迟热加载被相同的文件修订号掩盖。
+- **外部配置同步**：OMC 在串行写门之外通过轻量的 `/v8/management/config/config-version` 强 `ETag` 条件探测（`If-None-Match`）定期对账外部文件修改或其他管理客户端写入；由于 CPA 将配置热重载视为瞬时生效且不在 `/v8/management` 暴露单独的运行态修订号，当网关未提供强 `ETag`、拒绝条件探测或显式配置 `OMCPA_STATE_CONDITIONAL_REFRESH=false` 时，自动回退为每周期执行单次 `GET /v8/management/config.yaml` 修订号比对。发现基线变化后会先替换完整内存快照，再通知已连接的控制台；读取失败时保留上次成功的基线并继续重试。待写入批次在首次写入前校验基线，发现过期则报告冲突并重新加载上游状态。
 - **敏感词映射与 Claude 规则**：诸如 `sensitive-words-replace` 等用户自定义映射表按完整映射对象在对应配置路径更新，避免把任意短语直接拼接进 URL。
 - **API 密钥连接复用**：API 接入编辑器分别呈现连接组的连接复用池（connection pool）默认值和各密钥的覆盖值；各字段独立解析继承关系，保留显式 `false`/`0` 与空覆盖块语义。
 - **多路径非原子变更坦诚回报**：涉及跨多个 CPA 接口的复合配置操作在写入前必须落盘加密备份；如中间某一步失败，直接如实回报状态而不虚构“事务回滚”。

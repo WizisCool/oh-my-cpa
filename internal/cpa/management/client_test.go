@@ -17,15 +17,15 @@ func TestClientUsesManagementAuthorizationAndDecodesResponses(t *testing.T) {
 	t.Parallel()
 	const key = "management-secret"
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/v0/management/codex-api-key" {
+		if request.URL.Path != "/v8/management/config/api-keys/codex" {
 			t.Fatalf("request path = %q", request.URL.Path)
 		}
 		if got := request.Header.Get("Authorization"); got != "Bearer "+key {
 			t.Fatalf("authorization = %q", got)
 		}
 		writer.Header().Set("Content-Type", "application/json")
-		writer.Header().Set("X-CLIProxyAPI-Version", "7.1.2")
-		_, _ = writer.Write([]byte(`{"codex-api-key":[{"api-key":"secret","auth-index":"a1","base-url":"https://api.example.test"}]}`))
+		writer.Header().Set("X-CLIProxyAPI-Version", "8.1.29")
+		_, _ = writer.Write([]byte(`[{"name":"codex-1","base-url":"https://api.example.test","keys":[{"api-key":"secret","auth_index":"a1"}]}]`))
 	}))
 	defer server.Close()
 
@@ -33,7 +33,7 @@ func TestClientUsesManagementAuthorizationAndDecodesResponses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries, err := client.ConfigAPIKeys(context.Background(), ConfigFamilyCodex)
+	entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,8 +160,9 @@ func TestClientAuthFileMutationsUseFixedEndpoints(t *testing.T) {
 	var seen []observation
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		// A status change can make CPA save the configuration file, so the client
-		// first reads whether it is still a legacy one.
-		if request.URL.Path == "/v0/management/config.yaml" {
+		// first reads the exact stored bytes via ?raw=true to check whether it is
+		// still a legacy file and capture a backup.
+		if request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true" {
 			_, _ = writer.Write([]byte("config-version: 8\n"))
 			return
 		}
@@ -344,16 +345,17 @@ func TestListAllConfiguredModels(t *testing.T) {
 			_, _ = w.Write([]byte(`{}`))
 		case "/v8/management/credentials":
 			_, _ = w.Write([]byte(`{"files":[{"models":[{"id":"claude-3-7-sonnet"}]}]}`))
-		case "/v0/management/codex-api-key":
-			_, _ = w.Write([]byte(`{"codex-api-key":[{"models":[{"name":"gpt-5","alias":"gpt-5-alias"}]},{"excluded-models":["*"],"models":[{"name":"disabled-codex"}]}]}`))
-		case "/v0/management/openai-compatibility":
-			_, _ = w.Write([]byte(`{"openai-compatibility":[{"models":[{"name":"deepseek-chat"}]},{"disabled":true,"models":[{"name":"disabled-openai"}]}]}`))
-		case "/v0/management/claude-api-key":
-			_, _ = w.Write([]byte(`{"claude-api-key":[{"models":[{"name":"claude-3-5-sonnet"}]},{"excluded-models":["*"],"models":[{"name":"disabled-claude"}]}]}`))
-		case "/v0/management/gemini-api-key":
-			_, _ = w.Write([]byte(`{"gemini-api-key":[{"models":[{"name":"gemini-2.5-flash"}]},{"excluded-models":["*"],"models":[{"name":"disabled-gemini"}]}]}`))
+		case "/v8/management/config/api-keys/codex":
+			_, _ = w.Write([]byte(`[{"name":"codex-1","keys":[{"api-key":"ck1","models":[{"name":"gpt-5","alias":"gpt-5-alias"}]},{"api-key":"ck2","excluded-models":["*"],"models":[{"name":"disabled-codex"}]}]}]`))
+		case "/v8/management/config/api-keys/openai-compatibility":
+			_, _ = w.Write([]byte(`[{"name":"oai-1","models":[{"name":"deepseek-chat"}]},{"name":"oai-2","disabled":true,"models":[{"name":"disabled-openai"}]}]`))
+		case "/v8/management/config/api-keys/claude":
+			_, _ = w.Write([]byte(`[{"name":"claude-1","keys":[{"api-key":"ak1","models":[{"name":"claude-3-5-sonnet"}]},{"api-key":"ak2","excluded-models":["*"],"models":[{"name":"disabled-claude"}]}]}]`))
+		case "/v8/management/config/api-keys/gemini":
+			_, _ = w.Write([]byte(`[{"name":"gemini-1","keys":[{"api-key":"gk1","models":[{"name":"gemini-2.5-flash"}]},{"api-key":"gk2","excluded-models":["*"],"models":[{"name":"disabled-gemini"}]}]}]`))
 		default:
-			http.NotFound(w, r)
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found"}`))
 		}
 	}))
 	defer server.Close()
@@ -419,6 +421,10 @@ func TestConfiguredModelCatalogKeepsItsFailuresTypeable(t *testing.T) {
 			if request.URL.Path == "/v8/management/credentials" {
 				writer.WriteHeader(status)
 				_, _ = writer.Write([]byte(`{"error":"cannot list auth files"}`))
+				return
+			}
+			if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+				_, _ = writer.Write([]byte(`[]`))
 				return
 			}
 			_, _ = writer.Write([]byte(`{}`))

@@ -299,7 +299,7 @@ func (c *Client) OAuthModelAliases(ctx context.Context) (map[string][]OAuthModel
 }
 
 func (c *Client) oauthModelAliasesWithMeta(ctx context.Context) (map[string][]OAuthModelAlias, ResponseMeta, error) {
-	readSeq := c.runtimeConfigReadSeq()
+	readSeq := c.configReadSeq()
 	var stored map[string][]OAuthModelAlias
 	_, meta, err := c.configValueAtWithMeta(ctx, OAUTH_MODEL_ALIAS_PATH, &stored)
 	if err != nil {

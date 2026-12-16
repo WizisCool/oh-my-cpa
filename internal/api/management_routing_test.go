@@ -51,27 +51,22 @@ func newRoutingFixtureCPA() *routingFixtureCPA {
 	}
 }
 
-// runtimeKeys flattens the stored groups the way CPA's v0 list does.
-func (f *routingFixtureCPA) runtimeKeys() []map[string]any {
-	entries := []map[string]any{}
-	for _, group := range f.groups {
+// groupsWithAuthIndex clones stored groups and injects CPA v8's runtime auth_index on each key.
+func (f *routingFixtureCPA) groupsWithAuthIndex() []map[string]any {
+	data, _ := json.Marshal(f.groups)
+	var cloned []map[string]any
+	_ = json.Unmarshal(data, &cloned)
+	for _, group := range cloned {
 		keys, _ := group["keys"].([]any)
 		for _, raw := range keys {
-			key := raw.(map[string]any)
-			entry := map[string]any{}
-			for field, value := range group {
-				if field != "keys" && field != "name" {
-					entry[field] = value
+			if key, ok := raw.(map[string]any); ok {
+				if apiKey, ok := key["api-key"].(string); ok {
+					key["auth_index"] = "key-" + apiKey
 				}
 			}
-			for field, value := range key {
-				entry[field] = value
-			}
-			entry["auth-index"] = "key-" + key["api-key"].(string)
-			entries = append(entries, entry)
 		}
 	}
-	return entries
+	return cloned
 }
 
 func (f *routingFixtureCPA) serve(writer http.ResponseWriter, request *http.Request) {
@@ -82,7 +77,9 @@ func (f *routingFixtureCPA) serve(writer http.ResponseWriter, request *http.Requ
 	case request.Method == http.MethodGet && path == "/v8/management/config":
 		_ = json.NewEncoder(writer).Encode(map[string]any{"routing": map[string]any{"strategy": f.strategy}})
 	case request.Method == http.MethodGet && path == "/v8/management/config/api-keys/claude":
-		_ = json.NewEncoder(writer).Encode(f.groups)
+		_ = json.NewEncoder(writer).Encode(f.groupsWithAuthIndex())
+	case request.Method == http.MethodGet && strings.HasPrefix(path, "/v8/management/config/api-keys/"):
+		_, _ = writer.Write([]byte(`[]`))
 	case request.Method == http.MethodPatch && path == "/v8/management/config":
 		var body map[string]any
 		_ = json.NewDecoder(request.Body).Decode(&body)
@@ -101,10 +98,6 @@ func (f *routingFixtureCPA) serve(writer http.ResponseWriter, request *http.Requ
 			}
 		}
 		writer.WriteHeader(http.StatusOK)
-	case request.Method == http.MethodGet && path == "/v0/management/claude-api-key":
-		_ = json.NewEncoder(writer).Encode(map[string]any{"claude-api-key": f.runtimeKeys()})
-	case request.Method == http.MethodGet && strings.HasPrefix(path, "/v0/management/") && (strings.HasSuffix(path, "-api-key") || strings.HasSuffix(path, "/openai-compatibility")):
-		_, _ = writer.Write([]byte(`{}`))
 	case request.Method == http.MethodGet && path == "/v8/management/routing/model-definitions/claude":
 		_, _ = writer.Write([]byte(`{"models":[{"id":"claude-a"},{"id":"claude-b"}]}`))
 	case request.Method == http.MethodGet && path == "/v8/management/credentials/models":
@@ -443,8 +436,8 @@ func TestRoutingModelsNamesEachMembersCallableModels(t *testing.T) {
 func TestRoutingModelsRefusesUnreadableSources(t *testing.T) {
 	t.Parallel()
 	for _, endpoint := range []string{
-		"/v0/management/claude-api-key",
-		"/v0/management/openai-compatibility",
+		"/v8/management/config/api-keys/claude",
+		"/v8/management/config/api-keys/openai-compatibility",
 		"/v8/management/credentials",
 	} {
 		t.Run(endpoint, func(t *testing.T) {
@@ -667,7 +660,11 @@ func TestRoutingModelsReusesWatermarkCache(t *testing.T) {
 				http.NotFound(w, r)
 			}
 		default:
-			_, _ = w.Write([]byte(`{}`))
+			if strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/") {
+				_, _ = w.Write([]byte(`[]`))
+			} else {
+				_, _ = w.Write([]byte(`{}`))
+			}
 		}
 	}))
 	defer upstream.Close()

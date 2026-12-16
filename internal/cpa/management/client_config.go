@@ -192,7 +192,7 @@ func (c *Client) ConfigView(ctx context.Context) (map[string]any, ResponseMeta, 
 	if c == nil {
 		return nil, ResponseMeta{}, errors.New("CPA client is not initialized")
 	}
-	readSeq := c.runtimeConfigReadSeq()
+	readSeq := c.configReadSeq()
 	var response map[string]any
 	meta, err := c.DoJSONWithMeta(ctx, http.MethodGet, "/config", &response)
 	if err != nil {
@@ -219,7 +219,7 @@ func (c *Client) ConfigYAMLWithMeta(ctx context.Context) (string, ResponseMeta, 
 	if c == nil {
 		return "", ResponseMeta{}, errors.New("CPA client is not initialized")
 	}
-	readSeq := c.runtimeConfigReadSeq()
+	readSeq := c.configReadSeq()
 	request, err := c.newRequest(ctx, http.MethodGet, "/config.yaml", nil, "")
 	if err != nil {
 		return "", ResponseMeta{}, err
@@ -229,6 +229,26 @@ func (c *Client) ConfigYAMLWithMeta(ctx context.Context) (string, ResponseMeta, 
 		c.observeConfigETagIfSeq(meta.Header.Get("ETag"), readSeq)
 	}
 	return string(data), meta, err
+}
+
+// StoredConfigYAML returns the configuration file exactly as CPA stores it on
+// disk without v8 layout projection, migration, comment rewriting, or YAML
+// re-encoding (CPA v8.1.29+: GET /v8/management/config.yaml?raw=true).
+func (c *Client) StoredConfigYAML(ctx context.Context) (string, error) {
+	if c == nil {
+		return "", errors.New("CPA client is not initialized")
+	}
+	readSeq := c.configReadSeq()
+	request, err := c.newRequest(ctx, http.MethodGet, "/config.yaml?raw=true", nil, "")
+	if err != nil {
+		return "", err
+	}
+	data, meta, err := c.doBytes(request, CONFIG_YAML_LIMIT)
+	if err != nil {
+		return "", err
+	}
+	c.observeConfigETagIfSeq(meta.Header.Get("ETag"), readSeq)
+	return string(data), nil
 }
 
 // ConfigETagCheckResult summarizes a lightweight conditional probe against CPA's
@@ -279,7 +299,7 @@ func (c *Client) ConfigETagCheck(ctx context.Context, expectedETag string) (Conf
 	if err != nil {
 		return ConfigETagCheckResult{}, err
 	}
-	readSeq := c.runtimeConfigReadSeq()
+	readSeq := c.configReadSeq()
 	expectedETag = strings.TrimSpace(expectedETag)
 	hasStrongExpected := IsStrongETag(expectedETag)
 	if hasStrongExpected {

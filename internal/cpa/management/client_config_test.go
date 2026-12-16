@@ -41,7 +41,9 @@ func (g *configGateway) handler() http.Handler {
 				return
 			}
 		}
-		if request.Method == http.MethodGet && request.URL.Path == "/v0/management/config.yaml" {
+		if request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true" {
+			writer.Header().Set("Content-Type", "application/yaml")
+			writer.Header().Set("ETag", storedConfigVersion(g.stored))
 			_, _ = writer.Write([]byte(g.stored))
 			return
 		}
@@ -93,7 +95,7 @@ func TestApplyConfigChangesSendsOnlyTheChangedSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"GET /v0/management/config.yaml",
+		"GET /v8/management/config.yaml",
 		"PATCH /v8/management/config",
 		"PUT /v8/management/config/plugins/configs/demo%20plugin",
 		"DELETE /v8/management/config/requests/streaming/keepalive-seconds",
@@ -138,7 +140,7 @@ func TestConfigWritesCannotRotateTheManagementKey(t *testing.T) {
 			if !errors.Is(err, ErrManagementSecretKeyChange) {
 				t.Fatalf("err = %v, want ErrManagementSecretKeyChange", err)
 			}
-			if got := gateway.sent(); len(got) != 1 || got[0] != "GET /v0/management/config.yaml" {
+			if got := gateway.sent(); len(got) != 1 || got[0] != "GET /v8/management/config.yaml" {
 				t.Fatalf("refused write reached CPA: %v", got)
 			}
 			if len(backup.snapshots) != 0 {
@@ -161,7 +163,7 @@ func TestConfigWritesCannotRotateTheManagementKey(t *testing.T) {
 			if !errors.Is(err, ErrManagementSecretKeyChange) {
 				t.Fatalf("err = %v, want ErrManagementSecretKeyChange", err)
 			}
-			if got := gateway.sent(); len(got) != 1 || got[0] != "GET /v0/management/config.yaml" {
+			if got := gateway.sent(); len(got) != 1 || got[0] != "GET /v8/management/config.yaml" {
 				t.Fatalf("refused write reached CPA: %v", got)
 			}
 			if len(backup.snapshots) != 0 {
@@ -332,7 +334,7 @@ func TestFirstV8WriteKeepsTheLegacyFileFirst(t *testing.T) {
 	if len(backup.documents) != 1 || backup.documents[0] != legacy {
 		t.Fatalf("backup = %q", backup.documents)
 	}
-	if got := gateway.sent(); len(got) != 2 || got[0] != "GET /v0/management/config.yaml" || got[1] != "PATCH /v8/management/config" {
+	if got := gateway.sent(); len(got) != 2 || got[0] != "GET /v8/management/config.yaml" || got[1] != "PATCH /v8/management/config" {
 		t.Fatalf("requests = %v", got)
 	}
 }
@@ -440,7 +442,9 @@ func (g *taggedGateway) handler() http.Handler {
 		_, _ = io.Copy(io.Discard, request.Body)
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		if request.Method == http.MethodGet && request.URL.Path == "/v0/management/config.yaml" {
+		if request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true" {
+			writer.Header().Set("Content-Type", "application/yaml")
+			writer.Header().Set("ETag", storedConfigVersion(g.stored))
 			_, _ = writer.Write([]byte(g.stored))
 			if g.onStored != nil {
 				g.onStored(g)
@@ -558,34 +562,50 @@ func TestConfigWritesWithoutReportedTagsStayUnconditional(t *testing.T) {
 	}
 }
 
-func TestRuntimeConfigRevisionCanonicalizesWithoutReturningSecrets(t *testing.T) {
+func TestStoredConfigYAMLRequestsRawBytesAndObservesETag(t *testing.T) {
 	t.Parallel()
-	gateway := &configGateway{}
-	body := `{"debug":false,"headers":{"x-key":"runtime-secret","x-number":9007199254740993}}`
-	gateway.answer = func(_, path string) (int, string) {
-		if path == "/v0/management/config" {
-			return http.StatusOK, body
+	const rawDoc = "# operator comment\nport: 8317\ndebug: true\n"
+	const projectedDoc = "config-version: 8\nserver:\n  port: 8317\n"
+	var seenQueries []string
+	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" {
+			seenQueries = append(seenQueries, request.URL.RawQuery)
+			writer.Header().Set("Content-Type", "application/yaml")
+			writer.Header().Set("ETag", storedConfigVersion(rawDoc))
+			if request.URL.Query().Get("raw") == "true" || request.URL.Query().Get("raw") == "1" {
+				_, _ = writer.Write([]byte(rawDoc))
+				return
+			}
+			_, _ = writer.Write([]byte(projectedDoc))
+			return
 		}
-		return 0, ""
+		http.NotFound(writer, request)
+	}))
+	defer server.Close()
+
+	client, err := NewClient(server.URL, "management-secret", time.Second, false)
+	if err != nil {
+		t.Fatal(err)
 	}
-	client := newConfigClient(t, gateway)
-	first, err := client.RuntimeConfigRevision(t.Context())
-	if err != nil || len(first) != 64 || strings.Contains(first, "runtime-secret") {
-		t.Fatalf("runtime configuration fingerprint=%q error=%v", first, err)
+	isV8, gotRaw, err := client.IsStoredConfigV8(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	gateway.mu.Lock()
-	body = `{"headers":{"x-number":9007199254740993,"x-key":"runtime-secret"},"debug":false}`
-	gateway.mu.Unlock()
-	second, err := client.RuntimeConfigRevision(t.Context())
-	if err != nil || first != second {
-		t.Fatalf("formatting changed runtime fingerprint: %q %q %v", first, second, err)
+	if gotRaw != rawDoc {
+		t.Fatalf("StoredConfigYAML = %q, want %q", gotRaw, rawDoc)
 	}
-	gateway.mu.Lock()
-	body = `{"headers":{"x-number":9007199254740994,"x-key":"runtime-secret"},"debug":false}`
-	gateway.mu.Unlock()
-	third, err := client.RuntimeConfigRevision(t.Context())
-	if err != nil || second == third {
-		t.Fatalf("a changed runtime value was not observed: %q %q %v", second, third, err)
+	if isV8 {
+		t.Fatal("raw pre-v8 YAML must be recognized as non-v8")
+	}
+	gotProjected, err := client.ConfigYAML(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotProjected != projectedDoc {
+		t.Fatalf("ConfigYAML = %q, want %q", gotProjected, projectedDoc)
+	}
+	if strings.Join(seenQueries, "|") != "raw=true|" {
+		t.Fatalf("config.yaml queries = %v, want [raw=true, \"\"]", seenQueries)
 	}
 }
 
@@ -675,7 +695,7 @@ func TestApplyConfigChangesValidatesServerID(t *testing.T) {
 		server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			body, _ := io.ReadAll(request.Body)
 			switch {
-			case request.Method == http.MethodGet && request.URL.Path == "/v0/management/config.yaml":
+			case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true":
 				_, _ = writer.Write([]byte("config-version: 8\nserver:\n  port: 8317\n"))
 			case request.Method == http.MethodPatch && request.URL.Path == "/v8/management/config":
 				writer.Header().Set(ServerIDHeader, allocated)

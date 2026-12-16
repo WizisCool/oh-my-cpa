@@ -15,13 +15,12 @@ import (
 )
 
 // groupsGateway serves one family's stored groups on the v8 configuration
-// route and CPA's runtime list for it on the v0 route, and records what a
-// write sends back.
+// route (returning 404 for any non-plugin /v0/management request) and records
+// what a write sends back.
 type groupsGateway struct {
 	mu      sync.Mutex
 	family  string
 	stored  string
-	runtime string
 	written []map[string]any
 	removed bool
 }
@@ -32,10 +31,9 @@ func (g *groupsGateway) handler() http.Handler {
 		defer g.mu.Unlock()
 		writer.Header().Set("Content-Type", "application/json")
 		switch {
-		case request.Method == http.MethodGet && request.URL.Path == "/v0/management/config.yaml":
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true":
+			writer.Header().Set("Content-Type", "application/yaml")
 			_, _ = writer.Write([]byte("config-version: 8\n"))
-		case request.Method == http.MethodGet && request.URL.Path == "/v0/management/"+g.runtimeEndpoint():
-			_, _ = writer.Write([]byte(g.runtime))
 		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/api-keys/"+g.family:
 			if g.stored == "" {
 				writer.WriteHeader(http.StatusNotFound)
@@ -59,13 +57,6 @@ func (g *groupsGateway) handler() http.Handler {
 			_, _ = writer.Write([]byte(`{"error":"unexpected ` + request.Method + " " + request.URL.Path + `"}`))
 		}
 	})
-}
-
-func (g *groupsGateway) runtimeEndpoint() string {
-	if g.family == "openai-compatibility" {
-		return g.family
-	}
-	return g.family + "-api-key"
 }
 
 func newGroupsClient(t *testing.T, gateway *groupsGateway) *Client {
@@ -120,17 +111,15 @@ func TestUpdateOpenAICompatibilityKeepsUnmodelledSettings(t *testing.T) {
 	gateway := &groupsGateway{
 		family: "openai-compatibility",
 		stored: `[{"name":"relay","base-url":"https://r.test","request-retry":0,"support-prompt-cache-key":true,"connection-pool":{"enabled":true,"idle-conn-timeout":"300s"},
-		  "models":[{"name":"m","alias":"a","input-modalities":["text","image"]}],"keys":[{"api-key":"o1","connection-pool":{}},{"api-key":"o2","connection-pool":{"enabled":null,"idle-conn-timeout":null,"max-idle-conns-per-host":null}}]}]`,
-		runtime: `{"openai-compatibility":[{"name":"relay","base-url":"https://r.test","request-retry":0,"support-prompt-cache-key":true,"connection-pool":{"enabled":true,"idle-conn-timeout":"300s"},
-		  "models":[{"name":"m","alias":"a","input-modalities":["text","image"]}],"api-key-entries":[{"api-key":"o1","auth-index":"x1"},{"api-key":"o2","auth-index":"x2"}]}]}`,
+		  "models":[{"name":"m","alias":"a","input-modalities":["text","image"]}],"keys":[{"api-key":"o1","auth_index":"x1","connection-pool":{}},{"api-key":"o2","auth_index":"x2","connection-pool":{"enabled":null,"idle-conn-timeout":null,"max-idle-conns-per-host":null}}]}]`,
 	}
 	client := newGroupsClient(t, gateway)
 	entries, err := client.EditableOpenAICompatibility(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if entries[0].APIKeyEntries[0].AuthIndex != "x1" {
-		t.Fatalf("key auth index = %q", entries[0].APIKeyEntries[0].AuthIndex)
+	if entries[0].APIKeyEntries[0].AuthIndex != "x1" || entries[0].APIKeyEntries[1].AuthIndex != "x2" {
+		t.Fatalf("key auth indexes = %#v", entries[0].APIKeyEntries)
 	}
 	entries[0].Disabled = true
 	if err := client.UpdateOpenAICompatibility(context.Background(), entries); err != nil {
@@ -143,26 +132,39 @@ func TestUpdateOpenAICompatibilityKeepsUnmodelledSettings(t *testing.T) {
 	}
 }
 
-func TestEditableOpenAICompatibilityVerifiesIdentityOnCaseFoldFallback(t *testing.T) {
+func TestEditableOpenAICompatibilityReadsV8AuthIndexesIncludingKeylessGroups(t *testing.T) {
 	t.Parallel()
 	gateway := &groupsGateway{
 		family: "openai-compatibility",
 		stored: `[
-			{"name":"FOO","base-url":"https://right.test/Tenant","keys":[{"api-key":"right-key"}]},
-			{"name":"Foo","base-url":"https://RIGHT.test/tenant/","keys":[{"api-key":"right-key"}],"request-retry":2}
+			{"name":"dup","base-url":"https://dup.test","keys":[{"api-key":"same-key","auth_index":"auth-first"},{"api-key":"same-key","auth_index":"auth-second"}]},
+			{"name":"local-ollama","base-url":"http://127.0.0.1:11434/v1","auth_index":"auth-keyless"}
 		]`,
-		runtime: `{"openai-compatibility":[{"name":"foo","base-url":"https://right.test/tenant","api-key-entries":[{"api-key":"right-key","auth-index":"idx-right"}]}]}`,
 	}
 	client := newGroupsClient(t, gateway)
 	entries, err := client.EditableOpenAICompatibility(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].RequestRetry == nil || *entries[0].RequestRetry != 2 {
-		t.Fatalf("selected wrong stored group on case-fold fallback (path casing ignored): %#v", entries)
+	if len(entries) != 2 {
+		t.Fatalf("entries = %#v", entries)
 	}
-	if entries[0].APIKeyEntries[0].AuthIndex != "idx-right" {
-		t.Fatalf("auth index = %q, want idx-right", entries[0].APIKeyEntries[0].AuthIndex)
+	if entries[0].APIKeyEntries[0].AuthIndex != "auth-first" || entries[0].APIKeyEntries[1].AuthIndex != "auth-second" {
+		t.Fatalf("duplicate key auth indexes = %#v", entries[0].APIKeyEntries)
+	}
+	if entries[1].AuthIndex != "auth-keyless" || len(entries[1].APIKeyEntries) != 0 {
+		t.Fatalf("keyless group = %#v", entries[1])
+	}
+	// Writing back must strip injected auth_index from both groups and keys.
+	if err := client.UpdateOpenAICompatibility(context.Background(), entries); err != nil {
+		t.Fatal(err)
+	}
+	want := decodeGroups(t, `[
+		{"name":"dup","base-url":"https://dup.test","keys":[{"api-key":"same-key"},{"api-key":"same-key"}]},
+		{"name":"local-ollama","base-url":"http://127.0.0.1:11434/v1","keys":[]}
+	]`)
+	if !reflect.DeepEqual(gateway.written, want) {
+		t.Fatalf("written = %#v\nwant %#v", gateway.written, want)
 	}
 }
 
@@ -449,23 +451,22 @@ func TestPluginConfigTellsAnUnconfiguredPluginFromAnUnknownOne(t *testing.T) {
 
 func TestUpdateConfigAPIKeysKeepsAnImplicitDefaultBaseURLImplicit(t *testing.T) {
 	t.Parallel()
-	// The file states no endpoint; the runtime reports the family default, and
-	// the edit form sends back what it showed.
+	// The file states no endpoint; the effective runtime view reports the family
+	// default, and the edit form sends back what it showed.
 	gateway := &groupsGateway{
-		family:  "claude",
-		stored:  `[{"name":"team","priority":3,"keys":[{"api-key":"k1"},{"api-key":"k2"}]}]`,
-		runtime: `{"claude-api-key":[{"api-key":"k1","base-url":"https://api.default.test","priority":3,"auth-index":"i1"},{"api-key":"k2","base-url":"https://api.default.test","priority":3,"auth-index":"i2"}]}`,
+		family: "claude",
+		stored: `[{"name":"team","priority":3,"keys":[{"api-key":"k1","auth_index":"i1"},{"api-key":"k2","auth_index":"i2"}]}]`,
 	}
 	client := newGroupsClient(t, gateway)
 	entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyClaude)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view := entries[1].ProviderRuntimeView(); view.BaseURL != "https://api.default.test" || view.AuthIndex != "i2" {
-		t.Fatalf("provider read lost runtime-normalized identity or URL: %+v", view)
+	if view := entries[1].ProviderRuntimeView(); view.BaseURL != "https://api.anthropic.com" || view.AuthIndex != "i2" {
+		t.Fatalf("provider read lost default URL or v8 auth_index: %+v", view)
 	}
 	weight := 5
-	entries[1].BaseURL = entries[1].SubmittedBaseURL("https://api.default.test")
+	entries[1].BaseURL = entries[1].SubmittedBaseURL("https://api.anthropic.com")
 	entries[1].Weight = &weight
 	if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyClaude, entries); err != nil {
 		t.Fatal(err)
@@ -478,8 +479,8 @@ func TestUpdateConfigAPIKeysKeepsAnImplicitDefaultBaseURLImplicit(t *testing.T) 
 	if _, has := gateway.written[0]["base-url"]; has {
 		t.Fatalf("group = %#v, want the default endpoint left implicit", gateway.written[0])
 	}
-	if keys := groupKeys(gateway.written[0]); keys[1]["weight"] != float64(5) {
-		t.Fatalf("keys = %#v, want the edited weight", keys)
+	if keys := groupKeys(gateway.written[0]); keys[1]["weight"] != float64(5) || keys[1]["auth_index"] != nil {
+		t.Fatalf("keys = %#v, want the edited weight without auth_index", keys)
 	}
 	// A different endpoint is still the operator's edit.
 	if got := entries[1].SubmittedBaseURL("https://other.test"); got != "https://other.test" {
@@ -492,7 +493,7 @@ func TestApplyConfigChangesScrubsSecretsFromARefusal(t *testing.T) {
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		switch {
-		case request.Method == http.MethodGet && request.URL.Path == "/v0/management/config.yaml":
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true":
 			_, _ = writer.Write([]byte("config-version: 8\napi-keys:\n  gemini:\n    - name: g\n      keys:\n        - api-key: stored-gemini-secret\n"))
 		case request.Method == http.MethodPatch && request.URL.Path == "/v8/management/config":
 			writer.WriteHeader(http.StatusUnprocessableEntity)
@@ -522,7 +523,7 @@ func TestApplyConfigChangesScrubsSecretsFromARefusal(t *testing.T) {
 func TestUpdateConfigAPIKeysPreservesConnectionPoolInheritance(t *testing.T) {
 	t.Parallel()
 	stored := `[{"name":"team","base-url":"https://relay.test","connection-pool":{"enabled":false,"idle-conn-timeout":"300s","max-idle-conns-per-host":2},"keys":[{"api-key":"one","connection-pool":{"idle-conn-timeout":"60s"}},{"api-key":"two","connection-pool":{}},{"api-key":"three","connection-pool":{"enabled":false,"max-idle-conns-per-host":0}},{"api-key":"four","connection-pool":{"enabled":null}},{"api-key":"five"}]}]`
-	gateway := &groupsGateway{family: "codex", stored: stored, runtime: `{"codex-api-key":[{"api-key":"one","base-url":"https://relay.test"},{"api-key":"two","base-url":"https://relay.test"},{"api-key":"three","base-url":"https://relay.test"},{"api-key":"four","base-url":"https://relay.test"},{"api-key":"five","base-url":"https://relay.test"}]}`}
+	gateway := &groupsGateway{family: "codex", stored: stored}
 	client := newGroupsClient(t, gateway)
 	entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
 	if err != nil {
@@ -570,13 +571,8 @@ func TestUpdateConfigAPIKeysEditsOnlyRequestedPoolLayer(t *testing.T) {
 				if isSingleKey {
 					stored[0]["keys"] = stored[0]["keys"].([]any)[:1]
 				}
-				var runtime []map[string]any
-				for _, key := range groupKeys(stored[0]) {
-					runtime = append(runtime, map[string]any{"api-key": key["api-key"], "base-url": "https://relay.test"})
-				}
 				storedJSON, _ := json.Marshal(stored)
-				runtimeJSON, _ := json.Marshal(map[string]any{"codex-api-key": runtime})
-				gateway := &groupsGateway{family: "codex", stored: string(storedJSON), runtime: string(runtimeJSON)}
+				gateway := &groupsGateway{family: "codex", stored: string(storedJSON)}
 				client := newGroupsClient(t, gateway)
 				entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
 				if err != nil {
@@ -621,9 +617,8 @@ func TestUpdateConfigAPIKeysAllowVertexSignaturesGroupSemantics(t *testing.T) {
 	t.Parallel()
 	for _, family := range []ConfigKeyFamily{ConfigFamilyGemini, ConfigFamilyInteractions} {
 		t.Run(string(family), func(t *testing.T) {
-			stored := `[{"name":"vertex-relay","base-url":"https://relay.test/v1","allow-vertex-signatures":true,"keys":[{"api-key":"k1"},{"api-key":"k2"},{"api-key":"k3","allow-vertex-signatures":false}]}]`
-			runtime := fmt.Sprintf(`{"%s":[{"api-key":"k1","auth-index":"a1","base-url":"https://relay.test/v1","allow-vertex-signatures":true},{"api-key":"k2","auth-index":"a2","base-url":"https://relay.test/v1","allow-vertex-signatures":true},{"api-key":"k3","auth-index":"a3","base-url":"https://relay.test/v1"}]}`, family.ConfigSection())
-			gateway := &groupsGateway{family: string(family), stored: stored, runtime: runtime}
+			stored := `[{"name":"vertex-relay","base-url":"https://relay.test/v1","allow-vertex-signatures":true,"keys":[{"api-key":"k1","auth_index":"a1"},{"api-key":"k2","auth_index":"a2"},{"api-key":"k3","auth_index":"a3","allow-vertex-signatures":false}]}]`
+			gateway := &groupsGateway{family: string(family), stored: stored}
 			client := newGroupsClient(t, gateway)
 
 			entries, err := client.EditableConfigAPIKeys(context.Background(), family)
@@ -659,9 +654,8 @@ func TestUpdateConfigAPIKeysAllowVertexSignaturesGroupSemantics(t *testing.T) {
 	}
 
 	t.Run("explicit_false_key_survives_unrelated_write_and_subsequent_group_enable", func(t *testing.T) {
-		stored := `[{"name":"relay","base-url":"https://relay.test/v1","allow-vertex-signatures":false,"keys":[{"api-key":"k1","allow-vertex-signatures":false},{"api-key":"k2"}]}]`
-		runtime := `{"gemini-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://relay.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://relay.test/v1"}]}`
-		gateway := &groupsGateway{family: "gemini", stored: stored, runtime: runtime}
+		stored := `[{"name":"relay","base-url":"https://relay.test/v1","allow-vertex-signatures":false,"keys":[{"api-key":"k1","auth_index":"a1","allow-vertex-signatures":false},{"api-key":"k2","auth_index":"a2"}]}]`
+		gateway := &groupsGateway{family: "gemini", stored: stored}
 		client := newGroupsClient(t, gateway)
 
 		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyGemini)
@@ -698,9 +692,8 @@ func TestUpdateConfigAPIKeysAllowVertexSignaturesGroupSemantics(t *testing.T) {
 	})
 
 	t.Run("explicit_false_group_with_true_key_override", func(t *testing.T) {
-		stored := `[{"name":"relay","base-url":"https://relay.test/v1","allow-vertex-signatures":false,"keys":[{"api-key":"k1"},{"api-key":"k2"}]}]`
-		runtime := `{"gemini-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://relay.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://relay.test/v1"}]}`
-		gateway := &groupsGateway{family: "gemini", stored: stored, runtime: runtime}
+		stored := `[{"name":"relay","base-url":"https://relay.test/v1","allow-vertex-signatures":false,"keys":[{"api-key":"k1","auth_index":"a1"},{"api-key":"k2","auth_index":"a2"}]}]`
+		gateway := &groupsGateway{family: "gemini", stored: stored}
 		client := newGroupsClient(t, gateway)
 
 		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyGemini)
@@ -721,9 +714,8 @@ func TestUpdateConfigAPIKeysAllowVertexSignaturesGroupSemantics(t *testing.T) {
 func TestUpdateConfigAPIKeysStreamFunctionCallArgumentsGroupSemantics(t *testing.T) {
 	t.Parallel()
 	t.Run("vertex_group_inheritance_and_per_key_false_override", func(t *testing.T) {
-		stored := `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":true,"keys":[{"api-key":"k1"},{"api-key":"k2"},{"api-key":"k3","stream-function-call-arguments":false}]}]`
-		runtime := `{"vertex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://vertex.test/v1","stream-function-call-arguments":true},{"api-key":"k2","auth-index":"a2","base-url":"https://vertex.test/v1","stream-function-call-arguments":true},{"api-key":"k3","auth-index":"a3","base-url":"https://vertex.test/v1"}]}`
-		gateway := &groupsGateway{family: string(ConfigFamilyVertex), stored: stored, runtime: runtime}
+		stored := `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":true,"keys":[{"api-key":"k1","auth_index":"a1"},{"api-key":"k2","auth_index":"a2"},{"api-key":"k3","auth_index":"a3","stream-function-call-arguments":false}]}]`
+		gateway := &groupsGateway{family: string(ConfigFamilyVertex), stored: stored}
 		client := newGroupsClient(t, gateway)
 
 		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyVertex)
@@ -757,9 +749,8 @@ func TestUpdateConfigAPIKeysStreamFunctionCallArgumentsGroupSemantics(t *testing
 	})
 
 	t.Run("explicit_false_key_survives_unrelated_write_and_subsequent_group_enable", func(t *testing.T) {
-		stored := `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":false,"keys":[{"api-key":"k1","stream-function-call-arguments":false},{"api-key":"k2"}]}]`
-		runtime := `{"vertex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://vertex.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://vertex.test/v1"}]}`
-		gateway := &groupsGateway{family: string(ConfigFamilyVertex), stored: stored, runtime: runtime}
+		stored := `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":false,"keys":[{"api-key":"k1","auth_index":"a1","stream-function-call-arguments":false},{"api-key":"k2","auth_index":"a2"}]}]`
+		gateway := &groupsGateway{family: string(ConfigFamilyVertex), stored: stored}
 		client := newGroupsClient(t, gateway)
 
 		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyVertex)
@@ -794,9 +785,8 @@ func TestUpdateConfigAPIKeysStreamFunctionCallArgumentsGroupSemantics(t *testing
 	})
 
 	t.Run("explicit_false_group_with_true_key_override", func(t *testing.T) {
-		stored := `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":false,"keys":[{"api-key":"k1"},{"api-key":"k2"}]}]`
-		runtime := `{"vertex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://vertex.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://vertex.test/v1"}]}`
-		gateway := &groupsGateway{family: string(ConfigFamilyVertex), stored: stored, runtime: runtime}
+		stored := `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":false,"keys":[{"api-key":"k1","auth_index":"a1"},{"api-key":"k2","auth_index":"a2"}]}]`
+		gateway := &groupsGateway{family: string(ConfigFamilyVertex), stored: stored}
 		client := newGroupsClient(t, gateway)
 
 		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyVertex)
@@ -814,9 +804,8 @@ func TestUpdateConfigAPIKeysStreamFunctionCallArgumentsGroupSemantics(t *testing
 	})
 
 	t.Run("explicit_false_key_preserved_on_standalone_group_split", func(t *testing.T) {
-		stored := `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":true,"keys":[{"api-key":"k1","stream-function-call-arguments":false},{"api-key":"k2"}]}]`
-		runtime := `{"vertex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://vertex.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://vertex.test/v1","stream-function-call-arguments":true}]}`
-		gateway := &groupsGateway{family: string(ConfigFamilyVertex), stored: stored, runtime: runtime}
+		stored := `[{"name":"vertex-stream","base-url":"https://vertex.test/v1","stream-function-call-arguments":true,"keys":[{"api-key":"k1","auth_index":"a1","stream-function-call-arguments":false},{"api-key":"k2","auth_index":"a2"}]}]`
+		gateway := &groupsGateway{family: string(ConfigFamilyVertex), stored: stored}
 		client := newGroupsClient(t, gateway)
 
 		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyVertex)
@@ -878,9 +867,8 @@ func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 	})
 
 	t.Run("span_bounds_and_runtime_view_preserve_group_membership", func(t *testing.T) {
-		stored := `[{"name":"team","base-url":"https://relay.test/v1","keys":[{"api-key":"k1"},{"api-key":"k2"}]},{"name":"solo","base-url":"https://solo.test/v1","keys":[{"api-key":"k3"}]}]`
-		runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://relay.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://relay.test/v1"},{"api-key":"k3","auth-index":"a3","base-url":"https://solo.test/v1"}]}`
-		gateway := &groupsGateway{family: "codex", stored: stored, runtime: runtime}
+		stored := `[{"name":"team","base-url":"https://relay.test/v1","keys":[{"api-key":"k1","auth_index":"a1"},{"api-key":"k2","auth_index":"a2"}]},{"name":"solo","base-url":"https://solo.test/v1","keys":[{"api-key":"k3","auth_index":"a3"}]}]`
+		gateway := &groupsGateway{family: "codex", stored: stored}
 		client := newGroupsClient(t, gateway)
 
 		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
@@ -910,32 +898,10 @@ func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 		}
 	})
 
-	t.Run("openai_compat_duplicate_keys_keep_distinct_runtime_auth_indexes_in_order", func(t *testing.T) {
-		provider := OpenAICompatibility{
-			Name: "dup",
-			APIKeyEntries: []APIKeyEntry{
-				{APIKey: "same-key"},
-				{APIKey: "same-key"},
-			},
-		}
-		runtime := OpenAICompatibility{
-			Name: "dup",
-			APIKeyEntries: []APIKeyEntry{
-				{APIKey: "same-key", AuthIndex: "auth-first"},
-				{APIKey: "same-key", AuthIndex: "auth-second"},
-			},
-		}
-		attachOpenAICompatRuntimeAuthIndexes(&provider, runtime)
-		if provider.APIKeyEntries[0].AuthIndex != "auth-first" || provider.APIKeyEntries[1].AuthIndex != "auth-second" {
-			t.Fatalf("duplicate key auth indexes collided: %#v", provider.APIKeyEntries)
-		}
-	})
-
 	t.Run("twin_check_compares_resolved_endpoints_not_implicit_wildcard", func(t *testing.T) {
 		// Group 0 uses implicit Gemini default endpoint; group 1 uses same key on an explicit relay URL.
-		stored := `[{"name":"official","keys":[{"api-key":"shared-gem-key"}]},{"name":"relay","base-url":"https://relay.test/v1","keys":[{"api-key":"shared-gem-key"}]}]`
-		runtime := `{"gemini-api-key":[{"api-key":"shared-gem-key","auth-index":"g-off","base-url":"https://generativelanguage.googleapis.com"},{"api-key":"shared-gem-key","auth-index":"g-rel","base-url":"https://relay.test/v1"}]}`
-		gateway := &groupsGateway{family: "gemini", stored: stored, runtime: runtime}
+		stored := `[{"name":"official","keys":[{"api-key":"shared-gem-key","auth_index":"g-off"}]},{"name":"relay","base-url":"https://relay.test/v1","keys":[{"api-key":"shared-gem-key","auth_index":"g-rel"}]}]`
+		gateway := &groupsGateway{family: "gemini", stored: stored}
 		client := newGroupsClient(t, gateway)
 
 		err := client.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
@@ -947,9 +913,8 @@ func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 		}
 
 		// True same-endpoint twin (explicit default URL matching implicit default) must still be refused.
-		storedTwin := `[{"name":"official","keys":[{"api-key":"shared-gem-key"}]},{"name":"official-dup","base-url":"https://generativelanguage.googleapis.com/","keys":[{"api-key":"shared-gem-key"}]}]`
-		runtimeTwin := `{"gemini-api-key":[{"api-key":"shared-gem-key","auth-index":"g-off","base-url":"https://generativelanguage.googleapis.com"}]}`
-		twinGateway := &groupsGateway{family: "gemini", stored: storedTwin, runtime: runtimeTwin}
+		storedTwin := `[{"name":"official","keys":[{"api-key":"shared-gem-key","auth_index":"g-off"}]},{"name":"official-dup","base-url":"https://generativelanguage.googleapis.com/","keys":[{"api-key":"shared-gem-key"}]}]`
+		twinGateway := &groupsGateway{family: "gemini", stored: storedTwin}
 		twinClient := newGroupsClient(t, twinGateway)
 
 		err = twinClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
@@ -1027,9 +992,8 @@ func TestDisableImageGenerationWireAndGroupSemantics(t *testing.T) {
 	})
 
 	t.Run("v8_group_preserves_pointer_semantics_and_explicit_false", func(t *testing.T) {
-		stored := `[{"name":"azure","base-url":"https://azure.test/v1","disable-image-generation":"chat","keys":[{"api-key":"k1"},{"api-key":"k2","disable-image-generation":null},{"api-key":"k3","disable-image-generation":false}]}]`
-		runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://azure.test/v1","disable-image-generation":"chat"},{"api-key":"k2","auth-index":"a2","base-url":"https://azure.test/v1","disable-image-generation":"chat"},{"api-key":"k3","auth-index":"a3","base-url":"https://azure.test/v1","disable-image-generation":false}]}`
-		gateway := &groupsGateway{family: "codex", stored: stored, runtime: runtime}
+		stored := `[{"name":"azure","base-url":"https://azure.test/v1","disable-image-generation":"chat","keys":[{"api-key":"k1","auth_index":"a1"},{"api-key":"k2","auth_index":"a2","disable-image-generation":null},{"api-key":"k3","auth_index":"a3","disable-image-generation":false}]}]`
+		gateway := &groupsGateway{family: "codex", stored: stored}
 		client := newGroupsClient(t, gateway)
 
 		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
@@ -1081,9 +1045,8 @@ func TestDisableImageGenerationWireAndGroupSemantics(t *testing.T) {
 	})
 
 	t.Run("explicit_false_group_survives_unrelated_edit", func(t *testing.T) {
-		stored := `[{"name":"enabled-group","base-url":"https://codex.test/v1","disable-image-generation":false,"keys":[{"api-key":"k1"},{"api-key":"k2"}]}]`
-		runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://codex.test/v1","disable-image-generation":false},{"api-key":"k2","auth-index":"a2","base-url":"https://codex.test/v1","disable-image-generation":false}]}`
-		gateway := &groupsGateway{family: "codex", stored: stored, runtime: runtime}
+		stored := `[{"name":"enabled-group","base-url":"https://codex.test/v1","disable-image-generation":false,"keys":[{"api-key":"k1","auth_index":"a1"},{"api-key":"k2","auth_index":"a2"}]}]`
+		gateway := &groupsGateway{family: "codex", stored: stored}
 		client := newGroupsClient(t, gateway)
 
 		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
@@ -1109,18 +1072,12 @@ func TestClaudeCloakExtrasPreserveCallerSystemAsReminderAcrossGroupUpdates(t *te
 	t.Parallel()
 
 	stored := `[{"name":"claude-team","base-url":"https://api.anthropic.com","keys":[` +
-		`{"api-key":"k-false","cloak":{"mode":"auto","caller-system-as-reminder":false}},` +
-		`{"api-key":"k-true","cloak":{"mode":"always","caller-system-as-reminder":true}},` +
-		`{"api-key":"k-inherit","cloak":{"mode":"auto"}},` +
-		`{"api-key":"k-none"}` +
+		`{"api-key":"k-false","auth_index":"a1","cloak":{"mode":"auto","caller-system-as-reminder":false}},` +
+		`{"api-key":"k-true","auth_index":"a2","cloak":{"mode":"always","caller-system-as-reminder":true}},` +
+		`{"api-key":"k-inherit","auth_index":"a3","cloak":{"mode":"auto"}},` +
+		`{"api-key":"k-none","auth_index":"a4"}` +
 		`]}]`
-	runtime := `{"claude-api-key":[` +
-		`{"api-key":"k-false","auth-index":"a1","base-url":"https://api.anthropic.com"},` +
-		`{"api-key":"k-true","auth-index":"a2","base-url":"https://api.anthropic.com"},` +
-		`{"api-key":"k-inherit","auth-index":"a3","base-url":"https://api.anthropic.com"},` +
-		`{"api-key":"k-none","auth-index":"a4","base-url":"https://api.anthropic.com"}` +
-		`]}`
-	gateway := &groupsGateway{family: "claude", stored: stored, runtime: runtime}
+	gateway := &groupsGateway{family: "claude", stored: stored}
 	client := newGroupsClient(t, gateway)
 
 	entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyClaude)
@@ -1134,7 +1091,7 @@ func TestClaudeCloakExtrasPreserveCallerSystemAsReminderAcrossGroupUpdates(t *te
 	if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyClaude, entries); err != nil {
 		t.Fatal(err)
 	}
-	wantAfterUnrelated := decodeGroups(t, stored)
+	wantAfterUnrelated := stripAuthIndexesFromGroups(decodeGroups(t, stored))
 	groupKeys(wantAfterUnrelated[0])[3]["headers"] = map[string]any{"X-Test": "1"}
 	if !reflect.DeepEqual(gateway.written, wantAfterUnrelated) {
 		t.Fatalf("unrelated edit altered claude cloak extras:\n got: %#v\nwant: %#v", gateway.written, wantAfterUnrelated)
@@ -1161,9 +1118,8 @@ func TestClaudeCloakExtrasPreserveCallerSystemAsReminderAcrossGroupUpdates(t *te
 
 func TestUpdateConfigAPIKeysCodexHTTPToWebsocketsRoundTrip(t *testing.T) {
 	t.Parallel()
-	stored := `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","websockets":true,"http-to-websockets":true},{"api-key":"k2"}]}]`
-	runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://codex.test/v1","websockets":true,"http-to-websockets":true},{"api-key":"k2","auth-index":"a2","base-url":"https://codex.test/v1"}]}`
-	gateway := &groupsGateway{family: string(ConfigFamilyCodex), stored: stored, runtime: runtime}
+	stored := `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","auth_index":"a1","websockets":true,"http-to-websockets":true},{"api-key":"k2","auth_index":"a2"}]}]`
+	gateway := &groupsGateway{family: string(ConfigFamilyCodex), stored: stored}
 	client := newGroupsClient(t, gateway)
 
 	entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
@@ -1189,9 +1145,8 @@ func TestUpdateConfigAPIKeysCodexHTTPToWebsocketsRoundTrip(t *testing.T) {
 func TestUpdateConfigAPIKeysCodexHTTPToWebsocketsExplicitFalsePin(t *testing.T) {
 	t.Parallel()
 	t.Run("preserves_explicit_false_on_untouched_sibling_and_clears_on_explicit_edit", func(t *testing.T) {
-		stored := `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","http-to-websockets":false},{"api-key":"k2"}]}]`
-		runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://codex.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://codex.test/v1"}]}`
-		gateway := &groupsGateway{family: string(ConfigFamilyCodex), stored: stored, runtime: runtime}
+		stored := `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","auth_index":"a1","http-to-websockets":false},{"api-key":"k2","auth_index":"a2"}]}]`
+		gateway := &groupsGateway{family: string(ConfigFamilyCodex), stored: stored}
 		client := newGroupsClient(t, gateway)
 
 		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
@@ -1220,9 +1175,8 @@ func TestUpdateConfigAPIKeysCodexHTTPToWebsocketsExplicitFalsePin(t *testing.T) 
 	})
 
 	t.Run("preserves_explicit_false_on_standalone_group_split", func(t *testing.T) {
-		stored := `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","http-to-websockets":false},{"api-key":"k2"}]}]`
-		runtime := `{"codex-api-key":[{"api-key":"k1","auth-index":"a1","base-url":"https://codex.test/v1"},{"api-key":"k2","auth-index":"a2","base-url":"https://codex.test/v1"}]}`
-		gateway := &groupsGateway{family: string(ConfigFamilyCodex), stored: stored, runtime: runtime}
+		stored := `[{"name":"codex-ws","base-url":"https://codex.test/v1","keys":[{"api-key":"k1","auth_index":"a1","http-to-websockets":false},{"api-key":"k2","auth_index":"a2"}]}]`
+		gateway := &groupsGateway{family: string(ConfigFamilyCodex), stored: stored}
 		client := newGroupsClient(t, gateway)
 
 		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)

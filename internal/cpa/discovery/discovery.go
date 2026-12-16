@@ -44,11 +44,11 @@ func (d *Discoverer) Discover(ctx context.Context, client *management.Client, in
 			resources = append(resources, resource)
 		}
 	}
-	if entries, err := client.ConfigAPIKeys(ctx, management.ConfigFamilyCodex); err != nil {
+	if entries, err := client.EditableConfigAPIKeys(ctx, management.ConfigFamilyCodex); err != nil {
 		errorsFound = append(errorsFound, "api-keys.codex: "+err.Error())
 	} else {
 		for index, entry := range entries {
-			resource, err := d.fromCodexAPIKey(instanceID, index, entry)
+			resource, err := d.fromCodexAPIKey(instanceID, index, entry.ProviderRuntimeView())
 			if err != nil {
 				errorsFound = append(errorsFound, "api-keys.codex: "+err.Error())
 				continue
@@ -56,10 +56,10 @@ func (d *Discoverer) Discover(ctx context.Context, client *management.Client, in
 			resources = append(resources, resource)
 		}
 	}
-	if response, err := client.OpenAICompatibility(ctx); err != nil {
+	if entries, err := client.EditableOpenAICompatibility(ctx); err != nil {
 		errorsFound = append(errorsFound, "openai-compatibility: "+err.Error())
 	} else {
-		for index, provider := range response.Entries {
+		for index, provider := range entries {
 			providerResources, err := d.fromOpenAICompatibility(instanceID, index, provider)
 			if err != nil {
 				errorsFound = append(errorsFound, "openai-compatibility: "+err.Error())
@@ -173,7 +173,7 @@ func (d *Discoverer) fromOpenAICompatibility(instanceID string, index int, provi
 		}
 	}
 	if len(entries) == 0 {
-		entries = []management.APIKeyEntry{{}}
+		entries = []management.APIKeyEntry{{AuthIndex: provider.AuthIndex}}
 	}
 	resources := make([]domain.DiscoveredResource, 0, len(entries))
 	for _, entry := range entries {

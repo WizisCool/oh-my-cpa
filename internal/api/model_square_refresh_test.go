@@ -37,10 +37,10 @@ func TestModelCatalogRefreshHTTP(t *testing.T) {
 				switch {
 				case request.URL.Path == "/v8/management/credentials":
 					io.WriteString(writer, `{"files":[]}`)
-				case request.URL.Path == "/v8/management/config/oauth/model-alias",
-					request.URL.Path == "/v0/management/openai-compatibility",
-					strings.HasPrefix(request.URL.Path, "/v0/management/") && strings.HasSuffix(request.URL.Path, "-api-key"):
+				case request.URL.Path == "/v8/management/config/oauth/model-alias":
 					io.WriteString(writer, `{}`)
+				case strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/"):
+					io.WriteString(writer, `[]`)
 				default:
 					t.Errorf("unexpected provenance read: %s", request.URL.Path)
 					writer.WriteHeader(http.StatusNotFound)
@@ -143,7 +143,11 @@ func TestModelCatalogRefreshPublishesProvenanceBeforeResponse(t *testing.T) {
 					}
 					json.NewEncoder(writer).Encode(map[string]any{"files": []map[string]any{{"provider": "deepseek", "models": []map[string]string{{"id": model}}}}})
 				default:
-					io.WriteString(writer, `{}`)
+					if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+						io.WriteString(writer, `[]`)
+					} else {
+						io.WriteString(writer, `{}`)
+					}
 				}
 			}))
 			defer upstream.Close()

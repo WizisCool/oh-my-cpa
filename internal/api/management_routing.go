@@ -166,7 +166,7 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 	partial := make([]string, 0)
 
 	for _, spec := range providerConfigFamilies {
-		entries, err := client.ConfigAPIKeys(ctx, spec.Family)
+		entries, err := client.EditableConfigAPIKeys(ctx, spec.Family)
 		if err != nil {
 			if !management.IsMissingCapability(err) {
 				partial = append(partial, string(spec.Family))
@@ -187,10 +187,10 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 		}
 	}
 
-	if compat, err := client.OpenAICompatibility(ctx); err != nil {
+	if compat, err := client.EditableOpenAICompatibility(ctx); err != nil {
 		partial = append(partial, openAICompatibilityFamily)
 	} else {
-		for index, entry := range compat.Entries {
+		for index, entry := range compat {
 			id := fmt.Sprintf("%s%d", openAICompatIDPrefix, index)
 			name := firstNonEmpty(customNames[id], entry.Name, "OpenAI Compatible")
 			weights := make([]operations.RoutingWeight, 0, len(entry.APIKeyEntries))
@@ -655,7 +655,7 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 	var (
 		settings  management.RoutingSettings
 		setErr    error
-		compat    management.OpenAICompatibilityResponse
+		compat    []management.OpenAICompatibility
 		compatErr error
 		files     management.AuthFilesResponse
 		filesErr  error
@@ -672,12 +672,12 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 	for idx, spec := range providerConfigFamilies {
 		go func(i int, fam management.ConfigKeyFamily) {
 			defer fetchWG.Done()
-			familyEntries[i], familyErrs[i] = client.ConfigAPIKeys(fetchCtx, fam)
+			familyEntries[i], familyErrs[i] = client.EditableConfigAPIKeys(fetchCtx, fam)
 		}(idx, spec.Family)
 	}
 	go func() {
 		defer fetchWG.Done()
-		compat, compatErr = client.OpenAICompatibility(fetchCtx)
+		compat, compatErr = client.EditableOpenAICompatibility(fetchCtx)
 	}()
 	go func() {
 		defer fetchWG.Done()
@@ -753,7 +753,7 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 		writeCPAFacadeError(writer, compatErr)
 		return
 	}
-	for index, entry := range compat.Entries {
+	for index, entry := range compat {
 		key := operations.RoutingKey(operations.ROUTING_MEMBER_PROVIDER, fmt.Sprintf("%s%d", openAICompatIDPrefix, index))
 		if entry.Disabled {
 			result.Models[key] = []string{}

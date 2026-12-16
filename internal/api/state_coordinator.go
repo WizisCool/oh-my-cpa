@@ -32,19 +32,9 @@ const (
 	stateDomainAuthFileStatusPrefix                       = "auth_file_status:"
 
 	// envStateConditionalRefresh controls whether periodic state reconciliation uses
-	// lightweight ETag probes instead of full ConfigYAML + RuntimeConfigRevision fetches.
-	// Set to "false" or "0" to force the legacy full two-request check.
+	// lightweight v8 ETag probes instead of full ConfigYAML fetches.
+	// Set to "false" or "0" to force a full /v8/management/config.yaml check on every tick.
 	envStateConditionalRefresh = "OMCPA_STATE_CONDITIONAL_REFRESH"
-
-	// delayedRuntimeReloadMaxChecks bounds how many fast 5s ticks poll RuntimeConfigRevision
-	// alongside ETag checks after a stored-config change before returning to single-request cadence.
-	delayedRuntimeReloadMaxChecks = 6
-
-	// steadyRuntimeAuditEveryTicks schedules one runtime-only fingerprint check every N
-	// steady-state ticks (default 12 = 60s at 5s cadence) instead of an ETag check on that
-	// tick, keeping every steady tick at <=1 CPA call and 0 YAML bytes while ensuring late
-	// runtime-only hot reloads cannot remain hidden indefinitely behind an unchanged ETag.
-	steadyRuntimeAuditEveryTicks = 12
 )
 
 // StateCoordinatorOptions allows tests to tune worker timing while production uses defaults.
@@ -71,134 +61,20 @@ func isConditionalStateRefreshEnabled(opts StateCoordinatorOptions) bool {
 }
 
 type stateRefreshProbe struct {
-	revision        string
-	runtimeRevision string
-	storedETag      string
-	needsReload     bool
+	revision    string
+	storedETag  string
+	needsReload bool
 }
 
 func extractStateRefreshProbe(state projectedConfigState) stateRefreshProbe {
 	return stateRefreshProbe{
-		revision:        state.Revision,
-		runtimeRevision: state.RuntimeRevision,
-		storedETag:      state.StoredETag,
-		needsReload: state.RuntimeRevision == "" ||
-			state.ProviderSliceFailed ||
+		revision:   state.Revision,
+		storedETag: state.StoredETag,
+		needsReload: state.ProviderSliceFailed ||
 			state.OAuthAliasesUnavailable ||
 			state.OAuthExcludedUnavailable ||
 			state.OAuthErrorRulesUnavailable ||
 			state.AuthFilesUnavailable,
-	}
-}
-
-type runtimeCheckMode uint8
-
-const (
-	// runtimeCheckModeETagOnly issues only the 1-byte ETag probe (steady-state fast tick).
-	runtimeCheckModeETagOnly runtimeCheckMode = iota
-	// runtimeCheckModeFastWatch issues the ETag probe plus RuntimeConfigRevision during
-	// the bounded post-save transition window.
-	runtimeCheckModeFastWatch
-	// runtimeCheckModeSlowAudit issues only RuntimeConfigRevision on the slower periodic
-	// cadence, avoiding full projection loads when unchanged while keeping every steady
-	// tick at <=1 CPA request and 0 YAML bytes.
-	runtimeCheckModeSlowAudit
-)
-
-// runtimeReloadWatch tracks whether a persisted config change may still be awaiting
-// CPA's asynchronous runtime hot reload and schedules a slower runtime-only audit tick
-// in steady state so neither fast nor late runtime hot reloads remain hidden behind an
-// unchanged stored-file ETag.
-type runtimeReloadWatch struct {
-	mu                  sync.Mutex
-	initialized         bool
-	hasPolled           bool
-	seededVersion       uint64
-	lastRevision        string
-	lastStoredETag      string
-	lastRuntimeRevision string
-	remainingChecks     int
-	steadyETagTicks     int
-}
-
-func newRuntimeReloadWatch() *runtimeReloadWatch {
-	return &runtimeReloadWatch{}
-}
-
-func (w *runtimeReloadWatch) seedInitial(state projectedConfigState, version uint64) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	// Seed only before the first refresh poll, preferring the earliest committed version
-	// if concurrent OnCommit callbacks arrive out of order.
-	if w.hasPolled || (w.initialized && version >= w.seededVersion) {
-		return
-	}
-	w.initialized = true
-	w.seededVersion = version
-	w.lastRevision = state.Revision
-	w.lastStoredETag = state.StoredETag
-	w.lastRuntimeRevision = state.RuntimeRevision
-	w.remainingChecks = 0
-	w.steadyETagTicks = 0
-}
-
-func (w *runtimeReloadWatch) nextCheckMode(probe stateRefreshProbe) runtimeCheckMode {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.hasPolled = true
-	if !w.initialized {
-		w.initialized = true
-		w.lastRevision = probe.revision
-		w.lastStoredETag = probe.storedETag
-		w.lastRuntimeRevision = probe.runtimeRevision
-		w.remainingChecks = 0
-		w.steadyETagTicks = 0
-		return runtimeCheckModeETagOnly
-	}
-	fileChanged := probe.revision != w.lastRevision || probe.storedETag != w.lastStoredETag
-	runtimeChanged := probe.runtimeRevision != w.lastRuntimeRevision
-	if fileChanged {
-		// Arm the fast watch whenever the stored file changes, even if RuntimeRevision
-		// also changed: the observed runtime revision may correspond to an earlier save
-		// while the newest file is still hot-reloading asynchronously.
-		w.lastRevision = probe.revision
-		w.lastStoredETag = probe.storedETag
-		w.lastRuntimeRevision = probe.runtimeRevision
-		w.remainingChecks = delayedRuntimeReloadMaxChecks
-		w.steadyETagTicks = 0
-	} else if runtimeChanged {
-		// A runtime-only advance against the same file identity confirms the reload settled.
-		w.lastRuntimeRevision = probe.runtimeRevision
-		w.remainingChecks = 0
-		w.steadyETagTicks = 0
-	}
-	if w.remainingChecks > 0 {
-		return runtimeCheckModeFastWatch
-	}
-	if w.steadyETagTicks >= steadyRuntimeAuditEveryTicks-1 {
-		return runtimeCheckModeSlowAudit
-	}
-	return runtimeCheckModeETagOnly
-}
-
-func (w *runtimeReloadWatch) recordUnchanged(probe stateRefreshProbe, mode runtimeCheckMode) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.lastRevision != probe.revision ||
-		w.lastStoredETag != probe.storedETag ||
-		w.lastRuntimeRevision != probe.runtimeRevision {
-		return
-	}
-	switch mode {
-	case runtimeCheckModeFastWatch:
-		if w.remainingChecks > 0 {
-			w.remainingChecks--
-		}
-		w.steadyETagTicks = 0
-	case runtimeCheckModeSlowAudit:
-		w.steadyETagTicks = 0
-	case runtimeCheckModeETagOnly:
-		w.steadyETagTicks++
 	}
 }
 
@@ -226,7 +102,6 @@ type projectedConfigState struct {
 	ScalarSeq                  uint64                                                          `json:"scalar_seq"`
 	ViewYAML                   string                                                          `json:"view_yaml"`
 	SafeYAML                   string                                                          `json:"safe_yaml"`
-	RuntimeRevision            string                                                          `json:"-"`
 	StoredETag                 string                                                          `json:"-"`
 	CommittedETag              string                                                          `json:"-"`
 	IsBaselineUnknown          bool                                                            `json:"-"`
@@ -234,11 +109,9 @@ type projectedConfigState struct {
 	StoredLayout               string                                                          `json:"stored_layout"`
 	ClientKeys                 []string                                                        `json:"client_keys"`
 	ConfigFamilies             map[management.ConfigKeyFamily][]management.ConfigAPIKey        `json:"config_families"`
-	RuntimeOnlyFam             map[management.ConfigKeyFamily]bool                             `json:"runtime_only_fam,omitempty"`
 	FailedProviderFamilies     map[management.ConfigKeyFamily]bool                             `json:"failed_provider_families,omitempty"`
 	ProviderSliceFailed        bool                                                            `json:"provider_slice_failed,omitempty"`
 	OpenAICompat               []management.OpenAICompatibility                                `json:"openai_compat"`
-	OpenAIRuntime              bool                                                            `json:"openai_runtime,omitempty"`
 	OpenAISliceFailed          bool                                                            `json:"openai_slice_failed,omitempty"`
 	OAuthAliases               map[string][]managementOAuthModelAlias                          `json:"oauth_aliases"`
 	OAuthAliasesUnavailable    bool                                                            `json:"oauth_aliases_unavailable,omitempty"`
@@ -360,18 +233,15 @@ func cloneProjectedConfigState(src projectedConfigState) projectedConfigState {
 		ViewYAML:                   src.ViewYAML,
 		SafeYAML:                   src.SafeYAML,
 		Revision:                   src.Revision,
-		RuntimeRevision:            src.RuntimeRevision,
 		StoredETag:                 src.StoredETag,
 		CommittedETag:              src.CommittedETag,
 		IsBaselineUnknown:          src.IsBaselineUnknown,
 		StoredLayout:               src.StoredLayout,
 		ClientKeys:                 slices.Clone(src.ClientKeys),
 		ConfigFamilies:             families,
-		RuntimeOnlyFam:             maps.Clone(src.RuntimeOnlyFam),
 		FailedProviderFamilies:     maps.Clone(src.FailedProviderFamilies),
 		ProviderSliceFailed:        src.ProviderSliceFailed,
 		OpenAICompat:               cloneOpenAICompatEntries(src.OpenAICompat),
-		OpenAIRuntime:              src.OpenAIRuntime,
 		OpenAISliceFailed:          src.OpenAISliceFailed,
 		OAuthAliases:               aliases,
 		OAuthAliasesUnavailable:    src.OAuthAliasesUnavailable,
@@ -466,21 +336,20 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 	var lastViewYAML string
 	var knownSecrets []string
 	conditionalRefresh := isConditionalStateRefreshEnabled(opts)
-	reloadWatch := newRuntimeReloadWatch()
 
 	fullConfigCheck := func(ctx context.Context, client *management.Client, probe stateRefreshProbe) (bool, error) {
-		yamlDoc, err := client.ConfigYAML(ctx)
+		yamlDoc, meta, err := client.ConfigYAMLWithMeta(ctx)
 		if err != nil {
 			return false, err
 		}
-		runtimeRevision, err := client.RuntimeConfigRevision(ctx)
-		if err != nil {
-			return false, err
+		if configyaml.ComputeRevision(yamlDoc) != probe.revision || probe.needsReload {
+			return true, nil
 		}
-		return configyaml.ComputeRevision(yamlDoc) != probe.revision ||
-			runtimeRevision != probe.runtimeRevision ||
-			runtimeRevision == "" ||
-			probe.needsReload, nil
+		respETag := strings.TrimSpace(meta.Header.Get("ETag"))
+		if management.IsStrongETag(probe.storedETag) && management.IsStrongETag(respETag) && respETag != probe.storedETag {
+			return true, nil
+		}
+		return false, nil
 	}
 
 	collectSecrets := func(s projectedConfigState) []string {
@@ -542,7 +411,6 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 			return h.loadUpstreamProjectedState(loadCtx)
 		},
 		OnCommit: func(committed projectedConfigState, version uint64) {
-			reloadWatch.seedInitial(committed, version)
 			secrets := collectSecrets(committed)
 			stateSecretsMu.Lock()
 			if version >= lastSecretVersion {
@@ -638,7 +506,6 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					return fullConfigCheck(ctx, client, probe)
 				}
 			}
-			checkMode := reloadWatch.nextCheckMode(probe)
 			return func(ctx context.Context) (bool, error) {
 				if probe.needsReload {
 					return true, nil
@@ -648,48 +515,16 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					return false, err
 				}
 				if !management.IsStrongETag(probe.storedETag) {
-					changed, checkErr := fullConfigCheck(ctx, client, probe)
-					if checkErr == nil && !changed {
-						reloadWatch.recordUnchanged(probe, checkMode)
-					}
-					return changed, checkErr
-				}
-				if checkMode == runtimeCheckModeSlowAudit {
-					runtimeRevision, err := client.RuntimeConfigRevision(ctx)
-					if err != nil {
-						return false, err
-					}
-					if runtimeRevision == "" || runtimeRevision != probe.runtimeRevision {
-						return true, nil
-					}
-					reloadWatch.recordUnchanged(probe, checkMode)
-					return false, nil
+					return fullConfigCheck(ctx, client, probe)
 				}
 				etagResult, err := client.ConfigETagCheck(ctx, probe.storedETag)
 				if err != nil {
 					return false, err
 				}
 				if !etagResult.Reliable {
-					changed, checkErr := fullConfigCheck(ctx, client, probe)
-					if checkErr == nil && !changed {
-						reloadWatch.recordUnchanged(probe, checkMode)
-					}
-					return changed, checkErr
+					return fullConfigCheck(ctx, client, probe)
 				}
-				if etagResult.Changed {
-					return true, nil
-				}
-				if checkMode == runtimeCheckModeFastWatch {
-					runtimeRevision, err := client.RuntimeConfigRevision(ctx)
-					if err != nil {
-						return false, err
-					}
-					if runtimeRevision == "" || runtimeRevision != probe.runtimeRevision {
-						return true, nil
-					}
-				}
-				reloadWatch.recordUnchanged(probe, checkMode)
-				return false, nil
+				return etagResult.Changed, nil
 			}
 		},
 		AfterRefresh: h.afterConfigWriteSideEffects,
@@ -1157,10 +992,6 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 		return projectedConfigState{}, err
 	}
 
-	runtimeRevision, err := client.RuntimeConfigRevision(ctx)
-	if err != nil {
-		return projectedConfigState{}, err
-	}
 	baselineYAML, meta, err := client.ConfigYAMLWithMeta(ctx)
 	if err != nil {
 		return projectedConfigState{}, err
@@ -1177,7 +1008,6 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 		viewYAML                   = baselineYAML
 		storedLayout               = storedConfigLayoutUnknown
 		openAICompat               []management.OpenAICompatibility
-		openAIRuntime              bool
 		openAIFailed               bool
 		oauthAliases               = map[string][]managementOAuthModelAlias{}
 		oauthAliasesUnavailable    bool
@@ -1188,7 +1018,6 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 		authFiles                  []management.AuthFile
 		authFilesUnavailable       bool
 		familyEntries              = make([][]management.ConfigAPIKey, len(providerConfigFamilies))
-		familyFallback             = make([]bool, len(providerConfigFamilies))
 		familyFailed               = make([]bool, len(providerConfigFamilies))
 	)
 
@@ -1205,22 +1034,9 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 		entries, errCompat := client.EditableOpenAICompatibility(ctx)
 		if errCompat != nil {
 			openAIFailed = !management.IsMissingCapability(errCompat)
-			if runtime, runtimeErr := client.OpenAICompatibility(ctx); runtimeErr == nil {
-				for i := range runtime.Entries {
-					runtime.Entries[i].ConnectionPool = nil
-					for ki := range runtime.Entries[i].APIKeyEntries {
-						runtime.Entries[i].APIKeyEntries[ki].ConnectionPool = nil
-					}
-				}
-				openAICompat = runtime.Entries
-				openAIRuntime = true
-				return
-			} else if !management.IsMissingCapability(runtimeErr) {
-				openAIFailed = true
-			}
-		} else {
-			openAICompat = entries
+			return
 		}
+		openAICompat = entries
 	})
 
 	for idx, spec := range providerConfigFamilies {
@@ -1228,16 +1044,6 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 			entries, errFam := client.EditableConfigAPIKeys(ctx, spec.Family)
 			if errFam != nil {
 				familyFailed[idx] = !management.IsMissingCapability(errFam)
-				if runtimeEntries, runtimeErr := client.ConfigAPIKeys(ctx, spec.Family); runtimeErr == nil {
-					for i := range runtimeEntries {
-						runtimeEntries[i].ConnectionPool = nil
-					}
-					familyEntries[idx] = runtimeEntries
-					familyFallback[idx] = true
-					return
-				} else if !management.IsMissingCapability(runtimeErr) {
-					familyFailed[idx] = true
-				}
 				return
 			}
 			familyEntries[idx] = entries
@@ -1310,16 +1116,8 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 	if currentYAML != baselineYAML || currentMeta.Header.Get("ETag") != meta.Header.Get("ETag") {
 		return projectedConfigState{}, management.ErrConfigChanged
 	}
-	currentRuntimeRevision, err := client.RuntimeConfigRevision(ctx)
-	if err != nil {
-		return projectedConfigState{}, err
-	}
-	if currentRuntimeRevision != runtimeRevision {
-		return projectedConfigState{}, management.ErrConfigChanged
-	}
 
 	configFamilies := make(map[management.ConfigKeyFamily][]management.ConfigAPIKey, len(providerConfigFamilies))
-	runtimeOnlyFam := make(map[management.ConfigKeyFamily]bool)
 	failedFamilies := make(map[management.ConfigKeyFamily]bool)
 	anyProviderSliceFailed := openAIFailed
 	for idx, spec := range providerConfigFamilies {
@@ -1328,16 +1126,10 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 		} else {
 			configFamilies[spec.Family] = []management.ConfigAPIKey{}
 		}
-		if familyFallback[idx] || familyFailed[idx] {
-			runtimeOnlyFam[spec.Family] = true
-		}
 		if familyFailed[idx] {
 			failedFamilies[spec.Family] = true
 			anyProviderSliceFailed = true
 		}
-	}
-	if openAIFailed {
-		openAIRuntime = true
 	}
 	if openAICompat == nil {
 		openAICompat = []management.OpenAICompatibility{}
@@ -1359,16 +1151,13 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 		ViewYAML:                   viewYAML,
 		SafeYAML:                   safeYAML,
 		Revision:                   configyaml.ComputeRevision(viewYAML),
-		RuntimeRevision:            runtimeRevision,
 		StoredETag:                 meta.Header.Get("ETag"),
 		StoredLayout:               storedLayout,
 		ClientKeys:                 clientKeys,
 		ConfigFamilies:             configFamilies,
-		RuntimeOnlyFam:             runtimeOnlyFam,
 		FailedProviderFamilies:     failedFamilies,
 		ProviderSliceFailed:        anyProviderSliceFailed,
 		OpenAICompat:               openAICompat,
-		OpenAIRuntime:              openAIRuntime,
 		OpenAISliceFailed:          openAIFailed,
 		OAuthAliases:               oauthAliases,
 		OAuthAliasesUnavailable:    oauthAliasesUnavailable,
@@ -1607,7 +1396,6 @@ func projectProviderItemsFromRaw(
 
 	compatCapabilities := providerPolicyCapabilitiesFor(openAICompatibilityFamily)
 	for i, entry := range openAICompat {
-		entry = entry.ProviderRuntimeView()
 		id := fmt.Sprintf("%s%d", openAICompatIDPrefix, i)
 		name := firstNonEmpty(entry.Name, "OpenAI Compatible")
 		if customNames != nil && customNames[id] != "" {
@@ -1668,6 +1456,9 @@ func projectProviderItemsFromRaw(
 				APIKey: k,
 			})
 		}
+		if len(authIndexes) == 0 && strings.TrimSpace(entry.AuthIndex) != "" {
+			authIndexes = append(authIndexes, strings.TrimSpace(entry.AuthIndex))
+		}
 
 		isPromptCacheKeySupported := entry.SupportPromptCacheKey
 		items = append(items, ProviderItemDTO{
@@ -1705,4 +1496,4 @@ func projectProviderItemsFromRaw(
 	return items
 }
 
-var errRuntimeOnlyProviderSlice = errors.New("provider group ownership is unavailable from CPA; refusing uneditable status write")
+var errProviderToggleFallbackSync = errors.New("provider slice requires synchronous toggle write")

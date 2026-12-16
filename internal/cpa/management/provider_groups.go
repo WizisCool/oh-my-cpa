@@ -13,11 +13,11 @@ import (
 
 // CPA v8 stores upstream credentials as groups: `api-keys.<family>` is a list
 // of {name, base-url, shared settings, keys: [...]}, and each key may override
-// a shared setting. The v0 per-family lists are those groups flattened, one
-// entry per key, in order, with each key's runtime `auth-index`. The console
-// edits the flattened list (its positions are the provider ids it shows) and
-// writes the family back as groups, keeping the operator's grouping wherever an
-// edit can still be expressed in it.
+// a shared setting. Since CPA v8.1.7, v8 JSON reads of `/v8/management/config/api-keys/<family>`
+// inject each synthesized credential's runtime `auth_index` directly on each key
+// (and on keyless `openai-compatibility` groups). The console flattens groups
+// in order for positional reads and writes the family back as groups, keeping
+// the operator's grouping wherever an edit can still be expressed in it.
 
 // keyGroupOrigin ties an editable entry to the stored group it was read from.
 type keyGroupOrigin struct {
@@ -103,9 +103,23 @@ func (c *Client) storedKeyGroups(ctx context.Context, path []string) ([]map[stri
 // storedKey is one key of a stored group, flattened the way CPA flattens it.
 type storedKey struct {
 	fields     map[string]any
+	authIndex  string
 	origin     *keyGroupOrigin
 	groupIndex int
 	keyIndex   int
+}
+
+func extractRawAuthIndex(fields map[string]any) string {
+	if fields == nil {
+		return ""
+	}
+	if idx, ok := fields["auth_index"].(string); ok && strings.TrimSpace(idx) != "" {
+		return strings.TrimSpace(idx)
+	}
+	if idx, ok := fields["auth-index"].(string); ok && strings.TrimSpace(idx) != "" {
+		return strings.TrimSpace(idx)
+	}
+	return ""
 }
 
 func flattenKeyGroups(groups []map[string]any) []storedKey {
@@ -120,11 +134,14 @@ func flattenKeyGroups(groups []map[string]any) []storedKey {
 			}
 			fields := map[string]any{}
 			for name, value := range group {
-				if name != "name" && name != "keys" {
+				if name != "name" && name != "keys" && name != "auth_index" && name != "auth-index" {
 					fields[name] = value
 				}
 			}
 			for name, value := range key {
+				if name == "auth_index" || name == "auth-index" {
+					continue
+				}
 				if value != nil {
 					if name == "connection-pool" {
 						value = mergePoolValues(group[name], value)
@@ -132,100 +149,74 @@ func flattenKeyGroups(groups []map[string]any) []storedKey {
 					fields[name] = value
 				}
 			}
-			out = append(out, storedKey{fields: fields, origin: origin, groupIndex: groupIndex, keyIndex: keyIndex})
+			out = append(out, storedKey{
+				fields:     fields,
+				authIndex:  extractRawAuthIndex(key),
+				origin:     origin,
+				groupIndex: groupIndex,
+				keyIndex:   keyIndex,
+			})
 		}
 	}
 	return out
 }
 
-// EditableConfigAPIKeys reads one family's credentials for a write: the v0
-// list's positions and auth indexes, with each entry's settings as the
-// configuration file stores them and the group it belongs to.
-//
-// The v0 list is CPA's runtime view, which normalizes values and leaves out
-// keys it cannot use (a duplicate, a key without the base URL its family
-// requires). The stored keys are matched to it in order by API key and base
-// URL. A stored key the runtime left out is not part of the list, so a write
-// drops it, as a whole-list write through v0 did. An entry with no stored match
-// keeps its runtime settings and is written as a group of its own.
+// EditableConfigAPIKeys reads one family's credentials from CPA's v8
+// `/v8/management/config/api-keys/<family>` tree, flattening each stored group
+// in order with its v8-injected `auth_index`, group provenance, and connection
+// pool ownership.
 func (c *Client) EditableConfigAPIKeys(ctx context.Context, family ConfigKeyFamily) ([]ConfigAPIKey, error) {
-	runtime, err := c.ConfigAPIKeys(ctx, family)
-	if err != nil {
-		return nil, err
-	}
 	groups, err := c.storedKeyGroups(ctx, family.GroupsPath())
 	if err != nil {
 		return nil, err
 	}
-	return editableConfigAPIKeys(family, runtime, groups)
+	return editableConfigAPIKeysFromGroups(family, groups)
 }
 
-func editableConfigAPIKeys(family ConfigKeyFamily, runtime []ConfigAPIKey, groups []map[string]any) ([]ConfigAPIKey, error) {
+func editableConfigAPIKeysFromGroups(family ConfigKeyFamily, groups []map[string]any) ([]ConfigAPIKey, error) {
 	stored := flattenKeyGroups(groups)
-	entries := make([]ConfigAPIKey, len(runtime))
-	// Matching moves forward only, so of two stored keys with the same API key
-	// and base URL the first is matched and the later one, which the runtime
-	// dropped as a duplicate, is not.
-	next := 0
-	for i, live := range runtime {
-		entries[i] = live
-		for j := next; j < len(stored); j++ {
-			if !isSameStoredKey(stored[j].fields, live.APIKey, live.BaseURL) {
-				continue
-			}
-			data, err := json.Marshal(stored[j].fields)
-			if err != nil {
-				return nil, err
-			}
-			var entry ConfigAPIKey
-			if err := json.Unmarshal(data, &entry); err != nil {
-				return nil, fmt.Errorf("decode %s: %w", strings.Join(family.GroupsPath(), "."), err)
-			}
-			entry.AuthIndex = live.AuthIndex
-			entry.origin = stored[j].origin
-			entry.groupKeyIndexPlus1 = stored[j].keyIndex + 1
-			keys := entry.origin.group["keys"].([]any)
-			rawKey := keys[stored[j].keyIndex].(map[string]any)
-			if rawVal, has := rawKey["allow-vertex-signatures"]; has {
-				if allow, ok := rawVal.(bool); ok && !allow {
-					entry.explicitAllowVertexSignaturesFalse = true
-				}
-			}
-			if rawVal, has := rawKey["stream-function-call-arguments"]; has {
-				if streamArgs, ok := rawVal.(bool); ok && !streamArgs {
-					entry.explicitStreamFunctionCallArgumentsFalse = true
-				}
-			}
-			if rawVal, has := rawKey["http-to-websockets"]; has {
-				if httpToWS, ok := rawVal.(bool); ok && !httpToWS {
-					entry.explicitHTTPToWebsocketsFalse = true
-				}
-			}
-			entry.pool, err = storedConfigKeyPool(entry.origin.group, rawKey)
-			if err != nil {
-				return nil, fmt.Errorf("decode connection pool: %w", err)
-			}
-			entry.runtimeBaseURL = live.BaseURL
-			entry.runtimeView = &runtime[i]
-			entries[i] = entry
-			next = j + 1
-			break
+	entries := make([]ConfigAPIKey, 0, len(stored))
+	for _, item := range stored {
+		data, err := json.Marshal(item.fields)
+		if err != nil {
+			return nil, err
 		}
+		var entry ConfigAPIKey
+		if err := json.Unmarshal(data, &entry); err != nil {
+			return nil, fmt.Errorf("decode %s: %w", strings.Join(family.GroupsPath(), "."), err)
+		}
+		entry.AuthIndex = item.authIndex
+		entry.origin = item.origin
+		entry.groupKeyIndexPlus1 = item.keyIndex + 1
+		keys := entry.origin.group["keys"].([]any)
+		rawKey := keys[item.keyIndex].(map[string]any)
+		if rawVal, has := rawKey["allow-vertex-signatures"]; has {
+			if allow, ok := rawVal.(bool); ok && !allow {
+				entry.explicitAllowVertexSignaturesFalse = true
+			}
+		}
+		if rawVal, has := rawKey["stream-function-call-arguments"]; has {
+			if streamArgs, ok := rawVal.(bool); ok && !streamArgs {
+				entry.explicitStreamFunctionCallArgumentsFalse = true
+			}
+		}
+		if rawVal, has := rawKey["http-to-websockets"]; has {
+			if httpToWS, ok := rawVal.(bool); ok && !httpToWS {
+				entry.explicitHTTPToWebsocketsFalse = true
+			}
+		}
+		entry.pool, err = storedConfigKeyPool(entry.origin.group, rawKey)
+		if err != nil {
+			return nil, fmt.Errorf("decode connection pool: %w", err)
+		}
+		if strings.TrimSpace(entry.BaseURL) != "" {
+			entry.runtimeBaseURL = strings.TrimSpace(entry.BaseURL)
+		} else {
+			entry.runtimeBaseURL = defaultEndpointForFamily(family)
+		}
+		entries = append(entries, entry)
 	}
 	return entries, nil
-}
-
-// isSameStoredKey compares a stored key with a runtime entry. The base URL is
-// compared only when both have one, because the runtime fills in a family's
-// default endpoint where the file has none.
-func isSameStoredKey(fields map[string]any, apiKey, baseURL string) bool {
-	storedKey, _ := fields["api-key"].(string)
-	if strings.TrimSpace(storedKey) != strings.TrimSpace(apiKey) {
-		return false
-	}
-	storedURL, _ := fields["base-url"].(string)
-	storedURL, baseURL = strings.TrimSpace(storedURL), strings.TrimSpace(baseURL)
-	return storedURL == "" || baseURL == "" || storedURL == baseURL
 }
 
 // UpdateConfigAPIKeys writes the whole family as v8 groups.
@@ -272,8 +263,9 @@ func regroupConfigKeys(family string, entries []ConfigAPIKey) ([]map[string]any,
 		if err != nil {
 			return nil, err
 		}
-		// A runtime field, never part of the configuration.
+		// Runtime fields, never part of the stored configuration.
 		delete(entryFields, "auth-index")
+		delete(entryFields, "auth_index")
 		// Pool ownership cannot be inferred from equal effective values.
 		delete(entryFields, "connection-pool")
 		fields[i] = entryFields
@@ -437,7 +429,7 @@ func settleGroupFields(group map[string]any, members []map[string]any) map[strin
 	// the group while every member still has its value, rather than being
 	// copied onto each key.
 	for field, value := range group {
-		if field == "name" || field == "keys" || isGroupSharedField(field) {
+		if field == "name" || field == "keys" || field == "auth_index" || field == "auth-index" || isGroupSharedField(field) {
 			continue
 		}
 		if field == "connection-pool" {
@@ -536,87 +528,53 @@ func wireObject(value any) (map[string]any, error) {
 	return object, nil
 }
 
-// EditableOpenAICompatibility reads the OpenAI-compatible providers for a
-// write: the v0 list's positions and key auth indexes, with each provider's
-// settings as the configuration file stores them. v8 keeps one group per
-// provider, so providers are matched to the stored groups in order by name,
-// and a stored provider the runtime left out is dropped by a write, as a
-// whole-list write through v0 did.
+// EditableOpenAICompatibility reads the OpenAI-compatible providers from CPA's
+// v8 `/v8/management/config/api-keys/openai-compatibility` tree, preserving
+// stored fields and v8-injected key/group `auth_index` values.
 func (c *Client) EditableOpenAICompatibility(ctx context.Context) ([]OpenAICompatibility, error) {
-	runtime, err := c.OpenAICompatibility(ctx)
-	if err != nil {
-		return nil, err
-	}
 	groups, err := c.storedKeyGroups(ctx, OPENAI_COMPATIBILITY_GROUPS_PATH)
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]OpenAICompatibility, len(runtime.Entries))
-	next := 0
-	for i, live := range runtime.Entries {
-		entries[i] = live
-		matchedIdx := -1
-		for j := next; j < len(groups); j++ {
-			name, _ := groups[j]["name"].(string)
-			if strings.TrimSpace(name) == strings.TrimSpace(live.Name) {
-				matchedIdx = j
-				break
-			}
+	return editableOpenAICompatibilityFromGroups(groups)
+}
+
+func editableOpenAICompatibilityFromGroups(groups []map[string]any) ([]OpenAICompatibility, error) {
+	entries := make([]OpenAICompatibility, 0, len(groups))
+	for _, group := range groups {
+		entry, err := decodeOpenAICompatibilityGroup(group)
+		if err != nil {
+			return nil, err
 		}
-		if matchedIdx < 0 {
-			for j := next; j < len(groups); j++ {
-				name, _ := groups[j]["name"].(string)
-				if strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(live.Name)) &&
-					openAICompatStoredGroupMatchesLive(groups[j], live) {
-					matchedIdx = j
-					break
-				}
-			}
-		}
-		if matchedIdx >= 0 {
-			provider := map[string]any{}
-			for field, value := range groups[matchedIdx] {
-				if field == "keys" {
-					field = "api-key-entries"
-				}
-				provider[field] = value
-			}
-			data, err := json.Marshal(provider)
-			if err != nil {
-				return nil, err
-			}
-			var entry OpenAICompatibility
-			if err := json.Unmarshal(data, &entry); err != nil {
-				return nil, fmt.Errorf("decode %s: %w", strings.Join(OPENAI_COMPATIBILITY_GROUPS_PATH, "."), err)
-			}
-			attachOpenAICompatRuntimeAuthIndexes(&entry, live)
-			// Preserve CPA's live Disabled state when runtime and stored views share the entry,
-			// while retaining the runtime projection for normalized endpoints and key indexes.
-			liveCopy := live
-			entry.runtimeView = &liveCopy
-			entries[i] = entry
-			next = matchedIdx + 1
-		}
+		entries = append(entries, entry)
 	}
 	return entries, nil
 }
 
-// attachOpenAICompatRuntimeAuthIndexes matches stored key entries to live
-// runtime auth indexes in forward order so duplicate stored keys never borrow
-// an earlier key's runtime identity.
-func attachOpenAICompatRuntimeAuthIndexes(entry *OpenAICompatibility, live OpenAICompatibility) {
-	nextLive := 0
-	for k := range entry.APIKeyEntries {
-		target := strings.TrimSpace(entry.APIKeyEntries[k].APIKey)
-		entry.APIKeyEntries[k].AuthIndex = ""
-		for j := nextLive; j < len(live.APIKeyEntries); j++ {
-			if strings.TrimSpace(live.APIKeyEntries[j].APIKey) == target {
-				entry.APIKeyEntries[k].AuthIndex = live.APIKeyEntries[j].AuthIndex
-				nextLive = j + 1
-				break
-			}
+func decodeOpenAICompatibilityGroup(group map[string]any) (OpenAICompatibility, error) {
+	provider := make(map[string]any, len(group))
+	for field, value := range group {
+		switch field {
+		case "auth_index", "auth-index":
+			continue
+		case "keys":
+			provider["api-key-entries"] = value
+		default:
+			provider[field] = value
 		}
 	}
+	data, err := json.Marshal(provider)
+	if err != nil {
+		return OpenAICompatibility{}, err
+	}
+	var entry OpenAICompatibility
+	if err := json.Unmarshal(data, &entry); err != nil {
+		return OpenAICompatibility{}, fmt.Errorf("decode %s: %w", strings.Join(OPENAI_COMPATIBILITY_GROUPS_PATH, "."), err)
+	}
+	if entry.AuthIndex == "" {
+		entry.AuthIndex = extractRawAuthIndex(group)
+	}
+	return entry, nil
 }
 
 func canonicalProviderEndpoint(raw string) string {
@@ -680,47 +638,6 @@ func isSameResolvedStoredKey(family ConfigKeyFamily, fields map[string]any, apiK
 	return resolve(storedURL) == resolve(baseURL)
 }
 
-func openAICompatStoredGroupMatchesLive(group map[string]any, live OpenAICompatibility) bool {
-	storedURLRaw, _ := group["base-url"].(string)
-	storedURL := canonicalProviderEndpoint(storedURLRaw)
-	liveURL := canonicalProviderEndpoint(live.BaseURL)
-	if storedURL != "" && liveURL != "" && storedURL != liveURL {
-		return false
-	}
-	liveKeys := make(map[string]struct{}, len(live.APIKeyEntries)+len(live.LegacyAPIKeys))
-	for _, entry := range live.APIKeyEntries {
-		if k := strings.TrimSpace(entry.APIKey); k != "" {
-			liveKeys[k] = struct{}{}
-		}
-	}
-	for _, k := range live.LegacyAPIKeys {
-		if trimmed := strings.TrimSpace(k); trimmed != "" {
-			liveKeys[trimmed] = struct{}{}
-		}
-	}
-	if len(liveKeys) == 0 {
-		return storedURL != "" && storedURL == liveURL
-	}
-	for _, rawKey := range []string{"keys", "api-key-entries"} {
-		list, ok := group[rawKey].([]any)
-		if !ok {
-			continue
-		}
-		for _, elem := range list {
-			obj, ok := elem.(map[string]any)
-			if !ok {
-				continue
-			}
-			keyStr, _ := obj["api-key"].(string)
-			if _, match := liveKeys[strings.TrimSpace(keyStr)]; match {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// UpdateOpenAICompatibility writes the OpenAI-compatible providers as v8
 // UpdateOpenAICompatibility writes the edited OpenAI-compatible providers as v8
 // groups, one per provider.
 func (c *Client) UpdateOpenAICompatibility(ctx context.Context, entries []OpenAICompatibility) error {
@@ -785,6 +702,7 @@ func openAICompatibilityGroups(entries []OpenAICompatibility) ([]map[string]any,
 			for _, rawKey := range rawKeys {
 				if key, ok := rawKey.(map[string]any); ok {
 					delete(key, "auth-index")
+					delete(key, "auth_index")
 					keys = append(keys, key)
 				}
 			}
@@ -795,6 +713,8 @@ func openAICompatibilityGroups(entries []OpenAICompatibility) ([]map[string]any,
 				keys = append(keys, map[string]any{"api-key": apiKey})
 			}
 		}
+		delete(group, "auth-index")
+		delete(group, "auth_index")
 		delete(group, "api-key-entries")
 		delete(group, "api-keys")
 		group["keys"] = keys

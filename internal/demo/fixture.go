@@ -760,14 +760,22 @@ func logTail(now time.Time) []string {
 }
 
 // configDocument is the gateway's configuration in the v8 layout, as CPA's v8
-// view renders a migrated file: the stored document without runtime fields, so
-// upstream groups carry no auth index. It describes a working gateway without
-// carrying a live secret, and the same document answers the JSON view, each
-// path of it and the YAML view, so they cannot drift.
+// view renders a migrated file. When includeAuthIndex is true, each upstream
+// key carries its runtime `auth_index` just as CPA v8.1.7+ injects on JSON
+// reads of `/v8/management/config` and `/v8/management/config/api-keys/<family>`.
+// YAML views leave `auth_index` absent.
 func configDocument() map[string]any {
-	upstreamGroups := map[string]any{"openai-compatibility": v8Groups("openai-compatibility", compatibilitySection())}
+	return buildConfigDocument(false)
+}
+
+func configDocumentWithAuthIndexes() map[string]any {
+	return buildConfigDocument(true)
+}
+
+func buildConfigDocument(includeAuthIndex bool) map[string]any {
+	upstreamGroups := map[string]any{"openai-compatibility": v8Groups("openai-compatibility", compatibilitySection(), includeAuthIndex)}
 	for _, family := range []string{"claude", "gemini", "codex"} {
-		upstreamGroups[family] = v8Groups(family, familySection(family))
+		upstreamGroups[family] = v8Groups(family, familySection(family), includeAuthIndex)
 	}
 	return map[string]any{
 		"config-version": 8,
@@ -798,10 +806,9 @@ func configDocument() map[string]any {
 	}
 }
 
-// v8Groups turns the v0 per-family entries into v8 provider groups the way CPA's
-// migration does: one group per entry, its key material under `keys`, and no
-// runtime auth index.
-func v8Groups(family string, entries []map[string]any) []map[string]any {
+// v8Groups turns the demo catalog entries into v8 provider groups. JSON reads
+// carry each key's runtime `auth_index`; stored YAML documents omit it.
+func v8Groups(family string, entries []map[string]any, includeAuthIndex bool) []map[string]any {
 	groups := make([]map[string]any, 0, len(entries))
 	for index, entry := range entries {
 		group := map[string]any{}
@@ -817,11 +824,23 @@ func v8Groups(family string, entries []map[string]any) []map[string]any {
 		}
 		keys := []map[string]any{}
 		if apiKey, ok := entry["api-key"].(string); ok {
-			keys = append(keys, map[string]any{"api-key": apiKey})
+			item := map[string]any{"api-key": apiKey}
+			if includeAuthIndex {
+				if authIndex, ok := entry["auth-index"].(string); ok && strings.TrimSpace(authIndex) != "" {
+					item["auth_index"] = authIndex
+				}
+			}
+			keys = append(keys, item)
 		}
 		if nested, ok := entry["api-key-entries"].([]map[string]any); ok {
 			for _, key := range nested {
-				keys = append(keys, map[string]any{"api-key": key["api-key"]})
+				item := map[string]any{"api-key": key["api-key"]}
+				if includeAuthIndex {
+					if authIndex, ok := key["auth-index"].(string); ok && strings.TrimSpace(authIndex) != "" {
+						item["auth_index"] = authIndex
+					}
+				}
+				keys = append(keys, item)
 			}
 		}
 		group["keys"] = keys

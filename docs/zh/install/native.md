@@ -1,6 +1,6 @@
 # 原生可执行文件
 
-[GitHub Releases](https://github.com/WizisCool/oh-my-cpa/releases) 为 Darwin（macOS）、Windows、Linux 与 FreeBSD 提供 **amd64** 与 **arm64** 预编译包（Unix 为 `.tar.gz`，Windows 为 `.zip`）。可执行文件已内嵌前端控制台与 IANA 时区库，无需安装 Node、Go 或 Docker，HTTPS 使用系统证书库；CPA 仍需独立安装（v8.0.0+）。Darwin 与 Windows 二进制未签名，请务必先核对 SHA-256 校验和。
+[GitHub Releases](https://github.com/WizisCool/oh-my-cpa/releases) 为 Darwin（macOS）、Windows、Linux 与 FreeBSD 提供 **amd64** 与 **arm64** 预编译包（Unix 为 `.tar.gz`，Windows 为 `.zip`）。可执行文件已内嵌前端控制台与 IANA 时区库，无需安装 Node、Go 或 Docker，HTTPS 使用系统证书库；CPA 仍需独立安装（v8.1.29+）。Darwin 与 Windows 二进制未签名，请务必先核对 SHA-256 校验和。
 
 以 Linux amd64 为例：
 

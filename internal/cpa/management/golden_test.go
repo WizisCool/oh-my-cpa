@@ -9,16 +9,16 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/testkit"
 )
 
-// keyGroupCase is the body of a key-group golden case: one family as the v8 file
-// stores it and the v0 runtime lists it, and the edits the console sends back.
+// keyGroupCase is the body of a key-group golden case: one family as CPA's v8
+// configuration endpoint returns it (with injected auth_index values) and the
+// edits the console sends back.
 type keyGroupCase struct {
-	Family  ConfigKeyFamily `json:"family"`
-	Stored  json.RawMessage `json:"stored"`
-	Runtime json.RawMessage `json:"runtime"`
+	Family ConfigKeyFamily `json:"family"`
+	Stored json.RawMessage `json:"stored"`
 	// Edits merge into the entry at each position as the console's form would send
 	// it: objects merge field by field, arrays element by element, and null clears.
 	Edits map[string]json.RawMessage `json:"edits"`
-	// Append adds entries after the runtime's, as a newly created key.
+	// Append adds entries after the stored ones, as a newly created key.
 	Append []json.RawMessage `json:"append"`
 }
 
@@ -33,7 +33,7 @@ func TestKeyGroupsGolden(t *testing.T) {
 		if err := json.Unmarshal(input.Body, &body); err != nil {
 			t.Fatalf("decode case body: %v", err)
 		}
-		gateway := &groupsGateway{family: string(body.Family), stored: string(body.Stored), runtime: string(body.Runtime)}
+		gateway := &groupsGateway{family: string(body.Family), stored: string(body.Stored)}
 		client := newGroupsClient(t, gateway)
 		read, err := client.EditableConfigAPIKeys(context.Background(), body.Family)
 		if err != nil {

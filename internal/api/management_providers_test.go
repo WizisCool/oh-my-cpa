@@ -192,14 +192,14 @@ func newProviderTestFixture(t *testing.T) providerTestFixture {
 		// A codex read followed later by a provider write is one read-modify-write
 		// window. Bracketing both here is what lets a test assert that two windows
 		// never overlap, which is the invariant that prevents a lost update.
-		isCodexRead := request.Method == http.MethodGet && (request.URL.Path == "/v0/management/codex-api-key" || request.URL.Path == "/v8/management/config/api-keys/codex")
+		isCodexRead := request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/api-keys/codex"
 		if isCodexRead || (request.Method == http.MethodPatch && request.URL.Path == "/v8/management/config") {
 			state.beginCodexSection()
 			defer state.endCodexSection()
 		}
 		// The read hook runs before the state lock is taken, so a test can slow a
 		// read without also blocking the write it is meant to race.
-		if request.Method == http.MethodGet && request.URL.Path == "/v0/management/codex-api-key" {
+		if isCodexRead {
 			state.runBeforeCodexRead()
 		}
 		state.mu.Lock()
@@ -235,11 +235,8 @@ func newProviderTestFixture(t *testing.T) providerTestFixture {
 			_ = json.NewDecoder(request.Body).Decode(&merge)
 			state.clientKeys = merge.Access.APIKeys
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
-		case path == "/v0/management/openai-compatibility" && request.Method == http.MethodGet:
-			_ = json.NewEncoder(writer).Encode(map[string]any{"openai-compatibility": state.oaiProviders})
-		case strings.HasSuffix(path, "-api-key") && request.Method == http.MethodGet && state.providerList(strings.TrimSuffix(strings.TrimPrefix(path, "/v0/management/"), "-api-key")) != nil:
-			family := strings.TrimSuffix(strings.TrimPrefix(path, "/v0/management/"), "-api-key")
-			_ = json.NewEncoder(writer).Encode(map[string]any{family + "-api-key": *state.providerList(family)})
+		case strings.HasPrefix(path, "/v0/management/"):
+			http.NotFound(writer, request)
 		default:
 			writer.WriteHeader(http.StatusOK)
 			_, _ = writer.Write([]byte(`{}`))
@@ -304,9 +301,9 @@ func TestManagementProviderListsReadConcurrentlyInRegistryOrder(t *testing.T) {
 	started := make(chan string, len(providerConfigFamilies)+1)
 	release := make(chan struct{})
 	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		path := strings.TrimPrefix(request.URL.Path, "/v0/management/")
-		if path == openAICompatibilityFamily || strings.HasSuffix(path, "-api-key") {
-			family := strings.TrimSuffix(path, "-api-key")
+		const prefix = "/v8/management/config/api-keys/"
+		if strings.HasPrefix(request.URL.Path, prefix) {
+			family := strings.TrimPrefix(request.URL.Path, prefix)
 			started <- family
 			if family == "codex" {
 				select {
@@ -315,14 +312,19 @@ func TestManagementProviderListsReadConcurrentlyInRegistryOrder(t *testing.T) {
 					return
 				}
 			}
+			writer.Header().Set("Content-Type", "application/json")
 			if family == openAICompatibilityFamily {
-				_, _ = writer.Write([]byte(`{"openai-compatibility":[{"name":"relay","base-url":"https://relay.test","api-key-entries":[{"api-key":"fixture-relay","auth-index":"relay-index"}]}]}`))
+				_, _ = writer.Write([]byte(`[{"name":"relay","base-url":"https://relay.test","keys":[{"api-key":"fixture-relay","auth_index":"relay-index"}]}]`))
 			} else {
-				_ = json.NewEncoder(writer).Encode(map[string]any{path: []map[string]any{{"api-key": "fixture-" + family, "auth-index": family + "-index", "base-url": "https://relay.test"}}})
+				_ = json.NewEncoder(writer).Encode([]map[string]any{{
+					"name":     family + "-1",
+					"base-url": "https://relay.test",
+					"keys":     []map[string]any{{"api-key": "fixture-" + family, "auth_index": family + "-index"}},
+				}})
 			}
 			return
 		}
-		_, _ = writer.Write([]byte(`[]`))
+		http.NotFound(writer, request)
 	}))
 	defer cpaServer.Close()
 	defer cancel()
@@ -416,7 +418,7 @@ func TestManagementProvidersEndpoints(t *testing.T) {
 	}
 }
 
-func TestManagementProviderListFallsBackWhenStoredGroupsFail(t *testing.T) {
+func TestManagementProviderListIsolatesFailedFamilySlices(t *testing.T) {
 	t.Parallel()
 	client, baseURL, state := startProviderTestServer(t)
 	state.mu.Lock()
@@ -424,13 +426,6 @@ func TestManagementProviderListFallsBackWhenStoredGroupsFail(t *testing.T) {
 		"codex":                   http.StatusBadGateway,
 		openAICompatibilityFamily: http.StatusServiceUnavailable,
 	}
-	state.codexProviders[0]["connection-pool"] = map[string]any{"enabled": true}
-	state.oaiProviders[0]["connection-pool"] = map[string]any{"enabled": true}
-	state.oaiProviders[0]["api-key-entries"] = []any{map[string]any{
-		"api-key":         "sk-provider-secret-key-1234",
-		"connection-pool": map[string]any{"enabled": true},
-	}}
-	delete(state.oaiProviders[0], "api-keys")
 	state.mu.Unlock()
 
 	resp, payload := getJSON(t, client, baseURL+"/omc/api/v1/management/providers?include_keys=true")
@@ -446,20 +441,12 @@ func TestManagementProviderListFallsBackWhenStoredGroupsFail(t *testing.T) {
 	ids := map[string]bool{}
 	for _, provider := range result.Providers {
 		ids[provider.ID] = true
-		if provider.ID != "codex-0" && provider.ID != "openai-compat-0" {
-			continue
-		}
-		if provider.ConnectionPool != nil && provider.ConnectionPool.Defaults != nil {
-			t.Fatalf("runtime fallback presented an unknown group pool for %s: %s", provider.ID, payload)
-		}
-		for _, key := range provider.KeyEntries {
-			if key.ConnectionPool != nil || key.EffectiveConnectionPool != nil {
-				t.Fatalf("runtime fallback presented effective pool values as key ownership for %s: %s", provider.ID, payload)
-			}
-		}
 	}
-	if !ids["codex-0"] || !ids["openai-compat-0"] {
-		t.Fatalf("runtime providers disappeared when stored groups were unavailable: %s", payload)
+	if !ids["claude-0"] || !ids["gemini-0"] || !ids["meta-0"] || !ids["xai-0"] {
+		t.Fatalf("healthy v8 provider families disappeared when other families failed: %s", payload)
+	}
+	if ids["codex-0"] || ids["openai-compat-0"] {
+		t.Fatalf("failed v8 families unexpectedly fell back to retired v0 routes: %s", payload)
 	}
 }
 

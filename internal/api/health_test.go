@@ -18,13 +18,13 @@ import (
 func TestHealthzLivenessAndReadinessPartitioning(t *testing.T) {
 	t.Parallel()
 	cpaOnline := true
-	isPreV8 := false
+	v8Disabled := false
 	fakeCPA := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if !cpaOnline {
 			writer.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		if isPreV8 && strings.HasPrefix(request.URL.Path, "/v8/") {
+		if v8Disabled && strings.HasPrefix(request.URL.Path, "/v8/") {
 			http.NotFound(writer, request)
 			return
 		}
@@ -106,23 +106,54 @@ func TestHealthzLivenessAndReadinessPartitioning(t *testing.T) {
 		t.Fatalf("unexpected degraded payload: %#v", body2)
 	}
 
-	// 2b. The gateway is replaced by one older than CPA v8: degraded, and named,
-	// because the console blocks itself on it. The cached v8 answer is dropped by
-	// the first v8 route that answers "missing", so the next poll re-probes.
+	// 2b. V8 management routes disappear (404): degraded and reported as
+	// disabled without probing /v0/management.
 	cpaOnline = true
-	isPreV8 = true
-	var bodyPreV8 map[string]any
+	v8Disabled = true
+	var bodyDisabled map[string]any
 	for range 2 {
-		respPreV8, err := http.Get(server.URL + "/api/healthz")
+		respDisabled, err := http.Get(server.URL + "/api/healthz")
 		if err != nil {
 			t.Fatal(err)
 		}
-		bodyPreV8 = map[string]any{}
-		_ = json.NewDecoder(respPreV8.Body).Decode(&bodyPreV8)
-		respPreV8.Body.Close()
+		bodyDisabled = map[string]any{}
+		_ = json.NewDecoder(respDisabled.Body).Decode(&bodyDisabled)
+		respDisabled.Body.Close()
 	}
-	if bodyPreV8["status"] != "degraded" || bodyPreV8["cpa_connected"] != false || bodyPreV8["cpa_management_api"] != "unsupported" {
-		t.Fatalf("unexpected pre-v8 payload: %#v", bodyPreV8)
+	if bodyDisabled["status"] != "degraded" || bodyDisabled["cpa_connected"] != false || bodyDisabled["cpa_management_api"] != "disabled" {
+		t.Fatalf("unexpected disabled payload: %#v", bodyDisabled)
+	}
+
+	// 2c. A distinct gateway answering a non-8 config-version is reported as
+	// unsupported so the console prompts for an upgrade.
+	unsupportedCPA := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/v8/management/config/config-version" {
+			_, _ = writer.Write([]byte("7"))
+			return
+		}
+		http.NotFound(writer, request)
+	}))
+	defer unsupportedCPA.Close()
+	if err := repo.UpsertInstance(context.Background(), domain.CPAInstance{
+		ID:                      "default",
+		Name:                    "Default",
+		BaseURL:                 unsupportedCPA.URL,
+		ManagementKeyCiphertext: ciphertext,
+		ManagementKeyNonce:      nonce,
+		CreatedAt:               now,
+		UpdatedAt:               now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	respUnsupported, err := http.Get(server.URL + "/api/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bodyUnsupported map[string]any
+	_ = json.NewDecoder(respUnsupported.Body).Decode(&bodyUnsupported)
+	respUnsupported.Body.Close()
+	if bodyUnsupported["status"] != "degraded" || bodyUnsupported["cpa_connected"] != false || bodyUnsupported["cpa_management_api"] != "unsupported" {
+		t.Fatalf("unexpected unsupported payload: %#v", bodyUnsupported)
 	}
 
 	// 3. Database down (fatal readiness failure -> 503)

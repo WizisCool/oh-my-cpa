@@ -10,25 +10,25 @@ import (
 	"time"
 )
 
-func TestConfigAPIKeysReadsEachFamilySection(t *testing.T) {
+func TestEditableConfigAPIKeysReadsEachV8FamilySection(t *testing.T) {
 	t.Parallel()
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		switch request.URL.Path {
-		case "/v0/management/meta-api-key":
-			_, _ = writer.Write([]byte(`{"meta-api-key":[{"api-key":"meta-key","auth-index":"m1","base-url":"https://api.meta.ai/v1"}]}`))
-		case "/v0/management/claude-api-key":
-			_, _ = writer.Write([]byte(`{"claude-api-key":null}`))
-		case "/v0/management/gemini-api-key":
-			_, _ = writer.Write([]byte(`{"gemini-api-key":[]}`))
-		case "/v0/management/codex-api-key":
-			// A gateway that omits an empty family has said nothing about it;
-			// that is not an error and must not fail a reader that walks every
-			// family at once.
-			_, _ = writer.Write([]byte(`{}`))
+		case "/v8/management/config/api-keys/meta":
+			_, _ = writer.Write([]byte(`[{"name":"meta-1","base-url":"https://api.meta.ai/v1","keys":[{"api-key":"meta-key","auth_index":"m1"}]}]`))
+		case "/v8/management/config/api-keys/claude":
+			_, _ = writer.Write([]byte(`null`))
+		case "/v8/management/config/api-keys/gemini":
+			_, _ = writer.Write([]byte(`[]`))
+		case "/v8/management/config/api-keys/codex":
+			// CPA v8 reports an unset family as 404 {"error":"not_found"}; that is
+			// not an error and normalizes to an empty slice.
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte(`{"error":"not_found"}`))
 		default:
 			writer.WriteHeader(http.StatusNotFound)
-			_, _ = writer.Write([]byte(`{"error":"not found"}`))
+			_, _ = writer.Write([]byte(`{"error":"unknown_route"}`))
 		}
 	}))
 	defer server.Close()
@@ -39,18 +39,25 @@ func TestConfigAPIKeysReadsEachFamilySection(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	entries, err := client.ConfigAPIKeys(ctx, ConfigFamilyMeta)
+	entries, err := client.EditableConfigAPIKeys(ctx, ConfigFamilyMeta)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 1 || entries[0].APIKey != "meta-key" || entries[0].AuthIndex != "m1" {
 		t.Fatalf("meta entries = %#v", entries)
 	}
+	// Ensure injected auth_index never leaks into unmodelled extras on round-trip.
+	encoded, err := json.Marshal(entries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), `"auth_index"`) {
+		t.Fatalf("auth_index leaked into ConfigAPIKey wire extras: %s", encoded)
+	}
 
-	// Both "null" and "[]" mean a family with no credentials; neither is an
-	// error, and both normalize to an empty list rather than a nil slice.
+	// Null, empty array, and v8 not_found all normalize to an empty non-nil slice.
 	for _, family := range []ConfigKeyFamily{ConfigFamilyClaude, ConfigFamilyGemini, ConfigFamilyCodex} {
-		entries, err := client.ConfigAPIKeys(ctx, family)
+		entries, err := client.EditableConfigAPIKeys(ctx, family)
 		if err != nil {
 			t.Fatalf("%s: %v", family, err)
 		}
@@ -64,14 +71,13 @@ func TestConfigAPIKeysReadsEachFamilySection(t *testing.T) {
 	}
 }
 
-func TestConfigAPIKeysReportsAMissingFamilyAsAMissingCapability(t *testing.T) {
+func TestEditableConfigAPIKeysReportsAMissingFamilyAsAMissingCapability(t *testing.T) {
 	t.Parallel()
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		// A CPA release older than the family answers 404, which the console has
-		// to read as "this gateway does not have it" rather than as an empty or
-		// broken credential list.
+		// A plain 404 (not CPA's {"error":"not_found"} unset-path marker) indicates
+		// a missing endpoint/capability rather than an empty configured family.
 		writer.WriteHeader(http.StatusNotFound)
-		_, _ = writer.Write([]byte(`{"error":"not found"}`))
+		_, _ = writer.Write([]byte(`{"error":"route missing"}`))
 	}))
 	defer server.Close()
 
@@ -79,7 +85,7 @@ func TestConfigAPIKeysReportsAMissingFamilyAsAMissingCapability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = client.ConfigAPIKeys(context.Background(), ConfigFamilyMeta)
+	_, err = client.EditableConfigAPIKeys(context.Background(), ConfigFamilyMeta)
 	if err == nil {
 		t.Fatal("expected an error for a missing family")
 	}

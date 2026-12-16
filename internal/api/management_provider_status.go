@@ -254,8 +254,8 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 	if spec, ok := lookupProviderConfigFamily(req.Family); ok {
 		domain := statecoord.DomainKey(stateDomainProviderFamilyPrefix + string(spec.Family))
 		version, err := h.mutateCoordinatorWithAudit(request, domain, "provider.toggle_status", "provider", targetID, details, func(state *projectedConfigState) error {
-			if state.RuntimeOnlyFam[spec.Family] {
-				return errRuntimeOnlyProviderSlice
+			if state.FailedProviderFamilies[spec.Family] {
+				return errProviderToggleFallbackSync
 			}
 			entries := state.ConfigFamilies[spec.Family]
 			if req.Index >= len(entries) {
@@ -280,7 +280,7 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			}
 			return nil
 		})
-		if errors.Is(err, errRuntimeOnlyProviderSlice) {
+		if errors.Is(err, errProviderToggleFallbackSync) {
 			return 0, false, nil
 		}
 		if err == nil {
@@ -291,8 +291,8 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 
 	if req.Family == openAICompatibilityFamily {
 		version, err := h.mutateCoordinatorWithAudit(request, stateDomainOpenAICompat, "provider.toggle_status", "provider", targetID, details, func(state *projectedConfigState) error {
-			if state.OpenAIRuntime {
-				return errRuntimeOnlyProviderSlice
+			if state.OpenAISliceFailed {
+				return errProviderToggleFallbackSync
 			}
 			if req.Index >= len(state.OpenAICompat) {
 				return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
@@ -314,7 +314,7 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 					}
 				}
 				if sameNameCount > 1 {
-					return errRuntimeOnlyProviderSlice
+					return errProviderToggleFallbackSync
 				}
 			}
 			state.OpenAICompat[req.Index].Disabled = req.Disabled
@@ -338,7 +338,7 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			}
 			return nil
 		})
-		if errors.Is(err, errRuntimeOnlyProviderSlice) {
+		if errors.Is(err, errProviderToggleFallbackSync) {
 			return 0, false, nil
 		}
 		if err == nil {

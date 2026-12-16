@@ -13,14 +13,6 @@ import (
 	"sync/atomic"
 )
 
-func (c *Client) OpenAICompatibility(ctx context.Context) (OpenAICompatibilityResponse, error) {
-	var response OpenAICompatibilityResponse
-	if _, err := c.getV0JSON(ctx, "/openai-compatibility", &response); err != nil {
-		return OpenAICompatibilityResponse{}, err
-	}
-	return response, nil
-}
-
 // CLIENT_KEYS_PATH is where v8 keeps the client authentication keys.
 var CLIENT_KEYS_PATH = []string{"access", "api-keys"}
 
@@ -55,14 +47,10 @@ func (c *Client) UpdateClientAPIKeys(ctx context.Context, keys []string) error {
 	return c.ApplyConfigChanges(WithBackupReason(ctx, BackupReasonClientKeys), []ConfigChange{{Path: CLIENT_KEYS_PATH, Value: keys}})
 }
 
-type OpenAICompatibilityResponse struct {
-	Entries []OpenAICompatibility `json:"openai-compatibility"`
-}
-
 type OpenAICompatibility struct {
-	runtimeView    *OpenAICompatibility
 	ConnectionPool *ConnectionPoolConfig `json:"connection-pool,omitempty"`
 	Name           string                `json:"name"`
+	AuthIndex      string                `json:"auth-index,omitempty"`
 	Disabled       bool                  `json:"disabled"`
 	Prefix         string                `json:"prefix,omitempty"`
 	Priority       *int                  `json:"priority,omitempty"`
@@ -133,6 +121,7 @@ func (o *OpenAICompatibility) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
+	extra = promoteAuthIndexExtra(extra, &fields.AuthIndex)
 	*o = OpenAICompatibility(fields)
 	o.extra = extra
 	return nil
@@ -172,6 +161,7 @@ func (e *APIKeyEntry) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
+	extra = promoteAuthIndexExtra(extra, &fields.AuthIndex)
 	*e = APIKeyEntry(fields)
 	e.extra = extra
 	return nil
@@ -413,20 +403,20 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 	// lookup and any uncached per-credential reads.
 	familyEntries := make([][]ConfigAPIKey, len(ConfigKeyFamilies))
 	familyErrs := make([]error, len(ConfigKeyFamilies))
-	var oaiResp OpenAICompatibilityResponse
+	var oaiEntries []OpenAICompatibility
 	var oaiErr error
 	var configWG sync.WaitGroup
 	for idx, family := range ConfigKeyFamilies {
 		configWG.Add(1)
 		go func(i int, fam ConfigKeyFamily) {
 			defer configWG.Done()
-			familyEntries[i], familyErrs[i] = c.ConfigAPIKeys(ctx, fam)
+			familyEntries[i], familyErrs[i] = c.EditableConfigAPIKeys(ctx, fam)
 		}(idx, family)
 	}
 	configWG.Add(1)
 	go func() {
 		defer configWG.Done()
-		oaiResp, oaiErr = c.OpenAICompatibility(ctx)
+		oaiEntries, oaiErr = c.EditableOpenAICompatibility(ctx)
 	}()
 
 	if authErr != nil {
@@ -448,7 +438,7 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 			if file.Disabled {
 				continue
 			}
-			aliasReadSeq := c.runtimeConfigReadSeq()
+			aliasReadSeq := c.configReadSeq()
 			stored, aliasMeta, aliasErr := c.oauthModelAliasesWithMeta(ctx)
 			if aliasErr != nil {
 				errs = append(errs, fmt.Errorf("oauth model aliases: %w", aliasErr))
@@ -694,7 +684,7 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 			for _, model := range entry.Models {
 				identities = append(identities, model.Name, model.Alias)
 			}
-			addProvider(ConfiguredModelProvider{ID: fmt.Sprintf("%s-%d", family, entryIndex), Family: string(family), Prefix: entry.Prefix, EndpointHost: pricingEndpointHost(entry.BaseURL), Channel: string(family), Priority: priorityOf(entry.Priority), Routes: configuredModelRoutes(entry.Models, entry.Prefix), ExcludedModels: entry.ExcludedModels}, identities)
+			addProvider(ConfiguredModelProvider{ID: fmt.Sprintf("%s-%d", family, entryIndex), Family: string(family), Prefix: entry.Prefix, EndpointHost: pricingEndpointHost(entry.ProviderRuntimeView().BaseURL), Channel: string(family), Priority: priorityOf(entry.Priority), Routes: configuredModelRoutes(entry.Models, entry.Prefix), ExcludedModels: entry.ExcludedModels}, identities)
 			for _, m := range entry.Models {
 				name := strings.TrimSpace(m.Name)
 				if name != "" {
@@ -711,7 +701,7 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 	if oaiErr != nil {
 		errs = append(errs, fmt.Errorf("openai-compatibility: %w", oaiErr))
 	} else {
-		for entryIndex, entry := range oaiResp.Entries {
+		for entryIndex, entry := range oaiEntries {
 			if entry.Disabled {
 				continue
 			}

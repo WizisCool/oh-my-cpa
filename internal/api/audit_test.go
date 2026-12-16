@@ -34,9 +34,11 @@ func startAuditTestEnvironment(t *testing.T) (*http.Client, string, *repository.
 		case strings.HasPrefix(path, "/v8/management/observability/logs") && request.Method == http.MethodDelete:
 			writer.WriteHeader(http.StatusOK)
 			_, _ = writer.Write([]byte(`{"status":"cleared"}`))
-		case path == "/v0/management/config.yaml":
-			_, _ = writer.Write([]byte("config-version: 8\n"))
 		case path == "/v8/management/config.yaml" && request.Method == http.MethodGet:
+			if request.URL.Query().Get("raw") == "true" || request.URL.Query().Get("raw") == "1" {
+				_, _ = writer.Write([]byte("config-version: 8\n"))
+				return
+			}
 			writer.Header().Set("Content-Type", "text/plain")
 			_, _ = writer.Write([]byte("api_key: secret-config-yaml\n"))
 		case strings.HasPrefix(path, "/v8/management/config") && request.Method != http.MethodGet:
@@ -45,9 +47,6 @@ func startAuditTestEnvironment(t *testing.T) (*http.Client, string, *repository.
 		case strings.HasPrefix(path, "/v8/management/observability/logs/errors/"):
 			writer.Header().Set("Content-Type", "text/plain")
 			_, _ = writer.Write([]byte("log error payload with Authorization: Bearer secret-err-log"))
-		case strings.HasPrefix(path, "/v0/management/request-log"):
-			writer.Header().Set("Content-Type", "text/plain")
-			_, _ = writer.Write([]byte("request log payload with secret-request-log"))
 		default:
 			writer.WriteHeader(http.StatusOK)
 			_, _ = writer.Write([]byte(`{}`))

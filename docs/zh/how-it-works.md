@@ -22,7 +22,7 @@ Oh My CPA（OMC）是 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI
 | 端口 | `8317` | `8080` |
 | 客户端是否依赖 | 是 | 否：OMC 停止时客户端照常工作 |
 
-OMC 要求 CPA v8.0.0 及以上。它按能力探测网关支持的功能，而不是依据版本号猜测；读写范围见 [CPA 集成契约](cpa-v8-compat.md)。
+OMC 要求 CPA v8.1.29 及以上。它按能力探测网关支持的功能，而不是依据版本号猜测；读写范围见 [CPA 集成契约](cpa-v8-compat.md)。
 
 ## 两把密钥
 
