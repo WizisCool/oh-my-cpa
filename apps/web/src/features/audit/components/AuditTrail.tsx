@@ -1,5 +1,5 @@
 import { translateOr } from '../../../shared/i18n/catalog';
-import { FilterDisclosure } from '../../../shared/components/common/FilterDisclosure';
+import { ClearFiltersButton, FilterDisclosure } from '../../../shared/components/common/FilterDisclosure';
 import { useTimeZone } from '../../../shared/utils/TimeZoneProvider';
 import React from 'react';
 import { Select } from '@/shared/components/ui/select';
@@ -327,27 +327,23 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
     },
   ];
 
+  const exportButton = (
+    <ToolButton
+      icon={<DownloadOutlined />}
+      label={t('audit.export')}
+      tooltip={t('audit.export_hint')}
+      loading={isExporting}
+      onClick={() => void onExport()}
+    />
+  );
+  const clearFilters = () => {
+    setSearchDraft('');
+    update({ categories: [], outcome: 'all', search: '', range: 'all' });
+  };
+
   return (
     <>
-      <PageHeader
-        title={title}
-        mobileActions={(
-          <>
-            <Button icon={<DownloadOutlined />} loading={isExporting} onClick={() => void onExport()}>{t('audit.export')}</Button>
-          </>
-        )}
-        actions={(
-          <>
-            <ToolButton
-              icon={<DownloadOutlined />}
-              label={t('audit.export')}
-              tooltip={t('audit.export_hint')}
-              loading={isExporting}
-              onClick={() => void onExport()}
-            />
-          </>
-        )}
-      />
+      <PageHeader title={title} actions={!isPhone && exportButton} />
 
       <StatTiles
         className={styles['audit-stats']}
@@ -371,10 +367,15 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
           value={searchDraft}
           onChange={setSearchDraft}
         />
-        <FilterDisclosure activeLabel={[
-          category ? translateOr(t, `audit.cat.${category}`, category) : '',
-          filters.range !== 'all' ? t(`audit.range_${filters.range}`) : '',
-        ]}>
+        <FilterDisclosure
+          activeLabel={[
+            category ? translateOr(t, `audit.cat.${category}`, category) : '',
+            filters.range !== 'all' ? t(`audit.range_${filters.range}`) : '',
+          ]}
+          clear={isFiltered && (
+            <ClearFiltersButton className={styles['clear-filters']} label={t('audit.clear_filters')} onClick={clearFilters} />
+          )}
+        >
           <Select
             className={styles['audit-category']}
             value={category ?? 'all'}
@@ -398,7 +399,6 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
               same choice as a select sharing that row. */}
           {isPhone ? (
             <Select
-              className={styles['audit-range']}
               value={filters.range}
               aria-label={t('audit.range_label')}
               options={RANGES.map((range) => ({ value: range, label: t(range === 'all' ? 'audit.range_all_time' : `audit.range_${range}`) }))}
@@ -412,12 +412,8 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
               onChange={(value) => update({ range: value as AuditRange })}
             />
           )}
-          {isFiltered && (
-            <Button variant="link" className={styles['clear-filters']} onClick={() => update({ categories: [], outcome: 'all', search: '', range: 'all' })}>
-              {t('audit.clear_filters')}
-            </Button>
-          )}
         </FilterDisclosure>
+        {isPhone && exportButton}
       </Toolbar>
 
       {isBlocked && (

@@ -1,11 +1,11 @@
 import type { MessageKey } from '../../shared/i18n/catalog';
-import { FilterDisclosure } from '../../shared/components/common/FilterDisclosure';
+import { ClearFiltersButton, FilterDisclosure } from '../../shared/components/common/FilterDisclosure';
 import React, { useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Select } from '@/shared/components/ui/select';
 import { Button } from '@/shared/components/ui/button';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { PlusOutlined } from '../../shared/components/icons';
+import { ArrowDownOutlined, PlusOutlined } from '../../shared/components/icons';
 import { PageHeader } from '../../shared/components/common/PageHeader';
 import { RefreshButton } from '../../shared/components/common/RefreshButton';
 import { StatTiles } from '../../shared/components/common/StatTiles';
@@ -436,6 +436,7 @@ export const ApiConnectionsPage: React.FC = () => {
     ...PROVIDER_FAMILIES.map((family) => family.id),
     ...Object.keys(overview.familyCounts).filter((family) => !lookupProviderFamily(family)),
   ].filter((family) => family === filters.family || (overview.familyCounts[family] ?? 0) > 0);
+  const selectedFamilyLabel = filters.family === 'all' ? undefined : familyDisplayNames[filters.family] ?? filters.family;
 
   const rateTone = successRateTone(windowTotals?.successRate);
 
@@ -505,15 +506,19 @@ export const ApiConnectionsPage: React.FC = () => {
           />
           <FilterDisclosure
             activeLabel={[
-              filters.family !== 'all' && (familyDisplayNames[filters.family] ?? filters.family),
-              apiConnectionOrder.sort !== 'custom' && t(SORT_LABELS[apiConnectionOrder.sort]),
+              selectedFamilyLabel,
+              apiConnectionOrder.sort !== 'custom' && { label: t(SORT_LABELS[apiConnectionOrder.sort]), icon: <ArrowDownOutlined /> },
             ]}
+            clear={isFiltered && (
+              <ClearFiltersButton size="sm" label={t('pro.clear_filters')} onClick={() => setFilters(DEFAULT_API_CONNECTION_FILTERS)} />
+            )}
           >
             <Select
               className={styles['api-connection-family-filter']}
               value={filters.family}
               aria-label={t('pro.family_filter')}
               popupMatchSelectWidth={false}
+              labelRender={isPhone && selectedFamilyLabel ? () => selectedFamilyLabel : undefined}
               onChange={(family: string) => updateFilters({ family })}
               options={[
                 { value: 'all', label: t('pro.family_all') },
@@ -546,11 +551,6 @@ export const ApiConnectionsPage: React.FC = () => {
               options={(Object.keys(SORT_LABELS) as ApiConnectionSortKey[]).map((sort) => ({ value: sort, label: t(SORT_LABELS[sort]) }))}
               data-testid="api-connection-sort"
             />
-            {isFiltered && (
-              <Button variant="link" size="sm" onClick={() => setFilters(DEFAULT_API_CONNECTION_FILTERS)}>
-                {t('pro.clear_filters')}
-              </Button>
-            )}
           </FilterDisclosure>
           {/* The window's totals over every configured connection, whatever the filters show: the
               line answers "how busy is the gateway's apiConnection pool", not "how busy is this view". */}

@@ -1010,9 +1010,19 @@
     padding: 12px;
   }
 
-  .source-select {
+  .store-toolbar {
+    gap: 8px;
+  }
+
+  .store-toolbar .search {
     flex: 1 1 0;
+    max-width: none;
     min-width: 0;
+  }
+
+  .tag-filter {
+    min-width: 0;
+    max-width: 100%;
   }
 
   .config-hero {

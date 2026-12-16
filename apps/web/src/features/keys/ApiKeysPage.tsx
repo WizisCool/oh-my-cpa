@@ -24,6 +24,7 @@ import { SummaryStrip } from '../../shared/components/common/SummaryStrip';
 import styles from './ApiKeysPage.module.css';
 import { LoadFailure, Notice, useToast } from '../../shared/components/feedback';
 import { SearchInput } from '../../shared/components/common/SearchInput';
+import { ClearFiltersButton } from '../../shared/components/common/FilterDisclosure';
 import { Toolbar } from '../../shared/components/common/Toolbar';
 import { StatTiles } from '../../shared/components/common/StatTiles';
 import { StatusLabel, type StatusTone } from '../../shared/components/common/StatusLabel';
@@ -499,9 +500,12 @@ export const ApiKeysPage: React.FC = () => {
             onChange={setSearchQuery}
           />
           {isFiltered && (
-            <Button variant="link" size="sm" onClick={() => { setSearchQuery(''); setUseFilter('all'); }}>
-              {t('pro.clear_filters')}
-            </Button>
+            <ClearFiltersButton
+              size="sm"
+              className={styles['clear-filters']}
+              label={t('pro.clear_filters')}
+              onClick={() => { setSearchQuery(''); setUseFilter('all'); }}
+            />
           )}
           {/* The window's totals over every key, whatever the filters show: the line answers "how
               busy is the gateway's front door", not "how busy is this view". */}

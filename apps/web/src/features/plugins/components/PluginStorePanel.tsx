@@ -41,7 +41,7 @@ import { cn } from '@/shared/lib/utils';
 import { SectionHeading } from '../../../shared/components/common/SectionHeading';
 import { BrandArtwork } from '../../../shared/components/common/BrandArtwork';
 import { Count } from '../../../shared/components/common/Count';
-import { FilterDisclosure } from '../../../shared/components/common/FilterDisclosure';
+import { ClearFiltersButton, FilterDisclosure } from '../../../shared/components/common/FilterDisclosure';
 import { useIsPhoneViewport } from '../../../shared/hooks/useIsPhoneViewport';
 import { usePrefersReducedMotion } from '../../../shared/hooks/usePrefersReducedMotion';
 import { useViewSearchParams, type ViewChangeOptions } from '../../../shared/hooks/useViewSearchParams';
@@ -112,7 +112,6 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
   // opened registry, a tag, a status - instead of leaving the store; a search typed out is one step.
   const [params, setParams] = useViewSearchParams();
   const { query, filter, tag, source } = React.useMemo(() => readStoreView(params), [params]);
-  const facet = source ?? ALL_SOURCES;
   const changeView = React.useCallback((patch: Partial<StoreView>, options?: ViewChangeOptions) => {
     setParams((current) => writeStoreView(current, { ...readStoreView(current), ...patch }), options);
   }, [setParams]);
@@ -145,7 +144,6 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
   }, [dealtSource, isMotionReduced]);
 
   const entries = React.useMemo(() => store?.plugins ?? [], [store]);
-  const counts = React.useMemo(() => storeFilterCounts(entries), [entries]);
   const visible = React.useMemo(() => filterStorePlugins(entries, filteredQuery, filter, lang, tag), [entries, filteredQuery, filter, lang, tag]);
   const sections = React.useMemo(() => storeSections(store, visible), [store, visible]);
   // Every source the store has, whatever a search leaves of it: a narrowed-away source stays chosen.
@@ -153,7 +151,17 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
   const isNarrowed = filteredQuery.trim() !== '' || filter !== 'all' || tag !== undefined;
   const narrowing = `${filteredQuery}\u0000${filter}\u0000${tag ?? ''}`;
   // A registry that is no longer read cannot stay chosen.
-  const activeFacet = facet === ALL_SOURCES || allSections.some((section) => section.sourceId === facet) ? facet : ALL_SOURCES;
+  const activeSection = allSections.find((section) => section.sourceId === source);
+  const activeFacet = activeSection?.sourceId ?? ALL_SOURCES;
+  const visibleEntries = activeSection
+    ? sections.find((section) => section.sourceId === activeFacet)?.entries ?? []
+    : visible;
+  // Each status counts matches in the chosen source before the status itself is applied.
+  const counts = React.useMemo(() => storeFilterCounts(
+    filter === 'all'
+      ? visibleEntries
+      : filterStorePlugins(activeSection?.entries ?? entries, filteredQuery, 'all', lang, tag),
+  ), [activeSection, entries, filter, filteredQuery, lang, tag, visibleEntries]);
   // One registry in view is the operator's own choice, and it is drawn whole.
   const isSourceChosen = activeFacet !== ALL_SOURCES;
   // A deal is the answer to the one click that opened the registry; a later search or another source
@@ -200,12 +208,6 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
     return section.kind === 'official' ? t('plugin.source_official') : section.name;
   };
 
-  const activeSection = allSections.find((section) => section.sourceId === activeFacet);
-  const activeLabels = [
-    activeSection ? sourceLabel(activeSection) : '',
-    filter !== 'all' ? filterLabels[filter] : '',
-    tag ?? '',
-  ].filter(Boolean);
   const clearFilters = () => {
     changeView({ query: '', filter: 'all', tag: undefined, source: undefined });
   };
@@ -248,18 +250,31 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
       </FilterTransition>
     );
   };
-  const isEmpty = (activeFacet === ALL_SOURCES ? visible.length : sections.find((section) => section.sourceId === activeFacet)?.entries.length ?? 0) === 0;
+  const isEmpty = visibleEntries.length === 0;
 
   return (
     <div ref={storeRef} className={styles.store} data-plugin-panel="store">
-      <Toolbar end={<RefreshButton onRefresh={onRefresh} isRefreshing={isRefreshing} disabled={isRefreshing} />}>
+      <Toolbar className={styles['store-toolbar']} end={<RefreshButton onRefresh={onRefresh} isRefreshing={isRefreshing} disabled={isRefreshing} />}>
         <SearchInput
           className={styles.search}
           value={query}
           onChange={setQuery}
           label={t('plugin.search_store')}
         />
-        <FilterDisclosure activeLabel={activeLabels}>
+        <FilterDisclosure
+          activeLabel={[
+            activeSection && sourceLabel(activeSection),
+            filter !== 'all' && filterLabels[filter],
+          ]}
+          actions={tag && (
+            <button type="button" className={styles['tag-filter']} onClick={() => setTag(undefined)} aria-label={t('plugin.tag_filter_clear', { tag })}>
+              <TagOutlined /><span className="glyph-label truncate">{tag}</span><CloseOutlined />
+            </button>
+          )}
+          clear={(isNarrowed || isSourceChosen) && (
+            <ClearFiltersButton size="sm" className={styles['show-all']} label={t('plugin.clear_filters')} onClick={clearFilters} />
+          )}
+        >
           {allSections.length > 1 && (
             <Select
               className={styles['source-select']}
@@ -298,16 +313,6 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
               aria-label={t('plugin.filter_label')}
               options={filterOptions}
             />
-          )}
-          {tag && (
-            <button type="button" className={styles['tag-filter']} onClick={() => setTag(undefined)} aria-label={t('plugin.tag_filter_clear', { tag })}>
-              <TagOutlined /><span className="glyph-label">{tag}</span><CloseOutlined />
-            </button>
-          )}
-          {(isNarrowed || activeFacet !== ALL_SOURCES) && (
-            <Button variant="link" size="sm" className={styles['show-all']} onClick={clearFilters}>
-              {t('plugin.clear_filters')}
-            </Button>
           )}
         </FilterDisclosure>
       </Toolbar>

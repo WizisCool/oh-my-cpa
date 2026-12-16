@@ -61,15 +61,14 @@
 
 @media (max-width: 640px) {
   .api-connection-search {
-    width: 100%;
-  }
-
-  .api-connection-family-filter,
-  .api-connection-sort {
-    flex: 1 1 140px;
+    flex-basis: 100%;
+    max-width: none;
   }
 
   .window-summary {
+    flex: 1 1 0;
+    min-width: 0;
+    column-gap: 8px;
     margin-left: 0;
   }
 }

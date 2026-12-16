@@ -45,13 +45,19 @@
 
 @media (max-width: 640px) {
   .search {
-    width: 100%;
+    flex-basis: 100%;
+    max-width: none;
   }
 
-  /* The summary line is a link's height, so "Clear filters" can join it without growing it. */
   .window-summary {
-    min-height: 28px;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 32px;
     margin-left: 0;
+  }
+
+  .clear-filters {
+    order: 1;
   }
 }
 
