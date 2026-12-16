@@ -268,7 +268,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     labelKey: 'cfg.grp_network_flags',
     descKey: 'cfg.grp_network_flags_desc',
     variant: 'settings-list',
-    fieldIds: ['disableImageGeneration', 'gptImage2BaseModel', 'videoResultAuthCacheTTL', 'forceModelPrefix', 'passthroughHeaders', 'disableCooling', 'saveCooldownStatus', 'wsAuth'],
+    fieldIds: ['disableImageGeneration', 'gptImage2BaseModel', 'videoResultAuthCacheTTL', 'codexVideo', 'forceModelPrefix', 'passthroughHeaders', 'disableCooling', 'saveCooldownStatus', 'wsAuth'],
   },
 
   // ── 3. Logging & diagnostics ──────────────────────────────────────────────
@@ -1004,6 +1004,16 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'string',
     placeholder: '3h',
     keywords: ['video', 'ttl', 'cache'],
+  },
+  {
+    id: 'codexVideo',
+    sectionId: 'network',
+    labelKey: 'cfg.f_codex_video',
+    descKey: 'cfg.f_codex_video_desc',
+    yamlPath: ['multimedia', 'codex-video'],
+    type: 'switch',
+    defaultValue: false,
+    keywords: ['codex', 'video', 'mp4', 'files', 'experimental'],
   },
   {
     id: 'saveCooldownStatus',

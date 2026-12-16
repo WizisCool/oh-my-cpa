@@ -335,10 +335,16 @@ describe('ConfigOutline', () => {
   });
 });
 
-function ConfigServiceDraft({ searchQuery = '' }: { searchQuery?: string }) {
+function ConfigServiceDraft({
+  searchQuery = '',
+  groupId = 'grp_service',
+}: {
+  searchQuery?: string;
+  groupId?: string;
+}) {
   const draft = useConfigDraft();
   const t = useT();
-  const serviceGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_service')!;
+  const serviceGroup = CONFIG_GROUPS.find((group) => group.id === groupId)!;
   return (
     <div>
       <output data-testid="service-draft">{draft.rawYaml}</output>
@@ -1123,6 +1129,59 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
       expect(document.getElementById('desc-kvStoreSyncMode')?.classList.contains('is-warn')).toBe(true);
       expect(screen.getByRole('button', { name: 'More info: Local KV sync mode' })).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'More info: Port' })).toBeNull();
+    } finally {
+      client.clear();
+    }
+  });
+
+  it('keeps Codex video reads caveats in InfoHint while off and surfaces an inline warning when enabled', async () => {
+    const initialYaml = 'server:\n  port: 8317\n';
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'rev-1',
+      safe_yaml: initialYaml,
+      stored_layout: 'v8',
+    });
+
+    function SearchableNetworkFlagsDraft() {
+      const [query, setQuery] = React.useState('');
+      return (
+        <>
+          <input
+            aria-label="Filter config fields"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <ConfigServiceDraft groupId="grp_network_flags" searchQuery={query} />
+        </>
+      );
+    }
+
+    try {
+      renderWithOmc(<SearchableNetworkFlagsDraft />, { client, isStrict: true });
+      const toggle = await screen.findByRole('switch', { name: 'Codex video reads' });
+
+      // While off, protocol caveats live in InfoHint with no inline warning.
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      expect(document.getElementById('desc-codexVideo')).toBeNull();
+      expect(screen.getByRole('button', { name: 'More info: Codex video reads' })).toBeTruthy();
+
+      // Enabling the toggle reveals the recording-transfer warning visibly inline and binds aria-describedby.
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
+      const warn = document.getElementById('desc-codexVideo');
+      expect(warn?.classList.contains('is-warn')).toBe(true);
+      expect(warn?.getAttribute('role')).toBe('status');
+      expect(warn?.textContent).toContain('selected direct Codex OAuth account');
+      expect(toggle.getAttribute('aria-describedby')).toBe('desc-codexVideo');
+
+      // Searching a description-only term ("MP4") while enabled shows both the matched hint and active warning.
+      fireEvent.change(screen.getByLabelText('Filter config fields'), { target: { value: 'MP4' } });
+      expect(document.getElementById('match-codexVideo')?.textContent).toContain('MP4');
+      expect(document.getElementById('desc-codexVideo')?.classList.contains('is-warn')).toBe(true);
+      expect(toggle.getAttribute('aria-describedby')).toBe('match-codexVideo desc-codexVideo');
+      expect(screen.queryByRole('button', { name: 'More info: Codex video reads' })).toBeNull();
     } finally {
       client.clear();
     }

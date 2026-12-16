@@ -873,6 +873,75 @@ test('Claude upstream request compression sits beside server-side-fallback, has 
   assert.equal(bareDraft.toString(), bareServer.toString());
 });
 
+test('Codex video reads sits beside video-result-auth-cache-ttl, invents no sibling key, and writes multimedia.codex-video', () => {
+  const codexVideoField = field('codexVideo');
+  assert.equal(codexVideoField.sectionId, 'network');
+  assert.equal(codexVideoField.type, 'switch');
+  assert.equal(codexVideoField.defaultValue, false);
+  assert.equal(codexVideoField.labelKey, 'cfg.f_codex_video');
+  assert.equal(codexVideoField.descKey, 'cfg.f_codex_video_desc');
+  assert.deepEqual(codexVideoField.yamlPath, ['multimedia', 'codex-video']);
+  assert.equal(codexVideoField.legacyYamlPath, undefined);
+  assert.deepEqual(codexVideoField.keywords, ['codex', 'video', 'mp4', 'files', 'experimental']);
+
+  const networkFlagsGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_network_flags');
+  assert.ok(networkFlagsGroup);
+  assert.equal(
+    networkFlagsGroup.fieldIds.indexOf('codexVideo'),
+    networkFlagsGroup.fieldIds.indexOf('videoResultAuthCacheTTL') + 1,
+  );
+  assert.deepEqual(
+    ALL_CONFIG_FIELDS.filter((item) => item.yamlPath[0] === 'multimedia').map((item) => item.yamlPath.join('.')),
+    [
+      'multimedia.disable-image-generation',
+      'multimedia.gpt-image-2-base-model',
+      'multimedia.video-result-auth-cache-ttl',
+      'multimedia.codex-video',
+    ],
+  );
+
+  // Absent multimedia section materializes multimedia.codex-video on enable and prunes empty ancestor on revert.
+  const bareServer = parseDocument(SERVER_YAML);
+  const bareDraft = bareServer.clone();
+  assert.equal(getFieldSemanticValue(bareServer, codexVideoField), false);
+  updateFieldWithBaseline(bareDraft, bareServer, codexVideoField, false);
+  assert.deepEqual(computeConfigChanges(bareServer, bareDraft), []);
+  assert.equal(bareDraft.toString(), bareServer.toString());
+
+  updateFieldWithBaseline(bareDraft, bareServer, codexVideoField, true);
+  assert.deepEqual(computeConfigChanges(bareServer, bareDraft), [
+    { path: ['multimedia'], value: { 'codex-video': true } },
+  ]);
+  updateFieldWithBaseline(bareDraft, bareServer, codexVideoField, false);
+  assert.equal(bareDraft.has('multimedia'), false);
+  assert.equal(bareDraft.toString(), bareServer.toString());
+
+  // Existing multimedia siblings stay intact while leaf edits patch only multimedia.codex-video.
+  const multimediaYaml = `${SERVER_YAML}multimedia:
+    video-result-auth-cache-ttl: 3h # keep sibling
+`;
+  const server = parseDocument(multimediaYaml);
+  const draft = server.clone();
+  updateFieldWithBaseline(draft, server, codexVideoField, true);
+  assert.deepEqual(computeConfigChanges(server, draft), [
+    { path: ['multimedia', 'codex-video'], value: true },
+  ]);
+  assert.equal(draft.getIn(['multimedia', 'video-result-auth-cache-ttl']), '3h');
+  assert.equal(draft.toString().includes('# keep sibling'), true);
+
+  const readback = parseDocument(draft.toString());
+  assert.equal(getFieldSemanticValue(readback, codexVideoField), true);
+
+  const disabledDraft = readback.clone();
+  updateFieldWithBaseline(disabledDraft, readback, codexVideoField, false);
+  assert.deepEqual(computeConfigChanges(readback, disabledDraft), [
+    { path: ['multimedia', 'codex-video'], value: false },
+  ]);
+
+  updateFieldWithBaseline(draft, server, codexVideoField, false);
+  assert.equal(draft.toString(), server.toString());
+});
+
 test('Devin model-level cooling round-trips on the v8 path and restores omitted and explicit baselines', () => {
   const cooling = field('devinModelLevelCooling');
   const group = CONFIG_GROUPS.find((item) => item.id === 'grp_other_providers');
