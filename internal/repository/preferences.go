@@ -18,6 +18,7 @@ const (
 	// dashboard's: the two pages answer different questions over different spans.
 	PreferenceInsightsRange      = "insights_range"
 	PreferenceLogFilters         = "log_filters"
+	PreferenceServiceLogFilters  = "service_log_filters"
 	PreferenceProviderIcons      = "provider_icons"
 	PreferenceModelIcons         = "model_icons"
 	PreferenceProviderNames      = "provider_names"

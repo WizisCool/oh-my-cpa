@@ -50,6 +50,9 @@ func TestPreferencesRoundTripThroughTheDatabase(t *testing.T) {
 	if response, payload = doJSON(t, client, http.MethodPut, base+"/log_filters", `{"hideManagement":true,"levels":["warn"],"statusClass":"all"}`); response.StatusCode != http.StatusOK {
 		t.Fatalf("log filters status = %d body %s", response.StatusCode, payload)
 	}
+	if response, payload = doJSON(t, client, http.MethodPut, base+"/service_log_filters", `{"levels":["error"],"wrapLines":false}`); response.StatusCode != http.StatusOK {
+		t.Fatalf("service log filters status = %d body %s", response.StatusCode, payload)
+	}
 
 	// Provider icons and model icons are also persisted in the database so custom brand assignments survive restarts.
 	if response, payload = doJSON(t, client, http.MethodPut, base+"/provider_icons", `{"openai-compat-0":"DeepSeek","relay":"OpenAI"}`); response.StatusCode != http.StatusOK {
@@ -121,6 +124,7 @@ func TestPreferencesRoundTripThroughTheDatabase(t *testing.T) {
 	_, payload = getJSON(t, client, base)
 	if !strings.Contains(string(payload), `"dashboard_range":{"preset":"6h"}`) ||
 		!strings.Contains(string(payload), `"log_filters":{"hideManagement":true,"levels":["warn"],"statusClass":"all"}`) ||
+		!strings.Contains(string(payload), `"service_log_filters":{"levels":["error"],"wrapLines":false}`) ||
 		!strings.Contains(string(payload), `"provider_icons":{"openai-compat-0":"DeepSeek","relay":"OpenAI"}`) ||
 		!strings.Contains(string(payload), `"model_icons":{"claude-3-7-sonnet-20250219":"Claude","team/fast":"OpenAI"}`) ||
 		!strings.Contains(string(payload), `"usage_events_view":{"preset":"24h","result":"failed","grouping":"provider","advanced":true}`) ||

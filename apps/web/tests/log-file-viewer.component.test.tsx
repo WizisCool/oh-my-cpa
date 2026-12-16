@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppModal } from '../src/shared/components/common/AppModal';
 import { confirmModal } from '../src/shared/components/feedback';
 import { CpaLogPanel } from '../src/features/logs/components/CpaLogPanel';
+import { ServiceLogPanel } from '../src/features/logs/components/ServiceLogPanel';
 import { LogFileViewer } from '../src/features/logs/components/LogFileViewer';
 import { LogList } from '../src/features/logs/components/LogList';
 import { I18nProvider } from '../src/shared/i18n';
@@ -401,6 +402,31 @@ describe('LogList', () => {
     act(() => resize({ width: visibleWidth, height: visibleHeight }));
     expect(list.scrollTop).toBe(1528);
   });
+});
+
+it('remembers service log wrapping and levels independently of the gateway and the search', async () => {
+  const gateway = { levels: ['warn'], wrapLines: true };
+  const api = installOmcApi({ preferences: { log_filters: gateway } });
+  api.on('GET', '/management/service-logs', () => ({
+    capturing: true,
+    records: [{ seq: 1, logged_at_ms: 1000, level: 'error', message: 'Failed request' }],
+  }));
+  const { unmount } = renderWithOmc(<ServiceLogPanel />);
+  await screen.findByText('Failed request');
+  const wrap = () => screen.getByRole('button', { name: 'Wrap long lines' });
+  const level = () => screen.getByRole('button', { name: 'error' });
+  expect(wrap().getAttribute('aria-pressed')).toBe('false');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'private search' } });
+  fireEvent.click(wrap());
+  await waitFor(() => expect(api.state.preferences.service_log_filters).toMatchObject({ wrapLines: true }));
+  fireEvent.click(level());
+  await waitFor(() => expect(api.state.preferences.service_log_filters).toEqual({ levels: ['error'], wrapLines: true }));
+  expect(api.state.preferences.log_filters).toEqual(gateway);
+  unmount();
+  renderWithOmc(<ServiceLogPanel />);
+  await screen.findByText('Failed request');
+  expect(wrap().getAttribute('aria-pressed')).toBe('true');
+  expect(level().getAttribute('aria-pressed')).toBe('true');
 });
 
 describe('CpaLogPanel fullscreen Escape handling', () => {

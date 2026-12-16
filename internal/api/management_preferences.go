@@ -28,6 +28,7 @@ var knownPreferences = map[string]bool{
 	repository.PreferenceDashboardRange:         true,
 	repository.PreferenceInsightsRange:          true,
 	repository.PreferenceLogFilters:             true,
+	repository.PreferenceServiceLogFilters:      true,
 	repository.PreferenceProviderIcons:          true,
 	repository.PreferenceModelIcons:             true,
 	repository.PreferenceProviderNames:          true,

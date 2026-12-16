@@ -6,8 +6,12 @@ import dayjs from '../../../shared/utils/time';
 import { PauseCircleOutlined, PlayCircleOutlined } from '../../../shared/components/icons';
 import { useT } from '../../../shared/i18n';
 import { useIsPhoneViewport } from '../../../shared/hooks/useIsPhoneViewport';
+import { usePreference } from '../../../shared/hooks/usePreference';
 import { useServiceLogTail } from '../../../shared/hooks/useServiceLogTail';
-import { SERVICE_LOG_LEVELS, type ServiceLogRecord } from '../../../shared/types/logs';
+import {
+  DEFAULT_SERVICE_LOG_FILTERS, parseServiceLogFilters, SERVICE_LOG_FILTERS_PREFERENCE,
+  SERVICE_LOG_LEVELS, type ServiceLogRecord,
+} from '../../../shared/types/logs';
 import { RefreshButton } from '../../../shared/components/common/RefreshButton';
 import { LogList, LogWrapButton } from './LogList';
 import styles from './Logs.module.css';
@@ -17,8 +21,6 @@ import { Toolbar } from '../../../shared/components/common/Toolbar';
 import './logs.css';
 import { Tooltip } from '../../../shared/components/common/Tooltip';
 
-
-type ServiceLogLevel = (typeof SERVICE_LOG_LEVELS)[number];
 
 /** How many fields a collapsed row shows before the rest wait for the expanded view. */
 const INLINE_ATTRS = 4;
@@ -66,11 +68,11 @@ const ServiceLogLine: React.FC<{ record: ServiceLogRecord }> = ({ record }) => {
 export const ServiceLogPanel: React.FC = () => {
   useTimeZone();
   const t = useT();
-  const tail = useServiceLogTail(true);
+  const filters = usePreference(SERVICE_LOG_FILTERS_PREFERENCE, DEFAULT_SERVICE_LOG_FILTERS, parseServiceLogFilters);
+  const tail = useServiceLogTail(filters.ready);
   const [search, setSearch] = React.useState('');
-  const [levels, setLevels] = React.useState<ServiceLogLevel[]>([]);
   const isPhone = useIsPhoneViewport();
-  const [wrapLines, setWrapLines] = React.useState<boolean>();
+  const { levels, wrapLines } = filters.value;
   const isWrapped = wrapLines ?? isPhone;
 
   const rows = React.useMemo(() => {
@@ -95,19 +97,24 @@ export const ServiceLogPanel: React.FC = () => {
           onChange={setSearch}
         />
         <div className="logs-levels">
-          {SERVICE_LOG_LEVELS.map((level) => (
-            <button
-              key={level}
-              type="button"
-              aria-pressed={levels.includes(level)}
-              className={`log-level-chip is-${level}${levels.includes(level) ? ' is-active' : ''}`}
-              onClick={() => setLevels((current) => (current.includes(level)
-                ? current.filter((item) => item !== level)
-                : [...current, level]))}
-            >
-              {level}
-            </button>
-          ))}
+          {SERVICE_LOG_LEVELS.map((level) => {
+            const isSelected = levels.includes(level);
+            return (
+              <button
+                key={level}
+                type="button"
+                disabled={!filters.loaded}
+                aria-pressed={isSelected}
+                className={`log-level-chip is-${level}${isSelected ? ' is-active' : ''}`}
+                onClick={() => void filters.set({
+                  ...filters.value,
+                  levels: isSelected ? levels.filter((item) => item !== level) : [...levels, level],
+                })}
+              >
+                {level}
+              </button>
+            );
+          })}
         </div>
         <div className={styles['toolbar-summary']}>
           <MetaLine className="logs-counts">
@@ -125,13 +132,18 @@ export const ServiceLogPanel: React.FC = () => {
                 aria-label={tail.paused ? t('logs.resume') : t('logs.pause')}
               />
             </Tooltip>
-            <LogWrapButton isWrapped={isWrapped} onClick={() => setWrapLines(!isWrapped)} />
+            <LogWrapButton
+              isWrapped={isWrapped}
+              disabled={!filters.loaded}
+              onClick={() => void filters.set({ ...filters.value, wrapLines: !isWrapped })}
+            />
             <RefreshButton label={t('logs.reload')} onRefresh={tail.reload} />
           </div>
         </div>
       </Toolbar>
 
       <div className="logs-tail">
+        {filters.error != null && <LoadFailure className="logs-alert" title={t('common.load_failed_title')} error={filters.error} onRetry={filters.retry} />}
         {tail.phase === 'off' && <Notice className="logs-alert" tone="info" title={t('logs.service_off')} />}
         {tail.phase === 'error' && (
           <LoadFailure className="logs-alert" title={t('logs.service_failed')} detail={tail.message} onRetry={tail.reload} />

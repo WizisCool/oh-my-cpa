@@ -1,4 +1,4 @@
-/** Shapes and pure helpers for the CPA log tail. */
+/** Shapes and pure helpers for the gateway and service logs. */
 
 export interface LogLineParts {
   /** The line exactly as CPA sent it. */
@@ -425,3 +425,21 @@ export interface ServiceLogPage {
 }
 
 export const SERVICE_LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
+
+export const SERVICE_LOG_FILTERS_PREFERENCE = 'service_log_filters';
+
+export interface ServiceLogFilters {
+  levels: ServiceLogRecord['level'][];
+  wrapLines?: boolean;
+}
+
+export const DEFAULT_SERVICE_LOG_FILTERS: ServiceLogFilters = { levels: [] };
+
+export function parseServiceLogFilters(raw: unknown): ServiceLogFilters | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const { levels, wrapLines } = raw as Record<string, unknown>;
+  return {
+    levels: Array.isArray(levels) ? SERVICE_LOG_LEVELS.filter((level) => levels.includes(level)) : [],
+    ...(typeof wrapLines === 'boolean' ? { wrapLines } : {}),
+  };
+}
