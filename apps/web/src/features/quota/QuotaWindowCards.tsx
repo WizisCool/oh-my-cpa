@@ -4,7 +4,7 @@ import type { QuotaWindow } from '../../shared/types/quota';
 import { useTokenDisplayStyle } from '../../shared/types/tokenDisplayContext';
 import { compactQuotaCapacity } from './quotaCapacity';
 import { QuotaCapacityButton, type QuotaCapacityOwner } from './QuotaCapacityButton';
-import { isUnusedFullCodexFiveHourWindow, quotaRemainingPercent, quotaResetCountdown, quotaResetText } from './quotaFormat';
+import { isUnusedFullCodexFiveHourWindow, quotaRemainingPercent, quotaRemainingText, quotaResetCountdown, quotaResetText } from './quotaFormat';
 import { quotaRemainingStroke } from './quotaThresholds';
 import { quotaWindowGroupName } from './quotaWindowSelection';
 import { quotaDetailWindowFullName, quotaDetailWindowName } from '../oauth/credentialSections';
@@ -73,11 +73,13 @@ function QuotaWindowCard({ window, siblings, name, nowMS, owner, provider, obser
       <span className={styles.head}>
         <span className={styles.name} data-tip={quotaDetailWindowFullName(window, t, siblings)} data-tip-overflow="">{name}</span>
         <span className={styles.value}>
-          <span className={styles['value-prefix']}>{t('omc.quota_remaining_prefix')}</span>
-          <b style={remaining != null && remaining < 70 ? { color: stroke } : undefined}>{remaining == null ? '--' : `${remaining}%`}</b>
+          {!window.unlimited && <span className={styles['value-prefix']}>{t('omc.quota_remaining_prefix')}</span>}
+          <b style={!window.unlimited && remaining != null && remaining < 70 ? { color: stroke } : undefined}>
+            {window.unlimited ? t('quota.credits_unlimited') : quotaRemainingText(window)}
+          </b>
         </span>
       </span>
-      <Meter value={remaining ?? 0} color={stroke} label={remaining == null ? undefined : name} />
+      {!window.unlimited && <Meter value={remaining ?? 0} color={stroke} label={remaining == null ? undefined : name} />}
       {window.description && <span className={styles.description} data-tip={window.description} data-tip-overflow="">{window.description}</span>}
       <span className={styles.foot}>
         <span className={styles.estimate}>

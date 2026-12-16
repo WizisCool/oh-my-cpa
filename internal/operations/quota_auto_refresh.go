@@ -24,7 +24,7 @@ func (s *Service) registerQuotaAutoRefresh(registry *capability.Registry) error 
 		IntervalMinutes *int  `json:"interval_minutes,omitempty" jsonschema:"0 turns the schedule off; otherwise 5-1440"`
 		RefreshOnReset  *bool `json:"refresh_on_reset,omitempty" jsonschema:"Re-read a credential once a reported window resets"`
 	}
-	metadata := Meta("quota_auto_refresh_set", "Set the automatic quota refresh policy. Automatic reads call each provider with the credential itself; Meta credentials are never read automatically.", "write", "low")
+	metadata := Meta("quota_auto_refresh_set", "Set the automatic quota refresh policy. Scheduled and post-reset reads skip Meta and GitHub Copilot.", "write", "low")
 	metadata.Invalidates = []string{"preferences"}
 	return capability.Register(registry, metadata, nil, func(ctx context.Context, input Input, _, _ string) (quota.AutoRefreshSettings, error) {
 		if input.IntervalMinutes == nil || input.RefreshOnReset == nil {

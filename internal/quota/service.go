@@ -31,6 +31,7 @@ const (
 	AntigravityQuotaURLCloud   = "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"
 	AntigravitySubscriptionURL = "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"
 	MetaUsageURL               = "https://api.meta.ai/muse-code/key"
+	CopilotUsageURL            = "https://api.github.com/copilot_internal/user"
 	XaiSubscriptionURL         = "https://cli-chat-proxy.grok.com/v1/user?include=subscription"
 	XaiSettingsURL             = "https://cli-chat-proxy.grok.com/v1/settings"
 	KimiUsageURL               = "https://api.kimi.com/coding/v1/usages"
@@ -63,6 +64,7 @@ const (
 	XaiGrokClientVersion = "1.0.46"
 	XaiGrokUserAgent     = "grok-pager/" + XaiGrokClientVersion + " grok-shell/" + XaiGrokClientVersion + " (macos; aarch64)"
 	XaiPaidHealthModel   = "grok-4.5"
+	CopilotUserAgent     = "copilot/1.0.114"
 )
 
 // AllowedURLPrefixes strictly limits which upstream domains and endpoints may be called via CPA api-call.
@@ -80,6 +82,7 @@ var AllowedURLPrefixes = []string{
 	"https://api.x.ai/v1/",
 	DevinSeatStatusURL,
 	MetaUsageURL,
+	CopilotUsageURL,
 	AntigravitySubscriptionURL,
 	"https://cli-chat-proxy.grok.com/v1/user",
 	XaiSettingsURL,
@@ -139,6 +142,49 @@ type CPAClient interface {
 	Plugins(ctx context.Context) ([]management.PluginItem, error)
 	FetchPluginQuota(ctx context.Context, pluginID, authIndex string) (json.RawMessage, error)
 	ConfigView(ctx context.Context) (map[string]any, management.ResponseMeta, error)
+}
+
+type credentialDownloader interface {
+	DownloadAuthFile(context.Context, string) ([]byte, management.ResponseMeta, error)
+}
+
+func hasStoredQuotaCredential(file management.AuthFile) bool {
+	return !file.RuntimeOnly && strings.TrimSpace(file.Name) != "" && strings.TrimSpace(file.AuthIndex) != ""
+}
+
+// Meta and Copilot require a stored token distinct from CPA's inference token.
+// CPA's /v8/management/credentials/download addresses files only by name (not by
+// runtime auth_index or an immutable revision/ETag), and stored auth JSON files
+// do not embed runtime auth_index. Verify optional email agreement when both the
+// listing and the downloaded file carry one (each reader also checks provider
+// type), decode only the requested fields, and keep download errors out of snapshots.
+func (s *Service) readQuotaCredential(ctx context.Context, file management.AuthFile, provider string, dst any) error {
+	if !hasStoredQuotaCredential(file) {
+		return fmt.Errorf("%s quota requires a stored credential file and auth index", provider)
+	}
+	downloader, ok := s.client.(credentialDownloader)
+	if !ok {
+		return fmt.Errorf("%s quota credential download is unavailable", provider)
+	}
+	raw, _, err := downloader.DownloadAuthFile(ctx, file.Name)
+	if err != nil {
+		return fmt.Errorf("%s quota credential download failed", provider)
+	}
+	defer clear(raw)
+	if fileEmail := strings.TrimSpace(file.Email); fileEmail != "" {
+		var identity struct {
+			Email string `json:"email"`
+		}
+		if json.Unmarshal(raw, &identity) == nil {
+			if downloadedEmail := strings.TrimSpace(identity.Email); downloadedEmail != "" && !strings.EqualFold(fileEmail, downloadedEmail) {
+				return fmt.Errorf("%s quota credential identity mismatch", provider)
+			}
+		}
+	}
+	if json.Unmarshal(raw, dst) != nil {
+		return fmt.Errorf("invalid %s quota credential file", provider)
+	}
+	return nil
 }
 
 // DefaultClaudeResetGrantsDelay spaces the supplementary Claude reset-grants
@@ -202,6 +248,8 @@ func DetectProvider(fileType, provider string) string {
 	switch {
 	case t == "antigravity" || p == "antigravity":
 		return "antigravity"
+	case t == "copilot" || p == "copilot":
+		return "copilot"
 	case strings.Contains(t, "codex") || strings.Contains(p, "codex") || strings.Contains(t, "chatgpt"):
 		return "codex"
 	case strings.Contains(t, "claude") || strings.Contains(p, "claude") || strings.Contains(t, "anthropic") || strings.Contains(p, "anthropic"):
@@ -240,7 +288,12 @@ func CapabilitiesForFile(file management.AuthFile) QuotaCapabilities {
 	if isPluginQuotaFile(file) {
 		return pluginQuotaCapabilities()
 	}
-	return CapabilitiesForProvider(DetectProvider(file.Type, file.Provider))
+	provider := DetectProvider(file.Type, file.Provider)
+	caps := CapabilitiesForProvider(provider)
+	if provider == "copilot" {
+		caps.RefreshSupported = hasStoredQuotaCredential(file)
+	}
+	return caps
 }
 
 // CapabilitiesForProvider returns supported operations for a provider.
@@ -273,7 +326,7 @@ func CapabilitiesForProvider(provider string) QuotaCapabilities {
 			ResetCreditSupported:   false,
 			AutoPauseSupported:     true,
 		}
-	case "antigravity":
+	case "antigravity", "copilot":
 		return QuotaCapabilities{
 			RefreshSupported:       true,
 			ClearCooldownSupported: true,
@@ -546,6 +599,9 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 				result.Plan = plan
 				result.Windows = windows
 			}
+
+		case "copilot":
+			result.Windows, fetchErr = s.fetchCopilotQuota(ctx, file)
 
 		case "meta":
 			plan, windows, err := s.fetchMetaQuota(ctx, file, nowMS)

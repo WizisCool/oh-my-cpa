@@ -16,6 +16,7 @@ export interface QuotaWindow {
   limit?: number;
   used_percent?: number;
   remaining_percent?: number;
+  unlimited?: boolean;
   reset_at_ms?: number;
   reset_label?: string;
   period_hours?: number;

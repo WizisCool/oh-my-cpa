@@ -191,11 +191,10 @@ type AutoRefreshCandidate struct {
 
 // IsAutoRefreshProvider reports whether the scheduler may read a provider on its own.
 //
-// Meta is excluded because its observation exchanges the stored DCA token for a key
-// upstream: that read is audited per attempt as an operator's action, and a process that
-// minted keys on a timer would turn an audited decision into background noise.
+// Meta exchanges a stored DCA token for a key. Copilot reads the stored GitHub OAuth
+// token. Both downloads require a credential-specific audit before the read.
 func IsAutoRefreshProvider(provider string) bool {
-	return provider != "meta"
+	return provider != "meta" && provider != "copilot"
 }
 
 // AutoRefreshTrigger decides whether a credential is due for an automatic read.

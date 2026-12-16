@@ -62,6 +62,10 @@ Audit admission is fail-closed. If recording the required attempt fails, do not
 execute the sensitive action. If recording a credential-read outcome fails, withhold
 the body. An upstream write already completed cannot be rolled back by pretending
 it failed; preserve that outcome while reporting audit trouble appropriately.
+Meta Muse and GitHub Copilot quota reads download their stored credential file from
+CPA only after a fail-closed per-credential audit attempt, dispatch the upstream
+probe (`api.meta.ai` or `api.github.com`) through CPA's `api-call` endpoint, and
+never persist tokens or raw upstream bodies.
 
 ### Content Security Policy and external images
 

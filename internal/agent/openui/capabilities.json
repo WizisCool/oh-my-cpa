@@ -4366,7 +4366,7 @@
   },
   {
     "name": "quota_auto_refresh_set",
-    "description": "Set the automatic quota refresh policy. Automatic reads call each provider with the credential itself; Meta credentials are never read automatically.",
+    "description": "Set the automatic quota refresh policy. Scheduled and post-reset reads skip Meta and GitHub Copilot.",
     "permission": "write",
     "input_schema": {
       "type": "object",
@@ -4552,6 +4552,9 @@
                         "null",
                         "number"
                       ]
+                    },
+                    "unlimited": {
+                      "type": "boolean"
                     },
                     "reset_at_ms": {
                       "type": [
@@ -4888,6 +4891,9 @@
                   "null",
                   "number"
                 ]
+              },
+              "unlimited": {
+                "type": "boolean"
               },
               "reset_at_ms": {
                 "type": [

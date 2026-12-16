@@ -11,21 +11,21 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 )
 
-type metaQuotaClient struct {
+type storedQuotaClient struct {
 	mockCPAClient
 	download func(context.Context, string) ([]byte, management.ResponseMeta, error)
 }
 
-func (client *metaQuotaClient) DownloadAuthFile(ctx context.Context, name string) ([]byte, management.ResponseMeta, error) {
+func (client *storedQuotaClient) DownloadAuthFile(ctx context.Context, name string) ([]byte, management.ResponseMeta, error) {
 	return client.download(ctx, name)
 }
 
 func TestMetaQuotaUsesOnlyPersistedDcaAndRedactsFailures(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"success", "missing-dca", "invalid-token", "download-error", "request-error", "http-error", "parse-error", "runtime-only", "disabled"} {
+	for _, scenario := range []string{"success", "missing-dca", "invalid-token", "email-mismatch", "download-error", "request-error", "http-error", "parse-error", "runtime-only", "disabled"} {
 		t.Run(scenario, func(t *testing.T) {
 			downloadCount, requestCount := 0, 0
-			client := &metaQuotaClient{download: func(ctx context.Context, name string) ([]byte, management.ResponseMeta, error) {
+			client := &storedQuotaClient{download: func(ctx context.Context, name string) ([]byte, management.ResponseMeta, error) {
 				downloadCount++
 				if name != "meta-fixture.json" {
 					t.Fatalf("unexpected filename: %q", name)
@@ -33,12 +33,15 @@ func TestMetaQuotaUsesOnlyPersistedDcaAndRedactsFailures(t *testing.T) {
 				if scenario == "download-error" {
 					return nil, management.ResponseMeta{}, errors.New("synthetic-private-key")
 				}
-				raw := `{"type":"meta","dca_token":"dca:quota-fixture","access_token":"LLM|synthetic-private-key"}`
+				raw := `{"type":"meta","email":"owner@example.test","dca_token":"dca:quota-fixture","access_token":"LLM|synthetic-private-key"}`
 				if scenario == "missing-dca" {
 					raw = `{"access_token":"dca:wrong-source"}`
 				}
 				if scenario == "invalid-token" {
 					raw = `{"dca_token":"dca:bad token"}`
+				}
+				if scenario == "email-mismatch" {
+					raw = `{"type":"meta","email":"other@example.test","dca_token":"dca:quota-fixture"}`
 				}
 				return []byte(raw), management.ResponseMeta{}, nil
 			}}
@@ -58,13 +61,13 @@ func TestMetaQuotaUsesOnlyPersistedDcaAndRedactsFailures(t *testing.T) {
 				}
 				return management.ApiCallResponse{StatusCode: 200, Body: json.RawMessage(`{"api_key":"synthetic-private-key","subs_usage":{"window":{"used_percent":10}}}`)}, nil
 			}
-			file := management.AuthFile{Name: "meta-fixture.json", AuthIndex: "meta-fixture", Type: "meta", RuntimeOnly: scenario == "runtime-only", Disabled: scenario == "disabled"}
+			file := management.AuthFile{Name: "meta-fixture.json", AuthIndex: "meta-fixture", Type: "meta", Email: "owner@example.test", RuntimeOnly: scenario == "runtime-only", Disabled: scenario == "disabled"}
 			result, err := NewService(client).RefreshCredentialQuota(context.Background(), file, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			encoded, _ := json.Marshal(result)
-			for _, secret := range []string{"dca:quota-fixture", "synthetic-private-key", "wrong-source"} {
+			for _, secret := range []string{"dca:quota-fixture", "synthetic-private-key", "wrong-source", "other@example.test"} {
 				if strings.Contains(string(encoded), secret) {
 					t.Fatalf("secret leaked: %s", encoded)
 				}
@@ -78,7 +81,7 @@ func TestMetaQuotaUsesOnlyPersistedDcaAndRedactsFailures(t *testing.T) {
 			if (scenario == "runtime-only" || scenario == "disabled") && downloadCount != 0 {
 				t.Fatal("downloaded unavailable or disabled credential")
 			}
-			if (scenario == "missing-dca" || scenario == "invalid-token" || scenario == "download-error" || scenario == "runtime-only" || scenario == "disabled") && requestCount != 0 {
+			if (scenario == "missing-dca" || scenario == "invalid-token" || scenario == "email-mismatch" || scenario == "download-error" || scenario == "runtime-only" || scenario == "disabled") && requestCount != 0 {
 				t.Fatal("called Meta without verified DCA")
 			}
 		})

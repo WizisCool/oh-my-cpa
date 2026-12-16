@@ -16,11 +16,212 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/auth"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/config"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
+
+func TestQuotaCapabilityRequiresCredentialAuditBeforeDownload(t *testing.T) {
+	t.Parallel()
+	var handler *Handler
+	_, _, repo := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v8/management/credentials":
+			io.WriteString(w, `{"files":[{"name":"copilot.json","auth_index":"copilot-fixture","type":"copilot"}]}`)
+		case "/v8/management/credentials/download":
+			t.Error("downloaded a credential without an audit attempt")
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			io.WriteString(w, `{}`)
+		}
+	}, func(h *Handler) { handler = h })
+	if _, err := repo.SQL().Exec(`CREATE TRIGGER reject_quota_attempt BEFORE INSERT ON audit_events
+		WHEN NEW.action = 'quota.refresh' AND NEW.target_type = 'quota' AND NEW.target_id = 'copilot-fixture' AND NEW.result = 'attempt'
+		BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handler.operationsService().RefreshQuota(t.Context(), "copilot-fixture"); err == nil || err.Error() != auditWriteFailedCode {
+		t.Fatalf("expected credential audit refusal, got %v", err)
+	}
+}
+
+func TestCopilotQuotaAuditAndBackgroundExclusions(t *testing.T) {
+	t.Parallel()
+	var handler *Handler
+	var repo *repository.Repository
+	var downloads, upstreamCalls int
+	client, baseURL, testRepo := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v8/management/credentials":
+			io.WriteString(w, `{"files":[{"name":"copilot.json","auth_index":"copilot-fixture","type":"copilot","provider":"copilot","email":"dev@example.test"}]}`)
+		case "/v8/management/credentials/download":
+			downloads++
+			events, err := repo.ListAuditEvents(context.Background(), 50)
+			if err != nil {
+				t.Error(err)
+			}
+			attempts := 0
+			for _, event := range events {
+				if event.Action == "quota.refresh" && event.TargetType == "quota" && event.TargetID == "copilot-fixture" && event.Result == "attempt" && event.Details["upstream_action"] == "quota_read" {
+					attempts++
+				}
+			}
+			if attempts < downloads {
+				t.Errorf("downloaded Copilot credential #%d with only %d attempt audits", downloads, attempts)
+			}
+			io.WriteString(w, `{"type":"copilot","email":"dev@example.test","refresh_token":"private-github-token","access_token":"private-inference"}`)
+		case "/v8/management/requests/api-call":
+			upstreamCalls++
+			io.WriteString(w, `{"status_code":200,"body":{"quota_snapshots":{"premium_interactions":{"percent_remaining":5.7,"quota_remaining":1150.9,"entitlement":20000}}}}`)
+		default:
+			io.WriteString(w, `{}`)
+		}
+	}, func(h *Handler) { handler = h })
+	repo = testRepo
+
+	// 1. Background auto-refresh must skip Copilot completely.
+	if _, err := handler.runQuotaAutoRefreshRound(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if downloads != 0 || upstreamCalls != 0 {
+		t.Fatalf("auto-refresh touched Copilot: downloads=%d upstream=%d", downloads, upstreamCalls)
+	}
+
+	// 2. Post-verify quota refresh must skip Copilot completely.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/management/auth-files/verify", nil)
+	handler.refreshQuotaAfterVerify(req, handler.testAuthFileForCopilot(), time.Second)
+	if downloads != 0 || upstreamCalls != 0 {
+		t.Fatalf("post-verify touched Copilot: downloads=%d upstream=%d", downloads, upstreamCalls)
+	}
+
+	// 3. HTTP single refresh and batch refresh audit attempt before download and outcome after.
+	for _, body := range []string{`{"auth_index":"copilot-fixture"}`, `{"auth_indexes":["copilot-fixture"]}`} {
+		resp, err := client.Post(baseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || strings.Contains(string(raw), "private-") {
+			t.Fatalf("unexpected Copilot HTTP refresh response: %d %s", resp.StatusCode, raw)
+		}
+	}
+
+	// 4. Capability refresh audits both attempt and outcome with source=capability.
+	if _, err := handler.operationsService().RefreshQuota(t.Context(), "copilot-fixture"); err != nil {
+		t.Fatalf("capability RefreshQuota failed: %v", err)
+	}
+
+	events, err := repo.ListAuditEvents(t.Context(), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts, successes, capabilitySuccess := 0, 0, 0
+	for _, event := range events {
+		if event.Action != "quota.refresh" || event.TargetType != "quota" || event.TargetID != "copilot-fixture" {
+			continue
+		}
+		if event.Result == "attempt" && event.Details["provider"] == "copilot" && event.Details["upstream_action"] == "quota_read" {
+			attempts++
+		}
+		if event.Result == "success" {
+			successes++
+			if event.Details["source"] == "capability" {
+				capabilitySuccess++
+			}
+		}
+	}
+	if downloads != 3 || upstreamCalls != 3 || attempts != 3 || successes != 3 || capabilitySuccess != 1 {
+		t.Fatalf("downloads=%d upstream=%d attempts=%d successes=%d capSuccess=%d", downloads, upstreamCalls, attempts, successes, capabilitySuccess)
+	}
+}
+
+func (h *Handler) testAuthFileForCopilot() management.AuthFile {
+	return management.AuthFile{Name: "copilot.json", AuthIndex: "copilot-fixture", Type: "copilot", Provider: "copilot"}
+}
+
+func TestCredentialQuotaOutcomeAuditFailureWithholdsResponse(t *testing.T) {
+	t.Parallel()
+	var handler *Handler
+	client, baseURL, repo := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v8/management/credentials":
+			io.WriteString(w, `{"files":[{"name":"copilot.json","auth_index":"copilot-fixture","type":"copilot","provider":"copilot"}]}`)
+		case "/v8/management/credentials/download":
+			io.WriteString(w, `{"type":"copilot","refresh_token":"private-github-token"}`)
+		case "/v8/management/requests/api-call":
+			io.WriteString(w, `{"status_code":200,"body":{"quota_snapshots":{"premium_interactions":{"percent_remaining":5.7,"quota_remaining":1150.9,"entitlement":20000}}}}`)
+		default:
+			io.WriteString(w, `{}`)
+		}
+	}, func(h *Handler) { handler = h })
+
+	// Permit the pre-read attempt audit, but fail every outcome audit write.
+	if _, err := repo.SQL().Exec(`CREATE TRIGGER reject_quota_outcome BEFORE INSERT ON audit_events
+		WHEN NEW.action = 'quota.refresh' AND NEW.target_type = 'quota' AND NEW.target_id = 'copilot-fixture' AND NEW.result IN ('success', 'failure')
+		BEGIN SELECT RAISE(ABORT, 'outcome audit unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. HTTP single refresh withholds quota body and returns 500 audit_write_failed.
+	resp, err := client.Post(baseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"copilot-fixture"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError || !strings.Contains(string(raw), auditWriteFailedCode) || strings.Contains(string(raw), "1150.9") || strings.Contains(string(raw), "copilot_premium") {
+		t.Fatalf("single refresh leaked unaudited reading: status=%d body=%s", resp.StatusCode, raw)
+	}
+
+	// 2. HTTP batch JSON refresh withholds quota body and returns 500 audit_write_failed.
+	resp, err = client.Post(baseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_indexes":["copilot-fixture"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError || !strings.Contains(string(raw), auditWriteFailedCode) || strings.Contains(string(raw), "1150.9") || strings.Contains(string(raw), "copilot_premium") {
+		t.Fatalf("batch JSON refresh leaked unaudited reading: status=%d body=%s", resp.StatusCode, raw)
+	}
+
+	// 3. HTTP batch SSE refresh omits the quota/done frames and emits an error frame.
+	sseReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, baseURL+"/omc/api/v1/management/quota/refresh", bytes.NewBufferString(`{"auth_indexes":["copilot-fixture"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseReq.Header.Set("Content-Type", "application/json")
+	sseReq.Header.Set("Accept", "text/event-stream")
+	resp, err = client.Do(sseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	bodyStr := string(raw)
+	if !strings.Contains(bodyStr, "event: error") || !strings.Contains(bodyStr, auditWriteFailedCode) || strings.Contains(bodyStr, "event: quota") || strings.Contains(bodyStr, "event: done") || strings.Contains(bodyStr, "1150.9") {
+		t.Fatalf("batch SSE refresh leaked unaudited reading: status=%d body=%s", resp.StatusCode, bodyStr)
+	}
+
+	// 4. Capability RefreshQuota returns audit_write_failed and withholds the reading.
+	got, err := handler.operationsService().RefreshQuota(t.Context(), "copilot-fixture")
+	if err == nil || err.Error() != auditWriteFailedCode || len(got.Windows) != 0 {
+		t.Fatalf("capability RefreshQuota leaked unaudited reading: quota=%+v err=%v", got, err)
+	}
+
+	// None of the unaudited readings may have been persisted to SQLite.
+	snapshots, err := repo.GetLatestQuotaSnapshots(t.Context(), []string{"copilot-fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshots) != 0 {
+		t.Fatalf("unaudited reading persisted to snapshots: %+v", snapshots)
+	}
+}
 
 func TestManagementQuotaEndpoints(t *testing.T) {
 	t.Parallel()

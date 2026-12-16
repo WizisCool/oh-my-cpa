@@ -1770,6 +1770,17 @@ export const api = {
     if (!response.body) throw new QuotaRefreshStreamCut();
     for await (const frame of readSSE(response.body)) {
       if (frame.event === 'quota') onQuota(JSON.parse(frame.data) as QuotaItem);
+      else if (frame.event === 'error') {
+        let payload: { error?: string; message?: string; code?: string } | undefined;
+        try {
+          const parsed: unknown = JSON.parse(frame.data);
+          if (parsed && typeof parsed === 'object') payload = parsed as { error?: string; message?: string; code?: string };
+        } catch {
+          payload = undefined;
+        }
+        const message = payload?.error || payload?.message || payload?.code || frame.data || 'quota refresh failed';
+        throw new ApiError(message, response.status >= 400 ? response.status : 500, payload);
+      }
       else if (frame.event === 'done') return;
     }
     throw new QuotaRefreshStreamCut();

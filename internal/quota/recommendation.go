@@ -68,6 +68,13 @@ func EvaluateStatusAndRecommendation(q *NormalizedQuota, nowMS int64) {
 	}
 
 	if len(q.Windows) > 0 {
+		// Copilot publishes only the Premium allowance. Spending it does not
+		// prevent the credential from serving included models.
+		if q.Provider == "copilot" {
+			q.Status = "healthy"
+			q.Recommendation = QuotaRecommendation{Status: "healthy", Priority: "none", Action: "none"}
+			return
+		}
 		eval := EvaluateWindowPools(q)
 		if eval.HasReadable {
 			hasCredits := q.ResetCredits != nil && q.ResetCredits.AvailableCount > 0

@@ -21,13 +21,21 @@ func pluginTestItems() []management.PluginItem {
 // a Codex credential carrying CPA's quota advertisement stays on its reader.
 func TestIsPluginQuotaFilePrefersBuiltIn(t *testing.T) {
 	t.Parallel()
-	builtIn := management.AuthFile{Type: "codex", Provider: "codex", SupportsQuota: true, QuotaProvider: "codex"}
-	if isPluginQuotaFile(builtIn) {
-		t.Fatal("isPluginQuotaFile(codex) = true, want false")
+	for _, builtIn := range []management.AuthFile{
+		{Type: "codex", Provider: "codex", SupportsQuota: true, QuotaProvider: "codex"},
+		{Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProvider: "copilot"},
+	} {
+		if isPluginQuotaFile(builtIn) {
+			t.Fatalf("isPluginQuotaFile(%s) = true, want false", builtIn.Type)
+		}
 	}
-	plugin := management.AuthFile{Type: "codebuddy", Provider: "codebuddy", SupportsQuota: true, QuotaProvider: "codebuddy"}
-	if !isPluginQuotaFile(plugin) {
-		t.Fatal("isPluginQuotaFile(codebuddy) = false, want true")
+	for _, plugin := range []management.AuthFile{
+		{Type: "codebuddy", Provider: "codebuddy", SupportsQuota: true, QuotaProvider: "codebuddy"},
+		{Type: "custom-copilot", Provider: "custom-copilot", SupportsQuota: true, QuotaProvider: "custom-copilot"},
+	} {
+		if !isPluginQuotaFile(plugin) {
+			t.Fatalf("isPluginQuotaFile(%s) = false, want true", plugin.Type)
+		}
 	}
 	plain := management.AuthFile{Type: "codebuddy", Provider: "codebuddy"}
 	if isPluginQuotaFile(plain) {

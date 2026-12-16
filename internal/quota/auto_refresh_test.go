@@ -112,6 +112,7 @@ func TestAutoRefreshTrigger(t *testing.T) {
 		{"disabled credential", both, func() AutoRefreshCandidate { c := read(31*minute, 2*minute); c.IsDisabled = true; return c }(), AutoRefreshTriggerNone},
 		{"unsupported provider", both, func() AutoRefreshCandidate { c := read(31*minute, 2*minute); c.IsSupported = false; return c }(), AutoRefreshTriggerNone},
 		{"meta is never read on its own", both, func() AutoRefreshCandidate { c := read(31*minute, 2*minute); c.Provider = "meta"; return c }(), AutoRefreshTriggerNone},
+		{"copilot requires a manual read", both, func() AutoRefreshCandidate { c := read(31*minute, 2*minute); c.Provider = "copilot"; return c }(), AutoRefreshTriggerNone},
 		{"failed reset attempt is not repeated", both, func() AutoRefreshCandidate {
 			c := read(3*60*minute, 2*minute)
 			c.LastAttemptAtMS = nowMS - minute/2

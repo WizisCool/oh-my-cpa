@@ -90,11 +90,13 @@ function QuotaReading({ cell, siblings, name, provider, observedAtMS, isMuted, n
       <div className={styles.reading} role="group" aria-label={accessibleName}>
         <span className={styles.name} data-tip={name} data-tip-overflow="">{name}</span>
         <span className={styles.value}>
-          <span className={styles['value-prefix']}>{t('omc.quota_remaining_prefix')}</span>
+          {!window.unlimited && <span className={styles['value-prefix']}>{t('omc.quota_remaining_prefix')}</span>}
           {/* The bar carries the tone; the figure takes it only once the window is nearly spent. */}
-          <b style={remaining != null && remaining < QUOTA_LOW_PERCENT ? { color: quotaRemainingStroke(remaining) } : undefined}>{quotaRemainingText(window)}</b>
+          <b style={!window.unlimited && remaining != null && remaining < QUOTA_LOW_PERCENT ? { color: quotaRemainingStroke(remaining) } : undefined}>
+            {window.unlimited ? t('quota.credits_unlimited') : quotaRemainingText(window)}
+          </b>
         </span>
-        <Meter className={styles.bar} value={remaining ?? 0} color={quotaRemainingStroke(remaining)} label={remaining == null ? undefined : accessibleName} />
+        {!window.unlimited && <Meter className={styles.bar} value={remaining ?? 0} color={quotaRemainingStroke(remaining)} label={remaining == null ? undefined : accessibleName} />}
         {hasDialogEvidence && owner ? (
           <span className={styles.estimate}>
             <QuotaCapacityButton owner={owner} window={window} windows={siblings} hasTrigger={hasForecast}>

@@ -1258,7 +1258,22 @@ const (
 func (h *Handler) refreshWarmupQuota(ctx context.Context, client *management.Client, file management.AuthFile) warmupQuotaRefreshOutcome {
 	service := h.newQuotaService(client)
 	prior := h.loadPriorNormalizedQuota(ctx, file.AuthIndex)
-	reading, err := h.refreshQuotaReadingAs(ctx, service, file, prior, true)
+	read := h.refreshAutomaticQuotaReading
+	isMeta := quota.DetectProvider(file.Type, file.Provider) == "meta"
+	// An operator-configured Meta window task needs a fresh reading after
+	// reset. Its key exchange requires admission on every read.
+	if isMeta {
+		if err := h.auditQuotaReadWithoutRequest(ctx, file, "warmup"); err != nil {
+			return warmupQuotaFailed
+		}
+		read = h.refreshQuotaReading
+	}
+	reading, err := read(ctx, service, file, prior)
+	if isMeta {
+		if auditErr := h.recordQuotaReadOutcomeWithoutRequest(ctx, file, "warmup", reading, err); auditErr != nil {
+			return warmupQuotaFailed
+		}
+	}
 	if err != nil || reading == nil {
 		return warmupQuotaFailed
 	}
@@ -1515,6 +1530,9 @@ func warmupAccountWindows(provider, authIndex string, snapshots map[string]repos
 		}
 		seenIDs := make(map[string]bool, len(q.Windows))
 		for _, w := range q.Windows {
+			if w.IsDisplayOnly {
+				continue
+			}
 			resetsAt := formatOptionalEpochISO(w.ResetAtMS)
 			periodHours := 0.0
 			if w.PeriodHours != nil && *w.PeriodHours > 0 {

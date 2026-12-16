@@ -26525,6 +26525,9 @@
           "description": "\"standard\", \"model\", \"group\"",
           "type": "string"
         },
+        "unlimited": {
+          "type": "boolean"
+        },
         "usage": {
           "description": "Usage and estimated full-window capacity are read-time projections. Upstream\npercentages and reset times remain the authority for quota availability.",
           "allOf": [
