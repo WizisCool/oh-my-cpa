@@ -90,7 +90,13 @@ signed automatic OMC updates.
 5. After image and native assets succeed, release publication revalidates attachments,
    signs `release-manifest.json` and stages the GitHub release as a draft. GitHub
    appends categorized release notes configured by [`.github/release.yml`](../../.github/release.yml)
-   below the Docker and native delivery header. It publishes only after every attachment
+   below the Docker and native delivery header using the PR type labels synced by
+   [`.github/workflows/pr-labeler.yml`](../../.github/workflows/pr-labeler.yml) (which runs on
+   `pull_request_target` for both same-repo and fork PRs under the repository Actions event
+   policy scoped to that workflow, without checking out PR code). Before tagging, maintainers
+   can preview the grouped notes with
+   `gh api repos/WizisCool/oh-my-cpa/releases/generate-notes -f tag_name="$TAG" -f target_commitish=main --jq .body`.
+   It publishes only after every attachment
    succeeds. Docker `latest` promotion follows public release publication and rechecks
    that a newer version has not appeared.
 6. Verify the public manifest, image and native assets. Check an installation's running

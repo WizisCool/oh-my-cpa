@@ -52,6 +52,38 @@ export function pinningProblems(file, workflow) {
       }
     }
   }
+  // pull_request_target runs with base-repo write credentials on fork PRs, so it must never
+  // check out PR code, hold contents: write, or interpolate untrusted PR metadata into steps.
+  const usesPullRequestTarget = workflow.on === 'pull_request_target'
+    || (Array.isArray(workflow.on) && workflow.on.includes('pull_request_target'))
+    || Boolean(workflow.on && typeof workflow.on === 'object' && Object.prototype.hasOwnProperty.call(workflow.on, 'pull_request_target'));
+  if (usesPullRequestTarget) {
+    const hasContentsWrite = (perms) => perms === 'write-all' || perms?.contents === 'write';
+    if (hasContentsWrite(workflow.permissions)) {
+      problems.push(`${file}: pull_request_target workflow must not grant contents: write`);
+    }
+    const untrustedPrInterpolation = /\$\{\{[^}]*\bgithub(?:\.event|\[\s*['"]event['"]\s*\])(?:\.pull_request|\[\s*['"]pull_request['"]\s*\])(?:\.(?:title|body|head\b)|\[\s*['"](?:title|body|head)['"]\s*\])/i;
+    for (const [jobName, job] of Object.entries(jobs)) {
+      if (hasContentsWrite(job.permissions)) {
+        problems.push(`${file} ${jobName}: pull_request_target job must not grant contents: write`);
+      }
+      for (const step of [job, ...(job.steps ?? [])]) {
+        if (typeof step.uses === 'string' && step.uses.startsWith('actions/checkout@')) {
+          problems.push(`${file} ${jobName}: pull_request_target workflow must not check out code`);
+        }
+        if (typeof step.run === 'string' && untrustedPrInterpolation.test(step.run)) {
+          problems.push(`${file} ${jobName}: pull_request_target step must not interpolate untrusted PR metadata into run`);
+        }
+        if (step.with && typeof step.with === 'object') {
+          for (const [inputName, value] of Object.entries(step.with)) {
+            if (typeof value === 'string' && untrustedPrInterpolation.test(value)) {
+              problems.push(`${file} ${jobName}: pull_request_target step must not interpolate untrusted PR metadata into with.${inputName}`);
+            }
+          }
+        }
+      }
+    }
+  }
   return problems;
 }
 
