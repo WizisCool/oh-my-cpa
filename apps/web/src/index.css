@@ -4099,6 +4099,21 @@ button.menu-row:disabled,
   .app-header .demo-chip { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dashboard-tile [data-slot="panel-body"] { padding: 12px; }
   .toolbar.is-ruled { gap: 8px; margin-bottom: 12px; }
+  /* Keep the trigger beside search and the toolbar's end tools on their original row. */
+  .phone-filter-summary,
+  .phone-filter-content {
+    display: flex;
+    align-items: center;
+    order: 1;
+    flex: 1 1 100%;
+    min-width: 0;
+    gap: 8px;
+  }
+  .phone-filter-content > :is([data-slot="select-trigger"], [data-slot="combobox-control"]) {
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto;
+  }
   .config-page { padding: 12px 12px 24px; }
   .config-toolbar-phone { display: flex; flex-direction: column; align-items: stretch; position: static; padding: 0 0 12px; margin-bottom: 12px; gap: 8px; border-bottom: var(--hairline) solid var(--border-soft); }
   .config-toolbar-phone .config-toolbar-left { flex-wrap: nowrap; gap: 8px; width: 100%; justify-content: space-between; }
@@ -4110,16 +4125,3 @@ button.menu-row:disabled,
   .config-page.has-dirty-bar { padding-bottom: calc(var(--config-dirty-height, 0px) + max(12px, env(safe-area-inset-bottom)) + 24px) !important; }
   [data-slot="sheet-body"] { min-width: 0; }
 }
-.phone-filter-disclosure { width: 100%; min-width: 0; }
-.phone-filter-disclosure > summary { min-height: 44px; cursor: pointer; padding-block: 10px; color: var(--fg-2); }
-.phone-filter-current {
-  margin-inline-start: 6px;
-  padding: 0 6px;
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--fg) 6%, transparent);
-  color: var(--fg-2);
-  font-size: var(--text-caption);
-  overflow-wrap: anywhere;
-}
-.phone-filter-content { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
-.phone-filter-content > :is([data-slot="select-trigger"], [data-slot="combobox-control"], [data-slot="combobox-trigger"]) { width: 100%; min-width: 0; }

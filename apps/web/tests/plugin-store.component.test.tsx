@@ -388,8 +388,11 @@ it('installs an OMC-Community plugin in one step, asks a curated one for its id,
   // The open list repeats the label after the card's badge; the option is the last copy.
   fireEvent.click((await screen.findAllByText(t('plugin.badge_omc_community'))).at(-1)!);
   await waitFor(() => expect(container.querySelector('[data-store-source="omc"]')).toBeNull());
+  const allStates = screen.getByRole('radio', { name: (name) => name.startsWith(t('plugin.filter_all')) });
+  expect(within(allStates).getByText('1')).toBeTruthy();
   fireEvent.change(within(container).getAllByRole('textbox')[0], { target: { value: 'Base name' } });
   expect(await screen.findByText(t('plugin.search_empty'))).toBeTruthy();
+  expect(within(allStates).getByText('0')).toBeTruthy();
   expect(container.querySelector('[data-store-id]')).toBeNull();
 
   // Switched off, the section offers the switch rather than sending the operator elsewhere.

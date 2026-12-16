@@ -1,28 +1,71 @@
 import React from 'react';
+import { Button } from '@/shared/components/ui/button';
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@/shared/components/ui/collapsible';
 import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 import { useT } from '../../i18n';
+import { ClearOutlined, DownOutlined, UpOutlined } from '../icons';
+import { Tag } from './Tag';
+import { ToolButton } from './ToolButton';
+
+export function ClearFiltersButton({ label, onClick, className, size }: {
+  label: string;
+  onClick: () => void;
+  className?: string;
+  size?: 'sm';
+}) {
+  const isPhone = useIsPhoneViewport();
+  return isPhone
+    ? <ToolButton variant="ghost" icon={<ClearOutlined />} label={label} onClick={onClick} className={className} />
+    : <Button variant="link" size={size} onClick={onClick} className={className}>{label}</Button>;
+}
+
+type FilterLabel = string | { label: string; icon: React.ReactNode };
 
 /**
  * Search remains direct; additional filters keep their current selection in the summary. Each active
  * filter is its own quiet chip, so two selections read as two things rather than one joined phrase.
  */
-export function FilterDisclosure({ children, activeLabel }: {
+export function FilterDisclosure({ children, activeLabel, actions, clear }: {
   children: React.ReactNode;
-  activeLabel?: React.ReactNode | readonly (string | false | null | undefined)[];
+  activeLabel: readonly (FilterLabel | false | undefined)[];
+  actions?: React.ReactNode;
+  clear?: React.ReactNode;
 }) {
   const isPhone = useIsPhoneViewport();
   const t = useT();
-  if (!isPhone) return <>{children}</>;
-  const labels = Array.isArray(activeLabel)
-    ? activeLabel.filter((label): label is string => typeof label === 'string' && label !== '')
-    : activeLabel ? [activeLabel as React.ReactNode] : [];
+  const [isOpen, setIsOpen] = React.useState(false);
+  if (!isPhone) return <>{children}{actions}{clear}</>;
+  const labels = isOpen ? [] : activeLabel.filter((label): label is FilterLabel => Boolean(label));
+  const hasSummary = labels.length > 0 || Boolean(actions);
   return (
-    <details className="phone-filter-disclosure">
-      <summary>
+    <Collapsible className="contents" open={isOpen} onOpenChange={setIsOpen}>
+      <CollapsibleTrigger render={
+        <Button variant={isOpen ? 'active' : 'secondary'} icon={isOpen ? <UpOutlined /> : <DownOutlined />} iconPlacement="end" />
+      }>
         {t('mobile.filters')}
-        {labels.map((label, index) => <span key={index} className="phone-filter-current">{label}</span>)}
-      </summary>
-      <div className="phone-filter-content">{children}</div>
-    </details>
+      </CollapsibleTrigger>
+      {/* A search or a status tile can narrow the list without producing a summary row. */}
+      {!isOpen && !hasSummary && clear}
+      <CollapsiblePanel className="phone-filter-content">
+        {children}
+        {isOpen && clear}
+      </CollapsiblePanel>
+      {hasSummary && (
+        <div className="phone-filter-summary">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            {labels.map((item, index) => {
+              const { label, icon } = typeof item === 'string' ? { label: item, icon: undefined } : item;
+              return (
+                <Tag key={index} icon={icon} className="max-w-full">
+                  <span className="glyph-label truncate" data-tip={label} data-tip-overflow="">{label}</span>
+                </Tag>
+              );
+            })}
+            {actions}
+          </div>
+          {!isOpen && clear}
+        </div>
+      )}
+    </Collapsible>
   );
 }
