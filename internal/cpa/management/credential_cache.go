@@ -30,6 +30,10 @@ const (
 	// aliases and prefix (parsed from /credentials/download) are reused. Staggered
 	// jitter spreads refreshes over [60m, 90m).
 	credentialMetaCacheTTL = 60 * time.Minute
+	// configWriteReloadGrace bounds how long a newly written or changed strong
+	// config ETag defers caching /credentials/models while CPA's asynchronous
+	// hot reload updates its runtime model registry.
+	configWriteReloadGrace = 30 * time.Second
 
 	maxCredentialCacheGateways = 16
 	maxCredentialCacheEntries  = 4096
@@ -122,17 +126,19 @@ func (g *inflightGroup[T]) Do(ctx context.Context, key string, fn func(context.C
 }
 
 type gatewayCredentialCache struct {
-	mu            sync.RWMutex
-	models        map[string]cachedCredentialModels
-	meta          map[string]cachedCredentialMeta
-	modelsGen     uint64
-	metaGen       uint64
-	credGen       map[string]uint64
-	lastConfigKey string
-	lastStrongTag string
-	writeSeq      uint64
-	modelsFlight  inflightGroup[[]AuthModel]
-	metaFlight    inflightGroup[credentialMetaResult]
+	mu                 sync.RWMutex
+	models             map[string]cachedCredentialModels
+	meta               map[string]cachedCredentialMeta
+	modelsGen          uint64
+	metaGen            uint64
+	credGen            map[string]uint64
+	lastConfigKey      string
+	lastStrongTag      string
+	writeSeq           uint64
+	pendingReloadTag   string
+	pendingReloadUntil time.Time
+	modelsFlight       inflightGroup[[]AuthModel]
+	metaFlight         inflightGroup[credentialMetaResult]
 }
 
 // credentialCacheStore holds ONLY non-secret catalog projections (advertised
@@ -202,47 +208,53 @@ func (s *credentialCacheStore) gateway(scope string, create bool) *gatewayCreden
 // observeConfigETagIfSeq records the latest strong config ETag seen for scope
 // when the read started at or after the latest configuration write.
 // When the tag advances, stale cached credential models are retired immediately
-// while credential-local file metadata (model_aliases/prefix) stays valid.
-func (s *credentialCacheStore) observeConfigETagIfSeq(scope, etag string, observedAtSeq uint64) {
+// and a short time-bounded reload grace defers re-caching while CPA applies the
+// asynchronous hot reload; credential-local file metadata stays valid.
+func (s *credentialCacheStore) observeConfigETagIfSeq(scope, etag string, observedAtSeq uint64) bool {
 	etag = strings.TrimSpace(etag)
 	if !IsStrongETag(etag) {
-		return
+		return false
 	}
 	gw := s.gateway(scope, true)
 	if gw == nil {
-		return
+		return false
 	}
 	configKey := "etag:" + etag
 	gw.mu.Lock()
 	if observedAtSeq < gw.writeSeq {
 		gw.mu.Unlock()
-		return
+		return false
 	}
 	if gw.lastStrongTag != "" && gw.lastStrongTag != etag {
 		gw.modelsGen++
 		clear(gw.models)
+		gw.pendingReloadTag = etag
+		gw.pendingReloadUntil = s.clock().Add(configWriteReloadGrace)
 	}
 	gw.lastStrongTag = etag
 	gw.lastConfigKey = configKey
 	gw.mu.Unlock()
+	return true
 }
 
-func (s *credentialCacheStore) observeConfigKeyIfSeq(scope, configKey string, observedAtSeq uint64) {
+// observeConfigKeyIfSeq records a config cache key when observedAtSeq has not
+// been superseded by a newer write, reporting whether observedAtSeq is still
+// current.
+func (s *credentialCacheStore) observeConfigKeyIfSeq(scope, configKey string, observedAtSeq uint64) bool {
 	if strings.HasPrefix(configKey, "etag:") {
-		s.observeConfigETagIfSeq(scope, strings.TrimPrefix(configKey, "etag:"), observedAtSeq)
-		return
+		return s.observeConfigETagIfSeq(scope, strings.TrimPrefix(configKey, "etag:"), observedAtSeq)
 	}
 	if configKey == "" {
-		return
+		return false
 	}
 	gw := s.gateway(scope, true)
 	if gw == nil {
-		return
+		return false
 	}
 	gw.mu.Lock()
 	if observedAtSeq < gw.writeSeq {
 		gw.mu.Unlock()
-		return
+		return false
 	}
 	if gw.lastStrongTag == "" {
 		if gw.lastConfigKey != "" && gw.lastConfigKey != configKey {
@@ -252,6 +264,7 @@ func (s *credentialCacheStore) observeConfigKeyIfSeq(scope, configKey string, ob
 		gw.lastConfigKey = configKey
 	}
 	gw.mu.Unlock()
+	return true
 }
 
 // configReadSeq captures the gateway's config-write sequence before starting
@@ -269,7 +282,8 @@ func (s *credentialCacheStore) configReadSeq(scope string) uint64 {
 }
 
 // invalidateModelsAfterConfigWrite retires cached and in-flight model lookups
-// after a stored configuration write lands and records the saved strong ETag.
+// after a stored configuration write lands and defers caching briefly while
+// CPA's asynchronous hot reload updates its runtime model registry.
 func (s *credentialCacheStore) invalidateModelsAfterConfigWrite(scope, savedETag string) {
 	gw := s.gateway(scope, true)
 	if gw == nil {
@@ -283,6 +297,8 @@ func (s *credentialCacheStore) invalidateModelsAfterConfigWrite(scope, savedETag
 	if IsStrongETag(savedETag) {
 		gw.lastStrongTag = savedETag
 		gw.lastConfigKey = "etag:" + savedETag
+		gw.pendingReloadTag = savedETag
+		gw.pendingReloadUntil = s.clock().Add(configWriteReloadGrace)
 	}
 	gw.mu.Unlock()
 }
@@ -326,6 +342,8 @@ func (s *credentialCacheStore) invalidateAll(scope string) {
 	gw.metaGen++
 	clear(gw.models)
 	clear(gw.meta)
+	gw.pendingReloadTag = ""
+	gw.pendingReloadUntil = time.Time{}
 	gw.mu.Unlock()
 }
 
@@ -410,6 +428,15 @@ func (s *credentialCacheStore) putModelsIfGen(scope, name, watermark, configKey 
 	// Discard stale results if any invalidation occurred while the fetch was in flight.
 	if gw.modelsGen != expectedModelsGen || gw.credGen[name] != expectedCredGen {
 		return
+	}
+	// Do not cache pre-reload models under a freshly written or changed strong
+	// ETag while CPA's asynchronous hot reload may still be catching up.
+	if gw.pendingReloadTag != "" {
+		if now.Before(gw.pendingReloadUntil) {
+			return
+		}
+		gw.pendingReloadTag = ""
+		gw.pendingReloadUntil = time.Time{}
 	}
 	if len(gw.models) >= maxCredentialCacheEntries {
 		clear(gw.models)

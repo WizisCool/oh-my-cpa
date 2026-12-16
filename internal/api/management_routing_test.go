@@ -16,6 +16,7 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/agent"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
 )
 
 // routingFixtureCPA is a stand-in gateway holding one Claude key group, two OAuth
@@ -688,5 +689,104 @@ func TestRoutingModelsReusesWatermarkCache(t *testing.T) {
 	}
 	if modelReads.Load() != 2 {
 		t.Fatalf("routing models fetched %d times across 2 calls, want 2 (1 per credential)", modelReads.Load())
+	}
+}
+
+func TestRoutingRejectsReplacedOrUnidentifiableEmptyAuthIndexCredential(t *testing.T) {
+	t.Parallel()
+	var (
+		mu          sync.Mutex
+		currentKey  = "sk-unindexed-first"
+		writeCounts int
+	)
+	upstream := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config":
+			_, _ = w.Write([]byte(`{"routing":{"strategy":"round-robin"}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials":
+			_, _ = w.Write([]byte(`{"files":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/api-keys/claude":
+			mu.Lock()
+			apiKey := currentKey
+			mu.Unlock()
+			// Deliberately omit auth_index to simulate an unindexed duplicate/stored key.
+			_, _ = fmt.Fprintf(w, `[{"name":"team","keys":[{"api-key":%q,"priority":1}]}]`, apiKey)
+		case r.Method == http.MethodPatch && r.URL.Path == "/v8/management/config":
+			mu.Lock()
+			writeCounts++
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		default:
+			if strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/") {
+				_, _ = w.Write([]byte(`[]`))
+				return
+			}
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	fixture := newProviderTestFixture(t)
+	pointPlaygroundAt(t, fixture.handler, upstream.URL)
+
+	// 1. Load routing board while claude-0 holds sk-unindexed-first with empty auth_index.
+	resp, payload := getJSON(t, fixture.client, fixture.baseURL+"/omc/api/v1/management/routing")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /routing = %d %s", resp.StatusCode, payload)
+	}
+	var boardBefore routingBoardDTO
+	if err := json.Unmarshal(payload, &boardBefore); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(payload), "sk-unindexed-first") || strings.Contains(string(payload), "hmac:") {
+		t.Fatalf("routing board must not expose raw API key or internal HMAC token: %s", payload)
+	}
+
+	// 2. Externally replace claude-0 with another unindexed key carrying the exact
+	// same priority/weight/disabled state. Both the board revision and write-time
+	// check must detect the identity change and refuse the stale plan.
+	mu.Lock()
+	currentKey = "sk-unindexed-replaced"
+	mu.Unlock()
+
+	planBody := fmt.Sprintf(`{"revision":%q,"members":[{"key":"provider:claude-0","priority":9}]}`, boardBefore.Revision)
+	resp, payload = doJSON(t, fixture.client, http.MethodPatch, fixture.baseURL+"/omc/api/v1/management/routing", planBody)
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(payload), "routing_conflict") {
+		t.Fatalf("stale plan against replaced unindexed key = %d %s, want 409 routing_conflict", resp.StatusCode, payload)
+	}
+	mu.Lock()
+	gotWrites := writeCounts
+	mu.Unlock()
+	if gotWrites != 0 {
+		t.Fatalf("stale plan wrote to CPA %d times, want 0", gotWrites)
+	}
+
+	// 3. Even when an entry carries neither auth_index nor a fingerprintable key,
+	// two empty identities must never match on write.
+	mu.Lock()
+	currentKey = ""
+	mu.Unlock()
+	resp, payload = getJSON(t, fixture.client, fixture.baseURL+"/omc/api/v1/management/routing")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /routing with unidentifiable key = %d %s", resp.StatusCode, payload)
+	}
+	var boardUnidentifiable routingBoardDTO
+	if err := json.Unmarshal(payload, &boardUnidentifiable); err != nil {
+		t.Fatal(err)
+	}
+	planBody = fmt.Sprintf(`{"revision":%q,"members":[{"key":"provider:claude-0","priority":7}]}`, boardUnidentifiable.Revision)
+	resp, payload = doJSON(t, fixture.client, http.MethodPatch, fixture.baseURL+"/omc/api/v1/management/routing", planBody)
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(payload), "routing_conflict") {
+		t.Fatalf("plan against unidentifiable empty auth_index = %d %s, want 409 routing_conflict", resp.StatusCode, payload)
+	}
+	mu.Lock()
+	gotWrites = writeCounts
+	mu.Unlock()
+	if gotWrites != 0 {
+		t.Fatalf("unidentifiable routing plan wrote to CPA %d times, want 0", gotWrites)
+	}
+	if routingWeightIdentityMatches(operations.RoutingWeight{}, "") {
+		t.Fatal("two empty routing weight identities must never match")
 	}
 }

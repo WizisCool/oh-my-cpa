@@ -29,6 +29,7 @@ func TestMoveProviderFamilyKeepsUnrelatedStoredGroupsAndUsesOneGuardedWrite(t *t
 			if r.URL.Query().Get("raw") != "true" {
 				t.Errorf("expected raw=true on stored config read, got query %q", r.URL.RawQuery)
 			}
+			w.Header().Set("ETag", storedConfigVersion(storedYAML))
 			_, _ = w.Write([]byte(storedYAML))
 		case "GET /v8/management/config/api-keys/claude":
 			_, _ = w.Write([]byte(sourceJSON))
@@ -118,7 +119,9 @@ func TestMoveProviderFamilyBackupFailureAndRevisionConflict(t *testing.T) {
 			server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.URL.Path == "/v8/management/config.yaml" && r.URL.Query().Get("raw") == "true":
-					_, _ = w.Write([]byte("config-version: 8\n"))
+					const rawYAML = "config-version: 8\n"
+					w.Header().Set("ETag", storedConfigVersion(rawYAML))
+					_, _ = w.Write([]byte(rawYAML))
 				case r.URL.Path == "/v8/management/config/api-keys/claude":
 					_, _ = w.Write([]byte(`[{"name":"entry","base-url":"https://relay.test","keys":[{"api-key":"move-key"}]}]`))
 				case r.URL.Path == "/v8/management/config/api-keys/codex":

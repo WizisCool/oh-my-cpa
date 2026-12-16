@@ -99,6 +99,9 @@ func (f *configFixtureCPA) serve(writer http.ResponseWriter, request *http.Reque
 				return
 			}
 			writer.Header().Set("Content-Type", "application/yaml")
+			if writer.Header().Get("ETag") == "" {
+				writer.Header().Set("ETag", rawConfigYAMLTag(f.yamlData))
+			}
 			_, _ = writer.Write([]byte(f.yamlData))
 		default:
 			writer.WriteHeader(http.StatusNotFound)
@@ -1275,6 +1278,7 @@ func TestManagementConfigPatchValidatesServerIDAndReturnsCPAReadback(t *testing.
 		switch {
 		case request.Method == http.MethodGet && path == "/config.yaml":
 			writer.Header().Set("Content-Type", "application/yaml")
+			writer.Header().Set("ETag", rawConfigYAMLTag(currentYAML))
 			_, _ = writer.Write([]byte(currentYAML))
 		case request.Method == http.MethodGet && path == "/config":
 			writer.Header().Set("Content-Type", "application/json")
@@ -1364,6 +1368,7 @@ func TestManagementConfigSourceJSONEscapingHeadroomAndYAMLSizeLimit(t *testing.T
 		switch {
 		case request.Method == http.MethodGet && path == "/config.yaml":
 			writer.Header().Set("Content-Type", "application/yaml")
+			writer.Header().Set("ETag", rawConfigYAMLTag(currentYAML))
 			_, _ = writer.Write([]byte(currentYAML))
 		case request.Method == http.MethodGet && path == "/config":
 			writer.Header().Set("Content-Type", "application/json")

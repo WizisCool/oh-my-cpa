@@ -52,7 +52,10 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 	if err != nil {
 		return 0, 0, err
 	}
-	start := providerFamilySize(targetFamily, target)
+	start, err := providerFamilySize(targetFamily, target)
+	if err != nil {
+		return 0, 0, err
+	}
 	var added []map[string]any
 	count := len(converted.Keys)
 	switch {
@@ -154,11 +157,13 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 	return start, count, err
 }
 
-func providerFamilySize(family string, groups []map[string]any) int {
+func providerFamilySize(family string, groups []map[string]any) (int, error) {
 	if family == "openai-compatibility" {
-		return len(groups)
+		entries, err := editableOpenAICompatibilityFromGroups(groups)
+		return len(entries), err
 	}
-	return len(flattenKeyGroups(groups))
+	entries, err := editableConfigAPIKeysFromGroups(ConfigKeyFamily(family), groups)
+	return len(entries), err
 }
 
 // providerMoveSource resolves the source group or flattened key entry directly
@@ -166,22 +171,27 @@ func providerFamilySize(family string, groups []map[string]any) int {
 func providerMoveSource(family string, index int, isConnection bool, groups []map[string]any) (ProviderFamilyEntry, int, int, error) {
 	var entry ProviderFamilyEntry
 	if family == "openai-compatibility" {
-		if index < 0 || index >= len(groups) {
-			return entry, 0, 0, ErrProviderNotFound
-		}
-		name, _ := groups[index]["name"].(string)
-		for otherIndex, group := range groups {
-			otherName, _ := group["name"].(string)
-			if otherIndex != index && strings.EqualFold(strings.TrimSpace(otherName), strings.TrimSpace(name)) {
-				return entry, 0, 0, ErrProviderSourceConflict
-			}
-		}
-		provider, err := decodeOpenAICompatibilityGroup(groups[index])
+		compat, err := editableOpenAICompatibilityFromGroups(groups)
 		if err != nil {
 			return entry, 0, 0, err
 		}
+		if index < 0 || index >= len(compat) {
+			return entry, 0, 0, ErrProviderNotFound
+		}
+		groupPos := compat[index].storedGroupIndexPlus1 - 1
+		if groupPos < 0 || groupPos >= len(groups) {
+			return entry, 0, 0, ErrProviderSourceConflict
+		}
+		name, _ := groups[groupPos]["name"].(string)
+		for otherIndex, group := range groups {
+			otherName, _ := group["name"].(string)
+			if otherIndex != groupPos && strings.EqualFold(strings.TrimSpace(otherName), strings.TrimSpace(name)) {
+				return entry, 0, 0, ErrProviderSourceConflict
+			}
+		}
+		provider := compat[index]
 		entry.Compatibility = &provider
-		return entry, index, -1, nil
+		return entry, groupPos, -1, nil
 	}
 	entries, err := editableConfigAPIKeysFromGroups(ConfigKeyFamily(family), groups)
 	if err != nil {
@@ -206,17 +216,25 @@ func providerMoveSource(family string, index int, isConnection bool, groups []ma
 	}
 	stored := flattenKeyGroups(groups)
 	target := entries[index]
+	if target.origin == nil || !target.origin.hasIndex || target.groupKeyIndexPlus1 <= 0 {
+		return entry, 0, 0, ErrProviderSourceConflict
+	}
+	targetGroupIdx := target.origin.index
+	targetKeyIdx := target.groupKeyIndexPlus1 - 1
 	targetEndpoint := strings.TrimSpace(target.BaseURL)
 	if targetEndpoint == "" {
 		targetEndpoint = strings.TrimSpace(target.runtimeBaseURL)
 	}
 	// Removing a duplicate key would shift or activate its twin, invalidating
 	// positional metadata overlays.
-	for otherIndex, other := range stored {
-		if otherIndex != index && isSameResolvedStoredKey(ConfigKeyFamily(family), other.fields, target.APIKey, targetEndpoint, "") {
+	for _, other := range stored {
+		if other.groupIndex == targetGroupIdx && other.keyIndex == targetKeyIdx {
+			continue
+		}
+		if isSameResolvedStoredKey(ConfigKeyFamily(family), other.fields, target.APIKey, targetEndpoint, "") {
 			return entry, 0, 0, ErrProviderSourceConflict
 		}
 	}
 	entry.Keys = []ConfigAPIKey{target}
-	return entry, stored[index].groupIndex, stored[index].keyIndex, nil
+	return entry, targetGroupIdx, targetKeyIdx, nil
 }

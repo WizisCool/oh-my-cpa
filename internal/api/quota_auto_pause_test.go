@@ -87,7 +87,9 @@ func newAutoPauseTestEnv(t *testing.T, fixture *autoPauseFixture, isDemo bool) (
 				if fixture.onStoredConfigRead != nil {
 					fixture.onStoredConfigRead()
 				}
-				_, _ = writer.Write([]byte("config-version: 8\n"))
+				const rawYAML = "config-version: 8\n"
+				writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+				_, _ = writer.Write([]byte(rawYAML))
 				return
 			}
 			_, _ = writer.Write([]byte("observability:\n  logs:\n    debug: false\n"))

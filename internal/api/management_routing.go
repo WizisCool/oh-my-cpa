@@ -12,6 +12,7 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 )
 
 // The routing board is a configuration surface: CPA's priority tiers, weights and
@@ -180,7 +181,12 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 			members = append(members, operations.RoutingMember{
 				Key: operations.RoutingKey(operations.ROUTING_MEMBER_PROVIDER, item.ID), Kind: operations.ROUTING_MEMBER_PROVIDER,
 				ID: item.ID, Family: item.Family, Name: item.Name, Prefix: entry.Prefix, Priority: priorityValue(entry.Priority),
-				Weights:    []operations.RoutingWeight{{Index: 0, AuthIndex: entry.AuthIndex, Weight: weightValue(entry.Weight)}},
+				Weights: []operations.RoutingWeight{{
+					Index:         0,
+					AuthIndex:     entry.AuthIndex,
+					IdentityToken: h.routingNativeKeyToken(spec.Family, entry),
+					Weight:        weightValue(entry.Weight),
+				}},
 				KeyCount:   1,
 				IsDisabled: item.Disabled,
 			})
@@ -195,7 +201,12 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 			name := firstNonEmpty(customNames[id], entry.Name, "OpenAI Compatible")
 			weights := make([]operations.RoutingWeight, 0, len(entry.APIKeyEntries))
 			for keyIndex, key := range entry.APIKeyEntries {
-				weights = append(weights, operations.RoutingWeight{Index: keyIndex, AuthIndex: key.AuthIndex, Weight: weightValue(key.Weight)})
+				weights = append(weights, operations.RoutingWeight{
+					Index:         keyIndex,
+					AuthIndex:     key.AuthIndex,
+					IdentityToken: h.routingCompatKeyToken(entry.Name, key),
+					Weight:        weightValue(key.Weight),
+				})
 			}
 			members = append(members, operations.RoutingMember{
 				Key: operations.RoutingKey(operations.ROUTING_MEMBER_PROVIDER, id), Kind: operations.ROUTING_MEMBER_PROVIDER,
@@ -566,7 +577,7 @@ func (h *Handler) routingConfigChanges(ctx context.Context, client *management.C
 					return nil, operations.ErrRoutingConflict
 				}
 				for keyIndex, weight := range member.Weights {
-					if entry.APIKeyEntries[keyIndex].AuthIndex != weight.AuthIndex {
+					if !routingWeightIdentityMatches(weight, h.routingCompatKeyToken(entry.Name, entry.APIKeyEntries[keyIndex])) {
 						return nil, operations.ErrRoutingConflict
 					}
 				}
@@ -595,7 +606,7 @@ func (h *Handler) routingConfigChanges(ctx context.Context, client *management.C
 		}
 		for index, edit := range familyEdits {
 			member, _ := board.Member(edit.Key)
-			if index >= len(entries) || entries[index].AuthIndex != member.Weights[0].AuthIndex {
+			if index >= len(entries) || len(member.Weights) == 0 || !routingWeightIdentityMatches(member.Weights[0], h.routingNativeKeyToken(spec.Family, entries[index])) {
 				return nil, operations.ErrRoutingConflict
 			}
 			if edit.Priority != nil {
@@ -613,6 +624,35 @@ func (h *Handler) routingConfigChanges(ctx context.Context, client *management.C
 		changes = append(changes, change)
 	}
 	return changes, nil
+}
+
+func (h *Handler) routingNativeKeyToken(family management.ConfigKeyFamily, entry management.ConfigAPIKey) string {
+	var cipher security.Fingerprinter
+	if h != nil {
+		cipher = h.cipher
+	}
+	return providerNativeMemberToken(cipher, family, entry.AuthIndex, entry.APIKey, entry.ProviderRuntimeView().BaseURL)
+}
+
+func (h *Handler) routingCompatKeyToken(upstreamName string, entry management.APIKeyEntry) string {
+	var cipher security.Fingerprinter
+	if h != nil {
+		cipher = h.cipher
+	}
+	return providerCompatMemberToken(cipher, upstreamName, entry.AuthIndex, entry.APIKey, entry.ProxyURL, entry.Weight)
+}
+
+// routingWeightIdentityMatches verifies that the planned routing target and the
+// live config entry share the same non-empty credential identity (live
+// auth_index or keyed-HMAC stored-key fingerprint). Two empty identities never
+// match, preventing stale plans from mutating a replaced unindexed credential.
+func routingWeightIdentityMatches(planned operations.RoutingWeight, actualToken string) bool {
+	expectedToken := strings.TrimSpace(planned.IdentityToken)
+	if expectedToken == "" {
+		expectedToken = strings.TrimSpace(planned.AuthIndex)
+	}
+	actualToken = strings.TrimSpace(actualToken)
+	return expectedToken != "" && actualToken != "" && expectedToken == actualToken
 }
 
 func intWeight(weight *int64) *int {

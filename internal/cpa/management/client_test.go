@@ -163,7 +163,9 @@ func TestClientAuthFileMutationsUseFixedEndpoints(t *testing.T) {
 		// first reads the exact stored bytes via ?raw=true to check whether it is
 		// still a legacy file and capture a backup.
 		if request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true" {
-			_, _ = writer.Write([]byte("config-version: 8\n"))
+			const rawYAML = "config-version: 8\n"
+			writer.Header().Set("ETag", storedConfigVersion(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
 			return
 		}
 		body, _ := io.ReadAll(request.Body)
@@ -346,9 +348,9 @@ func TestListAllConfiguredModels(t *testing.T) {
 		case "/v8/management/credentials":
 			_, _ = w.Write([]byte(`{"files":[{"models":[{"id":"claude-3-7-sonnet"}]}]}`))
 		case "/v8/management/config/api-keys/codex":
-			_, _ = w.Write([]byte(`[{"name":"codex-1","keys":[{"api-key":"ck1","models":[{"name":"gpt-5","alias":"gpt-5-alias"}]},{"api-key":"ck2","excluded-models":["*"],"models":[{"name":"disabled-codex"}]}]}]`))
+			_, _ = w.Write([]byte(`[{"name":"codex-1","base-url":"https://codex.example.test/v1","keys":[{"api-key":"ck1","models":[{"name":"gpt-5","alias":"gpt-5-alias"}]},{"api-key":"ck2","excluded-models":["*"],"models":[{"name":"disabled-codex"}]}]}]`))
 		case "/v8/management/config/api-keys/openai-compatibility":
-			_, _ = w.Write([]byte(`[{"name":"oai-1","models":[{"name":"deepseek-chat"}]},{"name":"oai-2","disabled":true,"models":[{"name":"disabled-openai"}]}]`))
+			_, _ = w.Write([]byte(`[{"name":"oai-1","base-url":"https://oai.example.test/v1","models":[{"name":"deepseek-chat"}]},{"name":"oai-2","base-url":"https://oai2.example.test/v1","disabled":true,"models":[{"name":"disabled-openai"}]}]`))
 		case "/v8/management/config/api-keys/claude":
 			_, _ = w.Write([]byte(`[{"name":"claude-1","keys":[{"api-key":"ak1","models":[{"name":"claude-3-5-sonnet"}]},{"api-key":"ak2","excluded-models":["*"],"models":[{"name":"disabled-claude"}]}]}]`))
 		case "/v8/management/config/api-keys/gemini":

@@ -253,8 +253,10 @@ func TestStateCoordinatorAuthFileStatusWriteBehindCoalescing(t *testing.T) {
 		case request.URL.Path == "/v8/management/config/config-version":
 			_, _ = writer.Write([]byte(`8`))
 		case request.URL.Path == "/v8/management/config.yaml":
+			const rawYAML = "observability:\n  logs:\n    debug: false\n"
 			writer.Header().Set("Content-Type", "application/yaml")
-			_, _ = writer.Write([]byte("observability:\n  logs:\n    debug: false\n"))
+			writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
 		case request.URL.Path == "/v8/management/config":
 			_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
 		case request.URL.Path == "/v8/management/credentials" && request.Method == http.MethodGet:
@@ -907,9 +909,9 @@ func TestStateCoordinatorProviderRecoveryRejectsOlderGeneration(t *testing.T) {
 						}
 						writer.Header().Set("Content-Type", "application/json")
 						if family == "codex" {
-							_, _ = fmt.Fprintf(writer, `[{"name":"codex-gen","keys":[{"api-key":"recovery-test-key","prefix":"generation-%d","auth_index":"idx-%d"}]}]`, captured, captured)
+							_, _ = fmt.Fprintf(writer, `[{"name":"codex-gen","base-url":"https://codex.example.test/v1","keys":[{"api-key":"recovery-test-key","prefix":"generation-%d","auth_index":"idx-%d"}]}]`, captured, captured)
 						} else {
-							_, _ = fmt.Fprintf(writer, `[{"name":"generation-%d","keys":[{"api-key":"oai-key","auth_index":"idx-%d"}]}]`, captured, captured)
+							_, _ = fmt.Fprintf(writer, `[{"name":"generation-%d","base-url":"https://oai.example.test/v1","keys":[{"api-key":"oai-key","auth_index":"idx-%d"}]}]`, captured, captured)
 						}
 					default:
 						if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {

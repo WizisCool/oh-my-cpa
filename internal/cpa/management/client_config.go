@@ -248,12 +248,13 @@ func (c *Client) StoredConfigYAML(ctx context.Context) (string, error) {
 		return "", err
 	}
 	etag := strings.TrimSpace(meta.Header.Get("ETag"))
-	// CPA v8.0.31-v8.1.28 ignore ?raw=true and return v8-projected YAML while
-	// still tagging the response with the SHA-256 ETag of the untouched on-disk
-	// bytes. Refuse any mismatch before legacy-layout detection or a pre-write
-	// backup can treat transformed YAML as the exact stored file.
-	if isSHA256StrongETag(etag) && !strings.EqualFold(etag, storedConfigVersion(string(data))) {
-		return "", fmt.Errorf("%w: /v8/management/config.yaml?raw=true returned projected YAML instead of raw stored bytes", ErrManagementV8Required)
+	// CPA v8.1.29+ tags GET /v8/management/config.yaml?raw=true with the strong
+	// 64-hex SHA-256 ETag of the untouched on-disk bytes. Require that exact
+	// strong tag to match the returned bytes so neither an older v8 gateway
+	// ignoring ?raw=true nor an intermediary omitting/weakening ETag can pass
+	// projected YAML off as an exact stored-file backup.
+	if !isSHA256StrongETag(etag) || !strings.EqualFold(etag, storedConfigVersion(string(data))) {
+		return "", fmt.Errorf("%w: /v8/management/config.yaml?raw=true lacks a matching SHA-256 ETag, so the bytes cannot be verified as stored", ErrManagementV8Required)
 	}
 	c.observeConfigETagIfSeq(etag, readSeq)
 	return string(data), nil

@@ -570,6 +570,8 @@ func TestOAuthCatalogWatermarkCacheSkipsUnchangedCredentials(t *testing.T) {
 	}
 
 	// 4. Global config ETag change refreshes models ONLY; zero /credentials/download calls.
+	// Advance clock past configWriteReloadGrace after the transition so the
+	// post-reload sweep populates the cache for steps 5-6.
 	modelReads.Store(0)
 	downloadReads.Store(0)
 	mu.Lock()
@@ -581,6 +583,9 @@ func TestOAuthCatalogWatermarkCacheSkipsUnchangedCredentials(t *testing.T) {
 	if modelReads.Load() != fleetSize || downloadReads.Load() != 0 {
 		t.Fatalf("config etag change reads: models=%d downloads=%d, want %d/0", modelReads.Load(), downloadReads.Load(), fleetSize)
 	}
+	clockMu.Lock()
+	now = now.Add(configWriteReloadGrace + time.Second)
+	clockMu.Unlock()
 
 	// 5. RefreshModelCatalogs invalidates cached models ONLY, keeping file downloads cached.
 	modelReads.Store(0)
@@ -820,12 +825,17 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndConfigETag(t *testing
 		writer.Header().Set("Content-Type", "application/json")
 		switch request.URL.Path {
 		case "/v8/management/config.yaml":
-			mu.Lock()
-			etag := configETag
-			mu.Unlock()
+			const rawYAML = "config-version: 8\nport: 8317\n"
 			writer.Header().Set("Content-Type", "application/yaml")
-			writer.Header().Set("ETag", etag)
-			_, _ = writer.Write([]byte("config-version: 8\nport: 8317\n"))
+			if request.URL.Query().Get("raw") == "true" {
+				writer.Header().Set("ETag", storedConfigVersion(rawYAML))
+			} else {
+				mu.Lock()
+				etag := configETag
+				mu.Unlock()
+				writer.Header().Set("ETag", etag)
+			}
+			_, _ = writer.Write([]byte(rawYAML))
 		case "/v8/management/oauth/import":
 			_, _ = writer.Write([]byte(`{"auth_file":`))
 		case "/v8/management/credentials/models":
@@ -888,7 +898,14 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndConfigETag(t *testing
 	releaseFirst := func() { releaseFirstOnce.Do(func() { close(blockFirst) }) }
 	t.Cleanup(releaseFirst)
 
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
 	cache := newCredentialCacheStore()
+	cache.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
 	clientA, err := NewClient(server.URL, "key-v1", 5*time.Second, false)
 	if err != nil {
 		t.Fatal(err)
@@ -1038,7 +1055,9 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndConfigETag(t *testing
 	}
 
 	// 4. Config writes invalidate cached models immediately, ignore delayed
-	// pre-write ETag observations via writeSeq, and cache the fresh post-write read.
+	// pre-write ETag observations via writeSeq, defer caching during
+	// configWriteReloadGrace so pre-reload models cannot stick under the new
+	// ETag, and resume caching once the grace window elapses.
 	if _, err := clientA.StoredConfigYAML(context.Background()); err != nil {
 		t.Fatalf("initial StoredConfigYAML failed: %v", err)
 	}
@@ -1046,17 +1065,42 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndConfigETag(t *testing
 	clientA.invalidateCredentialModelsAfterConfigWrite(`"etag-v2"`)
 	mu.Lock()
 	configETag = `"etag-v2"`
-	modelResponse = `{"models":[{"id":"post-write-clean"}]}`
+	modelResponse = `{"models":[{"id":"pre-reload-stale"}]}`
 	mu.Unlock()
 	modelReads.Store(0)
 	// A delayed pre-write ETag observation must not overwrite etag-v2 or trigger spurious invalidation.
 	clientA.observeConfigETagIfSeq(`"etag-v1"`, staleReadSeq)
+	// Inside the grace window, a fetch observing pre-reload models must NOT be cached.
+	duringGrace, hitGrace, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v2"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hitGrace || len(duringGrace) != 1 || duringGrace[0].ID != "pre-reload-stale" {
+		t.Fatalf("expected uncached pre-reload read during grace, hit=%v models=%v", hitGrace, duringGrace)
+	}
+	// CPA's async hot reload completes while still inside the grace window:
+	// the next read must NOT hit the stale pre-reload response.
+	mu.Lock()
+	modelResponse = `{"models":[{"id":"post-write-clean"}]}`
+	mu.Unlock()
+	stillGrace, hitStillGrace, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v2"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hitStillGrace || modelReads.Load() != 2 || len(stillGrace) != 1 || stillGrace[0].ID != "post-write-clean" {
+		t.Fatalf("expected uncached post-reload read inside grace, hit=%v reads=%d models=%v", hitStillGrace, modelReads.Load(), stillGrace)
+	}
+	// Once configWriteReloadGrace elapses, reads under etag-v2 populate cache cleanly.
+	clockMu.Lock()
+	now = now.Add(configWriteReloadGrace + time.Second)
+	clockMu.Unlock()
+	modelReads.Store(0)
 	postWrite, hit1, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v2"`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if hit1 || len(postWrite) != 1 || postWrite[0].ID != "post-write-clean" {
-		t.Fatalf("expected fresh post-write model, hit=%v models=%v", hit1, postWrite)
+		t.Fatalf("expected fresh post-grace model, hit=%v models=%v", hit1, postWrite)
 	}
 	// Repeating the lookup under etag-v2 hits cache with zero extra upstream calls.
 	cachedPost, hit2, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v2"`)
@@ -1064,16 +1108,25 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndConfigETag(t *testing
 		t.Fatal(err)
 	}
 	if !hit2 || modelReads.Load() != 1 || len(cachedPost) != 1 || cachedPost[0].ID != "post-write-clean" {
-		t.Fatalf("expected cache hit after post-write fetch, hit=%v reads=%d models=%v", hit2, modelReads.Load(), cachedPost)
+		t.Fatalf("expected cache hit after post-grace fetch, hit=%v reads=%d models=%v", hit2, modelReads.Load(), cachedPost)
 	}
 
-	// 5. External strong ETag transition invalidates cached models immediately
-	// and repopulates cleanly under the new ETag.
+	// 5. External strong ETag transition invalidates cached models immediately,
+	// defers caching during configWriteReloadGrace, and caches cleanly after grace.
 	extSeq := clientA.configReadSeq()
 	clientA.observeConfigETagIfSeq(`"etag-v3"`, extSeq)
 	mu.Lock()
+	modelResponse = `{"models":[{"id":"ext-pre-reload"}]}`
+	mu.Unlock()
+	if got, hitGraceExt, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v3"`); err != nil || hitGraceExt || len(got) != 1 || got[0].ID != "ext-pre-reload" {
+		t.Fatalf("ext-edit grace read: hit=%v err=%v models=%v", hitGraceExt, err, got)
+	}
+	mu.Lock()
 	modelResponse = `{"models":[{"id":"ext-post-edit"}]}`
 	mu.Unlock()
+	clockMu.Lock()
+	now = now.Add(configWriteReloadGrace + time.Second)
+	clockMu.Unlock()
 	if got, hit3, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v3"`); err != nil || hit3 || len(got) != 1 || got[0].ID != "ext-post-edit" {
 		t.Fatalf("post-ext-edit read: hit=%v err=%v models=%v", hit3, err, got)
 	}
@@ -1152,7 +1205,14 @@ func TestListConfiguredModelSnapshotIgnoresDelayedPreWriteAliasETag(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
 	cache := newCredentialCacheStore()
+	cache.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
 	client.credCache = cache
 
 	type snapshotResult struct {
@@ -1166,13 +1226,16 @@ func TestListConfiguredModelSnapshotIgnoresDelayedPreWriteAliasETag(t *testing.T
 	}()
 
 	<-aliasStarted
-	// A config write completes and warms acct.json under etag-v2 while the
-	// delayed pre-write alias read is still in flight.
+	// A config write completes, the reload grace elapses, and acct.json is warmed
+	// under etag-v2 while the delayed pre-write alias read is still in flight.
 	mu.Lock()
 	configETag = `"etag-v2"`
 	modelsBody = `{"models":[{"id":"post-write-model"}]}`
 	mu.Unlock()
 	client.invalidateCredentialModelsAfterConfigWrite(`"etag-v2"`)
+	clockMu.Lock()
+	now = now.Add(configWriteReloadGrace + time.Second)
+	clockMu.Unlock()
 	warmed, hitWarm, err := client.cachedAuthFileModels(context.Background(), warmedFile, "")
 	if err != nil || hitWarm || len(warmed) != 1 || warmed[0].ID != "post-write-model" {
 		t.Fatalf("warm under etag-v2 = (%v, hit=%v, err=%v), want fresh post-write-model", warmed, hitWarm, err)
@@ -1207,5 +1270,83 @@ func TestListConfiguredModelSnapshotIgnoresDelayedPreWriteAliasETag(t *testing.T
 		if err != nil || !hitAfter || len(after) != 1 || after[0].ID != "post-write-model" || modelReads.Load() != 2 {
 			t.Fatalf("post-snapshot read(%s) = (%v, hit=%v, reads=%d, err=%v), want cached post-write-model", f.Name, after, hitAfter, modelReads.Load(), err)
 		}
+	}
+}
+
+func TestListConfiguredModelSnapshotRefetchesOnUntaggedAliasChangeWithStrongETag(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu         sync.Mutex
+		modelReads atomic.Int32
+		aliasETag  = `"etag-v1"`
+		aliasBody  = `{"codex":[{"name":"gpt-5","alias":"alias-v1"}]}`
+		modelsBody = `{"models":[{"id":"alias-v1"}]}`
+	)
+	server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials":
+			_, _ = w.Write([]byte(`{"files":[{"name":"acct.json","provider":"codex","updated_at":"2026-04-01T00:00:00Z"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/oauth/model-alias":
+			mu.Lock()
+			tag, body := aliasETag, aliasBody
+			mu.Unlock()
+			if tag != "" {
+				w.Header().Set("ETag", tag)
+			}
+			_, _ = w.Write([]byte(body))
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials/models":
+			modelReads.Add(1)
+			mu.Lock()
+			body := modelsBody
+			mu.Unlock()
+			_, _ = w.Write([]byte(body))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/"):
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := NewClient(server.URL, "key", 5*time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.credCache = newCredentialCacheStore()
+
+	// 1. Seed cache under a strong ETag.
+	snap1, err := client.listConfiguredModelSnapshot(context.Background(), 10, false)
+	if err != nil {
+		t.Fatalf("initial snapshot error = %v", err)
+	}
+	if snap1.Models["alias-v1"] != "gpt-5" || modelReads.Load() != 1 {
+		t.Fatalf("initial snapshot = (%v, reads=%d), want alias-v1 -> gpt-5 with 1 read", snap1.Models, modelReads.Load())
+	}
+
+	// 2. External alias change arrives from an untagged alias response (no ETag):
+	// the digest key must bypass the stale etag-v1 cache entry and refetch models.
+	mu.Lock()
+	aliasETag = ""
+	aliasBody = `{"codex":[{"name":"gpt-5","alias":"alias-v2"}]}`
+	modelsBody = `{"models":[{"id":"alias-v2"}]}`
+	mu.Unlock()
+
+	snap2, err := client.listConfiguredModelSnapshot(context.Background(), 10, false)
+	if err != nil {
+		t.Fatalf("second snapshot error = %v", err)
+	}
+	if snap2.Models["alias-v2"] != "gpt-5" || modelReads.Load() != 2 {
+		t.Fatalf("untagged alias change must refetch models: models=%v reads=%d, want alias-v2 -> gpt-5 and 2 reads", snap2.Models, modelReads.Load())
+	}
+
+	// 3. Repeating with unchanged untagged aliases hits the digest-keyed cache.
+	snap3, err := client.listConfiguredModelSnapshot(context.Background(), 10, false)
+	if err != nil {
+		t.Fatalf("third snapshot error = %v", err)
+	}
+	if snap3.Models["alias-v2"] != "gpt-5" || modelReads.Load() != 2 {
+		t.Fatalf("repeat untagged snapshot should hit cache: models=%v reads=%d", snap3.Models, modelReads.Load())
 	}
 }

@@ -167,6 +167,7 @@ func startPluginTestServer(t *testing.T) (*http.Client, string, *repository.Repo
 			_, _ = writer.Write([]byte(list))
 		case path == "/v8/management/config.yaml" && request.Method == http.MethodGet:
 			writer.Header().Set("Content-Type", "application/yaml")
+			writer.Header().Set("ETag", rawConfigYAMLTag(state.configYAML))
 			_, _ = writer.Write([]byte(state.configYAML))
 		case strings.HasPrefix(path, pluginConfigsPath) && request.Method == http.MethodGet:
 			config, ok := state.configs[strings.TrimPrefix(path, pluginConfigsPath)]

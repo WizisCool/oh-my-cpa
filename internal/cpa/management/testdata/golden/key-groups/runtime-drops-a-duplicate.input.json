@@ -1,0 +1,37 @@
+{
+  "why": "CPA's Gemini runtime drops a duplicate key, and the console's positions follow CPA's runtime sanitization, so the stored duplicate is omitted while the surviving entries keep their stored fields.",
+  "now_ms": 0,
+  "body": {
+    "family": "gemini",
+    "stored": [
+      {
+        "name": "g-1",
+        "keys": [
+          {
+            "api-key": "dup",
+            "auth_index": "a"
+          }
+        ]
+      },
+      {
+        "name": "g-2",
+        "keys": [
+          {
+            "api-key": "dup",
+            "auth_index": "a"
+          }
+        ]
+      },
+      {
+        "name": "g-3",
+        "keys": [
+          {
+            "api-key": "other",
+            "prefix": " Team ",
+            "auth_index": "b"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -32,8 +32,10 @@ func (g *groupsGateway) handler() http.Handler {
 		writer.Header().Set("Content-Type", "application/json")
 		switch {
 		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true":
+			const rawYAML = "config-version: 8\n"
 			writer.Header().Set("Content-Type", "application/yaml")
-			_, _ = writer.Write([]byte("config-version: 8\n"))
+			writer.Header().Set("ETag", storedConfigVersion(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
 		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/api-keys/"+g.family:
 			if g.stored == "" {
 				writer.WriteHeader(http.StatusNotFound)
@@ -494,7 +496,9 @@ func TestApplyConfigChangesScrubsSecretsFromARefusal(t *testing.T) {
 		writer.Header().Set("Content-Type", "application/json")
 		switch {
 		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true":
-			_, _ = writer.Write([]byte("config-version: 8\napi-keys:\n  gemini:\n    - name: g\n      keys:\n        - api-key: stored-gemini-secret\n"))
+			const rawYAML = "config-version: 8\napi-keys:\n  gemini:\n    - name: g\n      keys:\n        - api-key: stored-gemini-secret\n"
+			writer.Header().Set("ETag", storedConfigVersion(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
 		case request.Method == http.MethodPatch && request.URL.Path == "/v8/management/config":
 			writer.WriteHeader(http.StatusUnprocessableEntity)
 			_, _ = writer.Write([]byte(`{"error":"invalid_config","message":"key new-claude-secret conflicts with stored-gemini-secret"}`))

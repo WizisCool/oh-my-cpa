@@ -696,7 +696,9 @@ func TestApplyConfigChangesValidatesServerID(t *testing.T) {
 			body, _ := io.ReadAll(request.Body)
 			switch {
 			case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true":
-				_, _ = writer.Write([]byte("config-version: 8\nserver:\n  port: 8317\n"))
+				const rawYAML = "config-version: 8\nserver:\n  port: 8317\n"
+				writer.Header().Set("ETag", storedConfigVersion(rawYAML))
+				_, _ = writer.Write([]byte(rawYAML))
 			case request.Method == http.MethodPatch && request.URL.Path == "/v8/management/config":
 				writer.Header().Set(ServerIDHeader, allocated)
 				writer.Header().Set("Content-Type", "application/json")
@@ -1062,65 +1064,95 @@ func TestStoredConfigYAMLRefusesProjectedResponseFromOlderV8Gateway(t *testing.T
 	)
 	onDiskETag := storedConfigVersion(legacyOnDisk)
 
-	var (
-		mu          sync.Mutex
-		supportRaw  bool
-		writeCounts int
-	)
-	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		mu.Lock()
-		isRawSupported := supportRaw
-		mu.Unlock()
-		switch {
-		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml":
-			writer.Header().Set("Content-Type", "application/yaml")
-			writer.Header().Set("ETag", onDiskETag)
-			if isRawSupported && request.URL.Query().Get("raw") == "true" {
+	for _, tc := range []struct {
+		name string
+		etag string
+		body string
+	}{
+		{
+			name: "mismatched_sha256_etag_projected_yaml",
+			etag: onDiskETag,
+			body: projectedV8,
+		},
+		{
+			name: "missing_etag",
+			etag: "",
+			body: legacyOnDisk,
+		},
+		{
+			name: "weak_etag",
+			etag: "W/" + onDiskETag,
+			body: legacyOnDisk,
+		},
+		{
+			name: "non_sha256_strong_etag",
+			etag: `"etag-v1"`,
+			body: legacyOnDisk,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var writeCounts int
+			server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" {
+					writer.Header().Set("Content-Type", "application/yaml")
+					if tc.etag != "" {
+						writer.Header().Set("ETag", tc.etag)
+					}
+					_, _ = writer.Write([]byte(tc.body))
+					return
+				}
+				writeCounts++
+				writer.WriteHeader(http.StatusOK)
+				_, _ = writer.Write([]byte(`{"status":"ok"}`))
+			}))
+			t.Cleanup(server.Close)
+
+			backup := &recordingBackup{}
+			client, err := NewClient(server.URL, "management-secret", time.Second, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.WithConfigBackup(backup)
+
+			if _, err := client.StoredConfigYAML(context.Background()); !errors.Is(err, ErrManagementV8Required) {
+				t.Fatalf("StoredConfigYAML(%s) = %v, want ErrManagementV8Required", tc.name, err)
+			}
+			if err := client.UpdateConfigScalar(context.Background(), "debug", true); !errors.Is(err, ErrManagementV8Required) {
+				t.Fatalf("UpdateConfigScalar(%s) = %v, want ErrManagementV8Required", tc.name, err)
+			}
+			if len(backup.documents) != 0 {
+				t.Fatalf("unverified YAML must not be saved as a backup, got %d backups", len(backup.documents))
+			}
+			if writeCounts != 0 {
+				t.Fatalf("gateway without verified raw-YAML ETag received %d write requests, want 0", writeCounts)
+			}
+		})
+	}
+
+	t.Run("exact_matching_sha256_etag_accepted", func(t *testing.T) {
+		t.Parallel()
+		server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true" {
+				writer.Header().Set("Content-Type", "application/yaml")
+				writer.Header().Set("ETag", onDiskETag)
 				_, _ = writer.Write([]byte(legacyOnDisk))
 				return
 			}
-			// Simulate CPA v8.0.31-v8.1.28 ignoring ?raw=true: returns v8-projected
-			// YAML while still tagging the response with the on-disk SHA-256 ETag.
-			_, _ = writer.Write([]byte(projectedV8))
-		default:
-			mu.Lock()
-			writeCounts++
-			mu.Unlock()
-			writer.WriteHeader(http.StatusOK)
-			_, _ = writer.Write([]byte(`{"status":"ok"}`))
+			http.NotFound(writer, request)
+		}))
+		t.Cleanup(server.Close)
+
+		client, err := NewClient(server.URL, "management-secret", time.Second, false)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}))
-	t.Cleanup(server.Close)
-
-	backup := &recordingBackup{}
-	client, err := NewClient(server.URL, "management-secret", time.Second, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client.WithConfigBackup(backup)
-
-	if _, err := client.StoredConfigYAML(context.Background()); !errors.Is(err, ErrManagementV8Required) {
-		t.Fatalf("StoredConfigYAML on v8.1.28-like gateway = %v, want ErrManagementV8Required", err)
-	}
-	if err := client.UpdateConfigScalar(context.Background(), "debug", true); !errors.Is(err, ErrManagementV8Required) {
-		t.Fatalf("UpdateConfigScalar on v8.1.28-like gateway = %v, want ErrManagementV8Required", err)
-	}
-	if len(backup.documents) != 0 {
-		t.Fatalf("projected YAML must not be saved as a pre-write backup, got %d backups", len(backup.documents))
-	}
-	mu.Lock()
-	gotWrites := writeCounts
-	supportRaw = true
-	mu.Unlock()
-	if gotWrites != 0 {
-		t.Fatalf("gateway without raw-YAML support received %d write requests, want 0", gotWrites)
-	}
-
-	got, err := client.StoredConfigYAML(context.Background())
-	if err != nil {
-		t.Fatalf("StoredConfigYAML on v8.1.29+ gateway failed: %v", err)
-	}
-	if got != legacyOnDisk {
-		t.Fatalf("StoredConfigYAML = %q, want exact legacy bytes %q", got, legacyOnDisk)
-	}
+		got, err := client.StoredConfigYAML(context.Background())
+		if err != nil {
+			t.Fatalf("StoredConfigYAML on v8.1.29+ gateway failed: %v", err)
+		}
+		if got != legacyOnDisk {
+			t.Fatalf("StoredConfigYAML = %q, want exact legacy bytes %q", got, legacyOnDisk)
+		}
+	})
 }

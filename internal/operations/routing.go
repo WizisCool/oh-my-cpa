@@ -51,6 +51,10 @@ type RoutingWeight struct {
 	// that layout, so it is a sound address for an edit.
 	Index     int    `json:"index"`
 	AuthIndex string `json:"auth_index,omitempty"`
+	// IdentityToken carries a secret-free write-identity token (live AuthIndex
+	// or keyed-HMAC stored-key fingerprint) used only to seal board revisions
+	// and guard write-time matching without exposing internal fingerprints.
+	IdentityToken string `json:"-"`
 	// Weight is nil when the key states none, which CPA runs as 1.
 	Weight *int64 `json:"weight"`
 }
@@ -107,17 +111,34 @@ func RoutingKey(kind, id string) string { return kind + ":" + id }
 // what decides the order - identity, priority, weight and state - so an
 // unrelated configuration save does not invalidate an operator's arrangement.
 func (board *RoutingBoard) Seal() {
+	type sealedWeight struct {
+		Index    int    `json:"i"`
+		Identity string `json:"id,omitempty"`
+		Weight   *int64 `json:"w"`
+	}
 	type sealedMember struct {
-		Key      string          `json:"k"`
-		Priority int             `json:"p"`
-		Weights  []RoutingWeight `json:"w"`
-		KeyCount int             `json:"c"`
-		Disabled bool            `json:"d"`
-		Runtime  bool            `json:"r"`
+		Key      string         `json:"k"`
+		Priority int            `json:"p"`
+		Weights  []sealedWeight `json:"w"`
+		KeyCount int            `json:"c"`
+		Disabled bool           `json:"d"`
+		Runtime  bool           `json:"r"`
 	}
 	members := make([]sealedMember, 0, len(board.Members))
 	for _, member := range board.Members {
-		members = append(members, sealedMember{member.Key, member.Priority, member.Weights, member.KeyCount, member.IsDisabled, member.IsRuntimeOnly})
+		weights := make([]sealedWeight, 0, len(member.Weights))
+		for _, w := range member.Weights {
+			identity := strings.TrimSpace(w.IdentityToken)
+			if identity == "" {
+				identity = strings.TrimSpace(w.AuthIndex)
+			}
+			weights = append(weights, sealedWeight{
+				Index:    w.Index,
+				Identity: identity,
+				Weight:   w.Weight,
+			})
+		}
+		members = append(members, sealedMember{member.Key, member.Priority, weights, member.KeyCount, member.IsDisabled, member.IsRuntimeOnly})
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].Key < members[j].Key })
 	raw, _ := json.Marshal(struct {

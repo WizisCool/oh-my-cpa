@@ -14,7 +14,7 @@ to its v8 contract (minimum CPA **v8.1.29**):
 | Retired `/v0/management` read | v8 replacement | Notes |
 | --- | --- | --- |
 | `GET /v0/management/config.yaml` | `GET /v8/management/config.yaml?raw=true` | Added in CPA v8.1.29; returns untouched on-disk YAML bytes with strong `ETag` (`If-Match`-compatible), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `X-CPA-SERVER-ID` for legacy layout detection and encrypted pre-write backups. |
-| `GET /v0/management/config` | `GET /v8/management/config/config-version` (`If-None-Match`) / `GET /v8/management/config.yaml` | CPA treats configuration hot reloads as instantaneous and does not expose a separate applied-config revision on `/v8/management`; `StateCoordinator` reconciles solely via v8 config ETag / YAML revision checks. |
+| `GET /v0/management/config` | `GET /v8/management/config/config-version` (`If-None-Match`) / `GET /v8/management/config.yaml` | CPA saves the configuration file and triggers hot reload asynchronously without exposing a separate applied-config revision on `/v8/management`; `StateCoordinator` reconciles via v8 config ETag / YAML revision checks, and the credential model cache applies a short post-write no-cache grace window (`configWriteReloadGrace`) after strong ETag transitions so pre-reload `/credentials/models` responses are not cached under the new ETag. |
 | `GET /v0/management/debug` | `GET /v8/management/config/config-version` | Probed directly with no `/v0/management` fallback: `404`/`405`/`501` reports `cpa_management_disabled`; `2xx` bodies other than integer `8` report `cpa_v8_required`; transient/401/5xx errors remain undecided. |
 | `GET /v0/management/<family>-api-key`, `GET /v0/management/openai-compatibility` | `GET /v8/management/config/api-keys/<family>` | Since CPA v8.1.7, v8 JSON reads inject `auth_index` directly on each key (and on keyless `openai-compatibility` groups); OMC strips `auth_index` before writing groups back. |
 | Plugin routes `/v0/management/<plugin>/*` & resources `/v0/resource/plugins/<id>/*` | Exempted by CPA | Preserved exclusively inside OMC's trusted Plugin Host boundary (`internal/cpa/management/client_plugin_host.go`, `internal/api/management_plugin_host.go`). |
@@ -87,9 +87,10 @@ before a configuration write. Reads do not migrate it. The first v8 write can ma
 convert a legacy file, including reformatting and handling unknown sections; preserve the
 exact pre-write file before asking CPA to do that. Because CPA v8.0.31–v8.1.28 answer `8`
 on `/v8/management/config/config-version` while ignoring `?raw=true` (returning v8-projected
-YAML alongside the SHA-256 `ETag` of the untouched on-disk bytes), `StoredConfigYAML` verifies
-that a returned SHA-256 `ETag` matches the response body bytes and refuses any mismatch with
-`ErrManagementV8Required` (`cpa_v8_required`) before saving a backup or sending a write.
+YAML alongside the SHA-256 `ETag` of the untouched on-disk bytes), `StoredConfigYAML` requires
+a strong 64-hex SHA-256 `ETag` matching the response body bytes and refuses any missing, weak,
+or mismatched `ETag` with `ErrManagementV8Required` (`cpa_v8_required`) before saving a backup
+or sending a write.
 
 ## Read and write boundaries
 
@@ -111,10 +112,13 @@ pending batches first so revisions and readbacks never observe unpersisted drift
 
 External file edits and writes through other management clients are reconciled outside
 the write gate by periodically probing CPA's stored-file strong `ETag` via the lightweight
-`/v8/management/config/config-version` endpoint (using `If-None-Match`). Because CPA treats
-configuration hot reloads as instantaneous and does not expose a separate applied-config
-revision on `/v8/management`, reconciliation relies solely on v8 config ETag and YAML
-revision checks. When a gateway omits strong ETags or refuses conditional probes, or when
+`/v8/management/config/config-version` endpoint (using `If-None-Match`). Because CPA saves
+configuration changes and applies hot reloads asynchronously without exposing a separate
+applied-config revision on `/v8/management`, `StateCoordinator` reconciles via v8 config ETag
+and YAML revision checks while the credential model cache defers caching `/credentials/models`
+results for a short time-bounded grace window (`configWriteReloadGrace`) after a strong ETag
+write or transition so pre-reload model membership cannot stick under the new ETag. When a
+gateway omits strong ETags or refuses conditional probes, or when
 `OMCPA_STATE_CONDITIONAL_REFRESH=false` is set, reconciliation falls back to a single
 `GET /v8/management/config.yaml` revision check per tick. A changed baseline replaces the
 full in-memory projection before connected consoles are notified; failed reads retain the

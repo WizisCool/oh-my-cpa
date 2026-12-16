@@ -88,7 +88,9 @@ func TestIdentityDirectoryLifecycleAcrossToggleDisableAndDeletion(t *testing.T) 
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
 
 		case request.Method == http.MethodGet && path == "/v8/management/config.yaml":
-			_, _ = writer.Write([]byte("config-version: 8\n"))
+			const rawYAML = "config-version: 8\n"
+			writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
 
 		case request.Method == http.MethodGet && path == "/v8/management/config":
 			_, _ = writer.Write([]byte(`{"config-version":8}`))
@@ -868,7 +870,9 @@ func TestDeferredOpenAICompatToggleRechecksMembershipOnFlush(t *testing.T) {
 			oaiDisabled = true
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
 		case request.Method == http.MethodGet && path == "/v8/management/config.yaml":
-			_, _ = writer.Write([]byte("config-version: 8\n"))
+			const rawYAML = "config-version: 8\n"
+			writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
 		case request.Method == http.MethodGet && path == "/v8/management/config":
 			_, _ = writer.Write([]byte(`{"config-version":8}`))
 		case request.Method == http.MethodGet && strings.HasPrefix(path, "/v8/management/config/api-keys/"):

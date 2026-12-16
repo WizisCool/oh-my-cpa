@@ -84,7 +84,9 @@ func TestVertexOpenAPIReadbackRefusesDroppedPolicy(t *testing.T) {
 		case r.URL.Path == "/v8/management/config/config-version":
 			fmt.Fprint(w, "8")
 		case r.URL.Path == "/v8/management/config.yaml" && r.URL.Query().Get("raw") == "true":
-			fmt.Fprint(w, "config-version: 8\n")
+			const rawYAML = "config-version: 8\n"
+			w.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+			fmt.Fprint(w, rawYAML)
 		case r.URL.Path == "/v8/management/config/api-keys/vertex":
 			fmt.Fprint(w, `[{"name":"vertex","keys":[{"api-key":"SYNTHETIC-KEY","openapi":true}]}]`)
 		case r.URL.Path == "/v8/management/config" && r.Method == http.MethodPatch:

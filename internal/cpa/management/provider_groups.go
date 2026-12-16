@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -176,6 +178,7 @@ func (c *Client) EditableConfigAPIKeys(ctx context.Context, family ConfigKeyFami
 func editableConfigAPIKeysFromGroups(family ConfigKeyFamily, groups []map[string]any) ([]ConfigAPIKey, error) {
 	stored := flattenKeyGroups(groups)
 	entries := make([]ConfigAPIKey, 0, len(stored))
+	seen := make(map[string]struct{}, len(stored))
 	for _, item := range stored {
 		data, err := json.Marshal(item.fields)
 		if err != nil {
@@ -184,6 +187,12 @@ func editableConfigAPIKeysFromGroups(family ConfigKeyFamily, groups []map[string
 		var entry ConfigAPIKey
 		if err := json.Unmarshal(data, &entry); err != nil {
 			return nil, fmt.Errorf("decode %s: %w", strings.Join(family.GroupsPath(), "."), err)
+		}
+		// Match CPA's runtime sanitization and deduplication so positional
+		// provider IDs and console overlays stay aligned with active runtime
+		// rows when stored groups contain duplicate or unusable entries.
+		if !includeRuntimeConfigKey(family, entry, seen) {
+			continue
 		}
 		entry.AuthIndex = item.authIndex
 		entry.origin = item.origin
@@ -217,6 +226,110 @@ func editableConfigAPIKeysFromGroups(family ConfigKeyFamily, groups []map[string
 		entries = append(entries, entry)
 	}
 	return entries, nil
+}
+
+// includeRuntimeConfigKey mirrors CPA's runtime deduplication for families
+// whose sanitizer drops duplicate entries (SanitizeGeminiKeys,
+// SanitizeInteractionsKeys, SanitizeVertexCompatKeys) so positional indices
+// stay aligned with active runtime rows when stored groups contain duplicates.
+func includeRuntimeConfigKey(family ConfigKeyFamily, entry ConfigAPIKey, seen map[string]struct{}) bool {
+	apiKey := strings.TrimSpace(entry.APIKey)
+	baseURL := strings.TrimSpace(entry.BaseURL)
+	switch family {
+	case ConfigFamilyGemini, ConfigFamilyInteractions:
+		if apiKey == "" && baseURL == "" {
+			return false
+		}
+		var b strings.Builder
+		b.WriteString(apiKey)
+		b.WriteByte(0)
+		b.WriteString(baseURL)
+		b.WriteByte(0)
+		b.WriteString(strings.TrimSpace(entry.ProxyURL))
+		b.WriteByte(0)
+		b.WriteString(normalizeCPAPrefix(entry.Prefix))
+		b.WriteByte(0)
+		b.WriteString(formatCPASortedHeaders(entry.Headers))
+		b.WriteByte(0)
+		b.WriteString(formatCPAConnectionPoolDedupID(entry.ConnectionPool))
+		uniqueKey := b.String()
+		if _, exists := seen[uniqueKey]; exists {
+			return false
+		}
+		seen[uniqueKey] = struct{}{}
+		return true
+	case ConfigFamilyVertex:
+		if apiKey == "" {
+			return false
+		}
+		uniqueKey := apiKey + "|" + baseURL + "\x00" + formatCPAConnectionPoolDedupID(entry.ConnectionPool)
+		if _, exists := seen[uniqueKey]; exists {
+			return false
+		}
+		seen[uniqueKey] = struct{}{}
+		return true
+	default:
+		return true
+	}
+}
+
+func normalizeCPAPrefix(prefix string) string {
+	trimmed := strings.Trim(strings.TrimSpace(prefix), "/")
+	if trimmed == "" || strings.Contains(trimmed, "/") {
+		return ""
+	}
+	return trimmed
+}
+
+func formatCPASortedHeaders(headers map[string]string) string {
+	if len(headers) == 0 {
+		return ""
+	}
+	clean := make(map[string]string, len(headers))
+	for k, v := range headers {
+		key := strings.TrimSpace(k)
+		val := strings.TrimSpace(v)
+		if key == "" || val == "" {
+			continue
+		}
+		clean[key] = val
+	}
+	if len(clean) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(clean))
+	for k := range clean {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(k)
+		b.WriteByte(0)
+		b.WriteString(clean[k])
+		b.WriteByte(0)
+	}
+	return b.String()
+}
+
+func formatCPAConnectionPoolDedupID(pool *ConnectionPoolConfig) string {
+	if pool == nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("pool:")
+	if pool.Enabled != nil {
+		b.WriteString(strconv.FormatBool(*pool.Enabled))
+	}
+	b.WriteByte(0)
+	if pool.IdleConnTimeout != nil {
+		b.WriteString(strings.TrimSpace(*pool.IdleConnTimeout))
+	}
+	b.WriteByte(0)
+	if pool.MaxIdleConnsPerHost != nil {
+		b.WriteString(strconv.Itoa(*pool.MaxIdleConnsPerHost))
+	}
+	return b.String()
 }
 
 // UpdateConfigAPIKeys writes the whole family as v8 groups.
@@ -541,11 +654,12 @@ func (c *Client) EditableOpenAICompatibility(ctx context.Context) ([]OpenAICompa
 
 func editableOpenAICompatibilityFromGroups(groups []map[string]any) ([]OpenAICompatibility, error) {
 	entries := make([]OpenAICompatibility, 0, len(groups))
-	for _, group := range groups {
+	for groupIndex, group := range groups {
 		entry, err := decodeOpenAICompatibilityGroup(group)
 		if err != nil {
 			return nil, err
 		}
+		entry.storedGroupIndexPlus1 = groupIndex + 1
 		entries = append(entries, entry)
 	}
 	return entries, nil

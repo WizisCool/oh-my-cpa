@@ -366,3 +366,66 @@ func TestProviderNameWritesOnlyTheOverlay(t *testing.T) {
 		t.Fatalf("a control character must be refused, got %d body %s", resp.StatusCode, payload)
 	}
 }
+
+func TestProviderCustomNameDoesNotDriftOntoDroppedGeminiDuplicate(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	ctx := context.Background()
+	fixture.state.mu.Lock()
+	// Reproduce testdata/golden/key-groups/runtime-drops-a-duplicate:
+	// two identical stored Gemini "dup" entries followed by "other".
+	// Pre-upgrade customNames["gemini-1"] belonged to "other", never the second "dup".
+	fixture.state.storedGroups = map[string][]map[string]any{
+		"gemini": {
+			{"name": "g-1", "keys": []any{map[string]any{"api-key": "dup", "auth_index": "a"}}},
+			{"name": "g-2", "keys": []any{map[string]any{"api-key": "dup", "auth_index": "a"}}},
+			{"name": "g-3", "keys": []any{map[string]any{"api-key": "other", "prefix": " Team ", "auth_index": "b"}}},
+		},
+	}
+	fixture.state.geminiProviders = []map[string]any{
+		{"api-key": "dup", "auth-index": "a"},
+		{"api-key": "other", "prefix": " Team ", "auth-index": "b"},
+	}
+	fixture.state.mu.Unlock()
+
+	if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"gemini-1":"Team Other"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, payload := getJSON(t, fixture.client, fixture.baseURL+"/omc/api/v1/management/providers?include_keys=true")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /providers = %d %s", resp.StatusCode, payload)
+	}
+	var listed struct {
+		Providers []ProviderItemDTO `json:"providers"`
+	}
+	if err := json.Unmarshal(payload, &listed); err != nil {
+		t.Fatal(err)
+	}
+	var geminiRows []ProviderItemDTO
+	for _, row := range listed.Providers {
+		if row.Family == "gemini" {
+			geminiRows = append(geminiRows, row)
+		}
+	}
+	if len(geminiRows) != 2 {
+		t.Fatalf("gemini rows = %d (%+v), want 2 (duplicate omitted)", len(geminiRows), geminiRows)
+	}
+	if geminiRows[0].ID != "gemini-0" || geminiRows[0].APIKey != "dup" || geminiRows[0].Name == "Team Other" {
+		t.Fatalf("gemini-0 = %+v, want dup without Team Other name", geminiRows[0])
+	}
+	if geminiRows[1].ID != "gemini-1" || geminiRows[1].APIKey != "other" || geminiRows[1].AuthIndex != "b" || geminiRows[1].Name != "Team Other" {
+		t.Fatalf("gemini-1 = %+v, want other (auth_index=b) keeping pre-upgrade name Team Other", geminiRows[1])
+	}
+
+	// Renaming gemini-1 with other's auth_index updates other cleanly.
+	resp, payload = doJSON(t, fixture.client, http.MethodPut,
+		fixture.baseURL+"/omc/api/v1/management/providers/gemini-1/name",
+		`{"name":"Renamed Other","expected_auth_index":"b"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("rename gemini-1 = %d %s", resp.StatusCode, payload)
+	}
+	if got := websiteOfProvider(t, fixture.client, fixture.baseURL, "gemini-1"); got.Name != "Renamed Other" || got.AuthIndex != "b" {
+		t.Fatalf("post-rename gemini-1 = %+v, want Renamed Other (auth_index=b)", got)
+	}
+}

@@ -69,6 +69,9 @@ type OpenAICompatibility struct {
 	// extra keeps the settings the console does not model through a whole-list
 	// write.
 	extra wireExtras
+	// storedGroupIndexPlus1 is 1 + the group's index in CPA's stored
+	// api-keys.openai-compatibility list; 0 means unset.
+	storedGroupIndexPlus1 int
 }
 
 // RequestScopedErrorRule tells CPA how to treat one class of upstream error for
@@ -433,6 +436,7 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 		store.prune(scope, liveNames)
 
 		aliases := map[string][]OAuthModelAlias{}
+		lookupConfigKey := ""
 		for _, file := range authResp.Files {
 			if file.Disabled {
 				continue
@@ -443,7 +447,16 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 				errs = append(errs, fmt.Errorf("oauth model aliases: %w", aliasErr))
 			} else {
 				aliases = stored
-				store.observeConfigKeyIfSeq(scope, oauthAliasesConfigKey(aliasMeta, aliases), aliasReadSeq)
+				candidateKey := oauthAliasesConfigKey(aliasMeta, aliases)
+				isCurrent := store.observeConfigKeyIfSeq(scope, candidateKey, aliasReadSeq)
+				// When the alias response lacks a strong ETag (digest-only key)
+				// and has not been superseded by a newer write, pass it through
+				// so external alias edits are not masked by an older cached
+				// strong ETag. When a strong ETag is present, keep lookupConfigKey
+				// empty so lookups follow the write-sequence-guarded store key.
+				if isCurrent && !strings.HasPrefix(candidateKey, "etag:") {
+					lookupConfigKey = candidateKey
+				}
 			}
 			hasOAuthAliases = aliasErr == nil
 			break
@@ -463,10 +476,7 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 			needsAliases bool
 		}
 		pending := make([]credentialReadItem, 0, len(authResp.Files))
-		// Resolve the authoritative config key from the write-sequence-guarded
-		// store rather than reusing aliasMeta's tag directly, so a delayed
-		// pre-write alias read cannot revert the cache key after a newer write.
-		effectiveConfigKey, _ := store.resolveModelsConfigKey(scope, "")
+		effectiveConfigKey, _ := store.resolveModelsConfigKey(scope, lookupConfigKey)
 
 		for i, file := range authResp.Files {
 			if file.Disabled {
@@ -550,7 +560,7 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 							itemWG.Add(2)
 							go func() {
 								defer itemWG.Done()
-								models, _, err := c.cachedAuthFileModels(ctx, item.file, "")
+								models, _, err := c.cachedAuthFileModels(ctx, item.file, lookupConfigKey)
 								if err != nil {
 									// Named here rather than at the aggregate, because this is the only
 									// place the file the failure belongs to is still in hand.
@@ -573,7 +583,7 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 							continue
 						}
 						if item.needsModels {
-							models, _, err := c.cachedAuthFileModels(ctx, item.file, "")
+							models, _, err := c.cachedAuthFileModels(ctx, item.file, lookupConfigKey)
 							if err != nil {
 								failures[item.index] = fmt.Errorf("auth-file %q models: %w", item.file.Name, err)
 								continue
