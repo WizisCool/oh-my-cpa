@@ -132,7 +132,10 @@ func ResolvePluginQuotaTarget(ctx context.Context, listPlugins func(context.Cont
 	}
 	plugins, err := listPlugins(ctx)
 	if err != nil {
-		return "", err
+		return "", sanitizedCauseError{
+			message: "failed to verify plugin quota route",
+			cause:   err,
+		}
 	}
 	return resolvePluginQuotaID(plugins, file.QuotaProvider)
 }
@@ -174,7 +177,13 @@ func ResolvePluginQuotaRoute(ctx context.Context, listPlugins func(context.Conte
 	}
 	plugins, err := listPlugins(ctx)
 	if err != nil {
-		return PluginQuotaRoute{IsPlugin: true, Err: err}
+		return PluginQuotaRoute{
+			IsPlugin: true,
+			Err: sanitizedCauseError{
+				message: "failed to verify plugin quota route",
+				cause:   err,
+			},
+		}
 	}
 	id, err := resolvePluginQuotaID(plugins, file.QuotaProvider)
 	if err != nil {

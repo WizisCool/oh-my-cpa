@@ -138,7 +138,7 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 		{
 			name:       "transient plugin catalog error fails closed without download",
 			file:       management.AuthFile{AuthIndex: "copilot-p2-err", Name: "copilot.json", Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProvider: "copilot"},
-			pluginsErr: errors.New("CPA HTTP 500: plugins unavailable"),
+			pluginsErr: errors.New(`CPA HTTP 500: {"internal_path":"/srv/private/plugins/config.yaml"}`),
 			wantStatus: "error",
 			wantAuto:   false,
 		},
@@ -190,6 +190,14 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 				}, nil
 			}
 			route := ResolvePluginQuotaRoute(t.Context(), c.Plugins, tc.file)
+			if tc.pluginsErr != nil {
+				if route.Err == nil || !errors.Is(route.Err, tc.pluginsErr) {
+					t.Fatalf("expected wrapped plugin catalog cause, got route=%+v", route)
+				}
+				if route.Err.Error() != "failed to verify plugin quota route" {
+					t.Fatalf("expected sanitized public route error, got %q", route.Err.Error())
+				}
+			}
 			if gotAuto := IsAutoRefreshForRoute(tc.file, route); gotAuto != tc.wantAuto {
 				t.Fatalf("IsAutoRefreshForRoute = %t, want %t (route=%+v)", gotAuto, tc.wantAuto, route)
 			}
@@ -199,6 +207,9 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 			}
 			if got.Status != tc.wantStatus || downloaded != tc.wantDownloaded {
 				t.Fatalf("status=%q downloaded=%t, want status=%q downloaded=%t (reading=%+v)", got.Status, downloaded, tc.wantStatus, tc.wantDownloaded, got)
+			}
+			if tc.pluginsErr != nil && (got.Error != "failed to verify plugin quota route" || strings.Contains(got.Error, "/srv/private/plugins")) {
+				t.Fatalf("plugin catalog failure leaked raw diagnostics into reading.Error: %q", got.Error)
 			}
 		})
 	}

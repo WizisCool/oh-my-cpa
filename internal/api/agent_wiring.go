@@ -15,7 +15,6 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/gateway"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
-	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
@@ -249,7 +248,7 @@ func (h *Handler) operationsService() *operations.Service {
 				h.agent.lastRefresh[targetIndex] = time.Now()
 				h.agent.refreshMu.Unlock()
 
-				route := quota.ResolvePluginQuotaRoute(ctx, client.Plugins, file)
+				route := h.resolvePluginQuotaRoute(ctx, client.Plugins, file)
 				if err := h.auditQuotaReadWithoutRequestForRoute(ctx, file, &route, "capability"); err != nil {
 					return operations.Quota{}, errors.New(auditWriteFailedCode)
 				}

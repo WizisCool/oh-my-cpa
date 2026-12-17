@@ -213,7 +213,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 		// Only a credential whose windows gate its whole schedule can be paused, so
 		// only it earns the denser Dirty-on-Traffic polling the threshold needs.
 		canAutoPause := caps.AutoPauseSupported && effectivePause.IsActive()
-		route := quota.ResolvePluginQuotaRoute(ctx, listPlugins, file)
+		route := h.resolvePluginQuotaRoute(ctx, listPlugins, file)
 		candidate := quota.AutoRefreshCandidate{
 			Provider:             quota.DetectProvider(file.Type, file.Provider),
 			IsPluginQuota:        route.IsPlugin && route.Err == nil,

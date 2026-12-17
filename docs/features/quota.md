@@ -26,7 +26,9 @@ evidence, and operators and agents can clear Copilot cooldowns explicitly throug
 audited action.
 For labeled Copilot credentials, snapshot ownership binds the normalized GitHub
 label fail-closed (no legacy label-less fallback, and no auto-pause migration);
-one refresh after upgrading writes the label-bound fingerprint.
+one refresh after upgrading writes the label-bound fingerprint and restores current
+live quota readings without stitching pre-upgrade label-less Trends history or
+forecast inputs across the ownership boundary.
 An operator-configured Meta window warmup task may still perform an audited
 Meta quota read after reset; built-in GitHub Copilot quota refreshes only on manual
 request.
@@ -78,7 +80,9 @@ credential's quota first and retry a failed read after five minutes; GitHub Copi
 credentials (both built-in and plugin-hosted) and display-only windows are excluded
 from window warmup triggers (pre-existing legacy tasks can still be disabled without
 changing their target or trigger), and Meta window tasks record a fail-closed
-per-credential audit before each quota read.
+per-credential audit before each quota read. Before rolling back to an older OMC
+version against the same SQLite database, disable any still-enabled legacy Copilot
+window warmup tasks and wait for in-flight runs to finish.
 
 ## Warmup safety
 

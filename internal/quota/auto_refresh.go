@@ -240,9 +240,17 @@ func AutoRefreshTrigger(settings AutoRefreshSettings, candidate AutoRefreshCandi
 		return AutoRefreshTriggerNone
 	}
 	// Clearing a cooldown is not a read: it needs no probe and exchanges no key, so it
-	// applies to every enabled credential. A due reset read still goes first, because a
-	// read that finds capacity releases the cooldown as well.
+	// applies to every enabled credential. A due reset read still goes first for other
+	// providers, because a read that finds capacity releases the cooldown as well.
+	// Copilot readings never trigger automatic capacity-restored cooldown clears, so
+	// an expired Copilot cooldown clears directly instead of waiting behind a plugin
+	// window reset read.
 	isReadable := candidate.IsSupported && (candidate.IsPluginQuota || IsAutoRefreshProvider(candidate.Provider)) && candidate.ReadBackoffUntilMS <= nowMS
+	isClearBackedOff := candidate.LastClearAttemptAtMS > 0 && nowMS-candidate.LastClearAttemptAtMS < AUTO_REFRESH_RESET_RETRY_BACKOFF.Milliseconds()
+	isCooldownClearDue := candidate.ActiveCooldownExpiredAtMS > 0 && candidate.ActiveCooldownExpiredAtMS <= nowMS && !isClearBackedOff
+	if candidate.Provider == "copilot" && isCooldownClearDue {
+		return AutoRefreshTriggerCooldownExpired
+	}
 	if isReadable && settings.IsRefreshOnResetEnabled && candidate.LastObservedAtMS > 0 {
 		graceMS := AUTO_REFRESH_RESET_GRACE.Milliseconds()
 		checkReset := func(resetAtMS, observedAtMS int64) bool {
@@ -277,8 +285,7 @@ func AutoRefreshTrigger(settings AutoRefreshSettings, candidate AutoRefreshCandi
 	// A clear that failed leaves the evidence in place, so it waits out the same backoff a
 	// failed reset read does instead of repeating every minute and filling the round.
 	// Tracked separately from read attempts so a successful clear never backs off a dirty read.
-	isClearBackedOff := candidate.LastClearAttemptAtMS > 0 && nowMS-candidate.LastClearAttemptAtMS < AUTO_REFRESH_RESET_RETRY_BACKOFF.Milliseconds()
-	if candidate.ActiveCooldownExpiredAtMS > 0 && candidate.ActiveCooldownExpiredAtMS <= nowMS && !isClearBackedOff {
+	if isCooldownClearDue {
 		return AutoRefreshTriggerCooldownExpired
 	}
 	if isReadable && settings.IsIntervalDue(nowMS, max(candidate.LastObservedAtMS, candidate.LastAttemptAtMS)) {

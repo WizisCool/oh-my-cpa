@@ -755,7 +755,7 @@ func TestPluginHostedCopilotAutoRefreshAndVerifyWithoutDownload(t *testing.T) {
 				switch mode {
 				case "error":
 					w.WriteHeader(http.StatusInternalServerError)
-					io.WriteString(w, `{"error":"plugins unavailable"}`)
+					io.WriteString(w, `{"error":"plugins unavailable","internal_path":"/srv/private/plugins/config.yaml"}`)
 				case "matched":
 					io.WriteString(w, `{"plugins":[{"id":"copilot-quota-plugin","registered":true,"enabled":true,"supports_quota":true,"quota_provider":"copilot"}]}`)
 				default:
@@ -834,25 +834,80 @@ func TestPluginHostedCopilotAutoRefreshAndVerifyWithoutDownload(t *testing.T) {
 			t.Fatalf("expected fail-closed quota_read attempt and success audits on manual fallback, events=%+v", events)
 		}
 
-		// (b) Transient /v8/management/plugins 500: fail closed with 0 downloads on both manual and auto.
+		// (b) Transient /v8/management/plugins 500 with internal diagnostic body:
+		//     fail closed with 0 downloads across auto-refresh, single refresh,
+		//     batch JSON, and batch SSE without leaking raw upstream diagnostics
+		//     into HTTP responses or persisted last_refresh.error.
+		const secretDiagnostic = "/srv/private/plugins/config.yaml"
 		mu.Lock()
 		pluginMode = "error"
 		downloads = 0
 		mu.Unlock()
 		if _, err := handler.refreshAutomaticQuotaReading(ctx, handler.newQuotaService(mgmtClient), hintFile, nil); err == nil {
 			t.Fatal("expected auto-refresh to fail closed on transient plugins 500")
+		} else if err.Error() != "failed to verify plugin quota route" || strings.Contains(err.Error(), secretDiagnostic) {
+			t.Fatalf("auto-refresh error leaked raw upstream text: %q", err.Error())
 		}
+
+		// 1) Single refresh JSON
 		errReq := httptest.NewRequest(http.MethodPost, "/api/management/quota/refresh", bytes.NewBufferString(`{"auth_index":"copilot-hint"}`))
 		errReq.Header.Set("Content-Type", "application/json")
 		errRec := httptest.NewRecorder()
 		handler.refreshCredentialQuota(errRec, errReq)
+		if strings.Contains(errRec.Body.String(), secretDiagnostic) {
+			t.Fatalf("single refresh response leaked internal diagnostic: %s", errRec.Body.String())
+		}
 		var errResp QuotaSingleRefreshResponseDTO
 		_ = json.Unmarshal(errRec.Body.Bytes(), &errResp)
+		if errResp.Quota == nil || errResp.Quota.Error != "failed to verify plugin quota route" {
+			t.Fatalf("single refresh must expose fixed public error, got %+v", errResp.Quota)
+		}
+
+		// 2) Batch JSON
+		batchReq := httptest.NewRequest(http.MethodPost, "/api/management/quota/refresh", bytes.NewBufferString(`{"auth_indexes":["copilot-hint"]}`))
+		batchReq.Header.Set("Content-Type", "application/json")
+		batchRec := httptest.NewRecorder()
+		handler.refreshCredentialQuota(batchRec, batchReq)
+		if strings.Contains(batchRec.Body.String(), secretDiagnostic) {
+			t.Fatalf("batch JSON response leaked internal diagnostic: %s", batchRec.Body.String())
+		}
+		var batchResp QuotaBatchRefreshResponseDTO
+		_ = json.Unmarshal(batchRec.Body.Bytes(), &batchResp)
+		if len(batchResp.Quotas) != 1 || batchResp.Quotas[0].Error != "failed to verify plugin quota route" {
+			t.Fatalf("batch JSON must expose fixed public error, got %+v", batchResp.Quotas)
+		}
+
+		// 3) Batch SSE
+		sseReq := httptest.NewRequest(http.MethodPost, "/api/management/quota/refresh", bytes.NewBufferString(`{"auth_indexes":["copilot-hint"]}`))
+		sseReq.Header.Set("Content-Type", "application/json")
+		sseReq.Header.Set("Accept", "text/event-stream")
+		sseRec := httptest.NewRecorder()
+		handler.refreshCredentialQuota(sseRec, sseReq)
+		sseBody := sseRec.Body.String()
+		if strings.Contains(sseBody, secretDiagnostic) || !strings.Contains(sseBody, `"error":"failed to verify plugin quota route"`) {
+			t.Fatalf("batch SSE response leaked diagnostics or missed fixed error: %s", sseBody)
+		}
+
+		// Verify persisted last_refresh.error and overview DTO are equally sanitized and 0 downloads occurred.
+		attempts, err := handler.repo.GetQuotaRefreshAttempts(ctx, []string{"copilot-hint"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if attempt, ok := attempts["copilot-hint"]; !ok || attempt.Error != "failed to verify plugin quota route" || strings.Contains(attempt.Error, secretDiagnostic) {
+			t.Fatalf("persisted last_refresh.error must be fixed public message, got %+v", attempts)
+		}
+		overview, err := handler.buildQuotaOverview(ctx, mgmtClient)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(overview.Quotas) != 1 || overview.Quotas[0].LastRefresh == nil || overview.Quotas[0].LastRefresh.Error != "failed to verify plugin quota route" {
+			t.Fatalf("overview last_refresh.error must be fixed public message, got %+v", overview.Quotas)
+		}
 		mu.Lock()
 		gotDownloads = downloads
 		mu.Unlock()
-		if gotDownloads != 0 || errResp.Quota == nil || errResp.Quota.Error == "" {
-			t.Fatalf("transient plugins 500 must fail closed with 0 downloads: downloads=%d reading=%+v", gotDownloads, errResp.Quota)
+		if gotDownloads != 0 {
+			t.Fatalf("transient plugins 500 must perform 0 downloads, got %d", gotDownloads)
 		}
 
 		// (c) Matching registered quota plugin: routes through plugin endpoint with 0 downloads.

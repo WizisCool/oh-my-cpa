@@ -43,6 +43,10 @@ type Task struct {
 	Trigger   Trigger `json:"trigger"`
 	CreatedAt string  `json:"created_at"`
 	UpdatedAt string  `json:"updated_at"`
+	// Version is the monotonically advancing schedule generation stored in
+	// credential_warmup_policies.updated_at_ms, populated on repository reads
+	// to reject stale A -> B -> A retarget writes without changing JSON DTOs.
+	Version int64 `json:"-"`
 }
 
 type TaskInput struct {

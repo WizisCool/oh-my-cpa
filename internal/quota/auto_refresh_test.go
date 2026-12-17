@@ -320,3 +320,43 @@ func TestIsAutoRefreshFile(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoRefreshTriggerPrioritizesExpiredCooldownForCopilot(t *testing.T) {
+	t.Parallel()
+	settings := DefaultAutoRefreshSettings()
+	now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC).UnixMilli()
+	overdueReset := now - (5 * time.Minute).Milliseconds()
+	observed := now - (10 * time.Minute).Milliseconds()
+	expiredCooldown := now - (2 * time.Minute).Milliseconds()
+
+	// Plugin-hosted Copilot with BOTH an overdue window reset and an expired
+	// cooldown clears the expired cooldown first (Copilot reads skip automatic
+	// capacity-restored cooldown clears).
+	copilotCandidate := AutoRefreshCandidate{
+		Provider:                  "copilot",
+		IsPluginQuota:             true,
+		IsSupported:               true,
+		LastObservedAtMS:          observed,
+		ResetAtMS:                 []int64{overdueReset},
+		ActiveCooldownExpiredAtMS: expiredCooldown,
+	}
+	if got := AutoRefreshTrigger(settings, copilotCandidate, now); got != AutoRefreshTriggerCooldownExpired {
+		t.Fatalf("plugin Copilot with overdue reset + expired cooldown: got %q, want %q", got, AutoRefreshTriggerCooldownExpired)
+	}
+
+	// Once a failed clear enters backoff, the plugin reset read still proceeds.
+	copilotCandidate.LastClearAttemptAtMS = now - time.Minute.Milliseconds()
+	if got := AutoRefreshTrigger(settings, copilotCandidate, now); got != AutoRefreshTriggerReset {
+		t.Fatalf("plugin Copilot with backed-off cooldown clear: got %q, want %q", got, AutoRefreshTriggerReset)
+	}
+
+	// Non-Copilot providers keep prioritizing reset reads because a restored read
+	// releases the cooldown as well.
+	codexCandidate := copilotCandidate
+	codexCandidate.Provider = "codex"
+	codexCandidate.IsPluginQuota = false
+	codexCandidate.LastClearAttemptAtMS = 0
+	if got := AutoRefreshTrigger(settings, codexCandidate, now); got != AutoRefreshTriggerReset {
+		t.Fatalf("codex with overdue reset + expired cooldown: got %q, want %q", got, AutoRefreshTriggerReset)
+	}
+}

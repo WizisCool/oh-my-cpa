@@ -40,6 +40,7 @@ const (
 var (
 	errWarmupTaskNotFound       = errors.New("warmup task not found")
 	errWarmupTaskBusy           = errors.New("warmup task already running")
+	errWarmupTaskConflict       = errors.New("warmup task changed concurrently")
 	errWarmupSlotConsumed       = errors.New("warmup slot already consumed")
 	errWarmupPreDispatchRefused = errors.New("warmup pre-dispatch refused")
 )
@@ -291,7 +292,7 @@ func (h *Handler) writeWarmupError(writer http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errWarmupTaskNotFound):
 		writeWarmupJSONError(writer, http.StatusNotFound, "resource_not_found")
-	case errors.Is(err, errWarmupTaskBusy):
+	case errors.Is(err, errWarmupTaskBusy), errors.Is(err, errWarmupTaskConflict):
 		writeWarmupJSONError(writer, http.StatusConflict, "resource_conflict")
 	case err != nil && (strings.HasPrefix(err.Error(), "invalid_") || strings.HasPrefix(err.Error(), "missing_")):
 		writeWarmupJSONError(writer, http.StatusBadRequest, "invalid_parameters")
@@ -763,8 +764,11 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 	nowISO := warmup.FormatISO(now)
 	var task warmup.Task
 	action := "warmup.task.create"
+	usedPureDisableExemption := false
 	if existing != nil {
-		if !isPureDisable && !warmup.IsPureTaskDisable(existing, input) {
+		if isPureDisable || warmup.IsPureTaskDisable(existing, input) {
+			usedPureDisableExemption = true
+		} else {
 			if err := warmup.ValidateTask(input); err != nil {
 				return warmup.StateView{}, err
 			}
@@ -814,8 +818,20 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 	}); err != nil {
 		return warmup.StateView{}, err
 	}
+	var beforeWrite func(persisted *warmup.Task) error
+	if usedPureDisableExemption {
+		beforeWrite = func(persisted *warmup.Task) error {
+			if persisted == nil {
+				return sql.ErrNoRows
+			}
+			if !warmup.IsPureTaskDisable(persisted, input) {
+				return errWarmupTaskConflict
+			}
+			return nil
+		}
+	}
 	reconcileMarks := h.warmupTaskMarksReconciler(&catalog, task, now)
-	if err := h.repo.WriteWarmupTaskWithMarks(ctx, warmupInstanceID, task, existing != nil, now.UnixMilli(), reconcileMarks); err != nil {
+	if err := h.repo.WriteWarmupTaskWithMarks(ctx, warmupInstanceID, task, existing != nil, now.UnixMilli(), beforeWrite, reconcileMarks); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return warmup.StateView{}, errWarmupTaskNotFound
 		}
@@ -827,6 +843,9 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 
 func sameWarmupTaskScheduleTarget(expected, actual warmup.Task) bool {
 	if expected.Provider != actual.Provider || expected.AuthIndex != actual.AuthIndex || expected.Trigger != actual.Trigger {
+		return false
+	}
+	if expected.Version != actual.Version {
 		return false
 	}
 	// Account is only a fallback target identifier when AuthIndex is empty;

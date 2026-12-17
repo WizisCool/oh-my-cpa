@@ -141,7 +141,7 @@ func (h *Handler) refreshQuotaAfterVerify(request *http.Request, file management
 	if err != nil || client == nil {
 		return
 	}
-	route := quota.ResolvePluginQuotaRoute(refreshCtx, client.Plugins, file)
+	route := h.resolvePluginQuotaRoute(refreshCtx, client.Plugins, file)
 	// Verifying inference does not request access to the stored GitHub OAuth token.
 	// Only Copilot credentials resolving to an active CPA quota plugin refresh here.
 	if provider == "copilot" && (!route.IsPlugin || route.Err != nil) {

@@ -258,8 +258,17 @@ func (h *Handler) refreshQuotaReadingWithoutCooldownReleaseAndRoute(ctx context.
 // honors the credential backoff a refused automatic read established; a manual refresh keeps its
 // existing rule and waits only for the provider pause, because the operator is asking for the
 // answer now.
+func (h *Handler) resolvePluginQuotaRoute(ctx context.Context, listPlugins func(context.Context) ([]management.PluginItem, error), file management.AuthFile) quota.PluginQuotaRoute {
+	route := quota.ResolvePluginQuotaRoute(ctx, listPlugins, file)
+	if route.Err != nil && h.logger != nil {
+		attrs := append([]any{"auth_index", strings.TrimSpace(file.AuthIndex), "provider", quota.DetectProvider(file.Type, file.Provider)}, safeAutoPauseLogAttrs(route.Err)...)
+		h.logger.Warn("failed to verify plugin quota route", attrs...)
+	}
+	return route
+}
+
 func (h *Handler) refreshAutomaticQuotaReading(ctx context.Context, svc *quota.Service, file management.AuthFile, prior *quota.NormalizedQuota) (*quota.NormalizedQuota, error) {
-	route := quota.ResolvePluginQuotaRoute(ctx, svc.Plugins, file)
+	route := h.resolvePluginQuotaRoute(ctx, svc.Plugins, file)
 	return h.refreshAutomaticQuotaReadingWithRoute(ctx, svc, file, prior, route)
 }
 
@@ -524,7 +533,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 			return
 		}
 
-		route := quota.ResolvePluginQuotaRoute(ctx, client.Plugins, file)
+		route := h.resolvePluginQuotaRoute(ctx, client.Plugins, file)
 		isCredentialRead := isCredentialQuotaReadForRoute(file, &route)
 		if err := auditQuotaCredentialReadForRoute(file, &route, audit); err != nil {
 			writeAuditFailure(writer, "quota refresh attempt could not be audited")
@@ -594,7 +603,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 	for _, targetIndex := range targetIndexes {
 		cleanIdx := strings.TrimSpace(targetIndex)
 		if file, exists := fileMap[cleanIdx]; exists {
-			route := quota.ResolvePluginQuotaRoute(ctx, listPlugins, file)
+			route := h.resolvePluginQuotaRoute(ctx, listPlugins, file)
 			routesByIndex[cleanIdx] = route
 			if err := auditQuotaCredentialReadForRoute(file, &route, audit); err != nil {
 				writeAuditFailure(writer, "quota refresh attempt could not be audited")
