@@ -379,8 +379,9 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
                 clearCorridor();
                 return;
               }
-              if (isInsideOwnOrNestedPopup(event.target)) {
-                isPointerInPopupRef.current = true;
+              const isOwnPopup = event.target instanceof Node && popupRef.current?.contains(event.target) === true;
+              if (isOwnPopup || isInsideOwnOrNestedPopup(event.target)) {
+                if (isOwnPopup) isPointerInPopupRef.current = true;
                 hasLandedInPopupRef.current = true;
                 clearCorridor();
                 cancelTimers();

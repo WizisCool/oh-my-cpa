@@ -1384,6 +1384,80 @@ describe('Delegated tooltip cards', () => {
       vi.useRealTimers();
     }
   });
+
+  it('closes an interactive host card after leaving a nested delegated popup reached through the host hover corridor', async () => {
+    resetHintWarmup();
+    vi.useFakeTimers();
+    const mockRect = (el: Element, left: number, top: number, width: number, height: number) => {
+      const rect = {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      } as DOMRect;
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(rect);
+    };
+    const view = renderWithOmc(
+      <div>
+        <div data-testid="outside">Outside</div>
+        <Tooltip
+          isInteractive
+          overlay={(
+            <div>
+              <div>Provider balance</div>
+              <span data-testid="corridor-clipped-label" data-tip="Pin backup credential key" data-tip-overflow="">
+                Pin backup credential key
+              </span>
+            </div>
+          )}
+        >
+          <button type="button" aria-label="Provider balance" data-testid="corridor-trigger">$12.00</button>
+        </Tooltip>
+      </div>,
+    );
+    try {
+      const trigger = screen.getByTestId('corridor-trigger');
+      const outside = screen.getByTestId('outside');
+      mockRect(trigger, 100, 260, 80, 24);
+
+      fireEvent.pointerMove(trigger, { pointerType: 'mouse', clientX: 140, clientY: 270 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      const dialog = screen.getByRole('dialog', { name: 'Provider balance' });
+      mockRect(dialog, 60, 120, 220, 120);
+      dialog.dataset.side = 'top';
+      if (dialog.parentElement) dialog.parentElement.style.opacity = '';
+
+      const clippedLabel = screen.getByTestId('corridor-clipped-label');
+      Object.defineProperty(clippedLabel, 'scrollWidth', { configurable: true, value: 240 });
+      Object.defineProperty(clippedLabel, 'clientWidth', { configurable: true, value: 120 });
+
+      // Enter the host card and open the nested delegated overflow hint by hover.
+      fireEvent.pointerEnter(dialog, { pointerType: 'mouse', clientX: 120, clientY: 180 });
+      fireEvent.pointerMove(clippedLabel, { pointerType: 'mouse', clientX: 120, clientY: 180 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      const nestedTip = document.querySelector('[data-slot="tooltip"]:not([data-interactive="true"])')!;
+      expect(nestedTip.textContent).toBe('Pin backup credential key');
+
+      // Leave the host card into the trough between card and trigger, starting the host's corridor
+      // listener, then land on the registered nested delegated popup.
+      fireEvent.pointerLeave(dialog, { pointerType: 'mouse', clientX: 140, clientY: 248, relatedTarget: document.body });
+      fireEvent.pointerMove(nestedTip, { pointerType: 'mouse', clientX: 140, clientY: 100 });
+      expect(screen.getByRole('dialog', { name: 'Provider balance' })).toBe(dialog);
+
+      // Moving completely outside both popups must let the host close after the exit grace.
+      fireEvent.pointerMove(outside, { pointerType: 'mouse', clientX: 400, clientY: 400 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      expect(screen.queryByRole('dialog', { name: 'Provider balance' })).toBeNull();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('DeferredMount', () => {
