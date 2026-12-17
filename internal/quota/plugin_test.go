@@ -103,50 +103,75 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 		t.Fatalf("unexpected plugin-hosted Copilot reading: pluginCalled=%t reading=%+v", pluginCalled, reading)
 	}
 
-	// Non-runtime-only Copilot with SupportsQuota+QuotaProvider (no QuotaPluginID)
-	// and ID-only Copilot (SupportsQuota=false, QuotaPluginID set) must remain
-	// strictly plugin-only across success, missing plugin, and plugin errors
-	// without ever falling back to DownloadAuthFile.
+	// Copilot credentials with QuotaPluginID always stay strictly on the plugin
+	// path (never falling back to DownloadAuthFile). Credentials carrying only a
+	// QuotaProvider hint query CPA's plugin catalog:
+	//   - matching registered quota plugin -> plugin endpoint (0 downloads);
+	//   - clean catalog miss (even with QuotaProbe) -> audited built-in Copilot
+	//     reader on manual refresh, while automatic refresh refuses (0 downloads);
+	//   - transient Plugins(ctx) error -> fail closed (0 downloads).
 	for _, tc := range []struct {
-		name       string
-		file       management.AuthFile
-		plugins    []management.PluginItem
-		pluginErr  error
-		wantStatus string
+		name           string
+		file           management.AuthFile
+		plugins        []management.PluginItem
+		pluginsErr     error
+		pluginErr      error
+		wantStatus     string
+		wantAuto       bool
+		wantDownloaded bool
 	}{
 		{
-			name:       "provider-advertised stored file resolves plugin",
+			name:       "provider-advertised stored file resolves matching plugin without download",
 			file:       management.AuthFile{AuthIndex: "copilot-p1", Name: "copilot.json", Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProvider: "copilot"},
 			plugins:    []management.PluginItem{{ID: "copilot-plugin", Registered: true, SupportsQuota: true, QuotaProvider: "copilot"}},
 			wantStatus: "exhausted",
+			wantAuto:   true,
 		},
 		{
-			name:       "provider-advertised stored file fails closed without download when plugin missing",
-			file:       management.AuthFile{AuthIndex: "copilot-p2", Name: "copilot.json", Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProvider: "copilot"},
-			plugins:    nil,
+			name:           "unmatched quota_provider hint falls back to built-in reader on manual refresh only",
+			file:           management.AuthFile{AuthIndex: "copilot-p2", Name: "copilot.json", Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProvider: "copilot", QuotaProbe: json.RawMessage(`{"kind":"declarative"}`)},
+			plugins:        nil,
+			wantStatus:     "healthy",
+			wantAuto:       false,
+			wantDownloaded: true,
+		},
+		{
+			name:       "transient plugin catalog error fails closed without download",
+			file:       management.AuthFile{AuthIndex: "copilot-p2-err", Name: "copilot.json", Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProvider: "copilot"},
+			pluginsErr: errors.New("CPA HTTP 500: plugins unavailable"),
 			wantStatus: "error",
+			wantAuto:   false,
 		},
 		{
 			name:       "id-only stored file uses plugin endpoint",
 			file:       management.AuthFile{AuthIndex: "copilot-p3", Name: "copilot.json", Type: "copilot", Provider: "copilot", QuotaPluginID: "copilot-quota"},
 			wantStatus: "exhausted",
+			wantAuto:   true,
 		},
 		{
 			name:       "id-only stored file plugin error never falls back to download",
 			file:       management.AuthFile{AuthIndex: "copilot-p4", Name: "copilot.json", Type: "copilot", Provider: "copilot", QuotaPluginID: "copilot-quota"},
 			pluginErr:  errors.New("plugin unavailable"),
 			wantStatus: "error",
+			wantAuto:   true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			downloaded := false
 			c := &storedQuotaClient{
 				files: []management.AuthFile{tc.file},
 				download: func(context.Context, string) ([]byte, management.ResponseMeta, error) {
-					t.Fatal("plugin-classified Copilot credential must never download stored OAuth token")
-					return nil, management.ResponseMeta{}, nil
+					if !tc.wantDownloaded {
+						t.Fatal("Copilot credential on plugin route or transient error must never download stored OAuth token")
+					}
+					downloaded = true
+					return []byte(`{"type":"copilot","refresh_token":"private-github"}`), management.ResponseMeta{}, nil
 				},
 			}
 			c.pluginsFunc = func(context.Context) ([]management.PluginItem, error) {
+				if tc.pluginsErr != nil {
+					return nil, tc.pluginsErr
+				}
 				return tc.plugins, nil
 			}
 			c.pluginQuotaFn = func(context.Context, string, string) (json.RawMessage, error) {
@@ -156,15 +181,24 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 				return json.RawMessage(`{"groups":[{"displayName":"Copilot","buckets":[{"bucketId":"premium","displayName":"Premium","window":"monthly","remainingFraction":0}]}]}`), nil
 			}
 			c.apiCallFunc = func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
-				t.Fatal("plugin-classified Copilot credential must never call GitHub directly")
-				return management.ApiCallResponse{}, nil
+				if !tc.wantDownloaded {
+					t.Fatal("plugin-routed Copilot credential must never call GitHub directly")
+				}
+				return management.ApiCallResponse{
+					StatusCode: 200,
+					Body:       json.RawMessage(`{"quota_snapshots":{"premium_interactions":{"percent_remaining":80}}}`),
+				}, nil
+			}
+			route := ResolvePluginQuotaRoute(t.Context(), c.Plugins, tc.file)
+			if gotAuto := IsAutoRefreshForRoute(tc.file, route); gotAuto != tc.wantAuto {
+				t.Fatalf("IsAutoRefreshForRoute = %t, want %t (route=%+v)", gotAuto, tc.wantAuto, route)
 			}
 			got, err := NewService(c).RefreshCredentialQuota(t.Context(), tc.file, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Status != tc.wantStatus {
-				t.Fatalf("status=%q want %q (reading=%+v)", got.Status, tc.wantStatus, got)
+			if got.Status != tc.wantStatus || downloaded != tc.wantDownloaded {
+				t.Fatalf("status=%q downloaded=%t, want status=%q downloaded=%t (reading=%+v)", got.Status, downloaded, tc.wantStatus, tc.wantDownloaded, got)
 			}
 		})
 	}
@@ -397,6 +431,23 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 		if live.Status != "warning" {
 			t.Fatalf("status=%q, want warning", live.Status)
 		}
+
+		// Repeated collisions with the same base advance suffixes sequentially (#2, #3, #4).
+		c.pluginQuotaFn = func(context.Context, string, string) (json.RawMessage, error) {
+			return json.RawMessage(`{"groups":[
+				{"displayName":"Pro","buckets":[{"bucketId":"p1","displayName":"Monthly","window":"monthly","remainingFraction":0}]},
+				{"displayName":" pro ","buckets":[{"bucketId":"p2","displayName":"Monthly","window":"monthly","remainingFraction":0.5}]},
+				{"displayName":"PRO","buckets":[{"bucketId":"p3","displayName":"Monthly","window":"monthly","remainingFraction":0.6}]},
+				{"displayName":"pro","buckets":[{"bucketId":"p4","displayName":"Monthly","window":"monthly","remainingFraction":0.7}]}
+			]}`), nil
+		}
+		multi, err := NewService(c).RefreshCredentialQuota(t.Context(), pluginFile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(multi.Windows) != 4 || multi.Windows[0].Group != "Pro" || multi.Windows[1].Group != "pro #2" || multi.Windows[2].Group != "PRO #3" || multi.Windows[3].Group != "pro #4" {
+			t.Fatalf("expected sequential disambiguation suffixes, got %+v", multi.Windows)
+		}
 	})
 
 	// A single whitespace-only group name must still receive a non-empty pool key
@@ -562,14 +613,14 @@ func TestResolvePluginQuotaID(t *testing.T) {
 // names the gap instead of fetching against the wrong endpoint.
 func TestPluginQuotaTargetRefusesDeclarativeProbe(t *testing.T) {
 	t.Parallel()
-	svc := NewService(&mockCPAClient{})
-	_, err := svc.pluginQuotaTarget(context.Background(), management.AuthFile{
+	svc := &mockCPAClient{}
+	_, err := ResolvePluginQuotaTarget(context.Background(), svc.Plugins, management.AuthFile{
 		AuthIndex:  "auth-probe",
 		Type:       "codebuddy",
 		QuotaProbe: json.RawMessage(`{"kind":"declarative"}`),
 	})
 	if err == nil || !strings.Contains(err.Error(), "quota probe") {
-		t.Fatalf("pluginQuotaTarget(probe) = %v, want the probe-unsupported error", err)
+		t.Fatalf("ResolvePluginQuotaTarget(probe) = %v, want the probe-unsupported error", err)
 	}
 }
 
@@ -578,11 +629,11 @@ func TestPluginQuotaTargetRefusesDeclarativeProbe(t *testing.T) {
 // CPA without listing plugins at all.
 func TestPluginQuotaTargetPrefersCPASelection(t *testing.T) {
 	t.Parallel()
-	svc := NewService(&mockCPAClient{pluginsFunc: func(context.Context) ([]management.PluginItem, error) {
+	svc := &mockCPAClient{pluginsFunc: func(context.Context) ([]management.PluginItem, error) {
 		t.Fatal("plugins listed although CPA named the quota plugin")
 		return nil, nil
-	}})
-	got, err := svc.pluginQuotaTarget(context.Background(), management.AuthFile{
+	}}
+	got, err := ResolvePluginQuotaTarget(context.Background(), svc.Plugins, management.AuthFile{
 		AuthIndex:     "auth-selected",
 		Type:          "codebuddy",
 		SupportsQuota: true,
@@ -590,7 +641,7 @@ func TestPluginQuotaTargetPrefersCPASelection(t *testing.T) {
 		QuotaPluginID: "fixture-healthy",
 	})
 	if err != nil || got != "fixture-healthy" {
-		t.Fatalf("pluginQuotaTarget = %q, %v; want fixture-healthy", got, err)
+		t.Fatalf("ResolvePluginQuotaTarget = %q, %v; want fixture-healthy", got, err)
 	}
 }
 

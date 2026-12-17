@@ -158,6 +158,7 @@ func parseGroupedQuota(raw []byte, nowMS int64, serverOffsetMS int64, isKeepingD
 		reservedPoolKeys[norm] = true
 	}
 	assignedPoolKeys := make(map[string]bool, len(payload.Groups))
+	nextSuffix := make(map[string]int, len(payload.Groups))
 
 	for groupIndex, group := range payload.Groups {
 		gName := rawGroupNames[groupIndex]
@@ -169,16 +170,21 @@ func parseGroupedQuota(raw []byte, nowMS int64, serverOffsetMS int64, isKeepingD
 				poolGroup = base
 				assignedPoolKeys[norm] = true
 			} else {
-				startSuffix := 2
-				if base == "" {
-					startSuffix = 1
+				suffix := nextSuffix[norm]
+				if suffix == 0 {
+					if base == "" {
+						suffix = 1
+					} else {
+						suffix = 2
+					}
 				}
-				for suffix := startSuffix; ; suffix++ {
+				for ; ; suffix++ {
 					candidate := strings.TrimSpace(fmt.Sprintf("%s #%d", base, suffix))
 					candidateKey := strings.ToLower(candidate)
 					if !reservedPoolKeys[candidateKey] && !assignedPoolKeys[candidateKey] {
 						poolGroup = candidate
 						assignedPoolKeys[candidateKey] = true
+						nextSuffix[norm] = suffix + 1
 						break
 					}
 				}

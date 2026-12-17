@@ -699,6 +699,7 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 	}
 
 	var existing *warmup.Task
+	isPureDisable := false
 	if trimmedID := strings.TrimSpace(id); trimmedID != "" {
 		var err error
 		existing, err = h.repo.ReadWarmupTask(ctx, warmupInstanceID, trimmedID)
@@ -708,11 +709,18 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 		if existing == nil {
 			return warmup.StateView{}, errWarmupTaskNotFound
 		}
-		// Inherit the stored Account label before catalog filename fallback so a
-		// pure-disable update that omits Account keeps matching existing.Account.
-		if !input.Enabled && strings.TrimSpace(input.Account) == "" && existing.AuthIndex != "" && existing.AuthIndex == input.AuthIndex &&
-			existing.Provider == input.Provider && existing.Trigger == input.Trigger {
-			input.Account = existing.Account
+		// Recognize pure-disable updates before the live catalog populates
+		// AuthIndex or Account, so legacy tasks stored with only Account (or a
+		// display Account differing from CPA's filename) can still be disabled.
+		if !input.Enabled {
+			candidate := input
+			if strings.TrimSpace(candidate.Account) == "" && existing.AuthIndex != "" && existing.AuthIndex == candidate.AuthIndex {
+				candidate.Account = existing.Account
+			}
+			if warmup.IsPureTaskDisable(existing, candidate) {
+				input = candidate
+				isPureDisable = true
+			}
 		}
 	}
 
@@ -721,16 +729,18 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 		client = c
 	}
 	catalog, filesByIndex := h.warmupCatalogWithFiles(ctx, client)
-	if account := findCatalogAccount(&catalog, warmup.Task{Provider: input.Provider, AuthIndex: input.AuthIndex, Account: input.Account}); account != nil {
-		if input.AuthIndex == "" {
-			input.AuthIndex = account.AuthIndex
+	if !isPureDisable {
+		if account := findCatalogAccount(&catalog, warmup.Task{Provider: input.Provider, AuthIndex: input.AuthIndex, Account: input.Account}); account != nil {
+			if input.AuthIndex == "" {
+				input.AuthIndex = account.AuthIndex
+			}
+			if input.Account == "" {
+				input.Account = account.Name
+			}
 		}
 		if input.Account == "" {
-			input.Account = account.Name
+			input.Account = input.AuthIndex
 		}
-	}
-	if input.Account == "" {
-		input.Account = input.AuthIndex
 	}
 	var targetFile *management.AuthFile
 	if input.AuthIndex != "" {
@@ -754,7 +764,7 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 	var task warmup.Task
 	action := "warmup.task.create"
 	if existing != nil {
-		if !warmup.IsPureTaskDisable(existing, input) {
+		if !isPureDisable && !warmup.IsPureTaskDisable(existing, input) {
 			if err := warmup.ValidateTask(input); err != nil {
 				return warmup.StateView{}, err
 			}
@@ -832,9 +842,8 @@ func (h *Handler) validateWarmupWindowTarget(ctx context.Context, client *manage
 	if strings.EqualFold(windowID, "copilot_premium") {
 		return errors.New("invalid_window")
 	}
-	// Built-in Copilot only exposes a manual, display-only Premium allowance and
-	// must never persist a window-triggered warmup task. Plugin-hosted Copilot
-	// credentials may keep window warmup on their non-display-only plugin windows.
+	// Copilot credentials (both built-in and plugin-hosted) do not support
+	// quota-window warmup tasks.
 	if !isWindowWarmupEligibleFile(input.Provider, targetFile) {
 		return errors.New("invalid_window_target")
 	}
@@ -1046,15 +1055,6 @@ func (h *Handler) executeTaskRun(
 	if source != "manual" && !isWindowWarmupEligibleTask(task, account, filesByIndex) {
 		return warmup.Run{}, errWarmupPreDispatchRefused
 	}
-	if source != "manual" && isPluginDependentWindowTask(task, file) {
-		liveFile, eligible := h.verifyLiveWarmupWindowEligibility(ctx, client, task, file)
-		if !eligible {
-			return warmup.Run{}, errWarmupPreDispatchRefused
-		}
-		if liveFile != nil {
-			file = liveFile
-		}
-	}
 	// If a task's target credential changed after warmupCatalogForTasks filtered
 	// the catalog for the round, resolve that credential on demand so Auto model
 	// selection still succeeds instead of falsely recording model_unavailable.
@@ -1212,7 +1212,10 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 		if !isWindowWarmupEligibleTask(task, account, filesByIndex) {
 			continue
 		}
-		if updated, err := h.repo.UpdateWarmupMarks(ctx, warmupInstanceID, task.ID, now.UnixMilli(), func(current warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+		if updated, err := h.repo.UpdateWarmupMarksIfTask(ctx, warmupInstanceID, task.ID, now.UnixMilli(), func(persisted *warmup.Task, current warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+			if persisted == nil || !persisted.Enabled || !sameWarmupTaskScheduleTarget(task, *persisted) {
+				return current, false, nil
+			}
 			reconciled, isChanged := warmup.ReconcileWindowMarks(task, account, current, now)
 			return reconciled, isChanged, nil
 		}); err == nil {
@@ -1275,29 +1278,6 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 			if !isWindowWarmupEligibleTask(task, account, filesByIndex) {
 				continue
 			}
-			// Re-verify live CPA plugin eligibility right before reserving a due slot
-			// so a mid-round plugin withdrawal or credential swap never consumes
-			// ResetKeys or dispatches warmup inference.
-			if expectedFile := warmupTaskFile(task, account, filesByIndex); isPluginDependentWindowTask(task, expectedFile) {
-				reconciledPreview, _ := warmup.ReconcileWindowMarks(task, account, marksMap[task.ID], now)
-				preview := warmup.CurrentWindowDue(task, account, reconciledPreview, now)
-				if preview == nil || slices.Contains(reconciledPreview.ResetKeys, preview.ResetKey) {
-					continue
-				}
-				dueTime, ok := warmup.ParseISO(preview.At)
-				if !ok || dueTime.After(now) {
-					continue
-				}
-				liveFile, eligible := h.verifyLiveWarmupWindowEligibility(ctx, client, task, expectedFile)
-				if !eligible {
-					continue
-				}
-				if liveFile != nil {
-					if liveIdx := strings.TrimSpace(liveFile.AuthIndex); liveIdx != "" {
-						filesByIndex[liveIdx] = *liveFile
-					}
-				}
-			}
 			var due *warmup.WindowDueResult
 			var reservedKeys []string
 			var prevLastReset string
@@ -1353,7 +1333,7 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 			}
 			marksMap[task.ID] = updatedMarks
 			if _, err := h.executeTaskRun(ctx, client, &catalog, filesByIndex, task, "schedule", due.At, due.ResetKey); err != nil {
-				if errors.Is(err, errWarmupPreDispatchRefused) || errors.Is(err, errWarmupTaskNotFound) || errors.Is(err, errWarmupTaskBusy) {
+				if isWarmupPreDispatchRefusal(err) {
 					if rolledBack, rbErr := h.releaseReservedWarmupSlot(ctx, task, reservedKeys, prevLastReset, writtenLastReset, didUpdateLastReset, h.now().UTC().UnixMilli()); rbErr == nil {
 						marksMap[task.ID] = rolledBack
 					}
@@ -1367,8 +1347,11 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 			continue
 		}
 
-		var dueISO, source string
-		updatedMarks, err := h.repo.UpdateWarmupMarks(ctx, warmupInstanceID, task.ID, now.UnixMilli(), func(current warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+		var dueISO, source, prevLastDue string
+		updatedMarks, err := h.repo.UpdateWarmupMarksIfTask(ctx, warmupInstanceID, task.ID, now.UnixMilli(), func(persisted *warmup.Task, current warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+			if persisted == nil || !persisted.Enabled || !sameWarmupTaskScheduleTarget(task, *persisted) {
+				return current, false, errWarmupSlotConsumed
+			}
 			dueTime, ok := warmup.LastDue(now, task.Trigger)
 			if !ok {
 				return current, false, errWarmupSlotConsumed
@@ -1381,6 +1364,7 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 			if now.Sub(dueTime) > warmup.CATCHUP_LAG {
 				source = "catchup"
 			}
+			prevLastDue = current.LastDue
 			dueISO = warmup.FormatISO(dueTime)
 			current.LastDue = dueISO
 			return current, true, nil
@@ -1390,7 +1374,14 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 		}
 		marksMap[task.ID] = updatedMarks
 		if _, err := h.executeTaskRun(ctx, client, &catalog, filesByIndex, task, source, dueISO, ""); err != nil {
-			h.reportSkippedWarmup(task, err)
+			if isWarmupPreDispatchRefusal(err) {
+				if rolledBack, rbErr := h.releaseReservedWarmupDueSlot(ctx, task, prevLastDue, dueISO, h.now().UTC().UnixMilli()); rbErr == nil {
+					marksMap[task.ID] = rolledBack
+				}
+			}
+			if err != errWarmupPreDispatchRefused && !errors.Is(err, context.Canceled) {
+				h.reportSkippedWarmup(task, err)
+			}
 		}
 	}
 	return nil
@@ -1417,6 +1408,9 @@ const (
 )
 
 func (h *Handler) refreshWarmupQuota(ctx context.Context, client *management.Client, file management.AuthFile) warmupQuotaRefreshOutcome {
+	if quota.DetectProvider(file.Type, file.Provider) == "copilot" {
+		return warmupQuotaFailed
+	}
 	service := h.newQuotaService(client)
 	prior := h.loadPriorNormalizedQuota(ctx, file)
 	isMeta := quota.DetectProvider(file.Type, file.Provider) == "meta"
@@ -1721,17 +1715,16 @@ func warmupTaskFile(task warmup.Task, account *warmup.CatalogAccount, filesByInd
 }
 
 // isWindowWarmupEligibleFile reports whether a credential may expose or consume
-// quota-window warmup schedules. Built-in Copilot only carries a manual,
-// display-only Premium allowance; when CPA withdraws a Copilot plugin quota
-// advertisement, any previously cached plugin windows become ineligible.
+// quota-window warmup schedules. Copilot credentials (both built-in and
+// plugin-hosted) do not support window-triggered warmup.
 func isWindowWarmupEligibleFile(provider string, file *management.AuthFile) bool {
-	if file != nil {
-		if quota.DetectProvider(file.Type, file.Provider) == "copilot" && !quota.IsPluginQuotaFile(*file) {
-			return false
-		}
-		return true
+	if quota.DetectProvider("", provider) == "copilot" {
+		return false
 	}
-	return quota.DetectProvider("", provider) != "copilot"
+	if file != nil && quota.DetectProvider(file.Type, file.Provider) == "copilot" {
+		return false
+	}
+	return true
 }
 
 func isWindowWarmupEligibleTask(task warmup.Task, account *warmup.CatalogAccount, filesByIndex map[string]management.AuthFile) bool {
@@ -1744,40 +1737,13 @@ func isWindowWarmupEligibleTask(task warmup.Task, account *warmup.CatalogAccount
 	return isWindowWarmupEligibleFile(task.Provider, warmupTaskFile(task, account, filesByIndex))
 }
 
-func isPluginDependentWindowTask(task warmup.Task, file *management.AuthFile) bool {
-	if task.Trigger.Kind != "window" {
-		return false
-	}
-	if quota.DetectProvider("", task.Provider) == "copilot" {
-		return true
-	}
-	if file != nil && (quota.DetectProvider(file.Type, file.Provider) == "copilot" || quota.IsPluginQuotaFile(*file)) {
-		return true
-	}
-	return false
-}
-
-// verifyLiveWarmupWindowEligibility re-fetches CPA's live credential list for
-// plugin-dependent window tasks right before reserving ResetKeys or dispatching
-// warmup inference so a mid-round plugin withdrawal or credential swap fails closed.
-func (h *Handler) verifyLiveWarmupWindowEligibility(ctx context.Context, client *management.Client, task warmup.Task, expected *management.AuthFile) (*management.AuthFile, bool) {
-	if !isPluginDependentWindowTask(task, expected) {
-		return expected, true
-	}
-	if client == nil || expected == nil {
-		return nil, false
-	}
-	live, err := quota.VerifyLivePluginQuotaCredential(ctx, client.AuthFiles, *expected)
-	if err != nil || live == nil || live.Unavailable || live.RuntimeOnly || !isWindowWarmupEligibleFile(task.Provider, live) {
-		return nil, false
-	}
-	if _, err := quota.ResolvePluginQuotaTarget(ctx, client.Plugins, *live); err != nil {
-		return nil, false
-	}
-	return live, true
-}
-
 const warmupSlotRollbackTimeout = 3 * time.Second
+
+func isWarmupPreDispatchRefusal(err error) bool {
+	return errors.Is(err, errWarmupPreDispatchRefused) ||
+		errors.Is(err, errWarmupTaskNotFound) ||
+		errors.Is(err, errWarmupTaskBusy)
+}
 
 // releaseReservedWarmupSlot rolls back ResetKeys reserved in the current round
 // when executeTaskRun deterministically refused before writing a run or
@@ -1819,6 +1785,35 @@ func (h *Handler) releaseReservedWarmupSlot(
 	})
 	if err != nil && h.logger != nil {
 		h.logger.Warn("failed to release reserved warmup slot", "task", expectedTask.ID, "error", err.Error())
+	}
+	return updated, err
+}
+
+// releaseReservedWarmupDueSlot rolls back LastDue reserved for a daily/every
+// schedule tick when executeTaskRun deterministically refused before writing a
+// run or dispatching any request to CPA. It runs under a detached bounded
+// context and verifies both target and LastDue ownership inside one transaction.
+func (h *Handler) releaseReservedWarmupDueSlot(
+	ctx context.Context,
+	expectedTask warmup.Task,
+	prevLastDue string,
+	writtenLastDue string,
+	nowMS int64,
+) (warmup.TaskMarks, error) {
+	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), warmupSlotRollbackTimeout)
+	defer cancel()
+	updated, err := h.repo.UpdateWarmupMarksIfTask(rollbackCtx, warmupInstanceID, expectedTask.ID, nowMS, func(persisted *warmup.Task, current warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+		if persisted == nil || !sameWarmupTaskScheduleTarget(expectedTask, *persisted) {
+			return current, false, nil
+		}
+		if current.LastDue != writtenLastDue || current.LastDue == prevLastDue {
+			return current, false, nil
+		}
+		current.LastDue = prevLastDue
+		return current, true, nil
+	})
+	if err != nil && h.logger != nil {
+		h.logger.Warn("failed to release reserved warmup due slot", "task", expectedTask.ID, "error", err.Error())
 	}
 	return updated, err
 }

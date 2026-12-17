@@ -15,6 +15,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/gateway"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
@@ -248,18 +249,19 @@ func (h *Handler) operationsService() *operations.Service {
 				h.agent.lastRefresh[targetIndex] = time.Now()
 				h.agent.refreshMu.Unlock()
 
-				if err := h.auditQuotaReadWithoutRequest(ctx, file, "capability"); err != nil {
+				route := quota.ResolvePluginQuotaRoute(ctx, client.Plugins, file)
+				if err := h.auditQuotaReadWithoutRequestForRoute(ctx, file, &route, "capability"); err != nil {
 					return operations.Quota{}, errors.New(auditWriteFailedCode)
 				}
 				svc := h.newQuotaService(client)
-				value, attemptedAtMS, err := h.refreshQuotaReadingWithAttempt(ctx, svc, file, h.loadPriorNormalizedQuota(ctx, file))
-				if auditErr := h.recordQuotaReadOutcomeWithoutRequest(ctx, file, "capability", value, err); auditErr != nil {
+				value, attemptedAtMS, err := h.refreshQuotaReadingWithAttemptAndRoute(ctx, svc, file, h.loadPriorNormalizedQuota(ctx, file), &route)
+				if auditErr := h.recordQuotaReadOutcomeWithoutRequestForRoute(ctx, file, &route, "capability", value, err); auditErr != nil {
 					return operations.Quota{}, errors.New(auditWriteFailedCode)
 				}
 				if err != nil {
 					return operations.Quota{}, err
 				}
-				if err = h.commitQuotaReadAfterAudit(ctx, svc, file, value, attemptedAtMS); err != nil {
+				if err = h.commitQuotaReadAfterAuditForRoute(ctx, svc, file, value, attemptedAtMS, &route); err != nil {
 					return operations.Quota{}, err
 				}
 				h.attachQuotaCapacity(ctx, value, h.now().UnixMilli())

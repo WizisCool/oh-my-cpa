@@ -213,6 +213,20 @@ func IsAutoRefreshFile(file management.AuthFile) bool {
 	return IsAutoRefreshProvider(DetectProvider(file.Type, file.Provider))
 }
 
+// IsAutoRefreshForRoute reports whether the scheduler may read a credential
+// under an already-resolved plugin route. A Copilot credential with an
+// unresolved QuotaProvider hint or a transient plugin-lookup error stays
+// excluded from automatic refresh.
+func IsAutoRefreshForRoute(file management.AuthFile, route PluginQuotaRoute) bool {
+	if route.Err != nil {
+		return false
+	}
+	if route.IsPlugin {
+		return true
+	}
+	return IsAutoRefreshProvider(DetectProvider(file.Type, file.Provider))
+}
+
 // AutoRefreshTrigger decides whether a credential is due for an automatic read.
 //
 // A reset trigger needs a window whose reset, plus the grace, has passed since the latest

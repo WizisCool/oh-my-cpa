@@ -732,7 +732,151 @@ func TestPluginHostedCopilotAutoRefreshAndVerifyWithoutDownload(t *testing.T) {
 		}
 	})
 
-	// 7. Automatic cooldown release on eligible providers (e.g. Codex) must fail
+	// 7. Copilot with QuotaProvider hint (no QuotaPluginID) resolves dynamically
+	// against CPA's live plugin catalog across manual refresh and auto-refresh:
+	//   - unmatched hint (even with QuotaProbe): audited built-in manual read succeeds,
+	//     automatic refresh refuses with 0 token downloads;
+	//   - transient /v8/management/plugins 500: both manual & auto fail closed with 0 downloads;
+	//   - matching registered quota plugin: uses plugin endpoint with 0 downloads & no download audit.
+	t.Run("copilot quota_provider hint resolves live plugin catalog across manual and auto refresh", func(t *testing.T) {
+		var mu sync.Mutex
+		pluginMode := "empty" // "empty" | "error" | "matched"
+		downloads := 0
+		pluginQuotaCalls := 0
+		cpaServer := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				io.WriteString(w, `{"files":[{"name":"copilot-hint.json","auth_index":"copilot-hint","type":"copilot","provider":"copilot","label":"octoalice","supports_quota":true,"quota_provider":"copilot","quota_probe":{"kind":"declarative"}}]}`)
+			case "/v8/management/plugins":
+				mu.Lock()
+				mode := pluginMode
+				mu.Unlock()
+				switch mode {
+				case "error":
+					w.WriteHeader(http.StatusInternalServerError)
+					io.WriteString(w, `{"error":"plugins unavailable"}`)
+				case "matched":
+					io.WriteString(w, `{"plugins":[{"id":"copilot-quota-plugin","registered":true,"enabled":true,"supports_quota":true,"quota_provider":"copilot"}]}`)
+				default:
+					io.WriteString(w, `{"plugins":[]}`)
+				}
+			case "/v8/management/plugins/copilot-quota-plugin/quota":
+				mu.Lock()
+				pluginQuotaCalls++
+				mu.Unlock()
+				io.WriteString(w, `{"groups":[{"displayName":"Copilot","buckets":[{"bucketId":"premium","displayName":"Premium","window":"monthly","remainingFraction":0.6}]}]}`)
+			case "/v8/management/credentials/download":
+				mu.Lock()
+				downloads++
+				mu.Unlock()
+				io.WriteString(w, `{"type":"copilot","username":"octoalice","refresh_token":"private-github"}`)
+			case "/v8/management/requests/api-call":
+				io.WriteString(w, `{"status_code":200,"body":{"login":"octoalice","copilot_plan":"pro","quota_snapshots":{"premium_interactions":{"percent_remaining":70}}}}`)
+			default:
+				io.WriteString(w, `{}`)
+			}
+		}))
+		t.Cleanup(cpaServer.Close)
+
+		fixture := newProviderTestFixture(t)
+		handler := fixture.handler
+		pointPlaygroundAt(t, handler, cpaServer.URL)
+		mgmtClient, err := handler.capabilityClient(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hintFile := management.AuthFile{
+			Name: "copilot-hint.json", AuthIndex: "copilot-hint", Type: "copilot", Provider: "copilot",
+			Label: "octoalice", SupportsQuota: true, QuotaProvider: "copilot", QuotaProbe: json.RawMessage(`{"kind":"declarative"}`),
+		}
+
+		// (a) Unmatched hint: auto-refresh refuses with 0 downloads; manual refresh
+		// writes fail-closed credential-read attempt+outcome audits and succeeds via built-in reader.
+		if _, err := handler.refreshAutomaticQuotaReading(ctx, handler.newQuotaService(mgmtClient), hintFile, nil); err == nil {
+			t.Fatal("expected auto-refresh to refuse Copilot with unmatched quota_provider hint")
+		}
+		if round, err := handler.runQuotaAutoRefreshRound(ctx); err != nil || round.Refreshed != 0 {
+			t.Fatalf("expected auto-refresh round to skip unmatched Copilot hint, round=%+v err=%v", round, err)
+		}
+		mu.Lock()
+		gotDownloads := downloads
+		mu.Unlock()
+		if gotDownloads != 0 {
+			t.Fatalf("auto-refresh downloaded token on unmatched Copilot hint: %d", gotDownloads)
+		}
+
+		req := httptest.NewRequest(http.MethodPost, "/api/management/quota/refresh", bytes.NewBufferString(`{"auth_index":"copilot-hint"}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.refreshCredentialQuota(rec, req)
+		var manualResp QuotaSingleRefreshResponseDTO
+		_ = json.Unmarshal(rec.Body.Bytes(), &manualResp)
+		if rec.Code != http.StatusOK || manualResp.Quota == nil || manualResp.Quota.Status != "healthy" || len(manualResp.Quota.Windows) != 1 || manualResp.Quota.Windows[0].ID != "copilot_premium" {
+			t.Fatalf("expected manual refresh of unmatched Copilot hint to succeed via audited built-in reader, code=%d body=%s", rec.Code, rec.Body.String())
+		}
+		events, err := handler.repo.ListAuditEvents(ctx, 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sawAttempt, sawSuccess := false, false
+		for _, ev := range events {
+			if ev.Action == "quota.refresh" && ev.TargetID == "copilot-hint" {
+				if ev.Result == "attempt" && ev.Details["upstream_action"] == "quota_read" {
+					sawAttempt = true
+				}
+				if ev.Result == "success" {
+					sawSuccess = true
+				}
+			}
+		}
+		if !sawAttempt || !sawSuccess {
+			t.Fatalf("expected fail-closed quota_read attempt and success audits on manual fallback, events=%+v", events)
+		}
+
+		// (b) Transient /v8/management/plugins 500: fail closed with 0 downloads on both manual and auto.
+		mu.Lock()
+		pluginMode = "error"
+		downloads = 0
+		mu.Unlock()
+		if _, err := handler.refreshAutomaticQuotaReading(ctx, handler.newQuotaService(mgmtClient), hintFile, nil); err == nil {
+			t.Fatal("expected auto-refresh to fail closed on transient plugins 500")
+		}
+		errReq := httptest.NewRequest(http.MethodPost, "/api/management/quota/refresh", bytes.NewBufferString(`{"auth_index":"copilot-hint"}`))
+		errReq.Header.Set("Content-Type", "application/json")
+		errRec := httptest.NewRecorder()
+		handler.refreshCredentialQuota(errRec, errReq)
+		var errResp QuotaSingleRefreshResponseDTO
+		_ = json.Unmarshal(errRec.Body.Bytes(), &errResp)
+		mu.Lock()
+		gotDownloads = downloads
+		mu.Unlock()
+		if gotDownloads != 0 || errResp.Quota == nil || errResp.Quota.Error == "" {
+			t.Fatalf("transient plugins 500 must fail closed with 0 downloads: downloads=%d reading=%+v", gotDownloads, errResp.Quota)
+		}
+
+		// (c) Matching registered quota plugin: routes through plugin endpoint with 0 downloads.
+		mu.Lock()
+		pluginMode = "matched"
+		downloads = 0
+		pluginQuotaCalls = 0
+		mu.Unlock()
+		matchReq := httptest.NewRequest(http.MethodPost, "/api/management/quota/refresh", bytes.NewBufferString(`{"auth_index":"copilot-hint"}`))
+		matchReq.Header.Set("Content-Type", "application/json")
+		matchRec := httptest.NewRecorder()
+		handler.refreshCredentialQuota(matchRec, matchReq)
+		var matchResp QuotaSingleRefreshResponseDTO
+		_ = json.Unmarshal(matchRec.Body.Bytes(), &matchResp)
+		mu.Lock()
+		gotDownloads = downloads
+		gotPluginCalls := pluginQuotaCalls
+		mu.Unlock()
+		if matchRec.Code != http.StatusOK || gotDownloads != 0 || gotPluginCalls != 1 || matchResp.Quota == nil || matchResp.Quota.Status != "healthy" {
+			t.Fatalf("matched plugin Copilot hint must use plugin endpoint with 0 downloads: code=%d downloads=%d pluginCalls=%d reading=%+v", matchRec.Code, gotDownloads, gotPluginCalls, matchResp.Quota)
+		}
+	})
+
+	// 8. Automatic cooldown release on eligible providers (e.g. Codex) must fail
 	// closed when the pre-reset attempt audit cannot be written, without breaking
 	// the quota reading itself.
 	t.Run("automatic cooldown clear skips CPA reset when pre-write audit fails", func(t *testing.T) {

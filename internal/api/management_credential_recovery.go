@@ -141,6 +141,12 @@ func (h *Handler) refreshQuotaAfterVerify(request *http.Request, file management
 	if err != nil || client == nil {
 		return
 	}
+	route := quota.ResolvePluginQuotaRoute(refreshCtx, client.Plugins, file)
+	// Verifying inference does not request access to the stored GitHub OAuth token.
+	// Only Copilot credentials resolving to an active CPA quota plugin refresh here.
+	if provider == "copilot" && (!route.IsPlugin || route.Err != nil) {
+		return
+	}
 	isMeta := provider == "meta"
 	if isMeta {
 		// Meta's quota read can mint a key; keep its fail-closed audit gate.
@@ -152,7 +158,7 @@ func (h *Handler) refreshQuotaAfterVerify(request *http.Request, file management
 		}
 	}
 	prior := h.loadPriorNormalizedQuota(refreshCtx, file)
-	refreshed, err := h.refreshQuotaReadingWithoutCooldownRelease(refreshCtx, h.newQuotaService(client), file, prior)
+	refreshed, err := h.refreshQuotaReadingWithoutCooldownReleaseAndRoute(refreshCtx, h.newQuotaService(client), file, prior, &route)
 	if isMeta {
 		outcome := "success"
 		details := map[string]any{}

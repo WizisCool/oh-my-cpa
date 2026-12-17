@@ -74,12 +74,11 @@ burns a premium model nor lands on the free model that starts no window; when th
 prices none of them, the lightest name answers. An OAuth model alias counts as the model it
 reaches, and the alias is what is sent. A run is a credential-pinned text completion through
 CPA's `credentials/verify`, so a successful run is recorded as `ok`. Window tasks read the
-credential's quota first and retry a failed read after five minutes; built-in
-GitHub Copilot and display-only windows (such as built-in Copilot Premium) are
-excluded from window warmup triggers (plugin-hosted Copilot credentials may use
-their non-display-only plugin windows while the plugin advertisement remains
-active), and Meta window tasks record a fail-closed per-credential audit before
-each quota read.
+credential's quota first and retry a failed read after five minutes; GitHub Copilot
+credentials (both built-in and plugin-hosted) and display-only windows are excluded
+from window warmup triggers (pre-existing legacy tasks can still be disabled without
+changing their target or trigger), and Meta window tasks record a fail-closed
+per-credential audit before each quota read.
 
 ## Warmup safety
 

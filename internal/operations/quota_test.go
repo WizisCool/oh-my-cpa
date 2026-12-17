@@ -137,6 +137,7 @@ func TestWarmupTaskSavePreviewAllowsPureDisableOfLegacyCopilotPremium(t *testing
 		body string
 	}{
 		{"create disabled copilot_premium", `{"name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`},
+		{"create plugin-window copilot task", `{"name":"","enabled":true,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","model":"","trigger":{"kind":"window","window":"ag_Copilot_premium"}}`},
 		{"re-enable legacy copilot_premium", `{"id":"legacy-copilot-premium","name":"","enabled":true,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`},
 		{"retarget legacy copilot_premium while disabled", `{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"other.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`},
 	} {

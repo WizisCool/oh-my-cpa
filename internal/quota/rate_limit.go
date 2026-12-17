@@ -132,6 +132,11 @@ type ReadOptions struct {
 	// IsClaudeResetGrantsFresh is true it is reused directly; when false it serves as the
 	// fallback preserved on a failed grants read, superseding an older prior snapshot.
 	ClaudeResetGrants *ClaudeResetGrantsState
+	// ResolvedPluginRoute pins a caller's already-resolved plugin-vs-built-in
+	// routing decision (e.g. established before writing a credential-read audit)
+	// so RefreshCredentialQuotaWith cannot observe a different plugin catalog
+	// mid-refresh and bypass admission auditing.
+	ResolvedPluginRoute *PluginQuotaRoute
 }
 
 // RateLimitedError is a read the provider refused with a rate limit. Its text is the same

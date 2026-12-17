@@ -790,7 +790,7 @@ func validateTask(input TaskInput, allowLegacyDisplayOnlyWindow bool) error {
 		if window == "" {
 			return errors.New("missing_window")
 		}
-		if !allowLegacyDisplayOnlyWindow && strings.EqualFold(window, "copilot_premium") {
+		if !allowLegacyDisplayOnlyWindow && (provider == "copilot" || strings.EqualFold(window, "copilot_premium")) {
 			return errors.New("invalid_window")
 		}
 	case "daily":

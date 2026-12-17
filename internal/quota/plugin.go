@@ -68,6 +68,17 @@ func nonNullJSON(raw json.RawMessage) json.RawMessage {
 	return raw
 }
 
+var errNoMatchingQuotaPlugin = errors.New("no enabled plugin provides quota")
+
+// PluginQuotaRoute records the resolved plugin-vs-built-in routing decision for
+// a single credential read. When Err is non-nil, IsPlugin is true so callers
+// fail closed without falling back to downloading a stored credential file.
+type PluginQuotaRoute struct {
+	IsPlugin bool
+	PluginID string
+	Err      error
+}
+
 // resolvePluginQuotaID maps a credential's advertised quota provider to the
 // installed plugin that serves it (quota identifier, plugin id, then auth
 // provider). An unmatched credential must not be sent to an unrelated plugin,
@@ -100,7 +111,7 @@ func resolvePluginQuotaID(plugins []management.PluginItem, provider string) (str
 	if id := matchID(func(plugin management.PluginItem) string { return plugin.OAuthProvider }); id != "" {
 		return id, nil
 	}
-	return "", fmt.Errorf("no enabled plugin provides quota for %q", provider)
+	return "", fmt.Errorf("%w for %q", errNoMatchingQuotaPlugin, provider)
 }
 
 // ResolvePluginQuotaTarget resolves the plugin id serving a plugin-quota
@@ -126,11 +137,53 @@ func ResolvePluginQuotaTarget(ctx context.Context, listPlugins func(context.Cont
 	return resolvePluginQuotaID(plugins, file.QuotaProvider)
 }
 
-func (s *Service) pluginQuotaTarget(ctx context.Context, file management.AuthFile) (string, error) {
-	if s.client == nil {
-		return ResolvePluginQuotaTarget(ctx, nil, file)
+// ResolvePluginQuotaRoute determines whether file routes through CPA's plugin
+// quota endpoint or a built-in reader.
+//
+// For non-Copilot credentials this matches IsPluginQuotaFile. For Copilot:
+//   - Explicit QuotaPluginID always routes to that plugin (never falls back to
+//     downloading the stored GitHub OAuth token).
+//   - A QuotaProvider hint without QuotaPluginID queries CPA's installed plugin
+//     catalog: a matching registered quota plugin routes through that plugin; a
+//     clean catalog miss returns IsPlugin=false so authorized manual refreshes
+//     may use the audited built-in Copilot reader while automatic refreshes
+//     remain excluded; transient plugin-listing errors fail closed (IsPlugin=true,
+//     Err!=nil) without ever downloading stored credentials.
+//   - Bare supports_quota or declarative-only quota_probe without QuotaPluginID
+//     or QuotaProvider returns IsPlugin=false.
+func ResolvePluginQuotaRoute(ctx context.Context, listPlugins func(context.Context) ([]management.PluginItem, error), file management.AuthFile) PluginQuotaRoute {
+	provider := DetectProvider(file.Type, file.Provider)
+	if builtInQuotaProviders[provider] {
+		return PluginQuotaRoute{}
 	}
-	return ResolvePluginQuotaTarget(ctx, s.client.Plugins, file)
+	if provider != "copilot" {
+		if !IsPluginQuotaFile(file) {
+			return PluginQuotaRoute{}
+		}
+		id, err := ResolvePluginQuotaTarget(ctx, listPlugins, file)
+		return PluginQuotaRoute{IsPlugin: true, PluginID: id, Err: err}
+	}
+	if id := strings.TrimSpace(file.QuotaPluginID); id != "" {
+		return PluginQuotaRoute{IsPlugin: true, PluginID: id}
+	}
+	if strings.TrimSpace(file.QuotaProvider) == "" {
+		return PluginQuotaRoute{}
+	}
+	if listPlugins == nil {
+		return PluginQuotaRoute{IsPlugin: true, Err: errors.New("CPA client is not configured")}
+	}
+	plugins, err := listPlugins(ctx)
+	if err != nil {
+		return PluginQuotaRoute{IsPlugin: true, Err: err}
+	}
+	id, err := resolvePluginQuotaID(plugins, file.QuotaProvider)
+	if err != nil {
+		if errors.Is(err, errNoMatchingQuotaPlugin) {
+			return PluginQuotaRoute{}
+		}
+		return PluginQuotaRoute{IsPlugin: true, Err: err}
+	}
+	return PluginQuotaRoute{IsPlugin: true, PluginID: id}
 }
 
 // fetchPluginQuota reads a plugin quota payload and projects it onto the

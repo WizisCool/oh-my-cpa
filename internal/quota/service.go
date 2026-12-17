@@ -713,10 +713,21 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 	// Plugin-provided credentials resolve through the installed plugin list
 	// rather than the built-in readers below; built-ins listed in
 	// builtInQuotaProviders win even when a plugin also advertises quota.
-	if IsPluginQuotaFile(file) {
-		pluginID, err := s.pluginQuotaTarget(ctx, file)
-		if err != nil {
-			fetchErr = err
+	var route PluginQuotaRoute
+	if options.ResolvedPluginRoute != nil {
+		route = *options.ResolvedPluginRoute
+	} else {
+		var listPlugins func(context.Context) ([]management.PluginItem, error)
+		if s.client != nil {
+			listPlugins = s.client.Plugins
+		}
+		route = ResolvePluginQuotaRoute(ctx, listPlugins, file)
+	}
+	if route.IsPlugin {
+		if route.Err != nil {
+			fetchErr = route.Err
+		} else if pluginID := strings.TrimSpace(route.PluginID); pluginID == "" {
+			fetchErr = errors.New("credential does not resolve to an enabled quota plugin")
 		} else if windows, plan, err := s.fetchPluginQuota(ctx, pluginID, authIndex, nowMS); err != nil {
 			fetchErr = err
 		} else if _, err := VerifyLivePluginQuotaCredential(ctx, s.client.AuthFiles, file); err != nil {
@@ -729,6 +740,9 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 			result.Plan = plan
 		}
 	} else {
+		if stdProvider == "copilot" {
+			result.Capabilities.RefreshSupported = hasStoredQuotaCredential(file)
+		}
 		switch stdProvider {
 		case "codex":
 			plan, windows, credits, err := s.fetchCodexQuota(ctx, file, nowMS)
@@ -1525,6 +1539,13 @@ func (s *Service) AuthFiles(ctx context.Context) (management.AuthFilesResponse, 
 		return management.AuthFilesResponse{}, errors.New("CPA client is not configured")
 	}
 	return s.client.AuthFiles(ctx)
+}
+
+func (s *Service) Plugins(ctx context.Context) ([]management.PluginItem, error) {
+	if s.client == nil {
+		return nil, errors.New("CPA client is not configured")
+	}
+	return s.client.Plugins(ctx)
 }
 
 // ClearCPACooldown resets the CPA error cooldown for an auth_index.
