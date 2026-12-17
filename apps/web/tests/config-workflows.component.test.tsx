@@ -1614,4 +1614,94 @@ describe('Config form-grid layout separation', () => {
       }
     }
   });
+
+  it('validates and patches routing.cooldown.status-code with 429 placeholder, explicit 0, and clear removal', async () => {
+    const initialYaml = 'routing:\n  cooldown:\n    transient-error-cooldown-seconds: 30\n';
+    const saved529Yaml = 'routing:\n  cooldown:\n    transient-error-cooldown-seconds: 30\n    status-code: 529\n';
+    const savedZeroYaml = 'routing:\n  cooldown:\n    transient-error-cooldown-seconds: 30\n    status-code: 0\n';
+
+    const getScalarsSpy = vi.spyOn(api, 'getConfigScalars')
+      .mockResolvedValueOnce({ ...TEST_SCALARS_STUB, revision: 'cd-r2', safe_yaml: saved529Yaml, stored_layout: 'v8' })
+      .mockResolvedValueOnce({ ...TEST_SCALARS_STUB, revision: 'cd-r3', safe_yaml: savedZeroYaml, stored_layout: 'v8' })
+      .mockResolvedValue({ ...TEST_SCALARS_STUB, revision: 'cd-r4', safe_yaml: initialYaml, stored_layout: 'v8' });
+    const patchSpy = vi.spyOn(api, 'patchConfig')
+      .mockResolvedValueOnce({ status: 'ok', revision: 'cd-r2', safe_yaml: saved529Yaml })
+      .mockResolvedValueOnce({ status: 'ok', revision: 'cd-r3', safe_yaml: savedZeroYaml })
+      .mockResolvedValueOnce({ status: 'ok', revision: 'cd-r4', safe_yaml: initialYaml });
+
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'cd-r1',
+      safe_yaml: initialYaml,
+      stored_layout: 'v8',
+    });
+
+    try {
+      renderWithOmc(<ConfigServiceDraft groupId="grp_proxy_retry" />, { client, isStrict: true });
+
+      const statusInput = (await screen.findByLabelText('Cooldown status code')) as HTMLInputElement;
+      expect(statusInput.value).toBe('');
+      expect(statusInput.placeholder).toBe('429');
+      expect(screen.getByTestId('service-dirty').textContent).toBe('false');
+
+      // Invalid values (out-of-range, decimal, non-numeric) show an alert and block save.
+      for (const bad of ['200', '600', '529.5', 'abc']) {
+        fireEvent.change(statusInput, { target: { value: bad } });
+        expect(statusInput.getAttribute('aria-invalid')).toBe('true');
+        expect(screen.getByRole('alert').textContent).toBe(
+          'Cooldown status code must be 0 (default 429) or an integer from 400 to 599',
+        );
+        expect(screen.getByTestId('service-errors').textContent).toBe('true');
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+        expect(patchSpy).not.toHaveBeenCalled();
+      }
+
+      // Valid 529 saves routing.cooldown.status-code: 529 while preserving siblings.
+      fireEvent.change(statusInput, { target: { value: '529' } });
+      expect(statusInput.hasAttribute('aria-invalid')).toBe(false);
+      expect(screen.getByTestId('service-errors').textContent).toBe('false');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      await confirmConfigSave();
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(1));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        1,
+        [{ path: ['routing', 'cooldown', 'status-code'], value: 529 }],
+        'cd-r1',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(statusInput.value).toBe('529');
+
+      // Explicit 0 writes numeric 0.
+      fireEvent.change(statusInput, { target: { value: '0' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      await confirmConfigSave();
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(2));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        2,
+        [{ path: ['routing', 'cooldown', 'status-code'], value: 0 }],
+        'cd-r2',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(statusInput.value).toBe('0');
+
+      // Clearing removes routing.cooldown.status-code and restores the 429 placeholder.
+      fireEvent.change(statusInput, { target: { value: '' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      await confirmConfigSave();
+      await waitFor(() => expect(patchSpy).toHaveBeenCalledTimes(3));
+      expect(patchSpy).toHaveBeenNthCalledWith(
+        3,
+        [{ path: ['routing', 'cooldown', 'status-code'], remove: true }],
+        'cd-r3',
+      );
+      await waitFor(() => expect(screen.getByTestId('service-dirty').textContent).toBe('false'));
+      expect(statusInput.value).toBe('');
+      expect(statusInput.placeholder).toBe('429');
+    } finally {
+      getScalarsSpy.mockRestore();
+      patchSpy.mockRestore();
+      client.clear();
+    }
+  });
 });

@@ -19,7 +19,7 @@ const board: RoutingBoard = {
   settings: {
     strategy: 'round-robin', session_affinity: false, session_affinity_ttl: '', request_retry: 2,
     max_retry_credentials: 0, max_retry_interval: 30, disable_cooling: false, transient_error_cooldown_seconds: 0,
-    force_model_prefix: false,
+    cooldown_status_code: 0, force_model_prefix: false,
   },
   members: [
     member('credential:primary.json', 'Primary seat', 10),
@@ -223,4 +223,95 @@ it('disables other members session-affinity release actions while a release is p
 
   held.release({ status: 'ok', removed: 1, cache_removed: 1, lcp_removed: 0, active: true });
   expect(await screen.findByText('Released 1 session-affinity binding')).toBeTruthy();
+});
+
+it('edits and validates cooldown status code in the failover fold with 429 default fallback', async () => {
+  const api = installOmcApi();
+  let currentCode = 0;
+  api.on('GET', '/management/routing', () => ({
+    ...board,
+    revision: currentCode === 0 ? 'rev-1' : 'rev-2',
+    settings: { ...board.settings, cooldown_status_code: currentCode },
+  }));
+  api.on('PATCH', '/management/routing', (request) => {
+    const body = request.body as { settings?: { cooldown_status_code?: number } };
+    currentCode = body.settings?.cooldown_status_code ?? currentCode;
+    return {
+      is_complete: true,
+      results: [{ key: 'settings', status: 'applied' }],
+      board: {
+        ...board,
+        revision: currentCode === 529 ? 'rev-2' : 'rev-3',
+        settings: { ...board.settings, cooldown_status_code: currentCode },
+      },
+    };
+  });
+  renderRoutingPage();
+
+  const failoverToggle = await screen.findByRole('button', { name: /Failover/ });
+  fireEvent.click(failoverToggle);
+
+  const input = (await screen.findByLabelText('Cooldown status code')) as HTMLInputElement;
+  expect(input.value).toBe('');
+  expect(input.placeholder).toBe('429');
+
+  // Out-of-range status codes surface an inline alert and block Save.
+  fireEvent.change(input, { target: { value: '200' } });
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  expect(screen.getByRole('alert').textContent).toBe('Cooldown status code must be 0 (default 429) or an integer from 400 to 599');
+  expect((screen.getByRole('button', { name: /Save/ }) as HTMLButtonElement).disabled).toBe(true);
+
+  fireEvent.change(input, { target: { value: '600' } });
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  expect((screen.getByRole('button', { name: /Save/ }) as HTMLButtonElement).disabled).toBe(true);
+
+  // Entering 529 clears the error, shows the 429 default in Review, and saves cleanly.
+  fireEvent.change(input, { target: { value: '529' } });
+  expect(input.hasAttribute('aria-invalid')).toBe(false);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect((screen.getByRole('button', { name: /Save/ }) as HTMLButtonElement).disabled).toBe(false);
+
+  // Appending an unparsed suffix ("529e") keeps the raw draft visible on blur and blocks Save until fixed.
+  fireEvent.change(input, { target: { value: '529e' } });
+  fireEvent.blur(input);
+  expect(input.value).toBe('529e');
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  expect(screen.getByRole('alert').textContent).toBe('Cooldown status code must be 0 (default 429) or an integer from 400 to 599');
+  expect((screen.getByRole('button', { name: /Save/ }) as HTMLButtonElement).disabled).toBe(true);
+
+  fireEvent.change(input, { target: { value: '529' } });
+  expect(input.hasAttribute('aria-invalid')).toBe(false);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect((screen.getByRole('button', { name: /Save/ }) as HTMLButtonElement).disabled).toBe(false);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+  expect(await screen.findByText('Cooldown status code: 429 (default) → 529')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  expect(await screen.findByText('Routing applied')).toBeTruthy();
+
+  const patchesAfterSet = api.requests.filter((request) => request.method === 'PATCH');
+  expect(patchesAfterSet).toHaveLength(1);
+  expect(patchesAfterSet[0].body).toEqual({
+    revision: 'rev-1',
+    settings: { cooldown_status_code: 529 },
+  });
+  expect(input.value).toBe('529');
+
+  // Clearing the input resets the setting to 0 (default 429).
+  fireEvent.change(input, { target: { value: '' } });
+  fireEvent.blur(input);
+  fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  expect(await screen.findByText('Routing applied')).toBeTruthy();
+
+  const patchesAfterReset = api.requests.filter((request) => request.method === 'PATCH');
+  expect(patchesAfterReset).toHaveLength(2);
+  expect(patchesAfterReset[1].body).toEqual({
+    revision: 'rev-2',
+    settings: { cooldown_status_code: 0 },
+  });
+  expect(input.value).toBe('');
+  expect(input.placeholder).toBe('429');
 });

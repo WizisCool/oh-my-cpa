@@ -59,13 +59,14 @@ import type {
 } from '../../shared/types/providers';
 import type { CodexResetCredit, CodexResetCreditsInfo, QuotaItem, QuotaOverviewResponse, QuotaOverviewSummary } from '../../shared/types/quota';
 import { evaluateQuotaWindows } from '../../shared/types/quotaPolicy';
-import type {
-  RoutingBoard,
-  RoutingMember,
-  RoutingModels,
-  RoutingPlanRequest,
-  RoutingResultStatus,
-  RoutingSettings,
+import {
+  isValidCooldownStatusCode,
+  type RoutingBoard,
+  type RoutingMember,
+  type RoutingModels,
+  type RoutingPlanRequest,
+  type RoutingResultStatus,
+  type RoutingSettings,
 } from '../../shared/types/routing';
 import type {
   BackupAutomation,
@@ -1160,6 +1161,33 @@ function syncScalarsFromDoc(doc: { getIn(path: string[]): unknown }, current: Co
   return next;
 }
 
+const COOLDOWN_STATUS_CODE_PATH = ['routing', 'cooldown', 'status-code'] as const;
+
+function touchesCooldownStatusCodePath(path: readonly string[]): boolean {
+  if (path.length === 0 || path.length > COOLDOWN_STATUS_CODE_PATH.length) return false;
+  return path.every((segment, index) => segment === COOLDOWN_STATUS_CODE_PATH[index]);
+}
+
+function syncSandboxCooldownStatusFromDoc(
+  state: DemoSandboxState,
+  doc: { getIn: (path: string[]) => unknown },
+): void {
+  const raw = doc.getIn([...COOLDOWN_STATUS_CODE_PATH]);
+  if (raw === undefined || raw === null) {
+    state.routing.settingsOverrides = {
+      ...state.routing.settingsOverrides,
+      cooldown_status_code: 0,
+    };
+    return;
+  }
+  if (typeof raw === 'number' && Number.isInteger(raw)) {
+    state.routing.settingsOverrides = {
+      ...state.routing.settingsOverrides,
+      cooldown_status_code: raw,
+    };
+  }
+}
+
 function maskSandboxGitHubToken(token: string): string {
   const trimmed = token.trim();
   if (!trimmed) return '';
@@ -1787,6 +1815,7 @@ function mergeRoutingBoard(
 
   const settings: RoutingSettings = {
     ...baseline.settings,
+    cooldown_status_code: baseline.settings.cooldown_status_code ?? 0,
     ...(state.config.scalars
       ? {
           strategy: state.config.scalars.routing_strategy as RoutingSettings['strategy'],
@@ -3409,6 +3438,9 @@ export async function interceptDemoRequest(
     syncSandboxGitHubTokenFromDoc(state, yamlDoc, safeDoc, revision);
     redactSandboxOAuthClientSecrets(yamlDoc, safeDoc);
     syncSandboxServerIdFromDoc(state, yamlDoc, safeDoc);
+    if ((body?.changes ?? []).some((change) => Array.isArray(change.path) && touchesCooldownStatusCodePath(change.path))) {
+      syncSandboxCooldownStatusFromDoc(state, yamlDoc);
+    }
     const nextYaml = yamlDoc.toString();
     const nextSafeYaml = safeDoc.toString();
     state.config.yaml = nextYaml;
@@ -3435,6 +3467,7 @@ export async function interceptDemoRequest(
     syncSandboxGitHubTokenFromDoc(state, doc, null, revision);
     redactSandboxOAuthClientSecrets(doc, null);
     syncSandboxServerIdFromDoc(state, doc, null, true);
+    syncSandboxCooldownStatusFromDoc(state, doc);
     const sanitizedYaml = doc.toString();
     state.config.yaml = sanitizedYaml;
     state.config.safeYaml = sanitizedYaml;
@@ -3525,6 +3558,7 @@ export async function interceptDemoRequest(
     syncSandboxGitHubTokenFromDoc(state, doc, null, revision);
     redactSandboxOAuthClientSecrets(doc, null);
     syncSandboxServerIdFromDoc(state, doc, null, true);
+    syncSandboxCooldownStatusFromDoc(state, doc);
     const sanitizedYaml = doc.toString();
     state.config.yaml = sanitizedYaml;
     state.config.safeYaml = sanitizedYaml;
@@ -4012,10 +4046,27 @@ export async function interceptDemoRequest(
     const preAuthFiles = authRes ? mergeAuthFiles(authRes, state).files : undefined;
     const currentBoard = base ? mergeRoutingBoard(base, state, preProviders, preAuthFiles) : undefined;
     if (plan.settings) {
+      if (
+        plan.settings.cooldown_status_code !== undefined
+        && !isValidCooldownStatusCode(plan.settings.cooldown_status_code)
+      ) {
+        return errorResponse('cooldown_status_code must be 0 or between 400 and 599', 'invalid_parameters', 400);
+      }
       state.routing.settingsOverrides = {
         ...state.routing.settingsOverrides,
         ...(plan.settings as Partial<RoutingSettings>),
       };
+      if (plan.settings.cooldown_status_code !== undefined) {
+        const { scalarsRes, sourceRes } = await ensureConfigState(state, fetchBaseline);
+        const { parseDocument } = await import('yaml');
+        const yamlDoc = parseDocument(sourceRes.yaml);
+        const safeDoc = parseDocument(scalarsRes.safe_yaml || sourceRes.yaml);
+        yamlDoc.setIn([...COOLDOWN_STATUS_CODE_PATH], plan.settings.cooldown_status_code);
+        safeDoc.setIn([...COOLDOWN_STATUS_CODE_PATH], plan.settings.cooldown_status_code);
+        state.config.yaml = yamlDoc.toString();
+        state.config.safeYaml = safeDoc.toString();
+        state.config.revision = nextRevision(state);
+      }
       if (state.config.scalars) {
         if (typeof plan.settings.strategy === 'string') {
           state.config.scalars.routing_strategy = plan.settings.strategy;

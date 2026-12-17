@@ -20,6 +20,7 @@ import { LoadFailure, Notice, useConfirmModal, useToast } from '../../shared/com
 import { useProviderBranding } from '../../shared/hooks/useProviderBranding';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import {
+  isValidCooldownStatusCode,
   routingMemberAffinitySelectors,
   type RoutingBoard,
   type RoutingMember,
@@ -62,6 +63,7 @@ const SETTING_LABELS: Record<RoutingSettingKey, MessageKey> = {
   max_retry_interval: 'cfg.max_retry_interval',
   disable_cooling: 'cfg.f_disable_cooling',
   transient_error_cooldown_seconds: 'cfg.f_transient_cooldown',
+  cooldown_status_code: 'cfg.f_cooldown_status_code',
 };
 
 const RESULT_GROUPS: Record<string, MessageKey> = {
@@ -76,12 +78,21 @@ function describeValue(t: TFunc, value: unknown): string {
   return String(value);
 }
 
+function describeSettingValue(t: TFunc, field: string | undefined, value: unknown): string {
+  if (field === 'cooldown_status_code' && value === 0) {
+    return t('orch.value_default_code', { code: 429 });
+  }
+  return describeValue(t, value);
+}
+
 function describeChange(t: TFunc, change: RoutingChange, displayName: (key: string) => string): string {
-  const from = describeValue(t, change.from);
-  const to = describeValue(t, change.to);
   if (change.kind === 'setting') {
+    const from = describeSettingValue(t, change.field, change.from);
+    const to = describeSettingValue(t, change.field, change.to);
     return t('orch.change_setting', { name: t(SETTING_LABELS[change.field as RoutingSettingKey]), from, to });
   }
+  const from = describeValue(t, change.from);
+  const to = describeValue(t, change.to);
   return t(change.kind === 'priority' ? 'orch.change_priority' : 'orch.change_weight', { name: displayName(change.key), from, to });
 }
 
@@ -104,6 +115,7 @@ export function RoutingPage() {
   const boardQuery = useQuery({ queryKey: ROUTING_QUERY_KEY, queryFn: () => api.getRouting(), staleTime: 0, refetchOnMount: 'always' });
   const [baseline, setBaseline] = React.useState<RoutingBoard | null>(null);
   const [draft, setDraft] = React.useState<RoutingDraft | null>(null);
+  const [cooldownStatusDraft, setCooldownStatusDraft] = React.useState<string | null>(null);
   const [landedKey, setLandedKey] = React.useState<string | null>(null);
   const [announcement, setAnnouncement] = React.useState('');
   const [lensModel, setLensModel] = React.useState<string | undefined>(undefined);
@@ -116,7 +128,8 @@ export function RoutingPage() {
   }, []);
 
   const diff = React.useMemo(() => (baseline && draft ? diffPlan(baseline, draft) : null), [baseline, draft]);
-  const isDirty = Boolean(diff && diff.changes.length > 0);
+  const hasCooldownStatusDraft = cooldownStatusDraft !== null;
+  const isDirty = Boolean((diff && diff.changes.length > 0) || hasCooldownStatusDraft);
   const latest = boardQuery.data;
   const hasRemoteChange = Boolean(latest && baseline && latest.revision !== baseline.revision);
 
@@ -131,6 +144,7 @@ export function RoutingPage() {
     if (latest && !isDirtyRef.current && !isAwaitingReadbackRef.current) {
       setBaseline(latest);
       setDraft(draftFromBoard(latest));
+      setCooldownStatusDraft(null);
       setIsAwaitingReadback(false);
     }
   }, [latest]);
@@ -198,6 +212,7 @@ export function RoutingPage() {
   const adopt = React.useCallback((board: RoutingBoard) => {
     setBaseline(board);
     setDraft(draftFromBoard(board));
+    setCooldownStatusDraft(null);
     setIsAwaitingReadback(false);
     queryClient.setQueryData(ROUTING_QUERY_KEY, board);
   }, [queryClient]);
@@ -400,6 +415,17 @@ export function RoutingPage() {
     </Popover>
   );
 
+  const hasInvalidCooldownStatus = hasCooldownStatusDraft || Boolean(
+    diff?.request.settings?.cooldown_status_code !== undefined
+    && !isValidCooldownStatusCode(draft.settings.cooldown_status_code),
+  );
+  const changeCount = diff.changes.length + (hasCooldownStatusDraft && diff.request.settings?.cooldown_status_code === undefined ? 1 : 0);
+  const saveDisabledReason = isAwaitingReadback
+    ? t('orch.readback_pending')
+    : hasInvalidCooldownStatus
+      ? t('cfg.f_cooldown_status_code_err_range')
+      : undefined;
+
   return (
     <div ref={pageRef} className={cn('terminal-page terminal-page-stack', isDirty && styles['has-dirty-bar'])} data-testid="routing-page">
       <PageHeader title={t('orch.title')} />
@@ -462,6 +488,8 @@ export function RoutingPage() {
         <aside className={styles['aside']}>
           <PolicyStrip
             settings={draft.settings}
+            cooldownStatusDraft={cooldownStatusDraft}
+            onCooldownStatusDraftChange={setCooldownStatusDraft}
             disabled={isEditingDisabled}
             onChange={(settings) => setDraft({ ...draft, settings })}
             onOpenReleaseSession={() => setIsReleaseSessionOpen(true)}
@@ -504,12 +532,12 @@ export function RoutingPage() {
       <ConfigDirtyBar
         isDirty={isDirty}
         isSaving={applyMutation.isPending}
-        disabled={isAwaitingReadback}
-        disabledReason={isAwaitingReadback ? t('orch.readback_pending') : undefined}
+        disabled={isAwaitingReadback || hasInvalidCooldownStatus}
+        disabledReason={saveDisabledReason}
         isDiscardDisabled={isAwaitingReadback}
         onHeightChange={updateDirtyHeight}
-        label={t('orch.changes', { n: diff.changes.length })}
-        extra={review}
+        label={t('orch.changes', { n: changeCount })}
+        extra={diff.changes.length > 0 ? review : undefined}
         confirmTitle={t('orch.confirm_title')}
         confirmDescription={t('orch.confirm_desc')}
         onSave={() => applyMutation.mutate({ revision: baseline.revision, ...diff.request })}

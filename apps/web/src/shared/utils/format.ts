@@ -64,3 +64,17 @@ export function joinPhrases(t: TFunc, phrases: readonly (string | false | null |
   const shown = phrases.filter((phrase): phrase is string => typeof phrase === 'string' && phrase !== '');
   return shown.reduceRight<string>((rest, first) => (rest ? t('common.list_pair', { first, rest }) : first), '');
 }
+
+const STRICT_DECIMAL_NUMBER_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/**
+ * Parses a strict finite decimal/scientific literal from an unparsed numeric draft.
+ * Rejects incomplete fragments (".", "-", "-.", "1e", "529e") and non-decimal prefixes ("0x", "NaN").
+ */
+export function parseStrictFiniteNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!STRICT_DECIMAL_NUMBER_RE.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) return null;
+  return Object.is(parsed, -0) ? 0 : parsed;
+}

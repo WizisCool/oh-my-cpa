@@ -55,6 +55,7 @@ type routingSettingsDTO struct {
 	MaxRetryInterval              int64  `json:"max_retry_interval"`
 	DisableCooling                bool   `json:"disable_cooling"`
 	TransientErrorCooldownSeconds int64  `json:"transient_error_cooldown_seconds"`
+	CooldownStatusCode            int64  `json:"cooldown_status_code"`
 	ForceModelPrefix              bool   `json:"force_model_prefix"`
 }
 
@@ -108,6 +109,7 @@ func projectRoutingBoard(board operations.RoutingBoard) routingBoardDTO {
 			MaxRetryInterval:              settings.MaxRetryInterval,
 			DisableCooling:                settings.DisableCooling,
 			TransientErrorCooldownSeconds: settings.TransientErrorCooldownSeconds,
+			CooldownStatusCode:            settings.CooldownStatusCode,
 			ForceModelPrefix:              settings.ForceModelPrefix,
 		},
 		Members: make([]routingMemberDTO, 0, len(board.Members)),

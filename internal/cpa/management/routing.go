@@ -25,6 +25,7 @@ type RoutingSettings struct {
 	MaxRetryInterval              int64  `json:"max_retry_interval"`
 	DisableCooling                bool   `json:"disable_cooling"`
 	TransientErrorCooldownSeconds int64  `json:"transient_error_cooldown_seconds"`
+	CooldownStatusCode            int64  `json:"cooldown_status_code"`
 	ForceModelPrefix              bool   `json:"force_model_prefix"`
 }
 
@@ -40,6 +41,7 @@ var ROUTING_SETTING_PATHS = map[string][]string{
 	"max_retry_interval":               {"routing", "retry", "max-retry-interval"},
 	"disable_cooling":                  {"routing", "cooldown", "disable-cooling"},
 	"transient_error_cooldown_seconds": {"routing", "cooldown", "transient-error-cooldown-seconds"},
+	"cooldown_status_code":             {"routing", "cooldown", "status-code"},
 }
 
 // RoutingSettingKeys returns the editable routing setting names in a stable order.
@@ -71,6 +73,7 @@ func (c *Client) RoutingSettings(ctx context.Context) (RoutingSettings, error) {
 		MaxRetryInterval:              int64Value(read(ROUTING_SETTING_PATHS["max_retry_interval"])),
 		DisableCooling:                boolValue(read(ROUTING_SETTING_PATHS["disable_cooling"])),
 		TransientErrorCooldownSeconds: int64Value(read(ROUTING_SETTING_PATHS["transient_error_cooldown_seconds"])),
+		CooldownStatusCode:            int64Value(read(ROUTING_SETTING_PATHS["cooldown_status_code"])),
 		ForceModelPrefix:              boolValue(read(knownScalars["force_model_prefix"].Path)),
 	}
 	if settings.Strategy == "" {

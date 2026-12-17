@@ -5,7 +5,13 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { routingMemberAffinitySelectors, type RoutingBoard, type RoutingMember, type RoutingModels } from '../../src/shared/types/routing.ts';
+import {
+  isValidCooldownStatusCode,
+  routingMemberAffinitySelectors,
+  type RoutingBoard,
+  type RoutingMember,
+  type RoutingModels,
+} from '../../src/shared/types/routing.ts';
 import {
   assignTierPriorities,
   diffPlan,
@@ -44,6 +50,7 @@ const board = (members: RoutingMember[]): RoutingBoard => ({
     max_retry_interval: 0,
     disable_cooling: false,
     transient_error_cooldown_seconds: 0,
+    cooldown_status_code: 0,
     force_model_prefix: false,
   },
   members,
@@ -238,4 +245,29 @@ test('routingMemberAffinitySelectors derives credential and multi-key provider s
     ],
   });
   assert.deepEqual(routingMemberAffinitySelectors(multiKey), [{ auth_index: 'p-1' }, { auth_index: 'p-2' }]);
+});
+
+test('cooldown_status_code validation mirrors CPA bounds and diffPlan tracks edits cleanly', () => {
+  for (const valid of [0, 400, 429, 529, 599]) {
+    assert.equal(isValidCooldownStatusCode(valid), true, `expected valid code: ${valid}`);
+  }
+  for (const invalid of [-1, 1, 200, 399, 600, 999, 429.5, Number.NaN, Number.POSITIVE_INFINITY, '529', null, undefined]) {
+    assert.equal(isValidCooldownStatusCode(invalid), false, `expected invalid code: ${String(invalid)}`);
+  }
+
+  const current = board([member('a', 10)]);
+  const draft = draftFromBoard(current);
+  draft.settings.cooldown_status_code = 529;
+  const setDiff = diffPlan(current, draft);
+  assert.ok(setDiff);
+  assert.deepEqual(setDiff.request, { settings: { cooldown_status_code: 529 } });
+  assert.deepEqual(setDiff.changes, [{ key: 'settings', kind: 'setting', field: 'cooldown_status_code', from: 0, to: 529 }]);
+
+  const configured: RoutingBoard = { ...current, settings: { ...current.settings, cooldown_status_code: 529 } };
+  const resetDraft = draftFromBoard(configured);
+  resetDraft.settings.cooldown_status_code = 0;
+  const resetDiff = diffPlan(configured, resetDraft);
+  assert.ok(resetDiff);
+  assert.deepEqual(resetDiff.request, { settings: { cooldown_status_code: 0 } });
+  assert.deepEqual(resetDiff.changes, [{ key: 'settings', kind: 'setting', field: 'cooldown_status_code', from: 529, to: 0 }]);
 });

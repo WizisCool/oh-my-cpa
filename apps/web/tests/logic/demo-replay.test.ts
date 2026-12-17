@@ -253,6 +253,7 @@ test('demo sandbox isolates provider, api key, routing, and reset state', async 
         max_retry_interval: 10,
         disable_cooling: false,
         transient_error_cooldown_seconds: 60,
+        cooldown_status_code: 0,
       },
       tiers: [
         {
@@ -1186,5 +1187,98 @@ describe('sandbox verify cooldown behavior', () => {
     const listAfterNoteRes = await interceptDemoRequest('/management/auth-files', { method: 'GET' }, baseFetch);
     const listAfterNote = (await listAfterNoteRes!.json()) as { files: Array<{ name: string; use_siwc?: boolean }> };
     assert.equal(listAfterNote.files.find((f) => f.name === codexName)?.use_siwc, true);
+  });
+
+  test('demo sandbox synchronizes routing.cooldown.status-code bidirectionally between Config and Routing', async () => {
+    resetDemoSandbox();
+
+    const baseFetch = async (urlPath: string) => {
+      if (urlPath === '/management/routing') {
+        return new Response(JSON.stringify({
+          revision: 'rev-1',
+          settings: {
+            strategy: 'round-robin',
+            session_affinity: false,
+            session_affinity_ttl: '',
+            request_retry: 0,
+            max_retry_credentials: 0,
+            max_retry_interval: 0,
+            disable_cooling: false,
+            transient_error_cooldown_seconds: 0,
+            cooldown_status_code: 0,
+            force_model_prefix: false,
+          },
+          members: [],
+          partial: [],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (urlPath === '/management/config') {
+        return new Response(JSON.stringify({
+          scalars: {},
+          supported_keys: [],
+          revision: 'cfg-1',
+          safe_yaml: 'server:\n  port: 8317\n',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (urlPath === '/management/config/source') {
+        return new Response(JSON.stringify({
+          yaml: 'server:\n  port: 8317\n',
+          revision: 'cfg-1',
+          size_bytes: 20,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (urlPath === '/management/config/backups') {
+        return new Response(JSON.stringify({ backups: [], settings: { retention: 10 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ providers: [], total: 0, files: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    // 1. Routing PATCH writes 529 and reflects in both Routing and Config YAML.
+    const routePatch = await interceptDemoRequest(
+      '/management/routing',
+      { method: 'PATCH', body: JSON.stringify({ revision: 'rev-1', settings: { cooldown_status_code: 529 } }) },
+      baseFetch,
+    );
+    assert.equal(routePatch?.status, 200);
+    const cfgAfterRoute = (await (await interceptDemoRequest('/management/config', { method: 'GET' }, baseFetch))!.json()) as { safe_yaml: string };
+    assert.ok(cfgAfterRoute.safe_yaml.includes('status-code: 529'));
+
+    // 2. Config PATCH updates to 503 and overrides the earlier Routing write.
+    const cfgPatch503 = await interceptDemoRequest(
+      '/management/config',
+      { method: 'PATCH', body: JSON.stringify({ changes: [{ path: ['routing', 'cooldown', 'status-code'], value: 503 }] }) },
+      baseFetch,
+    );
+    assert.equal(cfgPatch503?.status, 200);
+    const boardAfter503 = (await (await interceptDemoRequest('/management/routing', { method: 'GET' }, baseFetch))!.json()) as {
+      settings: { cooldown_status_code: number };
+    };
+    assert.equal(boardAfter503.settings.cooldown_status_code, 503);
+
+    // 3. Config PATCH removing the key resets Routing back to 0 (default 429).
+    const cfgRemove = await interceptDemoRequest(
+      '/management/config',
+      { method: 'PATCH', body: JSON.stringify({ changes: [{ path: ['routing', 'cooldown', 'status-code'], remove: true }] }) },
+      baseFetch,
+    );
+    assert.equal(cfgRemove?.status, 200);
+    const boardAfterRemove = (await (await interceptDemoRequest('/management/routing', { method: 'GET' }, baseFetch))!.json()) as {
+      settings: { cooldown_status_code: number };
+    };
+    assert.equal(boardAfterRemove.settings.cooldown_status_code, 0);
+
+    // 4. Out-of-range Routing PATCH is rejected with 400 invalid_parameters.
+    const badRoutePatch = await interceptDemoRequest(
+      '/management/routing',
+      { method: 'PATCH', body: JSON.stringify({ revision: 'rev-1', settings: { cooldown_status_code: 200 } }) },
+      baseFetch,
+    );
+    assert.equal(badRoutePatch?.status, 400);
   });
 });
