@@ -595,7 +595,7 @@ function renderCredentialRow(
   const actions: CredentialActions = {
     isBusy: () => false, isRefreshingQuota: () => false, siwcBadge: () => undefined,
     onSelect: vi.fn(), onPick: vi.fn(), onToggle: vi.fn(), onDownload: vi.fn(), onDelete: vi.fn(), onOpen, onRename,
-    onRefreshQuota: onRefresh ?? vi.fn(), onClearCooldown: vi.fn(), onRedeemCredit, onReauthenticate, onOpenSIWC: vi.fn(), onOpenModelRules: vi.fn(),
+    onRefreshQuota: onRefresh ?? vi.fn(), onClearCooldown: vi.fn(), onRedeemCredit, onReauthenticate, onOpenSIWC: vi.fn(),
   };
   if (!onRefresh) section.records = section.records.map((record) => ({ ...record, canRefreshQuota: false }));
   return render(
@@ -608,6 +608,14 @@ function renderCredentialRow(
 }
 
 describe('credential list row', () => {
+  it('opens the selected credential exclusions from its menu', async () => {
+    const onOpen = vi.fn();
+    renderCredentialRow(quota('codex-menu-models', []), { onOpen });
+    fireEvent.click(screen.getByRole('button', { name: 'More actions: codex-menu-models' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Disable models' }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ authIndex: 'codex-menu-models' }), 'excluded');
+  });
+
   it('opens targeted sign-in from a quota authentication failure', () => {
     const onReauthenticate = vi.fn();
     const onRefresh = vi.fn();
@@ -700,7 +708,7 @@ describe('credential list row', () => {
     const actions: CredentialActions = {
       isBusy: () => false, isRefreshingQuota: () => false, siwcBadge: () => undefined,
       onSelect: vi.fn(), onPick: vi.fn(), onToggle: vi.fn(), onDownload: vi.fn(), onDelete: vi.fn(), onOpen, onRename: vi.fn(async () => true),
-      onRefreshQuota: vi.fn(), onClearCooldown: vi.fn(), onRedeemCredit: vi.fn(), onReauthenticate: vi.fn(), onOpenSIWC: vi.fn(), onOpenModelRules: vi.fn(),
+      onRefreshQuota: vi.fn(), onClearCooldown: vi.fn(), onRedeemCredit: vi.fn(), onReauthenticate: vi.fn(), onOpenSIWC: vi.fn(),
     };
     const cardView = render(
       <MemoryRouter>
@@ -770,7 +778,7 @@ describe('credential list row', () => {
     const actions: CredentialActions = {
       isBusy: () => false, isRefreshingQuota: () => false, siwcBadge: () => undefined,
       onSelect: vi.fn(), onPick: vi.fn(), onToggle: vi.fn(), onDownload: vi.fn(), onDelete: vi.fn(), onOpen: vi.fn(), onRename: vi.fn(async () => true),
-      onRefreshQuota: vi.fn(), onClearCooldown: vi.fn(), onRedeemCredit: vi.fn(), onReauthenticate: vi.fn(), onOpenSIWC: vi.fn(), onOpenModelRules: vi.fn(),
+      onRefreshQuota: vi.fn(), onClearCooldown: vi.fn(), onRedeemCredit: vi.fn(), onReauthenticate: vi.fn(), onOpenSIWC: vi.fn(),
     };
     let setItem!: (item: QuotaItem) => void;
     const Host = () => {
@@ -830,6 +838,12 @@ describe('credential list row', () => {
     expect(refreshBtn.getAttribute('data-needs-refresh')).toBe('true');
     fireEvent.click(refreshBtn);
     expect(refresh).toHaveBeenCalledTimes(1);
+
+    const note = screen.getByRole('button', { name: 'Note' });
+    fireEvent.pointerDown(note, { pointerType: 'touch' });
+    fireEvent.click(note);
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(await screen.findByText('two months at half price')).toBeTruthy();
 
     const badge = container.querySelector('[data-testid="oauth-credential-renewal-badge"]')!;
     expect(badge.getAttribute('data-renewal-state')).toBe('retry_scheduled');
@@ -1246,7 +1260,7 @@ describe('provider sections across pages', () => {
       fireEvent.click(await screen.findByText('Least quota left'));
       await waitFor(() => expect(visibleIdentities()[0]).toBe('account-13'));
       const firstRow = screen.getAllByTestId('oauth-credential-record')[0];
-      expect(within(firstRow).getByRole('button', { name: /^SIWC settings:/ }).getAttribute('data-siwc-badge')).toBe('active');
+      expect(within(firstRow).getByRole('button', { name: /^SIWC / }).getAttribute('data-siwc-badge')).toBe('active');
     } finally {
       view.unmount();
     }
@@ -2406,7 +2420,6 @@ describe('dashboard model panels and heatmap alignment states', () => {
       onRedeemCredit: () => {},
       onReauthenticate: () => {},
       onOpenSIWC: () => {},
-      onOpenModelRules: () => {},
     };
     const listView = renderWithOmc(
       <MemoryRouter>

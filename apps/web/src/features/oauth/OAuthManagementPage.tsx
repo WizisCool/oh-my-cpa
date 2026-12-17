@@ -319,14 +319,34 @@ export const OAuthManagementPage: React.FC = () => {
     return () => window.cancelAnimationFrame(frame);
   }, [filesQuery.data, filesQuery.isError, pendingFocusQuota]);
 
+  const [pendingRevealKey, setPendingRevealKey] = React.useState<string>();
+  React.useEffect(() => {
+    if (!pendingRevealKey) return;
+    const frame = window.requestAnimationFrame(() => {
+      const target = document.querySelector(`[data-identity="${CSS.escape(pendingRevealKey)}"]`);
+      if (target) {
+        target.scrollIntoView({ block: 'center' });
+        setPendingRevealKey(undefined);
+      } else if (filesQuery.data && !pagedRecords.some((record) => record.key === pendingRevealKey)) {
+        setPendingRevealKey(undefined);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [filesQuery.data, pagedRecords, pendingRevealKey]);
+
   const [completionPending, setCompletionPending] = React.useState<Record<string, CompletionPending>>({});
+  const [panelResult, setPanelResult] = React.useState<CompletionResult>();
   const preStartSnapshotRef = React.useRef<Record<string, Set<string>>>({});
   const announceCompletionRef = React.useRef<(result: CompletionResult) => void>(() => undefined);
+  const connectPanelStateRef = React.useRef({ open: isConnectOpen, providerId: connectProviderId });
+  connectPanelStateRef.current = { open: isConnectOpen, providerId: connectProviderId };
   const handleAuthorizationCompleted = React.useCallback((providerId: string, recovery?: OAuthRecoveryTarget) => {
     if (recovery) {
       void api.getManagementAuthFiles({ name: recovery.name, auth_index: recovery.auth_index }).then((result) => {
         if (result.files.length !== 1) { toast.warning(t('recovery.read_failed')); return; }
-        toast.info(t('recovery.complete'));
+        if (!connectPanelStateRef.current.open || connectPanelStateRef.current.providerId !== providerId) {
+          toast.info(t('recovery.complete'));
+        }
       }).catch(() => toast.warning(t('recovery.read_failed')));
       return;
     }
@@ -341,6 +361,7 @@ export const OAuthManagementPage: React.FC = () => {
   const [siwcRecordKey, setSIWCRecordKey] = React.useState<string>();
   const sessions = useOAuthSessions(choices, handleAuthorizationCompleted, { shouldNotifyCompletion: false });
   const rememberPreStartSnapshot = React.useCallback((providerId: string) => {
+    setPanelResult(undefined);
     preStartSnapshotRef.current[providerId] = new Set(recordsRef.current.map((record) => record.key));
   }, []);
   const startSession = React.useCallback((providerId: string, proxyUrl?: string, recovery?: OAuthRecoveryTarget) => {
@@ -411,8 +432,6 @@ export const OAuthManagementPage: React.FC = () => {
       settled.push(providerId);
     }
     if (settled.length === 0) return;
-    // A sign-in finishing is the outcome of the operator's click in the connect panel, so it is a
-    // toast; the one it offers - show me the credential - is carried as its action.
     Object.values(nextResults).forEach((result) => announceCompletionRef.current(result));
     setCompletionPending((previous) => {
       const next = { ...previous };
@@ -469,8 +488,6 @@ export const OAuthManagementPage: React.FC = () => {
   const [warmupTarget, setWarmupTarget] = React.useState<WarmupCredentialTarget>();
   const [isAutoPauseOpen, setIsAutoPauseOpen] = React.useState(false);
   const [isModelRulesOpen, setIsModelRulesOpen] = React.useState(false);
-  // Reached from a provider tab or one credential, the rules open at that provider.
-  const [modelRulesProvider, setModelRulesProvider] = React.useState<string>();
   const [isVertexImportOpen, setIsVertexImportOpen] = React.useState(false);
   const [isUploadOpen, setIsUploadOpen] = React.useState(false);
   const fileNames = React.useMemo(() => new Set(records.map((record) => record.fileName)), [records]);
@@ -557,41 +574,72 @@ export const OAuthManagementPage: React.FC = () => {
     setIsConnectOpen(true);
   };
 
-  const revealCompletedCredential = (providerId: string, result: CompletionResult) => {
-    const completedRecord = result.recordKey
-      ? records.find((record) => record.key === result.recordKey)
+  const closeConnect = () => {
+    setIsConnectOpen(false);
+    setPanelResult(undefined);
+  };
+
+  const revealCompletedCredential = (providerId: string, recordKey?: string) => {
+    const completedRecord = recordKey
+      ? records.find((record) => record.key === recordKey)
       : undefined;
     const displayProvider = completedRecord?.displayProvider
       || displayProviderForAuthorization(providerId);
-    setSearch({ provider: displayProvider, page: null });
-    setIsConnectOpen(false);
-    const recordKey = result.recordKey;
     if (recordKey) {
-      window.requestAnimationFrame(() => {
-        document.querySelector(`[data-identity="${CSS.escape(recordKey)}"]`)?.scrollIntoView({ block: 'center' });
+      const providerRecords = orderBySection(
+        sortOAuthWorkspaceRecords(
+          records.filter((record) => record.displayProvider === displayProvider),
+          queryState.sort,
+        ),
+        quotaColumnSorts,
+        isCustomOrder ? credentialOrder.value : undefined,
+        sectionOrder.ordered,
+      );
+      const index = providerRecords.findIndex((record) => record.key === recordKey);
+      const targetPage = index >= 0 ? Math.floor(index / pageSize) + 1 : 1;
+      setResetSearchToken((value) => value + 1);
+      setSearch({
+        provider: displayProvider,
+        q: null,
+        status: null,
+        quota: null,
+        health: null,
+        page: targetPage > 1 ? targetPage : null,
       });
+      setPendingRevealKey(recordKey);
+    } else {
+      setSearch({ provider: displayProvider, page: null });
     }
+    closeConnect();
+  };
+  const revealLatestRef = React.useRef(revealCompletedCredential);
+  revealLatestRef.current = revealCompletedCredential;
+  const displayedResult = panelResult?.providerId === connectProviderId ? panelResult : undefined;
+  const completionWarning = (result?: CompletionResult) => {
+    if (result?.kind === 'ambiguous') return t('omc.oauth_success_ambiguous');
+    if (result?.kind === 'refresh-failed') return t('omc.oauth_success_refresh_failed');
+    return undefined;
   };
   const announceCompletion = (result: CompletionResult) => {
+    if (isConnectOpen && connectProviderId === result.providerId && sessions.states[result.providerId]?.status === 'success') {
+      setPanelResult(result);
+      return;
+    }
     const key = `omc-oauth-complete-${result.providerId}`;
-    const title = result.kind === 'new'
-      ? t('omc.oauth_success_new_credential')
-      : result.kind === 'ambiguous'
-        ? t('omc.oauth_success_ambiguous')
-        : t('omc.oauth_success_refresh_failed');
+    const warning = completionWarning(result);
     const actions = (
       <Button
         size="sm"
         onClick={() => {
           toast.dismiss(key);
-          revealCompletedCredential(result.providerId, result);
+          revealLatestRef.current(result.providerId, result.recordKey);
         }}
       >
         {t('omc.view_credentials')}
       </Button>
     );
-    if (result.kind === 'new') toast.success(title, { key, actions });
-    else toast.warning(title, { key, actions });
+    if (warning) toast.warning(warning, { key, actions });
+    else toast.success(t('omc.oauth_success_new_credential'), { key, actions });
   };
   // The effect that settles a sign-in runs before this render's handlers exist, and the action
   // must reveal against the records on screen when it is clicked, not when the toast opened.
@@ -671,11 +719,6 @@ export const OAuthManagementPage: React.FC = () => {
       if (hasActiveOverlay) return;
       setSIWCRecordKey(record.key);
     },
-    onOpenModelRules: (record) => {
-      if (hasActiveOverlay) return;
-      setModelRulesProvider(record.displayProvider);
-      setIsModelRulesOpen(true);
-    },
     warmup: (record) => warmupByRecord.get(record.key),
     onManageWarmup: (record) => {
       if (hasActiveOverlay) return;
@@ -707,7 +750,7 @@ export const OAuthManagementPage: React.FC = () => {
     setSelectedKeys([]);
     setIsSelectMode(false);
   };
-  const pageSelection = (
+  const pageSelection = isSelecting && queryState.layout === 'cards' && (
     <Checkbox
       checked={selectablePage.length > 0 && selectedOnPage === selectablePage.length}
       indeterminate={selectedOnPage > 0 && selectedOnPage < selectablePage.length}
@@ -715,7 +758,9 @@ export const OAuthManagementPage: React.FC = () => {
       onCheckedChange={(checked) => credentialActions.onSelect(selectablePage, checked)}
       aria-label={t('omc.fleet_select_page')}
       data-testid="oauth-select-page"
-    />
+    >
+      {t('af.select_page')}
+    </Checkbox>
   );
   const allRefreshCount = new Set(records.filter((record) => record.canRefreshQuota).map((record) => record.authIndex)).size;
   const viewProps = {
@@ -733,7 +778,6 @@ export const OAuthManagementPage: React.FC = () => {
       disabled={actions.isOperating}
       onClick={() => {
         if (hasActiveOverlay) return;
-        setModelRulesProvider(scopeProvider === 'all' ? undefined : scopeProvider);
         setIsModelRulesOpen(true);
       }}
       data-testid="oauth-model-rules"
@@ -870,6 +914,7 @@ export const OAuthManagementPage: React.FC = () => {
       <div className={styles.workspace}>
         {!isPhone && <ProviderStrip {...railProps} />}
         <FleetToolbar
+          pageSelection={pageSelection}
           search={searchValue}
           onSearch={setSearchValue}
           counts={scopeCounts}
@@ -919,7 +964,7 @@ export const OAuthManagementPage: React.FC = () => {
             <>
               <QuotaCapacityScope isBlocked={hasActiveOverlay}>
                 {queryState.layout === 'cards'
-                  ? <CredentialCards {...viewProps} pageSelection={pageSelection} />
+                  ? <CredentialCards {...viewProps} />
                   : (
                     <CredentialList
                       {...viewProps}
@@ -985,11 +1030,9 @@ export const OAuthManagementPage: React.FC = () => {
           recoveryTarget={connectRecoveryTarget}
           isRecoverySupported={isRecoverySupported}
           onSelectProvider={(providerId) => { setConnectRecoveryTarget(undefined); setConnectProviderId(providerId); }}
-          onClose={() => setIsConnectOpen(false)}
-          onViewCredentials={(providerId) => {
-            setSearch({ provider: displayProviderForAuthorization(providerId), page: null });
-            setIsConnectOpen(false);
-          }}
+          onClose={closeConnect}
+          completionWarning={completionWarning(displayedResult)}
+          onViewCredentials={(providerId) => revealCompletedCredential(providerId, displayedResult?.recordKey)}
           sessions={sessionController}
         />
       </DeferredMount>
@@ -1060,7 +1103,7 @@ export const OAuthManagementPage: React.FC = () => {
         <OAuthModelRulesDrawer
           open={isModelRulesOpen}
           onClose={() => setIsModelRulesOpen(false)}
-          initialProvider={modelRulesProvider}
+          initialProvider={scopeProvider === 'all' ? undefined : scopeProvider}
           onSaved={() => {
             void Promise.all([
               invalidateQueriesSilently(queryClient, { queryKey: ['auth-file-models'] }),

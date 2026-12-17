@@ -2,6 +2,7 @@ import type { MessageKey } from '../../i18n/catalog';
 import { Select } from '@/shared/components/ui/select';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
+import { ToolButton } from '@/shared/components/common/ToolButton';
 
 import { useT } from '../../i18n';
 import { PROVIDER_ERROR_RULE_ACTIONS } from '../../types/providers';
@@ -123,29 +124,29 @@ export function ErrorRulesEditor({
                     onChange={(action) => updateRule(rule.id, { action })}
                   />
                   <div className={styles['rule-tools']}>
-                    <Button
+                    <ToolButton
                       size="sm"
                       variant="ghost"
                       icon={<ArrowUpOutlined />}
                       disabled={isDisabled || position === 0}
-                      aria-label={`${ruleLabel}: ${t('policy.rule_move_up')}`}
+                      label={`${ruleLabel}: ${t('policy.rule_move_up')}`}
                       onClick={() => onChange(moveErrorRule(rules, rule.id, -1))}
                     />
-                    <Button
+                    <ToolButton
                       size="sm"
                       variant="ghost"
                       icon={<ArrowDownOutlined />}
                       disabled={isDisabled || position === rules.length - 1}
-                      aria-label={`${ruleLabel}: ${t('policy.rule_move_down')}`}
+                      label={`${ruleLabel}: ${t('policy.rule_move_down')}`}
                       onClick={() => onChange(moveErrorRule(rules, rule.id, 1))}
                     />
-                    <Button
+                    <ToolButton
                       size="sm"
                       variant="ghost"
                       danger
                       disabled={isDisabled}
                       icon={<DeleteOutlined />}
-                      aria-label={`${ruleLabel}: ${t('common.delete')}`}
+                      label={`${ruleLabel}: ${t('common.delete')}`}
                       onClick={() => onChange(rules.filter((item) => item.id !== rule.id))}
                     />
                   </div>
@@ -170,32 +171,32 @@ export function ErrorRulesEditor({
                         aria-label={`${ruleLabel}: ${t('policy.rule_match_value')}`}
                         onChange={(event) => updateMatch(rule, match.id, { value: event.target.value })}
                       />
-                      <Button
+                      <ToolButton
                         size="sm"
                         variant="ghost"
                         disabled={isDisabled}
                         icon={<CloseOutlined />}
-                        aria-label={`${ruleLabel}: ${t('policy.rule_remove_match')}`}
+                        label={`${ruleLabel}: ${t('policy.rule_remove_match')}`}
                         onClick={() =>
                           updateRule(rule.id, { matches: rule.matches.filter((item) => item.id !== match.id) })
                         }
                       />
                     </div>
                   ))}
-                  <div>
-                    <Button
-                      size="sm"
-                      disabled={isDisabled}
-                      icon={<PlusOutlined />}
-                      onClick={() =>
-                        updateRule(rule.id, {
-                          matches: [...rule.matches, { id: nextDraftId(rule.id), kind: 'text', value: '' }],
-                        })
-                      }
-                    >
-                      {t('policy.rule_add_match')}
-                    </Button>
-                  </div>
+                  <Button
+                    block
+                    variant="ghost"
+                    size="sm"
+                    disabled={isDisabled}
+                    icon={<PlusOutlined />}
+                    onClick={() =>
+                      updateRule(rule.id, {
+                        matches: [...rule.matches, { id: nextDraftId(rule.id), kind: 'text', value: '' }],
+                      })
+                    }
+                  >
+                    {t('policy.rule_add_match')}
+                  </Button>
                   {problem && (
                     <p className={styles['rule-problem']} role="alert">{t(PROBLEM_KEYS[problem])}</p>
                   )}
@@ -206,6 +207,7 @@ export function ErrorRulesEditor({
         </div>
       )}
       <Button
+        block
         variant="dashed"
         disabled={isDisabled}
         icon={<PlusOutlined />}

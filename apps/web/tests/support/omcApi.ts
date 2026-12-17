@@ -93,6 +93,12 @@ const findAuthFile = (state: OmcState, name: unknown) => state.authFiles.find(en
 const BUILT_IN_ROUTES: Route[] = [
   { method: 'GET', path: '/management/auth-files', handler: (_request, state) => ({ files: state.authFiles.map(entry => entry.file) }) },
   {
+    method: 'GET', path: '/management/auth-files/models', handler: (request, state) => {
+      const entry = findAuthFile(state, request.query.get('name'));
+      return entry ? { models: entry.file.models ?? [] } : json({ error: 'auth_file_not_found' }, 404);
+    },
+  },
+  {
     method: 'GET', path: '/management/auth-files/safe-fields', handler: (request, state) => {
       const entry = findAuthFile(state, request.query.get('name'));
       return entry ? { name: entry.file.name, ...entry.fields } : json({ error: 'auth_file_not_found' }, 404);

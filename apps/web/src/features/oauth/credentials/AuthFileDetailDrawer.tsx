@@ -1,3 +1,4 @@
+import type { DetailSection } from '../CredentialParts';
 import { CredentialRecoveryPanel } from './CredentialRecoveryPanel';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
 import { BrandTile } from '../../../shared/components/common/BrandTile';
@@ -40,7 +41,7 @@ import {
 } from '../../../shared/components/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { OAuthExcludedModelsPanel, type OAuthModelCatalogState } from './OAuthExcludedModelsPanel';
-import { normalizeExcludedModelRules } from './oauthExcludedModelLogic';
+import { excludedModelRulesEqual, normalizeExcludedModelRules } from './oauthExcludedModelLogic';
 import { normalizeOAuthModelAliasProvider } from './oauthModelAliasLogic';
 import { api, ApiError, describeError } from '../../../shared/api/client';
 import { useT } from '../../../shared/i18n';
@@ -64,13 +65,12 @@ import styles from './AuthFileDetailDrawer.module.css';
 import { copyText } from '../../../shared/utils/clipboard';
 import { useConfirmModal, useToast } from '../../../shared/components/feedback';
 import { LoadFailure, Notice } from '../../../shared/components/feedback';
-import { ErrorRulesEditor } from '../../../shared/components/policy/ErrorRulesEditor';
-import { CredentialModelAliasesEditor } from './CredentialModelAliasesEditor';
+import { CredentialPolicyEditor } from './CredentialPolicyEditor';
+import { CredentialHeadersEditor, credentialHeaderPatch, readCredentialHeaders, type CredentialHeader } from './CredentialHeadersEditor';
 import type { OAuthModelAliasValidationError } from './oauthModelAliasLogic';
 import {
   EMPTY_CREDENTIAL_POLICY_DRAFT,
   MAX_CREDENTIAL_MODEL_ALIASES,
-  MAX_CREDENTIAL_REQUEST_RETRY,
   buildCredentialPolicyPatch,
   credentialPolicyProblem,
   isSameCredentialPolicy,
@@ -90,7 +90,8 @@ import {
 import { SearchInput } from '../../../shared/components/common/SearchInput';
 import { FilterItem, FilterTransition } from '../../../shared/motion/filter';
 import { SectionHeading } from '../../../shared/components/common/SectionHeading';
-import { InfoHint } from '../../../shared/components/common/InfoHint';
+import { SettingRow } from '../../../shared/components/common/SettingRow';
+import { ToolButton } from '../../../shared/components/common/ToolButton';
 import { AppDrawer } from '../../../shared/components/common/AppDrawer';
 import { Tag } from '../../../shared/components/common/Tag';
 import { FactList } from '../../../shared/components/common/FactList';
@@ -118,7 +119,7 @@ interface AuthFileDetailDrawerProps {
    * would claim protection the credential does not have.
    */
   autoPauseSupported?: boolean;
-  initialSection?: 'overview' | 'renewal' | 'configuration' | 'models';
+  initialSection?: DetailSection;
   /**
    * Whether the safe fields may be written. The write is keyed by file name, so a
    * credential whose name does not identify one entry cannot be edited safely: the
@@ -139,7 +140,8 @@ interface FormValues {
   websockets?: boolean;
   http_to_websockets?: boolean;
   using_api?: boolean;
-  excluded_models?: string;
+  headers?: CredentialHeader[];
+  excluded_models?: string[];
   openapi_mode?: VertexOpenAPIMode;
   openapi_location?: string;
   openapi_models?: string;
@@ -162,31 +164,14 @@ const VERTEX_PROBLEM_KEYS: Record<VertexOpenAPIProblem, MessageKey> = {
 const MAX_CREDENTIAL_WEIGHT = 1_000_000;
 const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
 
-function normalizeExcludedModelsText(value: string | undefined): string[] {
-  const seen = new Set<string>();
-  const result: string[] = [];
-  for (const part of (value ?? '').split(/[\n,]/)) {
-    const model = part.trim();
-    const key = model.toLowerCase();
-    if (!model || seen.has(key)) continue;
-    seen.add(key);
-    result.push(model);
-  }
-  return result;
-}
-
-function excludedModelsText(value: string[] | undefined): string {
-  return (value ?? []).join('\n');
-}
-
 function formValues(
   file: ManagementAuthFile,
   safeFields?: ManagementAuthFileSafeFields,
 ): FormValues {
   return {
     display_name: file.display_name ?? '',
-    priority: safeFields && Number.isSafeInteger(safeFields.priority) ? safeFields.priority : file.priority ?? 0,
-    weight: safeFields && Number.isSafeInteger(safeFields.weight) ? safeFields.weight : file.weight ?? 1,
+    priority: (safeFields ? safeFields.priority : file.priority) ?? undefined,
+    weight: (safeFields ? safeFields.weight : file.weight) ?? undefined,
     note: safeFields?.note ?? file.note ?? '',
     prefix: safeFields?.prefix ?? '',
     proxy_url: safeFields?.proxy_url ?? '',
@@ -195,37 +180,9 @@ function formValues(
     websockets: safeFields?.websockets ?? false,
     http_to_websockets: safeFields?.http_to_websockets ?? false,
     using_api: safeFields?.using_api ?? false,
-    excluded_models: excludedModelsText(safeFields?.excluded_models),
+    headers: readCredentialHeaders(safeFields?.header_names),
+    excluded_models: normalizeExcludedModelRules(safeFields?.excluded_models ?? []),
     ...vertexFormValues(readVertexOpenAPIDraft(safeFields)),
-  };
-}
-
-function safeFieldsOnlyValues(values: FormValues): Pick<
-  FormValues,
-  | 'prefix'
-  | 'proxy_url'
-  | 'expired'
-  | 'disable_cooling'
-  | 'websockets'
-  | 'http_to_websockets'
-  | 'using_api'
-  | 'excluded_models'
-  | 'openapi_mode'
-  | 'openapi_location'
-  | 'openapi_models'
-> {
-  return {
-    prefix: values.prefix,
-    proxy_url: values.proxy_url,
-    expired: values.expired,
-    disable_cooling: values.disable_cooling,
-    websockets: values.websockets,
-    http_to_websockets: values.http_to_websockets,
-    using_api: values.using_api,
-    excluded_models: values.excluded_models,
-    openapi_mode: values.openapi_mode,
-    openapi_location: values.openapi_location,
-    openapi_models: values.openapi_models,
   };
 }
 
@@ -249,7 +206,7 @@ function sameFormValues(left: FormValues, right: FormValues): boolean {
     && Boolean(left.websockets) === Boolean(right.websockets)
     && Boolean(left.http_to_websockets) === Boolean(right.http_to_websockets)
     && Boolean(left.using_api) === Boolean(right.using_api)
-    && (left.excluded_models ?? '') === (right.excluded_models ?? '')
+    && excludedModelRulesEqual(left.excluded_models ?? [], right.excluded_models ?? [])
     && Object.keys(buildVertexOpenAPIPatch(vertexDraft(left), vertexDraft(right))).length === 0;
 }
 
@@ -274,12 +231,15 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const [draft, setDraft] = useState<FormValues>({});
   const [baseline, setBaseline] = useState<FormValues>({});
   const isVertex = file ? isVertexServiceAccount(file) : false;
-  const isCodex = file ? (file.provider?.trim() || file.type?.trim() || '').toLowerCase() === 'codex' : false;
+  const family = normalizeOAuthModelAliasProvider(file?.provider?.trim() || file?.type || '');
+  const isCodex = family === 'codex';
+  const isXai = family === 'xai';
+  const supportsWebsockets = isCodex || isXai;
   // The policy lives beside the form rather than in it: its rules are a nested, reorderable
   // list, which the flat field comparison the form's dirty check relies on cannot express.
   const [policy, setPolicy] = useState<CredentialPolicyDraft>(EMPTY_CREDENTIAL_POLICY_DRAFT);
   const [policyBaseline, setPolicyBaseline] = useState<CredentialPolicyDraft>(EMPTY_CREDENTIAL_POLICY_DRAFT);
-  const [isPolicyChecked, setIsPolicyChecked] = useState(false);
+  const [showProblems, setShowProblems] = useState(false);
   const autoPausePref = usePreference<QuotaAutoPauseSettings>(
     QUOTA_AUTO_PAUSE_PREFERENCE,
     DEFAULT_QUOTA_AUTO_PAUSE,
@@ -288,7 +248,14 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const [autoPause, setAutoPause] = useState<QuotaAutoPauseOverride>(() => getAutoPauseOverride(autoPausePref.value, file?.auth_index));
   const [autoPauseBaseline, setAutoPauseBaseline] = useState<QuotaAutoPauseOverride>(() => getAutoPauseOverride(autoPausePref.value, file?.auth_index));
   const [autoPauseRemembered, setAutoPauseRemembered] = useState<AutoPauseRuleValues>(EMPTY_AUTO_PAUSE_RULES);
-  const isCredentialDirty = !sameFormValues(draft, baseline) || !isSameCredentialPolicy(policy, policyBaseline);
+  const headerPatch = React.useMemo(
+    () => credentialHeaderPatch(draft.headers ?? [], baseline.headers ?? []),
+    [draft.headers, baseline.headers],
+  );
+  const headerError = headerPatch.error ? t(headerPatch.error) : undefined;
+  const isCredentialDirty = Boolean(headerPatch.headers || headerPatch.error)
+    || !sameFormValues(draft, baseline)
+    || !isSameCredentialPolicy(policy, policyBaseline);
   // A credential without whole-schedule windows has no rule to edit, and one whose reading
   // has not arrived yet has no confirmed answer. The section stays visible in both cases so
   // the layout does not jump, but its controls stay inert until support is confirmed: a
@@ -298,12 +265,14 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const isAutoPauseDirty = canAutoPause && !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
   const isDirty = isCredentialDirty || isAutoPauseDirty;
   const [modelFilter, setModelFilter] = useState('');
-  const [activeSection, setActiveSection] = useState<'overview' | 'renewal' | 'configuration' | 'models'>(initialSection);
+  const initialTab = initialSection === 'excluded' ? 'configuration' : initialSection;
+  const [activeSection, setActiveSection] = useState(initialTab);
+  const excludedSection = useRef<HTMLElement>(null);
 
   const resetPolicy = useCallback((next: CredentialPolicyDraft) => {
     setPolicy(next);
     setPolicyBaseline(next);
-    setIsPolicyChecked(false);
+    setShowProblems(false);
   }, []);
 
   const sessionCounterRef = useRef(0);
@@ -320,12 +289,9 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!open) {
-      setModelFilter('');
-      return;
-    }
-    setActiveSection(initialSection);
-  }, [file?.name, file?.auth_index, initialSection, open]);
+    setModelFilter('');
+    if (open) setActiveSection(initialTab);
+  }, [file?.name, file?.auth_index, initialTab, open]);
 
   useEffect(() => {
     if (file && open) {
@@ -372,10 +338,6 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
 
   const updateDraft = (patch: Partial<FormValues>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
-  };
-
-  const handlePolicyChange = (next: CredentialPolicyDraft) => {
-    setPolicy(next);
   };
 
   const handleAutoPauseChange = (next: QuotaAutoPauseOverride) => {
@@ -428,6 +390,13 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     onSuccess: (response, variables) => {
       isPendingRef.current = false;
       onSaved(response.file);
+      if (Object.keys(variables.patch).length > 0) {
+        void queryClient.invalidateQueries({ queryKey: ['auth-file-models', variables.fileName, variables.authIndex], refetchType: 'none' });
+        void queryClient.invalidateQueries({ queryKey: ['model-square'], exact: true, refetchType: 'none' });
+        if (!response.fields) {
+          void queryClient.invalidateQueries({ queryKey: ['auth-file-safe-fields', variables.fileName, variables.authIndex], refetchType: 'none' });
+        }
+      }
       if (variables.sessionId === currentSessionRef.current) {
         if (response.file) {
           const next = formValues(response.file, response.fields);
@@ -503,8 +472,9 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     staleTime: 60_000,
     retry: false,
   });
-  const savedPriority = savedNumber(safeFieldsQuery.data?.priority) ?? savedNumber(file?.priority);
-  const savedWeight = savedNumber(safeFieldsQuery.data?.weight) ?? savedNumber(file?.weight);
+  const savedFields = safeFieldsQuery.data ?? file;
+  const savedPriority = savedNumber(savedFields?.priority);
+  const savedWeight = savedNumber(savedFields?.weight);
 
   useEffect(() => {
     if (!file || !open || !safeFieldsQuery.data || safeFieldsQuery.data.name !== file.name) return;
@@ -522,23 +492,15 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       // Safe-fields-only controls stay disabled until this response arrives, so
       // initialize them (and untouched eager fields) once without overwriting
       // edits the operator made to Note/Name/Priority/Weight while pending.
-      const safeOnly = safeFieldsOnlyValues(next);
       setDraft((prev) => ({
-        ...prev,
-        ...safeOnly,
-        ...(prev.priority === prevBaseline.priority ? { priority: next.priority } : {}),
-        ...(prev.weight === prevBaseline.weight ? { weight: next.weight } : {}),
-        ...((prev.note ?? '') === (prevBaseline.note ?? '') ? { note: next.note } : {}),
+        ...next,
+        display_name: prev.display_name === prevBaseline.display_name ? next.display_name : prev.display_name,
+        priority: prev.priority === prevBaseline.priority ? next.priority : prev.priority,
+        weight: prev.weight === prevBaseline.weight ? next.weight : prev.weight,
+        note: prev.note === prevBaseline.note ? next.note : prev.note,
       }));
-      const nextBaseline: FormValues = {
-        ...prevBaseline,
-        ...safeOnly,
-        priority: next.priority,
-        weight: next.weight,
-        note: next.note,
-      };
-      baselineRef.current = nextBaseline;
-      setBaseline(nextBaseline);
+      baselineRef.current = next;
+      setBaseline(next);
       resetPolicy(readCredentialPolicyDraft(safeFieldsQuery.data));
       return;
     }
@@ -554,30 +516,19 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     isLoading: modelsLoading,
     isError: modelsIsError,
     error: modelsError,
+    refetch: refetchModels,
   } = useQuery({
     queryKey: ['auth-file-models', file?.name, file?.auth_index],
     queryFn: () => api.getManagementAuthFileModels(file!.name),
-    enabled: Boolean(file?.name && open && activeSection === 'models' && !file?.runtime_only),
-    staleTime: 60000,
-  });
-
-  // The provider's catalogue, which the excluded-models picker lists. The credential's own model list
-  // cannot serve: it already leaves out the models this credential excludes.
-  const excludedCatalogProvider = normalizeOAuthModelAliasProvider(provider || file?.provider || file?.type || '');
-  const excludedCatalogQuery = useQuery({
-    queryKey: ['management-oauth-provider-models', excludedCatalogProvider],
-    queryFn: () => api.getManagementOAuthProviderModels(excludedCatalogProvider),
-    enabled: open && activeSection === 'configuration' && Boolean(excludedCatalogProvider),
-    staleTime: 5 * 60_000,
+    enabled: Boolean(file?.name && open && (activeSection === 'models' || activeSection === 'configuration') && !file?.runtime_only),
+    staleTime: 60_000,
     retry: false,
   });
-  const excludedCatalogState: OAuthModelCatalogState = excludedCatalogQuery.isLoading
-    ? 'loading'
-    : excludedCatalogQuery.isError
-      ? 'error'
-      : excludedCatalogQuery.data?.available === false
-        ? 'unavailable'
-        : 'ready';
+
+  let catalogState: OAuthModelCatalogState = 'ready';
+  if (file?.runtime_only) catalogState = 'unavailable';
+  else if (modelsLoading) catalogState = 'loading';
+  else if (modelsIsError) catalogState = 'error';
 
   const priorityInvalid =
     draft.priority !== undefined &&
@@ -596,9 +547,14 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       toast.warning(t('af.val_weight_range'));
       return;
     }
+    if (headerError) {
+      setShowProblems(true);
+      toast.warning(headerError);
+      return;
+    }
     const policyProblem = credentialPolicyProblem(policy);
     if (policyProblem) {
-      setIsPolicyChecked(true);
+      setShowProblems(true);
       toast.warning(
         policyProblem.kind === 'retry'
           ? t('policy.retry_invalid')
@@ -615,20 +571,13 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       toast.warning(t(VERTEX_PROBLEM_KEYS[vertexProblem], { n: MAX_VERTEX_OPENAPI_MODELS }));
       return;
     }
-    isPendingRef.current = true;
-
     const patch: Record<string, unknown> = {
       ...buildCredentialPolicyPatch(policy, policyBaseline),
       ...(isVertex ? buildVertexOpenAPIPatch(vertexDraft(values), vertexDraft(baseline)) : {}),
     };
-    const nextPriority = values.priority ?? 0;
-    const nextWeight = values.weight ?? 1;
-    if (nextPriority !== (baseline.priority ?? 0)) {
-      patch.priority = nextPriority;
-    }
-    if (nextWeight !== (baseline.weight ?? 1)) {
-      patch.weight = nextWeight;
-    }
+    if (headerPatch.headers) patch.headers = headerPatch.headers;
+    if (values.priority !== baseline.priority) patch.priority = values.priority ?? null;
+    if (values.weight !== baseline.weight) patch.weight = values.weight ?? null;
     if ((values.note || '') !== (baseline.note || '')) {
       patch.note = values.note || '';
     }
@@ -644,18 +593,17 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     if (Boolean(values.disable_cooling) !== Boolean(baseline.disable_cooling)) {
       patch.disable_cooling = Boolean(values.disable_cooling);
     }
-    if (Boolean(values.websockets) !== Boolean(baseline.websockets)) {
+    if (supportsWebsockets && Boolean(values.websockets) !== Boolean(baseline.websockets)) {
       patch.websockets = Boolean(values.websockets);
     }
     if (isCodex && Boolean(values.http_to_websockets) !== Boolean(baseline.http_to_websockets)) {
       patch.http_to_websockets = Boolean(values.http_to_websockets);
     }
-    if (Boolean(values.using_api) !== Boolean(baseline.using_api)) {
+    if (isXai && Boolean(values.using_api) !== Boolean(baseline.using_api)) {
       patch.using_api = Boolean(values.using_api);
     }
-    const excludedModels = normalizeExcludedModelsText(values.excluded_models);
-    if (excludedModels.join('\n') !== normalizeExcludedModelsText(baseline.excluded_models).join('\n')) {
-      patch.excluded_models = excludedModels;
+    if (!excludedModelRulesEqual(values.excluded_models ?? [], baseline.excluded_models ?? [])) {
+      patch.excluded_models = values.excluded_models ?? [];
     }
 
     const nextName = (values.display_name ?? '').trim();
@@ -671,12 +619,12 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     }
     const hasAutoPauseChange = canAutoPause && !autoPauseOverridesEqual(autoPause, autoPauseBaseline);
     if (Object.keys(patch).length === 0 && !hasNameChange && !hasAutoPauseChange) {
-      isPendingRef.current = false;
       setDraft(baseline);
       onClose();
       return;
     }
 
+    isPendingRef.current = true;
     saveMutation.mutate({
       fileName: file.name,
       displayName: hasNameChange ? nextName : undefined,
@@ -688,7 +636,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     });
   };
 
-  const models: ManagementAuthFileModel[] = modelsData?.models || file?.models || [];
+  const models = modelsData?.models ?? [];
   const normalizedModelFilter = modelFilter.trim().toLowerCase();
   const filteredModels = normalizedModelFilter
     ? models.filter((model) => model.id.toLowerCase().includes(normalizedModelFilter)
@@ -696,6 +644,14 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     : models;
   const safeFieldsReady = safeFieldsQuery.isSuccess;
   const safeFieldsFailed = safeFieldsQuery.isError;
+  useEffect(() => {
+    if (!open || initialSection !== 'excluded' || !safeFieldsReady) return;
+    const frame = requestAnimationFrame(() => excludedSection.current?.scrollIntoView?.({ block: 'start' }));
+    return () => cancelAnimationFrame(frame);
+  }, [file?.name, initialSection, open, safeFieldsReady]);
+
+  const isReadOnly = saveMutation.isPending || Boolean(file?.runtime_only) || !canEdit;
+  const areFieldsDisabled = !safeFieldsReady || isReadOnly;
   const quotaSignals = file?.quota?.signals ? Object.entries(file.quota.signals) : [];
   const identity = file ? deriveAuthFileIdentity(file) : null;
   const isProblem = file ? isAuthFileProblem(file) : false;
@@ -761,6 +717,25 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     />
   ) : null;
 
+  const renderSwitch = (
+    field: 'disable_cooling' | 'websockets' | 'http_to_websockets' | 'using_api',
+    label: string,
+    hint: string,
+  ) => (
+    <SettingRow
+      label={label}
+      hint={hint}
+      control={
+        <Switch
+          checked={Boolean(draft[field])}
+          disabled={areFieldsDisabled}
+          aria-label={label}
+          onChange={(checked) => updateDraft({ [field]: checked })}
+        />
+      }
+    />
+  );
+
   const renderModelsContent = () => {
     if (file?.runtime_only) {
       return <span className="text-muted-foreground">{t('af.runtime_only_badge')}</span>;
@@ -769,22 +744,15 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       return <span className="text-muted-foreground">{t('common.loading')}</span>;
     }
     if (modelsIsError) {
-      const is501 = modelsError instanceof ApiError && modelsError.status === 501;
-      return (
-        <span className="text-muted-foreground">
-          {is501
-            ? t('af.unsupported')
-            : modelsError instanceof Error
-              ? modelsError.message
-              : t('af.request_failed')}
-        </span>
-      );
+      return modelsError instanceof ApiError && modelsError.status === 501
+        ? <Notice tone="info" title={t('af.unsupported')} />
+        : <LoadFailure title={t('af.rules_catalog_failed')} error={modelsError} onRetry={() => void refetchModels()} />;
     }
     if (models.length === 0) {
       return <span className="text-muted-foreground">{t('af.models_empty')}</span>;
     }
     return (
-      <div className={styles['models-scroll']}>
+      <div className={styles.models}>
         <SearchInput
           value={modelFilter}
           onChange={setModelFilter}
@@ -795,6 +763,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
           <DataTable<ManagementAuthFileModel>
             size="sm"
             rowKey="id"
+            tableLayout="fixed"
             pagination={false}
             components={{ body: { row: ModelTableRow } }}
             dataSource={filteredModels}
@@ -816,11 +785,11 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                 key: 'copy',
                 width: 52,
                 render: (_, model) => (
-                  <Button
+                  <ToolButton
                     variant="ghost"
                     size="sm"
                     icon={<CopyOutlined />}
-                    aria-label={`${t('common.copy')}: ${model.id}`}
+                    label={`${t('common.copy')}: ${model.id}`}
                     onClick={() => {
                       void copyText(model.id).then((copied) => {
                         if (copied) toast.success(t('common.copied'));
@@ -919,6 +888,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
             </dl>
           </header>
           <DeclarativeTabs
+            className={styles.tabs}
             activeKey={activeSection}
             onChange={(key) => setActiveSection(key as typeof activeSection)}
             items={[
@@ -993,381 +963,296 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                 forceRender: true,
                 label: <span className={styles['tab-label']}>{t('omc.tab_configuration')}{isDirty && <span className={styles['tab-dirty']} role="img" aria-label={t('cfg.dirty_bar_unsaved')} />}</span>,
                 children: (
-                  <div className={styles['drawer-section']}>
-                    <SectionHeading
-                      className={styles['section-header']}
-                      title={t('af.fields_title')}
-                      hint={isVertex ? t('af.vertex_stream_fc_hint') : undefined}
-                    />
-                    <div className={styles['section-body']}>
-                      {safeFieldsFailed && (
-                        <LoadFailure
-                          tone="warning"
-                          className={styles['safe-fields-failure']}
-                          title={t('af.safe_fields_error')}
-                          onRetry={() => void safeFieldsQuery.refetch()}
-                        />
-                      )}
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          handleFinish(draft);
-                        }}
-                      >
+                  <form
+                    className={styles.configuration}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleFinish(draft);
+                    }}
+                  >
+                    {safeFieldsFailed && (
+                      <LoadFailure
+                        tone="warning"
+                        title={t('af.safe_fields_error')}
+                        error={safeFieldsQuery.error}
+                        onRetry={() => void safeFieldsQuery.refetch()}
+                      />
+                    )}
+                    <section className={styles['drawer-section']}>
+                      <SectionHeading title={t('af.fields_title')} hint={isVertex ? t('af.vertex_stream_fc_hint') : undefined} />
+                      <div className={styles['field-grid']}>
                         <Field label={t('af.field_display_name')} htmlFor="af-field-display-name">
                           <Input
                             id="af-field-display-name"
                             value={draft.display_name ?? ''}
-                            disabled={saveMutation.isPending || file.runtime_only || !canEdit}
+                            disabled={isReadOnly}
                             placeholder={t('af.display_name_placeholder')}
                             onChange={(e) => updateDraft({ display_name: e.target.value })}
                           />
                         </Field>
-                        <div className={styles['field-grid']}>
-                          <Field
-                            label={t('af.field_priority')}
-                            htmlFor="af-field-priority"
-                            hint={t('af.field_priority_hint')}
-                            error={priorityInvalid ? t('af.val_priority_safe_int') : undefined}
-                          >
-                            <NumberInput
-                              id="af-field-priority"
-                              style={{ width: '100%' }}
-                              min={-MAX_SAFE_INTEGER}
-                              max={MAX_SAFE_INTEGER}
-                              precision={0}
-                              disabled={saveMutation.isPending || file.runtime_only || !canEdit}
-                              value={draft.priority ?? 0}
-                              onChange={(val) => updateDraft({ priority: val ?? 0 })}
-                            />
-                          </Field>
-                          <Field
-                            label={t('af.field_weight')}
-                            htmlFor="af-field-weight"
-                            hint={t('af.field_weight_hint')}
-                            error={weightInvalid ? t('af.val_weight_range') : undefined}
-                          >
-                            <NumberInput
-                              id="af-field-weight"
-                              style={{ width: '100%' }}
-                              max={MAX_CREDENTIAL_WEIGHT}
-                              precision={0}
-                              disabled={saveMutation.isPending || file.runtime_only || !canEdit}
-                              value={draft.weight ?? 1}
-                              onChange={(val) => updateDraft({ weight: val ?? 1 })}
-                            />
-                          </Field>
-
-                          <Field label={t('af.field_prefix')} htmlFor="af-field-prefix">
-                            <Input
-                              id="af-field-prefix"
-                              allowClear
-                              maxLength={4096}
-                              disabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
-                              value={draft.prefix ?? ''}
-                              onChange={(e) => updateDraft({ prefix: e.target.value })}
-                            />
-                          </Field>
-                          <Field
-                            label={t('af.field_proxy_url')}
-                            htmlFor="af-field-proxy-url"
-                            hint={t('af.field_proxy_auth_hint')}
-                          >
-                            <SecretInput
-                              id="af-field-proxy-url"
-                              allowClear
-                              maxLength={4096}
-                              disabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
-                              value={draft.proxy_url ?? ''}
-                              onChange={(e) => updateDraft({ proxy_url: e.target.value })}
-                            />
-                          </Field>
-
-                          <Field
-                            label={t('af.field_expired')}
-                            htmlFor="af-field-expired"
-                            hint={t('af.field_expired_hint')}
-                          >
-                            <Input
-                              id="af-field-expired"
-                              allowClear
-                              maxLength={4096}
-                              disabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
-                              placeholder="2027-01-02T03:04:05Z"
-                              value={draft.expired ?? ''}
-                              onChange={(e) => updateDraft({ expired: e.target.value })}
-                            />
-                          </Field>
-                        </div>
-
-                        <div className={styles['switch-grid']}>
-                          <div className={styles['switch-item']}>
-                            <div className={styles['switch-info']}>
-                              <span className={styles['switch-title']}>{t('af.field_disable_cooling')}</span>
-                            </div>
-                            <Switch
-                              checked={Boolean(draft.disable_cooling)}
-                              disabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
-                              aria-label={t('af.field_disable_cooling')}
-                              onChange={(checked) => updateDraft({ disable_cooling: checked })}
-                            />
-                          </div>
-                          <div className={styles['switch-item']}>
-                            <div className={styles['switch-info']}>
-                              <span className={styles['switch-title']}>{t('af.field_websockets')}</span>
-                              <InfoHint content={t('policy.websockets_desc')} target={t('af.field_websockets')} />
-                            </div>
-                            <Switch
-                              checked={Boolean(draft.websockets)}
-                              disabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
-                              aria-label={t('af.field_websockets')}
-                              onChange={(checked) => updateDraft({ websockets: checked })}
-                            />
-                          </div>
-                          {isCodex && (
-                            <div className={styles['switch-item']}>
-                              <div className={styles['switch-info']}>
-                                <span className={styles['switch-title']}>{t('af.field_http_to_websockets')}</span>
-                                <InfoHint content={t('policy.http_to_websockets_desc')} target={t('af.field_http_to_websockets')} />
-                              </div>
-                              <Switch
-                                checked={Boolean(draft.http_to_websockets)}
-                                disabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
-                                aria-label={t('af.field_http_to_websockets')}
-                                onChange={(checked) => updateDraft({ http_to_websockets: checked })}
-                              />
-                            </div>
-                          )}
-                          <div className={styles['switch-item']}>
-                            <div className={styles['switch-info']}>
-                              <span className={styles['switch-title']}>{t('af.field_using_api')}</span>
-                            </div>
-                            <Switch
-                              checked={Boolean(draft.using_api)}
-                              disabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
-                              aria-label={t('af.field_using_api')}
-                              onChange={(checked) => updateDraft({ using_api: checked })}
-                            />
-                          </div>
-                        </div>
-
-                        <div className={styles['policy']}>
-                          <h4 className={styles['policy-title']}>{t('af.policy_section')}</h4>
-                          <div>
-                            <div className={styles['policy-label-row']}>
-                              <label className={`${styles['policy-label']} glyph-label`} htmlFor="credential-policy-retry">
-                                {t('policy.retry')}
-                              </label>
-                              <InfoHint content={t('policy.retry_desc')} target={t('policy.retry')} />
-                            </div>
-                            <NumberInput
-                              id="credential-policy-retry"
-                              className={styles['policy-number']}
-                              value={policy.requestRetry}
-                              min={0}
-                              max={MAX_CREDENTIAL_REQUEST_RETRY}
-                              precision={0}
-                              disabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
-                              placeholder={t('policy.retry_placeholder')}
-                              onChange={(requestRetry) => handlePolicyChange({ ...policy, requestRetry })}
-                            />
-                          </div>
-                          <div>
-                            <div className={styles['policy-label-row']}>
-                              <span className={`${styles['policy-label']} glyph-label`}>{t('policy.rules')}</span>
-                              <InfoHint content={t('af.policy_rules_desc')} target={t('policy.rules')} />
-                            </div>
-                            {safeFieldsReady && (
-                              <ErrorRulesEditor
-                                rules={policy.errorRules}
-                                showProblems={isPolicyChecked}
-                                onChange={(errorRules) => handlePolicyChange({ ...policy, errorRules })}
-                              />
-                            )}
-                          </div>
-                          <div>
-                            <div className={styles['policy-label-row']}>
-                              <span className={`${styles['policy-label']} glyph-label`}>{t('af.policy_aliases')}</span>
-                              <InfoHint content={t('af.policy_aliases_desc')} target={t('af.policy_aliases')} />
-                            </div>
-                            {safeFieldsReady && (
-                              <CredentialModelAliasesEditor
-                                isVertex={isVertex}
-                                aliases={policy.modelAliases}
-                                isDisabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
-                                onChange={(modelAliases) => handlePolicyChange({ ...policy, modelAliases })}
-                              />
-                            )}
-                          </div>
-                        </div>
-
-                        {isAutoPauseVisible && (
-                          <div className={styles['policy']} data-testid="credential-auto-pause-section">
-                            <h4 className={styles['policy-title']}>{t('auto_pause.credential_section')}</h4>
-                            <Segmented
-                              value={autoPause.mode}
-                              disabled={!canAutoPause || !autoPausePref.loaded || saveMutation.isPending || file.runtime_only || !canEdit}
-                              onChange={(val) => {
-                                const mode = val as QuotaAutoPauseOverrideMode;
-                                if (mode === 'custom') {
-                                  handleAutoPauseChange({
-                                    mode: 'custom',
-                                    five_hour_max_used_percent: autoPause.five_hour_max_used_percent ?? autoPausePref.value.five_hour_max_used_percent,
-                                    weekly_max_used_percent: autoPause.weekly_max_used_percent ?? autoPausePref.value.weekly_max_used_percent,
-                                    monthly_max_used_percent: autoPause.monthly_max_used_percent ?? autoPausePref.value.monthly_max_used_percent,
-                                  });
-                                } else {
-                                  handleAutoPauseChange({
-                                    mode,
-                                    five_hour_max_used_percent: null,
-                                    weekly_max_used_percent: null,
-                                    monthly_max_used_percent: null,
-                                  });
-                                }
-                              }}
-                              options={[
-                                { value: 'inherit', label: t('auto_pause.mode_inherit') },
-                                { value: 'custom', label: t('auto_pause.mode_custom') },
-                                { value: 'off', label: t('auto_pause.mode_off') },
-                              ]}
-                            />
-                            {autoPause.mode === 'inherit' && autoPausePref.loaded && (
-                              <div className={styles['policy-desc']}>
-                                {t('auto_pause.inherit_summary', {
-                                  rules: describeAutoPauseRules(
-                                    autoPausePref.value.five_hour_max_used_percent,
-                                    autoPausePref.value.weekly_max_used_percent,
-                                    autoPausePref.value.monthly_max_used_percent,
-                                    t,
-                                  ),
-                                })}
-                              </div>
-                            )}
-                            {autoPause.mode === 'custom' && (
-                              <AutoPauseRules
-                                idPrefix="af-auto-pause"
-                                disabled={!canAutoPause || !autoPausePref.loaded || saveMutation.isPending || file.runtime_only || !canEdit}
-                                value={{
-                                  fiveHour: autoPauseRemainingThreshold(autoPause.five_hour_max_used_percent),
-                                  weekly: autoPauseRemainingThreshold(autoPause.weekly_max_used_percent),
-                                  monthly: autoPauseRemainingThreshold(autoPause.monthly_max_used_percent),
-                                }}
-                                remembered={autoPauseRemembered}
-                                onRememberedChange={setAutoPauseRemembered}
-                                fallback={{
-                                  fiveHour: autoPauseRemainingThreshold(autoPausePref.value.five_hour_max_used_percent),
-                                  weekly: autoPauseRemainingThreshold(autoPausePref.value.weekly_max_used_percent),
-                                  monthly: autoPauseRemainingThreshold(autoPausePref.value.monthly_max_used_percent),
-                                }}
-                                onChange={(next) => handleAutoPauseChange({
-                                  mode: 'custom',
-                                  five_hour_max_used_percent: autoPauseUsedThreshold(next.fiveHour),
-                                  weekly_max_used_percent: autoPauseUsedThreshold(next.weekly),
-                                  monthly_max_used_percent: autoPauseUsedThreshold(next.monthly),
-                                })}
-                              />
-                            )}
-                          </div>
-                        )}
-
-                        {isVertex && (
-                          <div className={styles['policy']} data-testid="vertex-openapi-section">
-                            <SectionHeading
-                              as="h4"
-                              title={t('af.vertex_openapi_section')}
-                              hint={t('af.vertex_openapi_section_desc')}
-                            />
-                            <Field
-                              label={t('af.vertex_openapi_mode')}
-                              hint={t('af.vertex_openapi_mode_hint')}
-                            >
-                              <Segmented
-                                value={draft.openapi_mode ?? 'inherit'}
-                                disabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
-                                onChange={(val) => updateDraft({ openapi_mode: val as VertexOpenAPIMode })}
-                                options={[
-                                  { value: 'inherit', label: t('af.vertex_openapi_mode_inherit') },
-                                  { value: 'on', label: t('af.vertex_openapi_mode_on') },
-                                  { value: 'off', label: t('af.vertex_openapi_mode_off') },
-                                ]}
-                              />
-                            </Field>
-                            <Field
-                              label={t('af.vertex_openapi_location')}
-                              htmlFor="af-vertex-openapi-location"
-                              hint={t('af.vertex_openapi_location_hint')}
-                            >
-                              <Input
-                                id="af-vertex-openapi-location"
-                                allowClear
-                                maxLength={64}
-                                disabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
-                                placeholder="global"
-                                value={draft.openapi_location ?? ''}
-                                onChange={(e) => updateDraft({ openapi_location: e.target.value })}
-                              />
-                            </Field>
-                            <Field
-                              label={t('af.vertex_openapi_models')}
-                              htmlFor="af-vertex-openapi-models"
-                              hint={t('af.vertex_openapi_models_hint')}
-                            >
-                              <Textarea
-                                id="af-vertex-openapi-models"
-                                rows={3}
-                                maxLength={65536}
-                                disabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
-                                placeholder="meta/llama-3.3-70b-instruct-maas"
-                                value={draft.openapi_models ?? ''}
-                                onChange={(e) => updateDraft({ openapi_models: e.target.value })}
-                              />
-                            </Field>
-                            {(safeFieldsQuery.data?.openapi_legacy_models?.length ?? 0) > 0 && (
-                              <div className={styles['policy-desc']} data-testid="vertex-openapi-legacy-models">
-                                {t('af.vertex_openapi_legacy_models', {
-                                  models: (safeFieldsQuery.data?.openapi_legacy_models ?? []).join(', '),
-                                })}
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {/* Models are chosen from the provider's catalogue rather than typed: an ID typed
-                            wrong excludes nothing and says nothing. A pattern can still be added. */}
+                        <Field label={t('af.field_prefix')} htmlFor="af-field-prefix">
+                          <Input
+                            id="af-field-prefix"
+                            allowClear
+                            maxLength={4096}
+                            disabled={areFieldsDisabled}
+                            value={draft.prefix ?? ''}
+                            onChange={(e) => updateDraft({ prefix: e.target.value })}
+                          />
+                        </Field>
                         <Field
-                          className={styles['field-grid-wide']}
-                          label={t('af.field_excluded_models')}
-                          hint={t('af.field_excluded_models_hint')}
+                          label={t('af.field_priority')}
+                          htmlFor="af-field-priority"
+                          hint={t('af.field_priority_hint')}
+                          error={priorityInvalid ? t('af.val_priority_safe_int') : undefined}
                         >
-                          <OAuthExcludedModelsPanel
-                            rules={normalizeExcludedModelRules(normalizeExcludedModelsText(draft.excluded_models))}
-                            scope="credential"
-                            onChange={(rules) => updateDraft({ excluded_models: rules.join('\n') })}
-                            catalog={excludedCatalogQuery.data?.models ?? []}
-                            catalogState={excludedCatalogState}
-                            catalogError={excludedCatalogQuery.error}
-                            onRetryCatalog={() => void excludedCatalogQuery.refetch()}
-                            isDisabled={!safeFieldsReady || saveMutation.isPending || file.runtime_only || !canEdit}
+                          <NumberInput
+                            id="af-field-priority"
+                            style={{ width: '100%' }}
+                            min={-MAX_SAFE_INTEGER}
+                            max={MAX_SAFE_INTEGER}
+                            precision={0}
+                            disabled={isReadOnly}
+                            value={draft.priority ?? null}
+                            placeholder="0"
+                            onChange={(val) => updateDraft({ priority: val ?? undefined })}
                           />
                         </Field>
+                        <Field
+                          label={t('af.field_weight')}
+                          htmlFor="af-field-weight"
+                          hint={t('af.field_weight_hint')}
+                          error={weightInvalid ? t('af.val_weight_range') : undefined}
+                        >
+                          <NumberInput
+                            id="af-field-weight"
+                            style={{ width: '100%' }}
+                            max={MAX_CREDENTIAL_WEIGHT}
+                            precision={0}
+                            disabled={isReadOnly}
+                            value={draft.weight ?? null}
+                            placeholder="1"
+                            onChange={(val) => updateDraft({ weight: val ?? undefined })}
+                          />
+                        </Field>
+                        <Field
+                          label={t('af.field_proxy_url')}
+                          htmlFor="af-field-proxy-url"
+                          hint={t('af.field_proxy_auth_hint')}
+                        >
+                          <SecretInput
+                            id="af-field-proxy-url"
+                            allowClear
+                            maxLength={4096}
+                            disabled={areFieldsDisabled}
+                            value={draft.proxy_url ?? ''}
+                            onChange={(e) => updateDraft({ proxy_url: e.target.value })}
+                          />
+                        </Field>
+                        <Field
+                          label={t('af.field_expired')}
+                          htmlFor="af-field-expired"
+                          hint={t('af.field_expired_hint')}
+                        >
+                          <Input
+                            id="af-field-expired"
+                            allowClear
+                            maxLength={4096}
+                            disabled={areFieldsDisabled}
+                            placeholder="2027-01-02T03:04:05Z"
+                            value={draft.expired ?? ''}
+                            onChange={(e) => updateDraft({ expired: e.target.value })}
+                          />
+                        </Field>
+                      </div>
+                      <Field label={t('af.field_note')} htmlFor="af-field-note">
+                        <Textarea
+                          id="af-field-note"
+                          rows={2}
+                          maxLength={500}
+                          showCount
+                          disabled={isReadOnly}
+                          value={draft.note ?? ''}
+                          onChange={(e) => updateDraft({ note: e.target.value })}
+                        />
+                      </Field>
+                    </section>
 
-                        <Field label={t('af.field_note')} htmlFor="af-field-note">
+                    <section className={styles['drawer-section']}>
+                      <SectionHeading title={t('af.policy_section')} />
+                      {renderSwitch('disable_cooling', t('af.field_disable_cooling'), t('af.disable_cooling_hint'))}
+                      {supportsWebsockets && renderSwitch('websockets', t('af.field_websockets'), t(isXai ? 'af.xai_websockets_hint' : 'policy.websockets_desc'))}
+                      {isCodex && renderSwitch('http_to_websockets', t('af.field_http_to_websockets'), t('policy.http_to_websockets_desc'))}
+                      {isXai && renderSwitch('using_api', t('af.field_using_api'), t('af.using_api_hint'))}
+                      <CredentialPolicyEditor
+                        key={file.auth_index || file.name}
+                        draft={policy}
+                        catalog={models}
+                        isVertex={isVertex}
+                        isDisabled={areFieldsDisabled}
+                        showProblems={showProblems}
+                        onChange={setPolicy}
+                      />
+                    </section>
+
+                    <section className={styles['drawer-section']}>
+                      <CredentialHeadersEditor
+                        rows={draft.headers ?? []}
+                        isDisabled={areFieldsDisabled}
+                        error={showProblems ? headerError : undefined}
+                        onChange={(headers) => updateDraft({ headers })}
+                      />
+                    </section>
+
+                    {isAutoPauseVisible && (
+                      <div className={styles['drawer-section']} data-testid="credential-auto-pause-section">
+                        <SectionHeading title={t('auto_pause.credential_section')} />
+                        <Segmented
+                          block
+                          aria-label={t('auto_pause.credential_section')}
+                          value={autoPause.mode}
+                          disabled={!canAutoPause || !autoPausePref.loaded || isReadOnly}
+                          onChange={(val) => {
+                            const mode = val as QuotaAutoPauseOverrideMode;
+                            if (mode === 'custom') {
+                              handleAutoPauseChange({
+                                mode: 'custom',
+                                five_hour_max_used_percent: autoPause.five_hour_max_used_percent ?? autoPausePref.value.five_hour_max_used_percent,
+                                weekly_max_used_percent: autoPause.weekly_max_used_percent ?? autoPausePref.value.weekly_max_used_percent,
+                                monthly_max_used_percent: autoPause.monthly_max_used_percent ?? autoPausePref.value.monthly_max_used_percent,
+                              });
+                            } else {
+                              handleAutoPauseChange({
+                                mode,
+                                five_hour_max_used_percent: null,
+                                weekly_max_used_percent: null,
+                                monthly_max_used_percent: null,
+                              });
+                            }
+                          }}
+                          options={[
+                            { value: 'inherit', label: t('auto_pause.mode_inherit') },
+                            { value: 'custom', label: t('auto_pause.mode_custom') },
+                            { value: 'off', label: t('auto_pause.mode_off') },
+                          ]}
+                        />
+                        {autoPause.mode === 'inherit' && autoPausePref.loaded && (
+                          <div className={styles['policy-desc']}>
+                            {t('auto_pause.inherit_summary', {
+                              rules: describeAutoPauseRules(
+                                autoPausePref.value.five_hour_max_used_percent,
+                                autoPausePref.value.weekly_max_used_percent,
+                                autoPausePref.value.monthly_max_used_percent,
+                                t,
+                              ),
+                            })}
+                          </div>
+                        )}
+                        {autoPause.mode === 'custom' && (
+                          <AutoPauseRules
+                            idPrefix="af-auto-pause"
+                            disabled={!canAutoPause || !autoPausePref.loaded || isReadOnly}
+                            value={{
+                              fiveHour: autoPauseRemainingThreshold(autoPause.five_hour_max_used_percent),
+                              weekly: autoPauseRemainingThreshold(autoPause.weekly_max_used_percent),
+                              monthly: autoPauseRemainingThreshold(autoPause.monthly_max_used_percent),
+                            }}
+                            remembered={autoPauseRemembered}
+                            onRememberedChange={setAutoPauseRemembered}
+                            fallback={{
+                              fiveHour: autoPauseRemainingThreshold(autoPausePref.value.five_hour_max_used_percent),
+                              weekly: autoPauseRemainingThreshold(autoPausePref.value.weekly_max_used_percent),
+                              monthly: autoPauseRemainingThreshold(autoPausePref.value.monthly_max_used_percent),
+                            }}
+                            onChange={(next) => handleAutoPauseChange({
+                              mode: 'custom',
+                              five_hour_max_used_percent: autoPauseUsedThreshold(next.fiveHour),
+                              weekly_max_used_percent: autoPauseUsedThreshold(next.weekly),
+                              monthly_max_used_percent: autoPauseUsedThreshold(next.monthly),
+                            })}
+                          />
+                        )}
+                      </div>
+                    )}
+
+                    {isVertex && (
+                      <div className={styles['drawer-section']} data-testid="vertex-openapi-section">
+                        <SectionHeading
+                          as="h4"
+                          title={t('af.vertex_openapi_section')}
+                          hint={t('af.vertex_openapi_section_desc')}
+                        />
+                        <Field
+                          label={t('af.vertex_openapi_mode')}
+                          hint={t('af.vertex_openapi_mode_hint')}
+                        >
+                          <Segmented
+                            aria-label={t('af.vertex_openapi_mode')}
+                            value={draft.openapi_mode ?? 'inherit'}
+                            disabled={areFieldsDisabled}
+                            onChange={(val) => updateDraft({ openapi_mode: val as VertexOpenAPIMode })}
+                            options={[
+                              { value: 'inherit', label: t('af.vertex_openapi_mode_inherit') },
+                              { value: 'on', label: t('af.vertex_openapi_mode_on') },
+                              { value: 'off', label: t('af.vertex_openapi_mode_off') },
+                            ]}
+                          />
+                        </Field>
+                        <Field
+                          label={t('af.vertex_openapi_location')}
+                          htmlFor="af-vertex-openapi-location"
+                          hint={t('af.vertex_openapi_location_hint')}
+                        >
+                          <Input
+                            id="af-vertex-openapi-location"
+                            allowClear
+                            maxLength={64}
+                            disabled={areFieldsDisabled}
+                            placeholder="global"
+                            value={draft.openapi_location ?? ''}
+                            onChange={(e) => updateDraft({ openapi_location: e.target.value })}
+                          />
+                        </Field>
+                        <Field
+                          label={t('af.vertex_openapi_models')}
+                          htmlFor="af-vertex-openapi-models"
+                          hint={t('af.vertex_openapi_models_hint')}
+                        >
                           <Textarea
-                            id="af-field-note"
+                            id="af-vertex-openapi-models"
                             rows={3}
-                            maxLength={500}
-                            showCount
-                            disabled={saveMutation.isPending || file.runtime_only || !canEdit}
-                            value={draft.note ?? ''}
-                            onChange={(e) => updateDraft({ note: e.target.value })}
+                            maxLength={65536}
+                            disabled={areFieldsDisabled}
+                            placeholder="meta/llama-3.3-70b-instruct-maas"
+                            value={draft.openapi_models ?? ''}
+                            onChange={(e) => updateDraft({ openapi_models: e.target.value })}
                           />
                         </Field>
+                        {(safeFieldsQuery.data?.openapi_legacy_models?.length ?? 0) > 0 && (
+                          <div className={styles['policy-desc']} data-testid="vertex-openapi-legacy-models">
+                            {t('af.vertex_openapi_legacy_models', {
+                              models: (safeFieldsQuery.data?.openapi_legacy_models ?? []).join(', '),
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
-                      </form>
-                    </div>
-                  </div>
-
-
+                    <section ref={excludedSection} className={styles['drawer-section']}>
+                      <SectionHeading title={t('af.field_excluded_models')} hint={t('af.field_excluded_models_hint')} />
+                      <OAuthExcludedModelsPanel
+                        key={file.auth_index || file.name}
+                        scope="credential"
+                        rules={draft.excluded_models ?? []}
+                        onChange={(excluded_models) => updateDraft({ excluded_models })}
+                        catalog={models}
+                        catalogState={catalogState}
+                        catalogError={modelsError}
+                        onRetryCatalog={() => void refetchModels()}
+                        isDisabled={areFieldsDisabled}
+                      />
+                    </section>
+                  </form>
                 ),
               },
               {
@@ -1381,12 +1266,8 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                       title={t('af.models_title')}
                       count={models.length > 0 ? filteredModels.length : undefined}
                     />
-                    <div className={styles['section-body']}>
-                      {renderModelsContent()}
-                    </div>
+                    {renderModelsContent()}
                   </div>
-
-
                 ),
               },
             ]}

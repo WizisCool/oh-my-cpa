@@ -304,6 +304,8 @@ export const BUILTIN_OAUTH_PROVIDERS: OAuthProviderDefinition[] = [
       errorKeys: {
         invalid: 'oauth.callback_invalid_url',
         missingState: 'oauth.xai_callback_state_missing',
+        hintKey: 'oauth.xai_callback_hint',
+        placeholderKey: 'oauth.xai_callback_placeholder',
       },
     },
   },

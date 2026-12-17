@@ -51,7 +51,7 @@ interface OAuthModelRulesDrawerProps {
   providerOptions: string[];
   pluginLogos?: PluginOAuthLogos;
   pluginTitles?: ReadonlyMap<string, string>;
-  /** The provider to open on, when the drawer is reached from a scoped view or one credential. */
+  /** The provider selected in the OAuth workspace, if the list is filtered by provider. */
   initialProvider?: string;
 }
 
@@ -454,11 +454,14 @@ export const OAuthModelRulesDrawer: React.FC<OAuthModelRulesDrawerProps> = ({
     if (section === 'aliases') {
       return (
         <OAuthModelAliasPanel
+          key={provider}
           isVertex={provider === 'vertex'}
           drafts={aliasDrafts}
           onChange={setAliasDrafts}
           catalog={catalog}
           catalogState={catalogState}
+          catalogError={catalogQuery.error}
+          onRetryCatalog={() => void catalogQuery.refetch()}
           excludedRules={ruleBaseline}
           isDisabled={isSaving}
         />
@@ -584,9 +587,11 @@ export const OAuthModelRulesDrawer: React.FC<OAuthModelRulesDrawerProps> = ({
           <ListLoading />
         ) : (
           <>
-            <p className={styles['intro']}>{t('af.rules_intro')}</p>
             <div className={styles['scope']}>
-              <label className={styles['scope-label']} htmlFor="oauth-model-rules-provider">{t('af.rules_provider_label')}</label>
+              <span className={styles['scope-label']}>
+                <label htmlFor="oauth-model-rules-provider">{t('af.rules_provider_label')}</label>
+                <InfoHint target={t('af.rules_provider_label')} content={t('af.rules_intro')} />
+              </span>
               {/* Explains the locked picker where it is locked, instead of a notice that would push
                   the editor down the moment the first change is made. */}
               <Tooltip title={isDirty ? t('af.rules_dirty_hint') : undefined}>
@@ -619,6 +624,7 @@ export const OAuthModelRulesDrawer: React.FC<OAuthModelRulesDrawerProps> = ({
             </div>
             <Segmented
               block
+              aria-label={t('af.rules_title')}
               className={styles['sections']}
               value={section}
               onChange={(value) => setSection(value as OAuthModelRulesSection)}

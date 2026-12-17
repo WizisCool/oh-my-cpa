@@ -41,7 +41,7 @@
 /* The action is the widest control and the one that wraps first on a narrow drawer. */
 .rule-action {
   flex: 1;
-  min-width: 180px;
+  min-width: min(180px, 100%);
 }
 
 .rule-tools {
@@ -82,11 +82,37 @@
   font-size: var(--text-caption);
 }
 
-/* A finger has no hover and needs a taller target than a pointer does. */
-@media (pointer: coarse) {
-  .rule-tools :global([data-slot='button']),
-  .match-row :global([data-slot='button']) {
-    min-width: 40px;
-    min-height: 40px;
+@media (max-width: 640px) {
+  .rule-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .rule-status {
+    max-width: 100%;
+  }
+
+  .rule-tools {
+    grid-row: 1;
+    grid-column: 3;
+  }
+
+  .rule-action {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .match-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .match-kind {
+    width: 100%;
+  }
+
+  .match-value {
+    grid-row: 2;
+    grid-column: 1 / -1;
   }
 }

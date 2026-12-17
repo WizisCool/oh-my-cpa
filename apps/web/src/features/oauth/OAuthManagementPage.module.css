@@ -1,5 +1,5 @@
 .page {
-  padding-bottom: 72px;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
 }
 
 .diagnostic-bar {

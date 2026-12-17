@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AuthFileDetailDrawer } from '../src/features/oauth/credentials/AuthFileDetailDrawer';
 import { OAuthModelRulesDrawer } from '../src/features/oauth/credentials/OAuthModelRulesDrawer';
@@ -7,22 +7,16 @@ import { QuotaAutoPauseDrawer } from '../src/features/oauth/credentials/QuotaAut
 import { useOAuthWorkspaceActions, type OAuthWorkspaceActions } from '../src/features/oauth/useOAuthWorkspaceActions';
 import type { ManagementAuthFile } from '../src/shared/types/managementAuthFile';
 import { buildOAuthWorkspaceProjection } from '../src/features/oauth/oauthWorkspaceLogic';
-import { installOmcApi, json, type OmcApi } from './support/omcApi';
-
-// The configuration section lists the provider's model catalogue for its excluded-models picker.
-function serveProviderCatalog(api: OmcApi) {
-  api.on('GET', '/management/auth-files/provider-models', (request) => ({
-    provider: request.query.get('provider') ?? '', available: true, models: [],
-  }));
-}
+import { installOmcApi, json } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 
 const FILE: ManagementAuthFile = { recovery_supported: true, name: 'claude.json', auth_index: 'exact-claude', type: 'claude', provider: 'claude', disabled: false, unavailable: false, runtime_only: false, success: 0, failed: 0, note: 'Original note' };
 const FIELDS = { proxy_url: 'socks5h://%5Bredacted%5D@proxy.example.test:1080', name: FILE.name, note: FILE.note, disable_cooling: false, websockets: false, using_api: false, excluded_models: [], model_aliases: [] };
 
 it('saves credential field changes without sending redacted proxy URLs', async () => {
-  const api = installOmcApi({ authFiles: [{ file: FILE, fields: FIELDS }] });
-  serveProviderCatalog(api);
+  // CPA can store header names that differ only in case. A note edit must leave them alone.
+  const fields = { ...FIELDS, header_names: ['X-Route', 'x-route'] };
+  const api = installOmcApi({ authFiles: [{ file: FILE, fields }] });
   const onClose = vi.fn();
   const onSaved = vi.fn();
   const view = renderWithOmc(<AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={onClose} onSaved={onSaved} onDownload={vi.fn()} />, { isStrict: true });
@@ -36,7 +30,7 @@ it('saves credential field changes without sending redacted proxy URLs', async (
     const writes = () => api.writes('/management/auth-files/fields').map(request => request.body);
     await waitFor(() => expect(writes()).toHaveLength(1));
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
-    expect(writes()[0]).not.toHaveProperty('proxy_url');
+    expect(writes()[0]).toEqual({ name: FILE.name, auth_index: FILE.auth_index, note: 'Updated note' });
   } finally {
     view.unmount();
   }
@@ -45,7 +39,6 @@ it('saves credential field changes without sending redacted proxy URLs', async (
 it('preserves credential status when only its display name is saved', async () => {
   const file = { ...FILE, status: 'error' };
   const api = installOmcApi({ authFiles: [{ file, fields: FIELDS }] });
-  serveProviderCatalog(api);
   api.on('PUT', '/management/auth-files/display-name', () => ({ status: 'ok', display_name: 'Team seat', display_name_version: 1 }));
   const onSaved = vi.fn();
   const view = renderWithOmc(<AuthFileDetailDrawer file={file} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />);
@@ -61,14 +54,48 @@ it('preserves credential status when only its display name is saved', async () =
   }
 });
 
+it.each([
+  { stored: {}, input: ['0', '1'], expected: { priority: 0, weight: 1 } },
+  { stored: { priority: 0, weight: 0 }, input: ['', ''], expected: { priority: null, weight: null } },
+])('distinguishes unset scheduling fields from explicit numbers in $stored', async ({ stored, input, expected }) => {
+  const api = installOmcApi({ authFiles: [{ file: FILE, fields: { ...FIELDS, ...stored } }] });
+  renderWithOmc(<AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />);
+  await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
+  for (const [index, name] of ['Priority', 'Weight'].entries()) {
+    const field = screen.getByRole('spinbutton', { name }) as HTMLInputElement;
+    expect(field.value).toBe('priority' in stored ? '0' : '');
+    expect(field.placeholder).toBe(String(index));
+    fireEvent.change(field, { target: { value: input[index] } });
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
+  await waitFor(() => expect(api.writes('/management/auth-files/fields')[0]?.body).toEqual({
+    name: FILE.name, auth_index: FILE.auth_index, ...expected,
+  }));
+});
+
+it('selects from the credential models and preserves rules absent from the live list', async () => {
+  const fields = { ...FIELDS, excluded_models: ['hidden-model', 'old-*'] };
+  const api = installOmcApi({ authFiles: [{ file: FILE, fields }] });
+  api.on('GET', '/management/auth-files/provider-models', () => ({ available: true, models: [{ id: 'provider-only' }] }));
+  api.on('GET', '/management/auth-files/models', () => ({ models: [{ id: 'seat-model' }] }));
+  const { client } = renderWithOmc(<AuthFileDetailDrawer file={FILE} open canEdit initialSection="excluded" onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />);
+  client.setQueryData(['model-square'], { models: [{ id: 'seat-model' }] });
+  await screen.findByTestId('oauth-excluded-models-typed-rules');
+  fireEvent.click(screen.getByRole('button', { name: /Model catalog/, expanded: false }));
+  const choices = await screen.findByTestId('oauth-excluded-models-catalog');
+  expect(within(choices).queryByText('provider-only')).toBeNull();
+  fireEvent.click(within(choices).getByRole('checkbox', { name: 'seat-model' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
+  await waitFor(() => expect(api.writes('/management/auth-files/fields')[0]?.body).toMatchObject({
+    excluded_models: ['hidden-model', 'old-*', 'seat-model'],
+  }));
+  await waitFor(() => expect(client.getQueryState(['model-square'])?.isInvalidated).toBe(true));
+  expect(api.requests.filter((request) => request.path.endsWith('/models')).map((request) => request.query.get('name'))).toEqual([FILE.name]);
+});
+
 it('reorders excluded models via the row handle and saves the new order', async () => {
   const fields = { ...FIELDS, excluded_models: ['claude-3-5-sonnet-20240620', 'claude-opus-*'] };
   const api = installOmcApi({ authFiles: [{ file: FILE, fields }] });
-  api.on('GET', '/management/auth-files/provider-models', (request) => ({
-    provider: request.query.get('provider') ?? '',
-    available: true,
-    models: [{ id: 'claude-3-5-sonnet-20240620', display_name: 'Claude 3.5 Sonnet' }],
-  }));
   const onSaved = vi.fn();
   const view = renderWithOmc(
     <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />,
@@ -94,7 +121,56 @@ it('reorders excluded models via the row handle and saves the new order', async 
   }
 });
 
-it('reorders credential model aliases via the row handle and saves the new order', async () => {
+it('restores custom routing drafts and clears only overrides switched to inherit', async () => {
+  const fields = { ...FIELDS, request_retry: 2, model_aliases: [{ name: 'model', alias: 'alias' }] };
+  const api = installOmcApi({ authFiles: [{ file: FILE, fields }] });
+  renderWithOmc(<AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />);
+  await screen.findByDisplayValue('alias');
+  const setMode = (name: string, mode: string) => fireEvent.click(
+    within(screen.getByRole('radiogroup', { name })).getByRole('radio', { name: mode }),
+  );
+  setMode('Request retries', 'Inherit');
+  setMode('Model aliases', 'Inherit');
+  expect(screen.queryByDisplayValue('alias')).toBeNull();
+  setMode('Model aliases', 'Custom');
+  expect(screen.getByDisplayValue('alias')).toBeTruthy();
+  setMode('Error handling rules', 'Custom');
+  const status = () => screen.getByLabelText('Rule 1: Status code') as HTMLInputElement;
+  fireEvent.change(status(), { target: { value: '429' } });
+  setMode('Error handling rules', 'Inherit');
+  setMode('Error handling rules', 'Custom');
+  expect(status().value).toBe('429');
+  fireEvent.click(screen.getByRole('button', { name: 'Rule 1: Delete' }));
+  setMode('Error handling rules', 'Custom');
+  expect(status().value).toBe('');
+  setMode('Error handling rules', 'Inherit');
+  fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
+  await waitFor(() => expect(api.writes('/management/auth-files/fields')[0]?.body).toEqual({
+    name: FILE.name, auth_index: FILE.auth_index, request_retry: null,
+  }));
+});
+
+it('keeps saved header values private and patches only changed names', async () => {
+  const fields = { ...FIELDS, header_names: ['X-Keep', 'X-Replace', 'X-Remove'] };
+  const api = installOmcApi({ authFiles: [{ file: FILE, fields }] });
+  renderWithOmc(<AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />);
+  await screen.findByDisplayValue('X-Keep');
+  expect((screen.getByLabelText('Header value 1') as HTMLInputElement).value).toBe('');
+  fireEvent.change(screen.getByLabelText('Header value 2'), { target: { value: 'replacement' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Delete: X-Remove' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add request header' }));
+  fireEvent.change(screen.getByLabelText('Header name 3'), { target: { value: 'x-keep' } });
+  fireEvent.change(screen.getByLabelText('Header value 3'), { target: { value: 'added' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
+  expect(api.writes('/management/auth-files/fields')).toHaveLength(0);
+  fireEvent.change(screen.getByLabelText('Header name 3'), { target: { value: 'X-New' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
+  await waitFor(() => expect(api.writes('/management/auth-files/fields')[0]?.body).toEqual({
+    name: FILE.name, auth_index: FILE.auth_index, headers: { 'X-Replace': 'replacement', 'X-Remove': '', 'X-New': 'added' },
+  }));
+});
+
+it('keeps folded alias options with their mapping when reordering and saving', async () => {
   const fields = {
     ...FIELDS,
     model_aliases: [
@@ -103,18 +179,23 @@ it('reorders credential model aliases via the row handle and saves the new order
     ],
   };
   const api = installOmcApi({ authFiles: [{ file: FILE, fields }] });
-  serveProviderCatalog(api);
   const view = renderWithOmc(
     <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />,
   );
   try {
     const list = await screen.findByTestId('credential-model-aliases-list');
     await waitFor(() => expect(list.querySelectorAll('li[data-alias-row]')).toHaveLength(2));
+    const first = within(within(list).getAllByRole('listitem')[0]);
+    const toggle = first.getByRole('button', { name: 'Options for alias 1', expanded: false });
+    fireEvent.click(toggle);
+    fireEvent.change(await first.findByRole('textbox', { name: /Display name/ }), { target: { value: 'Fast' } });
+    fireEvent.click(first.getByRole('switch', { name: 'Force mapping' }));
+    fireEvent.click(toggle);
     const handles = list.querySelectorAll<HTMLButtonElement>('[data-reorder-handle]');
     expect(handles).toHaveLength(2);
     fireEvent.keyDown(handles[0], { key: 'ArrowDown' });
     await waitFor(() => {
-      const inputs = Array.from(list.querySelectorAll<HTMLInputElement>('input[placeholder="Client alias"]')).map(el => el.value);
+      const inputs = Array.from(list.querySelectorAll<HTMLInputElement>('input[data-alias-field="alias"]')).map(el => el.value);
       expect(inputs).toEqual(['opus', 'sonnet']);
     });
     const saveButton = screen.getByRole('button', { name: 'Save fields' });
@@ -125,7 +206,7 @@ it('reorders credential model aliases via the row handle and saves the new order
     expect(writes()[0]).toMatchObject({
       model_aliases: [
         { name: 'claude-opus-4-1', alias: 'opus', fork: true },
-        { name: 'claude-3-5-sonnet-20240620', alias: 'sonnet', fork: true },
+        { name: 'claude-3-5-sonnet-20240620', alias: 'sonnet', fork: true, display_name: 'Fast', force_mapping: true },
       ],
     });
   } finally {
@@ -142,8 +223,6 @@ it('disables credential model alias reordering when read-only or while saving', 
     ],
   };
   const api = installOmcApi({ authFiles: [{ file: FILE, fields }] });
-  serveProviderCatalog(api);
-
   // 1. Read-only (canEdit = false)
   const readOnlyView = renderWithOmc(
     <AuthFileDetailDrawer file={FILE} open canEdit={false} initialSection="configuration" onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />,
@@ -152,7 +231,7 @@ it('disables credential model alias reordering when read-only or while saving', 
     const list = await screen.findByTestId('credential-model-aliases-list');
     await waitFor(() => expect(list.querySelectorAll('li[data-alias-row]')).toHaveLength(2));
     expect(list.querySelectorAll('[data-reorder-handle]')).toHaveLength(0);
-    expect((screen.getByRole('button', { name: 'Add mapping' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Add alias' }) as HTMLButtonElement).disabled).toBe(true);
   } finally {
     readOnlyView.unmount();
   }
@@ -174,7 +253,7 @@ it('disables credential model alias reordering when read-only or while saving', 
     await waitFor(() => expect((saveButton as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(saveButton);
     await waitFor(() => expect(list.querySelectorAll('[data-reorder-handle]')).toHaveLength(0));
-    expect((screen.getByRole('button', { name: 'Add mapping' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Add alias' }) as HTMLButtonElement).disabled).toBe(true);
     releaseSave();
     await waitFor(() => expect(list.querySelectorAll('[data-reorder-handle]')).toHaveLength(2));
   } finally {
@@ -184,7 +263,9 @@ it('disables credential model alias reordering when read-only or while saving', 
 
 it('edits and saves global OAuth request-scoped error rules for Copilot in OAuthModelRulesDrawer', async () => {
   const api = installOmcApi({});
-  serveProviderCatalog(api);
+  api.on('GET', '/management/auth-files/provider-models', (request) => ({
+    provider: request.query.get('provider'), available: true, models: [{ id: 'provider-model' }],
+  }));
   let storedErrorRules: Record<string, unknown[]> = {
     copilot: [{ status: 400, match: ['context_length'], action: 'stop' }],
   };
@@ -211,6 +292,19 @@ it('edits and saves global OAuth request-scoped error rules for Copilot in OAuth
     />,
   );
   try {
+    fireEvent.click(await screen.findByRole('button', { name: /Model catalog/, expanded: false }));
+    const choices = await screen.findByTestId('oauth-excluded-models-catalog');
+    fireEvent.click(within(choices).getByRole('checkbox', { name: 'provider-model' }));
+    fireEvent.click(screen.getByTestId('oauth-model-rules-tab-aliases'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add alias' }));
+    fireEvent.change(screen.getByLabelText('Client alias 1'), { target: { value: 'client-name' } });
+    fireEvent.click(screen.getByTestId('oauth-model-rules-tab-excluded'));
+    expect(screen.getByTestId('oauth-excluded-models-typed-rules').textContent).toContain('provider-model');
+    fireEvent.click(screen.getByTestId('oauth-model-rules-revert'));
+    fireEvent.click(screen.getByTestId('oauth-model-rules-tab-aliases'));
+    expect(screen.getByDisplayValue('client-name')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('oauth-model-rules-revert'));
+
     const errorsTab = await screen.findByTestId('oauth-model-rules-tab-errors');
     expect(errorsTab.textContent).toContain('1');
     fireEvent.click(errorsTab);
@@ -257,7 +351,6 @@ it('edits and saves global OAuth request-scoped error rules for Copilot in OAuth
 
 it('saves per-credential auto-pause override from AuthFileDetailDrawer without touching CPA fields', async () => {
   const api = installOmcApi({ authFiles: [{ file: FILE, fields: FIELDS }] });
-  serveProviderCatalog(api);
   api.on('PUT', '/preferences/omc_quota_auto_pause', (req) => ({ key: 'omc_quota_auto_pause', value: req.body }));
   const onSaved = vi.fn();
   const view = renderWithOmc(
@@ -266,7 +359,7 @@ it('saves per-credential auto-pause override from AuthFileDetailDrawer without t
   try {
     await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
     const section = await screen.findByTestId('credential-auto-pause-section');
-    fireEvent.click(section.querySelector('button[aria-checked], [role="radio"]') ? screen.getByRole('radio', { name: 'Custom' }) : screen.getByText('Custom'));
+    fireEvent.click(within(section).getByRole('radio', { name: 'Custom' }));
     // Custom starts from the global rules; the 5-hour window is off globally here.
     fireEvent.click(await screen.findByRole('switch', { name: '5-hour window' }));
     const fiveHourInput = await screen.findByLabelText(/^5-hour window Stop scheduling/) as HTMLInputElement;
@@ -299,8 +392,7 @@ it('saves per-credential auto-pause override from AuthFileDetailDrawer without t
 });
 
 it('hides the auto-pause rule editor on a credential without whole-schedule windows', async () => {
-  const api = installOmcApi({ authFiles: [{ file: FILE, fields: FIELDS }] });
-  serveProviderCatalog(api);
+  installOmcApi({ authFiles: [{ file: FILE, fields: FIELDS }] });
   const view = renderWithOmc(
     <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" autoPauseSupported={false} onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />,
   );
@@ -314,7 +406,6 @@ it('hides the auto-pause rule editor on a credential without whole-schedule wind
 
 it('holds the auto-pause rule inert until the credential confirms support', async () => {
   const api = installOmcApi({ authFiles: [{ file: FILE, fields: FIELDS }] });
-  serveProviderCatalog(api);
   api.on('PUT', '/preferences/omc_quota_auto_pause', (req) => ({ key: 'omc_quota_auto_pause', value: req.body }));
   // The capability arrives with the quota reading, so it can change after the drawer opens.
   const control: { setSupported?: (value: boolean | undefined) => void } = {};
@@ -330,13 +421,13 @@ it('holds the auto-pause rule inert until the credential confirms support', asyn
     await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
 
     // Unknown: the section is visible so the layout does not jump, and it accepts no input.
-    await screen.findByTestId('credential-auto-pause-section');
-    fireEvent.click(screen.getByRole('radio', { name: 'Custom' }));
+    const section = within(await screen.findByTestId('credential-auto-pause-section'));
+    fireEvent.click(section.getByRole('radio', { name: 'Custom' }));
     expect(screen.queryByRole('switch', { name: '5-hour window' })).toBeNull();
 
     // Confirmed: the operator drafts a rule.
     act(() => control.setSupported?.(true));
-    fireEvent.click(screen.getByRole('radio', { name: 'Custom' }));
+    fireEvent.click(section.getByRole('radio', { name: 'Custom' }));
     fireEvent.click(await screen.findByRole('switch', { name: '5-hour window' }));
 
     // Withdrawn: the draft neither enables Save nor reaches the preference.
@@ -563,7 +654,6 @@ it('initializes safe fields when auto-pause is edited first and preserves partia
     authFiles: [{ file: FILE, fields: fieldsWithPrefix }],
     preferences: { omc_quota_auto_pause: { five_hour_max_used_percent: 90, weekly_max_used_percent: null } },
   });
-  serveProviderCatalog(api);
   const heldSafeFields = api.hold('GET', '/management/auth-files/safe-fields');
   api.on('PUT', '/preferences/omc_quota_auto_pause', (req) => ({ key: 'omc_quota_auto_pause', value: req.body }));
   let rejectFields = true;
@@ -654,7 +744,7 @@ it('explicitly sets disabled=false on resume and returns the real mutation outco
   }
 });
 
-it('shows and patches HTTP to WebSockets only for Codex credentials', async () => {
+it('limits transport switches to the providers that use them', async () => {
   const codexFile: ManagementAuthFile = {
     ...FILE,
     name: 'codex.json',
@@ -663,21 +753,21 @@ it('shows and patches HTTP to WebSockets only for Codex credentials', async () =
     provider: 'codex',
   };
   const codexFields = { ...FIELDS, name: codexFile.name, http_to_websockets: false };
+  const xaiFile = { ...FILE, name: 'xai.json', provider: 'xai', type: 'xai', auth_index: 'exact-xai' };
   const api = installOmcApi({
     authFiles: [
       { file: codexFile, fields: codexFields },
+      { file: xaiFile, fields: { ...FIELDS, name: xaiFile.name } },
       { file: FILE, fields: FIELDS },
     ],
   });
-  serveProviderCatalog(api);
-
-  // Non-Codex (Claude) drawer hides the Codex-only HTTP to WebSockets switch.
   const claudeView = renderWithOmc(
     <AuthFileDetailDrawer file={FILE} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />,
   );
   try {
     await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
-    expect(screen.getByRole('switch', { name: 'WebSockets' })).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'WebSockets' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Use the official xAI API' })).toBeNull();
     expect(screen.queryByRole('switch', { name: 'HTTP to WebSockets' })).toBeNull();
   } finally {
     claudeView.unmount();
@@ -690,6 +780,8 @@ it('shows and patches HTTP to WebSockets only for Codex credentials', async () =
   );
   try {
     const toggle = await screen.findByRole('switch', { name: 'HTTP to WebSockets' });
+    expect(screen.getByRole('switch', { name: 'WebSockets' })).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'Use the official xAI API' })).toBeNull();
     await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(toggle);
     const saveButton = screen.getByRole('button', { name: 'Save fields' });
@@ -702,6 +794,16 @@ it('shows and patches HTTP to WebSockets only for Codex credentials', async () =
   } finally {
     codexView.unmount();
   }
+
+  renderWithOmc(<AuthFileDetailDrawer file={xaiFile} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />);
+  await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
+  expect(screen.queryByRole('switch', { name: 'HTTP to WebSockets' })).toBeNull();
+  fireEvent.click(screen.getByRole('switch', { name: 'WebSockets' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Use the official xAI API' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
+  await waitFor(() => expect(api.writes('/management/auth-files/fields')[1]?.body).toEqual({
+    name: xaiFile.name, auth_index: xaiFile.auth_index, websockets: true, using_api: true,
+  }));
 });
 
 it('hydrates stored HTTP to WebSockets once safe-fields resolves even after Note was edited while pending', async () => {
@@ -717,7 +819,6 @@ it('hydrates stored HTTP to WebSockets once safe-fields resolves even after Note
   const api = installOmcApi({
     authFiles: [{ file: codexFile, fields: codexFields }],
   });
-  serveProviderCatalog(api);
   const safeFieldsHold = api.hold('GET', '/management/auth-files/safe-fields');
 
   const onSaved = vi.fn();
@@ -753,6 +854,53 @@ it('hydrates stored HTTP to WebSockets once safe-fields resolves even after Note
       note: 'Edited while loading',
       http_to_websockets: false,
     });
+  } finally {
+    view.unmount();
+  }
+});
+
+it('adopts a refreshed display name while another eager field is edited before safe-fields resolves', async () => {
+  const initialFile: ManagementAuthFile = {
+    ...FILE,
+    name: 'codex-rename.json',
+    auth_index: 'exact-codex-rename',
+    display_name: 'Name A',
+    display_name_version: 1,
+  };
+  const refreshedFile: ManagementAuthFile = {
+    ...initialFile,
+    display_name: 'Name B',
+    display_name_version: 2,
+  };
+  const api = installOmcApi({
+    authFiles: [{ file: refreshedFile, fields: { ...FIELDS, name: initialFile.name } }],
+  });
+  const safeFieldsHold = api.hold('GET', '/management/auth-files/safe-fields');
+
+  const onSaved = vi.fn();
+  let setCurrentFile!: (next: ManagementAuthFile) => void;
+  const Harness = () => {
+    const [current, setCurrent] = useState(initialFile);
+    setCurrentFile = setCurrent;
+    return (
+      <AuthFileDetailDrawer file={current} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />
+    );
+  };
+  const view = renderWithOmc(<Harness />);
+  try {
+    await safeFieldsHold.arrived;
+    const priority = await screen.findByLabelText('Priority');
+    fireEvent.change(priority, { target: { value: '5' } });
+    act(() => setCurrentFile(refreshedFile));
+    safeFieldsHold.release();
+
+    await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Name B');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
+    await waitFor(() => expect(api.writes('/management/auth-files/fields')).toHaveLength(1));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(api.writes('/management/auth-files/display-name')).toHaveLength(0);
   } finally {
     view.unmount();
   }

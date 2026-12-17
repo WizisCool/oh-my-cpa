@@ -2,6 +2,7 @@ import React, { useId, useMemo, useState } from 'react';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
 import { InfoHint } from '../../../shared/components/common/InfoHint';
 import { Button } from '@/shared/components/ui/button';
+import { ToolButton } from '@/shared/components/common/ToolButton';
 import { Input } from '@/shared/components/ui/input';
 import { Checkbox } from '@/shared/components/ui/checkbox';
 import { Collapse } from '@/shared/components/common/Collapse';
@@ -11,6 +12,7 @@ import type { ManagementOAuthProviderModel } from '../../../shared/types/managem
 import { LoadFailure, Notice } from '../../../shared/components/feedback';
 import {
   describeExcludedModels,
+  CREDENTIAL_EXCLUDED_MODEL_RULE_LIMIT,
   filterCatalogModels,
   normalizeExcludedModelRules,
   OAUTH_EXCLUDED_MODEL_RULE_LIMIT,
@@ -44,7 +46,7 @@ interface OAuthExcludedModelsPanelProps {
   scope?: 'provider' | 'credential';
 }
 
-function ruleErrorMessage(error: ExcludedModelRuleError, t: TFunc): string {
+function ruleErrorMessage(error: ExcludedModelRuleError, t: TFunc, limit: number): string {
   switch (error) {
     case 'empty':
       return t('af.excluded_error_empty');
@@ -55,7 +57,7 @@ function ruleErrorMessage(error: ExcludedModelRuleError, t: TFunc): string {
     case 'duplicate':
       return t('af.excluded_error_duplicate');
     case 'too_many':
-      return t('af.excluded_error_too_many');
+      return t('af.excluded_error_too_many', { n: limit });
   }
 }
 
@@ -87,12 +89,12 @@ const ExcludedRuleRow: React.FC<{
           {meta && <span className={styles['row-meta']}>{meta}</span>}
         </span>
       </div>
-      <Button
+      <ToolButton
         variant="ghost"
         size="sm"
         className={styles['row-action']}
         icon={<CloseOutlined />}
-        aria-label={t('af.excluded_rule_remove', { rule: entry.rule })}
+        label={t('af.excluded_rule_remove', { rule: entry.rule })}
         disabled={isDisabled}
         onClick={() => onRemove(entry.rule)}
       />
@@ -117,13 +119,13 @@ export const OAuthExcludedModelsPanel: React.FC<OAuthExcludedModelsPanelProps> =
   isDisabled,
   scope = 'provider',
 }) => {
-  const summaryKey = scope === 'credential' ? 'af.excluded_summary_models_credential' : 'af.excluded_summary_models';
+  const isCredential = scope === 'credential';
+  const limit = isCredential ? CREDENTIAL_EXCLUDED_MODEL_RULE_LIMIT : OAUTH_EXCLUDED_MODEL_RULE_LIMIT;
   const t = useT();
   const hintId = useId();
   const [ruleInput, setRuleInput] = useState('');
   const [ruleError, setRuleError] = useState<ExcludedModelRuleError>();
   const [query, setQuery] = useState('');
-  const [isCatalogOpen, setIsCatalogOpen] = useState(false);
 
   const view = useMemo(() => describeExcludedModels(rules, catalog), [rules, catalog]);
   const visibleModels = useMemo(() => filterCatalogModels(view.models, query), [view.models, query]);
@@ -146,7 +148,7 @@ export const OAuthExcludedModelsPanel: React.FC<OAuthExcludedModelsPanelProps> =
   };
 
   const addTypedRule = () => {
-    const error = validateExcludedModelRule(ruleInput, rules);
+    const error = validateExcludedModelRule(ruleInput, rules, limit);
     if (error) {
       setRuleError(error);
       return;
@@ -158,7 +160,7 @@ export const OAuthExcludedModelsPanel: React.FC<OAuthExcludedModelsPanelProps> =
 
   const excludeVisible = () => {
     const next = normalizeExcludedModelRules([...rules, ...selectableVisible.map((model) => model.id)]);
-    if (next.length > OAUTH_EXCLUDED_MODEL_RULE_LIMIT) {
+    if (next.length > limit) {
       setRuleError('too_many');
       return;
     }
@@ -168,17 +170,17 @@ export const OAuthExcludedModelsPanel: React.FC<OAuthExcludedModelsPanelProps> =
 
   const clearVisible = () => {
     const cleared = new Set(exactVisible.map((model) => model.id.toLowerCase()));
+    setRuleError(undefined);
     onChange(rules.filter((rule) => !cleared.has(rule)));
   };
 
-
   return (
-    <div className={styles['excluded-box']} data-testid="oauth-excluded-models-panel">
+    <div className={styles['excluded-box']} data-scope={scope} data-testid="oauth-excluded-models-panel">
       <div className={styles['excluded-header']}>
         <span className={styles['summary-heading']}>
           <span className={`${styles['summary-count']} glyph-label`} data-testid="oauth-excluded-models-summary">
-            {hasCatalog
-              ? t(summaryKey, { excluded: view.excludedCount, total: view.totalCount })
+            {hasCatalog && !isCredential
+              ? t('af.excluded_summary_models', { excluded: view.excludedCount, total: view.totalCount })
               : t('af.excluded_summary_rules', { n: view.activeRules.length })}
           </span>
           <InfoHint content={t('af.excluded_rule_hint')} target={t('af.excluded_rules_title')} />
@@ -204,7 +206,10 @@ export const OAuthExcludedModelsPanel: React.FC<OAuthExcludedModelsPanelProps> =
               setRuleInput(event.target.value);
               setRuleError(undefined);
             }}
-            onPressEnter={addTypedRule}
+            onPressEnter={(event) => {
+              event.preventDefault();
+              addTypedRule();
+            }}
           />
           <Button
             icon={<PlusOutlined />}
@@ -217,7 +222,7 @@ export const OAuthExcludedModelsPanel: React.FC<OAuthExcludedModelsPanelProps> =
         </div>
         {ruleError && (
           <p id={hintId} className={styles['field-error']} role="alert">
-            {ruleErrorMessage(ruleError, t)}
+            {ruleErrorMessage(ruleError, t, limit)}
           </p>
         )}
         {view.activeRules.length > 0 && (
@@ -232,9 +237,12 @@ export const OAuthExcludedModelsPanel: React.FC<OAuthExcludedModelsPanelProps> =
                 <ExcludedRuleRow
                   key={entry.rule}
                   entry={entry}
-                  meta={activeRuleMeta(entry, hasCatalog, t)}
+                  meta={isCredential ? entry.displayName : activeRuleMeta(entry, hasCatalog, t)}
                   isDisabled={isDisabled}
-                  onRemove={(rule) => onChange(setExcludedModelRule(rules, rule, false))}
+                  onRemove={(rule) => {
+                    setRuleError(undefined);
+                    onChange(setExcludedModelRule(rules, rule, false));
+                  }}
                 />
               ))}
             </ul>
@@ -242,13 +250,9 @@ export const OAuthExcludedModelsPanel: React.FC<OAuthExcludedModelsPanelProps> =
         )}
       </div>
 
-      {/* The catalogue folds: a provider can list hundreds of models, and the summary above already
-          says how many are excluded. It starts folded and opens on the reader's click. */}
       <Collapse
         ghost
         className={styles['catalog-fold']}
-        activeKey={isCatalogOpen ? ['catalog'] : []}
-        onChange={(keys) => setIsCatalogOpen(keys.includes('catalog'))}
         items={[{
           key: 'catalog',
           label: (
@@ -259,72 +263,72 @@ export const OAuthExcludedModelsPanel: React.FC<OAuthExcludedModelsPanelProps> =
           ),
           children: (
             <div className={styles['section']}>
-        {catalogState === 'loading' && <p className={styles['hint']}>{t('af.rules_catalog_loading')}</p>}
-        {catalogState === 'error' && (
-          <LoadFailure title={t('af.rules_catalog_failed')} error={catalogError} onRetry={onRetryCatalog} />
-        )}
-        {(catalogState === 'unavailable' || (catalogState === 'ready' && view.totalCount === 0)) && (
-          <Notice tone="info" title={t('af.excluded_catalog_unavailable')} />
-        )}
-        {hasCatalog && (
-          <>
-            <Toolbar>
-              <SearchInput
-                className={styles['catalog-search']}
-                value={query}
-                label={t('af.excluded_catalog_search')}
-                onChange={setQuery}
-              />
-              <Button disabled={isDisabled || selectableVisible.length === 0} onClick={excludeVisible}>
-                {query.trim() ? t('af.excluded_catalog_exclude_shown') : t('af.excluded_catalog_exclude_all')}
-              </Button>
-              <Button disabled={isDisabled || exactVisible.length === 0} onClick={clearVisible}>
-                {t('af.excluded_catalog_clear')}
-              </Button>
-            </Toolbar>
-            {visibleModels.length === 0 ? (
-              <p className={styles['hint']}>{t('af.excluded_catalog_no_match', { query: query.trim() })}</p>
-            ) : (
-              <ul className={`${styles['rows']} ${styles['catalog']}`} data-testid="oauth-excluded-models-catalog">
-                <FilterTransition itemKeys={visibleModels.map((model) => model.id)}>
-                  {visibleModels.map((model) => {
-                    const meta = catalogModelMeta(model, t);
-                    // A row only a pattern covers cannot be cleared here: its rule is
-                    // above, and unchecking would change nothing the gateway does.
-                    const isHeldByPattern = Boolean(model.patternRule) && !model.isExactlyExcluded;
-                    return (
-                      <FilterItem as="li" key={model.id} className={styles['row']} data-model={model.id}>
-                        <Checkbox
-                          className={styles['row-check']}
-                          checked={model.isExcluded}
-                          disabled={isDisabled || isHeldByPattern}
-                          onCheckedChange={(checked) => {
-                            if (checked && rules.length >= OAUTH_EXCLUDED_MODEL_RULE_LIMIT) {
-                              setRuleError('too_many');
-                              return;
-                            }
-                            setRuleError(undefined);
-                            onChange(setExcludedModelRule(rules, model.id, checked));
-                          }}
-                        >
-                          <span className={styles['row-copy']}>
-                            <span className={styles['row-id']}>{model.id}</span>
-                            {(model.displayName || meta) && (
-                              <MetaLine className={styles['row-meta']}>
-                                {model.displayName}
-                                {meta}
-                              </MetaLine>
-                            )}
-                          </span>
-                        </Checkbox>
-                      </FilterItem>
-                    );
-                  })}
-                </FilterTransition>
-              </ul>
-            )}
-          </>
-        )}
+              {catalogState === 'loading' && <p className={styles['hint']}>{t('af.rules_catalog_loading')}</p>}
+              {catalogState === 'error' && (
+                <LoadFailure title={t('af.rules_catalog_failed')} error={catalogError} onRetry={onRetryCatalog} />
+              )}
+              {(catalogState === 'unavailable' || (catalogState === 'ready' && view.totalCount === 0)) && (
+                <Notice tone="info" title={t(isCredential ? 'af.models_empty' : 'af.excluded_catalog_unavailable')} />
+              )}
+              {hasCatalog && (
+                <>
+                  <Toolbar>
+                    <SearchInput
+                      className={styles['catalog-search']}
+                      value={query}
+                      label={t('af.excluded_catalog_search')}
+                      onChange={setQuery}
+                    />
+                    <Button disabled={isDisabled || selectableVisible.length === 0} onClick={excludeVisible}>
+                      {query.trim() ? t('af.excluded_catalog_exclude_shown') : t('af.excluded_catalog_exclude_all')}
+                    </Button>
+                    <Button disabled={isDisabled || exactVisible.length === 0} onClick={clearVisible}>
+                      {t('af.excluded_catalog_clear')}
+                    </Button>
+                  </Toolbar>
+                  {visibleModels.length === 0 ? (
+                    <p className={styles['hint']}>{t('af.excluded_catalog_no_match', { query: query.trim() })}</p>
+                  ) : (
+                    <ul className={`${styles['rows']} ${styles['catalog']}`} data-testid="oauth-excluded-models-catalog">
+                      <FilterTransition itemKeys={visibleModels.map((model) => model.id)}>
+                        {visibleModels.map((model) => {
+                          const meta = catalogModelMeta(model, t);
+                          // A row only a pattern covers cannot be cleared here: its rule is
+                          // above, and unchecking would change nothing the gateway does.
+                          const isHeldByPattern = Boolean(model.patternRule) && !model.isExactlyExcluded;
+                          return (
+                            <FilterItem as="li" key={model.id} className={styles['row']} data-model={model.id}>
+                              <Checkbox
+                                className={styles['row-check']}
+                                checked={model.isExcluded}
+                                disabled={isDisabled || isHeldByPattern}
+                                onCheckedChange={(checked) => {
+                                  if (checked && rules.length >= limit) {
+                                    setRuleError('too_many');
+                                    return;
+                                  }
+                                  setRuleError(undefined);
+                                  onChange(setExcludedModelRule(rules, model.id, checked));
+                                }}
+                              >
+                                <span className={styles['row-copy']}>
+                                  <span className={styles['row-id']}>{model.id}</span>
+                                  {(model.displayName || meta) && (
+                                    <MetaLine className={styles['row-meta']}>
+                                      {model.displayName}
+                                      {meta}
+                                    </MetaLine>
+                                  )}
+                                </span>
+                              </Checkbox>
+                            </FilterItem>
+                          );
+                        })}
+                      </FilterTransition>
+                    </ul>
+                  )}
+                </>
+              )}
             </div>
           ),
         }]}

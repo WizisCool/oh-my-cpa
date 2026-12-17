@@ -1,9 +1,10 @@
 import type { ManagementOAuthProviderModel } from '../../../shared/types/managementOAuthModelAlias';
 
 export const OAUTH_EXCLUDED_MODEL_RULE_LIMIT = 512;
+export const CREDENTIAL_EXCLUDED_MODEL_RULE_LIMIT = 256;
 export const OAUTH_EXCLUDED_MODEL_FIELD_LIMIT = 256;
 
-/** The one rule that hides every model of a provider's OAuth credentials. */
+/** Matches every model in the selected credential or provider. */
 export const EXCLUDE_ALL_RULE = '*';
 
 export type ExcludedModelRuleError = 'empty' | 'whitespace' | 'too_long' | 'duplicate' | 'too_many';
@@ -27,7 +28,7 @@ export function normalizeExcludedModelRules(values: Iterable<string>): string[] 
 }
 
 /** Why a typed rule cannot join `rules`, or undefined when it can. */
-export function validateExcludedModelRule(candidate: string, rules: readonly string[]): ExcludedModelRuleError | undefined {
+export function validateExcludedModelRule(candidate: string, rules: readonly string[], limit = OAUTH_EXCLUDED_MODEL_RULE_LIMIT): ExcludedModelRuleError | undefined {
   const rule = ruleKeyOf(candidate);
   if (!rule) return 'empty';
   // A model ID has no whitespace, so a rule holding some can only be several
@@ -35,7 +36,7 @@ export function validateExcludedModelRule(candidate: string, rules: readonly str
   if (/[\s\u0000-\u001f\u007f]/.test(rule)) return 'whitespace';
   if (Array.from(rule).length > OAUTH_EXCLUDED_MODEL_FIELD_LIMIT) return 'too_long';
   if (rules.includes(rule)) return 'duplicate';
-  if (rules.length >= OAUTH_EXCLUDED_MODEL_RULE_LIMIT) return 'too_many';
+  if (rules.length >= limit) return 'too_many';
   return undefined;
 }
 
@@ -113,7 +114,7 @@ export interface ExcludedModelsView {
 }
 
 /**
- * Joins the rule list to the provider's catalog.
+ * Joins the rule list to the selected credential or provider catalog.
  *
  * `excludedCount` counts catalog models a rule covers, not rules: one pattern
  * may cover six models or none, and a count of rules beside a count of models

@@ -1336,7 +1336,12 @@ function pushConfigBackup(
 
 function mergeAuthFiles(baseline: ManagementAuthFilesResponse, state: DemoSandboxState): ManagementAuthFilesResponse {
   const deleted = new Set(state.authFiles.deletedNames);
-  const all = [...baseline.files, ...state.authFiles.created];
+  // CPA's auth-file type is the credential family. Anthropic sign-ins create Claude credentials.
+  const created = state.authFiles.created.map((file) => ({
+    ...file,
+    type: file.provider === 'anthropic' ? 'claude' : file.provider,
+  }));
+  const all = [...baseline.files, ...created];
   const files = all
     .filter((f) => !deleted.has(f.name))
     .map((file) => {
@@ -1395,6 +1400,52 @@ function defaultSafeFieldsFor(file: ManagementAuthFile): ManagementAuthFileSafeF
     using_api: false,
     note: file.note,
     use_siwc: file.use_siwc,
+  };
+}
+
+// Store the same public route that the credential editor receives from the Go API.
+function maskCredentialProxy(raw: string): string {
+  const route = raw.trim();
+  if (!route || /^(direct|none)$/i.test(route)) return route;
+  const mask = '[redacted]';
+  let url: URL;
+  try {
+    url = new URL(route);
+  } catch {
+    return mask;
+  }
+  if (!url.hostname) return mask;
+  if (!url.username && !url.password) return route.split(/[?#]/, 1)[0];
+  url.username = mask;
+  url.password = '';
+  url.search = '';
+  url.hash = '';
+  return url.toString();
+}
+
+async function readDemoAuthFileFields(
+  state: DemoSandboxState,
+  search: URLSearchParams,
+  options: RequestInit,
+  fetchBaseline: FetchBaselineFn,
+): Promise<ManagementAuthFileSafeFields | Response> {
+  const name = search.get('name') ?? '';
+  const res = await fetchBaseline(`/management/auth-files/safe-fields?${search}`, options);
+  let base: ManagementAuthFileSafeFields;
+  if (res.ok) {
+    base = await res.json() as ManagementAuthFileSafeFields;
+  } else {
+    // The public demo omits credential downloads, so its safe fields come from the list.
+    const authFiles = await ensureBaseline<ManagementAuthFilesResponse>('auth-files', '/management/auth-files', fetchBaseline);
+    const file = authFiles && mergeAuthFiles(authFiles, state).files.find((entry) => entry.name === name);
+    if (!file) return res;
+    base = defaultSafeFieldsFor(file);
+  }
+  const siwc = state.authFiles.siwcOverrides[name];
+  return {
+    ...base,
+    ...state.authFiles.safeFieldsOverrides[name],
+    ...(siwc?.use_siwc !== undefined ? { use_siwc: siwc.use_siwc } : {}),
   };
 }
 
@@ -2323,28 +2374,8 @@ export async function interceptDemoRequest(
     }
 
     if (pathname === '/management/auth-files/safe-fields') {
-      const name = parsedUrl.searchParams.get('name') ?? '';
-      const authFiles = await ensureBaseline<ManagementAuthFilesResponse>('auth-files', '/management/auth-files', fetchBaseline);
-      const merged = authFiles ? mergeAuthFiles(authFiles, state) : null;
-      const file = merged?.files.find((f) => f.name === name);
-      const res = await fetchBaseline(pathWithQuery, options);
-      if (res.ok) {
-        const base = (await res.json()) as ManagementAuthFileSafeFields;
-        const overlay = state.authFiles.safeFieldsOverrides[name];
-        const siwc = state.authFiles.siwcOverrides[name];
-        return jsonResponse({
-          ...base,
-          ...(overlay ?? {}),
-          ...(siwc?.use_siwc !== undefined ? { use_siwc: siwc.use_siwc } : {}),
-        });
-      }
-      if (file) {
-        return jsonResponse({
-          ...defaultSafeFieldsFor(file),
-          ...(state.authFiles.safeFieldsOverrides[name] ?? {}),
-        });
-      }
-      return res;
+      const fields = await readDemoAuthFileFields(state, parsedUrl.searchParams, options, fetchBaseline);
+      return fields instanceof Response ? fields : jsonResponse(fields);
     }
 
     if (pathname === '/management/auth-files/models') {
@@ -2415,7 +2446,6 @@ export async function interceptDemoRequest(
               state.authFiles.created.push({
                 name,
                 auth_index: `auth-${session.provider}-sbx-${idx}`,
-                type: 'oauth',
                 provider: session.provider,
                 email: `sandbox-${idx}@acme-labs.example`,
                 status: 'ready',
@@ -3529,15 +3559,50 @@ export async function interceptDemoRequest(
     const body = parseJsonBody<Record<string, unknown>>(options);
     const name = typeof body?.name === 'string' ? body.name : '';
     if (!name) return errorResponse('Missing credential name', 'invalid_request', 400);
-    const prev = state.authFiles.safeFieldsOverrides[name] ?? {};
-    const fields: Record<string, unknown> = { ...prev };
+    const search = new URLSearchParams({ name });
+    if (typeof body?.auth_index === 'string') search.set('auth_index', body.auth_index);
+    const current = await readDemoAuthFileFields(state, search, { method: 'GET' }, fetchBaseline);
+    if (loadState() !== state) return errorResponse('Sandbox was reset during credential update', 'sandbox_reset', 409);
+    if (current instanceof Response) return current;
+    const fields: Record<string, unknown> = { ...state.authFiles.safeFieldsOverrides[name] };
     for (const [k, v] of Object.entries(body ?? {})) {
-      if (k !== 'name' && k !== 'auth_index') fields[k] = v;
+      if (k === 'name' || k === 'auth_index' || k === 'header_names') continue;
+      if (k !== 'headers') {
+        fields[k] = v;
+        continue;
+      }
+      if (v === null) {
+        fields.header_names = [];
+        continue;
+      }
+      if (typeof v !== 'object' || Array.isArray(v)) return errorResponse('Invalid headers', 'invalid_request', 400);
+      const names = new Set(current.header_names);
+      for (const [key, value] of Object.entries(v)) {
+        if (typeof value !== 'string') return errorResponse('Invalid header value', 'invalid_request', 400);
+        if (value.trim()) names.add(key);
+        else names.delete(key);
+      }
+      fields.header_names = [...names].sort();
+    }
+    if (typeof fields.proxy_url === 'string') fields.proxy_url = maskCredentialProxy(fields.proxy_url);
+    if (typeof body?.use_siwc === 'boolean') {
+      state.authFiles.siwcOverrides[name] = {
+        ...state.authFiles.siwcOverrides[name],
+        use_siwc: body.use_siwc,
+      };
     }
     state.authFiles.safeFieldsOverrides[name] = fields as Partial<ManagementAuthFileSafeFields>;
     recordSandboxAudit(state, 'auth_file.fields_update', 'auth_file', name);
     saveState(state);
-    return jsonResponse({ status: 'ok', fields: { name, disable_cooling: false, websockets: false, using_api: false, ...fields } });
+    const effectiveSiwc = state.authFiles.siwcOverrides[name]?.use_siwc;
+    return jsonResponse({
+      status: 'ok',
+      fields: {
+        ...current,
+        ...fields,
+        ...(effectiveSiwc !== undefined ? { use_siwc: effectiveSiwc } : {}),
+      },
+    });
   }
 
   if (pathname === '/management/auth-files/display-name' && method === 'PUT') {
@@ -3635,7 +3700,6 @@ export async function interceptDemoRequest(
           state.authFiles.created.push({
             name: fileName,
             auth_index: `auth-sandbox-${fnvHex(fileName).slice(0, 6)}`,
-            type: 'oauth',
             provider,
             status: 'ready',
             disabled: false,
@@ -3674,7 +3738,6 @@ export async function interceptDemoRequest(
       state.authFiles.created.push({
         name: fileName,
         auth_index: `auth-sandbox-${fnvHex(fileName).slice(0, 6)}`,
-        type: 'oauth',
         provider,
         email: typeof parsed.email === 'string' ? parsed.email : 'sandbox@acme-labs.example',
         status: 'ready',
@@ -3713,7 +3776,6 @@ export async function interceptDemoRequest(
     state.authFiles.created.push({
       name: fileName,
       auth_index: `auth-vertex-${fnvHex(projectId).slice(0, 6)}`,
-      type: 'vertex',
       provider: 'vertex',
       project_id: projectId,
       email,
@@ -3837,7 +3899,6 @@ export async function interceptDemoRequest(
       state.authFiles.created.push({
         name,
         auth_index: `auth-${provider}-sbx-${idx}`,
-        type: 'oauth',
         provider,
         email: `sandbox-${idx}@acme-labs.example`,
         status: 'ready',
@@ -3896,6 +3957,9 @@ export async function interceptDemoRequest(
         siwc_status: 'valid',
         siwc_expires_at: new Date(Date.now() + 14 * 86_400_000).toISOString(),
       };
+      if (state.authFiles.safeFieldsOverrides[session.name]) {
+        delete state.authFiles.safeFieldsOverrides[session.name].use_siwc;
+      }
       recordSandboxAudit(state, 'oauth.siwc_bind_sandbox', 'auth_file', session.name);
       saveState(state);
     }

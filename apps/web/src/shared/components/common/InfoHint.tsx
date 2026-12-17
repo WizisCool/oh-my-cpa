@@ -8,6 +8,7 @@ import styles from './InfoHint.module.css';
 export interface InfoHintProps {
   /** Concise explanation shown on hover, keyboard focus, or touch tap. */
   content: React.ReactNode;
+  icon?: React.ReactNode;
   /** Explicit accessible name for the trigger button. */
   label?: string;
   /** Subject name used to construct a localized accessible name when `label` is omitted. */
@@ -23,6 +24,7 @@ export interface InfoHintProps {
  */
 export const InfoHint: React.FC<InfoHintProps> = ({
   content,
+  icon = <InfoCircleOutlined aria-hidden="true" />,
   label,
   target,
   placement = 'top',
@@ -44,7 +46,7 @@ export const InfoHint: React.FC<InfoHintProps> = ({
         className={cn(styles.trigger, className)}
         aria-label={ariaLabel}
       >
-        <InfoCircleOutlined aria-hidden="true" />
+        {icon}
       </button>
     </Tooltip>
   );

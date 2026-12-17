@@ -1,26 +1,27 @@
 import type { OAuthRecoveryTarget } from '../../shared/types/oauth';
-import { Notice } from '../../shared/components/feedback';
+import { Notice, useToast } from '../../shared/components/feedback';
 import type { MessageKey } from '../../shared/i18n/catalog';
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Spinner } from '@/shared/components/ui/spinner';
 import { Button } from '@/shared/components/ui/button';
+import { Field } from '@/shared/components/ui/field';
 import { Textarea } from '@/shared/components/ui/textarea';
 import { Checkbox } from '@/shared/components/ui/checkbox';
 import {
   ArrowRightOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
-  CopyOutlined,
-  LinkOutlined,
+  ExternalLinkOutlined,
   ReloadOutlined,
   StopOutlined,
+  WarningOutlined,
 } from '../../shared/components/icons';
 import { api, describeError } from '../../shared/api/client';
 import { useT } from '../../shared/i18n';
+import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { isDemoMode } from '../../shared/types/demoMode';
-import { copyText } from '../../shared/utils/clipboard';
 import { ProviderBrandIcon } from '../../shared/components/LobeIcon';
 import {
   oauthProviderGroups,
@@ -31,13 +32,12 @@ import {
 } from './oauthProviderLogic';
 import type { OAuthSessionsController } from './useOAuthSessions';
 import styles from './OAuthConnectPanel.module.css';
-import { useToast } from '../../shared/components/feedback';
 import { AppDrawer } from '../../shared/components/common/AppDrawer';
 import { BrandTile } from '../../shared/components/common/BrandTile';
+import { CopyButton } from '../../shared/components/common/CopyButton';
 import { FactList } from '../../shared/components/common/FactList';
 import { SearchSelect } from '../../shared/components/common/SearchSelect';
 import { SectionHeading } from '../../shared/components/common/SectionHeading';
-import { InfoHint } from '../../shared/components/common/InfoHint';
 import { SecretInput } from '../../shared/components/common/SecretInput';
 import { StatusLabel } from '../../shared/components/common/StatusLabel';
 import { Tag } from '../../shared/components/common/Tag';
@@ -55,7 +55,7 @@ const GROUP_TITLES: Record<OAuthProviderGroup, MessageKey> = {
  * A portal an OMC plugin declares carries the OMC origin badge: compact (logo mark only,
  * with tooltip and accessible label) inside the dense picker tile grid so repeated
  * publisher text does not compete with provider names, and labelled in select options and
- * the selected provider header so keyboard and screen-reader users always have the name
+ * the recovery header so keyboard and screen-reader users always have the name
  * without hover. Another plugin's portal is plainly a plugin portal. The console's own
  * sign-ins carry no tag: they are the section they sit in.
  */
@@ -69,6 +69,7 @@ function ProviderKindTag({ choice, isCompact = false }: { choice: OAuthProviderC
 interface OAuthConnectPanelProps {
   recoveryTarget?: OAuthRecoveryTarget;
   isRecoverySupported?: boolean;
+  completionWarning?: string;
   open: boolean;
   choices: OAuthProviderChoice[];
   selectedProviderId?: string;
@@ -88,19 +89,21 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
   sessions,
   recoveryTarget,
   isRecoverySupported = false,
+  completionWarning,
 }) => {
   const t = useT();
   const navigate = useNavigate();
   const toast = useToast();
   const isDemo = isDemoMode();
+  const isPhone = useIsPhoneViewport();
   const choice = choices.find((candidate) => candidate.id === selectedProviderId);
   const groups = React.useMemo(() => oauthProviderGroups(choices), [choices]);
   const session = selectedProviderId ? sessions.states[selectedProviderId] : undefined;
   const flow = session?.flow ?? choice?.flow;
   const isWaiting = session?.status === 'waiting';
-  const isSuccess = session?.status === 'success';
+  // The credential refresh can report a warning just before the session resets.
+  const isSuccess = session?.status === 'success' || (session?.status === 'idle' && Boolean(completionWarning));
   const isError = session?.status === 'error';
-  const hasStarted = Boolean(session?.url || isWaiting || isSuccess || isError);
   const isClaude = choice?.id === 'anthropic';
   const isGoogleUltra = choice?.id === 'google-ultra';
   const managementConfigQuery = useQuery({
@@ -122,6 +125,7 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
   );
 
   const target = session?.recoveryTarget ?? recoveryTarget;
+  const isRecoveryComplete = Boolean(target && isSuccess);
   const [shouldVerify, setShouldVerify] = React.useState(false);
   React.useEffect(() => {
     setShouldVerify((session?.status === 'starting' || session?.status === 'waiting') && target?.verify === true);
@@ -140,16 +144,21 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
     && !session?.starting
     && !session?.polling
     && !isWaiting;
+  const isAuthorizationUnavailable = isGoogleUltraUnconfigured || Boolean(target && !isRecoverySupported);
+  let startLabel = choice?.loginLabel;
+  if (isError) startLabel = t('common.retry');
+  else if (target) startLabel = t('recovery.recover');
+  else if (isSuccess) startLabel = t('oauth.login_another');
 
   const startAuthorization = () => {
-    if (!choice || isStartBlocked || isGoogleUltraUnconfigured || (target && !isRecoverySupported)) return;
+    if (!choice || isStartBlocked || isAuthorizationUnavailable) return;
     const selectedProxy = proxyUrl.trim();
     setProxyUrl('');
     void sessions.start(choice.id, selectedProxy || undefined, target ? { ...target, verify: shouldVerify } : undefined);
   };
 
   const useDefaultRoute = () => {
-    if (!choice || isGoogleUltraUnconfigured || (target && !isRecoverySupported)) return;
+    if (!choice || isAuthorizationUnavailable) return;
     setProxyUrl('');
     void sessions.startDefaultRoute(choice.id, target ? { ...target, verify: shouldVerify } : undefined);
   };
@@ -160,22 +169,13 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
     navigate(choice.pluginPageRoute);
   };
 
-  const copyValue = async (value?: string, successKey: MessageKey = 'oauth.link_copied') => {
-    if (!value) return;
-    if (await copyText(value)) {
-      toast.success(t(successKey));
-    } else {
-      toast.error(t('oauth.copy_failed'));
-    }
-  };
-
   const providerOptions = choices.map((candidate) => ({
     value: candidate.id,
     title: candidate.title,
     label: (
-      <span className="inline-flex items-center gap-2">
+      <span className="inline-flex min-w-0 items-center gap-2">
         <ProviderBrandIcon mark={candidate} size={18} />
-        <span>{candidate.title}</span>
+        <span className="truncate">{candidate.title}</span>
         <ProviderKindTag choice={candidate} />
       </span>
     ),
@@ -195,112 +195,93 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
         data-testid="oauth-connect-panel"
         data-oauth-card={selectedProviderId}
       >
-        {!choice ? (
-          <>
-            <div className={styles['field']}>
-              <label className={styles['field-label']} htmlFor="oauth-connect-provider">
-                {t('omc.connect_provider')}
-              </label>
-              <SearchSelect
-                label={t('omc.connect_provider')}
-                id="oauth-connect-provider"
-                disabled={Boolean(target)}
-                value={selectedProviderId}
-                placeholder={t('omc.connect_provider_placeholder')}
-                showSearch={{ optionFilterProp: 'title' }}
-                allowClear
-                options={providerOptions}
-                onChange={(value) => onSelectProvider((value ?? '').trim())}
-                style={{ width: '100%' }}
-              />
-            </div>
-
-            <div className={styles['provider-grid-section']}>
+        {!target && (
+          <Field
+            className="mb-0"
+            label={choice ? t('omc.connect_provider') : undefined}
+            htmlFor="oauth-connect-provider"
+          >
+            {!choice && (
               <SectionHeading title={t('oauth.providers_title')} count={choices.length} />
-              {groups.map((section) => (
-                <section key={section.group} className={styles['provider-group']} aria-labelledby={`oauth-group-${section.group}`}>
-                  <SectionHeading
-                    as="h4"
-                    level="label"
-                    id={`oauth-group-${section.group}`}
-                    title={t(GROUP_TITLES[section.group])}
-                    count={section.choices.length}
-                  />
-                  <div className={styles['provider-grid']}>
-                    {section.choices.map((candidate) => (
-                      <Tooltip
-                        key={candidate.id}
-                        title={candidate.isOmcPlugin ? t('plugin.badge_omc') : undefined}
-                        isFocusOnly
+            )}
+            <SearchSelect
+              label={t('omc.connect_provider')}
+              id="oauth-connect-provider"
+              aria-describedby={choice?.description ? 'oauth-provider-description' : undefined}
+              value={selectedProviderId}
+              placeholder={t('omc.connect_provider_placeholder')}
+              showSearch={{ optionFilterProp: 'title' }}
+              allowClear
+              clearLabel={t('af.clear_selection')}
+              options={providerOptions}
+              onChange={(value) => onSelectProvider((value ?? '').trim())}
+              style={{ width: '100%' }}
+            />
+            {choice?.description && (
+              <p id="oauth-provider-description" className={styles['connect-desc']}>{choice.description}</p>
+            )}
+          </Field>
+        )}
+
+        {!choice ? (
+          <div className={styles['provider-grid-section']}>
+            {groups.map((section) => (
+              <section key={section.group} className={styles['provider-group']} aria-labelledby={`oauth-group-${section.group}`}>
+                <SectionHeading
+                  as="h4"
+                  level="label"
+                  id={`oauth-group-${section.group}`}
+                  title={t(GROUP_TITLES[section.group])}
+                  count={section.choices.length}
+                />
+                <div className={styles['provider-grid']}>
+                  {section.choices.map((candidate) => (
+                    <Tooltip
+                      key={candidate.id}
+                      title={candidate.isOmcPlugin ? t('plugin.badge_omc') : undefined}
+                      isFocusOnly
+                    >
+                      <button
+                        type="button"
+                        className={styles['provider-tile']}
+                        data-oauth-card={candidate.id}
+                        onClick={() => onSelectProvider(candidate.id)}
                       >
-                        <button
-                          type="button"
-                          className={styles['provider-tile']}
-                          data-oauth-card={candidate.id}
-                          onClick={() => onSelectProvider(candidate.id)}
-                        >
-                          <BrandTile size={36}>
-                            <ProviderBrandIcon mark={candidate} size={22} />
-                          </BrandTile>
-                          <div className={styles['tile-copy']}>
-                            <div className={styles['tile-title-row']}>
-                              <span className={styles['tile-title']}>{candidate.title}</span>
-                              <ProviderKindTag choice={candidate} isCompact />
-                            </div>
-                            <span className={styles['tile-desc']} data-tip={candidate.description} data-tip-overflow="">
-                              {candidate.description}
-                            </span>
+                        <BrandTile size={36}>
+                          <ProviderBrandIcon mark={candidate} size={22} />
+                        </BrandTile>
+                        <div className={styles['tile-copy']}>
+                          <div className={styles['tile-title-row']}>
+                            <span className={styles['tile-title']}>{candidate.title}</span>
+                            <ProviderKindTag choice={candidate} isCompact />
                           </div>
-                        </button>
-                      </Tooltip>
-                    ))}
-                  </div>
-                </section>
-              ))}
-            </div>
-          </>
+                          <span className={styles['tile-desc']} data-tip={candidate.description} data-tip-overflow="">
+                            {candidate.description}
+                          </span>
+                        </div>
+                      </button>
+                    </Tooltip>
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
         ) : (
           <>
-            <div className={styles['field']}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <label className={styles['field-label']} htmlFor="oauth-connect-provider">
-                  {t('omc.connect_provider')}
-                </label>
-                {!target && <Button
-                  size="sm"
-                  variant="link"
-                  onClick={() => onSelectProvider('')}
-                  style={{ padding: 0 }}
-                >
-                  {t('omc.change_provider')}
-                </Button>}
-              </div>
-              <SearchSelect
-                label={t('omc.connect_provider')}
-                id="oauth-connect-provider"
-                disabled={Boolean(target)}
-                value={selectedProviderId}
-                placeholder={t('omc.connect_provider_placeholder')}
-                showSearch={{ optionFilterProp: 'title' }}
-                allowClear
-                options={providerOptions}
-                onChange={(value) => onSelectProvider((value ?? '').trim())}
-                style={{ width: '100%' }}
-              />
-            </div>
-
-            <div className={styles['connect-identity']}>
-              <BrandTile size={44}>
-                <ProviderBrandIcon mark={choice} size={28} />
-              </BrandTile>
-              <div className={styles['connect-copy']}>
-                <div className={styles['connect-title-row']}>
-                  <h3 className={styles['connect-title']}>{choice.title}</h3>
-                  <ProviderKindTag choice={choice} />
+            {target && (
+              <div className={styles['connect-identity']}>
+                <BrandTile size={44}>
+                  <ProviderBrandIcon mark={choice} size={28} />
+                </BrandTile>
+                <div className={styles['connect-copy']}>
+                  <div className={styles['connect-title-row']}>
+                    <h3 className={styles['connect-title']}>{choice.title}</h3>
+                    <ProviderKindTag choice={choice} />
+                  </div>
+                  <p className={styles['connect-desc']}>{isSuccess ? t('recovery.target', { name: target.name }) : choice.description}</p>
                 </div>
-                <p className={styles['connect-desc']}>{choice.description}</p>
               </div>
-            </div>
+            )}
 
             {claudeScope && (
               <div className={styles['scope-summary']} data-testid="claude-oauth-scope">
@@ -343,163 +324,103 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
               />
             )}
 
-            {target && <>
+            {target && !isSuccess && <>
               <Notice tone="info" title={t('recovery.target', { name: target.name })} description={t('recovery.target_hint')} />
               {!isRecoverySupported && <Notice tone="warning" title={t('recovery.upgrade_required')} />}
               <Checkbox checked={shouldVerify} disabled={isWaiting || session?.starting || !isRecoverySupported} onCheckedChange={(checked) => setShouldVerify(checked)}>
                 {t('recovery.verify_opt_in')}
               </Checkbox>
             </>}
-            {!isWaiting && !session?.starting && (
-              <div className={styles['field']}>
-                <div className={styles['field-heading']}>
-                  <label className={`${styles['field-label']} glyph-label`} htmlFor="oauth-connect-proxy">
-                    {t('oauth.session_proxy')}
-                  </label>
-                  <InfoHint content={t('oauth.session_proxy_hint')} target={t('oauth.session_proxy')} />
-                </div>
-                <SecretInput
-                  key={choice.id}
-                  id="oauth-connect-proxy"
-                  maxLength={4096}
-                  value={proxyUrl}
-                  onChange={(event) => setProxyUrl(event.target.value)}
-                />
-              </div>
-            )}
-            <div className={styles['connect-actions']}>
-              {isWaiting && (
-                <Button
-                  danger
-                  icon={<StopOutlined />}
-                  loading={session?.cancelling}
-                  onClick={() => void sessions.cancel(choice.id)}
-                >
-                  {t('oauth.cancel_session')}
-                </Button>
-              )}
-              <Button
-                variant="primary"
-                loading={session?.starting}
-                disabled={isWaiting || isStartBlocked || isGoogleUltraUnconfigured || (Boolean(target) && !isRecoverySupported)}
-                onClick={startAuthorization}
-                data-oauth-start={choice.id}
-              >
-                {target ? t('recovery.recover') : isSuccess ? t('oauth.login_another') : choice.loginLabel}
-              </Button>
-              {choice.pluginPageRoute && (
-                <Button
-                  disabled={sessions.activeProviders.length > 0}
-                  onClick={openPluginPage}
-                  data-plugin-connect={choice.id}
-                >
-                  {t('oauth.plugin_open_page')}
-                </Button>
-              )}
-              {isStartBlocked && (
-                <Button variant="link" data-oauth-default-route onClick={useDefaultRoute}>
-                  {t('oauth.use_default_route')}
-                </Button>
-              )}
-            </div>
-
-            {hasStarted && (
+            {(isWaiting || isError || isSuccess) && (
               <div className={styles['session-panel']}>
                 {session?.url && (
                   <div className={styles['step-card']}>
                     <div className={styles['step-header']}>
                       <span className={styles['step-number']}>1</span>
-                      <span className={styles['step-title']}>{t('oauth.open_auth_url')}</span>
+                      <span className={styles['step-title']}>{t('oauth.auth_link')}</span>
                     </div>
-                    <div className={styles['step-body']}>
-                      <div className={styles['auth-url-actions']}>
-                        {!isDemo && (
-                          <Button
-                            variant="primary"
-                            icon={<LinkOutlined />}
-                            onClick={() => window.open(session.url, '_blank', 'noopener,noreferrer')}
-                          >
-                            {t('oauth.open_link')}
-                          </Button>
-                        )}
-                        {isDemo && (
-                          <Button
-                            variant="primary"
-                            data-testid="oauth-sandbox-complete"
-                            loading={completingSandbox}
-                            disabled={completingSandbox || !isWaiting}
-                            onClick={() => {
-                              if (completingSandbox || !isWaiting) return;
-                              setCompletingSandbox(true);
-                              const stateToken = session.state ?? '';
-                              const callbackBase = choice.id === 'google-ultra'
-                                ? 'http://127.0.0.1:8787/oauth2callback'
-                                : 'http://localhost:1455/auth/callback';
-                              const callbackUrl = `${callbackBase}?code=sandbox-code&state=${encodeURIComponent(stateToken)}`;
-                              sessions.setCallbackUrl(choice.id, callbackUrl);
-                              void api.handleOAuthCallback({ provider: choice.id, redirect_url: callbackUrl })
-                                .then(() => sessions.check(choice.id))
-                                .catch((err: unknown) => toast.error(describeError(err)))
-                                .finally(() => setCompletingSandbox(false));
-                            }}
-                          >
-                            {t('oauth.sandbox_complete')}
-                          </Button>
-                        )}
-                        <Button icon={<CopyOutlined />} onClick={() => void copyValue(session.url)}>
-                          {t('oauth.copy_link')}
+                    <div className={styles['step-row']}>
+                      <div className={styles['copy-value']}>
+                        <code className={styles['auth-url']}>{session.url}</code>
+                        <CopyButton text={session.url} label={t('oauth.copy_link')} />
+                      </div>
+                      {!isDemo ? (
+                        <Button
+                          variant={isWaiting ? 'primary' : 'secondary'}
+                          icon={<ExternalLinkOutlined />}
+                          iconPlacement="end"
+                          onClick={() => window.open(session.url, '_blank', 'noopener,noreferrer')}
+                        >
+                          {t('oauth.open_auth_url')}
                         </Button>
-                      </div>
-                      <div className={styles['auth-url-box']}>
-                        <Textarea
-                          value={session.url}
-                          autoSize={{ minRows: 1, maxRows: 3 }}
-                          readOnly
-                          className={styles['url-textarea']}
-                        />
-                      </div>
+                      ) : (
+                        <Button
+                          variant="primary"
+                          data-testid="oauth-sandbox-complete"
+                          loading={completingSandbox}
+                          disabled={!isWaiting}
+                          onClick={() => {
+                            if (completingSandbox || !isWaiting) return;
+                            setCompletingSandbox(true);
+                            const stateToken = session.state ?? '';
+                            const callbackBase = choice.id === 'google-ultra'
+                              ? 'http://127.0.0.1:8787/oauth2callback'
+                              : 'http://localhost:1455/auth/callback';
+                            const callbackUrl = `${callbackBase}?code=sandbox-code&state=${encodeURIComponent(stateToken)}`;
+                            sessions.setCallbackUrl(choice.id, callbackUrl);
+                            void api.handleOAuthCallback({ provider: choice.id, redirect_url: callbackUrl })
+                              .then(() => sessions.check(choice.id))
+                              .catch((err: unknown) => toast.error(describeError(err)))
+                              .finally(() => setCompletingSandbox(false));
+                          }}
+                        >
+                          {t('oauth.sandbox_complete')}
+                        </Button>
+                      )}
                     </div>
                   </div>
                 )}
 
-                {flow === 'manual-callback' && choice.callback && (isWaiting || (isError && (!choice.requiresExplicitCancel || Boolean(session?.url)))) && (
+                {flow === 'manual-callback' && choice.callback && (isWaiting || (isError && session?.url)) && (
                   <div className={styles['step-card']}>
                     <div className={styles['step-header']}>
                       <span className={styles['step-number']}>2</span>
-                      <span className={styles['step-title']}>{t('oauth.callback_label')}</span>
+                      <label className={styles['step-title']} htmlFor="oauth-callback-url">{t('oauth.callback_label')}</label>
                     </div>
                     <div className={styles['step-body']}>
-                      <p className={styles['step-hint']}>
-                        {choice.callback.errorKeys.hintKey ? t(choice.callback.errorKeys.hintKey) : t('oauth.callback_hint')}
+                      <p className={styles['step-hint']} id="oauth-callback-hint">
+                        {t(choice.callback.errorKeys.hintKey ?? 'oauth.callback_hint')}
                       </p>
-                      <Textarea
-                        id="oauth-callback-url"
-                        data-oauth-callback-input
-                        value={session?.callbackUrl ?? ''}
-                        onChange={(event) => sessions.setCallbackUrl(choice.id, event.target.value)}
-                        placeholder={choice.callback.errorKeys.placeholderKey
-                          ? t(choice.callback.errorKeys.placeholderKey)
-                          : t('oauth.callback_placeholder')}
-                        autoSize={{ minRows: 2, maxRows: 4 }}
-                      />
-                      <div className={styles['callback-actions']}>
+                      <div className={styles['step-row']}>
+                        <Textarea
+                          id="oauth-callback-url"
+                          aria-describedby="oauth-callback-hint"
+                          data-oauth-callback-input
+                          readOnly={session?.callbackSubmitting}
+                          value={session?.callbackUrl ?? ''}
+                          onChange={(event) => sessions.setCallbackUrl(choice.id, event.target.value)}
+                          placeholder={t(choice.callback.errorKeys.placeholderKey ?? 'oauth.callback_placeholder')}
+                          autoSize={{ minRows: 1, maxRows: 4 }}
+                          autoComplete="off"
+                          autoCapitalize="off"
+                          spellCheck={false}
+                          monospace
+                        />
                         <Button
-                          variant="primary"
                           data-oauth-callback-submit
                           loading={session?.callbackSubmitting}
+                          disabled={session?.cancelling || !session?.callbackUrl.trim()}
                           onClick={() => void sessions.submitCallback(choice.id)}
                         >
                           {t('oauth.submit_callback_btn')}
                         </Button>
-                        {session?.callbackStatus === 'success' && (
-                          <StatusLabel tone="success">{t('oauth.callback_submitted')}</StatusLabel>
-                        )}
-                        {session?.callbackStatus === 'error' && (
-                          <StatusLabel tone="danger">
-                            {session.callbackError || t('oauth.callback_failed', { msg: '' })}
-                          </StatusLabel>
-                        )}
                       </div>
+                      {session?.callbackStatus === 'success' && (
+                        <StatusLabel tone="success">{t('oauth.callback_submitted')}</StatusLabel>
+                      )}
+                      {session?.callbackStatus === 'error' && (
+                        <p className="m-0 wrap-anywhere text-caption text-danger" role="alert">{session.callbackError}</p>
+                      )}
                     </div>
                   </div>
                 )}
@@ -512,17 +433,16 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
                     </div>
                     <div className={styles['step-body']}>
                       <p className={styles['step-hint']}>{t('oauth.device_flow_hint')}</p>
-                      {session.userCode && (
-                        <div className={styles['device-code-row']}>
-                          <span className={styles['device-code']} data-oauth-user-code>{session.userCode}</span>
-                          <Button icon={<CopyOutlined />} onClick={() => void copyValue(session.userCode, 'common.copied')}>
-                            {t('oauth.copy_code')}
-                          </Button>
-                        </div>
-                      )}
-                      <div className={styles['device-actions']}>
+                      <div className={styles['step-row']}>
+                        {session.userCode && (
+                          <div className={styles['copy-value']}>
+                            <code className={styles['device-code']} data-oauth-user-code>{session.userCode}</code>
+                            <CopyButton text={session.userCode} label={t('oauth.copy_code')} />
+                          </div>
+                        )}
                         <Button
                           loading={session.checkingDevice}
+                          disabled={session.cancelling}
                           onClick={() => void sessions.check(choice.id)}
                         >
                           {t('oauth.check_auth_status')}
@@ -537,8 +457,9 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
                     <div className={styles['status-waiting-box']}>
                       <Spinner size="sm" />
                       <div className={styles['waiting-copy']}>
-                        <span className={styles['waiting-title']}>{t('oauth.status_waiting_badge')}</span>
-                        <span className={styles['waiting-desc']}>{t('oauth.status_waiting')}</span>
+                        <span className={styles['waiting-title']}>
+                          {t(session.polling ? 'oauth.status_waiting_badge' : 'oauth.status_waiting')}
+                        </span>
                         {session?.error && (
                           <span className={styles['waiting-note']} data-oauth-status-read-failure>
                             {session.url ? t('oauth.status_unread', { msg: session.error }) : session.error}
@@ -552,46 +473,101 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
                           </span>
                         )}
                       </div>
+                      <Button
+                        danger
+                        size={isPhone ? 'default' : 'sm'}
+                        icon={<StopOutlined />}
+                        loading={session.cancelling}
+                        onClick={() => void sessions.cancel(choice.id)}
+                      >
+                        {t('oauth.cancel_session')}
+                      </Button>
                     </div>
                   )}
-                  {isSuccess && (
+                  {isSuccess && completionWarning && (
+                    <div className={styles['status-warning-box']}>
+                      <WarningOutlined aria-hidden />
+                      <span>{completionWarning}</span>
+                    </div>
+                  )}
+                  {isSuccess && !completionWarning && (
                     <div className={styles['status-success-box']}>
                       <CheckCircleOutlined className={styles['success-icon']} />
                       <div className={styles['success-copy']}>
                         <span className={styles['success-title']}>{t('oauth.status_success_badge')}</span>
-                        <span className={styles['success-desc']}>{t(target ? 'recovery.complete' : 'oauth.status_success')}</span>
-                      </div>
-                      <div className={styles['success-actions']}>
-                        <Button
-                          variant="primary"
-                          icon={<ArrowRightOutlined />}
-                          onClick={() => onViewCredentials(choice.id)}
-                        >
-                          {t('oauth.view_auth_files')}
-                        </Button>
+                        {target && <span className={styles['success-desc']}>{t('recovery.complete')}</span>}
                       </div>
                     </div>
                   )}
                   {isError && (
                     <div className={styles['status-error-box']}>
-                      <div className={styles['error-title-row']}>
-                        <CloseCircleOutlined className={styles['error-icon']} />
-                        <div className={styles['error-copy']}>
-                          <span className={styles['error-title']}>{t('oauth.status_failed')}</span>
-                          <span className={styles['error-desc']}>
-                            {t('oauth.status_error_badge', { msg: session?.error || '' })}
-                          </span>
-                        </div>
-                      </div>
-                      <div>
-                        <Button icon={<ReloadOutlined />} disabled={isStartBlocked} data-oauth-retry onClick={startAuthorization}>
-                          {t('common.retry')}
-                        </Button>
-                      </div>
+                      <CloseCircleOutlined aria-hidden />
+                      <span>{session.error || t('oauth.status_failed')}</span>
                     </div>
                   )}
                 </div>
               </div>
+            )}
+            {!isWaiting && (
+              <>
+                {!isRecoveryComplete && (
+                  <Field
+                    className="mb-0"
+                    label={t('oauth.session_proxy')}
+                    htmlFor="oauth-connect-proxy"
+                    hint={t('oauth.session_proxy_hint')}
+                  >
+                    <SecretInput
+                      key={choice.id}
+                      id="oauth-connect-proxy"
+                      placeholder={t('cfg.proxy_url_placeholder')}
+                      inputMode="url"
+                      maxLength={4096}
+                      disabled={session?.starting}
+                      value={proxyUrl}
+                      onChange={(event) => setProxyUrl(event.target.value)}
+                    />
+                  </Field>
+                )}
+                <div className={styles['connect-actions']}>
+                  {choice.pluginPageRoute && (
+                    <Button
+                      disabled={sessions.activeProviders.length > 0}
+                      onClick={openPluginPage}
+                      data-plugin-connect={choice.id}
+                    >
+                      {t('oauth.plugin_open_page')}
+                    </Button>
+                  )}
+                  {isStartBlocked && (
+                    <Button data-oauth-default-route disabled={isAuthorizationUnavailable} onClick={useDefaultRoute}>
+                      {t('oauth.use_default_route')}
+                    </Button>
+                  )}
+                  {!isRecoveryComplete && (
+                    <Button
+                      variant={isSuccess ? 'secondary' : 'primary'}
+                      icon={isError ? <ReloadOutlined /> : undefined}
+                      loading={session?.starting}
+                      disabled={isStartBlocked || isAuthorizationUnavailable}
+                      onClick={startAuthorization}
+                      data-oauth-start={choice.id}
+                    >
+                      {startLabel}
+                    </Button>
+                  )}
+                  {isSuccess && (
+                    <Button
+                      variant="primary"
+                      icon={<ArrowRightOutlined />}
+                      iconPlacement="end"
+                      onClick={() => onViewCredentials(choice.id)}
+                    >
+                      {t('omc.view_credentials')}
+                    </Button>
+                  )}
+                </div>
+              </>
             )}
           </>
         )}

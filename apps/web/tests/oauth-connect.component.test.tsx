@@ -80,6 +80,8 @@ it('logs in from a plugin with a management page, completes polling and keeps na
     shouldFail = true;
     await act(async () => { fireEvent.click(start()!); });
     expect(session().status).toBe('error');
+    expect(session().url).toBeUndefined();
+    expect(callback()).toBeNull();
     expect(surface.baseElement.textContent).toContain('Plugin login unavailable');
   } finally {
     surface.unmount();
@@ -87,19 +89,23 @@ it('logs in from a plugin with a management page, completes polling and keeps na
   }
 });
 
-it('submits an ephemeral proxy once and keeps provider sessions independent across minimizing', async () => {
+it('keeps proxy drafts separate per sign-in and requires reentry or an explicit default route after failure', async () => {
   const proxyURL = 'http://operator:proxy-pass@proxy.example.test:8080';
   const server = installOmcApi();
-  server.on('POST', '/management/oauth/start', request => ({ url: 'https://auth.example.test/authorize', state: (request.body as { provider: string }).provider }));
+  server.on('POST', '/management/oauth/start', request => {
+    const { provider, proxy_url } = request.body as { provider: string; proxy_url?: string };
+    if (provider === 'codex' && proxy_url) return json({ code: 'invalid_oauth_proxy' }, 400);
+    return { url: 'https://auth.example.test/authorize', state: provider };
+  });
   server.on('GET', '/management/oauth/status', () => ({ status: 'wait' }));
   const surface = renderWithOmc(<ConnectWorkspace />, { route: '/omc/oauth-management', isStrict: true });
-  const input = () => surface.baseElement.querySelector<HTMLInputElement>('#oauth-connect-proxy')!;
+  const proxyLabel = makeT('en')('oauth.session_proxy');
+  const input = () => screen.getByLabelText<HTMLInputElement>(proxyLabel, { selector: 'input' });
   const start = () => surface.baseElement.querySelector<HTMLButtonElement>('[data-oauth-start]')!;
   try {
-    await waitFor(() => expect(input()).toBeTruthy());
     fireEvent.change(input(), { target: { value: proxyURL } });
     fireEvent.click(screen.getByTestId('other-provider'));
-    await waitFor(() => expect(input().value).toBe(''));
+    expect(input().value).toBe('');
     fireEvent.change(input(), { target: { value: proxyURL } });
     fireEvent.click(start());
     await waitFor(() => expect(server.writes('/management/oauth/start').map(request => request.body)).toEqual([{ provider: 'anthropic', proxy_url: proxyURL }]));
@@ -107,9 +113,16 @@ it('submits an ephemeral proxy once and keeps provider sessions independent acro
     fireEvent.click(screen.getByTestId('minimize'));
     fireEvent.click(screen.getByTestId('other-provider'));
     fireEvent.click(screen.getByTestId('reopen'));
-    await waitFor(() => expect(input().value).toBe(''));
+    expect(input().value).toBe('');
+    fireEvent.change(input(), { target: { value: proxyURL } });
     fireEvent.click(start());
-    await waitFor(() => expect(server.writes('/management/oauth/start').map(request => request.body)).toEqual([{ provider: 'anthropic', proxy_url: proxyURL }, { provider: 'codex' }]));
+    await waitFor(() => expect(JSON.parse(screen.getByTestId('sessions').textContent!).codex.status).toBe('error'));
+    expect(input().value).toBe('');
+    expect(start().disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: makeT('en')('oauth.use_default_route') }));
+    await waitFor(() => expect(server.writes('/management/oauth/start').map(request => request.body)).toEqual([
+      { provider: 'anthropic', proxy_url: proxyURL }, { provider: 'codex', proxy_url: proxyURL }, { provider: 'codex' },
+    ]));
     expect(screen.getByTestId('sessions').textContent).not.toContain(proxyURL);
     expect(JSON.stringify(server.state.preferences)).not.toContain(proxyURL);
   } finally { surface.unmount(); }
@@ -291,6 +304,27 @@ it('keeps a refused cancellation waiting and says so', async () => {
   } finally { surface.unmount(); }
 });
 
+it('unlocks a pending callback after cancellation fails and the callback settles', async () => {
+  const server = installOmcApi();
+  server.on('POST', '/management/oauth/start', () => ({ url: 'https://auth.example.test/authorize', state: 'codex-login' }));
+  server.on('GET', '/management/oauth/status', () => ({ status: 'wait' }));
+  server.on('DELETE', '/management/oauth/session', () => json({ error: 'Cancel failed' }, 502));
+  let finish!: (response: Response) => void;
+  server.on('POST', '/management/oauth/callback', () => new Promise<Response>((resolve) => { finish = resolve; }));
+  const surface = renderWithOmc(<BuiltinConnectWorkspace initialProviderId="codex" />, { route: '/omc/oauth-management' });
+  try {
+    await act(async () => { fireEvent.click(surface.baseElement.querySelector('[data-oauth-start="codex"]')!); });
+    const callback = surface.baseElement.querySelector<HTMLTextAreaElement>('[data-oauth-callback-input]')!;
+    fireEvent.change(callback, { target: { value: 'http://localhost:1455/auth/callback?code=first&state=codex-login' } });
+    await act(async () => { fireEvent.click(surface.baseElement.querySelector('[data-oauth-callback-submit]')!); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: makeT('en')('oauth.cancel_session') })); });
+    expect(callback.readOnly).toBe(true);
+    await act(async () => { finish(json({ completed: true })); });
+    expect(callback.readOnly).toBe(false);
+    expect(JSON.parse(screen.getByTestId('sessions').textContent!).codex.status).toBe('waiting');
+  } finally { surface.unmount(); }
+});
+
 it('shows the active Claude OAuth scope in the connect drawer without adding a toggle there', async () => {
   const t = makeT('en');
   const server = installOmcApi();
@@ -347,9 +381,12 @@ function BuiltinConnectWorkspace({
   const [isOpen, setIsOpen] = React.useState(true);
   const [providerId, setProviderId] = React.useState(initialProviderId);
   const sessions = useOAuthSessions(choices);
+  const [completionWarning, setCompletionWarning] = React.useState<string>();
   return <>
+    <button data-testid="refresh-failed" onClick={() => setCompletionWarning(makeT('en')('omc.oauth_success_refresh_failed'))} />
     <output data-testid="sessions">{JSON.stringify(sessions.states)}</output>
     <OAuthConnectPanel
+      completionWarning={completionWarning}
       recoveryTarget={recovery}
       isRecoverySupported={Boolean(recovery)}
       open={isOpen}
@@ -362,6 +399,26 @@ function BuiltinConnectWorkspace({
     />
   </>;
 }
+
+it('keeps a late credential refresh warning visible after the completed session resets', async () => {
+  vi.useFakeTimers();
+  const server = installOmcApi();
+  server.on('POST', '/management/oauth/start', () => ({ url: 'https://auth.example.test/authorize', state: 'codex-login' }));
+  server.on('GET', '/management/oauth/status', () => ({ status: 'ok' }));
+  const surface = renderWithOmc(<BuiltinConnectWorkspace initialProviderId="codex" />, { route: '/omc/oauth-management' });
+  try {
+    await act(async () => { fireEvent.click(surface.baseElement.querySelector('[data-oauth-start="codex"]')!); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000 + 9900); });
+    expect(JSON.parse(screen.getByTestId('sessions').textContent!).codex.status).toBe('success');
+    fireEvent.click(screen.getByTestId('refresh-failed'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(JSON.parse(screen.getByTestId('sessions').textContent!).codex.status).toBe('idle');
+    expect(screen.getByText(makeT('en')('omc.oauth_success_refresh_failed'))).toBeTruthy();
+  } finally {
+    surface.unmount();
+    vi.useRealTimers();
+  }
+});
 
 it('runs GitHub Copilot device sign-in from the picker and supports targeted device recovery', async () => {
   vi.useFakeTimers();
@@ -493,7 +550,7 @@ it('uses an icon-only OMC mark tag on OAuth picker tiles and keeps the full labe
     expect(communityTile.querySelector('[data-plugin-origin]')).toBeNull();
     expect(communityTile.textContent).toContain(t('oauth.plugin_tag'));
 
-    // Selecting the OMC tile opens the single-provider header and select value with the full origin label.
+    // The selected provider keeps the full origin label.
     await act(async () => { fireEvent.click(omcTile); });
     const badges = [...surface.baseElement.querySelectorAll<HTMLElement>('[data-plugin-origin="omc"]')];
     expect(badges.length).toBeGreaterThan(0);
@@ -549,7 +606,11 @@ it('guides operators to Config when Google AI Ultra settings are missing and run
     provider: 'google-ultra',
     flow: 'redirect',
   }));
-  server.on('POST', '/management/oauth/callback', () => ({ status: 'ok', completed: true }));
+  server.on('GET', '/management/oauth/status', () => ({ status: 'wait' }));
+  server.on('POST', '/management/oauth/callback', ({ body }) =>
+    (body as { redirect_url: string }).redirect_url.includes('code=expired')
+      ? json({ error: 'Authorization code expired' }, 400)
+      : { status: 'ok', completed: true });
 
   const configuredSurface = renderWithOmc(<BuiltinConnectWorkspace initialProviderId="google-ultra" />, {
     route: '/omc/oauth-management',
@@ -572,9 +633,14 @@ it('guides operators to Config when Google AI Ultra settings are missing and run
     await act(async () => { fireEvent.click(submitBtn); });
     expect(server.writes('/management/oauth/callback')).toHaveLength(0);
 
-    // A matching loopback callback submits to CPA and completes the session.
+    // A rejection belongs to the submitted URL, not the replacement being edited.
     const validCallback = 'http://127.0.0.1:8787/oauth2callback?code=c1&state=ultra-st-1';
+    fireEvent.change(callbackInput, { target: { value: validCallback.replace('code=c1', 'code=expired') } });
+    await act(async () => { fireEvent.click(submitBtn); });
+    expect(session().callbackStatus).toBe('error');
     fireEvent.change(callbackInput, { target: { value: validCallback } });
+    expect(session().callbackStatus).toBeUndefined();
+    expect(session().callbackError).toBeUndefined();
     await act(async () => { fireEvent.click(submitBtn); });
     expect(server.writes('/management/oauth/callback').at(-1)?.body).toEqual({
       provider: 'google-ultra',

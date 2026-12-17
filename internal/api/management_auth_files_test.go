@@ -16,6 +16,7 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/auth"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/config"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
@@ -198,7 +199,7 @@ func TestManagementAuthFilesFacadeProjectsAndForwards(t *testing.T) {
 				if value, ok := forwarded["note"].(string); ok {
 					runtimeNote = value
 				}
-				for _, key := range []string{"prefix", "proxy_url", "expired", "disable_cooling", "websockets", "using_api", "excluded_models"} {
+				for _, key := range []string{"priority", "weight", "prefix", "proxy_url", "expired", "disable_cooling", "websockets", "using_api", "excluded_models"} {
 					if value, ok := forwarded[key]; ok {
 						safeFields[key] = value
 					}
@@ -525,6 +526,93 @@ func TestManagementAuthFileFieldsPatchRequiresReadback(t *testing.T) {
 	if !strings.Contains(string(raw), "priority") {
 		t.Fatalf("unverified patch did not identify the field: %s", raw)
 	}
+	response, raw = doJSON(t, client, http.MethodPatch, baseURL+"/omc/api/v1/management/auth-files/fields",
+		`{"name":"test.json","auth_index":"idx-1","headers":{"X-Route":"not-persisted"}}`)
+	if response.StatusCode != http.StatusBadGateway || !strings.Contains(string(raw), "headers") || strings.Contains(string(raw), "not-persisted") {
+		t.Fatalf("unverified header patch = %d %s", response.StatusCode, raw)
+	}
+	// The list reports both values as 1, but neither is present in the downloaded file.
+	for _, field := range []string{"priority", "weight"} {
+		body := fmt.Sprintf(`{"name":"test.json","auth_index":"idx-1","%s":1,"headers":{"X-Remove":""}}`, field)
+		response, raw = doJSON(t, client, http.MethodPatch, baseURL+"/omc/api/v1/management/auth-files/fields", body)
+		if response.StatusCode != http.StatusBadGateway || !strings.Contains(string(raw), field) {
+			t.Errorf("missing saved %s = %d %s", field, response.StatusCode, raw)
+		}
+	}
+}
+
+func TestAuthFileSchedulingAndHeaderProjection(t *testing.T) {
+	t.Parallel()
+	fields, err := projectManagementAuthFileSafeFields("test.json", []byte(`{
+		"priority":null,"weight":0,"headers":{"X-Route":"east","X-Unused":null,"Authorization":"private-value"}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fields.Priority != nil || fields.Weight == nil || *fields.Weight != 0 {
+		t.Errorf("expected unset priority and explicit zero weight, got %s", wire)
+	}
+	if !strings.Contains(string(wire), `"header_names":["Authorization","X-Route"]`) || strings.Contains(string(wire), "private-value") || strings.Contains(string(wire), "east") {
+		t.Errorf("expected only header names in safe fields, got %s", wire)
+	}
+	for _, tc := range []struct {
+		body string
+		want string
+	}{
+		{`{"priority":null}`, ""},
+		{`{"priority":0}`, "priority"},
+		{`{"headers":{"X-Route":" east ","X-Removed":""}}`, ""},
+		{`{"headers":{"X-Route":"west"}}`, "headers"},
+		{`{"headers":{"X-Route":""}}`, "headers"},
+		{`{"headers":null}`, "headers"},
+	} {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(tc.body), &raw); err != nil {
+			t.Fatal(err)
+		}
+		patch, err := normalizeManagementAuthFileFields(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !managementAuthFileNeedsSafeReadback(patch) {
+			t.Errorf("expected a saved file read for %s", tc.body)
+		}
+		if got := managementAuthFileFieldMismatch(patch, management.AuthFile{}, fields); got != tc.want {
+			t.Errorf("mismatch for %s = %q, want %q", tc.body, got, tc.want)
+		}
+	}
+}
+
+func TestAuthFileProjectionPreservesUnrelatedFields(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		input    string
+		priority *int
+		weight   *int64
+	}{
+		{`{"prefix":"team","priority":""}`, nil, nil},
+		{`{"prefix":"team","priority":1.0}`, new(1), nil},
+		{`{"prefix":"team","priority":" 0 "}`, new(0), nil},
+		{`{"prefix":"team","weight":""}`, nil, new(int64(1))},
+		{`{"prefix":"team","weight":" 0 "}`, nil, new(int64(0))},
+		{`{"prefix":"team","weight":"bad"}`, nil, nil},
+		{`{"prefix":"team","weight":true}`, nil, nil},
+		{`{"prefix":"team","headers":"unused"}`, nil, nil},
+	} {
+		fields, err := projectManagementAuthFileSafeFields("test.json", []byte(tc.input))
+		if err != nil {
+			t.Errorf("%s: %v", tc.input, err)
+			continue
+		}
+		weightMatches := (fields.Weight == nil) == (tc.weight == nil) && (fields.Weight == nil || *fields.Weight == *tc.weight)
+		if fields.Prefix != "team" || !equalOptionalInt(fields.Priority, tc.priority) || !weightMatches {
+			t.Errorf("%s: unexpected prefix, priority, or weight", tc.input)
+		}
+	}
 }
 
 func TestManagementAuthFilesFacadeGuardrails(t *testing.T) {
@@ -551,6 +639,8 @@ func TestManagementAuthFilesFacadeGuardrails(t *testing.T) {
 		{http.MethodPost, base + "?name=valid.json", `null`, http.StatusBadRequest},
 		{http.MethodPatch, base + "/fields", `{"name":"a.json","api_key":"nope"}`, http.StatusBadRequest},
 		{http.MethodPatch, base + "/fields", `{"name":"a.json","priority":"fast"}`, http.StatusBadRequest},
+		{http.MethodPatch, base + "/fields", `{"name":"a.json","headers":{"Invalid Name":"value"}}`, http.StatusBadRequest},
+		{http.MethodPatch, base + "/fields", `{"name":"a.json","headers":{"X-Route":"a\r\nb"}}`, http.StatusBadRequest},
 		{http.MethodPatch, base + "/fields", `{"name":"a.json","note":123}`, http.StatusBadRequest},
 		{http.MethodPatch, base + "/fields", `{"name":"a.json"}`, http.StatusBadRequest},
 		{http.MethodPatch, base + "/status", `{"name":"a.json"}`, http.StatusBadRequest},

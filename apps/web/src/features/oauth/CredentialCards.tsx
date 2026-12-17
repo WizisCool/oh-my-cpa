@@ -50,11 +50,7 @@ import styles from './CredentialCards.module.css';
  * the list's two tracks; and a foot with the state on the left and the tools on the right. A card
  * opens the credential's details.
  */
-export function CredentialCards({ groups, pluginLogos, selectedKeys, isSelecting, nowMS, actions, pageSelection }: CredentialViewProps & {
-  /** The selection of every credential on the page, held above the grid. */
-  pageSelection?: React.ReactNode;
-}) {
-  const t = useT();
+export function CredentialCards({ groups, pluginLogos, selectedKeys, isSelecting, nowMS, actions }: CredentialViewProps) {
   // Each card carries its provider's name: with the sections gone, the mark is the only sign of it.
   const entries = React.useMemo(
     () => groups.flatMap((group) => group.records.map((record) => ({ record, providerName: group.title }))),
@@ -62,15 +58,7 @@ export function CredentialCards({ groups, pluginLogos, selectedKeys, isSelecting
   );
   const keys = React.useMemo(() => entries.map(({ record }) => record.key), [entries]);
   return (
-    <div className={styles.cards} data-selecting={isSelecting || undefined}>
-      {pageSelection && (
-        // Held in place out of a choice, so starting or ending one never moves the cards.
-        <div className={styles['page-select']}>
-          {pageSelection}
-          <span aria-hidden="true">{t('omc.fleet_select_page')}</span>
-        </div>
-      )}
-      <div className={styles.grid} data-testid="oauth-credential-section" data-provider="all">
+    <div className={styles.cards} data-selecting={isSelecting || undefined} data-testid="oauth-credential-section" data-provider="all">
       <FilterTransition itemKeys={keys}>
         {entries.map(({ record, providerName }) => (
           <CredentialCard
@@ -85,7 +73,6 @@ export function CredentialCards({ groups, pluginLogos, selectedKeys, isSelecting
           />
         ))}
       </FilterTransition>
-      </div>
     </div>
   );
 }
