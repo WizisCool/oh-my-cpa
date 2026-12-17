@@ -250,13 +250,14 @@
      raised popover fill in the dark palettes. */
   --float-rule: color-mix(in srgb, var(--fg) 10%, transparent);
   /* The type scale. Six sizes named by role, and nothing between them; 12px is the floor.
-     `TEXT` in `theme/typography.ts` carries the same numbers to charts, canvas and editors.
-       caption  12  footnotes and metadata, table heads, tags, axis labels, field help
-       body     13  the reading size: prose, controls, table cells, menus (the body's own)
-       title    16  a dialog's, drawer's or sheet's title; a section heading inside a page
-       heading  20  a page's title
-       figure   24  a headline reading (KPI and stat tiles); a standalone screen's title
-       display  32  a hero figure: the dashboard's headline KPIs
+     `TEXT` in `theme/typography.ts` carries the same numbers to canvas painters and the editor.
+     The second column is the large optical tier (below the root rule), for a 2K or wider screen.
+       caption  12 / 13  footnotes and metadata, table heads, tags, axis labels, field help
+       body     13 / 14  the reading size: prose, controls, table cells, menus (the body's own)
+       title    16 / 17  a dialog's, drawer's or sheet's title; a section heading inside a page
+       heading  20 / 22  a page's title
+       figure   24 / 26  a headline reading (KPI and stat tiles); a standalone screen's title
+       display  32 / 34  a hero figure: the dashboard's headline KPIs
      Three weights: 400 for reading, 500 for a label that must hold its own beside a value
      or a selected control, 600 for titles and headline figures. Nothing is bold beyond 600.
      Leading: tight for titles and figures, normal for interface text, relaxed for paragraphs
@@ -414,14 +415,19 @@
      becomes the screen). Full-height pages subtract both edges so they fit `.app-content`
      without creating a spurious 16px outer scroll range. */
   --app-body-inset: 8px;
-  /* The page frame every console page and the top bar share (docs/dev/design.md, Page frame).
-     The gutter grows with the window - 32px on a laptop, 48px on a 2K or wider screen - so the
-     margin keeps its proportion to the panel instead of thinning into a hairline at 2560px. The
-     content inside the gutters fills the panel up to `--page-max`, the measure past which a row
-     of a table or a band of tiles stops being one line the eye can run along; only a screen wider
-     than that (an ultrawide) shows the frame centred, with the top bar centred on the same axis. */
-  --page-gutter: clamp(32px, 1.25vw + 14px, 48px);
-  --page-max: 2240px;
+  /* The page frame every console page and the top bar share (docs/dev/design.md, Page frame): a
+     gutter, and a measure the content fills before it centres in the panel. The measure is the
+     width a row of tiles, a table row or a band of figures can run before the eye loses the line
+     from its first column to its last; past it a wider window adds air on both sides, never
+     longer rows. Two pages read another measure on the same axis (`.terminal-page.is-form`,
+     `.is-wide`): a page of one-line preferences takes the form measure, so a label and its
+     control stay within one glance, and the request list, whose dozen columns each hold a whole
+     value, takes the wide one. The measures grow with the large optical tier in the type scale's
+     own proportion, so a row holds the same number of characters on every screen. */
+  --page-gutter: 32px;
+  --page-max: 1440px;
+  --page-form-max: 920px;
+  --page-wide-max: 1760px;
   /* Shared duration steps for CSS transitions and the runtime motion tokens in `themeConfig.ts`. */
   --motion-fast: 120ms;
   --motion-base: 180ms;
@@ -456,6 +462,28 @@
 @media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 2dppx) {
   :root {
     --hairline: 0.5px;
+  }
+}
+
+/* The large optical tier (`LARGE_TIER_QUERY` in `theme/typography.ts`, docs/dev/design.md,
+   Optical scale). A window this wide is a desktop screen of about 2K or more at 100% scaling: its
+   pixels are smaller than a 1080p monitor's and it is read from arm's length, so the 13px reading
+   size reads a step smaller there than on a laptop. Every step of the type scale takes about a
+   thirteenth more, on whole pixels so nothing renders between two sizes, and the page measures
+   grow by the same ratio so the lines keep their length in characters. Controls keep their
+   heights: 14px text in a 32px control is the conventional desktop pairing, and a taller control
+   would move every row and toolbar built on the 32px line. */
+@media (min-width: 2200px) {
+  :root {
+    --text-caption: 13px;
+    --text-body: 14px;
+    --text-title: 17px;
+    --text-heading: 22px;
+    --text-figure: 26px;
+    --text-display: 34px;
+    --page-max: 1552px;
+    --page-form-max: 992px;
+    --page-wide-max: 1896px;
   }
 }
 
@@ -1001,13 +1029,16 @@ a[data-slot='button'][data-variant='primary'] { color: var(--primary-on); }
 h1, h2, h3, h4 { font-family: inherit; }
 [data-slot="panel-body"] { padding: 20px; }
 
-/* A page fills the frame: the cap is the content's, so the gutters stay outside it and a capped
-   page's edges still sit on the top bar's axis. */
+/* A page stands on the frame: its content runs to the measure and then centres, with the gutters
+   outside it, so its title and last action sit under the top bar's two ends. A page of another
+   kind reads another declared measure on the same axis, never a width of its own. */
 .terminal-page {
   max-width: calc(var(--page-max) + var(--page-gutter) * 2);
   margin: 0 auto;
   padding: 32px var(--page-gutter) 48px;
 }
+.terminal-page.is-form { --page-max: var(--page-form-max); }
+.terminal-page.is-wide { --page-max: var(--page-wide-max); }
 /* The title row is pinned to the top and drawn at the action row's height, so every page's title
    lands on the same line whether or not a subtitle follows it. Aligned to the bottom, a page
    with a subtitle lifted its title six pixels above one without, and moving between them jumped. */
@@ -3036,6 +3067,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   gap: var(--config-gap);
   align-items: start;
 }
+.placeholder-workbench > :nth-child(2) { max-width: var(--config-column); }
 /* The loaded workbench's third track is the card outline; the frame keeps it as empty room so the
    cards' placeholders already stand where the cards will. */
 @container config-page (min-width: 1416px) {
@@ -3299,11 +3331,12 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   container: config-page / inline-size;
   --config-toolbar-height: 63px;
   /* The workbench's tracks (`config.css`), read by the loaded page and its loading frame alike:
-     the two rails, the gaps beside them and the settings column's measure. `cqi` resolves against
-     this page wherever the tracks are used, so the rails widen a little with the frame. */
-  --config-rail: clamp(216px, 12cqi, 280px);
-  --config-gap: clamp(32px, 2.2cqi, 48px);
-  --config-column: 1360px;
+     the two rails, the gaps beside them and the settings column, which is a form and so takes the
+     form measure. With the card outline as the third track, rail, gap, column, gap and rail fill
+     the frame's measure, the column centred between the rails. */
+  --config-rail: 216px;
+  --config-gap: 32px;
+  --config-column: var(--page-form-max);
   /* With the toolbar's own 14px, the title lands on the 32px line every other page's does. */
   padding: 18px var(--page-gutter) 48px;
 }
@@ -3673,25 +3706,12 @@ label.settings-toggle-title,
 }
 
 /* ── OMC settings page ─────────────────────────────────────────────────────
-   A page of one-line preferences is read top to bottom like a form, so a row never grows past a
-   reading measure: across a whole 2K frame a label and its control would sit a screen apart. On a
-   laptop the page is one column across the frame, standing on the top bar's edges like every other
-   page; once the frame holds two columns of at least ~640px (a 1080p or wider screen) the groups
-   split into two - behaviour and data on the leading column, look and navigation on the trailing
-   one - in the page's own reading order, so the single column reads exactly as the pair does. The
-   groups are the config panel's own, with the group's name lifted out of the enclosure into a
-   caption above it - the caption names the section, the enclosure holds its settings, and nothing
-   inside the card competes with the rows. */
-.omc-settings-page { container: omc-settings / inline-size; }
-.omc-settings-column { min-width: 0; }
-@container omc-settings (min-width: 1320px) {
-  .omc-settings-columns {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 32px;
-    align-items: start;
-  }
-}
+   A page of one-line preferences is read top to bottom like a form, so it is one column at the
+   form measure (`is-form`) rather than the frame: across a wide row a label and its control sat a
+   screen apart, and two columns of groups turned one downward read into a zigzag. The groups are
+   the config panel's own, with the group's name lifted out of the enclosure into a caption above
+   it - the caption names the section, the enclosure holds its settings, and nothing inside the
+   card competes with the rows. */
 .omc-settings-group { margin-bottom: 28px; }
 .omc-settings-group > .settings-group-head { padding: 0 2px 8px; border: 0; }
 .omc-settings-group > .settings-group-head .section-head-title { color: var(--fg-2); font-size: var(--text-body); font-weight: 500; }

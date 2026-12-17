@@ -845,7 +845,7 @@ export const UsageEventsPage: React.FC = () => {
   if (isExportOpen && !hasOpenedExport) setHasOpenedExport(true);
 
   return (
-    <div ref={pageRef} className="terminal-page usage-events-page request-events-page">
+    <div ref={pageRef} className="terminal-page is-wide usage-events-page request-events-page">
       <RequestCollapsibleHeader collapse={collapse} pageRef={pageRef}>
         <div className="request-header-content">
           <header className="terminal-page-head">

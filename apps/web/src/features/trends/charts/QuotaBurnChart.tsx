@@ -24,7 +24,6 @@ import dayjs from '../../../shared/utils/time';
 import { useTimeZone } from '../../../shared/utils/TimeZoneProvider';
 import { useT } from '../../../shared/i18n';
 import { useTheme } from '../../../shared/theme/ThemeContext';
-import { TEXT } from '../../../shared/theme/typography';
 import { useTokenDisplayStyle } from '../../../shared/types/tokenDisplayContext';
 import { formatTokens } from '../../../shared/types/tokenDisplay';
 import {
@@ -251,7 +250,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
         stroke={theme.palette.danger}
         strokeOpacity={0.7}
         strokeDasharray="5 4"
-        label={{ value: t('trends.quota.limit_line'), position: 'right', fill: theme.palette.danger, fontSize: TEXT.caption }}
+        label={{ value: t('trends.quota.limit_line'), position: 'right', fill: theme.palette.danger }}
       />
       <Area
         dataKey="actualShown"
@@ -337,7 +336,6 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
                   stroke={theme.palette.bg}
                   strokeWidth={4}
                   paintOrder="stroke"
-                  fontSize={TEXT.caption}
                 >
                   {nowLabel}
                 </text>
@@ -380,7 +378,6 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
                 stroke={theme.palette.bg}
                 strokeWidth={3}
                 paintOrder="stroke"
-                fontSize={TEXT.caption}
                 fontWeight={600}
               >
                 {t('trends.quota.exhaust_marker', { at: timeLabel })}
@@ -409,7 +406,6 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
                 y={vy + dy}
                 textAnchor="start"
                 fill={theme.palette.warn}
-                fontSize={TEXT.caption}
                 fontWeight={600}
               >
                 {formatPercent(projectedEndPercent, 0)}

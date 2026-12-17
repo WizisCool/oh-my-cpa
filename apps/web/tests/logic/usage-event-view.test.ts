@@ -1648,6 +1648,12 @@ test('usage event timing, transport, fast tier, columns, and scales', () => {
   // With the model hidden no data column is elastic, so the trailing chevron track absorbs spare
   // width and the chevron stays anchored to the right edge.
   assert.ok(buildGridTemplateColumns({}, LIST_GRID_CHROME, new Set(['model'])).endsWith('minmax(14px, 1fr)'));
+  // On the large optical tier every track is drawn at the caption step's ratio (13/12), whole
+  // pixels, after the standard-scale clamp; the model stays the remainder.
+  const largeGrid = buildGridTemplateColumns({ provider: 9999 }, LIST_GRID_CHROME, undefined, undefined, 13 / 12);
+  assert.ok(largeGrid.startsWith('22px 117px 82px 520px minmax(173px, 1fr) '), largeGrid);
+  assert.ok(largeGrid.endsWith(' 15px'));
+  assert.equal(buildGridTemplateColumns({}, SHEET_GRID_CHROME, undefined, undefined, 1), sheetGrid);
 
   // computeGridMinWidth: fixed defaults + the model's minimum + the two fixed tracks + 13 gaps + inline padding
   // 108 + 76 + 168 + 160 + 92 + 92 + 92 + 120 + 64 + 60 + 128 + 112 = 1272; selection 20 + chevron 14 = 34;

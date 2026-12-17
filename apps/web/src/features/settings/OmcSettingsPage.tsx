@@ -183,144 +183,137 @@ export const OmcSettingsPage: React.FC = () => {
   const isPreviewingOtherMode = previewMode !== undefined && previewMode !== resolveModePreference(modePreference, systemMode);
 
   return (
-    <div className="terminal-page omc-settings-page">
+    <div className="terminal-page is-form omc-settings-page">
       <PageHeader title={t('omc.title')} />
 
-      {/* Behaviour and data lead, look and navigation follow: one column on a narrower frame,
-          the two side by side once the frame is wide (`.omc-settings-columns` in index.css). */}
-      <div className="omc-settings-columns">
-        <div className="omc-settings-column">
-          <SettingsGroup title={t('omc.section_display')}>
-            <SettingRow
-              label={t('omc.timezone')}
-              hint={t('omc.timezone_desc')}
-              control={<TimeZoneSelect value={timezone.value} serverTimezone={timezone.server} onChange={(zone) => { void timezone.set(zone === timezone.server ? '' : zone); }} />}
+      <SettingsGroup title={t('omc.section_display')}>
+        <SettingRow
+          label={t('omc.timezone')}
+          hint={t('omc.timezone_desc')}
+          control={<TimeZoneSelect value={timezone.value} serverTimezone={timezone.server} onChange={(zone) => { void timezone.set(zone === timezone.server ? '' : zone); }} />}
+        />
+        <CurrencySettings />
+        <SettingRow
+          label={t('omc.token_style')}
+          hint={t('omc.token_style_desc')}
+          control={
+            <Segmented
+              value={style}
+              options={tokenStyleOptions}
+              onChange={(next) => setStyle(next as TokenNumberStyle)}
+              aria-label={t('omc.token_style')}
+              vertical={isNarrow}
+              block={isNarrow}
             />
-            <CurrencySettings />
-            <SettingRow
-              label={t('omc.token_style')}
-              hint={t('omc.token_style_desc')}
-              control={
-                <Segmented
-                  value={style}
-                  options={tokenStyleOptions}
-                  onChange={(next) => setStyle(next as TokenNumberStyle)}
-                  aria-label={t('omc.token_style')}
-                  vertical={isNarrow}
-                  block={isNarrow}
-                />
-              }
+          }
+        />
+        <SettingRow
+          label={t('omc.tps_calculation_mode')}
+          control={
+            <Segmented
+              value={tpsMode}
+              options={[
+                { value: 'include_ttft', label: t('omc.tps_include_ttft') },
+                { value: 'exclude_ttft', label: t('omc.tps_exclude_ttft') },
+              ]}
+              onChange={(next) => setTpsMode(next as TpsCalculationMode)}
+              aria-label={t('omc.tps_calculation_mode')}
+              vertical={isNarrow}
+              block={isNarrow}
             />
-            <SettingRow
-              label={t('omc.tps_calculation_mode')}
-              control={
-                <Segmented
-                  value={tpsMode}
-                  options={[
-                    { value: 'include_ttft', label: t('omc.tps_include_ttft') },
-                    { value: 'exclude_ttft', label: t('omc.tps_exclude_ttft') },
-                  ]}
-                  onChange={(next) => setTpsMode(next as TpsCalculationMode)}
-                  aria-label={t('omc.tps_calculation_mode')}
-                  vertical={isNarrow}
-                  block={isNarrow}
-                />
-              }
+          }
+        />
+        {tpsMode === 'exclude_ttft' && (
+          <div className="settings-inline-notice">
+            <Notice tone="warning" description={t('omc.tps_exclude_warning')} />
+          </div>
+        )}
+        <SettingRow
+          label={t('omc.request_model_icons')}
+          control={
+            <Switch
+              checked={showModelIcons}
+              onChange={(checked) => setShowModelIcons(checked)}
+              aria-label={t('omc.request_model_icons')}
             />
-            {tpsMode === 'exclude_ttft' && (
-              <div className="settings-inline-notice">
-                <Notice tone="warning" description={t('omc.tps_exclude_warning')} />
-              </div>
-            )}
-            <SettingRow
-              label={t('omc.request_model_icons')}
-              control={
-                <Switch
-                  checked={showModelIcons}
-                  onChange={(checked) => setShowModelIcons(checked)}
-                  aria-label={t('omc.request_model_icons')}
-                />
-              }
-            />
-          </SettingsGroup>
+          }
+        />
+      </SettingsGroup>
 
-          <AutoRefreshSettings />
+      <AutoRefreshSettings />
 
-          <GitHubTokenSettings />
+      <GitHubTokenSettings />
 
-          <OutboundProxySettings />
+      <OutboundProxySettings />
 
-          <DataRetentionSettings />
+      <DataRetentionSettings />
 
-          <PluginSourceGroup />
-        </div>
-        <div className="omc-settings-column">
-          <SettingsGroup title={t('omc.section_appearance')}>
-            <SettingRow
-              label={t('omc.theme_mode')}
-              description={modePreference === 'system'
-                ? t('omc.theme_mode_desc', { mode: t(MODE_LABEL_KEYS[themeMode]) })
-                : undefined}
-              control={
-                <Segmented
-                  value={modePreference}
-                  options={THEME_MODE_PREFERENCES.map((value) => ({ value, label: t(MODE_LABEL_KEYS[value]) }))}
-                  onChange={(next) => setModePreference(next as ThemeModePreference)}
-                  aria-label={t('omc.theme_mode')}
-                  vertical={isNarrow}
-                  block={isNarrow}
-                />
-              }
+      <PluginSourceGroup />
+
+      <SettingsGroup title={t('omc.section_appearance')}>
+        <SettingRow
+          label={t('omc.theme_mode')}
+          description={modePreference === 'system'
+            ? t('omc.theme_mode_desc', { mode: t(MODE_LABEL_KEYS[themeMode]) })
+            : undefined}
+          control={
+            <Segmented
+              value={modePreference}
+              options={THEME_MODE_PREFERENCES.map((value) => ({ value, label: t(MODE_LABEL_KEYS[value]) }))}
+              onChange={(next) => setModePreference(next as ThemeModePreference)}
+              aria-label={t('omc.theme_mode')}
+              vertical={isNarrow}
+              block={isNarrow}
             />
-            {isPreviewingOtherMode && (
-              <p className="palette-preview-note" role="status">
-                {t('omc.palette_previewing', { mode: t(MODE_LABEL_KEYS[previewMode as ThemeMode]) })}
-              </p>
-            )}
-            <PaletteSetting mode="light" />
-            <PaletteSetting mode="dark" />
-            <SettingRow
-              label={t('omc.trend_colour')}
-              hint={t('omc.trend_colour_desc')}
-              control={
-                <Segmented
-                  value={preferences.riseHue}
-                  options={RISE_HUES.map((value) => ({
-                    value,
-                    icon: <TrendConventionGlyphs riseHue={value} />,
-                    label: t(RISE_HUE_LABEL_KEYS[value]),
-                  }))}
-                  onChange={(next) => setRiseHue(next as RiseHue)}
-                  aria-label={t('omc.trend_colour')}
-                  vertical={isNarrow}
-                  block={isNarrow}
-                />
-              }
+          }
+        />
+        {isPreviewingOtherMode && (
+          <p className="palette-preview-note" role="status">
+            {t('omc.palette_previewing', { mode: t(MODE_LABEL_KEYS[previewMode as ThemeMode]) })}
+          </p>
+        )}
+        <PaletteSetting mode="light" />
+        <PaletteSetting mode="dark" />
+        <SettingRow
+          label={t('omc.trend_colour')}
+          hint={t('omc.trend_colour_desc')}
+          control={
+            <Segmented
+              value={preferences.riseHue}
+              options={RISE_HUES.map((value) => ({
+                value,
+                icon: <TrendConventionGlyphs riseHue={value} />,
+                label: t(RISE_HUE_LABEL_KEYS[value]),
+              }))}
+              onChange={(next) => setRiseHue(next as RiseHue)}
+              aria-label={t('omc.trend_colour')}
+              vertical={isNarrow}
+              block={isNarrow}
             />
-            <FontSettings />
-            <SettingRow
-              label={t('omc.language')}
-              control={<LanguageSelect aria-label={t('omc.language')} />}
+          }
+        />
+        <FontSettings />
+        <SettingRow
+          label={t('omc.language')}
+          control={<LanguageSelect aria-label={t('omc.language')} />}
+        />
+        <SettingRow
+          label={t('omc.reduced_motion')}
+          hint={t('omc.reduced_motion_desc')}
+          control={
+            <Segmented
+              value={reducedMotion.value}
+              options={REDUCED_MOTION_PREFERENCES.map((value) => ({ value, label: t(REDUCED_MOTION_LABEL_KEYS[value]) }))}
+              onChange={(next) => { void reducedMotion.set(next as ReducedMotionPreference); }}
+              aria-label={t('omc.reduced_motion')}
+              vertical={isNarrow}
+              block={isNarrow}
             />
-            <SettingRow
-              label={t('omc.reduced_motion')}
-              hint={t('omc.reduced_motion_desc')}
-              control={
-                <Segmented
-                  value={reducedMotion.value}
-                  options={REDUCED_MOTION_PREFERENCES.map((value) => ({ value, label: t(REDUCED_MOTION_LABEL_KEYS[value]) }))}
-                  onChange={(next) => { void reducedMotion.set(next as ReducedMotionPreference); }}
-                  aria-label={t('omc.reduced_motion')}
-                  vertical={isNarrow}
-                  block={isNarrow}
-                />
-              }
-            />
-          </SettingsGroup>
+          }
+        />
+      </SettingsGroup>
 
-          <SidebarNavSettings />
-        </div>
-      </div>
+      <SidebarNavSettings />
     </div>
   );
 };

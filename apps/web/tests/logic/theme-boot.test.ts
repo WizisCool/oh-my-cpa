@@ -56,7 +56,7 @@ import {
 } from '../../src/shared/theme/themePreference.ts';
 import { mixOklab, mixSrgb, oklchHue, oklchLightness } from '../../src/shared/theme/colorMath.ts';
 import { RADIUS } from '../../src/shared/theme/radius.ts';
-import { TEXT } from '../../src/shared/theme/typography.ts';
+import { LARGE_TIER_QUERY, TEXT, TEXT_LARGE, type TextStep } from '../../src/shared/theme/typography.ts';
 import { OVERLAY_Z } from '../../src/shared/components/ui/overlay-z.ts';
 import { cn } from '../../src/shared/lib/utils.ts';
 
@@ -619,12 +619,37 @@ const TYPE_RULES: Record<string, RegExp> = {
 };
 const TAILWIND_OFF_SCALE = /^(?:text-(?:2xs|xs|sm|md|base|lg|xl|\d+xl|\[[\d.]+(?:px|rem)\])|font-(?:thin|extralight|light|bold|extrabold|black|\[.*\])|leading-(?:snug|loose|\d+|\[.*\])|tracking-(?:tighter|wider|widest|\[.*\]))$/;
 
-test('the stylesheet declares the type scale the theme module exports', () => {
-  const css = readSource('index.css');
-  const declared = Object.fromEntries(
+/**
+ * The stylesheet split at its large optical tier: the one block under `LARGE_TIER_QUERY`, and
+ * everything else, which is the standard tier.
+ */
+function opticalTierCss(): { standard: string; large: string } {
+  const css = readStrippedSource('index.css');
+  const query = LARGE_TIER_QUERY.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+  const blocks = extractBalancedCssBlocks(css, new RegExp(`@media\\s*${query}\\s*\\{`));
+  assert.equal(blocks.length, 1, `index.css declares the large tier in one ${LARGE_TIER_QUERY} block`);
+  const [block] = blocks;
+  return { standard: css.slice(0, block!.start) + css.slice(block!.end), large: block!.body };
+}
+
+function declaredPx(css: string, property: string): number[] {
+  return [...css.matchAll(new RegExp(`--${property}:\\s*(\\d+)px;`, 'g'))].map(([, value]) => Number(value));
+}
+
+test('the stylesheet declares the type scale the theme module exports, on both optical tiers', () => {
+  const { standard, large } = opticalTierCss();
+  const steps = (css: string) => Object.fromEntries(
     [...css.matchAll(/--text-([a-z]+):\s*(\d+)px;/g)].map(([, step, value]) => [step, Number(value)]),
   );
-  assert.deepEqual(declared, TEXT);
+  assert.deepEqual(steps(standard), TEXT);
+  assert.deepEqual(steps(large), TEXT_LARGE);
+  // The large tier raises every step a little and keeps the scale's order, so a role keeps its
+  // rank against its neighbours rather than one step catching up with the next.
+  const order = Object.keys(TEXT) as TextStep[];
+  for (const [index, step] of order.entries()) {
+    assert.ok(TEXT_LARGE[step] > TEXT[step] && TEXT_LARGE[step] / TEXT[step] <= 1.1, step);
+    if (index > 0) assert.ok(TEXT_LARGE[step] > TEXT_LARGE[order[index - 1]!], step);
+  }
 });
 
 test('class merging reads every step of the type scale as a size, never as a colour', () => {
@@ -2082,11 +2107,38 @@ test('skeleton breathing, sidebar selection highlight, and request stream avoid 
 });
 
 /*
- * The page frame (docs/dev/design.md, Page frame). Every page and the top bar stand on one frame, so
- * a page that caps itself with a width of its own floats as an island between two empty margins
- * under a bar whose tools sit at the panel's edges - what a 2K screen showed while pages kept a
- * fixed 1440px.
+ * The page frame and its measures (docs/dev/design.md, Page frame). Every page and the top bar stand
+ * on one frame whose content runs to a measure and then centres, so a wider screen adds air around
+ * the page rather than length to its rows: a frame as wide as a 2K screen put a credential's name
+ * and its quota a screen apart. A page of another kind reads another declared measure through a
+ * modifier on `.terminal-page`; a width of its own would float it off the bar's axis.
  */
+test('the page measures are reading widths that keep their length in characters on both tiers', () => {
+  const { standard, large } = opticalTierCss();
+  for (const measure of ['page-max', 'page-form-max', 'page-wide-max']) {
+    const [standardPx, ...rest] = declaredPx(standard, measure);
+    const [largePx] = declaredPx(large, measure);
+    assert.deepEqual(rest, [], `--${measure} is declared once on the standard tier`);
+    assert.ok(standardPx && largePx, `--${measure} is declared on both tiers`);
+    // The large tier grows the measure in the body step's own proportion, to the nearest 8px.
+    assert.ok(Math.abs(largePx - (standardPx * TEXT_LARGE.body) / TEXT.body) <= 8, measure);
+  }
+  // Measured in the body step, the frame is about 110 wide, room for a row of tiles or a table, the
+  // form about 70, a label and its control within one glance, and the wide measure about 135, the
+  // request list's dozen whole columns. None is the screen.
+  const ems = (measure: string) => declaredPx(standard, measure)[0]! / TEXT.body;
+  assert.ok(ems('page-max') >= 100 && ems('page-max') <= 120, `--page-max is ${ems('page-max')} body steps`);
+  assert.ok(ems('page-form-max') >= 60 && ems('page-form-max') <= 80, `--page-form-max is ${ems('page-form-max')} body steps`);
+  assert.ok(ems('page-wide-max') > ems('page-max') && ems('page-wide-max') <= 140, `--page-wide-max is ${ems('page-wide-max')} body steps`);
+
+  const indexCss = readStrippedSource('index.css');
+  assert.match(indexCss, /\.terminal-page\.is-form\s*\{\s*--page-max:\s*var\(--page-form-max\);\s*\}/);
+  assert.match(indexCss, /\.terminal-page\.is-wide\s*\{\s*--page-max:\s*var\(--page-wide-max\);\s*\}/);
+  // A form is one column: the preference groups are never split into side-by-side columns.
+  assert.match(readSource('features/settings/OmcSettingsPage.tsx'), /className="terminal-page is-form omc-settings-page"/);
+  assert.doesNotMatch(indexCss, /omc-settings-columns/);
+});
+
 test('every page stands on the page frame the top bar draws on', () => {
   const indexCss = readStrippedSource('index.css');
   const frameWidth = /max-width:\s*calc\(var\(--page-max\)\s*\+\s*var\(--page-gutter\)\s*\*\s*2\)/;
@@ -2106,12 +2158,15 @@ test('every page stands on the page frame the top bar draws on', () => {
   // brace still opens the next: a consumed brace would skip every second rule in a row.
   const rules = (css: string) => [...css.matchAll(/(?<=^|[{}])\s*([^{}@]+?)\s*\{([^{}]*)\}/g)]
     .map(([, selectors, body]) => ({ selectors: selectors!.split(',').map((s) => s.trim()), body: body! }));
+  // A measure is a modifier on `.terminal-page` itself, so a page's own class never redeclares
+  // `--page-max` either.
   const widthOf = (css: string, className: string) => rules(css)
-    .filter((rule) => rule.selectors.includes(`.${className}`) && /(?:^|;)\s*max-width\s*:/.test(rule.body))
+    .filter((rule) => rule.selectors.includes(`.${className}`) && /(?:^|;)\s*(?:max-width|--page-max)\s*:/.test(rule.body))
     .map((rule) => rule.body.trim());
   assert.deepEqual(widthOf('.page { max-width: 1440px; }', 'page'), ['max-width: 1440px;']);
   assert.deepEqual(widthOf('.helper { display: grid; }\n.page { max-width: 1440px; }', 'page'), ['max-width: 1440px;']);
   assert.deepEqual(widthOf('@media (max-width: 900px) { .a { gap: 0; } .page { max-width: 1440px; } }', 'page'), ['max-width: 1440px;']);
+  assert.deepEqual(widthOf('.page { --page-max: 2240px; }', 'page'), ['--page-max: 2240px;']);
   const allCss = getSourceEntries().filter((entry) => entry.isCss).map((entry) => strippedSource(entry)).join('\n');
   const offenders: string[] = [];
   let pages = 0;
