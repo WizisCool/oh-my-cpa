@@ -643,11 +643,18 @@ func TestPluginHostedCopilotAutoRefreshAndVerifyWithoutDownload(t *testing.T) {
 		}
 	}
 
-	// 4. Bare SupportsQuota=true on Copilot (no QuotaProvider/QuotaPluginID/QuotaProbe)
-	// still requires the built-in credential-download audit action.
-	bareCopilot := management.AuthFile{Name: "copilot.json", AuthIndex: "copilot-bare", Type: "copilot", Provider: "copilot", SupportsQuota: true}
-	if action := quotaCredentialActionForFile(bareCopilot); action == "" {
-		t.Fatal("bare supports_quota Copilot must remain gated by credential-download audit")
+	// 4. Bare SupportsQuota=true or declarative-only QuotaProbe on Copilot (no
+	// QuotaProvider/QuotaPluginID) stays on the audited built-in path and off auto-refresh.
+	for _, builtInCopilot := range []management.AuthFile{
+		{Name: "copilot.json", AuthIndex: "copilot-bare", Type: "copilot", Provider: "copilot", SupportsQuota: true},
+		{Name: "copilot.json", AuthIndex: "copilot-probe", Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProbe: json.RawMessage(`{"kind":"declarative"}`)},
+	} {
+		if action := quotaCredentialActionForFile(builtInCopilot); action == "" {
+			t.Fatalf("built-in Copilot %q must remain gated by credential-download audit", builtInCopilot.AuthIndex)
+		}
+		if quota.IsAutoRefreshFile(builtInCopilot) {
+			t.Fatalf("built-in Copilot %q must stay excluded from auto-refresh", builtInCopilot.AuthIndex)
+		}
 	}
 
 	// 5. Copilot identity fingerprint keeps 4-field stability when Label is empty

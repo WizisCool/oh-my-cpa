@@ -111,7 +111,8 @@ func TestWarmupTaskSavePreviewAllowsPureDisableOfLegacyCopilotPremium(t *testing
 	}
 	principal := capability.Principal{ID: "administrator", Adapter: "agent", IsAdmin: true}
 
-	// 1. Pure disable (with explicit account or empty account matching auth_index) succeeds preview.
+	// 1. Pure disable (with explicit account or empty account matching auth_index) succeeds preview
+	//    and shows the inherited Account label in Preview.Changes.
 	for _, body := range []string{
 		`{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`,
 		`{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`,
@@ -119,6 +120,14 @@ func TestWarmupTaskSavePreviewAllowsPureDisableOfLegacyCopilotPremium(t *testing
 		res, err := executor.Invoke(ctx, principal, "quota_warmup_task_save", json.RawMessage(body), "")
 		if err != nil || res.Status != "pending" || res.OperationID == "" {
 			t.Fatalf("expected pure disable preview to produce pending confirmation, body=%s res=%+v err=%v", body, res, err)
+		}
+		op, err := executor.Get(ctx, principal, res.OperationID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changesRaw, _ := json.Marshal(op.Preview.Changes)
+		if !strings.Contains(string(changesRaw), `"account":"copilot.json"`) {
+			t.Fatalf("expected preview changes to carry stored account label, got %s", changesRaw)
 		}
 	}
 

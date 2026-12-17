@@ -217,10 +217,6 @@ type Runner struct {
 	mu                sync.RWMutex
 	status            Status
 	subscribeFailures int
-
-	// finalFlushTimeout overrides the package default in tests to keep shutdown
-	// timeout tests fast and deterministic.
-	finalFlushTimeout time.Duration
 }
 
 // CaptureRequest is one manual "drain CPA now" request. It is served by the
@@ -266,52 +262,12 @@ const maxSubscribeFailures = 3
 // finalFlushTimeout bounds the write of a batch still buffered when a subscription ends.
 const finalFlushTimeout = 3 * time.Second
 
-func (r *Runner) shutdownFlushTimeout() time.Duration {
-	if r != nil && r.finalFlushTimeout > 0 {
-		return r.finalFlushTimeout
-	}
-	return finalFlushTimeout
-}
-
-type shutdownGapTimeoutKey struct{}
-type persistContextKey struct{}
-
-func withShutdownGapTimeout(ctx context.Context, timeout time.Duration) context.Context {
-	return context.WithValue(ctx, shutdownGapTimeoutKey{}, timeout)
-}
-
-// gapRecordContext chooses the persistence context for RecordIngestGap:
-//   - Shutdown drain contexts (marked with withShutdownGapTimeout) and already
-//     canceled contexts receive an independent bounded timeout so a blocked
-//     maintenance lock (such as VACUUM) cannot hang shutdown while responsive
-//     storage still records a durable gap after cancellation.
-//   - Active normal-runtime contexts keep no short deadline (via persistContext,
-//     avoiding double-wrapping an existing persistContext) so transient
-//     maintenance locks longer than shutdownFlushTimeout do not drop durable gap
-//     records, while still bounding the wait if shutdown starts.
-func gapRecordContext(ctx context.Context, shutdownTimeout time.Duration) (context.Context, context.CancelFunc) {
-	if ctx == nil {
-		return context.Background(), func() {}
-	}
-	if bound, ok := ctx.Value(shutdownGapTimeoutKey{}).(time.Duration); ok && bound > 0 {
-		return context.WithTimeout(context.WithoutCancel(ctx), bound)
-	}
-	if ctx.Err() != nil {
-		return context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-	}
-	if isPersist, _ := ctx.Value(persistContextKey{}).(bool); isPersist {
-		return ctx, func() {}
-	}
-	return persistContext(ctx, shutdownTimeout)
-}
-
 // persistContext is the context a write of pushed records runs under. A pushed
 // record exists nowhere else, so the write is not cut short while the collector
 // runs, however long the database keeps it waiting; only once ctx ends does it get
 // grace to finish, so a shutdown is not held by a stuck write.
 func persistContext(ctx context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
-	base := context.WithValue(context.WithoutCancel(ctx), persistContextKey{}, true)
-	persist, cancel := context.WithCancel(base)
+	persist, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	var timer *time.Timer
 	var done bool
 	var mu sync.Mutex
@@ -636,8 +592,7 @@ func (r *Runner) runSubscribe(ctx context.Context) error {
 		if len(batch) == 0 {
 			return
 		}
-		timeout := r.shutdownFlushTimeout()
-		finalCtx, cancel := context.WithTimeout(withShutdownGapTimeout(context.Background(), timeout), timeout)
+		finalCtx, cancel := context.WithTimeout(context.Background(), finalFlushTimeout)
 		defer cancel()
 		_ = r.flush(finalCtx, ModeSubscribe, &batch)
 	}()
@@ -679,8 +634,7 @@ func (r *Runner) runSubscribe(ctx context.Context) error {
 			_ = captureErrors()
 			// Drain records already delivered into the subscription buffer before
 			// returning: CPA suppressed enqueue on delivery, so they exist nowhere else.
-			timeout := r.shutdownFlushTimeout()
-			finalCtx, cancel := context.WithTimeout(withShutdownGapTimeout(context.Background(), timeout), timeout)
+			finalCtx, cancel := context.WithTimeout(context.Background(), finalFlushTimeout)
 			for drained := 0; drained < captureStreamDrain; drained++ {
 				select {
 				case payload, ok := <-stream.Messages():
@@ -712,7 +666,7 @@ func (r *Runner) runSubscribe(ctx context.Context) error {
 			// while a burst still lands as one batch because the buffer is not
 			// empty until the burst has been read. The record exists nowhere else,
 			// so a shutdown arriving mid-write must not abort it: see persistContext.
-			persistCtx, cancelPersist := persistContext(ctx, r.shutdownFlushTimeout())
+			persistCtx, cancelPersist := persistContext(ctx, finalFlushTimeout)
 			err := r.capture(persistCtx, ModeSubscribe, payload, &batch)
 			if err == nil && len(stream.Messages()) == 0 {
 				err = r.flush(persistCtx, ModeSubscribe, &batch)
@@ -975,8 +929,7 @@ func (r *Runner) flush(ctx context.Context, mode Mode, batch *[]string) error {
 	*batch = payloads[:0]
 	if err != nil {
 		if recorder, ok := r.sink.(GapRecorder); ok {
-			gapCtx, cancelGap := gapRecordContext(ctx, r.shutdownFlushTimeout())
-			_, gapErr := recorder.RecordIngestGap(gapCtx, repository.IngestGap{
+			_, gapErr := recorder.RecordIngestGap(context.Background(), repository.IngestGap{
 				InstanceID:     r.instanceID,
 				SourceMode:     string(mode),
 				StartedAtMS:    poppedAt.UnixMilli(),
@@ -985,7 +938,6 @@ func (r *Runner) flush(ctx context.Context, mode Mode, batch *[]string) error {
 				ReasonCode:     "append_failure",
 				Summary:        security.RedactText(err.Error()),
 			})
-			cancelGap()
 			if gapErr != nil && r.logger != nil {
 				r.logger.Warn("usage ingest failed to record coverage gap",
 					"instance", r.instanceID,

@@ -37,7 +37,6 @@ func TestIsPluginQuotaFilePrefersBuiltIn(t *testing.T) {
 		{Type: "custom-copilot", Provider: "custom-copilot", SupportsQuota: true, QuotaProvider: "custom-copilot"},
 		{Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProvider: "copilot"},
 		{Type: "copilot", Provider: "copilot", QuotaPluginID: "copilot-quota-plugin"},
-		{Type: "copilot", Provider: "copilot", QuotaProbe: json.RawMessage(`{"kind":"declarative"}`)},
 	} {
 		if !IsPluginQuotaFile(plugin) {
 			t.Fatalf("IsPluginQuotaFile(%+v) = false, want true", plugin)
@@ -47,9 +46,11 @@ func TestIsPluginQuotaFilePrefersBuiltIn(t *testing.T) {
 		{Type: "codebuddy", Provider: "codebuddy"},
 		{Type: "copilot", Provider: "copilot"},
 		{Type: "copilot", Provider: "copilot", SupportsQuota: true},
+		{Type: "copilot", Provider: "copilot", QuotaProbe: json.RawMessage(`{"kind":"declarative"}`)},
+		{Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProbe: json.RawMessage(`{"kind":"declarative"}`)},
 	} {
 		if IsPluginQuotaFile(plain) {
-			t.Fatalf("IsPluginQuotaFile(%+v) without plugin target = true, want false", plain)
+			t.Fatalf("IsPluginQuotaFile(%+v) without executable plugin target = true, want false", plain)
 		}
 	}
 	probe := management.AuthFile{Type: "codebuddy", QuotaProbe: json.RawMessage(`{"kind":"declarative"}`)}
@@ -168,40 +169,55 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 		})
 	}
 
-	// Bare SupportsQuota=true on Copilot without QuotaProvider/QuotaPluginID/QuotaProbe
-	// stays on the working built-in Copilot reader instead of failing plugin resolution.
-	t.Run("bare supports_quota copilot preserves built-in reader", func(t *testing.T) {
-		bareFile := management.AuthFile{
-			AuthIndex: "copilot-bare", Name: "copilot.json", Type: "copilot", Provider: "copilot", SupportsQuota: true,
-		}
-		if IsPluginQuotaFile(bareFile) {
-			t.Fatal("bare supports_quota Copilot file must not be classified as plugin quota")
-		}
-		downloaded := false
-		c := &storedQuotaClient{
-			files: []management.AuthFile{bareFile},
-			download: func(context.Context, string) ([]byte, management.ResponseMeta, error) {
-				downloaded = true
-				return []byte(`{"type":"copilot","refresh_token":"private-github"}`), management.ResponseMeta{}, nil
-			},
-		}
-		c.apiCallFunc = func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
-			return management.ApiCallResponse{
-				StatusCode: 200,
-				Body:       json.RawMessage(`{"quota_snapshots":{"premium_interactions":{"percent_remaining":75}}}`),
-			}, nil
-		}
-		got, err := NewService(c).RefreshCredentialQuota(t.Context(), bareFile, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !downloaded || got.Status != "healthy" || len(got.Windows) != 1 || got.Windows[0].ID != "copilot_premium" {
-			t.Fatalf("expected built-in Copilot read to succeed, downloaded=%t reading=%+v", downloaded, got)
-		}
-		if HasRestoredCapacity(got, got.ObservedAtMS) {
-			t.Fatal("display-only built-in Copilot Premium window must not claim restored capacity")
-		}
-	})
+	// Bare SupportsQuota=true or declarative-only QuotaProbe on Copilot (without
+	// QuotaProvider or QuotaPluginID) stays on the audited built-in Copilot
+	// reader and remains excluded from automatic refreshes.
+	for _, tc := range []struct {
+		name string
+		file management.AuthFile
+	}{
+		{
+			name: "bare supports_quota copilot preserves built-in reader",
+			file: management.AuthFile{AuthIndex: "copilot-bare", Name: "copilot.json", Type: "copilot", Provider: "copilot", SupportsQuota: true},
+		},
+		{
+			name: "probe-only copilot preserves built-in reader and disables auto-refresh",
+			file: management.AuthFile{AuthIndex: "copilot-probe-only", Name: "copilot.json", Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProbe: json.RawMessage(`{"kind":"declarative"}`)},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if IsPluginQuotaFile(tc.file) {
+				t.Fatal("Copilot file without executable plugin route must not be classified as plugin quota")
+			}
+			if IsAutoRefreshFile(tc.file) {
+				t.Fatal("built-in Copilot file must remain excluded from auto-refresh")
+			}
+			downloaded := false
+			c := &storedQuotaClient{
+				files: []management.AuthFile{tc.file},
+				download: func(context.Context, string) ([]byte, management.ResponseMeta, error) {
+					downloaded = true
+					return []byte(`{"type":"copilot","refresh_token":"private-github"}`), management.ResponseMeta{}, nil
+				},
+			}
+			c.apiCallFunc = func(context.Context, management.ApiCallRequest) (management.ApiCallResponse, error) {
+				return management.ApiCallResponse{
+					StatusCode: 200,
+					Body:       json.RawMessage(`{"quota_snapshots":{"premium_interactions":{"percent_remaining":75}}}`),
+				}, nil
+			}
+			got, err := NewService(c).RefreshCredentialQuota(t.Context(), tc.file, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !downloaded || got.Status != "healthy" || len(got.Windows) != 1 || got.Windows[0].ID != "copilot_premium" {
+				t.Fatalf("expected built-in Copilot read to succeed, downloaded=%t reading=%+v", downloaded, got)
+			}
+			if HasRestoredCapacity(got, got.ObservedAtMS) {
+				t.Fatal("display-only built-in Copilot Premium window must not claim restored capacity")
+			}
+		})
+	}
 
 	// Multi-group plugin-hosted Copilot credentials evaluate pools independently:
 	// exhausting Group A while Group B stays at 80% reports warning with only
@@ -380,6 +396,53 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 		}
 		if live.Status != "warning" {
 			t.Fatalf("status=%q, want warning", live.Status)
+		}
+	})
+
+	// A single whitespace-only group name must still receive a non-empty pool key
+	// so its multiple windows remain in one pool instead of splitting by label,
+	// while avoiding any literal "#1" group name in the same payload.
+	t.Run("single whitespace-only group stays one pool and avoids literal #1", func(t *testing.T) {
+		pluginFile := management.AuthFile{
+			AuthIndex:     "copilot-single-ws-group",
+			Name:          "copilot-plugin.json",
+			Type:          "copilot",
+			Provider:      "copilot",
+			SupportsQuota: true,
+			QuotaPluginID: "copilot-quota-plugin",
+		}
+		c := &storedQuotaClient{files: []management.AuthFile{pluginFile}}
+		c.pluginQuotaFn = func(context.Context, string, string) (json.RawMessage, error) {
+			return json.RawMessage(`{"groups":[
+				{"displayName":" ","buckets":[
+					{"bucketId":"d","displayName":"Daily","window":"daily","remainingFraction":0},
+					{"bucketId":"w","displayName":"Weekly","window":"weekly","remainingFraction":0.8}
+				]}
+			]}`), nil
+		}
+		live, err := NewService(c).RefreshCredentialQuota(t.Context(), pluginFile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eval := EvaluateWindowPools(live)
+		if len(eval.Pools) != 1 || !eval.IsAllExhausted || eval.HasCapacity || live.Status != "exhausted" {
+			t.Fatalf("single whitespace group with daily=0%% and weekly=80%% must stay one exhausted pool, got status=%q eval=%+v windows=%+v", live.Status, eval, live.Windows)
+		}
+
+		// When a literal "#1" group is also present, the whitespace-only group skips "#1".
+		c.pluginQuotaFn = func(context.Context, string, string) (json.RawMessage, error) {
+			return json.RawMessage(`{"groups":[
+				{"displayName":" ","buckets":[{"bucketId":"w1","displayName":"Monthly","window":"monthly","remainingFraction":0}]},
+				{"displayName":"#1","buckets":[{"bucketId":"w2","displayName":"Monthly","window":"monthly","remainingFraction":0.7}]}
+			]}`), nil
+		}
+		withLiteral, err := NewService(c).RefreshCredentialQuota(t.Context(), pluginFile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		evalWithLiteral := EvaluateWindowPools(withLiteral)
+		if len(evalWithLiteral.Pools) != 2 || evalWithLiteral.IsAllExhausted || !evalWithLiteral.IsPartiallyExhausted || !evalWithLiteral.HasCapacity || withLiteral.Status != "warning" {
+			t.Fatalf("whitespace group beside literal #1 must stay 2 distinct pools, got status=%q eval=%+v windows=%+v", withLiteral.Status, evalWithLiteral, withLiteral.Windows)
 		}
 	})
 

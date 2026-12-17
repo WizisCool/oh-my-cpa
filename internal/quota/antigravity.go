@@ -161,10 +161,10 @@ func parseGroupedQuota(raw []byte, nowMS int64, serverOffsetMS int64, isKeepingD
 
 	for groupIndex, group := range payload.Groups {
 		gName := rawGroupNames[groupIndex]
-		norm := strings.ToLower(strings.TrimSpace(gName))
+		base := strings.TrimSpace(gName)
+		norm := strings.ToLower(base)
 		poolGroup := gName
-		if groupNameCounts[norm] > 1 {
-			base := strings.TrimSpace(gName)
+		if groupNameCounts[norm] > 1 || base == "" {
 			if base != "" && !assignedPoolKeys[norm] {
 				poolGroup = base
 				assignedPoolKeys[norm] = true

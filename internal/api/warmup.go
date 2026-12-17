@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"sort"
@@ -697,6 +698,24 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 		return warmup.StateView{}, err
 	}
 
+	var existing *warmup.Task
+	if trimmedID := strings.TrimSpace(id); trimmedID != "" {
+		var err error
+		existing, err = h.repo.ReadWarmupTask(ctx, warmupInstanceID, trimmedID)
+		if err != nil {
+			return warmup.StateView{}, err
+		}
+		if existing == nil {
+			return warmup.StateView{}, errWarmupTaskNotFound
+		}
+		// Inherit the stored Account label before catalog filename fallback so a
+		// pure-disable update that omits Account keeps matching existing.Account.
+		if !input.Enabled && strings.TrimSpace(input.Account) == "" && existing.AuthIndex != "" && existing.AuthIndex == input.AuthIndex &&
+			existing.Provider == input.Provider && existing.Trigger == input.Trigger {
+			input.Account = existing.Account
+		}
+	}
+
 	var client *management.Client
 	if c, err := h.capabilityClient(ctx); err == nil {
 		client = c
@@ -732,18 +751,9 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 
 	now := h.now().UTC()
 	nowISO := warmup.FormatISO(now)
-	var existing *warmup.Task
 	var task warmup.Task
 	action := "warmup.task.create"
-	if strings.TrimSpace(id) != "" {
-		var err error
-		existing, err = h.repo.ReadWarmupTask(ctx, warmupInstanceID, id)
-		if err != nil {
-			return warmup.StateView{}, err
-		}
-		if existing == nil {
-			return warmup.StateView{}, errWarmupTaskNotFound
-		}
+	if existing != nil {
 		if !warmup.IsPureTaskDisable(existing, input) {
 			if err := warmup.ValidateTask(input); err != nil {
 				return warmup.StateView{}, err
@@ -806,10 +816,12 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 }
 
 func sameWarmupTaskScheduleTarget(expected, actual warmup.Task) bool {
-	return expected.Provider == actual.Provider &&
-		expected.AuthIndex == actual.AuthIndex &&
-		expected.Account == actual.Account &&
-		expected.Trigger == actual.Trigger
+	if expected.Provider != actual.Provider || expected.AuthIndex != actual.AuthIndex || expected.Trigger != actual.Trigger {
+		return false
+	}
+	// Account is only a fallback target identifier when AuthIndex is empty;
+	// renaming a credential's display label must not look like a retarget.
+	return expected.AuthIndex != "" || expected.Account == actual.Account
 }
 
 func (h *Handler) validateWarmupWindowTarget(ctx context.Context, client *management.Client, input warmup.TaskInput, targetFile *management.AuthFile) error {
@@ -1015,7 +1027,7 @@ func (h *Handler) executeTaskRun(
 	// names now.
 	current, err := h.repo.ReadWarmupTask(ctx, warmupInstanceID, task.ID)
 	if err != nil {
-		return warmup.Run{}, err
+		return warmup.Run{}, fmt.Errorf("%w: %w", errWarmupPreDispatchRefused, err)
 	}
 	if current == nil || (source != "manual" && !current.Enabled) {
 		return warmup.Run{}, errWarmupTaskNotFound
@@ -1090,7 +1102,7 @@ func (h *Handler) executeTaskRun(
 	// The recorded intent is what proves this credential was about to be consumed, so a run
 	// that cannot write it must not reach CPA.
 	if err := h.repo.WriteWarmupRun(ctx, warmupInstanceID, run); err != nil {
-		return warmup.Run{}, err
+		return warmup.Run{}, fmt.Errorf("%w: %w", errWarmupPreDispatchRefused, err)
 	}
 	// A scheduled run starts and ends with no console request behind it, so open pages hear of
 	// both; the end is told once the run's record and marks are written.
@@ -1132,7 +1144,10 @@ func (h *Handler) executeTaskRun(
 	completed := finish(outcome.Status, outcome.Reason)
 	if task.Trigger.Kind == "window" && outcome.Status == "ok" {
 		sentISO := warmup.FormatISO(h.now().UTC())
-		_, _ = h.repo.UpdateWarmupMarks(context.WithoutCancel(ctx), warmupInstanceID, task.ID, h.now().UnixMilli(), func(marks warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+		_, _ = h.repo.UpdateWarmupMarksIfTask(context.WithoutCancel(ctx), warmupInstanceID, task.ID, h.now().UnixMilli(), func(persisted *warmup.Task, marks warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+			if persisted == nil || !sameWarmupTaskScheduleTarget(task, *persisted) {
+				return marks, false, nil
+			}
 			marks.LastSent = sentISO
 			marks.IsSlidingIdle = false
 			marks.ObservedAt = ""
@@ -1338,11 +1353,12 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 			}
 			marksMap[task.ID] = updatedMarks
 			if _, err := h.executeTaskRun(ctx, client, &catalog, filesByIndex, task, "schedule", due.At, due.ResetKey); err != nil {
-				if errors.Is(err, errWarmupPreDispatchRefused) {
+				if errors.Is(err, errWarmupPreDispatchRefused) || errors.Is(err, errWarmupTaskNotFound) || errors.Is(err, errWarmupTaskBusy) {
 					if rolledBack, rbErr := h.releaseReservedWarmupSlot(ctx, task, reservedKeys, prevLastReset, writtenLastReset, didUpdateLastReset, h.now().UTC().UnixMilli()); rbErr == nil {
 						marksMap[task.ID] = rolledBack
 					}
-				} else {
+				}
+				if err != errWarmupPreDispatchRefused && !errors.Is(err, context.Canceled) {
 					h.reportSkippedWarmup(task, err)
 				}
 			} else if refreshedMarks, readErr := h.repo.ReadWarmupMarks(ctx, warmupInstanceID, task.ID); readErr == nil {
@@ -1753,6 +1769,9 @@ func (h *Handler) verifyLiveWarmupWindowEligibility(ctx context.Context, client 
 	}
 	live, err := quota.VerifyLivePluginQuotaCredential(ctx, client.AuthFiles, *expected)
 	if err != nil || live == nil || live.Unavailable || live.RuntimeOnly || !isWindowWarmupEligibleFile(task.Provider, live) {
+		return nil, false
+	}
+	if _, err := quota.ResolvePluginQuotaTarget(ctx, client.Plugins, *live); err != nil {
 		return nil, false
 	}
 	return live, true

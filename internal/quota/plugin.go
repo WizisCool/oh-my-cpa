@@ -40,22 +40,23 @@ func pluginQuotaCapabilities() QuotaCapabilities {
 // non-built-in provider carrying CPA's quota advertisement (`supports_quota`,
 // `quota_provider`, `quota_plugin_id`, or a declarative `quota_probe` that
 // resolves to an explicit unsupported message instead of a fetch). For Copilot,
-// bare `supports_quota` without a plugin target (`quota_provider`,
-// `quota_plugin_id`, or `quota_probe`) stays on the audited built-in reader so
-// it is never routed into an unresolvable plugin target error.
+// only an executable plugin quota route (`quota_provider` or `quota_plugin_id`)
+// classifies as plugin-hosted; bare `supports_quota` and declarative-only
+// `quota_probe` stay on the audited built-in reader so reads, auto-refresh, and
+// warmup stay aligned.
 func IsPluginQuotaFile(file management.AuthFile) bool {
 	provider := DetectProvider(file.Type, file.Provider)
 	if builtInQuotaProviders[provider] {
 		return false
-	}
-	if len(nonNullJSON(file.QuotaProbe)) > 0 {
-		return true
 	}
 	if strings.TrimSpace(file.QuotaProvider) != "" || strings.TrimSpace(file.QuotaPluginID) != "" {
 		return true
 	}
 	if provider == "copilot" {
 		return false
+	}
+	if len(nonNullJSON(file.QuotaProbe)) > 0 {
+		return true
 	}
 	return file.SupportsQuota
 }
@@ -102,27 +103,34 @@ func resolvePluginQuotaID(plugins []management.PluginItem, provider string) (str
 	return "", fmt.Errorf("no enabled plugin provides quota for %q", provider)
 }
 
-// pluginQuotaTarget resolves the plugin id serving a plugin-quota credential.
-// CPA's own selection wins when the gateway reports it: matching names here
-// cannot see which plugin CPA has fused, so it could pick one CPA bypasses.
-// Gateways older than v8.0.25 report no selection and fall back to the match.
-// Declarative quota_probe credentials have no v8 management route and report an
-// explicit unsupported message instead of failing a fetch.
-func (s *Service) pluginQuotaTarget(ctx context.Context, file management.AuthFile) (string, error) {
+// ResolvePluginQuotaTarget resolves the plugin id serving a plugin-quota
+// credential. CPA's own selection wins when the gateway reports it: matching
+// names here cannot see which plugin CPA has fused, so it could pick one CPA
+// bypasses. Gateways older than v8.0.25 report no selection and fall back to
+// matching the installed plugin catalog. Declarative quota_probe credentials
+// have no v8 management route and report an explicit unsupported message.
+func ResolvePluginQuotaTarget(ctx context.Context, listPlugins func(context.Context) ([]management.PluginItem, error), file management.AuthFile) (string, error) {
 	if pluginID := strings.TrimSpace(file.QuotaPluginID); pluginID != "" {
 		return pluginID, nil
 	}
-	if s.client == nil {
+	if listPlugins == nil {
 		return "", errors.New("CPA client is not configured")
 	}
 	if len(nonNullJSON(file.QuotaProbe)) > 0 && strings.TrimSpace(file.QuotaProvider) == "" {
 		return "", errors.New("declarative quota probes are not available through the v8 management API")
 	}
-	plugins, err := s.client.Plugins(ctx)
+	plugins, err := listPlugins(ctx)
 	if err != nil {
 		return "", err
 	}
 	return resolvePluginQuotaID(plugins, file.QuotaProvider)
+}
+
+func (s *Service) pluginQuotaTarget(ctx context.Context, file management.AuthFile) (string, error) {
+	if s.client == nil {
+		return ResolvePluginQuotaTarget(ctx, nil, file)
+	}
+	return ResolvePluginQuotaTarget(ctx, s.client.Plugins, file)
 }
 
 // fetchPluginQuota reads a plugin quota payload and projects it onto the

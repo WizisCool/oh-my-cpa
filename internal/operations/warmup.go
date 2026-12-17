@@ -37,7 +37,10 @@ func (service *Service) registerWarmup(registry *capability.Registry) error {
 					if candidate.Account == "" && existing.AuthIndex != "" && existing.AuthIndex == candidate.AuthIndex {
 						candidate.Account = existing.Account
 					}
-					isPureDisable = warmup.IsPureTaskDisable(existing, candidate)
+					if warmup.IsPureTaskDisable(existing, candidate) {
+						input.TaskInput = candidate
+						isPureDisable = true
+					}
 				}
 			}
 			if !isPureDisable {
