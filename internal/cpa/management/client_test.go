@@ -506,10 +506,95 @@ func TestPricingEndpointHostDoesNotCarryCredentials(t *testing.T) {
 
 func TestConfiguredModelRoutesRetainPrefixesAndAliases(t *testing.T) {
 	t.Parallel()
-	routes := configuredModelRoutes([]ModelAlias{{Name: " gpt-5 ", Alias: " fast "}, {Name: "claude-sonnet"}, {Alias: "invalid"}}, "team")
-	if len(routes) != 2 || routes[0].UpstreamModel != "gpt-5" || routes[0].CallPoint != "team/fast" || routes[1].CallPoint != "team/claude-sonnet" {
-		t.Fatalf("routes = %#v", routes)
+	for _, rawPrefix := range []string{"team", "/team/", " /team/ ", "team/"} {
+		routes := configuredModelRoutes([]ModelAlias{{Name: " gpt-5 ", Alias: " fast "}, {Name: "claude-sonnet"}, {Alias: "invalid"}}, rawPrefix)
+		if len(routes) != 2 || routes[0].UpstreamModel != "gpt-5" || routes[0].CallPoint != "team/fast" || routes[1].CallPoint != "team/claude-sonnet" {
+			t.Fatalf("prefix %q -> routes = %#v", rawPrefix, routes)
+		}
 	}
+	unprefixed := configuredModelRoutes([]ModelAlias{{Name: "gpt-5"}}, "  /  ")
+	if len(unprefixed) != 1 || unprefixed[0].CallPoint != "gpt-5" {
+		t.Fatalf("blank/slash prefix -> routes = %#v", unprefixed)
+	}
+}
+
+func TestListConfiguredModelSnapshotNormalizesRoutePrefixAndFailsOnMissingFamilyRoute(t *testing.T) {
+	t.Parallel()
+	t.Run("normalizes_route_prefix_without_mutating_stored_prefix", func(t *testing.T) {
+		server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/config/oauth/model-alias":
+				_, _ = w.Write([]byte(`{}`))
+			case "/v8/management/credentials":
+				_, _ = w.Write([]byte(`{"files":[]}`))
+			case "/v8/management/config/api-keys/claude":
+				_, _ = w.Write([]byte(`[{"name":"claude-1","prefix":" /team/ ","keys":[{"api-key":"ak1","models":[{"name":"claude-sonnet"}]}]}]`))
+			case "/v8/management/config/api-keys/openai-compatibility":
+				_, _ = w.Write([]byte(`[{"name":"relay","base-url":"https://relay.test/v1","prefix":"/edge/","models":[{"name":"deepseek-chat"}],"keys":[{"api-key":"ok1"}]}]`))
+			default:
+				if strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/") {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"error":"not_found"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		client, err := NewClient(server.URL, "key", time.Second, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := client.ListConfiguredModelSnapshot(context.Background())
+		if err != nil {
+			t.Fatalf("ListConfiguredModelSnapshot failed: %v", err)
+		}
+		byID := map[string]ConfiguredModelProvider{}
+		for _, p := range snapshot.Providers {
+			byID[p.ID] = p
+		}
+		if p := byID["claude-0"]; p.Prefix != " /team/ " || len(p.Routes) != 1 || p.Routes[0].CallPoint != "team/claude-sonnet" {
+			t.Fatalf("claude provider = %+v, want stored Prefix preserved and CallPoint team/claude-sonnet", p)
+		}
+		if p := byID["openai-compat-0"]; p.Prefix != "/edge/" || len(p.Routes) != 1 || p.Routes[0].CallPoint != "edge/deepseek-chat" {
+			t.Fatalf("openai-compat provider = %+v, want stored Prefix preserved and CallPoint edge/deepseek-chat", p)
+		}
+	})
+
+	t.Run("plain_404_on_v8_family_route_fails_snapshot_instead_of_empty", func(t *testing.T) {
+		server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/config/oauth/model-alias":
+				_, _ = w.Write([]byte(`{}`))
+			case "/v8/management/credentials":
+				_, _ = w.Write([]byte(`{"files":[]}`))
+			case "/v8/management/config/api-keys/claude":
+				// Plain 404 (not CPA's {"error":"not_found"} unset-path marker).
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"route missing"}`))
+			default:
+				if strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/") {
+					_, _ = w.Write([]byte(`[]`))
+					return
+				}
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		client, err := NewClient(server.URL, "key", time.Second, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.ListConfiguredModelSnapshot(context.Background()); err == nil {
+			t.Fatal("expected plain 404 family route failure to fail ListConfiguredModelSnapshot")
+		} else if !strings.Contains(err.Error(), "claude") {
+			t.Fatalf("expected error to name claude family, got %v", err)
+		}
+	})
 }
 
 func TestServerIDReadsEndpointNormalizesAndFallsBackToHeader(t *testing.T) {

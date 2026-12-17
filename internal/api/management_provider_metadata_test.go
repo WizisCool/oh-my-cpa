@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"strings"
 	"testing"
 
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
@@ -427,5 +429,130 @@ func TestProviderCustomNameDoesNotDriftOntoDroppedGeminiDuplicate(t *testing.T) 
 	}
 	if got := websiteOfProvider(t, fixture.client, fixture.baseURL, "gemini-1"); got.Name != "Renamed Other" || got.AuthIndex != "b" {
 		t.Fatalf("post-rename gemini-1 = %+v, want Renamed Other (auth_index=b)", got)
+	}
+}
+
+func TestDeleteConfigKeyProviderRefusesResurrectingHiddenDuplicate(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	ctx := context.Background()
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups = map[string][]map[string]any{
+		"gemini": {
+			{"name": "g-1", "keys": []any{map[string]any{"api-key": "dup", "auth_index": "a"}}},
+			{"name": "g-2", "keys": []any{map[string]any{"api-key": "dup", "auth_index": "a", "operator-note": "keep"}}},
+			{"name": "g-3", "keys": []any{map[string]any{"api-key": "other", "auth_index": "b"}}},
+		},
+	}
+	fixture.state.mu.Unlock()
+	if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"gemini-1":"Team Other"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	writesBefore := countProviderWrites(fixture.state)
+	// Deleting gemini-0 would resurrect hidden duplicate g-2 into position 0 while
+	// shifting gemini-1 metadata onto it, so it must be refused before any write.
+	resp, payload := doJSON(t, fixture.client, http.MethodDelete,
+		fixture.baseURL+"/omc/api/v1/management/providers/gemini-0", "")
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("DELETE gemini-0 with hidden duplicate twin = %d %s, want 409", resp.StatusCode, payload)
+	}
+	if after := countProviderWrites(fixture.state); after != writesBefore {
+		t.Fatalf("refused duplicate deletion mutated CPA: writes before=%d after=%d", writesBefore, after)
+	}
+	rawNames, found, err := fixture.handler.repo.GetPreference(ctx, repository.PreferenceProviderNames)
+	if err != nil || !found || !strings.Contains(rawNames, `"gemini-1":"Team Other"`) {
+		t.Fatalf("refused duplicate deletion shifted custom names: %q found=%v err=%v", rawNames, found, err)
+	}
+
+	// Deleting unrelated sibling gemini-1 succeeds and preserves hidden duplicate g-2.
+	resp, payload = doJSON(t, fixture.client, http.MethodDelete,
+		fixture.baseURL+"/omc/api/v1/management/providers/gemini-1", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE unrelated sibling gemini-1 = %d %s, want 200", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	remaining := fixture.state.storedGroups["gemini"]
+	fixture.state.mu.Unlock()
+	if len(remaining) != 2 || remaining[0]["name"] != "g-1" || remaining[1]["name"] != "g-2" {
+		t.Fatalf("deleting unrelated sibling dropped hidden duplicate g-2: %#v", remaining)
+	}
+}
+
+func TestOpenAICompatibilityDeleteRecoveryWithPrecedingHiddenGroup(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	ctx := context.Background()
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups = map[string][]map[string]any{
+		"openai-compatibility": {
+			{"name": "hidden-no-url", "keys": []any{map[string]any{"api-key": "k0"}}},
+			{"name": "active-one", "base-url": "https://one.test/v1", "keys": []any{map[string]any{"api-key": "k1", "auth_index": "o1"}}},
+			{"name": "active-two", "base-url": "https://two.test/v1", "keys": []any{map[string]any{"api-key": "k2", "auth_index": "o2"}}},
+		},
+	}
+	fixture.state.mu.Unlock()
+
+	client, err := fixture.handler.capabilityClient(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := client.EditableOpenAICompatibility(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0].Name != "active-one" || entries[1].Name != "active-two" {
+		t.Fatalf("entries = %+v, want [active-one active-two]", entries)
+	}
+	fpWithHidden := openAICompatGroupFingerprint(fixture.handler.cipher, entries[0])
+	fpStandalone := openAICompatGroupFingerprint(fixture.handler.cipher, management.OpenAICompatibility{
+		Name:          "active-one",
+		BaseURL:       "https://one.test/v1",
+		APIKeyEntries: []management.APIKeyEntry{{APIKey: "k1"}},
+	})
+	if fpWithHidden == "" || fpWithHidden != fpStandalone {
+		t.Fatalf("active-one fingerprint polluted by preceding hidden group: got %q want %q", fpWithHidden, fpStandalone)
+	}
+
+	// Simulate an interrupted connection delete of openai-compat-0 (active-one) where
+	// CPA already applied the deletion (preserving hidden-no-url and keeping active-two)
+	// and verify durable remap recovery shifts metadata from openai-compat-1 -> openai-compat-0.
+	if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"openai-compat-0":"One","openai-compat-1":"Two"}`); err != nil {
+		t.Fatal(err)
+	}
+	nextEntry := entries[1]
+	intent := pendingConnectionRemap{
+		ID:                     "compat-hidden-delete-1",
+		Kind:                   pendingRemapDelete,
+		Committed:              false,
+		BaseConfigVersion:      "\"old-version\"",
+		BeforeGroupFingerprint: fpWithHidden,
+		TargetFamily:           openAICompatibilityFamily,
+		ExpectedIndex:          0,
+		ExpectedNextCompat: &pendingCompatExpectation{
+			Name:                nextEntry.Name,
+			EndpointFingerprint: providerEndpointFingerprint(fixture.handler.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), nextEntry.BaseURL),
+			Keys:                buildPendingRemapKeysForCompat(fixture.handler.cipher, nextEntry.Name, nextEntry),
+		},
+	}
+	if err := fixture.handler.preparePendingConnectionRemap(ctx, &intent); err != nil {
+		t.Fatal(err)
+	}
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups["openai-compatibility"] = []map[string]any{
+		{"name": "hidden-no-url", "keys": []any{map[string]any{"api-key": "k0"}}},
+		{"name": "active-two", "base-url": "https://two.test/v1", "keys": []any{map[string]any{"api-key": "k2", "auth_index": "o2"}}},
+	}
+	fixture.state.mu.Unlock()
+
+	if !fixture.handler.reconcilePendingConnectionRemapsWithClient(ctx, client) {
+		t.Fatal("interrupted compat delete recovery did not apply with preceding hidden group")
+	}
+	if fixture.handler.hasPendingConnectionRemapsFor(ctx, openAICompatibilityFamily) {
+		t.Fatal("pending compat delete intent was not cleared after recovery")
+	}
+	rawNames, found, err := fixture.handler.repo.GetPreference(ctx, repository.PreferenceProviderNames)
+	if err != nil || !found || !strings.Contains(rawNames, `"openai-compat-0":"Two"`) || strings.Contains(rawNames, `"openai-compat-1"`) {
+		t.Fatalf("compat metadata did not shift after interrupted delete recovery: %q found=%v err=%v", rawNames, found, err)
 	}
 }

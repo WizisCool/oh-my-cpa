@@ -185,6 +185,9 @@ func (h *Handler) deleteConfigKeyProvider(
 			if index >= len(*list) {
 				return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 			}
+			if management.HasHiddenDuplicateTwin(spec.Family, (*list)[index]) {
+				return newProviderWriteError(http.StatusConflict, "this credential has a hidden duplicate in CPA's stored configuration; remove the duplicate in config.yaml before deleting it")
+			}
 			*list = append(append([]management.ConfigAPIKey{}, (*list)[:index]...), (*list)[index+1:]...)
 			return nil
 		},

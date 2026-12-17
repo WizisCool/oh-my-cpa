@@ -241,6 +241,7 @@ type ConfiguredModelRoute struct {
 }
 
 func configuredModelRoutes(models []ModelAlias, prefix string) []ConfiguredModelRoute {
+	prefix = strings.Trim(strings.TrimSpace(prefix), "/")
 	routes := make([]ConfiguredModelRoute, 0, len(models))
 	for _, model := range models {
 		name := strings.TrimSpace(model.Name)
@@ -252,7 +253,7 @@ func configuredModelRoutes(models []ModelAlias, prefix string) []ConfiguredModel
 			callPoint = name
 		}
 		if prefix != "" {
-			callPoint = strings.TrimSuffix(prefix, "/") + "/" + callPoint
+			callPoint = prefix + "/" + callPoint
 		}
 		routes = append(routes, ConfiguredModelRoute{UpstreamModel: name, CallPoint: callPoint})
 	}
@@ -684,10 +685,11 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 	for idx, family := range ConfigKeyFamilies {
 		entries, err := familyEntries[idx], familyErrs[idx]
 		if err != nil {
-			// A family an older CPA release does not have is not a catalog failure.
-			if !IsMissingCapability(err) {
-				errs = append(errs, fmt.Errorf("%s: %w", family, err))
-			}
+			// CPA v8.1.29+ answers 404 {"error":"not_found"} for an unconfigured
+			// family, which configValueAtWithMeta already normalizes to (nil, nil).
+			// Any remaining error (including a plain 404/405/501 route failure)
+			// must fail the snapshot rather than silently publishing an empty family.
+			errs = append(errs, fmt.Errorf("%s: %w", family, err))
 			continue
 		}
 		for entryIndex, entry := range entries {

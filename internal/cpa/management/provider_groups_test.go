@@ -1472,3 +1472,187 @@ func TestWholeFamilyWritesPreserveRuntimeFilteredStoredGroupsAndKeys(t *testing.
 		}
 	})
 }
+
+func TestNoProvenanceWholeFamilyWritesGuardHiddenGroupsWithOneRevision(t *testing.T) {
+	t.Parallel()
+
+	t.Run("UpdateConfigAPIKeys_rejects_concurrent_hidden_group_change", func(t *testing.T) {
+		var (
+			mu         sync.Mutex
+			currentDoc = "config-version: 8\n# v1\n"
+			seenMatch  string
+			patchCalls int
+		)
+		server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config.yaml" && r.URL.Query().Get("raw") == "true":
+				w.Header().Set("Content-Type", "application/yaml")
+				w.Header().Set("ETag", storedConfigVersion(currentDoc))
+				_, _ = w.Write([]byte(currentDoc))
+			case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/api-keys/claude":
+				// Simulate a concurrent external write changing the stored config
+				// right after keepStoredConfig captured the v1 revision.
+				currentDoc = "config-version: 8\n# v2 concurrent hidden edit\n"
+				_, _ = w.Write([]byte(`[{"name":"hidden","keys":[{"api-key":"","operator-setting":true}]}]`))
+			case r.Method == http.MethodPatch && r.URL.Path == "/v8/management/config":
+				patchCalls++
+				seenMatch = r.Header.Get("If-Match")
+				if seenMatch != storedConfigVersion(currentDoc) {
+					w.WriteHeader(http.StatusPreconditionFailed)
+					_, _ = w.Write([]byte(`{"error":"config_changed"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"status":"ok"}`))
+			default:
+				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		client, err := NewClient(server.URL, "secret", time.Second, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyClaude, []ConfigAPIKey{{APIKey: "fresh-key"}})
+		if !errors.Is(err, ErrConfigChanged) {
+			t.Fatalf("expected ErrConfigChanged on concurrent hidden-group edit, got %v", err)
+		}
+		if patchCalls != 1 || seenMatch != storedConfigVersion("config-version: 8\n# v1\n") {
+			t.Fatalf("expected single guarded PATCH with initial v1 If-Match, calls=%d ifMatch=%q", patchCalls, seenMatch)
+		}
+	})
+
+	t.Run("UpdateOpenAICompatibility_rejects_concurrent_hidden_group_change", func(t *testing.T) {
+		var (
+			mu         sync.Mutex
+			currentDoc = "config-version: 8\n# oai-v1\n"
+			seenMatch  string
+			patchCalls int
+		)
+		server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config.yaml" && r.URL.Query().Get("raw") == "true":
+				w.Header().Set("Content-Type", "application/yaml")
+				w.Header().Set("ETag", storedConfigVersion(currentDoc))
+				_, _ = w.Write([]byte(currentDoc))
+			case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/api-keys/openai-compatibility":
+				currentDoc = "config-version: 8\n# oai-v2 concurrent hidden edit\n"
+				_, _ = w.Write([]byte(`[{"name":"hidden-no-url","keys":[{"api-key":"k0"}]}]`))
+			case r.Method == http.MethodPatch && r.URL.Path == "/v8/management/config":
+				patchCalls++
+				seenMatch = r.Header.Get("If-Match")
+				if seenMatch != storedConfigVersion(currentDoc) {
+					w.WriteHeader(http.StatusPreconditionFailed)
+					_, _ = w.Write([]byte(`{"error":"config_changed"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"status":"ok"}`))
+			default:
+				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		client, err := NewClient(server.URL, "secret", time.Second, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = client.UpdateOpenAICompatibility(context.Background(), []OpenAICompatibility{{
+			Name:    "fresh-relay",
+			BaseURL: "https://fresh.test/v1",
+			APIKeyEntries: []APIKeyEntry{
+				{APIKey: "sk-fresh"},
+			},
+		}})
+		if !errors.Is(err, ErrConfigChanged) {
+			t.Fatalf("expected ErrConfigChanged on concurrent hidden-group edit, got %v", err)
+		}
+		if patchCalls != 1 || seenMatch != storedConfigVersion("config-version: 8\n# oai-v1\n") {
+			t.Fatalf("expected single guarded PATCH with initial oai-v1 If-Match, calls=%d ifMatch=%q", patchCalls, seenMatch)
+		}
+	})
+}
+
+func TestHasHiddenDuplicateTwinIdentifiesOnlyResurrectableWinners(t *testing.T) {
+	t.Parallel()
+	stored := `[
+		{"name":"g-1","keys":[{"api-key":"dup","auth_index":"a"}]},
+		{"name":"g-2","keys":[{"api-key":"dup","auth_index":"a"}]},
+		{"name":"g-3","keys":[{"api-key":"other","auth_index":"b"}]}
+	]`
+	entries, err := editableConfigAPIKeysFromGroups(ConfigFamilyGemini, decodeGroups(t, stored))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("entries = %d, want 2", len(entries))
+	}
+	if !HasHiddenDuplicateTwin(ConfigFamilyGemini, entries[0]) {
+		t.Fatal("expected winning gemini duplicate to report a hidden duplicate twin")
+	}
+	if HasHiddenDuplicateTwin(ConfigFamilyGemini, entries[1]) {
+		t.Fatal("unrelated sibling must not report a hidden duplicate twin")
+	}
+
+	// Non-deduplicating Claude stored-only blank row is not a duplicate twin of active entries.
+	claudeStored := `[
+		{"name":"hidden","keys":[{"api-key":""}]},
+		{"name":"active","keys":[{"api-key":"sk-live","auth_index":"c1"}]}
+	]`
+	claudeEntries, err := editableConfigAPIKeysFromGroups(ConfigFamilyClaude, decodeGroups(t, claudeStored))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if HasHiddenDuplicateTwin(ConfigFamilyClaude, claudeEntries[0]) {
+		t.Fatal("unrelated blank claude entry must not report a hidden duplicate twin")
+	}
+}
+
+func TestStoredOpenAICompatibilityGroupIgnoresPrecedingHiddenGroups(t *testing.T) {
+	t.Parallel()
+	stored := `[
+		{"name":"hidden-incomplete","keys":[{"api-key":"k0"}]},
+		{"name":"active-relay","base-url":"https://active.test/v1","keys":[{"api-key":"k1","auth_index":"a1"}]}
+	]`
+	entries, err := editableOpenAICompatibilityFromGroups(decodeGroups(t, stored))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name != "active-relay" {
+		t.Fatalf("entries = %+v, want only active-relay", entries)
+	}
+
+	got, err := StoredOpenAICompatibilityGroup(entries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStandalone, err := StoredOpenAICompatibilityGroup(OpenAICompatibility{
+		Name:          "active-relay",
+		BaseURL:       "https://active.test/v1",
+		APIKeyEntries: []APIKeyEntry{{APIKey: "k1"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, wantStandalone) {
+		t.Fatalf("StoredOpenAICompatibilityGroup included hidden sibling:\n got: %#v\nwant: %#v", got, wantStandalone)
+	}
+
+	// Whole-family serialization must still preserve the preceding hidden group.
+	change, err := OpenAICompatibilityChange(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAll := stripAuthIndexesFromGroups(decodeGroups(t, stored))
+	if !reflect.DeepEqual(change.Value, wantAll) {
+		t.Fatalf("OpenAICompatibilityChange lost preceding hidden group:\n got: %#v\nwant: %#v", change.Value, wantAll)
+	}
+}

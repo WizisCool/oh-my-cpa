@@ -43,6 +43,7 @@ type hiddenStoredKey struct {
 	keyIndex int
 	rawKey   map[string]any
 	fields   map[string]any
+	dedupKey string
 }
 
 type storedOpenAICompatSnapshot struct {
@@ -207,7 +208,11 @@ func splitStoredKeyGroups(family ConfigKeyFamily, groups []map[string]any) ([]Co
 	entries := make([]ConfigAPIKey, 0, len(stored))
 	seen := make(map[string]struct{}, len(stored))
 	visibleInGroup := make([]bool, len(groups))
-	var hiddenItems []storedKey
+	type hiddenItem struct {
+		item     storedKey
+		dedupKey string
+	}
+	var hiddenItems []hiddenItem
 	for _, item := range stored {
 		data, err := json.Marshal(item.fields)
 		if err != nil {
@@ -220,8 +225,9 @@ func splitStoredKeyGroups(family ConfigKeyFamily, groups []map[string]any) ([]Co
 		// Match CPA's runtime sanitization and deduplication so positional
 		// provider IDs and console overlays stay aligned with active runtime
 		// rows when stored groups contain duplicate or unusable entries.
-		if !includeRuntimeConfigKey(family, entry, seen) {
-			hiddenItems = append(hiddenItems, item)
+		included, dedupKey := includeRuntimeConfigKey(family, entry, seen)
+		if !included {
+			hiddenItems = append(hiddenItems, hiddenItem{item: item, dedupKey: dedupKey})
 			continue
 		}
 		visibleInGroup[item.groupIndex] = true
@@ -276,7 +282,8 @@ func splitStoredKeyGroups(family ConfigKeyFamily, groups []map[string]any) ([]Co
 				snapshot.hiddenGroups[gIdx] = true
 			}
 		}
-		for _, item := range hiddenItems {
+		for _, hidden := range hiddenItems {
+			item := hidden.item
 			rawKeys, _ := cleanGroups[item.groupIndex]["keys"].([]any)
 			if item.keyIndex < 0 || item.keyIndex >= len(rawKeys) {
 				continue
@@ -293,6 +300,7 @@ func splitStoredKeyGroups(family ConfigKeyFamily, groups []map[string]any) ([]Co
 				keyIndex: item.keyIndex,
 				rawKey:   rawKey,
 				fields:   fieldsCopy,
+				dedupKey: hidden.dedupKey,
 			})
 		}
 		for i := range entries {
@@ -309,14 +317,51 @@ func splitStoredKeyGroups(family ConfigKeyFamily, groups []map[string]any) ([]Co
 // SanitizeInteractionsKeys, SanitizeVertexCompatKeys, SanitizeCodexKeys,
 // SanitizeXAIKeys, SanitizeMetaKeys, and synthesizeClaudeKeys) so positional
 // indices stay aligned with active runtime rows while omitted stored entries
-// are preserved verbatim on whole-family writes.
-func includeRuntimeConfigKey(family ConfigKeyFamily, entry ConfigAPIKey, seen map[string]struct{}) bool {
+// are preserved verbatim on whole-family writes. When a family deduplicates
+// keys, it also returns the entry's normalized deduplication key so deletion
+// paths can refuse to remove a visible winner whose hidden twin would resurrect.
+func includeRuntimeConfigKey(family ConfigKeyFamily, entry ConfigAPIKey, seen map[string]struct{}) (bool, string) {
 	apiKey := strings.TrimSpace(entry.APIKey)
 	baseURL := strings.TrimSpace(entry.BaseURL)
 	switch family {
 	case ConfigFamilyGemini, ConfigFamilyInteractions:
 		if apiKey == "" && baseURL == "" {
-			return false
+			return false, ""
+		}
+		uniqueKey := runtimeConfigKeyDedupKey(family, entry)
+		if _, exists := seen[uniqueKey]; exists {
+			return false, uniqueKey
+		}
+		seen[uniqueKey] = struct{}{}
+		return true, uniqueKey
+	case ConfigFamilyVertex:
+		if apiKey == "" {
+			return false, ""
+		}
+		uniqueKey := runtimeConfigKeyDedupKey(family, entry)
+		if _, exists := seen[uniqueKey]; exists {
+			return false, uniqueKey
+		}
+		seen[uniqueKey] = struct{}{}
+		return true, uniqueKey
+	case ConfigFamilyClaude:
+		return apiKey != "" || baseURL != "", ""
+	case ConfigFamilyCodex, ConfigFamilyXAI:
+		return baseURL != "", ""
+	case ConfigFamilyMeta:
+		return apiKey != "" && !strings.HasPrefix(apiKey, "dca:"), ""
+	default:
+		return true, ""
+	}
+}
+
+func runtimeConfigKeyDedupKey(family ConfigKeyFamily, entry ConfigAPIKey) string {
+	apiKey := strings.TrimSpace(entry.APIKey)
+	baseURL := strings.TrimSpace(entry.BaseURL)
+	switch family {
+	case ConfigFamilyGemini, ConfigFamilyInteractions:
+		if apiKey == "" && baseURL == "" {
+			return ""
 		}
 		var b strings.Builder
 		b.WriteString(apiKey)
@@ -330,31 +375,36 @@ func includeRuntimeConfigKey(family ConfigKeyFamily, entry ConfigAPIKey, seen ma
 		b.WriteString(formatCPASortedHeaders(entry.Headers))
 		b.WriteByte(0)
 		b.WriteString(formatCPAConnectionPoolDedupID(entry.ConnectionPool))
-		uniqueKey := b.String()
-		if _, exists := seen[uniqueKey]; exists {
-			return false
-		}
-		seen[uniqueKey] = struct{}{}
-		return true
+		return b.String()
 	case ConfigFamilyVertex:
 		if apiKey == "" {
-			return false
+			return ""
 		}
-		uniqueKey := apiKey + "|" + baseURL + "\x00" + formatCPAConnectionPoolDedupID(entry.ConnectionPool)
-		if _, exists := seen[uniqueKey]; exists {
-			return false
-		}
-		seen[uniqueKey] = struct{}{}
-		return true
-	case ConfigFamilyClaude:
-		return apiKey != "" || baseURL != ""
-	case ConfigFamilyCodex, ConfigFamilyXAI:
-		return baseURL != ""
-	case ConfigFamilyMeta:
-		return apiKey != "" && !strings.HasPrefix(apiKey, "dca:")
+		return apiKey + "|" + baseURL + "\x00" + formatCPAConnectionPoolDedupID(entry.ConnectionPool)
 	default:
-		return true
+		return ""
 	}
+}
+
+// HasHiddenDuplicateTwin reports whether deleting entry from family would cause
+// a runtime-hidden duplicate stored key to become active in its place, shifting
+// positional identities unexpectedly.
+func HasHiddenDuplicateTwin(family ConfigKeyFamily, entry ConfigAPIKey) bool {
+	if entry.origin == nil || entry.origin.snapshot == nil {
+		return false
+	}
+	dedupKey := runtimeConfigKeyDedupKey(family, entry)
+	if dedupKey == "" {
+		return false
+	}
+	for _, hiddenList := range entry.origin.snapshot.hiddenKeys {
+		for _, hk := range hiddenList {
+			if hk.dedupKey != "" && hk.dedupKey == dedupKey {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func normalizeCPAPrefix(prefix string) string {
@@ -417,9 +467,16 @@ func formatCPAConnectionPoolDedupID(pool *ConnectionPoolConfig) string {
 }
 
 // UpdateConfigAPIKeys writes the whole family as v8 groups while preserving any
-// stored-only or runtime-filtered entries/groups verbatim.
+// stored-only or runtime-filtered entries/groups verbatim. When entries carry no
+// read-side origin provenance, the pre-write stored backup revision is captured
+// before reading hidden groups so one If-Match revision guards the whole write.
 func (c *Client) UpdateConfigAPIKeys(ctx context.Context, family ConfigKeyFamily, entries []ConfigAPIKey) error {
+	ctx = WithBackupReason(ctx, BackupReasonProviderKeys)
 	if !hasOriginProvenance(entries) {
+		stored, err := c.keepStoredConfig(ctx)
+		if err != nil {
+			return err
+		}
 		storedGroups, err := c.storedKeyGroups(ctx, family.GroupsPath())
 		if err != nil {
 			return err
@@ -428,6 +485,7 @@ func (c *Client) UpdateConfigAPIKeys(ctx context.Context, family ConfigKeyFamily
 		if err != nil {
 			return err
 		}
+		var groups []map[string]any
 		if len(preserved) > 0 {
 			reserved := map[string]bool{}
 			for _, group := range preserved {
@@ -439,17 +497,20 @@ func (c *Client) UpdateConfigAPIKeys(ctx context.Context, family ConfigKeyFamily
 			if err != nil {
 				return err
 			}
-			combined := append(preserved, added...)
-			return c.ApplyConfigChanges(WithBackupReason(ctx, BackupReasonProviderKeys), []ConfigChange{
-				keyGroupsChange(family.GroupsPath(), combined),
-			})
+			groups = append(preserved, added...)
+		} else {
+			groups, err = regroupConfigKeys(string(family), entries)
+			if err != nil {
+				return err
+			}
 		}
+		return c.writeProviderGroups(ctx, stored, family.GroupsPath(), groups)
 	}
 	change, err := ConfigAPIKeysChange(family, entries)
 	if err != nil {
 		return err
 	}
-	return c.ApplyConfigChanges(WithBackupReason(ctx, BackupReasonProviderKeys), []ConfigChange{change})
+	return c.ApplyConfigChanges(ctx, []ConfigChange{change})
 }
 
 func hasOriginProvenance(entries []ConfigAPIKey) bool {
@@ -1024,26 +1085,12 @@ func isSameResolvedStoredKey(family ConfigKeyFamily, fields map[string]any, apiK
 
 // UpdateOpenAICompatibility writes the edited OpenAI-compatible providers as v8
 // groups, one per provider, preserving any stored-only entries omitted from
-// runtime.
+// runtime. When entries carry no read-side provenance, it delegates to
+// UpdateOpenAICompatibilityWithGuard so one If-Match revision guards both the
+// hidden-group read and the replacement write.
 func (c *Client) UpdateOpenAICompatibility(ctx context.Context, entries []OpenAICompatibility) error {
 	if !hasOpenAICompatProvenance(entries) {
-		storedGroups, err := c.storedKeyGroups(ctx, OPENAI_COMPATIBILITY_GROUPS_PATH)
-		if err != nil {
-			return err
-		}
-		preserved, err := preservedOnlyOpenAICompatGroups(storedGroups)
-		if err != nil {
-			return err
-		}
-		if len(preserved) > 0 {
-			added, err := openAICompatibilityGroups(entries)
-			if err != nil {
-				return err
-			}
-			return c.ApplyConfigChanges(WithBackupReason(ctx, BackupReasonProviderKeys), []ConfigChange{
-				keyGroupsChange(OPENAI_COMPATIBILITY_GROUPS_PATH, append(preserved, added...)),
-			})
-		}
+		return c.UpdateOpenAICompatibilityWithGuard(ctx, entries, nil)
 	}
 	change, err := OpenAICompatibilityChange(entries)
 	if err != nil {
@@ -1114,8 +1161,10 @@ func preservedOnlyOpenAICompatGroups(storedGroups []map[string]any) ([]map[strin
 }
 
 // StoredOpenAICompatibilityGroup converts one OpenAICompatibility value into
-// the exact stored v8 group map shape written to CPA.
+// the exact stored v8 group map shape written to CPA, excluding any family-level
+// hidden sibling groups attached for whole-family write preservation.
 func StoredOpenAICompatibilityGroup(entry OpenAICompatibility) (StoredConfigKeyGroup, error) {
+	entry.storedSnapshot = nil
 	groups, err := openAICompatibilityGroups([]OpenAICompatibility{entry})
 	if err != nil || len(groups) == 0 {
 		return StoredConfigKeyGroup{}, err

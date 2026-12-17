@@ -1287,10 +1287,26 @@ func TestStateCoordinatorConditionalRefreshSteadyStateAndExternalDiscovery(t *te
 				f.mu.Lock()
 				f.configVersionMode = mode
 				f.mu.Unlock()
-				if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{RefreshInterval: time.Hour}); err != nil {
+				var clockMu sync.Mutex
+				now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+				nowFn := func() time.Time {
+					clockMu.Lock()
+					defer clockMu.Unlock()
+					return now
+				}
+				if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+					RefreshInterval: time.Hour,
+					Now:             nowFn,
+				}); err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+				// Advance past the bounded 30s startup reload-catchup grace window
+				// to verify steady-state single-GET behavior.
+				clockMu.Lock()
+				now = now.Add(defaultStateReloadGrace + time.Second)
+				clockMu.Unlock()
 
 				f.resetCounters()
 				f.counting.Store(true)
@@ -1522,13 +1538,25 @@ func TestStateCoordinatorConditionalRefreshFallbacksAndRollbackSwitch(t *testing
 
 	t.Run("DisableConditionalRefresh option falls back to single v8 ConfigYAML check", func(t *testing.T) {
 		f, handler, _, _ := newConditionalCPAFixture(t)
+		var clockMu sync.Mutex
+		now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		nowFn := func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
+		}
 		if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
 			RefreshInterval:           time.Hour,
 			DisableConditionalRefresh: true,
+			Now:                       nowFn,
 		}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+		clockMu.Lock()
+		now = now.Add(defaultStateReloadGrace + time.Second)
+		clockMu.Unlock()
 
 		f.resetCounters()
 		f.counting.Store(true)
@@ -1547,10 +1575,24 @@ func TestStateCoordinatorConditionalRefreshFallbacksAndRollbackSwitch(t *testing
 			t.Run(val, func(t *testing.T) {
 				t.Setenv(envStateConditionalRefresh, val)
 				f, handler, _, _ := newConditionalCPAFixture(t)
-				if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{RefreshInterval: time.Hour}); err != nil {
+				var clockMu sync.Mutex
+				now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+				nowFn := func() time.Time {
+					clockMu.Lock()
+					defer clockMu.Unlock()
+					return now
+				}
+				if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+					RefreshInterval: time.Hour,
+					Now:             nowFn,
+				}); err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+				clockMu.Lock()
+				now = now.Add(defaultStateReloadGrace + time.Second)
+				clockMu.Unlock()
 
 				f.resetCounters()
 				f.counting.Store(true)
@@ -1797,6 +1839,7 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 		mu                sync.Mutex
 		yamlDoc           = "config-version: 8\nobservability:\n  logs:\n    debug: false\n"
 		claudeAuthIndex   = "idx-initial"
+		credentialsStatus = http.StatusOK
 		clock             = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 		counting          atomic.Bool
 		configVersionReqs atomic.Int64
@@ -1818,6 +1861,7 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 		mu.Lock()
 		doc := yamlDoc
 		authIdx := claudeAuthIndex
+		credStatus := credentialsStatus
 		mu.Unlock()
 		sum := sha256.Sum256([]byte(doc))
 		etag := `"` + hex.EncodeToString(sum[:]) + `"`
@@ -1863,6 +1907,11 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 			writer.Header().Set("Content-Type", "application/json")
 			_, _ = writer.Write([]byte(`[]`))
 		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials":
+			if credStatus != http.StatusOK {
+				writer.WriteHeader(credStatus)
+				_, _ = writer.Write([]byte(`{"error":"temporary outage"}`))
+				return
+			}
 			writer.Header().Set("Content-Type", "application/json")
 			_, _ = writer.Write([]byte(`{"files":[]}`))
 		default:
@@ -1873,7 +1922,7 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 	t.Cleanup(cpaServer.Close)
 
 	var handler *Handler
-	_, _, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+	httpClient, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
 	inst, err := repo.GetInstance(t.Context(), "default")
 	if err != nil {
 		t.Fatal(err)
@@ -1893,31 +1942,86 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 	}
 	t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
 
-	initial, err := handler.stateCoord.Read(t.Context())
+	sseCtx, cancelSSE := context.WithCancel(t.Context())
+	defer cancelSSE()
+	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, baseURL+"/omc/api/events", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := initial.Data.ConfigFamilies[management.ConfigFamilyClaude][0].AuthIndex; got != "idx-initial" {
-		t.Fatalf("bootstrap auth_index = %q, want idx-initial", got)
+	sseResp, err := httpClient.Do(sseReq)
+	if err != nil {
+		t.Fatalf("open /omc/api/events: %v", err)
+	}
+	defer sseResp.Body.Close()
+	frames := readSSEFrames(sseResp)
+	select {
+	case ready := <-frames:
+		if ready.event != statecoord.EventReady {
+			t.Fatalf("first SSE event = %q, want %q", ready.event, statecoord.EventReady)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SSE ready frame")
+	}
+
+	readStateClaudeAuthIndex := func() string {
+		t.Helper()
+		resp, raw := getJSON(t, httpClient, baseURL+"/omc/api/v1/management/state")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /management/state = %d %s", resp.StatusCode, raw)
+		}
+		var env struct {
+			Data SafeProjectedStateDTO `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatalf("decode /management/state: %v", err)
+		}
+		for _, status := range env.Data.ProviderStatuses {
+			if status.ID == "claude-0" {
+				return status.AuthIndex
+			}
+		}
+		return ""
+	}
+
+	// Step 0: Cold-start catchup — OMC booted while CPA was mid-reload; even with
+	// an unchanged ETag (304), startup grace catches the newly settled auth_index.
+	if got := readStateClaudeAuthIndex(); got != "idx-initial" {
+		t.Fatalf("bootstrap HTTP state auth_index = %q, want idx-initial", got)
+	}
+	advance(3 * time.Second)
+	mu.Lock()
+	claudeAuthIndex = "idx-boot-reloaded"
+	mu.Unlock()
+	if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+		t.Fatalf("cold-start catchup RefreshNow failed: %v", err)
+	}
+	if got := readStateClaudeAuthIndex(); got != "idx-boot-reloaded" {
+		t.Fatalf("cold-start catchup HTTP state auth_index = %q, want idx-boot-reloaded", got)
+	}
+	select {
+	case frame := <-frames:
+		if frame.event != statecoord.EventStateSync {
+			t.Fatalf("cold-start catchup SSE event = %+v, want state_sync", frame)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for cold-start catchup state_sync SSE event")
 	}
 
 	// Step 1: External edit changes the file ETag, while CPA's async hot reload
-	// has not yet regenerated auth_index (still returns idx-initial).
+	// has not yet regenerated auth_index (still returns idx-boot-reloaded).
 	mu.Lock()
 	yamlDoc += "# external edit saved before async reload finishes\n"
 	mu.Unlock()
 	if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
 		t.Fatalf("first RefreshNow after external edit failed: %v", err)
 	}
-	afterETagChange, err := handler.stateCoord.Read(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if afterETagChange.Data.StoredETag == initial.Data.StoredETag {
-		t.Fatal("expected updated StoredETag after external edit")
-	}
-	if got := afterETagChange.Data.ConfigFamilies[management.ConfigFamilyClaude][0].AuthIndex; got != "idx-initial" {
-		t.Fatalf("expected stale pre-reload auth_index on initial read, got %q", got)
+	select {
+	case frame := <-frames:
+		if frame.event != statecoord.EventStateSync {
+			t.Fatalf("external edit SSE event = %+v, want state_sync", frame)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for external edit state_sync SSE event")
 	}
 
 	// Step 2: CPA completes async hot reload — ETag stays identical (304),
@@ -1930,15 +2034,19 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 	if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
 		t.Fatalf("RefreshNow inside grace window failed: %v", err)
 	}
-	converged, err := handler.stateCoord.Read(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := converged.Data.ConfigFamilies[management.ConfigFamilyClaude][0].AuthIndex; got != "idx-reloaded" {
-		t.Fatalf("auth_index did not converge inside grace window: got %q, want idx-reloaded", got)
+	if got := readStateClaudeAuthIndex(); got != "idx-reloaded" {
+		t.Fatalf("HTTP /management/state auth_index did not converge: got %q, want idx-reloaded", got)
 	}
 	if handler.stateCoord.Version() <= versionBeforeCatchup {
 		t.Fatalf("expected state version to advance on auth_index convergence: before=%d after=%d", versionBeforeCatchup, handler.stateCoord.Version())
+	}
+	select {
+	case frame := <-frames:
+		if frame.event != statecoord.EventStateSync {
+			t.Fatalf("catchup SSE event = %+v, want state_sync", frame)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for catchup state_sync SSE event")
 	}
 
 	// Step 3: Another tick inside the grace window with no further runtime drift
@@ -1952,9 +2060,40 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 		t.Fatalf("settled tick inside grace bumped version: before=%d after=%d", settledVersion, handler.stateCoord.Version())
 	}
 
-	// Step 4: Once the 30s grace window expires, steady-state 304 short-circuits
-	// with zero api-keys/config.yaml reads.
-	advance(25 * time.Second)
+	// Step 4: Transient 503 during the grace window arms pendingIdentityReconcile,
+	// so even AFTER the 30s grace window expires, recovery still reconciles the
+	// updated auth_index before returning to zero-overhead 304 short-circuiting.
+	advance(5 * time.Second)
+	mu.Lock()
+	credentialsStatus = http.StatusServiceUnavailable
+	claudeAuthIndex = "idx-after-outage"
+	mu.Unlock()
+	if err := handler.stateCoord.RefreshNow(t.Context()); err == nil {
+		t.Fatal("expected RefreshNow to return transient 503 error during grace probe")
+	}
+
+	// Advance well past the 30s grace window, then restore /credentials to 200 OK.
+	advance(45 * time.Second)
+	mu.Lock()
+	credentialsStatus = http.StatusOK
+	mu.Unlock()
+	if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+		t.Fatalf("post-outage reconciliation RefreshNow failed: %v", err)
+	}
+	if got := readStateClaudeAuthIndex(); got != "idx-after-outage" {
+		t.Fatalf("post-outage reconciliation past grace window did not converge: got %q, want idx-after-outage", got)
+	}
+	select {
+	case frame := <-frames:
+		if frame.event != statecoord.EventStateSync {
+			t.Fatalf("post-outage SSE event = %+v, want state_sync", frame)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for post-outage state_sync SSE event")
+	}
+
+	// Step 5: Once reconciled and past the grace window, steady-state 304
+	// short-circuits with zero api-keys/config.yaml reads.
 	configVersionReqs.Store(0)
 	apiKeyReqs.Store(0)
 	configYAMLReqs.Store(0)
@@ -1966,5 +2105,93 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 	if configVersionReqs.Load() != 1 || apiKeyReqs.Load() != 0 || configYAMLReqs.Load() != 0 {
 		t.Fatalf("post-grace 304 did not short-circuit cleanly: configVersion=%d apiKeys=%d yaml=%d",
 			configVersionReqs.Load(), apiKeyReqs.Load(), configYAMLReqs.Load())
+	}
+}
+
+func TestStateCoordinatorMissingV8FamilyRouteMarksSliceFailedAndBlocksArchival(t *testing.T) {
+	t.Setenv(envStateConditionalRefresh, "true")
+
+	for _, tc := range []struct {
+		name       string
+		failPath   string
+		status     int
+		wantFamily management.ConfigKeyFamily
+		wantOpenAI bool
+	}{
+		{name: "claude_plain_404", failPath: "/v8/management/config/api-keys/claude", status: http.StatusNotFound, wantFamily: management.ConfigFamilyClaude},
+		{name: "claude_405", failPath: "/v8/management/config/api-keys/claude", status: http.StatusMethodNotAllowed, wantFamily: management.ConfigFamilyClaude},
+		{name: "openai_compat_501", failPath: "/v8/management/config/api-keys/openai-compatibility", status: http.StatusNotImplemented, wantOpenAI: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const doc = "config-version: 8\nobservability:\n  logs:\n    debug: false\n"
+			sum := sha256.Sum256([]byte(doc))
+			etag := `"` + hex.EncodeToString(sum[:]) + `"`
+
+			cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				writer.Header().Set("Content-Type", "application/json")
+				switch {
+				case request.URL.Path == "/v8/management/config/config-version":
+					writer.Header().Set("ETag", etag)
+					_, _ = writer.Write([]byte("8"))
+				case request.URL.Path == "/v8/management/config.yaml":
+					writer.Header().Set("ETag", etag)
+					writer.Header().Set("Content-Type", "application/yaml")
+					_, _ = writer.Write([]byte(doc))
+				case request.URL.Path == "/v8/management/config":
+					writer.Header().Set("ETag", etag)
+					_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
+				case request.URL.Path == tc.failPath:
+					writer.WriteHeader(tc.status)
+					_, _ = writer.Write([]byte(`{"error":"route unavailable"}`))
+				case strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/"):
+					_, _ = writer.Write([]byte(`[]`))
+				case request.URL.Path == "/v8/management/credentials":
+					_, _ = writer.Write([]byte(`{"files":[]}`))
+				default:
+					_, _ = writer.Write([]byte(`{}`))
+				}
+			}))
+			t.Cleanup(cpaServer.Close)
+
+			var handler *Handler
+			_, _, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+			inst, err := repo.GetInstance(t.Context(), "default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			inst.BaseURL = cpaServer.URL
+			inst.UpdatedAt = time.Now().UTC()
+			if err := repo.UpsertInstance(t.Context(), inst); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{RefreshInterval: time.Hour}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+			env, err := handler.stateCoord.Read(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !env.Data.ProviderSliceFailed {
+				t.Fatalf("expected ProviderSliceFailed=true when %s returned %d", tc.failPath, tc.status)
+			}
+			if tc.wantFamily != "" && !env.Data.FailedProviderFamilies[tc.wantFamily] {
+				t.Fatalf("expected FailedProviderFamilies[%s]=true, got %#v", tc.wantFamily, env.Data.FailedProviderFamilies)
+			}
+			if tc.wantOpenAI && !env.Data.OpenAISliceFailed {
+				t.Fatalf("expected OpenAISliceFailed=true when %s returned %d", tc.failPath, tc.status)
+			}
+
+			client, err := handler.capabilityClient(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, complete := handler.readProviderItemsWithStatus(t.Context(), client)
+			if complete {
+				t.Fatalf("readProviderItemsWithStatus reported complete=true despite %s returning %d (would authorize archival)", tc.failPath, tc.status)
+			}
+		})
 	}
 }

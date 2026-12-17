@@ -160,9 +160,7 @@ func runtimeIdentityChanged(ctx context.Context, client *management.Client, prob
 		wg.Go(func() {
 			entries, err := client.EditableConfigAPIKeys(ctx, spec.Family)
 			if err != nil {
-				if !management.IsMissingCapability(err) {
-					recordErr(err)
-				}
+				recordErr(err)
 				return
 			}
 			familyEntries[idx] = entries
@@ -171,9 +169,7 @@ func runtimeIdentityChanged(ctx context.Context, client *management.Client, prob
 	wg.Go(func() {
 		entries, err := client.EditableOpenAICompatibility(ctx)
 		if err != nil {
-			if !management.IsMissingCapability(err) {
-				recordErr(err)
-			}
+			recordErr(err)
 			return
 		}
 		openAICompat = entries
@@ -470,11 +466,34 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 	var lastBaselineRevision string
 	var lastCommittedETag string
 	var reloadGraceUntil time.Time
-	isWithinReloadGrace := func() bool {
+	var pendingIdentityReconcile bool
+	checkRuntimeIdentity := func(ctx context.Context, client *management.Client, probe stateRefreshProbe) (bool, error) {
 		reloadGraceMu.Lock()
+		pending := pendingIdentityReconcile
 		until := reloadGraceUntil
+		seenVersion := lastBaselineVersion
 		reloadGraceMu.Unlock()
-		return !until.IsZero() && nowFn().Before(until)
+		if !pending && (until.IsZero() || !nowFn().Before(until)) {
+			return false, nil
+		}
+		changed, err := runtimeIdentityChanged(ctx, client, probe)
+		if err != nil {
+			reloadGraceMu.Lock()
+			if lastBaselineVersion == seenVersion {
+				pendingIdentityReconcile = true
+			}
+			reloadGraceMu.Unlock()
+			return false, err
+		}
+		reloadGraceMu.Lock()
+		if lastBaselineVersion == seenVersion {
+			// Retain pendingIdentityReconcile until OnCommit persists the
+			// reloaded state when changed is true, so a failed Load retries
+			// even if the bounded grace window expires in the meantime.
+			pendingIdentityReconcile = changed
+		}
+		reloadGraceMu.Unlock()
+		return changed, nil
 	}
 
 	fullConfigCheck := func(ctx context.Context, client *management.Client, probe stateRefreshProbe) (bool, error) {
@@ -568,6 +587,10 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					lastBaselineETag = committed.StoredETag
 					lastBaselineRevision = committed.Revision
 					lastCommittedETag = committed.CommittedETag
+					// Arm the bounded grace window on cold startup too, so OMC
+					// still converges if it boots while CPA is mid-hot-reload.
+					reloadGraceUntil = nowFn().Add(reloadGrace)
+					pendingIdentityReconcile = false
 				} else {
 					configTransitioned := committed.StoredETag != lastBaselineETag ||
 						committed.Revision != lastBaselineRevision ||
@@ -580,6 +603,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 						}
 						reloadGraceUntil = nowFn().Add(reloadGrace)
 					}
+					pendingIdentityReconcile = false
 				}
 			}
 			reloadGraceMu.Unlock()
@@ -671,10 +695,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					if err != nil || changed {
 						return changed, err
 					}
-					if isWithinReloadGrace() {
-						return runtimeIdentityChanged(ctx, client, probe)
-					}
-					return false, nil
+					return checkRuntimeIdentity(ctx, client, probe)
 				}
 			}
 			return func(ctx context.Context) (bool, error) {
@@ -690,10 +711,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					if err != nil || changed {
 						return changed, err
 					}
-					if isWithinReloadGrace() {
-						return runtimeIdentityChanged(ctx, client, probe)
-					}
-					return false, nil
+					return checkRuntimeIdentity(ctx, client, probe)
 				}
 				etagResult, err := client.ConfigETagCheck(ctx, probe.storedETag)
 				if err != nil {
@@ -704,18 +722,12 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					if err != nil || changed {
 						return changed, err
 					}
-					if isWithinReloadGrace() {
-						return runtimeIdentityChanged(ctx, client, probe)
-					}
-					return false, nil
+					return checkRuntimeIdentity(ctx, client, probe)
 				}
 				if etagResult.Changed {
 					return true, nil
 				}
-				if isWithinReloadGrace() {
-					return runtimeIdentityChanged(ctx, client, probe)
-				}
-				return false, nil
+				return checkRuntimeIdentity(ctx, client, probe)
 			}
 		},
 		AfterRefresh: h.afterConfigWriteSideEffects,
@@ -1224,7 +1236,11 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 	wg.Go(func() {
 		entries, errCompat := client.EditableOpenAICompatibility(ctx)
 		if errCompat != nil {
-			openAIFailed = !management.IsMissingCapability(errCompat)
+			// An unconfigured family is normalized to (nil, nil) inside
+			// configValueAtWithMeta on CPA's 404 {"error":"not_found"} marker;
+			// any returned error (including a plain 404/405/501 route failure)
+			// must mark the slice degraded so callers never archive live rows.
+			openAIFailed = true
 			return
 		}
 		openAICompat = entries
@@ -1234,7 +1250,7 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 		wg.Go(func() {
 			entries, errFam := client.EditableConfigAPIKeys(ctx, spec.Family)
 			if errFam != nil {
-				familyFailed[idx] = !management.IsMissingCapability(errFam)
+				familyFailed[idx] = true
 				return
 			}
 			familyEntries[idx] = entries
