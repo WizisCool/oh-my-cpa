@@ -612,6 +612,8 @@ export const OAuthManagementPage: React.FC = () => {
     }
     closeConnect();
   };
+  const revealLatestRef = React.useRef(revealCompletedCredential);
+  revealLatestRef.current = revealCompletedCredential;
   const displayedResult = panelResult?.providerId === connectProviderId ? panelResult : undefined;
   const completionWarning = (result?: CompletionResult) => {
     if (result?.kind === 'ambiguous') return t('omc.oauth_success_ambiguous');
@@ -630,7 +632,7 @@ export const OAuthManagementPage: React.FC = () => {
         size="sm"
         onClick={() => {
           toast.dismiss(key);
-          revealCompletedCredential(result.providerId, result.recordKey);
+          revealLatestRef.current(result.providerId, result.recordKey);
         }}
       >
         {t('omc.view_credentials')}

@@ -1157,5 +1157,31 @@ describe('sandbox verify cooldown behavior', () => {
     const listRes = await interceptDemoRequest('/management/auth-files', { method: 'GET' }, baseFetch);
     const listed = (await listRes!.json()) as { files: Array<{ name: string; use_siwc?: boolean }> };
     assert.equal(listed.files.find((f) => f.name === codexName)?.use_siwc, false);
+
+    // Rebinding re-enables SIWC; a subsequent note-only PATCH must not replay the earlier false.
+    const rebindRes = await interceptDemoRequest(
+      '/management/oauth/siwc/bind',
+      { method: 'POST', body: JSON.stringify({ name: codexName, auth_index: 'idx-siwc' }) },
+      baseFetch,
+    );
+    const { state: rebindState } = (await rebindRes!.json()) as { state: string };
+    await interceptDemoRequest(
+      `/management/oauth/siwc/callback?state=${encodeURIComponent(rebindState)}`,
+      { method: 'POST', body: JSON.stringify({ callback_url: 'http://127.0.0.1:1455/callback?code=ok2&client_id=c' }) },
+      baseFetch,
+    );
+    const notePatchRes = await interceptDemoRequest(
+      '/management/auth-files/fields',
+      { method: 'PATCH', body: JSON.stringify({ name: codexName, auth_index: 'idx-siwc', note: 'keep siwc' }) },
+      baseFetch,
+    );
+    assert.equal(notePatchRes?.status, 200);
+    const safeAfterNoteRes = await interceptDemoRequest(`/management/auth-files/safe-fields?name=${codexName}`, { method: 'GET' }, baseFetch);
+    const safeAfterNote = (await safeAfterNoteRes!.json()) as { use_siwc?: boolean; note?: string };
+    assert.equal(safeAfterNote.use_siwc, true);
+    assert.equal(safeAfterNote.note, 'keep siwc');
+    const listAfterNoteRes = await interceptDemoRequest('/management/auth-files', { method: 'GET' }, baseFetch);
+    const listAfterNote = (await listAfterNoteRes!.json()) as { files: Array<{ name: string; use_siwc?: boolean }> };
+    assert.equal(listAfterNote.files.find((f) => f.name === codexName)?.use_siwc, true);
   });
 });

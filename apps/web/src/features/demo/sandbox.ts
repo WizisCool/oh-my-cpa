@@ -3585,10 +3585,10 @@ export async function interceptDemoRequest(
       fields.header_names = [...names].sort();
     }
     if (typeof fields.proxy_url === 'string') fields.proxy_url = maskCredentialProxy(fields.proxy_url);
-    if (typeof fields.use_siwc === 'boolean') {
+    if (typeof body?.use_siwc === 'boolean') {
       state.authFiles.siwcOverrides[name] = {
         ...state.authFiles.siwcOverrides[name],
-        use_siwc: fields.use_siwc,
+        use_siwc: body.use_siwc,
       };
     }
     state.authFiles.safeFieldsOverrides[name] = fields as Partial<ManagementAuthFileSafeFields>;

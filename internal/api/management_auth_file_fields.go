@@ -275,15 +275,21 @@ func projectManagementAuthFileSafeFields(name string, data []byte) (managementAu
 			fields.Priority = &priority
 		}
 	}
-	if value := source["weight"]; value != nil {
-		if text, ok := value.(string); ok {
-			value = json.Number(strings.TrimSpace(text))
+	// CPA treats an empty stored weight string as default (1) and leaves invalid
+	// legacy overrides out of weighted routing; never let an unreadable stored
+	// weight reject unrelated safe fields or verification readbacks.
+	switch value := source["weight"].(type) {
+	case json.Number:
+		if weight, err := value.Int64(); err == nil {
+			fields.Weight = &weight
 		}
-		weight, err := numberInt64(value)
-		if err != nil {
-			return managementAuthFileSafeFields{}, errors.New("invalid credential weight")
+	case string:
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			fields.Weight = new(int64(1))
+		} else if weight, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+			fields.Weight = &weight
 		}
-		fields.Weight = &weight
 	}
 	if headers, ok := source["headers"].(map[string]any); ok {
 		fields.headerValues = make(map[string]string, len(headers))

@@ -592,19 +592,25 @@ func TestAuthFileProjectionPreservesUnrelatedFields(t *testing.T) {
 	for _, tc := range []struct {
 		input    string
 		priority *int
+		weight   *int64
 	}{
-		{`{"prefix":"team","priority":""}`, nil},
-		{`{"prefix":"team","priority":1.0}`, new(1)},
-		{`{"prefix":"team","priority":" 0 "}`, new(0)},
-		{`{"prefix":"team","headers":"unused"}`, nil},
+		{`{"prefix":"team","priority":""}`, nil, nil},
+		{`{"prefix":"team","priority":1.0}`, new(1), nil},
+		{`{"prefix":"team","priority":" 0 "}`, new(0), nil},
+		{`{"prefix":"team","weight":""}`, nil, new(int64(1))},
+		{`{"prefix":"team","weight":" 0 "}`, nil, new(int64(0))},
+		{`{"prefix":"team","weight":"bad"}`, nil, nil},
+		{`{"prefix":"team","weight":true}`, nil, nil},
+		{`{"prefix":"team","headers":"unused"}`, nil, nil},
 	} {
 		fields, err := projectManagementAuthFileSafeFields("test.json", []byte(tc.input))
 		if err != nil {
 			t.Errorf("%s: %v", tc.input, err)
 			continue
 		}
-		if fields.Prefix != "team" || !equalOptionalInt(fields.Priority, tc.priority) {
-			t.Errorf("%s: unexpected prefix or priority", tc.input)
+		weightMatches := (fields.Weight == nil) == (tc.weight == nil) && (fields.Weight == nil || *fields.Weight == *tc.weight)
+		if fields.Prefix != "team" || !equalOptionalInt(fields.Priority, tc.priority) || !weightMatches {
+			t.Errorf("%s: unexpected prefix, priority, or weight", tc.input)
 		}
 	}
 }
