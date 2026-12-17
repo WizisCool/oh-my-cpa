@@ -42,6 +42,7 @@ func (g *groupsGateway) handler() http.Handler {
 				_, _ = writer.Write([]byte(`{"error":"not_found"}`))
 				return
 			}
+			writer.Header().Set("ETag", storedConfigVersion("config-version: 8\n"))
 			_, _ = writer.Write([]byte(g.stored))
 		case request.Method == http.MethodPatch && request.URL.Path == "/v8/management/config":
 			body, _ := io.ReadAll(request.Body)
@@ -1613,6 +1614,188 @@ func TestHasHiddenDuplicateTwinIdentifiesOnlyResurrectableWinners(t *testing.T) 
 	}
 	if HasHiddenDuplicateTwin(ConfigFamilyClaude, claudeEntries[0]) {
 		t.Fatal("unrelated blank claude entry must not report a hidden duplicate twin")
+	}
+
+	// Editing a duplicate winner's dedup identity (or blanking it) would reveal
+	// the hidden twin, whereas changing priority/models/excluded-models does not.
+	rotated := entries[0].Clone()
+	rotated.APIKey = "fresh"
+	if !WouldRevealHiddenDuplicateTwin(ConfigFamilyGemini, entries[0], rotated) {
+		t.Fatal("rotating duplicate winner API key must report WouldRevealHiddenDuplicateTwin=true")
+	}
+	blanked := entries[0].Clone()
+	blanked.APIKey = ""
+	blanked.BaseURL = ""
+	if !WouldRevealHiddenDuplicateTwin(ConfigFamilyGemini, entries[0], blanked) {
+		t.Fatal("blanking duplicate winner must report WouldRevealHiddenDuplicateTwin=true")
+	}
+	nonIdentity := entries[0].Clone()
+	p := 7
+	nonIdentity.Priority = &p
+	nonIdentity.ExcludedModels = SetExcludedAll(nonIdentity.ExcludedModels, true)
+	if WouldRevealHiddenDuplicateTwin(ConfigFamilyGemini, entries[0], nonIdentity) {
+		t.Fatal("priority/excluded-models edit must not report WouldRevealHiddenDuplicateTwin=true")
+	}
+}
+
+func TestOriginBackedWholeFamilyWritesRejectExternalHiddenEntryChange(t *testing.T) {
+	t.Parallel()
+
+	for _, withETag := range []bool{true, false} {
+		mode := "without_get_etag"
+		if withETag {
+			mode = "with_get_etag"
+		}
+		t.Run("config_api_keys_"+mode, func(t *testing.T) {
+			var (
+				mu         sync.Mutex
+				rawYAML    = "config-version: 8\n# rev-1\n"
+				storedJSON = `[
+					{"name":"g-1","keys":[{"api-key":"dup","auth_index":"a"}]},
+					{"name":"g-2","keys":[{"api-key":"dup","auth_index":"a","operator-note":"keep"}]},
+					{"name":"g-3","keys":[{"api-key":"other","auth_index":"b"}]}
+				]`
+				writes int
+			)
+			backup := &recordingBackup{}
+			server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config.yaml" && r.URL.Query().Get("raw") == "true":
+					w.Header().Set("Content-Type", "application/yaml")
+					w.Header().Set("ETag", storedConfigVersion(rawYAML))
+					_, _ = w.Write([]byte(rawYAML))
+				case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/api-keys/gemini":
+					if withETag {
+						w.Header().Set("ETag", storedConfigVersion(rawYAML))
+					}
+					_, _ = w.Write([]byte(storedJSON))
+				case r.Method == http.MethodPatch && r.URL.Path == "/v8/management/config":
+					writes++
+					_, _ = w.Write([]byte(`{"status":"ok"}`))
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			client, err := NewClient(server.URL, "secret", time.Second, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.WithConfigBackup(backup)
+
+			// Step 1: Read rev-1 containing hidden duplicate g-2.
+			entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyGemini)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Step 2: External writer removes hidden duplicate g-2 on CPA (rev-2).
+			mu.Lock()
+			rawYAML = "config-version: 8\n# rev-2 hidden g-2 removed externally\n"
+			storedJSON = `[
+				{"name":"g-1","keys":[{"api-key":"dup","auth_index":"a"}]},
+				{"name":"g-3","keys":[{"api-key":"other","auth_index":"b"}]}
+			]`
+			mu.Unlock()
+
+			// Step 3: OMC submits an origin-backed edit of g-3; it must fail with
+			// ErrConfigChanged and never resurrect the externally deleted g-2.
+			p := 9
+			entries[1].Priority = &p
+			err = client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyGemini, entries)
+			if !errors.Is(err, ErrConfigChanged) {
+				t.Fatalf("expected ErrConfigChanged when hidden duplicate was externally removed, got %v", err)
+			}
+			if writes != 0 {
+				t.Fatalf("stale write reached CPA: writes=%d", writes)
+			}
+			if len(backup.documents) != 0 {
+				t.Fatalf("refused stale write saved spurious backup: %d", len(backup.documents))
+			}
+		})
+
+		t.Run("openai_compatibility_"+mode, func(t *testing.T) {
+			for _, guarded := range []bool{false, true} {
+				sub := "update"
+				if guarded {
+					sub = "update_with_guard"
+				}
+				t.Run(sub, func(t *testing.T) {
+					var (
+						mu         sync.Mutex
+						rawYAML    = "config-version: 8\n# oai-rev-1\n"
+						storedJSON = `[
+							{"name":"hidden-incomplete","keys":[{"api-key":"k0"}]},
+							{"name":"active-relay","base-url":"https://active.test/v1","keys":[{"api-key":"k1","auth_index":"o1"}]}
+						]`
+						writes int
+					)
+					backup := &recordingBackup{}
+					server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						mu.Lock()
+						defer mu.Unlock()
+						w.Header().Set("Content-Type", "application/json")
+						switch {
+						case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config.yaml" && r.URL.Query().Get("raw") == "true":
+							w.Header().Set("Content-Type", "application/yaml")
+							w.Header().Set("ETag", storedConfigVersion(rawYAML))
+							_, _ = w.Write([]byte(rawYAML))
+						case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/api-keys/openai-compatibility":
+							if withETag {
+								w.Header().Set("ETag", storedConfigVersion(rawYAML))
+							}
+							_, _ = w.Write([]byte(storedJSON))
+						case r.Method == http.MethodPatch && r.URL.Path == "/v8/management/config":
+							writes++
+							_, _ = w.Write([]byte(`{"status":"ok"}`))
+						default:
+							t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+							w.WriteHeader(http.StatusNotFound)
+						}
+					}))
+					t.Cleanup(server.Close)
+
+					client, err := NewClient(server.URL, "secret", time.Second, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					client.WithConfigBackup(backup)
+
+					entries, err := client.EditableOpenAICompatibility(context.Background())
+					if err != nil {
+						t.Fatal(err)
+					}
+
+					// External writer removes the hidden blank-base-url group.
+					mu.Lock()
+					rawYAML = "config-version: 8\n# oai-rev-2 hidden group removed\n"
+					storedJSON = `[{"name":"active-relay","base-url":"https://active.test/v1","keys":[{"api-key":"k1","auth_index":"o1"}]}]`
+					mu.Unlock()
+
+					entries[0].Disabled = true
+					beforePatchCalled := false
+					if guarded {
+						err = client.UpdateOpenAICompatibilityWithGuard(context.Background(), entries, func(string) error {
+							beforePatchCalled = true
+							return nil
+						})
+					} else {
+						err = client.UpdateOpenAICompatibility(context.Background(), entries)
+					}
+					if !errors.Is(err, ErrConfigChanged) {
+						t.Fatalf("expected ErrConfigChanged when hidden openai-compat group changed externally, got %v", err)
+					}
+					if writes != 0 || beforePatchCalled || len(backup.documents) != 0 {
+						t.Fatalf("stale write was not stopped before backup/guard/patch: writes=%d beforePatch=%v backups=%d", writes, beforePatchCalled, len(backup.documents))
+					}
+				})
+			}
+		})
 	}
 }
 

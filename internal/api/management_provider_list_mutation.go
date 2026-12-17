@@ -148,9 +148,18 @@ func (h *Handler) mutateConfigKeyProviders(
 			if index >= len(*list) {
 				return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 			}
-			entries, err := apply((*list)[index])
+			original := (*list)[index]
+			entries, err := apply(original)
 			if err != nil {
 				return err
+			}
+			if management.HasHiddenDuplicateTwin(spec.Family, original) &&
+				(len(entries) == 0 || management.WouldRevealHiddenDuplicateTwin(spec.Family, original, entries[0])) {
+				return newProviderWriteErrorWithCode(
+					http.StatusConflict,
+					"this credential has a hidden duplicate in CPA's stored configuration; remove the duplicate in config.yaml before changing its identity",
+					providerHiddenDuplicateConflictCode,
+				)
 			}
 			if err := verifyConfigProviderKeys(spec.Family, *list, entries, index); err != nil {
 				return err
@@ -186,7 +195,11 @@ func (h *Handler) deleteConfigKeyProvider(
 				return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 			}
 			if management.HasHiddenDuplicateTwin(spec.Family, (*list)[index]) {
-				return newProviderWriteError(http.StatusConflict, "this credential has a hidden duplicate in CPA's stored configuration; remove the duplicate in config.yaml before deleting it")
+				return newProviderWriteErrorWithCode(
+					http.StatusConflict,
+					"this credential has a hidden duplicate in CPA's stored configuration; remove the duplicate in config.yaml before deleting it",
+					providerHiddenDuplicateConflictCode,
+				)
 			}
 			*list = append(append([]management.ConfigAPIKey{}, (*list)[:index]...), (*list)[index+1:]...)
 			return nil

@@ -696,13 +696,14 @@ func TestStateCoordinatorRecoversCommittedBaselineBeforeNextBatch(t *testing.T) 
 			var failReadOnce atomic.Bool
 			var externalGeneration atomic.Int32
 			_, _, _ = startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {
-				if request.URL.Path == "/v8/management/config.yaml" && failReadOnce.CompareAndSwap(true, false) {
+				isRaw := request.URL.Query().Get("raw") == "true" || request.URL.Query().Get("raw") == "1"
+				if request.URL.Path == "/v8/management/config.yaml" && !isRaw && failReadOnce.CompareAndSwap(true, false) {
 					writer.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
 				if request.Method == http.MethodPatch && request.URL.Path == "/v8/management/config" {
 					count := writes.Add(1)
-					writer.Header().Set("ETag", fmt.Sprintf(`"saved-%d-external-0"`, count))
+					writer.Header().Set("ETag", rawConfigYAMLTag(fmt.Sprintf("saved-%d-external-0", count)))
 					if count == 1 {
 						_, err := handler.stateCoord.Mutate(t.Context(), stateDomainScalars, func(state *projectedConfigState) error {
 							state.ScalarSeq++
@@ -716,8 +717,10 @@ func TestStateCoordinatorRecoversCommittedBaselineBeforeNextBatch(t *testing.T) 
 						failReadOnce.Store(true)
 					}
 				}
-				if request.URL.Path == "/v8/management/config.yaml" {
-					writer.Header().Set("ETag", fmt.Sprintf(`"saved-%d-external-%d"`, writes.Load(), externalGeneration.Load()))
+				// Only non-raw config.yaml reads use the synthetic generation ETag
+				// so ?raw=true always carries a SHA-256 ETag matching its body bytes.
+				if request.URL.Path == "/v8/management/config.yaml" && !isRaw {
+					writer.Header().Set("ETag", rawConfigYAMLTag(fmt.Sprintf("saved-%d-external-%d", writes.Load(), externalGeneration.Load())))
 				}
 				upstream.serve(writer, request)
 			}, func(h *Handler) { handler = h })
@@ -1303,10 +1306,13 @@ func TestStateCoordinatorConditionalRefreshSteadyStateAndExternalDiscovery(t *te
 				t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
 
 				// Advance past the bounded 30s startup reload-catchup grace window
-				// to verify steady-state single-GET behavior.
+				// and run its single closing check so subsequent ticks reflect steady state.
 				clockMu.Lock()
 				now = now.Add(defaultStateReloadGrace + time.Second)
 				clockMu.Unlock()
+				if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+					t.Fatalf("closing grace RefreshNow failed: %v", err)
+				}
 
 				f.resetCounters()
 				f.counting.Store(true)
@@ -1557,6 +1563,9 @@ func TestStateCoordinatorConditionalRefreshFallbacksAndRollbackSwitch(t *testing
 		clockMu.Lock()
 		now = now.Add(defaultStateReloadGrace + time.Second)
 		clockMu.Unlock()
+		if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+			t.Fatalf("closing grace RefreshNow failed: %v", err)
+		}
 
 		f.resetCounters()
 		f.counting.Store(true)
@@ -1593,6 +1602,9 @@ func TestStateCoordinatorConditionalRefreshFallbacksAndRollbackSwitch(t *testing
 				clockMu.Lock()
 				now = now.Add(defaultStateReloadGrace + time.Second)
 				clockMu.Unlock()
+				if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+					t.Fatalf("closing grace RefreshNow failed: %v", err)
+				}
 
 				f.resetCounters()
 				f.counting.Store(true)
@@ -1983,6 +1995,21 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 		return ""
 	}
 
+	expectStateSync := func(label string) {
+		t.Helper()
+		select {
+		case frame := <-frames:
+			if frame.event != statecoord.EventStateSync ||
+				!strings.Contains(frame.data, "management-config") ||
+				!strings.Contains(frame.data, "management-providers") ||
+				!strings.Contains(frame.data, "management-auth-files") {
+				t.Fatalf("%s SSE event = %+v, want state_sync with config/providers/auth-files scopes", label, frame)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for %s state_sync SSE event", label)
+		}
+	}
+
 	// Step 0: Cold-start catchup — OMC booted while CPA was mid-reload; even with
 	// an unchanged ETag (304), startup grace catches the newly settled auth_index.
 	if got := readStateClaudeAuthIndex(); got != "idx-initial" {
@@ -1998,14 +2025,7 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 	if got := readStateClaudeAuthIndex(); got != "idx-boot-reloaded" {
 		t.Fatalf("cold-start catchup HTTP state auth_index = %q, want idx-boot-reloaded", got)
 	}
-	select {
-	case frame := <-frames:
-		if frame.event != statecoord.EventStateSync {
-			t.Fatalf("cold-start catchup SSE event = %+v, want state_sync", frame)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for cold-start catchup state_sync SSE event")
-	}
+	expectStateSync("cold-start catchup")
 
 	// Step 1: External edit changes the file ETag, while CPA's async hot reload
 	// has not yet regenerated auth_index (still returns idx-boot-reloaded).
@@ -2015,14 +2035,7 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 	if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
 		t.Fatalf("first RefreshNow after external edit failed: %v", err)
 	}
-	select {
-	case frame := <-frames:
-		if frame.event != statecoord.EventStateSync {
-			t.Fatalf("external edit SSE event = %+v, want state_sync", frame)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for external edit state_sync SSE event")
-	}
+	expectStateSync("external edit")
 
 	// Step 2: CPA completes async hot reload — ETag stays identical (304),
 	// while /v8/management/config/api-keys/claude now reports idx-reloaded.
@@ -2040,14 +2053,7 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 	if handler.stateCoord.Version() <= versionBeforeCatchup {
 		t.Fatalf("expected state version to advance on auth_index convergence: before=%d after=%d", versionBeforeCatchup, handler.stateCoord.Version())
 	}
-	select {
-	case frame := <-frames:
-		if frame.event != statecoord.EventStateSync {
-			t.Fatalf("catchup SSE event = %+v, want state_sync", frame)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for catchup state_sync SSE event")
-	}
+	expectStateSync("catchup")
 
 	// Step 3: Another tick inside the grace window with no further runtime drift
 	// must NOT bump version or emit redundant syncs.
@@ -2060,9 +2066,9 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 		t.Fatalf("settled tick inside grace bumped version: before=%d after=%d", settledVersion, handler.stateCoord.Version())
 	}
 
-	// Step 4: Transient 503 during the grace window arms pendingIdentityReconcile,
-	// so even AFTER the 30s grace window expires, recovery still reconciles the
-	// updated auth_index before returning to zero-overhead 304 short-circuiting.
+	// Step 4: Transient 503 during the grace window leaves the closing identity
+	// check pending, so even AFTER the 30s grace window expires, recovery still
+	// reconciles the updated auth_index before returning to zero-overhead 304.
 	advance(5 * time.Second)
 	mu.Lock()
 	credentialsStatus = http.StatusServiceUnavailable
@@ -2083,17 +2089,10 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 	if got := readStateClaudeAuthIndex(); got != "idx-after-outage" {
 		t.Fatalf("post-outage reconciliation past grace window did not converge: got %q, want idx-after-outage", got)
 	}
-	select {
-	case frame := <-frames:
-		if frame.event != statecoord.EventStateSync {
-			t.Fatalf("post-outage SSE event = %+v, want state_sync", frame)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for post-outage state_sync SSE event")
-	}
+	expectStateSync("post-outage")
 
-	// Step 5: Once reconciled and past the grace window, steady-state 304
-	// short-circuits with zero api-keys/config.yaml reads.
+	// Step 5: Once the post-deadline closing check has committed, steady-state
+	// 304 short-circuits with zero api-keys/config.yaml reads.
 	configVersionReqs.Store(0)
 	apiKeyReqs.Store(0)
 	configYAMLReqs.Store(0)
@@ -2105,6 +2104,334 @@ func TestStateCoordinatorReloadCatchupGraceConvergesAsyncAuthIndexOn304(t *testi
 	if configVersionReqs.Load() != 1 || apiKeyReqs.Load() != 0 || configYAMLReqs.Load() != 0 {
 		t.Fatalf("post-grace 304 did not short-circuit cleanly: configVersion=%d apiKeys=%d yaml=%d",
 			configVersionReqs.Load(), apiKeyReqs.Load(), configYAMLReqs.Load())
+	}
+}
+
+func TestStateCoordinatorGraceClosingPassCatchesLateReloadAndProbeOutage(t *testing.T) {
+	t.Run("late_reload_at_29s_caught_by_first_post_deadline_tick_at_31s", func(t *testing.T) {
+		t.Setenv(envStateConditionalRefresh, "true")
+		var (
+			mu                sync.Mutex
+			yamlDoc           = "config-version: 8\nobservability:\n  logs:\n    debug: false\n"
+			claudeAuthIndex   = "idx-initial"
+			clock             = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+			counting          atomic.Bool
+			configVersionReqs atomic.Int64
+			apiKeyReqs        atomic.Int64
+			configYAMLReqs    atomic.Int64
+		)
+		nowFn := func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return clock
+		}
+		advance := func(d time.Duration) {
+			mu.Lock()
+			clock = clock.Add(d)
+			mu.Unlock()
+		}
+
+		cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			mu.Lock()
+			doc := yamlDoc
+			authIdx := claudeAuthIndex
+			mu.Unlock()
+			etag := rawConfigYAMLTag(doc)
+			isCounting := counting.Load()
+
+			switch {
+			case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/config-version":
+				if isCounting {
+					configVersionReqs.Add(1)
+				}
+				if inm := strings.TrimSpace(request.Header.Get("If-None-Match")); inm != "" && inm == etag {
+					writer.Header().Set("ETag", etag)
+					writer.WriteHeader(http.StatusNotModified)
+					return
+				}
+				writer.Header().Set("ETag", etag)
+				writer.Header().Set("Content-Type", "application/json")
+				_, _ = writer.Write([]byte("8"))
+			case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml":
+				if isCounting {
+					configYAMLReqs.Add(1)
+				}
+				writer.Header().Set("ETag", etag)
+				writer.Header().Set("Content-Type", "application/yaml")
+				_, _ = writer.Write([]byte(doc))
+			case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
+				writer.Header().Set("ETag", etag)
+				writer.Header().Set("Content-Type", "application/json")
+				_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
+			case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/api-keys/claude":
+				if isCounting {
+					apiKeyReqs.Add(1)
+				}
+				writer.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(writer, `[{"name":"claude-1","base-url":"https://relay.test","keys":[{"api-key":"sk-claude","auth_index":%q}]}]`, authIdx)
+			case strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/"):
+				if isCounting {
+					apiKeyReqs.Add(1)
+				}
+				writer.Header().Set("Content-Type", "application/json")
+				_, _ = writer.Write([]byte(`[]`))
+			case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials":
+				writer.Header().Set("Content-Type", "application/json")
+				_, _ = writer.Write([]byte(`{"files":[]}`))
+			default:
+				writer.Header().Set("Content-Type", "application/json")
+				_, _ = writer.Write([]byte(`{}`))
+			}
+		}))
+		t.Cleanup(cpaServer.Close)
+
+		var handler *Handler
+		httpClient, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+		inst, err := repo.GetInstance(t.Context(), "default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		inst.BaseURL = cpaServer.URL
+		inst.UpdatedAt = time.Now().UTC()
+		if err := repo.UpsertInstance(t.Context(), inst); err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+			RefreshInterval: time.Hour,
+			ReloadGrace:     30 * time.Second,
+			Now:             nowFn,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+		sseCtx, cancelSSE := context.WithCancel(t.Context())
+		defer cancelSSE()
+		sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, baseURL+"/omc/api/events", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sseResp, err := httpClient.Do(sseReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sseResp.Body.Close()
+		frames := readSSEFrames(sseResp)
+		<-frames // ready
+
+		// Tick at +26s still sees old auth_index, so the grace window must remain open.
+		advance(26 * time.Second)
+		if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+			t.Fatalf("+26s RefreshNow failed: %v", err)
+		}
+
+		// CPA finishes hot reload silently at +29s (ETag unchanged -> 304).
+		advance(3 * time.Second)
+		mu.Lock()
+		claudeAuthIndex = "idx-late-29s"
+		mu.Unlock()
+
+		// First post-deadline tick at +31s executes the mandatory closing check,
+		// adopts idx-late-29s, and publishes full-scope state_sync.
+		advance(2 * time.Second)
+		if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+			t.Fatalf("+31s closing RefreshNow failed: %v", err)
+		}
+		env, err := handler.stateCoord.Read(t.Context())
+		if err != nil || env.Data.ConfigFamilies[management.ConfigFamilyClaude][0].AuthIndex != "idx-late-29s" {
+			t.Fatalf("+31s closing check missed +29s reload: got %q err=%v", env.Data.ConfigFamilies[management.ConfigFamilyClaude][0].AuthIndex, err)
+		}
+		select {
+		case frame := <-frames:
+			if frame.event != statecoord.EventStateSync ||
+				!strings.Contains(frame.data, "management-config") ||
+				!strings.Contains(frame.data, "management-providers") ||
+				!strings.Contains(frame.data, "management-auth-files") {
+				t.Fatalf("unexpected closing-pass SSE event: %+v", frame)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for +31s closing-pass state_sync SSE event")
+		}
+
+		// Subsequent unchanged tick at +35s returns to steady-state 0 extra identity checks.
+		advance(4 * time.Second)
+		configVersionReqs.Store(0)
+		apiKeyReqs.Store(0)
+		configYAMLReqs.Store(0)
+		counting.Store(true)
+		if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+			t.Fatalf("+35s steady-state RefreshNow failed: %v", err)
+		}
+		counting.Store(false)
+		if configVersionReqs.Load() != 1 || apiKeyReqs.Load() != 0 || configYAMLReqs.Load() != 0 {
+			t.Fatalf("+35s tick did not return to steady state: configVersion=%d apiKeys=%d yaml=%d",
+				configVersionReqs.Load(), apiKeyReqs.Load(), configYAMLReqs.Load())
+		}
+	})
+
+	for _, disableConditional := range []bool{false, true} {
+		name := "config_version_503_spanning_deadline_still_runs_closing_check"
+		if disableConditional {
+			name = "disabled_conditional_yaml_503_spanning_deadline_still_runs_closing_check"
+		}
+		t.Run(name, func(t *testing.T) {
+			var (
+				mu                sync.Mutex
+				yamlDoc           = "config-version: 8\nobservability:\n  logs:\n    debug: false\n"
+				claudeAuthIndex   = "idx-initial"
+				probeStatus       = http.StatusOK
+				clock             = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+				counting          atomic.Bool
+				configVersionReqs atomic.Int64
+				apiKeyReqs        atomic.Int64
+				configYAMLReqs    atomic.Int64
+			)
+			nowFn := func() time.Time {
+				mu.Lock()
+				defer mu.Unlock()
+				return clock
+			}
+			advance := func(d time.Duration) {
+				mu.Lock()
+				clock = clock.Add(d)
+				mu.Unlock()
+			}
+
+			cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				mu.Lock()
+				doc := yamlDoc
+				authIdx := claudeAuthIndex
+				status := probeStatus
+				mu.Unlock()
+				etag := rawConfigYAMLTag(doc)
+				isCounting := counting.Load()
+
+				switch {
+				case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/config-version":
+					if isCounting {
+						configVersionReqs.Add(1)
+					}
+					if !disableConditional && status != http.StatusOK && request.Header.Get("If-None-Match") != "" {
+						writer.WriteHeader(status)
+						_, _ = writer.Write([]byte(`{"error":"probe unavailable"}`))
+						return
+					}
+					if inm := strings.TrimSpace(request.Header.Get("If-None-Match")); inm != "" && inm == etag {
+						writer.Header().Set("ETag", etag)
+						writer.WriteHeader(http.StatusNotModified)
+						return
+					}
+					writer.Header().Set("ETag", etag)
+					writer.Header().Set("Content-Type", "application/json")
+					_, _ = writer.Write([]byte("8"))
+				case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml":
+					if isCounting {
+						configYAMLReqs.Add(1)
+					}
+					if disableConditional && status != http.StatusOK {
+						writer.WriteHeader(status)
+						_, _ = writer.Write([]byte(`{"error":"yaml unavailable"}`))
+						return
+					}
+					writer.Header().Set("ETag", etag)
+					writer.Header().Set("Content-Type", "application/yaml")
+					_, _ = writer.Write([]byte(doc))
+				case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
+					writer.Header().Set("ETag", etag)
+					writer.Header().Set("Content-Type", "application/json")
+					_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
+				case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/api-keys/claude":
+					if isCounting {
+						apiKeyReqs.Add(1)
+					}
+					writer.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintf(writer, `[{"name":"claude-1","base-url":"https://relay.test","keys":[{"api-key":"sk-claude","auth_index":%q}]}]`, authIdx)
+				case strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/"):
+					if isCounting {
+						apiKeyReqs.Add(1)
+					}
+					writer.Header().Set("Content-Type", "application/json")
+					_, _ = writer.Write([]byte(`[]`))
+				case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials":
+					writer.Header().Set("Content-Type", "application/json")
+					_, _ = writer.Write([]byte(`{"files":[]}`))
+				default:
+					writer.Header().Set("Content-Type", "application/json")
+					_, _ = writer.Write([]byte(`{}`))
+				}
+			}))
+			t.Cleanup(cpaServer.Close)
+
+			var handler *Handler
+			_, _, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+			inst, err := repo.GetInstance(t.Context(), "default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			inst.BaseURL = cpaServer.URL
+			inst.UpdatedAt = time.Now().UTC()
+			if err := repo.UpsertInstance(t.Context(), inst); err != nil {
+				t.Fatal(err)
+			}
+			if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+				RefreshInterval:           time.Hour,
+				ReloadGrace:               30 * time.Second,
+				DisableConditionalRefresh: disableConditional,
+				Now:                       nowFn,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+			// Probe returns 503 spanning the +30s deadline while CPA finishes reload.
+			mu.Lock()
+			probeStatus = http.StatusServiceUnavailable
+			claudeAuthIndex = "idx-recovered"
+			mu.Unlock()
+			advance(26 * time.Second)
+			if err := handler.stateCoord.RefreshNow(t.Context()); err == nil {
+				t.Fatal("expected +26s probe 503 error")
+			}
+			advance(5 * time.Second) // +31s
+			if err := handler.stateCoord.RefreshNow(t.Context()); err == nil {
+				t.Fatal("expected +31s probe 503 error")
+			}
+
+			// Probe recovers at +35s: mandatory closing check must still execute
+			// and adopt idx-recovered.
+			advance(4 * time.Second) // +35s
+			mu.Lock()
+			probeStatus = http.StatusOK
+			mu.Unlock()
+			if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+				t.Fatalf("+35s recovery RefreshNow failed: %v", err)
+			}
+			env, err := handler.stateCoord.Read(t.Context())
+			if err != nil || env.Data.ConfigFamilies[management.ConfigFamilyClaude][0].AuthIndex != "idx-recovered" {
+				t.Fatalf("+35s recovery missed reload after probe outage: got %q err=%v", env.Data.ConfigFamilies[management.ConfigFamilyClaude][0].AuthIndex, err)
+			}
+
+			// Subsequent tick at +40s must be back in zero-extra-identity-check steady state.
+			advance(5 * time.Second)
+			configVersionReqs.Store(0)
+			apiKeyReqs.Store(0)
+			configYAMLReqs.Store(0)
+			counting.Store(true)
+			if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+				t.Fatalf("+40s steady-state RefreshNow failed: %v", err)
+			}
+			counting.Store(false)
+			if apiKeyReqs.Load() != 0 {
+				t.Fatalf("+40s steady-state tick unexpectedly re-queried api-keys: %d", apiKeyReqs.Load())
+			}
+			if disableConditional {
+				if configYAMLReqs.Load() != 1 || configVersionReqs.Load() != 0 {
+					t.Fatalf("disabled-conditional steady-state reqs: yaml=%d version=%d, want 1/0", configYAMLReqs.Load(), configVersionReqs.Load())
+				}
+			} else if configVersionReqs.Load() != 1 || configYAMLReqs.Load() != 0 {
+				t.Fatalf("conditional steady-state reqs: version=%d yaml=%d, want 1/0", configVersionReqs.Load(), configYAMLReqs.Load())
+			}
+		})
 	}
 }
 

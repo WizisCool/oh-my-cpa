@@ -457,6 +457,12 @@ func TestDeleteConfigKeyProviderRefusesResurrectingHiddenDuplicate(t *testing.T)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("DELETE gemini-0 with hidden duplicate twin = %d %s, want 409", resp.StatusCode, payload)
 	}
+	var errResp struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(payload, &errResp); err != nil || errResp.Code != providerHiddenDuplicateConflictCode {
+		t.Fatalf("DELETE gemini-0 conflict payload = %s, want code %q", payload, providerHiddenDuplicateConflictCode)
+	}
 	if after := countProviderWrites(fixture.state); after != writesBefore {
 		t.Fatalf("refused duplicate deletion mutated CPA: writes before=%d after=%d", writesBefore, after)
 	}
@@ -476,6 +482,87 @@ func TestDeleteConfigKeyProviderRefusesResurrectingHiddenDuplicate(t *testing.T)
 	fixture.state.mu.Unlock()
 	if len(remaining) != 2 || remaining[0]["name"] != "g-1" || remaining[1]["name"] != "g-2" {
 		t.Fatalf("deleting unrelated sibling dropped hidden duplicate g-2: %#v", remaining)
+	}
+}
+
+func TestUpdateConfigKeyProviderRefusesRotatingHiddenDuplicateAndAllowsNonIdentityEdit(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	ctx := context.Background()
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups = map[string][]map[string]any{
+		"gemini": {
+			{"name": "g-1", "keys": []any{map[string]any{"api-key": "dup", "auth_index": "a"}}},
+			{"name": "g-2", "keys": []any{map[string]any{"api-key": "dup", "auth_index": "a", "operator-note": "keep"}}},
+			{"name": "g-3", "keys": []any{map[string]any{"api-key": "other", "auth_index": "b"}}},
+		},
+	}
+	fixture.state.mu.Unlock()
+	if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"gemini-1":"Team Other"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	writesBefore := countProviderWrites(fixture.state)
+	// Rotating gemini-0's API key from "dup" to "fresh" would reveal hidden g-2
+	// ("dup"), leaving the rotated secret active and shifting gemini-1 overlays.
+	resp, payload := doJSON(t, fixture.client, http.MethodPut,
+		fixture.baseURL+"/omc/api/v1/management/providers/gemini-0",
+		`{"family":"gemini","name":"Rotated Dup","keys":[{"api_key":"fresh"}]}`)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("PUT rotating gemini-0 with hidden duplicate twin = %d %s, want 409", resp.StatusCode, payload)
+	}
+	var errResp struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(payload, &errResp); err != nil || errResp.Code != providerHiddenDuplicateConflictCode {
+		t.Fatalf("PUT conflict payload = %s, want code %q", payload, providerHiddenDuplicateConflictCode)
+	}
+	if after := countProviderWrites(fixture.state); after != writesBefore {
+		t.Fatalf("refused rotation mutated CPA: writes before=%d after=%d", writesBefore, after)
+	}
+	rawNames, found, err := fixture.handler.repo.GetPreference(ctx, repository.PreferenceProviderNames)
+	if err != nil || !found || rawNames != `{"gemini-1":"Team Other"}` {
+		t.Fatalf("refused rotation altered custom names: %q found=%v err=%v", rawNames, found, err)
+	}
+
+	// Non-identity edit (priority + label, keeping the same masked key) must
+	// succeed while keeping g-2 hidden and gemini-1's metadata aligned to "other".
+	resp, payload = doJSON(t, fixture.client, http.MethodPut,
+		fixture.baseURL+"/omc/api/v1/management/providers/gemini-0",
+		`{"family":"gemini","name":"Primary Dup","priority":7,"keys":[{"api_key":""}]}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT non-identity edit on gemini-0 = %d %s, want 200", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	storedAfter := fixture.state.storedGroups["gemini"]
+	fixture.state.mu.Unlock()
+	if len(storedAfter) != 3 || storedAfter[1]["name"] != "g-2" {
+		t.Fatalf("non-identity edit did not preserve hidden g-2: %#v", storedAfter)
+	}
+	listResp, listPayload := getJSON(t, fixture.client, fixture.baseURL+"/omc/api/v1/management/providers?include_keys=true")
+	if listResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /providers = %d %s", listResp.StatusCode, listPayload)
+	}
+	var listed struct {
+		Providers []ProviderItemDTO `json:"providers"`
+	}
+	if err := json.Unmarshal(listPayload, &listed); err != nil {
+		t.Fatal(err)
+	}
+	var geminiRows []ProviderItemDTO
+	for _, row := range listed.Providers {
+		if row.Family == "gemini" {
+			geminiRows = append(geminiRows, row)
+		}
+	}
+	if len(geminiRows) != 2 {
+		t.Fatalf("post-edit gemini rows = %d (%+v), want 2 (g-2 still hidden)", len(geminiRows), geminiRows)
+	}
+	if geminiRows[0].ID != "gemini-0" || geminiRows[0].APIKey != "dup" || geminiRows[0].Name != "Primary Dup" || geminiRows[0].Priority == nil || *geminiRows[0].Priority != 7 {
+		t.Fatalf("post-edit gemini-0 = %+v, want dup/Primary Dup/priority=7", geminiRows[0])
+	}
+	if geminiRows[1].ID != "gemini-1" || geminiRows[1].APIKey != "other" || geminiRows[1].Name != "Team Other" {
+		t.Fatalf("post-edit gemini-1 drifted: %+v", geminiRows[1])
 	}
 }
 

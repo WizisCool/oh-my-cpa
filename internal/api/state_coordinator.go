@@ -466,31 +466,32 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 	var lastBaselineRevision string
 	var lastCommittedETag string
 	var reloadGraceUntil time.Time
-	var pendingIdentityReconcile bool
+	var identityCheckPending bool
 	checkRuntimeIdentity := func(ctx context.Context, client *management.Client, probe stateRefreshProbe) (bool, error) {
 		reloadGraceMu.Lock()
-		pending := pendingIdentityReconcile
+		pending := identityCheckPending
 		until := reloadGraceUntil
 		seenVersion := lastBaselineVersion
 		reloadGraceMu.Unlock()
-		if !pending && (until.IsZero() || !nowFn().Before(until)) {
+		if !pending {
 			return false, nil
 		}
+		checkStartedAt := nowFn()
 		changed, err := runtimeIdentityChanged(ctx, client, probe)
 		if err != nil {
-			reloadGraceMu.Lock()
-			if lastBaselineVersion == seenVersion {
-				pendingIdentityReconcile = true
-			}
-			reloadGraceMu.Unlock()
 			return false, err
 		}
 		reloadGraceMu.Lock()
 		if lastBaselineVersion == seenVersion {
-			// Retain pendingIdentityReconcile until OnCommit persists the
-			// reloaded state when changed is true, so a failed Load retries
-			// even if the bounded grace window expires in the meantime.
-			pendingIdentityReconcile = changed
+			// Require at least one successful identity check started at or after
+			// reloadGraceUntil before closing the grace window, so a reload
+			// completing near the deadline or a transient probe outage spanning
+			// it cannot be skipped. When changed is true, keep pending until
+			// OnCommit lands the reloaded state so a failed Load retries cleanly.
+			if !changed && (until.IsZero() || !checkStartedAt.Before(until)) {
+				reloadGraceUntil = time.Time{}
+				identityCheckPending = false
+			}
 		}
 		reloadGraceMu.Unlock()
 		return changed, nil
@@ -590,7 +591,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					// Arm the bounded grace window on cold startup too, so OMC
 					// still converges if it boots while CPA is mid-hot-reload.
 					reloadGraceUntil = nowFn().Add(reloadGrace)
-					pendingIdentityReconcile = false
+					identityCheckPending = true
 				} else {
 					configTransitioned := committed.StoredETag != lastBaselineETag ||
 						committed.Revision != lastBaselineRevision ||
@@ -602,8 +603,13 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 							lastCommittedETag = committed.CommittedETag
 						}
 						reloadGraceUntil = nowFn().Add(reloadGrace)
+						identityCheckPending = true
+					} else if !reloadGraceUntil.IsZero() && !nowFn().Before(reloadGraceUntil) {
+						// A post-deadline closing catchup load committed on the
+						// same ETag/revision: close the completed grace window.
+						reloadGraceUntil = time.Time{}
+						identityCheckPending = false
 					}
-					pendingIdentityReconcile = false
 				}
 			}
 			reloadGraceMu.Unlock()

@@ -475,6 +475,12 @@ type ConfigChange struct {
 	Path   []string `json:"path"`
 	Value  any      `json:"value,omitempty"`
 	Remove bool     `json:"remove,omitempty"`
+
+	// preservedGuard optionally binds a whole-family provider write that
+	// re-emits runtime-hidden stored groups/keys to the stored-file revision
+	// (or live hidden-entry set when GET omitted a strong ETag) captured when
+	// the family was read.
+	preservedGuard *preservedWriteGuard
 }
 
 // ErrInvalidConfigChange reports a change set that cannot be sent as written.
@@ -504,13 +510,22 @@ func (c *Client) ApplyConfigChanges(ctx context.Context, changes []ConfigChange)
 	if len(changes) == 0 {
 		return nil
 	}
+	var guards []*preservedWriteGuard
+	for _, change := range changes {
+		if change.preservedGuard != nil {
+			guards = append(guards, change.preservedGuard)
+		}
+	}
 	stored, err := c.keepStoredConfigChecked(
 		ctx,
 		func(stored string) error {
 			if err := ensureChangesManagementSecretKeyUnchanged(stored, changes); err != nil {
 				return err
 			}
-			return ensureChangesServerIDProtected(stored, changes)
+			if err := ensureChangesServerIDProtected(stored, changes); err != nil {
+				return err
+			}
+			return c.verifyPreservedWriteGuards(ctx, storedConfigVersion(stored), guards)
 		},
 	)
 	if err != nil {
