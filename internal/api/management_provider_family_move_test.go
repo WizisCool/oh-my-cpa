@@ -1009,16 +1009,19 @@ func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
 		}
 	})
 
-	t.Run("compat_move_verifies_runtime_row_and_remaps_pin_for_reordered_keys", func(t *testing.T) {
+	t.Run("compat_move_verifies_v8_row_and_remaps_pin_for_reordered_keys", func(t *testing.T) {
 		fixture := newProviderTestFixture(t)
 		ctx := context.Background()
 		fixture.state.mu.Lock()
-		// Stored already has [old-other, relay(new)], while runtime STILL has stale [relay(old)] at index 0!
+		// V8 readback still lags with stale [relay(old)] at index 0!
 		fixture.state.storedGroups = map[string][]map[string]any{
 			"codex": {},
 			openAICompatibilityFamily: {
-				{"name": "other", "base-url": "https://other.test/v1", "keys": []any{map[string]any{"api-key": "k-other"}}},
-				{"name": "relay", "base-url": "https://new-relay.test/v1", "keys": []any{map[string]any{"api-key": "k-1"}, map[string]any{"api-key": "k-2"}}},
+				{
+					"name":     "relay",
+					"base-url": "https://old-relay.test/v1",
+					"keys":     []any{map[string]any{"api-key": "k-stale-old", "auth_index": "oa-old"}},
+				},
 			},
 		}
 		fixture.state.oaiProviders = []map[string]any{
@@ -1059,14 +1062,25 @@ func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
 			Positions:                         map[int]int{0: 0, 1: 1},
 		})
 
-		// Runtime still shows stale "relay" at index 0: reconciliation must NOT match openai-compat-0!
+		// V8 readback still shows stale "relay" at index 0: reconciliation must NOT match openai-compat-0!
 		_, _ = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
 		if !fixture.handler.hasPendingConnectionRemaps(ctx) {
-			t.Fatal("compat move matched stale runtime row 0 instead of waiting for new runtime row 1")
+			t.Fatal("compat move matched stale row 0 instead of waiting for new row 1")
 		}
 
-		// Now runtime reloads with "other" at 0 and new "relay" at 1, AND CPA reverses key order [k-2, k-1]!
+		// Now v8 readback settles with "other" at 0 and new "relay" at 1, AND reversed key order [k-2, k-1]!
 		fixture.state.mu.Lock()
+		fixture.state.storedGroups[openAICompatibilityFamily] = []map[string]any{
+			{"name": "other", "base-url": "https://other.test/v1", "keys": []any{map[string]any{"api-key": "k-other", "auth_index": "oa-other"}}},
+			{
+				"name":     "relay",
+				"base-url": "https://new-relay.test/v1",
+				"keys": []any{
+					map[string]any{"api-key": "k-2", "auth_index": "oa-2"},
+					map[string]any{"api-key": "k-1", "auth_index": "oa-1"},
+				},
+			},
+		}
 		fixture.state.oaiProviders = []map[string]any{
 			{"name": "other", "base-url": "https://other.test/v1", "api-key-entries": []map[string]any{{"api-key": "k-other", "auth-index": "oa-other"}}},
 			{
@@ -1085,7 +1099,7 @@ func TestGroupedFamilyMovePreservesSingleGroupAndRefusesDataLoss(t *testing.T) {
 			t.Fatalf("recovery GET = %d %s", resp.StatusCode, payload)
 		}
 		if fixture.handler.hasPendingConnectionRemaps(ctx) {
-			t.Fatal("compat move remap did not drain after runtime reloaded")
+			t.Fatal("compat move remap did not drain after v8 readback settled")
 		}
 		pins, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderBalancePins)
 		icons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)

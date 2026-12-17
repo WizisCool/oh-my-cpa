@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -138,5 +139,48 @@ func TestConfigBackupManualCopySettingsAndDeletion(t *testing.T) {
 	}
 	if listed = listConfigBackupsForTest(t, client, baseURL); len(listed.Backups) != 0 {
 		t.Fatalf("after delete = %+v", listed.Backups)
+	}
+}
+
+func TestManualConfigBackupRefusesMissingOrWeakRawETag(t *testing.T) {
+	t.Parallel()
+	const stored = "config-version: 8\nserver:\n  port: 8317\n"
+	for _, tc := range []struct {
+		name string
+		etag string
+	}{
+		{name: "missing_etag", etag: ""},
+		{name: "weak_etag", etag: "W/" + rawConfigYAMLTag(stored)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/v8/management/config/config-version":
+					_, _ = w.Write([]byte("8"))
+				case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config.yaml" && r.URL.Query().Get("raw") == "true":
+					w.Header().Set("Content-Type", "application/yaml")
+					if tc.etag != "" {
+						w.Header().Set("ETag", tc.etag)
+					}
+					_, _ = w.Write([]byte(stored))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(upstream.Close)
+
+			fixture := newProviderTestFixture(t)
+			pointPlaygroundAt(t, fixture.handler, upstream.URL)
+
+			resp, payload := doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+"/omc/api/v1/management/config/backups", "")
+			if resp.StatusCode != http.StatusBadGateway || !strings.Contains(string(payload), "cpa_v8_required") {
+				t.Fatalf("manual backup (%s) = %d %s, want 502 cpa_v8_required", tc.name, resp.StatusCode, payload)
+			}
+			listed := listConfigBackupsForTest(t, fixture.client, fixture.baseURL)
+			if len(listed.Backups) != 0 {
+				t.Fatalf("unverified raw YAML must not create a backup, got %+v", listed.Backups)
+			}
+		})
 	}
 }

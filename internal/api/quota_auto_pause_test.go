@@ -81,13 +81,17 @@ func newAutoPauseTestEnv(t *testing.T, fixture *autoPauseFixture, isDemo bool) (
 		switch request.URL.Path {
 		case "/v8/management/config/config-version":
 			_, _ = writer.Write([]byte(`8`))
-		case "/v0/management/config.yaml":
-			if fixture.onStoredConfigRead != nil {
-				fixture.onStoredConfigRead()
-			}
-			_, _ = writer.Write([]byte("config-version: 8\n"))
 		case "/v8/management/config.yaml":
 			writer.Header().Set("Content-Type", "application/yaml")
+			if request.URL.Query().Get("raw") == "true" || request.URL.Query().Get("raw") == "1" {
+				if fixture.onStoredConfigRead != nil {
+					fixture.onStoredConfigRead()
+				}
+				const rawYAML = "config-version: 8\n"
+				writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+				_, _ = writer.Write([]byte(rawYAML))
+				return
+			}
 			_, _ = writer.Write([]byte("observability:\n  logs:\n    debug: false\n"))
 		case "/v8/management/config":
 			_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}},"oauth":{"providers":{"google-ultra":{"client-version":"opencode/2.5.1"}}}}`))

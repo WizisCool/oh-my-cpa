@@ -430,7 +430,7 @@ func gatewayProviderCount(ctx context.Context, client *management.Client) *int {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			entries, err := client.ConfigAPIKeys(ctx, spec.Family)
+			entries, err := client.EditableConfigAPIKeys(ctx, spec.Family)
 			if err != nil {
 				return
 			}

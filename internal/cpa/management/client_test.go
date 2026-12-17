@@ -17,15 +17,15 @@ func TestClientUsesManagementAuthorizationAndDecodesResponses(t *testing.T) {
 	t.Parallel()
 	const key = "management-secret"
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/v0/management/codex-api-key" {
+		if request.URL.Path != "/v8/management/config/api-keys/codex" {
 			t.Fatalf("request path = %q", request.URL.Path)
 		}
 		if got := request.Header.Get("Authorization"); got != "Bearer "+key {
 			t.Fatalf("authorization = %q", got)
 		}
 		writer.Header().Set("Content-Type", "application/json")
-		writer.Header().Set("X-CLIProxyAPI-Version", "7.1.2")
-		_, _ = writer.Write([]byte(`{"codex-api-key":[{"api-key":"secret","auth-index":"a1","base-url":"https://api.example.test"}]}`))
+		writer.Header().Set("X-CLIProxyAPI-Version", "8.1.29")
+		_, _ = writer.Write([]byte(`[{"name":"codex-1","base-url":"https://api.example.test","keys":[{"api-key":"secret","auth_index":"a1"}]}]`))
 	}))
 	defer server.Close()
 
@@ -33,7 +33,7 @@ func TestClientUsesManagementAuthorizationAndDecodesResponses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries, err := client.ConfigAPIKeys(context.Background(), ConfigFamilyCodex)
+	entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyCodex)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,9 +160,12 @@ func TestClientAuthFileMutationsUseFixedEndpoints(t *testing.T) {
 	var seen []observation
 	server := newV8Server(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		// A status change can make CPA save the configuration file, so the client
-		// first reads whether it is still a legacy one.
-		if request.URL.Path == "/v0/management/config.yaml" {
-			_, _ = writer.Write([]byte("config-version: 8\n"))
+		// first reads the exact stored bytes via ?raw=true to check whether it is
+		// still a legacy file and capture a backup.
+		if request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true" {
+			const rawYAML = "config-version: 8\n"
+			writer.Header().Set("ETag", storedConfigVersion(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
 			return
 		}
 		body, _ := io.ReadAll(request.Body)
@@ -344,16 +347,17 @@ func TestListAllConfiguredModels(t *testing.T) {
 			_, _ = w.Write([]byte(`{}`))
 		case "/v8/management/credentials":
 			_, _ = w.Write([]byte(`{"files":[{"models":[{"id":"claude-3-7-sonnet"}]}]}`))
-		case "/v0/management/codex-api-key":
-			_, _ = w.Write([]byte(`{"codex-api-key":[{"models":[{"name":"gpt-5","alias":"gpt-5-alias"}]},{"excluded-models":["*"],"models":[{"name":"disabled-codex"}]}]}`))
-		case "/v0/management/openai-compatibility":
-			_, _ = w.Write([]byte(`{"openai-compatibility":[{"models":[{"name":"deepseek-chat"}]},{"disabled":true,"models":[{"name":"disabled-openai"}]}]}`))
-		case "/v0/management/claude-api-key":
-			_, _ = w.Write([]byte(`{"claude-api-key":[{"models":[{"name":"claude-3-5-sonnet"}]},{"excluded-models":["*"],"models":[{"name":"disabled-claude"}]}]}`))
-		case "/v0/management/gemini-api-key":
-			_, _ = w.Write([]byte(`{"gemini-api-key":[{"models":[{"name":"gemini-2.5-flash"}]},{"excluded-models":["*"],"models":[{"name":"disabled-gemini"}]}]}`))
+		case "/v8/management/config/api-keys/codex":
+			_, _ = w.Write([]byte(`[{"name":"codex-1","base-url":"https://codex.example.test/v1","keys":[{"api-key":"ck1","models":[{"name":"gpt-5","alias":"gpt-5-alias"}]},{"api-key":"ck2","excluded-models":["*"],"models":[{"name":"disabled-codex"}]}]}]`))
+		case "/v8/management/config/api-keys/openai-compatibility":
+			_, _ = w.Write([]byte(`[{"name":"oai-1","base-url":"https://oai.example.test/v1","models":[{"name":"deepseek-chat"}]},{"name":"oai-2","base-url":"https://oai2.example.test/v1","disabled":true,"models":[{"name":"disabled-openai"}]}]`))
+		case "/v8/management/config/api-keys/claude":
+			_, _ = w.Write([]byte(`[{"name":"claude-1","keys":[{"api-key":"ak1","models":[{"name":"claude-3-5-sonnet"}]},{"api-key":"ak2","excluded-models":["*"],"models":[{"name":"disabled-claude"}]}]}]`))
+		case "/v8/management/config/api-keys/gemini":
+			_, _ = w.Write([]byte(`[{"name":"gemini-1","keys":[{"api-key":"gk1","models":[{"name":"gemini-2.5-flash"}]},{"api-key":"gk2","excluded-models":["*"],"models":[{"name":"disabled-gemini"}]}]}]`))
 		default:
-			http.NotFound(w, r)
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found"}`))
 		}
 	}))
 	defer server.Close()
@@ -419,6 +423,10 @@ func TestConfiguredModelCatalogKeepsItsFailuresTypeable(t *testing.T) {
 			if request.URL.Path == "/v8/management/credentials" {
 				writer.WriteHeader(status)
 				_, _ = writer.Write([]byte(`{"error":"cannot list auth files"}`))
+				return
+			}
+			if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+				_, _ = writer.Write([]byte(`[]`))
 				return
 			}
 			_, _ = writer.Write([]byte(`{}`))
@@ -498,10 +506,95 @@ func TestPricingEndpointHostDoesNotCarryCredentials(t *testing.T) {
 
 func TestConfiguredModelRoutesRetainPrefixesAndAliases(t *testing.T) {
 	t.Parallel()
-	routes := configuredModelRoutes([]ModelAlias{{Name: " gpt-5 ", Alias: " fast "}, {Name: "claude-sonnet"}, {Alias: "invalid"}}, "team")
-	if len(routes) != 2 || routes[0].UpstreamModel != "gpt-5" || routes[0].CallPoint != "team/fast" || routes[1].CallPoint != "team/claude-sonnet" {
-		t.Fatalf("routes = %#v", routes)
+	for _, rawPrefix := range []string{"team", "/team/", " /team/ ", "team/"} {
+		routes := configuredModelRoutes([]ModelAlias{{Name: " gpt-5 ", Alias: " fast "}, {Name: "claude-sonnet"}, {Alias: "invalid"}}, rawPrefix)
+		if len(routes) != 2 || routes[0].UpstreamModel != "gpt-5" || routes[0].CallPoint != "team/fast" || routes[1].CallPoint != "team/claude-sonnet" {
+			t.Fatalf("prefix %q -> routes = %#v", rawPrefix, routes)
+		}
 	}
+	unprefixed := configuredModelRoutes([]ModelAlias{{Name: "gpt-5"}}, "  /  ")
+	if len(unprefixed) != 1 || unprefixed[0].CallPoint != "gpt-5" {
+		t.Fatalf("blank/slash prefix -> routes = %#v", unprefixed)
+	}
+}
+
+func TestListConfiguredModelSnapshotNormalizesRoutePrefixAndFailsOnMissingFamilyRoute(t *testing.T) {
+	t.Parallel()
+	t.Run("normalizes_route_prefix_without_mutating_stored_prefix", func(t *testing.T) {
+		server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/config/oauth/model-alias":
+				_, _ = w.Write([]byte(`{}`))
+			case "/v8/management/credentials":
+				_, _ = w.Write([]byte(`{"files":[]}`))
+			case "/v8/management/config/api-keys/claude":
+				_, _ = w.Write([]byte(`[{"name":"claude-1","prefix":" /team/ ","keys":[{"api-key":"ak1","models":[{"name":"claude-sonnet"}]}]}]`))
+			case "/v8/management/config/api-keys/openai-compatibility":
+				_, _ = w.Write([]byte(`[{"name":"relay","base-url":"https://relay.test/v1","prefix":"/edge/","models":[{"name":"deepseek-chat"}],"keys":[{"api-key":"ok1"}]}]`))
+			default:
+				if strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/") {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"error":"not_found"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		client, err := NewClient(server.URL, "key", time.Second, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := client.ListConfiguredModelSnapshot(context.Background())
+		if err != nil {
+			t.Fatalf("ListConfiguredModelSnapshot failed: %v", err)
+		}
+		byID := map[string]ConfiguredModelProvider{}
+		for _, p := range snapshot.Providers {
+			byID[p.ID] = p
+		}
+		if p := byID["claude-0"]; p.Prefix != " /team/ " || len(p.Routes) != 1 || p.Routes[0].CallPoint != "team/claude-sonnet" {
+			t.Fatalf("claude provider = %+v, want stored Prefix preserved and CallPoint team/claude-sonnet", p)
+		}
+		if p := byID["openai-compat-0"]; p.Prefix != "/edge/" || len(p.Routes) != 1 || p.Routes[0].CallPoint != "edge/deepseek-chat" {
+			t.Fatalf("openai-compat provider = %+v, want stored Prefix preserved and CallPoint edge/deepseek-chat", p)
+		}
+	})
+
+	t.Run("plain_404_on_v8_family_route_fails_snapshot_instead_of_empty", func(t *testing.T) {
+		server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/config/oauth/model-alias":
+				_, _ = w.Write([]byte(`{}`))
+			case "/v8/management/credentials":
+				_, _ = w.Write([]byte(`{"files":[]}`))
+			case "/v8/management/config/api-keys/claude":
+				// Plain 404 (not CPA's {"error":"not_found"} unset-path marker).
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"route missing"}`))
+			default:
+				if strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/") {
+					_, _ = w.Write([]byte(`[]`))
+					return
+				}
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		client, err := NewClient(server.URL, "key", time.Second, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.ListConfiguredModelSnapshot(context.Background()); err == nil {
+			t.Fatal("expected plain 404 family route failure to fail ListConfiguredModelSnapshot")
+		} else if !strings.Contains(err.Error(), "claude") {
+			t.Fatalf("expected error to name claude family, got %v", err)
+		}
+	})
 }
 
 func TestServerIDReadsEndpointNormalizesAndFallsBackToHeader(t *testing.T) {

@@ -123,13 +123,7 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 
 	ids := []string{id}
 	if spec, ok := lookupProviderConfigFamily(family); ok {
-		var entries []management.ConfigAPIKey
-		var err error
-		if precondition.isConnection {
-			entries, err = client.EditableConfigAPIKeys(ctx, spec.Family)
-		} else {
-			entries, err = client.ConfigAPIKeys(ctx, spec.Family)
-		}
+		entries, err := client.EditableConfigAPIKeys(ctx, spec.Family)
 		if err != nil {
 			return err
 		}
@@ -151,18 +145,18 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 			return err
 		}
 	} else {
-		response, err := client.OpenAICompatibility(ctx)
+		entries, err := client.EditableOpenAICompatibility(ctx)
 		if err != nil {
 			return err
 		}
-		if index >= len(response.Entries) {
+		if index >= len(entries) {
 			return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 		}
-		if err := precondition.verifyName(response.Entries[index].Name); err != nil {
+		if err := precondition.verifyName(entries[index].Name); err != nil {
 			return err
 		}
 		if len(precondition.ExpectedAuthIndexes) > 0 {
-			if err := verifyConnectionMembership(h.openAICompatMemberTokens(response.Entries[index]), "", precondition.ExpectedAuthIndexes, false); err != nil {
+			if err := verifyConnectionMembership(h.openAICompatMemberTokens(entries[index]), "", precondition.ExpectedAuthIndexes, false); err != nil {
 				return err
 			}
 		}

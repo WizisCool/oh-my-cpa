@@ -63,8 +63,8 @@ func TestOAuthAliasCatalogLocksUpstreamPrices(t *testing.T) {
 				case request.URL.Path == "/v8/management/credentials/download":
 					// The credential states no aliases of its own, so only the provider's rule applies.
 					_, _ = writer.Write([]byte(`{"name":"antigravity.json"}`))
-				case request.URL.Path == "/v0/management/openai-compatibility":
-					_, _ = writer.Write([]byte(`{"openai-compatibility":[]}`))
+				case request.URL.Path == "/v8/management/config/api-keys/openai-compatibility":
+					_, _ = writer.Write([]byte(`[]`))
 				case request.URL.Path == "/v8/management/config/oauth/model-alias":
 					if shouldFailAliases.Load() {
 						writer.WriteHeader(http.StatusServiceUnavailable)
@@ -72,7 +72,7 @@ func TestOAuthAliasCatalogLocksUpstreamPrices(t *testing.T) {
 					}
 					_ = json.NewEncoder(writer).Encode(map[string]any{"antigravity": []map[string]any{{"name": OAUTH_UPSTREAM_MODEL, "alias": OAUTH_CALL_MODEL, "fork": isFork}}})
 				default:
-					if strings.HasPrefix(request.URL.Path, "/v0/management/") {
+					if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
 						writer.WriteHeader(http.StatusNotFound)
 						_, _ = writer.Write([]byte(`{"error":"not_found"}`))
 						return

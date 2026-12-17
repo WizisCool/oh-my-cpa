@@ -238,8 +238,10 @@ func TestPluginHostNativeWriteRefusesWithoutLegacyBackup(t *testing.T) {
 		switch {
 		case request.URL.Path == "/v8/management/config/config-version":
 			writer.Write([]byte("8"))
-		case request.Method == http.MethodGet && request.URL.Path == "/v0/management/config.yaml":
-			writer.Write([]byte("port: 8317\napi-keys: []\n"))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true":
+			const legacyYAML = "port: 8317\napi-keys: []\n"
+			writer.Header().Set("ETag", storedConfigVersion(legacyYAML))
+			writer.Write([]byte(legacyYAML))
 		default:
 			writes++
 			writer.Write([]byte(`{"status":"ok"}`))

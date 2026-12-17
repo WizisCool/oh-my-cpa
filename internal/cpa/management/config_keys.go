@@ -2,7 +2,6 @@ package management
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -248,17 +247,17 @@ type ConfigAPIKey struct {
 	// key-level pin on untouched sibling keys.
 	explicitHTTPToWebsocketsFalse bool
 
-	extra       wireExtras
-	pool        *configKeyPool
-	runtimeView *ConfigAPIKey
-	// origin is the v8 group this entry was read from, set only by
+	extra wireExtras
+	pool  *configKeyPool
+	// origin is the v8 group this entry was read from, set by
 	// EditableConfigAPIKeys, so a write can return it to the group it came from.
 	origin *keyGroupOrigin
 	// groupKeyIndexPlus1 is 1 + the key's position inside origin.group["keys"];
 	// 0 means unset (not matched to a stored group key).
 	groupKeyIndexPlus1 int
-	// runtimeBaseURL is the base URL the runtime list reported for this key,
-	// which is what the console's edit form shows.
+	// runtimeBaseURL is the effective base URL for this key (explicit group URL
+	// or the family's implicit default endpoint), which the console's edit form
+	// shows without materializing the default back into storage.
 	runtimeBaseURL string
 }
 
@@ -287,6 +286,28 @@ type configAPIKeyFields ConfigAPIKey
 
 var configAPIKeyModelledFields = modelledWireFields(reflect.TypeOf(configAPIKeyFields{}))
 
+// promoteAuthIndexExtra lifts CPA v8's underscore-spelled runtime auth_index
+// field out of unmodelled wireExtras so it populates AuthIndex and is never
+// echoed back to CPA on configuration writes.
+func promoteAuthIndexExtra(extra wireExtras, target *string) wireExtras {
+	if len(extra) == 0 {
+		return extra
+	}
+	if raw, ok := extra["auth_index"]; ok {
+		if target != nil && strings.TrimSpace(*target) == "" {
+			var idx string
+			if json.Unmarshal(raw, &idx) == nil {
+				*target = strings.TrimSpace(idx)
+			}
+		}
+		delete(extra, "auth_index")
+	}
+	if len(extra) == 0 {
+		return nil
+	}
+	return extra
+}
+
 // UnmarshalJSON decodes the modelled fields and keeps every other field.
 func (k *ConfigAPIKey) UnmarshalJSON(data []byte) error {
 	var fields configAPIKeyFields
@@ -294,6 +315,7 @@ func (k *ConfigAPIKey) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
+	extra = promoteAuthIndexExtra(extra, &fields.AuthIndex)
 	*k = ConfigAPIKey(fields)
 	k.extra = extra
 	return nil
@@ -330,37 +352,4 @@ func IsMissingCapability(err error) bool {
 	default:
 		return false
 	}
-}
-
-// configKeysEndpoint is the Management API path for the family's credential list.
-func (f ConfigKeyFamily) configKeysEndpoint() string {
-	return "/" + string(f) + "-api-key"
-}
-
-// ConfigAPIKeys reads one family's credential list.
-//
-// The response wrapper is keyed by the family's own section name, so it is
-// decoded through an open map rather than one struct per family.
-//
-// A section that is absent, null, or empty all mean "this family has no
-// credentials". Only a malformed body is an error: a gateway that omits an empty
-// list has said nothing about the family, and failing here would let one empty
-// credential list break every caller that reads all families at once.
-func (c *Client) ConfigAPIKeys(ctx context.Context, family ConfigKeyFamily) ([]ConfigAPIKey, error) {
-	var response map[string]json.RawMessage
-	if _, err := c.getV0JSON(ctx, family.configKeysEndpoint(), &response); err != nil {
-		return nil, err
-	}
-	entries := []ConfigAPIKey{}
-	raw, present := response[family.ConfigSection()]
-	if !present || len(raw) == 0 || string(raw) == "null" {
-		return entries, nil
-	}
-	if err := json.Unmarshal(raw, &entries); err != nil {
-		return nil, fmt.Errorf("decode %s: %w", family.ConfigSection(), err)
-	}
-	if entries == nil {
-		entries = []ConfigAPIKey{}
-	}
-	return entries, nil
 }

@@ -26,7 +26,7 @@ Browser ──▶ Oh My CPA (:8080)
 | Port | `8317` | `8080` |
 | Needed by clients | Yes | No: clients keep working while OMC is stopped |
 
-OMC requires CPA v8.0.0 or later. It discovers what the gateway supports instead of
+OMC requires CPA v8.1.29 or later. It discovers what the gateway supports instead of
 guessing from a version number; the [CPA contract](cpa-v8-compat.md) lists what it reads
 and writes.
 

@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,6 +26,11 @@ import (
 )
 
 var dashboardDSNCounter atomic.Uint64
+
+func rawConfigYAMLTag(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return `"` + hex.EncodeToString(sum[:]) + `"`
+}
 
 func dashboardMemoryDSN(purpose string) string {
 	return fmt.Sprintf("file:memdb_%s_%d?mode=memory&cache=shared", purpose, dashboardDSNCounter.Add(1))
@@ -52,13 +59,18 @@ func startDashboardTestServerStoring(t *testing.T, storedYAML string, handler fu
 			_, _ = writer.Write([]byte("8"))
 			return
 		}
-		// A configuration write first reads the stored file, to decide whether it
-		// converts a legacy one.
-		if request.Method == http.MethodGet && request.URL.Path == "/v0/management/config.yaml" {
+		// A configuration write first reads the exact stored file via ?raw=true,
+		// to capture a pre-write backup and check whether it is a legacy layout.
+		if request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true" {
+			writer.Header().Set("Content-Type", "application/yaml")
+			writer.Header().Set("ETag", rawConfigYAMLTag(storedYAML))
 			_, _ = writer.Write([]byte(storedYAML))
 			return
 		}
 		if handler != nil {
+			if request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+				writer.Header().Set("ETag", rawConfigYAMLTag(storedYAML))
+			}
 			handler(writer, request)
 			return
 		}
@@ -207,9 +219,14 @@ func newFakeCPAStoring(storedYAML string, handler http.Handler) *httptest.Server
 		switch {
 		case request.URL.Path == "/v8/management"+management.MANAGEMENT_V8_PROBE_ENDPOINT:
 			_, _ = writer.Write([]byte("8"))
-		case request.Method == http.MethodGet && request.URL.Path == "/v0/management/config.yaml":
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml" && request.URL.Query().Get("raw") == "true":
+			writer.Header().Set("Content-Type", "application/yaml")
+			writer.Header().Set("ETag", rawConfigYAMLTag(storedYAML))
 			_, _ = writer.Write([]byte(storedYAML))
 		default:
+			if request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+				writer.Header().Set("ETag", rawConfigYAMLTag(storedYAML))
+			}
 			handler.ServeHTTP(writer, request)
 		}
 	}))

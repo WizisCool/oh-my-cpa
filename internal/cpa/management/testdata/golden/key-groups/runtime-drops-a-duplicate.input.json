@@ -1,5 +1,5 @@
 {
-  "why": "CPA's runtime drops a duplicate key, and the console's positions are the runtime's, so the stored duplicate is not matched to one; the stored prefix is read rather than the runtime's normalised one.",
+  "why": "CPA's Gemini runtime drops a duplicate key, and the console's positions follow CPA's runtime sanitization, so the stored duplicate is omitted while the surviving entries keep their stored fields.",
   "now_ms": 0,
   "body": {
     "family": "gemini",
@@ -8,7 +8,8 @@
         "name": "g-1",
         "keys": [
           {
-            "api-key": "dup"
+            "api-key": "dup",
+            "auth_index": "a"
           }
         ]
       },
@@ -16,7 +17,8 @@
         "name": "g-2",
         "keys": [
           {
-            "api-key": "dup"
+            "api-key": "dup",
+            "auth_index": "a"
           }
         ]
       },
@@ -25,23 +27,11 @@
         "keys": [
           {
             "api-key": "other",
-            "prefix": " Team "
+            "prefix": " Team ",
+            "auth_index": "b"
           }
         ]
       }
-    ],
-    "runtime": {
-      "gemini-api-key": [
-        {
-          "api-key": "dup",
-          "auth-index": "a"
-        },
-        {
-          "api-key": "other",
-          "prefix": "team",
-          "auth-index": "b"
-        }
-      ]
-    }
+    ]
   }
 }

@@ -40,7 +40,7 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 	if err != nil {
 		return 0, 0, err
 	}
-	entry, groupIndex, keyIndex, err := c.providerMoveSource(ctx, sourceFamily, index, isConnection, source)
+	entry, groupIndex, keyIndex, err := providerMoveSource(sourceFamily, index, isConnection, source)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -52,7 +52,7 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 	if err != nil {
 		return 0, 0, err
 	}
-	start, err := c.providerFamilySize(ctx, targetFamily)
+	start, err := providerFamilySize(targetFamily, target)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -131,8 +131,8 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 		source = []map[string]any{}
 	}
 	changes := []ConfigChange{
-		{Path: ConfigKeyFamily(sourceFamily).GroupsPath(), Value: source},
-		{Path: ConfigKeyFamily(targetFamily).GroupsPath(), Value: append(target, added...)},
+		{Path: ConfigKeyFamily(sourceFamily).GroupsPath(), Value: stripAuthIndexesFromGroups(source)},
+		{Path: ConfigKeyFamily(targetFamily).GroupsPath(), Value: stripAuthIndexesFromGroups(append(target, added...))},
 	}
 	merge := map[string]any{}
 	for _, change := range changes {
@@ -157,126 +157,84 @@ func (c *Client) MoveProviderFamily(ctx context.Context, sourceFamily, targetFam
 	return start, count, err
 }
 
-func (c *Client) providerFamilySize(ctx context.Context, family string) (int, error) {
+func providerFamilySize(family string, groups []map[string]any) (int, error) {
 	if family == "openai-compatibility" {
-		entries, err := c.OpenAICompatibility(ctx)
-		return len(entries.Entries), err
+		entries, err := editableOpenAICompatibilityFromGroups(groups)
+		return len(entries), err
 	}
-	entries, err := c.ConfigAPIKeys(ctx, ConfigKeyFamily(family))
+	entries, err := editableConfigAPIKeysFromGroups(ConfigKeyFamily(family), groups)
 	return len(entries), err
 }
 
-// Runtime positions are matched forward to stored identities, not to stored
-// positions: CPA may hide an unusable or duplicate key. Those hidden entries
-// remain untouched when a visible neighbour moves to another family.
-func (c *Client) providerMoveSource(ctx context.Context, family string, index int, isConnection bool, groups []map[string]any) (ProviderFamilyEntry, int, int, error) {
+// providerMoveSource resolves the source group or flattened key entry directly
+// from CPA's v8 stored groups while rejecting ambiguous duplicate identities.
+func providerMoveSource(family string, index int, isConnection bool, groups []map[string]any) (ProviderFamilyEntry, int, int, error) {
 	var entry ProviderFamilyEntry
 	if family == "openai-compatibility" {
-		runtime, err := c.OpenAICompatibility(ctx)
+		compat, err := editableOpenAICompatibilityFromGroups(groups)
 		if err != nil {
 			return entry, 0, 0, err
 		}
-		if index < 0 || index >= len(runtime.Entries) {
+		if index < 0 || index >= len(compat) {
 			return entry, 0, 0, ErrProviderNotFound
 		}
-		next := 0
-		for i, live := range runtime.Entries[:index+1] {
-			for j := next; j < len(groups); j++ {
-				name, _ := groups[j]["name"].(string)
-				if strings.TrimSpace(name) != strings.TrimSpace(live.Name) {
-					continue
-				}
-				next = j + 1
-				if i == index {
-					for otherIndex, group := range groups {
-						otherName, _ := group["name"].(string)
-						if otherIndex != j && strings.EqualFold(strings.TrimSpace(otherName), strings.TrimSpace(name)) {
-							return entry, 0, 0, ErrProviderSourceConflict
-						}
-					}
-					fields := map[string]any{}
-					for field, value := range groups[j] {
-						if field == "keys" {
-							field = "api-key-entries"
-						}
-						fields[field] = value
-					}
-					data, err := json.Marshal(fields)
-					if err != nil {
-						return entry, 0, 0, err
-					}
-					var provider OpenAICompatibility
-					if err := json.Unmarshal(data, &provider); err != nil {
-						return entry, 0, 0, err
-					}
-					attachOpenAICompatRuntimeAuthIndexes(&provider, live)
-					entry.Compatibility = &provider
-					return entry, j, -1, nil
-				}
-				break
-			}
+		groupPos := compat[index].storedGroupIndexPlus1 - 1
+		if groupPos < 0 || groupPos >= len(groups) {
+			return entry, 0, 0, ErrProviderSourceConflict
 		}
-	} else {
-		runtime, err := c.ConfigAPIKeys(ctx, ConfigKeyFamily(family))
-		if err != nil {
-			return entry, 0, 0, err
-		}
-		if index < 0 || index >= len(runtime) {
-			return entry, 0, 0, ErrProviderNotFound
-		}
-		if isConnection {
-			entries, err := editableConfigAPIKeys(ConfigKeyFamily(family), runtime, groups)
-			if err != nil {
-				return entry, 0, 0, err
-			}
-			start, end, complete := ConfigKeyGroupSpan(entries, index)
-			if start != index || !complete {
+		name, _ := groups[groupPos]["name"].(string)
+		for otherIndex, group := range groups {
+			otherName, _ := group["name"].(string)
+			if otherIndex != groupPos && strings.EqualFold(strings.TrimSpace(otherName), strings.TrimSpace(name)) {
 				return entry, 0, 0, ErrProviderSourceConflict
 			}
-			groupPos := entries[start].origin.index
-			if hasStoredKeyTwin(ConfigKeyFamily(family), entries, groups, groupPos, entries[start:end]) {
-				return entry, 0, 0, ErrProviderSourceConflict
-			}
-			storedGroup := StoredConfigKeyGroupFromMap(groups[groupPos])
-			entry.Keys = entries[start:end]
-			entry.Group = &storedGroup
-			return entry, groupPos, -1, nil
 		}
-		stored := flattenKeyGroups(groups)
-		next := 0
-		for i, live := range runtime[:index+1] {
-			for j := next; j < len(stored); j++ {
-				if !isSameStoredKey(stored[j].fields, live.APIKey, live.BaseURL) {
-					continue
-				}
-				next = j + 1
-				if i == index {
-					// Removing a visible duplicate would activate its hidden twin
-					// at the old position, invalidating every metadata shift.
-					for otherIndex, other := range stored {
-						if otherIndex != j && isSameResolvedStoredKey(ConfigKeyFamily(family), other.fields, live.APIKey, live.BaseURL, "") {
-							return entry, 0, 0, ErrProviderSourceConflict
-						}
-					}
-					data, err := json.Marshal(stored[j].fields)
-					if err != nil {
-						return entry, 0, 0, err
-					}
-					var key ConfigAPIKey
-					if err := json.Unmarshal(data, &key); err != nil {
-						return entry, 0, 0, err
-					}
-					key.AuthIndex = live.AuthIndex
-					key.pool, err = storedConfigKeyPool(groups[stored[j].groupIndex], groups[stored[j].groupIndex]["keys"].([]any)[stored[j].keyIndex].(map[string]any))
-					if err != nil {
-						return entry, 0, 0, err
-					}
-					entry.Keys = []ConfigAPIKey{key}
-					return entry, stored[j].groupIndex, stored[j].keyIndex, nil
-				}
-				break
-			}
+		provider := compat[index]
+		entry.Compatibility = &provider
+		return entry, groupPos, -1, nil
+	}
+	entries, err := editableConfigAPIKeysFromGroups(ConfigKeyFamily(family), groups)
+	if err != nil {
+		return entry, 0, 0, err
+	}
+	if index < 0 || index >= len(entries) {
+		return entry, 0, 0, ErrProviderNotFound
+	}
+	if isConnection {
+		start, end, complete := ConfigKeyGroupSpan(entries, index)
+		if start != index || !complete {
+			return entry, 0, 0, ErrProviderSourceConflict
+		}
+		groupPos := entries[start].origin.index
+		if hasStoredKeyTwin(ConfigKeyFamily(family), entries, groups, groupPos, entries[start:end]) {
+			return entry, 0, 0, ErrProviderSourceConflict
+		}
+		storedGroup := StoredConfigKeyGroupFromMap(groups[groupPos])
+		entry.Keys = entries[start:end]
+		entry.Group = &storedGroup
+		return entry, groupPos, -1, nil
+	}
+	stored := flattenKeyGroups(groups)
+	target := entries[index]
+	if target.origin == nil || !target.origin.hasIndex || target.groupKeyIndexPlus1 <= 0 {
+		return entry, 0, 0, ErrProviderSourceConflict
+	}
+	targetGroupIdx := target.origin.index
+	targetKeyIdx := target.groupKeyIndexPlus1 - 1
+	targetEndpoint := strings.TrimSpace(target.BaseURL)
+	if targetEndpoint == "" {
+		targetEndpoint = strings.TrimSpace(target.runtimeBaseURL)
+	}
+	// Removing a duplicate key would shift or activate its twin, invalidating
+	// positional metadata overlays.
+	for _, other := range stored {
+		if other.groupIndex == targetGroupIdx && other.keyIndex == targetKeyIdx {
+			continue
+		}
+		if isSameResolvedStoredKey(ConfigKeyFamily(family), other.fields, target.APIKey, targetEndpoint, "") {
+			return entry, 0, 0, ErrProviderSourceConflict
 		}
 	}
-	return entry, 0, 0, ErrConfigChanged
+	entry.Keys = []ConfigAPIKey{target}
+	return entry, targetGroupIdx, targetKeyIdx, nil
 }

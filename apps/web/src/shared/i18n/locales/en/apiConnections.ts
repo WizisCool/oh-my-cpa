@@ -32,6 +32,8 @@ export default {
   'pro.error_key_required': 'At least one API key is required',
   'pro.error_duplicate_key': 'The same API key cannot be submitted twice',
   'pro.error_credential_exists': 'These credentials already exist; change the key or the endpoint',
+  'pro.error_hidden_duplicate_conflict': 'This credential has a hidden duplicate in config.yaml; remove the duplicate before changing or deleting it',
+  'pro.error_revision_proof_missing': 'The gateway response missed a strong ETag header; check that any proxy preserves strong ETag headers on /v8/management/config/* and try again',
   'pro.error_stale_identity': 'This connection changed in the gateway; reload and try again',
   'pro.error_partial_commit': 'The connection changed in the gateway, but local metadata could not be saved; reload before retrying',
   'pro.error_metadata_unverified': 'The connection changed in the gateway, but the saved credentials could not be confirmed on readback; reload before retrying',

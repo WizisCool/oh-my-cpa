@@ -116,8 +116,10 @@ func (f *managedSourceCPA) serve(writer http.ResponseWriter, request *http.Reque
 			writer.WriteHeader(http.StatusInternalServerError)
 			return
 		}
+		rendered := f.render()
 		writer.Header().Set("Content-Type", "application/yaml")
-		_, _ = writer.Write([]byte(f.render()))
+		writer.Header().Set("ETag", rawConfigYAMLTag(rendered))
+		_, _ = writer.Write([]byte(rendered))
 	case request.Method == http.MethodPatch && path == "/config":
 		body, _ := io.ReadAll(request.Body)
 		if f.rejectStoreSourcesWrite && strings.Contains(string(body), "store-sources") {

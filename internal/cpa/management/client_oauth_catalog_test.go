@@ -30,6 +30,10 @@ func newOAuthCatalogClient(t *testing.T, files, aliases string, aliasStatus int)
 			writer.WriteHeader(aliasStatus)
 			_, _ = writer.Write([]byte(aliases))
 		default:
+			if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+				_, _ = writer.Write([]byte(`[]`))
+				return
+			}
 			_, _ = writer.Write([]byte(`{}`))
 		}
 	}))
@@ -115,6 +119,10 @@ func TestOAuthCatalogAppliesCredentialModelAliases(t *testing.T) {
 				case "/v8/management/config/oauth/model-alias":
 					_, _ = writer.Write([]byte(test.provider))
 				default:
+					if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+						_, _ = writer.Write([]byte(`[]`))
+						return
+					}
 					_, _ = writer.Write([]byte(`{}`))
 				}
 			}))
@@ -358,6 +366,10 @@ func TestOAuthCatalogStripsCredentialPrefixAndReadsHyphenatedAliases(t *testing.
 				case "/v8/management/config/oauth/model-alias":
 					_, _ = writer.Write([]byte(tc.providerRules))
 				default:
+					if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+						_, _ = writer.Write([]byte(`[]`))
+						return
+					}
 					_, _ = writer.Write([]byte(`{}`))
 				}
 			}))
@@ -465,6 +477,10 @@ func TestOAuthCatalogWatermarkCacheSkipsUnchangedCredentials(t *testing.T) {
 		case "/v8/management/routing/model-definitions/refresh":
 			_, _ = writer.Write([]byte(`{"ok":true,"catalogs":{}}`))
 		default:
+			if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+				_, _ = writer.Write([]byte(`[]`))
+				return
+			}
 			_, _ = writer.Write([]byte(`{}`))
 		}
 	}))
@@ -554,6 +570,8 @@ func TestOAuthCatalogWatermarkCacheSkipsUnchangedCredentials(t *testing.T) {
 	}
 
 	// 4. Global config ETag change refreshes models ONLY; zero /credentials/download calls.
+	// Advance clock past configWriteReloadGrace after the transition so the
+	// post-reload sweep populates the cache for steps 5-6.
 	modelReads.Store(0)
 	downloadReads.Store(0)
 	mu.Lock()
@@ -565,6 +583,9 @@ func TestOAuthCatalogWatermarkCacheSkipsUnchangedCredentials(t *testing.T) {
 	if modelReads.Load() != fleetSize || downloadReads.Load() != 0 {
 		t.Fatalf("config etag change reads: models=%d downloads=%d, want %d/0", modelReads.Load(), downloadReads.Load(), fleetSize)
 	}
+	clockMu.Lock()
+	now = now.Add(configWriteReloadGrace + time.Second)
+	clockMu.Unlock()
 
 	// 5. RefreshModelCatalogs invalidates cached models ONLY, keeping file downloads cached.
 	modelReads.Store(0)
@@ -726,18 +747,12 @@ func TestStructuralClonesIsolateNestedFieldsAndWireExtras(t *testing.T) {
 		groupName: "grp",
 		groupSize: 2,
 	}
-	key.runtimeView = &ConfigAPIKey{
-		APIKey:  "sk-runtime",
-		Headers: map[string]string{"X-Mode": "orig"},
-		Models:  []ModelAlias{{Name: "rt-1"}},
-	}
+	key.runtimeBaseURL = "https://api.example.test"
 	clonedKeys := CloneConfigAPIKeys([]ConfigAPIKey{key})
 	clonedKeys[0].Headers["X-A"] = "2"
 	clonedKeys[0].Models[0].Name = "m2"
 	*clonedKeys[0].ConnectionPoolContext().Group.Enabled = false
 	clonedKeys[0].pool.rawGroup.(map[string]any)["enabled"] = false
-	clonedKeys[0].ProviderRuntimeView().Headers["X-Mode"] = "mutated"
-	clonedKeys[0].ProviderRuntimeView().Models[0].Name = "rt-mutated"
 	encoded, err := json.Marshal(clonedKeys[0])
 	if err != nil {
 		t.Fatal(err)
@@ -751,8 +766,8 @@ func TestStructuralClonesIsolateNestedFieldsAndWireExtras(t *testing.T) {
 	if !*key.ConnectionPoolContext().Group.Enabled || key.pool.rawGroup.(map[string]any)["enabled"] != true {
 		t.Fatalf("ConfigAPIKey.Clone shared mutable connection-pool metadata: %+v", key.pool)
 	}
-	if key.ProviderRuntimeView().Headers["X-Mode"] != "orig" || key.ProviderRuntimeView().Models[0].Name != "rt-1" {
-		t.Fatalf("ConfigAPIKey.Clone shared mutable runtimeView: %+v", key.runtimeView)
+	if view := clonedKeys[0].ProviderRuntimeView(); view.BaseURL != "https://api.example.test" {
+		t.Fatalf("ConfigAPIKey.Clone lost runtimeBaseURL: %+v", view)
 	}
 	// Copying from a source without pool metadata preserves an existing pool on the destination.
 	destWithPool := key.Clone()
@@ -762,18 +777,11 @@ func TestStructuralClonesIsolateNestedFieldsAndWireExtras(t *testing.T) {
 	}
 
 	var compat OpenAICompatibility
-	if err := json.Unmarshal([]byte(`{"name":"relay","base-url":"https://relay.example.test","api-key-entries":[{"api-key":"sk-2","extra-entry":1}],"extra-compat":"yes"}`), &compat); err != nil {
+	if err := json.Unmarshal([]byte(`{"name":"relay","base-url":"https://relay.example.test","auth_index":"grp-idx","api-key-entries":[{"api-key":"sk-2","auth_index":"key-idx","extra-entry":1}],"extra-compat":"yes"}`), &compat); err != nil {
 		t.Fatal(err)
-	}
-	compat.runtimeView = &OpenAICompatibility{
-		Name:    "relay",
-		Headers: map[string]string{"X-Mode": "orig"},
-		Models:  []ModelAlias{{Name: "compat-rt"}},
 	}
 	clonedCompat := CloneOpenAICompatibility([]OpenAICompatibility{compat})
 	clonedCompat[0].APIKeyEntries[0].APIKey = "mutated"
-	clonedCompat[0].ProviderRuntimeView().Headers["X-Mode"] = "mutated"
-	clonedCompat[0].ProviderRuntimeView().Models[0].Name = "compat-mutated"
 	encodedCompat, err := json.Marshal(clonedCompat[0])
 	if err != nil {
 		t.Fatal(err)
@@ -781,21 +789,20 @@ func TestStructuralClonesIsolateNestedFieldsAndWireExtras(t *testing.T) {
 	if !strings.Contains(string(encodedCompat), `"extra-compat":"yes"`) || !strings.Contains(string(encodedCompat), `"extra-entry":1`) {
 		t.Fatalf("OpenAICompatibility.Clone lost wireExtras: %s", encodedCompat)
 	}
-	if compat.APIKeyEntries[0].APIKey != "sk-2" {
-		t.Fatalf("OpenAICompatibility.Clone mutated original: %+v", compat)
+	if strings.Contains(string(encodedCompat), `"auth_index"`) {
+		t.Fatalf("OpenAICompatibility leaked auth_index into wireExtras: %s", encodedCompat)
 	}
-	if compat.ProviderRuntimeView().Headers["X-Mode"] != "orig" || compat.ProviderRuntimeView().Models[0].Name != "compat-rt" {
-		t.Fatalf("OpenAICompatibility.Clone shared mutable runtimeView: %+v", compat.runtimeView)
+	if compat.APIKeyEntries[0].APIKey != "sk-2" || compat.AuthIndex != "grp-idx" || compat.APIKeyEntries[0].AuthIndex != "key-idx" {
+		t.Fatalf("OpenAICompatibility.Clone mutated original or dropped auth_index: %+v", compat)
 	}
 }
 
-func TestCredentialCacheInFlightInvalidationKeyIsolationAndRuntimeReload(t *testing.T) {
+func TestCredentialCacheInFlightInvalidationKeyIsolationAndConfigETag(t *testing.T) {
 	t.Parallel()
 
 	var mu sync.Mutex
 	activeKey := "key-v1"
 	modelResponse := `{"models":[{"id":"old-model"}]}`
-	runtimeBody := `{"version":"r1"}`
 	configETag := `"etag-v1"`
 	truncatedFieldsReply := false
 	dropFieldsConnection := false
@@ -817,13 +824,18 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndRuntimeReload(t *test
 		}
 		writer.Header().Set("Content-Type", "application/json")
 		switch request.URL.Path {
-		case "/v8/management/config.yaml", "/v0/management/config.yaml":
-			mu.Lock()
-			etag := configETag
-			mu.Unlock()
+		case "/v8/management/config.yaml":
+			const rawYAML = "config-version: 8\nport: 8317\n"
 			writer.Header().Set("Content-Type", "application/yaml")
-			writer.Header().Set("ETag", etag)
-			_, _ = writer.Write([]byte("config-version: 8\nport: 8317\n"))
+			if request.URL.Query().Get("raw") == "true" {
+				writer.Header().Set("ETag", storedConfigVersion(rawYAML))
+			} else {
+				mu.Lock()
+				etag := configETag
+				mu.Unlock()
+				writer.Header().Set("ETag", etag)
+			}
+			_, _ = writer.Write([]byte(rawYAML))
 		case "/v8/management/oauth/import":
 			_, _ = writer.Write([]byte(`{"auth_file":`))
 		case "/v8/management/credentials/models":
@@ -866,11 +878,6 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndRuntimeReload(t *test
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
 		case "/v8/management/credentials/status":
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
-		case "/v0/management/config":
-			mu.Lock()
-			body := runtimeBody
-			mu.Unlock()
-			_, _ = writer.Write([]byte(body))
 		case "/v8/management/config/oauth/model-alias":
 			mu.Lock()
 			etag := configETag
@@ -891,7 +898,14 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndRuntimeReload(t *test
 	releaseFirst := func() { releaseFirstOnce.Do(func() { close(blockFirst) }) }
 	t.Cleanup(releaseFirst)
 
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
 	cache := newCredentialCacheStore()
+	cache.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
 	clientA, err := NewClient(server.URL, "key-v1", 5*time.Second, false)
 	if err != nil {
 		t.Fatal(err)
@@ -975,6 +989,9 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndRuntimeReload(t *test
 
 	// 3. Accepted write with undecodable JSON reply still evicts the cached entry,
 	// while a pre-dispatch admission refusal preserves the cache entry.
+	if _, err := clientA.ConfigYAML(context.Background()); err != nil {
+		t.Fatalf("establish baseline config ETag failed: %v", err)
+	}
 	modelReads.Store(0)
 	if _, err := clientA.AuthFileModelsForFile(context.Background(), file); err != nil {
 		t.Fatal(err)
@@ -1037,93 +1054,96 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndRuntimeReload(t *test
 		t.Fatalf("accepted vertex import with undecodable reply must evict gateway cache, got %d reads", modelReads.Load())
 	}
 
-	// 4. Post-write reload grace + RuntimeConfigRevision prevents caching pre-reload
-	// models under the saved ETag, ignores stale pre-save runtime reads, and
-	// invalidates once hot reload completes.
-	if _, err := clientA.RuntimeConfigRevision(context.Background()); err != nil {
-		t.Fatalf("initial RuntimeConfigRevision failed: %v", err)
+	// 4. Config writes invalidate cached models immediately, ignore delayed
+	// pre-write ETag observations via writeSeq, defer caching during
+	// configWriteReloadGrace so pre-reload models cannot stick under the new
+	// ETag, and resume caching once the grace window elapses.
+	if _, err := clientA.ConfigYAML(context.Background()); err != nil {
+		t.Fatalf("initial ConfigYAML failed: %v", err)
 	}
-	staleReadSeq := clientA.runtimeConfigReadSeq()
+	staleReadSeq := clientA.configReadSeq()
 	clientA.invalidateCredentialModelsAfterConfigWrite(`"etag-v2"`)
 	mu.Lock()
 	configETag = `"etag-v2"`
-	modelResponse = `{"models":[{"id":"pre-reload-excluded"}]}`
+	modelResponse = `{"models":[{"id":"pre-reload-stale"}]}`
 	mu.Unlock()
 	modelReads.Store(0)
-	// First sweep before hot reload returns pre-reload model, must NOT cache it under etag-v2.
-	preReload, hitPre1, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v2"`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if hitPre1 || len(preReload) != 1 || preReload[0].ID != "pre-reload-excluded" {
-		t.Fatalf("unexpected pre-reload result: hit=%v models=%v", hitPre1, preReload)
-	}
-	// A delayed runtime revision observation AND a delayed config ETag from
-	// before the save must neither corrupt lastRuntimeRev nor replace etag-v2.
-	clientA.observeRuntimeConfigRevision("delayed-r0", staleReadSeq)
+	// A delayed pre-write ETag observation must not overwrite etag-v2 or trigger spurious invalidation.
 	clientA.observeConfigETagIfSeq(`"etag-v1"`, staleReadSeq)
-	// A fresh post-save runtime check that STILL observes pre-reload r1 must
-	// also keep the reload grace armed (not treat delayed-r0 -> r1 as a reload).
-	if _, err := clientA.RuntimeConfigRevision(context.Background()); err != nil {
-		t.Fatalf("unchanged post-save RuntimeConfigRevision failed: %v", err)
-	}
-	// Repeating the lookup before runtime reload must still miss and hit CPA.
-	preReload2, hitPre2, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v2"`)
+	// Inside the grace window, a fetch observing pre-reload models must NOT be cached.
+	duringGrace, hitGrace, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v2"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hitPre2 || modelReads.Load() != 2 || len(preReload2) != 1 || preReload2[0].ID != "pre-reload-excluded" {
-		t.Fatalf("pre-reload repeat must miss while reload grace is active: hit=%v reads=%d models=%v", hitPre2, modelReads.Load(), preReload2)
+	if hitGrace || len(duringGrace) != 1 || duringGrace[0].ID != "pre-reload-stale" {
+		t.Fatalf("expected uncached pre-reload read during grace, hit=%v models=%v", hitGrace, duringGrace)
 	}
-	// CPA finishes async hot reload: RuntimeConfigRevision advances R1 -> R2.
+	// CPA's async hot reload completes while still inside the grace window:
+	// the next read must NOT hit the stale pre-reload response.
 	mu.Lock()
-	runtimeBody = `{"version":"r2"}`
-	modelResponse = `{"models":[{"id":"post-reload-clean"}]}`
+	modelResponse = `{"models":[{"id":"post-write-clean"}]}`
 	mu.Unlock()
-	if _, err := clientA.RuntimeConfigRevision(context.Background()); err != nil {
-		t.Fatalf("post-reload RuntimeConfigRevision failed: %v", err)
-	}
-	postReload, hit, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v2"`)
+	stillGrace, hitStillGrace, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v2"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hit || len(postReload) != 1 || postReload[0].ID != "post-reload-clean" {
-		t.Fatalf("expected fresh post-reload model after runtime revision change, hit=%v models=%v", hit, postReload)
+	if hitStillGrace || modelReads.Load() != 2 || len(stillGrace) != 1 || stillGrace[0].ID != "post-write-clean" {
+		t.Fatalf("expected uncached post-reload read inside grace, hit=%v reads=%d models=%v", hitStillGrace, modelReads.Load(), stillGrace)
 	}
-	// Subsequent sweep after reload hits cache with zero extra upstream calls.
+	// Once configWriteReloadGrace elapses, reads under etag-v2 populate cache cleanly.
+	clockMu.Lock()
+	now = now.Add(configWriteReloadGrace + time.Second)
+	clockMu.Unlock()
+	modelReads.Store(0)
+	postWrite, hit1, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v2"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit1 || len(postWrite) != 1 || postWrite[0].ID != "post-write-clean" {
+		t.Fatalf("expected fresh post-grace model, hit=%v models=%v", hit1, postWrite)
+	}
+	// Repeating the lookup under etag-v2 hits cache with zero extra upstream calls.
 	cachedPost, hit2, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v2"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hit2 || len(cachedPost) != 1 || cachedPost[0].ID != "post-reload-clean" {
-		t.Fatalf("expected cache hit after post-reload fetch, hit=%v models=%v", hit2, cachedPost)
+	if !hit2 || modelReads.Load() != 1 || len(cachedPost) != 1 || cachedPost[0].ID != "post-write-clean" {
+		t.Fatalf("expected cache hit after post-grace fetch, hit=%v reads=%d models=%v", hit2, modelReads.Load(), cachedPost)
+	}
+	// StoredConfigYAML (pre-write backup read) must NOT publish its ETag into the
+	// model cache or re-arm configWriteReloadGrace on an already settled bucket.
+	if _, err := clientA.StoredConfigYAML(context.Background()); err != nil {
+		t.Fatalf("StoredConfigYAML failed: %v", err)
+	}
+	afterBackupRead, hitAfterBackup, err := clientA.cachedAuthFileModels(context.Background(), file, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hitAfterBackup || modelReads.Load() != 1 || len(afterBackupRead) != 1 || afterBackupRead[0].ID != "post-write-clean" {
+		t.Fatalf("StoredConfigYAML polluted model cache ETag or evicted bucket: hit=%v reads=%d models=%v", hitAfterBackup, modelReads.Load(), afterBackupRead)
 	}
 
-	// 5. External strong ETag transition also arms the reload guard when runtime
-	// tracking is active, and clears once RuntimeConfigRevision advances R2 -> R3.
-	extSeq := clientA.runtimeConfigReadSeq()
+	// 5. External strong ETag transition invalidates cached models immediately,
+	// defers caching during configWriteReloadGrace, and caches cleanly after grace.
+	extSeq := clientA.configReadSeq()
 	clientA.observeConfigETagIfSeq(`"etag-v3"`, extSeq)
 	mu.Lock()
 	modelResponse = `{"models":[{"id":"ext-pre-reload"}]}`
 	mu.Unlock()
-	if _, hitExt1, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v3"`); err != nil || hitExt1 {
-		t.Fatalf("first external-edit read: hit=%v err=%v", hitExt1, err)
-	}
-	if _, hitExt2, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v3"`); err != nil || hitExt2 {
-		t.Fatalf("external-edit repeat before runtime reload must not cache: hit=%v err=%v", hitExt2, err)
+	if got, hitGraceExt, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v3"`); err != nil || hitGraceExt || len(got) != 1 || got[0].ID != "ext-pre-reload" {
+		t.Fatalf("ext-edit grace read: hit=%v err=%v models=%v", hitGraceExt, err, got)
 	}
 	mu.Lock()
-	runtimeBody = `{"version":"r3"}`
-	modelResponse = `{"models":[{"id":"ext-post-reload"}]}`
+	modelResponse = `{"models":[{"id":"ext-post-edit"}]}`
 	mu.Unlock()
-	if _, err := clientA.RuntimeConfigRevision(context.Background()); err != nil {
-		t.Fatalf("r3 RuntimeConfigRevision failed: %v", err)
+	clockMu.Lock()
+	now = now.Add(configWriteReloadGrace + time.Second)
+	clockMu.Unlock()
+	if got, hit3, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v3"`); err != nil || hit3 || len(got) != 1 || got[0].ID != "ext-post-edit" {
+		t.Fatalf("post-ext-edit read: hit=%v err=%v models=%v", hit3, err, got)
 	}
-	if got, hit3, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v3"`); err != nil || hit3 || len(got) != 1 || got[0].ID != "ext-post-reload" {
-		t.Fatalf("post-r3 read: hit=%v err=%v models=%v", hit3, err, got)
-	}
-	if got, hit4, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v3"`); err != nil || !hit4 || len(got) != 1 || got[0].ID != "ext-post-reload" {
-		t.Fatalf("post-r3 cached read: hit=%v err=%v models=%v", hit4, err, got)
+	if got, hit4, err := clientA.cachedAuthFileModels(context.Background(), file, `etag:"etag-v3"`); err != nil || !hit4 || len(got) != 1 || got[0].ID != "ext-post-edit" {
+		t.Fatalf("post-ext-edit cached read: hit=%v err=%v models=%v", hit4, err, got)
 	}
 
 	// 6. Pruning a deleted credential's credGen advances shared generations so a
@@ -1138,5 +1158,207 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndRuntimeReload(t *test
 	cache.putModelsIfGen(clientA.cacheScope(), "deleted.json", "wm", "", false, []AuthModel{{ID: "zombie"}}, preDeleteMGen, preDeleteCGen)
 	if _, ok := cache.getModels(clientA.cacheScope(), "deleted.json", "wm", ""); ok {
 		t.Fatal("pre-deletion in-flight fetch repopulated cache after prune removed credGen")
+	}
+}
+
+func TestListConfiguredModelSnapshotIgnoresDelayedPreWriteAliasETag(t *testing.T) {
+	t.Parallel()
+
+	aliasStarted := make(chan struct{})
+	releaseAlias := make(chan struct{})
+	var (
+		mu         sync.Mutex
+		modelReads atomic.Int32
+		configETag = `"etag-v1"`
+		modelsBody = `{"models":[{"id":"pre-write-model"}]}`
+	)
+	warmedFile := AuthFile{
+		Name:      "acct.json",
+		Provider:  "codex",
+		UpdatedAt: json.RawMessage(`"2026-04-01T00:00:00Z"`),
+	}
+	uncachedFile := AuthFile{
+		Name:      "acct-cold.json",
+		Provider:  "codex",
+		UpdatedAt: json.RawMessage(`"2026-04-01T00:00:00Z"`),
+	}
+
+	server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials":
+			_, _ = w.Write([]byte(`{"files":[{"name":"acct.json","provider":"codex","updated_at":"2026-04-01T00:00:00Z"},{"name":"acct-cold.json","provider":"codex","updated_at":"2026-04-01T00:00:00Z"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/oauth/model-alias":
+			// Hold the first alias read across a concurrent config write so it
+			// returns the stale pre-write ETag after the cache advanced to v2.
+			close(aliasStarted)
+			<-releaseAlias
+			w.Header().Set("ETag", `"etag-v1"`)
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials/models":
+			modelReads.Add(1)
+			mu.Lock()
+			body := modelsBody
+			mu.Unlock()
+			_, _ = w.Write([]byte(body))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/"):
+			mu.Lock()
+			tag := configETag
+			mu.Unlock()
+			w.Header().Set("ETag", tag)
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := NewClient(server.URL, "key", 5*time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	cache := newCredentialCacheStore()
+	cache.now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	client.credCache = cache
+
+	type snapshotResult struct {
+		snapshot ConfiguredModelSnapshot
+		err      error
+	}
+	snapshotDone := make(chan snapshotResult, 1)
+	go func() {
+		snapshot, snapErr := client.listConfiguredModelSnapshot(context.Background(), 10, false)
+		snapshotDone <- snapshotResult{snapshot: snapshot, err: snapErr}
+	}()
+
+	<-aliasStarted
+	// A config write completes, the reload grace elapses, and acct.json is warmed
+	// under etag-v2 while the delayed pre-write alias read is still in flight.
+	mu.Lock()
+	configETag = `"etag-v2"`
+	modelsBody = `{"models":[{"id":"post-write-model"}]}`
+	mu.Unlock()
+	client.invalidateCredentialModelsAfterConfigWrite(`"etag-v2"`)
+	clockMu.Lock()
+	now = now.Add(configWriteReloadGrace + time.Second)
+	clockMu.Unlock()
+	warmed, hitWarm, err := client.cachedAuthFileModels(context.Background(), warmedFile, "")
+	if err != nil || hitWarm || len(warmed) != 1 || warmed[0].ID != "post-write-model" {
+		t.Fatalf("warm under etag-v2 = (%v, hit=%v, err=%v), want fresh post-write-model", warmed, hitWarm, err)
+	}
+
+	// Release the stale etag-v1 alias read; it must hit the fresh etag-v2 entry
+	// for acct.json AND store the cold acct-cold.json fetch under etag-v2.
+	close(releaseAlias)
+	res := <-snapshotDone
+	if res.err != nil {
+		t.Fatalf("listConfiguredModelSnapshot error = %v", res.err)
+	}
+	if _, ok := res.snapshot.Models["post-write-model"]; !ok {
+		t.Fatalf("expected post-write-model from fresh v2 cache, got %v", res.snapshot.Models)
+	}
+	// Expect exactly 2 reads total: 1 warm read for acct.json + 1 cold read for acct-cold.json.
+	if got := modelReads.Load(); got != 2 {
+		t.Fatalf("delayed pre-write alias ETag caused unexpected refetch: modelReads = %d, want 2", got)
+	}
+
+	gw := cache.gateway(client.cacheScope(), false)
+	gw.mu.RLock()
+	gotLastKey := gw.lastConfigKey
+	gotWarmKey := gw.models["acct.json"].configKey
+	gotColdKey := gw.models["acct-cold.json"].configKey
+	gw.mu.RUnlock()
+	if gotLastKey != `etag:"etag-v2"` || gotWarmKey != `etag:"etag-v2"` || gotColdKey != `etag:"etag-v2"` {
+		t.Fatalf("cache keys reverted after stale alias read: lastConfigKey=%q warm=%q cold=%q", gotLastKey, gotWarmKey, gotColdKey)
+	}
+	for _, f := range []AuthFile{warmedFile, uncachedFile} {
+		after, hitAfter, err := client.cachedAuthFileModels(context.Background(), f, "")
+		if err != nil || !hitAfter || len(after) != 1 || after[0].ID != "post-write-model" || modelReads.Load() != 2 {
+			t.Fatalf("post-snapshot read(%s) = (%v, hit=%v, reads=%d, err=%v), want cached post-write-model", f.Name, after, hitAfter, modelReads.Load(), err)
+		}
+	}
+}
+
+func TestListConfiguredModelSnapshotRefetchesOnUntaggedAliasChangeWithStrongETag(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu         sync.Mutex
+		modelReads atomic.Int32
+		aliasETag  = `"etag-v1"`
+		aliasBody  = `{"codex":[{"name":"gpt-5","alias":"alias-v1"}]}`
+		modelsBody = `{"models":[{"id":"alias-v1"}]}`
+	)
+	server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials":
+			_, _ = w.Write([]byte(`{"files":[{"name":"acct.json","provider":"codex","updated_at":"2026-04-01T00:00:00Z"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/oauth/model-alias":
+			mu.Lock()
+			tag, body := aliasETag, aliasBody
+			mu.Unlock()
+			if tag != "" {
+				w.Header().Set("ETag", tag)
+			}
+			_, _ = w.Write([]byte(body))
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials/models":
+			modelReads.Add(1)
+			mu.Lock()
+			body := modelsBody
+			mu.Unlock()
+			_, _ = w.Write([]byte(body))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/"):
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := NewClient(server.URL, "key", 5*time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.credCache = newCredentialCacheStore()
+
+	// 1. Seed cache under a strong ETag.
+	snap1, err := client.listConfiguredModelSnapshot(context.Background(), 10, false)
+	if err != nil {
+		t.Fatalf("initial snapshot error = %v", err)
+	}
+	if snap1.Models["alias-v1"] != "gpt-5" || modelReads.Load() != 1 {
+		t.Fatalf("initial snapshot = (%v, reads=%d), want alias-v1 -> gpt-5 with 1 read", snap1.Models, modelReads.Load())
+	}
+
+	// 2. External alias change arrives from an untagged alias response (no ETag):
+	// the digest key must bypass the stale etag-v1 cache entry and refetch models.
+	mu.Lock()
+	aliasETag = ""
+	aliasBody = `{"codex":[{"name":"gpt-5","alias":"alias-v2"}]}`
+	modelsBody = `{"models":[{"id":"alias-v2"}]}`
+	mu.Unlock()
+
+	snap2, err := client.listConfiguredModelSnapshot(context.Background(), 10, false)
+	if err != nil {
+		t.Fatalf("second snapshot error = %v", err)
+	}
+	if snap2.Models["alias-v2"] != "gpt-5" || modelReads.Load() != 2 {
+		t.Fatalf("untagged alias change must refetch models: models=%v reads=%d, want alias-v2 -> gpt-5 and 2 reads", snap2.Models, modelReads.Load())
+	}
+
+	// 3. Repeating with unchanged untagged aliases hits the digest-keyed cache.
+	snap3, err := client.listConfiguredModelSnapshot(context.Background(), 10, false)
+	if err != nil {
+		t.Fatalf("third snapshot error = %v", err)
+	}
+	if snap3.Models["alias-v2"] != "gpt-5" || modelReads.Load() != 2 {
+		t.Fatalf("repeat untagged snapshot should hit cache: models=%v reads=%d", snap3.Models, modelReads.Load())
 	}
 }

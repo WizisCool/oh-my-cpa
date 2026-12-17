@@ -566,40 +566,21 @@ func (h *Handler) readProviderItemsCore(ctx context.Context, client *management.
 			stillAnyFailure := false
 			if input.hasAnyFailure {
 				recoveredFamilies := make(map[management.ConfigKeyFamily][]management.ConfigAPIKey)
-				recoveredRuntimeOnly := make(map[management.ConfigKeyFamily]bool)
 				for fam := range input.failedFam {
 					if entries, editErr := client.EditableConfigAPIKeys(ctx, fam); editErr == nil {
 						input.families[fam] = entries
 						recoveredFamilies[fam] = entries
-					} else if runtimeEntries, runErr := client.ConfigAPIKeys(ctx, fam); runErr == nil {
-						for idx := range runtimeEntries {
-							runtimeEntries[idx].ConnectionPool = nil
-						}
-						input.families[fam] = runtimeEntries
-						recoveredFamilies[fam] = runtimeEntries
-						recoveredRuntimeOnly[fam] = true
 					} else {
 						stillAnyFailure = true
 					}
 				}
 				var recoveredOpenAI []management.OpenAICompatibility
-				var didRecoverOpenAI, recoveredOpenAIRuntime bool
+				var didRecoverOpenAI bool
 				if input.openAIFailed {
 					if entries, editErr := client.EditableOpenAICompatibility(ctx); editErr == nil {
 						input.openAI = entries
 						recoveredOpenAI = entries
 						didRecoverOpenAI = true
-					} else if runtime, runErr := client.OpenAICompatibility(ctx); runErr == nil {
-						for idx := range runtime.Entries {
-							runtime.Entries[idx].ConnectionPool = nil
-							for ki := range runtime.Entries[idx].APIKeyEntries {
-								runtime.Entries[idx].APIKeyEntries[ki].ConnectionPool = nil
-							}
-						}
-						input.openAI = runtime.Entries
-						recoveredOpenAI = runtime.Entries
-						didRecoverOpenAI = true
-						recoveredOpenAIRuntime = true
 					} else {
 						stillAnyFailure = true
 					}
@@ -608,21 +589,14 @@ func (h *Handler) readProviderItemsCore(ctx context.Context, client *management.
 					h.stateCoord.RefreshCleanBaseline(env.Version, func(state *projectedConfigState) {
 						for fam, entries := range recoveredFamilies {
 							state.ConfigFamilies[fam] = cloneConfigAPIKeys(entries)
-							if recoveredRuntimeOnly[fam] {
-								state.RuntimeOnlyFam[fam] = true
-								state.FailedProviderFamilies[fam] = true
-							} else {
-								delete(state.RuntimeOnlyFam, fam)
-								delete(state.FailedProviderFamilies, fam)
-							}
+							delete(state.FailedProviderFamilies, fam)
 						}
 						if didRecoverOpenAI {
 							state.OpenAICompat = cloneOpenAICompatEntries(recoveredOpenAI)
-							state.OpenAISliceFailed = recoveredOpenAIRuntime
-							state.OpenAIRuntime = recoveredOpenAIRuntime
+							state.OpenAISliceFailed = false
 						}
 						state.ProviderSliceFailed = state.OpenAISliceFailed || len(state.FailedProviderFamilies) > 0
-					})
+					}, "management-providers", "management-providers-sanitized", "management-routing", stateScopeIdentityDirectory)
 					// Return the accepted generation, never a discarded recovery result.
 					stillAnyFailure = true
 					if latest, err := statecoord.ProjectTyped(ctx, h.stateCoord, projectInput); err == nil {
@@ -648,9 +622,9 @@ func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, clien
 	customWebsites := h.loadProviderWebsites(ctx)
 	testModels, _ := h.loadStringPreference(ctx, repository.PreferenceProviderTestModels)
 
-	// Each family is independent and needs two upstream reads. Read them alongside
-	// the compatibility list, then join by registry position so gateway latency
-	// does not accumulate and completion order cannot reorder positional ids.
+	// Each family is independent. Read them alongside the compatibility list,
+	// then join by registry position so gateway latency does not accumulate and
+	// completion order cannot reorder positional ids.
 	familyItems := make([][]ProviderItemDTO, len(providerConfigFamilies))
 	familyFailed := make([]bool, len(providerConfigFamilies))
 	var reads sync.WaitGroup
@@ -658,45 +632,20 @@ func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, clien
 		reads.Go(func() {
 			entries, err := client.EditableConfigAPIKeys(ctx, spec.Family)
 			if err != nil {
-				// Pool metadata is optional to this list. Keep the family visible from
-				// CPA's runtime view when only the stored-group read failed; provider
-				// writes still require the editable read and refuse to overwrite it.
-				if entries, err = client.ConfigAPIKeys(ctx, spec.Family); err != nil {
-					familyFailed[index] = true
-					return
-				}
-				// The runtime read carries effective pool values, not the stored
-				// group/key ownership. Omit them rather than presenting an inherited
-				// value as this key's override.
-				for index := range entries {
-					entries[index].ConnectionPool = nil
-				}
+				familyFailed[index] = true
+				return
 			}
 			familyItems[index] = configKeyProviderItems(spec, entries, customNames)
 		})
 	}
 
 	entries, err := client.EditableOpenAICompatibility(ctx)
-	if err != nil {
-		// The same runtime fallback applies to the OpenAI-compatible list, with
-		// the same rule: its pool values have no stored ownership information.
-		if runtime, runtimeErr := client.OpenAICompatibility(ctx); runtimeErr == nil {
-			for index := range runtime.Entries {
-				runtime.Entries[index].ConnectionPool = nil
-				for keyIndex := range runtime.Entries[index].APIKeyEntries {
-					runtime.Entries[index].APIKeyEntries[keyIndex].ConnectionPool = nil
-				}
-			}
-			entries, err = runtime.Entries, nil
-		}
-	}
 	reads.Wait()
 	for _, family := range familyItems {
 		items = append(items, family...)
 	}
 	if err == nil {
 		for i, entry := range entries {
-			entry = entry.ProviderRuntimeView()
 			id := fmt.Sprintf("%s%d", openAICompatIDPrefix, i)
 			name := firstNonEmpty(entry.Name, "OpenAI Compatible")
 			if customNames != nil && customNames[id] != "" {
@@ -756,6 +705,9 @@ func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, clien
 					Index:  len(entry.APIKeyEntries) + ki,
 					APIKey: k,
 				})
+			}
+			if len(authIndexes) == 0 && strings.TrimSpace(entry.AuthIndex) != "" {
+				authIndexes = append(authIndexes, strings.TrimSpace(entry.AuthIndex))
 			}
 
 			isPromptCacheKeySupported := entry.SupportPromptCacheKey

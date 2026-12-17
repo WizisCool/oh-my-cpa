@@ -62,6 +62,8 @@ func serveProviderGroups(writer http.ResponseWriter, request *http.Request, list
 		}
 		if !hasStored {
 			groups = groupFlatList(family, genericEntries(*list))
+		} else {
+			groups = injectGroupAuthIndexes(family, groups, genericEntries(*list))
 		}
 		_ = json.NewEncoder(writer).Encode(groups)
 		return true
@@ -96,6 +98,63 @@ func serveProviderGroups(writer http.ResponseWriter, request *http.Request, list
 	return false
 }
 
+func injectGroupAuthIndexes(family string, stored []map[string]any, flat []map[string]any) []map[string]any {
+	data, _ := json.Marshal(stored)
+	var cloned []map[string]any
+	_ = json.Unmarshal(data, &cloned)
+	pos := 0
+	for groupIdx, group := range cloned {
+		keys := anyList(group["keys"])
+		if family == "openai-compatibility" {
+			var flatEntries []any
+			if groupIdx < len(flat) {
+				flatEntries = anyList(flat[groupIdx]["api-key-entries"])
+			}
+			if len(keys) == 0 && groupIdx < len(flat) {
+				if idx, ok := flat[groupIdx]["auth_index"].(string); ok && idx != "" {
+					group["auth_index"] = idx
+				} else if idx, ok := flat[groupIdx]["auth-index"].(string); ok && idx != "" {
+					group["auth_index"] = idx
+				}
+			}
+			for keyIdx, rawKey := range keys {
+				keyMap, ok := rawKey.(map[string]any)
+				if !ok {
+					continue
+				}
+				if _, has := keyMap["auth_index"]; has {
+					continue
+				}
+				if keyIdx < len(flatEntries) {
+					if fm, ok := flatEntries[keyIdx].(map[string]any); ok {
+						if idx, ok := fm["auth_index"].(string); ok && idx != "" {
+							keyMap["auth_index"] = idx
+						} else if idx, ok := fm["auth-index"].(string); ok && idx != "" {
+							keyMap["auth_index"] = idx
+						}
+					}
+				}
+			}
+			continue
+		}
+		for _, rawKey := range keys {
+			keyMap, ok := rawKey.(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, has := keyMap["auth_index"]; !has && pos < len(flat) {
+				if idx, ok := flat[pos]["auth_index"].(string); ok && idx != "" {
+					keyMap["auth_index"] = idx
+				} else if idx, ok := flat[pos]["auth-index"].(string); ok && idx != "" {
+					keyMap["auth_index"] = idx
+				}
+			}
+			pos++
+		}
+	}
+	return cloned
+}
+
 func groupFlatList(family string, entries []map[string]any) []map[string]any {
 	groups := make([]map[string]any, 0, len(entries))
 	for i, entry := range entries {
@@ -108,7 +167,9 @@ func groupFlatList(family string, entries []map[string]any) []map[string]any {
 					for _, key := range anyList(value) {
 						copied := map[string]any{}
 						for name, keyValue := range key.(map[string]any) {
-							if name != "auth-index" {
+							if name == "auth-index" {
+								copied["auth_index"] = keyValue
+							} else {
 								copied[name] = keyValue
 							}
 						}
@@ -118,6 +179,8 @@ func groupFlatList(family string, entries []map[string]any) []map[string]any {
 					for _, apiKey := range anyList(value) {
 						keys = append(keys, map[string]any{"api-key": apiKey})
 					}
+				case "auth-index":
+					group["auth_index"] = value
 				default:
 					group[field] = value
 				}
@@ -131,6 +194,7 @@ func groupFlatList(family string, entries []map[string]any) []map[string]any {
 		for field, value := range entry {
 			switch {
 			case field == "auth-index":
+				key["auth_index"] = value
 			case providerGroupSharedFields[field]:
 				group[field] = value
 			default:
@@ -169,7 +233,10 @@ func flattenGroups(family string, groups []map[string]any, previous []map[string
 			}
 			entries := []any{}
 			for _, key := range keys {
-				keyMap := key.(map[string]any)
+				keyMap := map[string]any{}
+				for k, v := range key.(map[string]any) {
+					keyMap[k] = v
+				}
 				keyMap["auth-index"] = indexOf(keyMap["api-key"])
 				entries = append(entries, keyMap)
 			}

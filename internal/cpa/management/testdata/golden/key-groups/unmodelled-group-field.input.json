@@ -10,29 +10,15 @@
         "websockets": true,
         "keys": [
           {
-            "api-key": "k1"
+            "api-key": "k1",
+            "auth_index": "i1"
           },
           {
-            "api-key": "k2"
+            "api-key": "k2",
+            "auth_index": "i2"
           }
         ]
       }
-    ],
-    "runtime": {
-      "codex-api-key": [
-        {
-          "api-key": "k1",
-          "base-url": "https://a.test",
-          "websockets": true,
-          "auth-index": "i1"
-        },
-        {
-          "api-key": "k2",
-          "base-url": "https://a.test",
-          "websockets": true,
-          "auth-index": "i2"
-        }
-      ]
-    }
+    ]
   }
 }

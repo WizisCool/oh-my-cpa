@@ -99,9 +99,9 @@ func (h *Handler) pullProviderModels(writer http.ResponseWriter, request *http.R
 				ctx := request.Context()
 				switch {
 				case storedFamily == openAICompatibilityFamily:
-					resp, err := client.OpenAICompatibility(ctx)
-					if err == nil && index < len(resp.Entries) {
-						entry := resp.Entries[index]
+					entries, err := client.EditableOpenAICompatibility(ctx)
+					if err == nil && index < len(entries) {
+						entry := entries[index]
 						if baseURL == "" {
 							baseURL = entry.BaseURL
 						}
@@ -117,9 +117,9 @@ func (h *Handler) pullProviderModels(writer http.ResponseWriter, request *http.R
 					}
 				default:
 					if spec, isConfigFamily := lookupProviderConfigFamily(storedFamily); isConfigFamily {
-						entries, err := client.ConfigAPIKeys(ctx, spec.Family)
+						entries, err := client.EditableConfigAPIKeys(ctx, spec.Family)
 						if err == nil && index < len(entries) {
-							entry := entries[index]
+							entry := entries[index].ProviderRuntimeView()
 							baseURL, apiKey, proxyURL, headers = mergePullDefaults(entry.BaseURL, entry.APIKey, entry.ProxyURL, entry.Headers, baseURL, apiKey, proxyURL, headers)
 						}
 					}

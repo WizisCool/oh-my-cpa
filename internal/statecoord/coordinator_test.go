@@ -773,7 +773,7 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 				defer gateMu.Unlock()
 				return fn(ctx)
 			},
-			PrepareHasChanged: func(state fakeConfigState) func(context.Context) (bool, error) {
+			PrepareHasChanged: func(state fakeConfigState, _ uint64) func(context.Context) (bool, error) {
 				debugSnapshot := state.Debug
 				return func(context.Context) (bool, error) {
 					close(probeStarted)
@@ -867,7 +867,7 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 				committedKeys = append(committedKeys, slices.Clone(state.Keys))
 				committedMu.Unlock()
 			},
-			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+			PrepareHasChanged: func(fakeConfigState, uint64) func(context.Context) (bool, error) {
 				return func(context.Context) (bool, error) { return true, nil }
 			},
 		})
@@ -974,7 +974,7 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 					staleCommitted.Store(true)
 				}
 			},
-			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+			PrepareHasChanged: func(fakeConfigState, uint64) func(context.Context) (bool, error) {
 				return func(context.Context) (bool, error) { return true, nil }
 			},
 		})
@@ -1025,7 +1025,7 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 				return fakeConfigState{Debug: false}, nil
 			},
 			Clone: cloneFakeConfigState,
-			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+			PrepareHasChanged: func(fakeConfigState, uint64) func(context.Context) (bool, error) {
 				probeCalls.Add(1)
 				return func(context.Context) (bool, error) { return true, nil }
 			},
@@ -1104,7 +1104,7 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 			},
 			Clone:         cloneFakeConfigState,
 			IsWriteActive: func() bool { return writeActive.Load() },
-			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+			PrepareHasChanged: func(fakeConfigState, uint64) func(context.Context) (bool, error) {
 				probeCalls.Add(1)
 				return func(context.Context) (bool, error) { return true, nil }
 			},
@@ -1171,7 +1171,7 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 				}
 			},
 			Clone: cloneFakeConfigState,
-			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+			PrepareHasChanged: func(fakeConfigState, uint64) func(context.Context) (bool, error) {
 				return func(context.Context) (bool, error) { return true, nil }
 			},
 			AfterRefresh: func() {
@@ -1257,4 +1257,139 @@ func (c *firstNilErrSignalingContext) Err() error {
 		c.once.Do(func() { close(c.onFirstNilErr) })
 	}
 	return err
+}
+
+func TestCoordinatorDoIfBaselineGenGuardsAgainstConcurrentCommit(t *testing.T) {
+	coord := New(Options[fakeConfigState]{
+		Load: func(context.Context) (fakeConfigState, error) {
+			return fakeConfigState{Debug: false}, nil
+		},
+		Clone: cloneFakeConfigState,
+	})
+	if err := coord.Bootstrap(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = coord.Close(context.Background()) }()
+
+	gen1 := coord.BaselineGen()
+	if gen1 == 0 {
+		t.Fatal("expected non-zero BaselineGen after Bootstrap")
+	}
+
+	// Notify advances Version without advancing BaselineGen, so DoIfBaselineGen
+	// still matches gen1.
+	coord.Notify("preferences")
+	ran := false
+	if !coord.DoIfBaselineGen(gen1, func() { ran = true }) || !ran {
+		t.Fatalf("DoIfBaselineGen(%d) after Notify = false/ran=%v, want true", gen1, ran)
+	}
+
+	// UpdateBaseline advances BaselineGen atomically, rejecting stale gen1 guards.
+	if !coord.UpdateBaseline(func(state *fakeConfigState, _ []DomainKey) { state.Debug = true }) {
+		t.Fatal("UpdateBaseline unexpectedly returned false")
+	}
+	gen2 := coord.BaselineGen()
+	if gen2 <= gen1 {
+		t.Fatalf("BaselineGen after UpdateBaseline = %d, want > %d", gen2, gen1)
+	}
+	staleRan := false
+	if coord.DoIfBaselineGen(gen1, func() { staleRan = true }) || staleRan {
+		t.Fatalf("stale DoIfBaselineGen(%d) executed after UpdateBaseline (gen=%d)", gen1, gen2)
+	}
+
+	// Closing the coordinator causes DoIfBaselineGen to reject even the latest gen.
+	if err := coord.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	closedRan := false
+	if coord.DoIfBaselineGen(gen2, func() { closedRan = true }) || closedRan {
+		t.Fatalf("DoIfBaselineGen(%d) executed after Close", gen2)
+	}
+}
+
+func TestRefreshCleanBaselinePublishesScopedStateSyncOnlyWhenAccepted(t *testing.T) {
+	var onCommitGens []uint64
+	coord := New(Options[fakeConfigState]{
+		Load: func(context.Context) (fakeConfigState, error) {
+			return fakeConfigState{Keys: []string{"initial"}}, nil
+		},
+		Clone: cloneFakeConfigState,
+		OnCommit: func(_ fakeConfigState, baselineGen uint64) {
+			onCommitGens = append(onCommitGens, baselineGen)
+		},
+	})
+	if err := coord.Bootstrap(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = coord.Close(context.Background()) }()
+
+	events, unsub, err := coord.Broker().Subscribe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unsub()
+
+	initialVersion := coord.Version()
+	initialGen := coord.BaselineGen()
+
+	// Rejected repair (mismatched expectedVersion) must NOT publish any event.
+	if coord.RefreshCleanBaseline(initialVersion+99, func(state *fakeConfigState) {
+		state.Keys = []string{"stale"}
+	}, "management-providers", "management-routing") {
+		t.Fatal("expected RefreshCleanBaseline with stale expectedVersion to be rejected")
+	}
+	select {
+	case ev := <-events:
+		t.Fatalf("rejected RefreshCleanBaseline unexpectedly published event: %+v", ev)
+	default:
+	}
+
+	// Accepted repair bumps version & baselineGen, runs OnCommit, and publishes
+	// a single deduplicated, sorted state_sync event at the committed version.
+	if !coord.RefreshCleanBaseline(initialVersion, func(state *fakeConfigState) {
+		state.Keys = []string{"repaired"}
+	}, "management-routing", "management-providers", "management-providers", "") {
+		t.Fatal("expected RefreshCleanBaseline on clean version to succeed")
+	}
+	committedVersion := coord.Version()
+	if committedVersion != initialVersion+1 {
+		t.Fatalf("Version after accepted repair = %d, want %d", committedVersion, initialVersion+1)
+	}
+	if coord.BaselineGen() != initialGen+1 {
+		t.Fatalf("BaselineGen after accepted repair = %d, want %d", coord.BaselineGen(), initialGen+1)
+	}
+	if len(onCommitGens) != 2 || onCommitGens[1] != initialGen+1 {
+		t.Fatalf("OnCommit baseline gens = %v, want [%d, %d]", onCommitGens, initialGen, initialGen+1)
+	}
+	select {
+	case ev := <-events:
+		wantScopes := []string{"management-providers", "management-routing"}
+		if ev.Type != EventStateSync || ev.Version != committedVersion || !slices.Equal(ev.Scopes, wantScopes) {
+			t.Fatalf("RefreshCleanBaseline event = %+v, want state_sync v=%d scopes=%v", ev, committedVersion, wantScopes)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for RefreshCleanBaseline state_sync event")
+	}
+
+	// Dirty state also rejects RefreshCleanBaseline without emitting any event.
+	coord.RegisterDomain("keys", DomainSpec[fakeConfigState]{
+		Flush: func(context.Context, DomainKey, fakeConfigState) error { return nil },
+	})
+	dirtyVersion, err := coord.Mutate(t.Context(), "keys", func(state *fakeConfigState) error {
+		state.Keys = []string{"dirty"}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if coord.RefreshCleanBaseline(dirtyVersion, func(state *fakeConfigState) {
+		state.Keys = []string{"rejected-dirty"}
+	}, "management-providers") {
+		t.Fatal("expected RefreshCleanBaseline on dirty state to be rejected")
+	}
+	select {
+	case ev := <-events:
+		t.Fatalf("rejected dirty RefreshCleanBaseline unexpectedly published event: %+v", ev)
+	default:
+	}
 }

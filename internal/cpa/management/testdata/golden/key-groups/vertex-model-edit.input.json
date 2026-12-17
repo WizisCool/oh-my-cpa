@@ -23,12 +23,14 @@
           {
             "api-key": "SYNTHETIC-ONE",
             "openapi": false,
-            "openapi-location": "global"
+            "openapi-location": "global",
+            "auth_index": "one"
           },
           {
             "api-key": "SYNTHETIC-TWO",
             "openapi": true,
-            "openapi-location": "us-central1"
+            "openapi-location": "us-central1",
+            "auth_index": "two"
           }
         ]
       },
@@ -37,27 +39,12 @@
         "keys": [
           {
             "api-key": "SYNTHETIC-OTHER",
-            "openapi": true
+            "openapi": true,
+            "auth_index": "other"
           }
         ]
       }
     ],
-    "runtime": {
-      "vertex-api-key": [
-        {
-          "api-key": "SYNTHETIC-ONE",
-          "auth-index": "one"
-        },
-        {
-          "api-key": "SYNTHETIC-TWO",
-          "auth-index": "two"
-        },
-        {
-          "api-key": "SYNTHETIC-OTHER",
-          "auth-index": "other"
-        }
-      ]
-    },
     "edits": {
       "0": {
         "models": [

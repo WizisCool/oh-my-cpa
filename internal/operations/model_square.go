@@ -312,8 +312,8 @@ func LoadModelSquareProvenance(ctx context.Context, client *management.Client) (
 				continue
 			}
 			callPoint := model.ID
-			if provider.Prefix != "" {
-				callPoint = strings.TrimSuffix(provider.Prefix, "/") + "/" + callPoint
+			if prefix := strings.Trim(strings.TrimSpace(provider.Prefix), "/"); prefix != "" {
+				callPoint = prefix + "/" + callPoint
 			}
 			provider.Routes = append(provider.Routes, management.ConfiguredModelRoute{UpstreamModel: model.ID, CallPoint: callPoint})
 		}

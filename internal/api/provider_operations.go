@@ -184,15 +184,16 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 		var afterGroupFP string
 		var updatedCompat management.OpenAICompatibility
 		var intent pendingConnectionRemap
+		var readGuard management.OpenAICompatibilityGuard
 		if err := gatedProviderListWrite(h, ctx, []string{openAICompatibilityFamily},
 			func(ctx context.Context) ([]management.OpenAICompatibility, error) {
 				return client.EditableOpenAICompatibility(ctx)
 			},
 			func(ctx context.Context, list []management.OpenAICompatibility) error {
 				if !req.isConnection {
-					return client.UpdateOpenAICompatibility(ctx, list)
+					return client.UpdateOpenAICompatibilityWithReadGuard(ctx, list, readGuard, nil)
 				}
-				err := client.UpdateOpenAICompatibilityWithGuard(ctx, list, func(baseConfigVersion string) error {
+				err := client.UpdateOpenAICompatibilityWithReadGuard(ctx, list, readGuard, func(baseConfigVersion string) error {
 					compatName := strings.TrimSpace(updatedCompat.Name)
 					candidate := pendingConnectionRemap{
 						Kind:                              pendingRemapCompatUpdate,
@@ -229,6 +230,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 				if index >= len(*list) {
 					return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 				}
+				readGuard = management.ExtractOpenAICompatibilityGuard(*list)
 				entry := &(*list)[index]
 				if req.isConnection {
 					beforeGroupFP = openAICompatGroupFingerprint(h.cipher, *entry)
@@ -533,6 +535,7 @@ func (h *Handler) deleteProviderWithGuard(
 		var deletedBeforeFP string
 		var nextCompat *pendingCompatExpectation
 		var wasTailCompat bool
+		var readGuard management.OpenAICompatibilityGuard
 		if err := gatedProviderListWrite(h, ctx, []string{openAICompatibilityFamily},
 			func(ctx context.Context) ([]management.OpenAICompatibility, error) {
 				if snapErr := h.snapshotProvidersBeforeDelete(ctx, client); snapErr != nil {
@@ -542,9 +545,9 @@ func (h *Handler) deleteProviderWithGuard(
 			},
 			func(ctx context.Context, list []management.OpenAICompatibility) error {
 				if !isConnection {
-					return client.UpdateOpenAICompatibility(ctx, list)
+					return client.UpdateOpenAICompatibilityWithReadGuard(ctx, list, readGuard, nil)
 				}
-				err := client.UpdateOpenAICompatibilityWithGuard(ctx, list, func(baseConfigVersion string) error {
+				err := client.UpdateOpenAICompatibilityWithReadGuard(ctx, list, readGuard, func(baseConfigVersion string) error {
 					compatName := strings.TrimSpace(deletedCompat.Name)
 					candidate := pendingConnectionRemap{
 						Kind:                              pendingRemapDelete,
@@ -579,6 +582,7 @@ func (h *Handler) deleteProviderWithGuard(
 				if index >= len(*list) {
 					return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 				}
+				readGuard = management.ExtractOpenAICompatibilityGuard(*list)
 				if isConnection {
 					entry := (*list)[index]
 					if err := (patchProviderStatusRequest{ExpectedName: expectedName}).verifyName(entry.Name); err != nil {

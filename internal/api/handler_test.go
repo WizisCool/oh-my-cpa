@@ -258,11 +258,15 @@ func TestResourceResponseDoesNotExposeCredentialBearingURLs(t *testing.T) {
 		switch request.URL.Path {
 		case "/v8/management/credentials":
 			_, _ = writer.Write([]byte(`{"files":[]}`))
-		case "/v0/management/codex-api-key":
-			_, _ = writer.Write([]byte(`{"codex-api-key":[{"base-url":"https://user:password@provider.example.test/api","proxy-url":"socks5://proxy-user:proxy-password@proxy.example.test:1080"}]}`))
-		case "/v0/management/openai-compatibility":
-			_, _ = writer.Write([]byte(`{"openai-compatibility":[]}`))
+		case "/v8/management/config/api-keys/codex":
+			_, _ = writer.Write([]byte(`[{"name":"codex-1","base-url":"https://user:password@provider.example.test/api","proxy-url":"socks5://proxy-user:proxy-password@proxy.example.test:1080","keys":[{"api-key":"sk-codex"}]}]`))
+		case "/v8/management/config/api-keys/openai-compatibility":
+			_, _ = writer.Write([]byte(`[]`))
 		default:
+			if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+				_, _ = writer.Write([]byte(`[]`))
+				return
+			}
 			writer.WriteHeader(http.StatusNotFound)
 		}
 	}))

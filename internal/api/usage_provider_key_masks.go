@@ -494,11 +494,11 @@ func readProviderKeyMaskClaims(
 ) (map[string]string, error) {
 	claims := make(map[string]string)
 	if namespace == namespaceOpenAICompatibility {
-		response, err := client.OpenAICompatibility(ctx)
+		entries, err := client.EditableOpenAICompatibility(ctx)
 		if err != nil {
 			return nil, err
 		}
-		for _, provider := range response.Entries {
+		for _, provider := range entries {
 			// A provider that is currently switched off is read like any other. Whether
 			// its entries can claim an index is the gateway's call, and in practice it
 			// reports no index for them, so they claim nothing already. Filtering on the
@@ -512,7 +512,7 @@ func readProviderKeyMaskClaims(
 		}
 		return claims, nil
 	}
-	entries, err := client.ConfigAPIKeys(ctx, management.ConfigKeyFamily(namespace))
+	entries, err := client.EditableConfigAPIKeys(ctx, management.ConfigKeyFamily(namespace))
 	if err != nil {
 		return nil, err
 	}

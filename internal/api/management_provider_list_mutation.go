@@ -137,23 +137,37 @@ func (h *Handler) mutateConfigKeyProviders(
 	afterUpdate func(context.Context, []management.ConfigAPIKey, int) error,
 ) error {
 	added := 0
+	var readGuard management.ConfigAPIKeyFamilyGuard
 	return gatedProviderListWrite(h, ctx, []string{string(spec.Family)},
 		func(ctx context.Context) ([]management.ConfigAPIKey, error) {
 			return client.EditableConfigAPIKeys(ctx, spec.Family)
 		},
 		func(ctx context.Context, list []management.ConfigAPIKey) error {
-			return updateConfigKeysAndVerifyVertexPolicy(ctx, client, spec.Family, list)
+			return updateConfigKeysAndVerifyVertexPolicyWithGuard(ctx, client, spec.Family, list, readGuard)
 		},
 		func(list *[]management.ConfigAPIKey) error {
 			if index >= len(*list) {
 				return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 			}
-			entries, err := apply((*list)[index])
+			readGuard = management.ExtractConfigAPIKeyFamilyGuard(spec.Family, *list)
+			original := (*list)[index]
+			entries, err := apply(original)
 			if err != nil {
 				return err
 			}
 			if err := verifyConfigProviderKeys(spec.Family, *list, entries, index); err != nil {
 				return err
+			}
+			conflict, err := management.WouldAlterHiddenDuplicateProjection(spec.Family, *list, index, entries)
+			if err != nil {
+				return err
+			}
+			if conflict {
+				return newProviderWriteErrorWithCode(
+					http.StatusConflict,
+					"this credential has a hidden duplicate in CPA's stored configuration; remove the duplicate in config.yaml before making this change",
+					providerHiddenDuplicateConflictCode,
+				)
 			}
 			(*list)[index] = entries[0]
 			*list = append(*list, entries[1:]...)
@@ -171,6 +185,7 @@ func (h *Handler) deleteConfigKeyProvider(
 	index int,
 	afterUpdate func(context.Context, []management.ConfigAPIKey) error,
 ) error {
+	var readGuard management.ConfigAPIKeyFamilyGuard
 	return gatedProviderListWrite(h, ctx, []string{string(spec.Family)},
 		func(ctx context.Context) ([]management.ConfigAPIKey, error) {
 			if snapErr := h.snapshotProvidersBeforeDelete(ctx, client); snapErr != nil {
@@ -179,11 +194,19 @@ func (h *Handler) deleteConfigKeyProvider(
 			return client.EditableConfigAPIKeys(ctx, spec.Family)
 		},
 		func(ctx context.Context, list []management.ConfigAPIKey) error {
-			return updateConfigKeysAndVerifyVertexPolicy(ctx, client, spec.Family, list)
+			return updateConfigKeysAndVerifyVertexPolicyWithGuard(ctx, client, spec.Family, list, readGuard)
 		},
 		func(list *[]management.ConfigAPIKey) error {
 			if index >= len(*list) {
 				return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
+			}
+			readGuard = management.ExtractConfigAPIKeyFamilyGuard(spec.Family, *list)
+			if management.HasHiddenDuplicateTwin(spec.Family, (*list)[index]) {
+				return newProviderWriteErrorWithCode(
+					http.StatusConflict,
+					"this credential has a hidden duplicate in CPA's stored configuration; remove the duplicate in config.yaml before deleting it",
+					providerHiddenDuplicateConflictCode,
+				)
 			}
 			*list = append(append([]management.ConfigAPIKey{}, (*list)[:index]...), (*list)[index+1:]...)
 			return nil
@@ -194,7 +217,11 @@ func (h *Handler) deleteConfigKeyProvider(
 // Vertex routing policies retain explicit false and alias-specific inheritance.
 // Verify the stored configuration, not runtime inference or model-name detection.
 func updateConfigKeysAndVerifyVertexPolicy(ctx context.Context, client *management.Client, family management.ConfigKeyFamily, requested []management.ConfigAPIKey) error {
-	if err := client.UpdateConfigAPIKeys(ctx, family, requested); err != nil {
+	return updateConfigKeysAndVerifyVertexPolicyWithGuard(ctx, client, family, requested, management.ConfigAPIKeyFamilyGuard{})
+}
+
+func updateConfigKeysAndVerifyVertexPolicyWithGuard(ctx context.Context, client *management.Client, family management.ConfigKeyFamily, requested []management.ConfigAPIKey, readGuard management.ConfigAPIKeyFamilyGuard) error {
+	if err := client.UpdateConfigAPIKeysWithReadGuard(ctx, family, requested, readGuard); err != nil {
 		return err
 	}
 	return verifyVertexProviderKeySlice(ctx, client, family, 0, requested, true)

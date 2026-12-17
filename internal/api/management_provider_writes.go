@@ -68,6 +68,8 @@ const (
 	providerKeyOverridesUnsupportedCode = "provider_key_overrides_unsupported"
 	providerMetadataUnverifiedCode      = "provider_metadata_unverified"
 	providerBalanceKeyAmbiguousCode     = "provider_balance_key_ambiguous"
+	providerHiddenDuplicateConflictCode = "provider_hidden_duplicate_conflict"
+	providerRevisionProofMissingCode    = "provider_revision_proof_missing"
 	// providerPartialCommitMessage is the stable user-facing refusal for that
 	// state, shared by the response and its regression coverage.
 	providerPartialCommitMessage = "provider configuration changed, but local metadata could not be saved; reload before retrying"

@@ -27,16 +27,14 @@ must keep. Every setting is listed in [Environment variables](reference/environm
   proxies whose forwarding headers may be trusted. Both Compose files default to an
   empty trust list. Name only actual proxy peers; leave it unset for direct clients;
   never trust a public range.
-- **Gateway version**: The console requires CPA v8.0.0 or later and speaks its v8
-  Management API; a gateway older than v8 is refused and every page shows upgrade
-  guidance instead. CPA v8 reads an existing v7 `config.yaml` unchanged, so upgrading
-  CPA needs no configuration change. The console's first configuration save converts
-  such a file to the v8 layout, after keeping an encrypted copy of the original that the
-  configuration page offers for download (see [CPA contract](cpa-v8-compat.md)). Payload
-  replacement `system`/`developer` roles, `target.paths`, and `{ pattern, replacement }`
-  regex entries require CPA v8.0.77 or later; v8.0.75–v8.0.76 support only `role: user`
-  with literal mappings, and versions earlier than v8.0.75 do not support payload
-  replacement.
+- **Gateway version**: The console requires CPA v8.1.29 or later and speaks its v8
+  Management API exclusively (excluding CPA's exempted plugin-hosting paths). A gateway
+  without `/v8/management` routes or reporting a non-v8 config version is refused and every
+  page shows setup or upgrade guidance instead. CPA v8 reads an existing v7 `config.yaml`
+  unchanged, so upgrading CPA needs no configuration change. The console's first
+  configuration save converts such a file to the v8 layout, after reading the raw bytes via
+  `GET /v8/management/config.yaml?raw=true` and keeping an encrypted copy of the original
+  that the configuration page offers for download (see [CPA contract](cpa-v8-compat.md)).
 - **Gateway configuration**: Omitted request retries and maximum cooldown wait
   both mean `0`; the example's `3` and `30` apply only when explicitly configured.
   Header passthrough forwards filtered upstream response headers to clients.

@@ -42,12 +42,13 @@ func TestIdentityDirectoryLifecycleAcrossToggleDisableAndDeletion(t *testing.T) 
 		path := request.URL.Path
 
 		switch {
-		case request.Method == http.MethodGet && path == "/v0/management/openai-compatibility":
+		case request.Method == http.MethodGet && path == "/v8/management/config/api-keys/openai-compatibility":
 			if oaiDeleted {
-				_, _ = writer.Write([]byte(`{"openai-compatibility":[]}`))
+				writer.WriteHeader(http.StatusNotFound)
+				_, _ = writer.Write([]byte(`{"error":"not_found"}`))
 				return
 			}
-			// Real CPA omits auth-index on disabled OpenAI-compatible entries and
+			// Real CPA omits auth_index on disabled OpenAI-compatible entries and
 			// assigns a fresh runtime index when re-enabled.
 			authIdxField := ""
 			if !oaiDisabled {
@@ -55,25 +56,13 @@ func TestIdentityDirectoryLifecycleAcrossToggleDisableAndDeletion(t *testing.T) 
 				if oaiAuthGen > 1 {
 					idx = "idx-inception-a2"
 				}
-				authIdxField = `,"auth-index":"` + idx + `"`
+				authIdxField = `,"auth_index":"` + idx + `"`
 			}
 			disabledStr := "false"
 			if oaiDisabled {
 				disabledStr = "true"
 			}
-			_, _ = writer.Write([]byte(`{"openai-compatibility":[{"name":"inception","base-url":"https://proxyuser:proxypass@api.inceptionlabs.ai/v1?secret_param=1","disabled":` + disabledStr + `,"api-key-entries":[{"api-key":"` + rawProviderKey + `"` + authIdxField + `}]}]}`))
-
-		case request.Method == http.MethodGet && path == "/v8/management/config/api-keys/openai-compatibility":
-			if oaiDeleted {
-				writer.WriteHeader(http.StatusNotFound)
-				_, _ = writer.Write([]byte(`{"error":"not_found"}`))
-				return
-			}
-			disabledStr := "false"
-			if oaiDisabled {
-				disabledStr = "true"
-			}
-			_, _ = writer.Write([]byte(`[{"name":"inception","base-url":"https://proxyuser:proxypass@api.inceptionlabs.ai/v1?secret_param=1","disabled":` + disabledStr + `,"keys":[{"api-key":"` + rawProviderKey + `"}]}]`))
+			_, _ = writer.Write([]byte(`[{"name":"inception","base-url":"https://proxyuser:proxypass@api.inceptionlabs.ai/v1?secret_param=1","disabled":` + disabledStr + `,"keys":[{"api-key":"` + rawProviderKey + `"` + authIdxField + `}]}]`))
 
 		case request.Method == http.MethodDelete && path == "/v8/management/config/api-keys/openai-compatibility":
 			oaiDeleted = true
@@ -98,8 +87,10 @@ func TestIdentityDirectoryLifecycleAcrossToggleDisableAndDeletion(t *testing.T) 
 			}
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
 
-		case request.Method == http.MethodGet && (path == "/v8/management/config.yaml" || path == "/v0/management/config.yaml"):
-			_, _ = writer.Write([]byte("config-version: 8\n"))
+		case request.Method == http.MethodGet && path == "/v8/management/config.yaml":
+			const rawYAML = "config-version: 8\n"
+			writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
 
 		case request.Method == http.MethodGet && path == "/v8/management/config":
 			_, _ = writer.Write([]byte(`{"config-version":8}`))
@@ -125,7 +116,7 @@ func TestIdentityDirectoryLifecycleAcrossToggleDisableAndDeletion(t *testing.T) 
 			authFileDeleted = true
 			_, _ = writer.Write([]byte(`{"status":"ok","deleted":1,"files":["codex-` + rawOAuthEmail + `.json"]}`))
 
-		case request.Method == http.MethodGet && (path == "/v0/management/plugins" || path == "/v8/management/plugins"):
+		case request.Method == http.MethodGet && path == "/v8/management/plugins":
 			if pluginDeleted {
 				_, _ = writer.Write([]byte(`{"plugins_enabled":true,"plugins":[]}`))
 				return
@@ -144,7 +135,7 @@ func TestIdentityDirectoryLifecycleAcrossToggleDisableAndDeletion(t *testing.T) 
 				]
 			}]}`))
 
-		case request.Method == http.MethodDelete && (strings.HasPrefix(path, "/v0/management/plugins/") || strings.HasPrefix(path, "/v8/management/plugins/")):
+		case request.Method == http.MethodDelete && strings.HasPrefix(path, "/v8/management/plugins/"):
 			pluginDeleted = true
 			_, _ = writer.Write([]byte(`{"file_deleted":true,"configured_removed":true}`))
 
@@ -561,16 +552,12 @@ func TestProviderDeletionArchiveRefusalAndNamespaceIsolation(t *testing.T) {
 	cpa := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodGet && (r.URL.Path == "/v0/management/config.yaml" || r.URL.Path == "/v8/management/config.yaml"):
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config.yaml":
 			_, _ = w.Write([]byte("config-version: 8\n"))
 		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config":
 			_, _ = w.Write([]byte(`{"config-version":8}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/v0/management/openai-compatibility":
-			_, _ = w.Write([]byte(`{"openai-compatibility":[{"name":"relay","base-url":"https://relay.test/v1","api-key-entries":[{"api-key":"dummy-key-alpha-beta","auth-index":"idx-relay"}]}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/api-keys/openai-compatibility":
-			_, _ = w.Write([]byte(`[{"name":"relay","base-url":"https://relay.test/v1","keys":[{"api-key":"dummy-key-alpha-beta"}]}]`))
-		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v0/management/"):
-			_, _ = w.Write([]byte(`{}`))
+			_, _ = w.Write([]byte(`[{"name":"relay","base-url":"https://relay.test/v1","keys":[{"api-key":"dummy-key-alpha-beta","auth_index":"idx-relay"}]}]`))
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/"):
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"error":"not_found"}`))
@@ -713,37 +700,37 @@ func TestProviderDeletionPartialSnapshotRefusal(t *testing.T) {
 			name:       "config_key_provider_with_items",
 			providerID: "codex-0",
 			emptyAll:   false,
-			failPath:   "/v0/management/claude-api-key",
+			failPath:   "/v8/management/config/api-keys/claude",
 		},
 		{
 			name:       "config_key_provider_when_items_and_target_empty",
 			providerID: "codex-0",
 			emptyAll:   true,
-			failPath:   "/v0/management/claude-api-key",
+			failPath:   "/v8/management/config/api-keys/claude",
 		},
 		{
 			name:       "config_key_provider_target_family_fails",
 			providerID: "codex-0",
 			emptyAll:   true,
-			failPath:   "/v0/management/codex-api-key",
+			failPath:   "/v8/management/config/api-keys/codex",
 		},
 		{
 			name:       "openai_compatible_with_items",
 			providerID: "openai-compat-0",
 			emptyAll:   false,
-			failPath:   "/v0/management/claude-api-key",
+			failPath:   "/v8/management/config/api-keys/claude",
 		},
 		{
 			name:       "openai_compatible_when_items_and_target_empty",
 			providerID: "openai-compat-0",
 			emptyAll:   true,
-			failPath:   "/v0/management/claude-api-key",
+			failPath:   "/v8/management/config/api-keys/claude",
 		},
 		{
 			name:       "openai_compatible_target_family_fails",
 			providerID: "openai-compat-0",
 			emptyAll:   true,
-			failPath:   "/v0/management/openai-compatibility",
+			failPath:   "/v8/management/config/api-keys/openai-compatibility",
 		},
 	}
 
@@ -770,28 +757,26 @@ func TestProviderDeletionPartialSnapshotRefusal(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				switch {
-				case r.Method == http.MethodGet && (r.URL.Path == "/v0/management/config.yaml" || r.URL.Path == "/v8/management/config.yaml"):
+				case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config.yaml":
 					_, _ = w.Write([]byte("config-version: 8\n"))
 				case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config":
 					_, _ = w.Write([]byte(`{"config-version":8}`))
-				// Force selected family to fail both editable and runtime reads -> readProviderItemsUpstreamWithStatus returns known=false.
+				// Force selected family to fail v8 read -> readProviderItemsUpstreamWithStatus returns known=false.
 				case r.Method == http.MethodGet && r.URL.Path == tc.failPath:
 					w.WriteHeader(http.StatusInternalServerError)
 					_, _ = w.Write([]byte(`{"error":"upstream family unavailable"}`))
-				case r.Method == http.MethodGet && r.URL.Path == "/v0/management/openai-compatibility":
+				case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/api-keys/openai-compatibility":
 					if tc.emptyAll {
-						_, _ = w.Write([]byte(`{"openai-compatibility":[]}`))
+						_, _ = w.Write([]byte(`[]`))
 						return
 					}
-					_, _ = w.Write([]byte(`{"openai-compatibility":[{"name":"relay","base-url":"https://relay.test/v1","api-key-entries":[{"api-key":"dummy-key-alpha-beta","auth-index":"idx-relay"}]}]}`))
-				case r.Method == http.MethodGet && r.URL.Path == "/v0/management/codex-api-key":
+					_, _ = w.Write([]byte(`[{"name":"relay","base-url":"https://relay.test/v1","keys":[{"api-key":"dummy-key-alpha-beta","auth_index":"idx-relay"}]}]`))
+				case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/api-keys/codex":
 					if tc.emptyAll {
-						_, _ = w.Write([]byte(`{"codex-api-key":[]}`))
+						_, _ = w.Write([]byte(`[]`))
 						return
 					}
-					_, _ = w.Write([]byte(`{"codex-api-key":[{"api-key":"sk-codex-alpha-1234","base-url":"https://api.openai.com/v1","auth-index":"idx-codex-1"}]}`))
-				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v0/management/"):
-					_, _ = w.Write([]byte(`{}`))
+					_, _ = w.Write([]byte(`[{"name":"codex-1","base-url":"https://api.openai.com/v1","keys":[{"api-key":"sk-codex-alpha-1234","auth_index":"idx-codex-1"}]}]`))
 				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/"):
 					w.WriteHeader(http.StatusNotFound)
 					_, _ = w.Write([]byte(`{"error":"not_found"}`))
@@ -874,29 +859,22 @@ func TestDeferredOpenAICompatToggleRechecksMembershipOnFlush(t *testing.T) {
 		writer.Header().Set("Content-Type", "application/json")
 		path := request.URL.Path
 		switch {
-		case request.Method == http.MethodGet && path == "/v0/management/openai-compatibility":
-			disabledStr := "false"
-			if oaiDisabled {
-				disabledStr = "true"
-			}
-			_, _ = writer.Write([]byte(`{"openai-compatibility":[{"name":"relay","base-url":"https://relay.test/v1","disabled":` + disabledStr + `,"api-key-entries":[{"api-key":"sk-key-a","auth-index":"oa-a"},{"api-key":"` + secondKey + `","auth-index":"` + secondAuth + `"}]}]}`))
 		case request.Method == http.MethodGet && path == "/v8/management/config/api-keys/openai-compatibility":
 			disabledStr := "false"
 			if oaiDisabled {
 				disabledStr = "true"
 			}
-			_, _ = writer.Write([]byte(`[{"name":"relay","base-url":"https://relay.test/v1","disabled":` + disabledStr + `,"keys":[{"api-key":"sk-key-a"},{"api-key":"` + secondKey + `"}]}]`))
+			_, _ = writer.Write([]byte(`[{"name":"relay","base-url":"https://relay.test/v1","disabled":` + disabledStr + `,"keys":[{"api-key":"sk-key-a","auth_index":"oa-a"},{"api-key":"` + secondKey + `","auth_index":"` + secondAuth + `"}]}]`))
 		case request.Method == http.MethodPatch && path == "/v8/management/config":
 			patchCount++
 			oaiDisabled = true
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
-		case request.Method == http.MethodGet && (path == "/v8/management/config.yaml" || path == "/v0/management/config.yaml"):
-			_, _ = writer.Write([]byte("config-version: 8\n"))
+		case request.Method == http.MethodGet && path == "/v8/management/config.yaml":
+			const rawYAML = "config-version: 8\n"
+			writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
 		case request.Method == http.MethodGet && path == "/v8/management/config":
 			_, _ = writer.Write([]byte(`{"config-version":8}`))
-		case request.Method == http.MethodGet && strings.HasSuffix(path, "-api-key"):
-			family := strings.TrimSuffix(strings.TrimPrefix(path, "/v0/management/"), "-api-key")
-			_, _ = writer.Write([]byte(`{"` + family + `-api-key":[]}`))
 		case request.Method == http.MethodGet && strings.HasPrefix(path, "/v8/management/config/api-keys/"):
 			writer.WriteHeader(http.StatusNotFound)
 			_, _ = writer.Write([]byte(`{"error":"not_found"}`))
@@ -987,9 +965,9 @@ func TestIdentityDirectoryProjectsRuntimeOnlyAndFileBackedAPIKeyCredentials(t *t
 				{"id":"anon-api-key.json","name":"anon-api-key.json","auth_index":"idx-api-key-only","type":"api_key","status":"ready","runtime_only":false},
 				{"id":"runtime-key","name":"openai-runtime","auth_index":"idx-runtime-1","type":"openai","provider":"openai","account_type":"api_key","status":"ready","runtime_only":true}
 			]}`))
-		case request.Method == http.MethodGet && (request.URL.Path == "/v0/management/plugins" || request.URL.Path == "/v8/management/plugins"):
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/plugins":
 			_, _ = writer.Write([]byte(`{"plugins_enabled":true,"plugins":[]}`))
-		case request.Method == http.MethodGet && (request.URL.Path == "/v8/management/config.yaml" || request.URL.Path == "/v0/management/config.yaml"):
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml":
 			_, _ = writer.Write([]byte("config-version: 8\n"))
 		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
 			_, _ = writer.Write([]byte(`{"config-version":8}`))

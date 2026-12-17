@@ -906,19 +906,19 @@ func (h *Handler) verifyCompatDeleteReadback(
 	expectedNext *pendingCompatExpectation,
 	wasTailGroup bool,
 ) (isReadErr bool, matched bool) {
-	runtime, err := client.OpenAICompatibility(ctx)
+	entries, err := client.EditableOpenAICompatibility(ctx)
 	if err != nil {
 		return true, false
 	}
 	if expectedNext != nil {
-		if index < 0 || index >= len(runtime.Entries) {
+		if index < 0 || index >= len(entries) {
 			return false, false
 		}
-		_, ok := h.matchCompatRuntimeEntry(runtime.Entries[index], expectedNext.Name, expectedNext.EndpointFingerprint, expectedNext.Keys, true)
+		_, ok := h.matchCompatRuntimeEntry(entries[index], expectedNext.Name, expectedNext.EndpointFingerprint, expectedNext.Keys, true)
 		return false, ok
 	}
 	if wasTailGroup {
-		return false, len(runtime.Entries) == index
+		return false, len(entries) == index
 	}
 	return false, true
 }
@@ -989,14 +989,14 @@ func (h *Handler) verifyCompatUpdateReadback(
 	expectedEndpointFP string,
 	expectedKeys []pendingRemapKeySpec,
 ) (applied map[int]int, isReadErr bool, matched bool) {
-	runtime, err := client.OpenAICompatibility(ctx)
+	entries, err := client.EditableOpenAICompatibility(ctx)
 	if err != nil {
 		return nil, true, false
 	}
-	if index < 0 || index >= len(runtime.Entries) {
+	if index < 0 || index >= len(entries) {
 		return nil, false, false
 	}
-	posMap, ok := h.matchCompatRuntimeEntry(runtime.Entries[index], expectedName, expectedEndpointFP, expectedKeys, true)
+	posMap, ok := h.matchCompatRuntimeEntry(entries[index], expectedName, expectedEndpointFP, expectedKeys, true)
 	return posMap, false, ok
 }
 
@@ -1070,12 +1070,12 @@ func (h *Handler) verifyCompatTailReadback(
 	expectedEndpointFP string,
 	expectedKeys []pendingRemapKeySpec,
 ) (actualStart int, applied map[int]int, isReadErr bool, matched bool) {
-	runtime, err := client.OpenAICompatibility(ctx)
+	entries, err := client.EditableOpenAICompatibility(ctx)
 	if err != nil {
 		return 0, nil, true, false
 	}
-	for idx := len(runtime.Entries) - 1; idx >= 0; idx-- {
-		if posMap, ok := h.matchCompatRuntimeEntry(runtime.Entries[idx], expectedName, expectedEndpointFP, expectedKeys, false); ok {
+	for idx := len(entries) - 1; idx >= 0; idx-- {
+		if posMap, ok := h.matchCompatRuntimeEntry(entries[idx], expectedName, expectedEndpointFP, expectedKeys, false); ok {
 			return idx, posMap, false, true
 		}
 	}
@@ -1306,6 +1306,7 @@ func isDefinitiveCPARefusal(err error) bool {
 		errors.Is(err, management.ErrProviderSourceConflict) ||
 		errors.Is(err, management.ErrProviderDestinationConflict) ||
 		errors.Is(err, management.ErrConfigChanged) ||
+		errors.Is(err, management.ErrConfigRevisionProofMissing) ||
 		errors.As(err, &writeErr) ||
 		(errors.As(err, &httpErr) && httpErr.StatusCode >= 400 && httpErr.StatusCode < 500)
 }

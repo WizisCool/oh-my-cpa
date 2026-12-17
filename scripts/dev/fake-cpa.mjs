@@ -2,16 +2,12 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 
-// The endpoints the client reads on /v0/management; every other one lives under
-// /v8/management only. `/config.yaml` is on both: v0 returns the file as stored
-// (read before a write that would convert it) and v8 its v8 rendering. The
-// per-family credential lists are the only source of each key's auth index.
-const V0_ENDPOINTS = new Set(['/config.yaml', '/openai-compatibility']);
-const BOTH_GENERATION_ENDPOINTS = new Set(['/config.yaml']);
-
-function isV0Endpoint(path) {
-  return V0_ENDPOINTS.has(path) || /^\/[a-z0-9-]+-api-key$/.test(path);
-}
+// This fixture models a CPA v8.1.29+ gateway: every built-in management route
+// lives exclusively under /v8/management, non-plugin /v0/management/* requests
+// answer 404, GET /v8/management/config.yaml?raw=true returns exact stored YAML
+// bytes with a strong ETag, and /v8/management/config/api-keys/<family> injects
+// runtime `auth_index` onto each key. Plugin resource and plugin-defined
+// /v0/management routes remain exempt.
 
 // The settings a v8 credential group may carry for all of its keys.
 /**
@@ -28,26 +24,74 @@ function isModelExcluded(model, patterns) {
 
 const GROUP_SHARED_FIELDS = new Set(['base-url', 'priority', 'prefix', 'proxy-url', 'headers', 'models', 'excluded-models', 'disable-cooling', 'request-retry', 'request-scoped-errors', 'connection-pool', 'allow-vertex-signatures', 'stream-function-call-arguments', 'disable-image-generation']);
 
-// groupEntries renders a flat credential list the way CPA renders a converted
-// pre-v8 file: one group per entry, without the runtime auth index.
-function groupEntries(family, entries) {
+// groupEntries renders a flat credential list as CPA v8 groups. When
+// includeAuthIndex is true, each key carries its runtime `auth_index` matching
+// CPA v8.1.7+ JSON reads of `/v8/management/config/api-keys/<family>`.
+function groupEntries(family, entries, includeAuthIndex = false) {
   if (family === 'openai-compatibility') {
     return entries.map(({ 'api-key-entries': keys = [], ...provider }) => ({
       ...provider,
-      keys: keys.map(({ 'auth-index': _runtime, ...key }) => key),
+      keys: keys.map(({ 'auth-index': runtimeAuthIndex, auth_index: snakeAuthIndex, ...key }) => {
+        const idx = runtimeAuthIndex || snakeAuthIndex;
+        return includeAuthIndex && idx ? { ...key, auth_index: idx } : key;
+      }),
     }));
   }
   return entries.map((entry, index) => {
     const group = { name: `${family}-${index + 1}` };
     const key = {};
+    let runtimeAuthIndex = '';
     for (const [field, value] of Object.entries(entry)) {
-      if (field === 'auth-index') continue;
+      if (field === 'auth-index' || field === 'auth_index') {
+        runtimeAuthIndex = value || runtimeAuthIndex;
+        continue;
+      }
       if (GROUP_SHARED_FIELDS.has(field)) group[field] = value;
       else key[field] = value;
     }
+    if (includeAuthIndex && runtimeAuthIndex) key.auth_index = runtimeAuthIndex;
     group.keys = [key];
     return group;
   });
+}
+
+function stripAuthIndexesFromGroup(group) {
+  const copy = structuredClone(group);
+  delete copy.auth_index;
+  delete copy['auth-index'];
+  if (Array.isArray(copy.keys)) {
+    for (const key of copy.keys) {
+      if (key && typeof key === 'object') {
+        delete key.auth_index;
+        delete key['auth-index'];
+      }
+    }
+  }
+  return copy;
+}
+
+function attachV8AuthIndexes(family, groups, flatList) {
+  const cloned = structuredClone(groups);
+  if (family === 'openai-compatibility') {
+    for (let gIdx = 0; gIdx < cloned.length; gIdx += 1) {
+      const liveKeys = flatList[gIdx]?.['api-key-entries'] ?? [];
+      const keys = cloned[gIdx]?.keys ?? [];
+      for (let kIdx = 0; kIdx < keys.length; kIdx += 1) {
+        const idx = liveKeys[kIdx]?.['auth-index'] || liveKeys[kIdx]?.auth_index;
+        if (idx) keys[kIdx].auth_index = idx;
+      }
+    }
+    return cloned;
+  }
+  let flatIdx = 0;
+  for (const group of cloned) {
+    for (const key of group.keys ?? []) {
+      const idx = flatList[flatIdx]?.['auth-index'] || flatList[flatIdx]?.auth_index;
+      if (idx) key.auth_index = idx;
+      flatIdx += 1;
+    }
+  }
+  return cloned;
 }
 
 // flattenGroups is CPA's reading of written groups: one entry per key. A key
@@ -99,7 +143,7 @@ export const FAKE_CLIENT_SECRET = 'omc-e2e-client-secret';
 export const FAKE_PLUGIN_LOGO_DATA_URL = 'data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\'%3E%3Crect width=\'24\' height=\'24\' rx=\'6\' fill=\'%234F46E5\'/%3E%3Ctext x=\'12\' y=\'16\' font-size=\'9\' font-family=\'monospace\' fill=\'white\' text-anchor=\'middle\'%3EiF%3C/text%3E%3C/svg%3E';
 
 function json(response, status, body, headers = {}) {
-  response.writeHead(status, { 'Content-Type': 'application/json', 'X-CPA-Version': '8.0.2-e2e', ...headers });
+  response.writeHead(status, { 'Content-Type': 'application/json', 'X-CPA-Version': '8.1.29-e2e', 'X-CPA-SERVER-ID': '11111111-2222-4333-8444-555555555555', ...headers });
   response.end(JSON.stringify(body));
 }
 
@@ -305,16 +349,11 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
     }
     if (historical === null) delete document.oauth.providers.codex;
   };
-  const syncOAuthExcludedModelsConfig = () => {
-    if (!isPlainObject(configDoc.oauth)) configDoc.oauth = {};
-    configDoc.oauth['excluded-models'] = structuredClone(oauthExcludedModels);
-  };
   const oauthRequestScopedErrorsStore = () => {
     if (!isPlainObject(configDoc.oauth)) configDoc.oauth = {};
     if (!isPlainObject(configDoc.oauth['request-scoped-errors'])) configDoc.oauth['request-scoped-errors'] = {};
     return configDoc.oauth['request-scoped-errors'];
   };
-  syncOAuthExcludedModelsConfig();
   const mergeConfig = (target, patch) => {
     for (const [key, value] of Object.entries(patch)) {
       if (isPlainObject(value) && isPlainObject(target[key])) mergeConfig(target[key], value);
@@ -326,7 +365,20 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
     const alias = CODEX_BEHAVIOR_ALIASES.find(({ key }) => parts.join('.') === `oauth.providers.codex.${key}`);
     return alias ? [alias.root, 'codex', alias.key] : parts;
   };
-  const renderConfigYaml = () => stringifyYaml(configDoc);
+  const storedGroupsForFamily = (family) => {
+    const list = providerLists[family]?.get() ?? [];
+    if (storedProviderGroups.has(family)) {
+      return storedProviderGroups.get(family).map(stripAuthIndexesFromGroup);
+    }
+    return groupEntries(family, list, false);
+  };
+  const v8GroupsForFamily = (family) => {
+    const list = providerLists[family]?.get() ?? [];
+    if (storedProviderGroups.has(family)) {
+      return attachV8AuthIndexes(family, storedProviderGroups.get(family), list);
+    }
+    return groupEntries(family, list, true);
+  };
 
   const plugins = new Map([
     ['fixture-logger', {
@@ -376,6 +428,48 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       plugin.configured = true;
       if (typeof config.enabled === 'boolean') plugin.enabled = config.enabled;
     }
+  };
+  // Synchronize dedicated provider, OAuth, and plugin stores into configDoc
+  // without leaking runtime auth_index values, so rendered and raw YAML stay
+  // consistent after structured writes and deletes.
+  const syncDedicatedStoresToConfigDoc = () => {
+    const apiKeys = {};
+    for (const family of Object.keys(providerLists)) {
+      const groups = storedGroupsForFamily(family);
+      if (groups.length > 0) apiKeys[family] = groups;
+    }
+    if (Object.keys(apiKeys).length > 0) configDoc['api-keys'] = apiKeys;
+    else delete configDoc['api-keys'];
+
+    if (!isPlainObject(configDoc.oauth)) configDoc.oauth = {};
+    if (Object.keys(oauthModelAliases).length > 0) configDoc.oauth['model-alias'] = structuredClone(oauthModelAliases);
+    else delete configDoc.oauth['model-alias'];
+    if (Object.keys(oauthExcludedModels).length > 0) configDoc.oauth['excluded-models'] = structuredClone(oauthExcludedModels);
+    else delete configDoc.oauth['excluded-models'];
+
+    if (!isPlainObject(configDoc.plugins)) configDoc.plugins = {};
+    if (pluginConfigs.size > 0) {
+      configDoc.plugins.configs = Object.fromEntries(
+        Array.from(pluginConfigs.entries(), ([id, cfg]) => [id, structuredClone(cfg)]),
+      );
+    } else {
+      delete configDoc.plugins.configs;
+    }
+  };
+  const renderConfigYaml = () => stringifyYaml(configDoc);
+  syncDedicatedStoresToConfigDoc();
+  let configWriteRev = 0;
+  let rawConfigYaml = `# Stored fixture config (rev 0)\n${renderConfigYaml()}`;
+  const computeConfigETag = (text) => `"${crypto.createHash('sha256').update(text, 'utf8').digest('hex')}"`;
+  const refreshRawConfigYaml = (nextRaw) => {
+    configWriteRev += 1;
+    if (typeof nextRaw === 'string') {
+      rawConfigYaml = nextRaw;
+    } else {
+      syncDedicatedStoresToConfigDoc();
+      rawConfigYaml = `# Stored fixture config (rev ${configWriteRev})\n${renderConfigYaml()}`;
+    }
+    return computeConfigETag(rawConfigYaml);
   };
   const storePlugins = [
     {
@@ -468,13 +562,13 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
         "const externalProvider = externalParts[0] === 'v0' && externalParts[1] === 'resource' && externalParts[2] === 'plugins' ? externalParts[3] : 'unrecognized';",
         "window.runPluginContract = async function(credential) {",
         "  const headers = credential === undefined ? {} : {Authorization: 'Bearer ' + credential};",
-        "  const configReply = await fetch('/v0/management/config', {headers, credentials:'omit'});",
+        "  const configReply = await fetch('/v8/management/config', {headers, credentials:'omit'});",
         "  if (!configReply.ok) { await configReply.text(); document.getElementById('plugin-credential-status').textContent = String(configReply.status); return; }",
         "  const config = await configReply.json();",
         "  const groupPath = ['','v8','management','config','api-keys'].join('/');",
         "  const groups = await new Promise((resolve, reject) => { const request = new XMLHttpRequest(); request.open('GET', groupPath); if (credential !== undefined) request.setRequestHeader('Authorization', 'Bearer ' + credential); request.onload = () => request.status === 200 ? resolve(JSON.parse(request.responseText)) : reject(new Error('groups ' + request.status)); request.onerror = reject; request.send(); });",
         "  const modelsPath = ['','v1','models'].join('/');",
-        "  const modelsReply = await fetch(new Request(new URL(modelsPath, location.origin), {credentials:'omit',headers: {Authorization: 'Bearer ' + config['api-keys'][0]}}));",
+        "  const modelsReply = await fetch(new Request(new URL(modelsPath, location.origin), {credentials:'omit',headers: {Authorization: 'Bearer ' + config.access['api-keys'][0]}}));",
         "  const models = await modelsReply.json();",
         "  const syncPath = ['','v0','management','plugins',window.fixturePluginProvider,'credentials','sync'].join('/');",
         "  const syncReply = await fetch(new Request(new URL(syncPath, location.origin), {method:'POST',credentials:'omit',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({credentials: Object.keys(groups), model_count: models.data.length})}));",
@@ -494,16 +588,10 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       json(response, 401, { error: 'unauthorized' });
       return;
     }
-    // The plugin's own management route, registered beside CPA's and guarded by the same key.
+    // The plugin's own management routes, registered beside CPA's and exempt from
+    // the /v0/management retirement.
     if (request.method === 'GET' && url.pathname === '/v0/management/fixture-logger/status') {
       json(response, 200, { state: 'logger running' });
-      return;
-    }
-    // Native plugin pages also consume v0 effective configuration and register
-    // namespaced management routes. Keep their request chain separate from the
-    // ordinary facade's v8 contract so these reads cannot mask generation mistakes.
-    if (request.method === 'GET' && url.pathname === '/v0/management/config') {
-      json(response, 200, { 'api-keys': configDoc.access?.['api-keys'] ?? [], ...Object.fromEntries(Object.entries(providerLists).map(([family, list]) => [family === 'openai-compatibility' ? family : `${family}-api-key`, list.get()])) });
       return;
     }
     if (request.method === 'POST' && url.pathname === '/v0/management/plugins/fixture-logger/credentials/sync') {
@@ -525,20 +613,21 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       json(response, 200, { state: 'native startup ready' });
       return;
     }
-    // A v8 gateway: operations live under /v8/management, and /v0/management answers
-    // only the reads the client still sends there
-    // (internal/cpa/management/client_v0.go). A request sent to the other generation
-    // finds no route, so a call moved to the wrong tree fails the suites instead of
-    // passing against a handler shared by both.
-    const path = url.pathname.replace(/^\/v[08]\/management/, '');
-    if (request.method === 'GET' && url.pathname === '/v8/management/config/config-version') {
-      json(response, 200, 8);
+    // Every built-in management route lives strictly under /v8/management;
+    // any non-plugin /v0/management/* call returns 404.
+    if (!url.pathname.startsWith('/v8/management/')) {
+      json(response, 404, { error: 'not found' });
       return;
     }
-    const isV0Request = url.pathname.startsWith('/v0/management/');
-    if ((!isV0Request && !url.pathname.startsWith('/v8/management/'))
-      || (!BOTH_GENERATION_ENDPOINTS.has(path) && isV0Request !== isV0Endpoint(path))) {
-      json(response, 404, { error: 'not found' });
+    const path = url.pathname.slice('/v8/management'.length);
+    if (request.method === 'GET' && path === '/config/config-version') {
+      const etag = computeConfigETag(rawConfigYaml);
+      if ((request.headers['if-none-match'] || '').trim() === etag) {
+        response.writeHead(304, { ETag: etag, 'Cache-Control': 'no-store', 'X-CPA-Version': '8.1.29-e2e', 'X-CPA-SERVER-ID': '11111111-2222-4333-8444-555555555555' });
+        response.end();
+        return;
+      }
+      json(response, 200, 8, { ETag: etag, 'Cache-Control': 'no-store' });
       return;
     }
 
@@ -674,29 +763,33 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       return;
     }
     if (request.method === 'GET' && url.pathname === '/v8/management/config') {
-      json(response, 200, configDoc);
+      json(response, 200, configDoc, { ETag: computeConfigETag(rawConfigYaml), 'Cache-Control': 'no-store' });
       return;
     }
-    // The v8 view and the stored file are the same document here: the fixture's
-    // file is already migrated, so no write converts it.
-    if (request.method === 'GET' && (url.pathname === '/v8/management/config.yaml' || url.pathname === '/v0/management/config.yaml')) {
-      response.writeHead(200, { 'Content-Type': 'application/yaml', 'X-CPA-Version': '8.0.2-e2e' });
-      response.end(renderConfigYaml());
+    if (request.method === 'GET' && url.pathname === '/v8/management/config.yaml') {
+      const rawParam = (url.searchParams.get('raw') || '').trim().toLowerCase();
+      const isRaw = rawParam === 'true' || rawParam === '1';
+      const body = isRaw ? rawConfigYaml : renderConfigYaml();
+      response.writeHead(200, {
+        'Content-Type': 'application/yaml',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        ETag: computeConfigETag(rawConfigYaml),
+        'X-CPA-Version': '8.1.29-e2e',
+        'X-CPA-SERVER-ID': '11111111-2222-4333-8444-555555555555',
+      });
+      response.end(body);
       return;
     }
     // Upstream credentials, OAuth model aliases and plugin settings live in the
-    // v8 document, but the fixture keeps them where the rest of it reads them:
-    // the credential lists its v0 routes serve, the alias map and the plugin
-    // host. These routes translate between the two.
+    // v8 document, with v8 JSON reads injecting runtime `auth_index` onto keys.
     const configPathMatch = /^\/v8\/management\/config\/(.+)$/.exec(url.pathname);
     const settingPath = configPathMatch ? configPathMatch[1].split('/').map(decodeURIComponent) : [];
     if (settingPath.join('/') === 'api-keys' && request.method === 'GET') {
-      json(response, 200, Object.fromEntries(Object.entries(providerLists).map(([family, list]) => [
+      json(response, 200, Object.fromEntries(Object.keys(providerLists).map((family) => [
         family,
-        storedProviderGroups.has(family)
-          ? structuredClone(storedProviderGroups.get(family))
-          : groupEntries(family, list.get()),
-      ])));
+        v8GroupsForFamily(family),
+      ])), { ETag: computeConfigETag(rawConfigYaml), 'Cache-Control': 'no-store' });
       return;
     }
     if (settingPath[0] === 'api-keys' && settingPath.length === 2 && (request.method === 'GET' || request.method === 'DELETE')) {
@@ -709,17 +802,15 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       if (request.method === 'DELETE') {
         providerLists[family].set([]);
         storedProviderGroups.delete(family);
-        json(response, 200, { status: 'ok', 'config-version': 8 });
+        const nextETag = refreshRawConfigYaml();
+        json(response, 200, { status: 'ok', 'config-version': 8 }, { ETag: nextETag });
         return;
       }
-      const groups = storedProviderGroups.has(family)
-        ? structuredClone(storedProviderGroups.get(family))
-        : groupEntries(family, list);
-      json(response, 200, groups);
+      json(response, 200, v8GroupsForFamily(family), { ETag: computeConfigETag(rawConfigYaml), 'Cache-Control': 'no-store' });
       return;
     }
     if (settingPath.join('/') === 'oauth/model-alias' && request.method === 'GET') {
-      json(response, 200, oauthModelAliases);
+      json(response, 200, oauthModelAliases, { ETag: computeConfigETag(rawConfigYaml), 'Cache-Control': 'no-store' });
       return;
     }
     if (settingPath[0] === 'oauth' && settingPath[1] === 'model-alias' && settingPath.length === 3 && request.method === 'DELETE') {
@@ -728,11 +819,11 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
         return;
       }
       delete oauthModelAliases[settingPath[2]];
-      json(response, 200, { status: 'ok', 'config-version': 8 });
+      json(response, 200, { status: 'ok', 'config-version': 8 }, { ETag: refreshRawConfigYaml() });
       return;
     }
     if (settingPath.join('/') === 'oauth/excluded-models' && request.method === 'GET') {
-      json(response, 200, oauthExcludedModels);
+      json(response, 200, oauthExcludedModels, { ETag: computeConfigETag(rawConfigYaml), 'Cache-Control': 'no-store' });
       return;
     }
     if (settingPath[0] === 'oauth' && settingPath[1] === 'excluded-models' && settingPath.length === 3 && request.method === 'DELETE') {
@@ -741,13 +832,12 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
         return;
       }
       delete oauthExcludedModels[settingPath[2]];
-      syncOAuthExcludedModelsConfig();
-      json(response, 200, { status: 'ok', 'config-version': 8 });
+      json(response, 200, { status: 'ok', 'config-version': 8 }, { ETag: refreshRawConfigYaml() });
       return;
     }
     if (settingPath.join('/') === 'oauth/request-scoped-errors' && request.method === 'GET') {
       const stored = configDoc.oauth?.['request-scoped-errors'];
-      json(response, 200, isPlainObject(stored) ? stored : {});
+      json(response, 200, isPlainObject(stored) ? stored : {}, { ETag: computeConfigETag(rawConfigYaml), 'Cache-Control': 'no-store' });
       return;
     }
     if (settingPath[0] === 'oauth' && settingPath[1] === 'request-scoped-errors' && settingPath.length === 3 && request.method === 'DELETE') {
@@ -757,7 +847,7 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
         return;
       }
       delete stored[settingPath[2]];
-      json(response, 200, { status: 'ok', 'config-version': 8 });
+      json(response, 200, { status: 'ok', 'config-version': 8 }, { ETag: refreshRawConfigYaml() });
       return;
     }
     if (settingPath[0] === 'plugins' && settingPath[1] === 'configs' && settingPath.length === 3) {
@@ -767,14 +857,23 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
           json(response, 404, { error: 'not_found' });
           return;
         }
-        json(response, 200, pluginConfigs.get(id));
+        json(response, 200, pluginConfigs.get(id), { ETag: computeConfigETag(rawConfigYaml), 'Cache-Control': 'no-store' });
         return;
       }
       if (request.method === 'PUT') {
         let payload = {};
         try { payload = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch {}
         applyPluginConfig(id, payload);
-        json(response, 200, { status: 'ok', 'config-version': 8 });
+        json(response, 200, { status: 'ok', 'config-version': 8 }, { ETag: refreshRawConfigYaml() });
+        return;
+      }
+      if (request.method === 'DELETE') {
+        if (!pluginConfigs.has(id)) {
+          json(response, 404, { error: 'not_found' });
+          return;
+        }
+        pluginConfigs.delete(id);
+        json(response, 200, { status: 'ok', 'config-version': 8 }, { ETag: refreshRawConfigYaml() });
         return;
       }
     }
@@ -803,7 +902,6 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       for (const [channel, rules] of Object.entries(patch.oauth?.['request-scoped-errors'] ?? {})) {
         oauthRequestScopedErrorsStore()[channel] = structuredClone(rules);
       }
-      syncOAuthExcludedModelsConfig();
       for (const [id, config] of Object.entries(patch.plugins?.configs ?? {})) {
         applyPluginConfig(id, { ...(pluginConfigs.get(id) ?? {}), ...config });
       }
@@ -814,7 +912,8 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       if (patch.plugins) delete patch.plugins.configs;
       const isHandled = Object.keys(patch).every((root) => isPlainObject(patch[root]) && Object.keys(patch[root]).length === 0);
       if (isHandled) {
-        json(response, 200, { status: 'ok', 'config-version': 8 });
+        const nextETag = refreshRawConfigYaml();
+        json(response, 200, { status: 'ok', 'config-version': 8 }, { ETag: nextETag });
         return;
       }
       chunks.splice(0, chunks.length, Buffer.from(JSON.stringify(patch)));
@@ -822,6 +921,7 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
     if (url.pathname.startsWith('/v8/management/config') && request.method !== 'GET') {
       const bodyText = Buffer.concat(chunks).toString('utf8');
       const configPath = path === '/config' || path === '/config.yaml' ? [] : configPathOf(path);
+      let nextRawYaml;
       try {
         if (request.method === 'PUT' && path === '/config.yaml') {
           const document = parseYaml(bodyText) ?? {};
@@ -832,6 +932,7 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
           }
           normalizeCodexBehavior(document);
           configDoc = { ...document, 'config-version': 8 };
+          nextRawYaml = bodyText;
         } else if (request.method === 'PATCH' && configPath.length === 0) {
           const patch = JSON.parse(bodyText || '{}');
           const legacy = legacyRootIn(patch);
@@ -865,16 +966,8 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
         return;
       }
       normalizeCodexBehavior(configDoc);
-      json(response, 200, { status: 'ok', 'config-version': 8 });
-      return;
-    }
-    const familyListMatch = /^\/([a-z0-9-]+)-api-key$/.exec(path);
-    if (familyListMatch && request.method === 'GET' && providerLists[familyListMatch[1]]) {
-      json(response, 200, { [`${familyListMatch[1]}-api-key`]: providerLists[familyListMatch[1]].get() });
-      return;
-    }
-    if (request.method === 'GET' && path === '/openai-compatibility') {
-      json(response, 200, { 'openai-compatibility': providerLists['openai-compatibility'].get() });
+      const nextETag = refreshRawConfigYaml(nextRawYaml);
+      json(response, 200, { status: 'ok', 'config-version': 8 }, { ETag: nextETag });
       return;
     }
     if (request.method === 'GET' && path === '/observability/usage/api-keys') {
@@ -1158,6 +1251,7 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
         metadata: { name: entry.name, version: entry.version, author: entry.author, github_repository: entry.repository, logo: '', config_fields: [] },
       });
       pluginConfigs.set(id, { enabled: true });
+      refreshRawConfigYaml();
       json(response, 200, { status: 'installed', source_id: entry.source_id, source_name: entry.source_name, id, version: entry.version, install_type: 'github_release', path: `plugins/${id}.so`, plugins_enabled: true, restart_required: false });
       return;
     }
@@ -1166,6 +1260,7 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       const id = decodeURIComponent(pluginDeleteMatch[1]);
       const existed = plugins.delete(id);
       pluginConfigs.delete(id);
+      if (existed) refreshRawConfigYaml();
       json(response, existed ? 200 : 404, existed
         ? { status: 'deleted', id, path: `plugins/${id}.so`, file_deleted: true, configured_removed: true, restart_required: false }
         : { error: 'plugin_not_found', message: 'plugin not found' });

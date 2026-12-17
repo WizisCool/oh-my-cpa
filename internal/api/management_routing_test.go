@@ -16,6 +16,7 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/agent"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
 )
 
 // routingFixtureCPA is a stand-in gateway holding one Claude key group, two OAuth
@@ -51,27 +52,22 @@ func newRoutingFixtureCPA() *routingFixtureCPA {
 	}
 }
 
-// runtimeKeys flattens the stored groups the way CPA's v0 list does.
-func (f *routingFixtureCPA) runtimeKeys() []map[string]any {
-	entries := []map[string]any{}
-	for _, group := range f.groups {
+// groupsWithAuthIndex clones stored groups and injects CPA v8's runtime auth_index on each key.
+func (f *routingFixtureCPA) groupsWithAuthIndex() []map[string]any {
+	data, _ := json.Marshal(f.groups)
+	var cloned []map[string]any
+	_ = json.Unmarshal(data, &cloned)
+	for _, group := range cloned {
 		keys, _ := group["keys"].([]any)
 		for _, raw := range keys {
-			key := raw.(map[string]any)
-			entry := map[string]any{}
-			for field, value := range group {
-				if field != "keys" && field != "name" {
-					entry[field] = value
+			if key, ok := raw.(map[string]any); ok {
+				if apiKey, ok := key["api-key"].(string); ok {
+					key["auth_index"] = "key-" + apiKey
 				}
 			}
-			for field, value := range key {
-				entry[field] = value
-			}
-			entry["auth-index"] = "key-" + key["api-key"].(string)
-			entries = append(entries, entry)
 		}
 	}
-	return entries
+	return cloned
 }
 
 func (f *routingFixtureCPA) serve(writer http.ResponseWriter, request *http.Request) {
@@ -82,7 +78,9 @@ func (f *routingFixtureCPA) serve(writer http.ResponseWriter, request *http.Requ
 	case request.Method == http.MethodGet && path == "/v8/management/config":
 		_ = json.NewEncoder(writer).Encode(map[string]any{"routing": map[string]any{"strategy": f.strategy}})
 	case request.Method == http.MethodGet && path == "/v8/management/config/api-keys/claude":
-		_ = json.NewEncoder(writer).Encode(f.groups)
+		_ = json.NewEncoder(writer).Encode(f.groupsWithAuthIndex())
+	case request.Method == http.MethodGet && strings.HasPrefix(path, "/v8/management/config/api-keys/"):
+		_, _ = writer.Write([]byte(`[]`))
 	case request.Method == http.MethodPatch && path == "/v8/management/config":
 		var body map[string]any
 		_ = json.NewDecoder(request.Body).Decode(&body)
@@ -101,10 +99,6 @@ func (f *routingFixtureCPA) serve(writer http.ResponseWriter, request *http.Requ
 			}
 		}
 		writer.WriteHeader(http.StatusOK)
-	case request.Method == http.MethodGet && path == "/v0/management/claude-api-key":
-		_ = json.NewEncoder(writer).Encode(map[string]any{"claude-api-key": f.runtimeKeys()})
-	case request.Method == http.MethodGet && strings.HasPrefix(path, "/v0/management/") && (strings.HasSuffix(path, "-api-key") || strings.HasSuffix(path, "/openai-compatibility")):
-		_, _ = writer.Write([]byte(`{}`))
 	case request.Method == http.MethodGet && path == "/v8/management/routing/model-definitions/claude":
 		_, _ = writer.Write([]byte(`{"models":[{"id":"claude-a"},{"id":"claude-b"}]}`))
 	case request.Method == http.MethodGet && path == "/v8/management/credentials/models":
@@ -443,8 +437,8 @@ func TestRoutingModelsNamesEachMembersCallableModels(t *testing.T) {
 func TestRoutingModelsRefusesUnreadableSources(t *testing.T) {
 	t.Parallel()
 	for _, endpoint := range []string{
-		"/v0/management/claude-api-key",
-		"/v0/management/openai-compatibility",
+		"/v8/management/config/api-keys/claude",
+		"/v8/management/config/api-keys/openai-compatibility",
 		"/v8/management/credentials",
 	} {
 		t.Run(endpoint, func(t *testing.T) {
@@ -667,7 +661,11 @@ func TestRoutingModelsReusesWatermarkCache(t *testing.T) {
 				http.NotFound(w, r)
 			}
 		default:
-			_, _ = w.Write([]byte(`{}`))
+			if strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/") {
+				_, _ = w.Write([]byte(`[]`))
+			} else {
+				_, _ = w.Write([]byte(`{}`))
+			}
 		}
 	}))
 	defer upstream.Close()
@@ -691,5 +689,104 @@ func TestRoutingModelsReusesWatermarkCache(t *testing.T) {
 	}
 	if modelReads.Load() != 2 {
 		t.Fatalf("routing models fetched %d times across 2 calls, want 2 (1 per credential)", modelReads.Load())
+	}
+}
+
+func TestRoutingRejectsReplacedOrUnidentifiableEmptyAuthIndexCredential(t *testing.T) {
+	t.Parallel()
+	var (
+		mu          sync.Mutex
+		currentKey  = "sk-unindexed-first"
+		writeCounts int
+	)
+	upstream := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config":
+			_, _ = w.Write([]byte(`{"routing":{"strategy":"round-robin"}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials":
+			_, _ = w.Write([]byte(`{"files":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/api-keys/claude":
+			mu.Lock()
+			apiKey := currentKey
+			mu.Unlock()
+			// Deliberately omit auth_index to simulate an unindexed duplicate/stored key.
+			_, _ = fmt.Fprintf(w, `[{"name":"team","keys":[{"api-key":%q,"priority":1}]}]`, apiKey)
+		case r.Method == http.MethodPatch && r.URL.Path == "/v8/management/config":
+			mu.Lock()
+			writeCounts++
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		default:
+			if strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/") {
+				_, _ = w.Write([]byte(`[]`))
+				return
+			}
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	fixture := newProviderTestFixture(t)
+	pointPlaygroundAt(t, fixture.handler, upstream.URL)
+
+	// 1. Load routing board while claude-0 holds sk-unindexed-first with empty auth_index.
+	resp, payload := getJSON(t, fixture.client, fixture.baseURL+"/omc/api/v1/management/routing")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /routing = %d %s", resp.StatusCode, payload)
+	}
+	var boardBefore routingBoardDTO
+	if err := json.Unmarshal(payload, &boardBefore); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(payload), "sk-unindexed-first") || strings.Contains(string(payload), "hmac:") {
+		t.Fatalf("routing board must not expose raw API key or internal HMAC token: %s", payload)
+	}
+
+	// 2. Externally replace claude-0 with another unindexed key carrying the exact
+	// same priority/weight/disabled state. Both the board revision and write-time
+	// check must detect the identity change and refuse the stale plan.
+	mu.Lock()
+	currentKey = "sk-unindexed-replaced"
+	mu.Unlock()
+
+	planBody := fmt.Sprintf(`{"revision":%q,"members":[{"key":"provider:claude-0","priority":9}]}`, boardBefore.Revision)
+	resp, payload = doJSON(t, fixture.client, http.MethodPatch, fixture.baseURL+"/omc/api/v1/management/routing", planBody)
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(payload), "routing_conflict") {
+		t.Fatalf("stale plan against replaced unindexed key = %d %s, want 409 routing_conflict", resp.StatusCode, payload)
+	}
+	mu.Lock()
+	gotWrites := writeCounts
+	mu.Unlock()
+	if gotWrites != 0 {
+		t.Fatalf("stale plan wrote to CPA %d times, want 0", gotWrites)
+	}
+
+	// 3. Even when an entry carries neither auth_index nor a fingerprintable key,
+	// two empty identities must never match on write.
+	mu.Lock()
+	currentKey = ""
+	mu.Unlock()
+	resp, payload = getJSON(t, fixture.client, fixture.baseURL+"/omc/api/v1/management/routing")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /routing with unidentifiable key = %d %s", resp.StatusCode, payload)
+	}
+	var boardUnidentifiable routingBoardDTO
+	if err := json.Unmarshal(payload, &boardUnidentifiable); err != nil {
+		t.Fatal(err)
+	}
+	planBody = fmt.Sprintf(`{"revision":%q,"members":[{"key":"provider:claude-0","priority":7}]}`, boardUnidentifiable.Revision)
+	resp, payload = doJSON(t, fixture.client, http.MethodPatch, fixture.baseURL+"/omc/api/v1/management/routing", planBody)
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(payload), "routing_conflict") {
+		t.Fatalf("plan against unidentifiable empty auth_index = %d %s, want 409 routing_conflict", resp.StatusCode, payload)
+	}
+	mu.Lock()
+	gotWrites = writeCounts
+	mu.Unlock()
+	if gotWrites != 0 {
+		t.Fatalf("unidentifiable routing plan wrote to CPA %d times, want 0", gotWrites)
+	}
+	if routingWeightIdentityMatches(operations.RoutingWeight{}, "") {
+		t.Fatal("two empty routing weight identities must never match")
 	}
 }

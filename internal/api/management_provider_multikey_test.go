@@ -1206,34 +1206,31 @@ func TestGroupedConnectionsRound1SafetyRegressions(t *testing.T) {
 			Edit:            persistedMetadataEdit{Name: "Shrunk"},
 		})
 
-		// Stored has [[a],[c]] but runtime still has [a,b,c]: must NOT shift c's icon onto b's slot!
-		fixture.state.mu.Lock()
-		fixture.state.storedGroups["codex"][0]["keys"] = []any{map[string]any{"api-key": "k-a"}}
-		fixture.state.mu.Unlock()
-
+		// V8 readback still lags at [[a,b],[c]]: must NOT shift c's icon onto b's slot!
 		resp, body := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET while runtime lags shrink = %d %s", resp.StatusCode, body)
+			t.Fatalf("GET while readback lags shrink = %d %s", resp.StatusCode, body)
 		}
 		if !fixture.handler.hasPendingConnectionRemaps(ctx) {
-			t.Fatal("shrink remap committed prematurely while removed key b still occupied runtime slot 1")
+			t.Fatal("shrink remap committed prematurely while removed key b still occupied slot 1")
 		}
 		gotIcons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
 		if gotIcons["codex-2"] != "Anthropic" || gotIcons["codex-1"] != "" {
-			t.Fatalf("neighbor icon shifted prematurely while runtime lagged: %#v", gotIcons)
+			t.Fatalf("neighbor icon shifted prematurely while readback lagged: %#v", gotIcons)
 		}
 
-		// Once runtime reloads to [a,c], reconciliation shifts c's icon to codex-1 and drains remap.
+		// Once v8 readback settles to [[a],[c]], reconciliation shifts c's icon to codex-1 and drains remap.
 		fixture.state.mu.Lock()
+		fixture.state.storedGroups["codex"][0]["keys"] = []any{map[string]any{"api-key": "k-a"}}
 		fixture.state.codexProviders = flattenGroups("codex", fixture.state.storedGroups["codex"], fixture.state.codexProviders)
 		fixture.state.mu.Unlock()
 
 		resp, body = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET after runtime reload = %d %s", resp.StatusCode, body)
+			t.Fatalf("GET after readback settled = %d %s", resp.StatusCode, body)
 		}
 		if fixture.handler.hasPendingConnectionRemaps(ctx) {
-			t.Fatal("shrink remap did not drain after runtime reloaded [a,c]")
+			t.Fatal("shrink remap did not drain after v8 readback settled to [a,c]")
 		}
 		gotIcons, _ = fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
 		if gotIcons["codex-0"] != "OpenAI" || gotIcons["codex-1"] != "Anthropic" || gotIcons["codex-2"] != "" {
@@ -1722,15 +1719,16 @@ func TestGroupedConnectionsRound2HardeningRegressions(t *testing.T) {
 		}
 	})
 
-	t.Run("gemini_relay_to_implicit_official_readback_checks_runtime_endpoint", func(t *testing.T) {
+	t.Run("gemini_relay_to_implicit_official_readback_checks_effective_endpoint", func(t *testing.T) {
 		fixture := newProviderTestFixture(t)
 		ctx := context.Background()
 		fixture.state.mu.Lock()
-		// Stored group already cleared base-url (implicit Gemini official), while runtime still lags on old relay!
+		// V8 readback still lags on the old relay endpoint instead of implicit official Gemini!
 		fixture.state.storedGroups = map[string][]map[string]any{
 			"gemini": {{
-				"name": "gem-grp",
-				"keys": []any{map[string]any{"api-key": "gk-1"}},
+				"name":     "gem-grp",
+				"base-url": "https://old-relay.example.test/v1",
+				"keys":     []any{map[string]any{"api-key": "gk-1", "auth_index": "ga-1"}},
 			}},
 		}
 		fixture.state.geminiProviders = []map[string]any{
@@ -1751,16 +1749,17 @@ func TestGroupedConnectionsRound2HardeningRegressions(t *testing.T) {
 
 		_, _ = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
 		if !fixture.handler.hasPendingConnectionRemaps(ctx) {
-			t.Fatal("Gemini readback accepted stale runtime relay endpoint as implicit official endpoint")
+			t.Fatal("Gemini readback accepted stale relay endpoint as implicit official endpoint")
 		}
 
-		// Once runtime reloads official Gemini URL, reconciliation commits!
+		// Once v8 readback clears base-url (implicit official Gemini URL), reconciliation commits!
 		fixture.state.mu.Lock()
+		delete(fixture.state.storedGroups["gemini"][0], "base-url")
 		fixture.state.geminiProviders[0]["base-url"] = "https://generativelanguage.googleapis.com"
 		fixture.state.mu.Unlock()
 		_, _ = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
 		if fixture.handler.hasPendingConnectionRemaps(ctx) {
-			t.Fatal("Gemini readback stayed pending after runtime reloaded official endpoint")
+			t.Fatal("Gemini readback stayed pending after v8 readback cleared to implicit official endpoint")
 		}
 	})
 
@@ -2055,10 +2054,14 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			{"name": "shared-relay", "api-key-entries": []map[string]any{{"api-key": "sk-first", "auth-index": "oa-1"}}},
 			{"name": "shared-relay", "api-key-entries": []map[string]any{{"api-key": "sk-second", "auth-index": "oa-2"}}},
 		})
+		preDeleteStored := append([]map[string]any{}, fixture.state.storedGroups[openAICompatibilityFamily]...)
 		preDeleteRuntime := append([]map[string]any{}, fixture.state.oaiProviders...)
+		var postDeleteStored []map[string]any
 		fixture.state.onGroupWrite = func(family string) {
 			if family == openAICompatibilityFamily {
-				// Simulate lagged CPA runtime still serving the pre-delete same-named list.
+				// Simulate lagged CPA v8 readback still serving the pre-delete same-named list.
+				postDeleteStored = append([]map[string]any{}, fixture.state.storedGroups[openAICompatibilityFamily]...)
+				fixture.state.storedGroups[openAICompatibilityFamily] = preDeleteStored
 				fixture.state.oaiProviders = preDeleteRuntime
 			}
 		}
@@ -2067,7 +2070,7 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Delete row 0 while runtime still shows pre-delete row 0 ("shared-relay" with sk-first):
+		// Delete row 0 while readback still shows pre-delete row 0 ("shared-relay" with sk-first):
 		// must NOT treat name equality as proof the delete landed!
 		resp, body := doJSON(t, fixture.client, http.MethodDelete,
 			fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true&expected_name=shared-relay&expected_auth_indexes=oa-1", "")
@@ -2075,15 +2078,16 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			t.Fatalf("lagged same-name compat DELETE = %d %s, want 502 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
 		}
 		if !fixture.handler.hasPendingConnectionRemaps(ctx) {
-			t.Fatal("delete intent did not stay pending while same-named runtime was lagged")
+			t.Fatal("delete intent did not stay pending while same-named readback was lagged")
 		}
 		icons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
 		if icons["openai-compat-1"] != "KeepSecond" {
-			t.Fatalf("icons shifted prematurely on stale same-name runtime: %#v", icons)
+			t.Fatalf("icons shifted prematurely on stale same-name readback: %#v", icons)
 		}
 
-		// Once CPA runtime shifts row 1 (sk-second) to index 0, recovery commits and shifts KeepSecond -> openai-compat-0.
+		// Once CPA v8 readback shifts row 1 (sk-second) to index 0, recovery commits and shifts KeepSecond -> openai-compat-0.
 		fixture.state.mu.Lock()
+		fixture.state.storedGroups[openAICompatibilityFamily] = postDeleteStored
 		fixture.state.oaiProviders = flattenGroups(openAICompatibilityFamily, fixture.state.storedGroups[openAICompatibilityFamily], fixture.state.oaiProviders)
 		fixture.state.mu.Unlock()
 		resp, body = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
@@ -2266,6 +2270,7 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 				{"api-key": "sk-b", "auth-index": "oa-b"},
 			}},
 		})
+		staleOrderStored := append([]map[string]any{}, fixture.state.storedGroups[openAICompatibilityFamily]...)
 		staleOrderRuntime := []map[string]any{{
 			"name":     "ds-order",
 			"base-url": "https://api.deepseek.com/v1",
@@ -2274,9 +2279,12 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 				{"api-key": "sk-b", "auth-index": "oa-b"},
 			},
 		}}
+		var reorderedStored []map[string]any
 		fixture.state.onGroupWrite = func(family string) {
 			if family == openAICompatibilityFamily {
-				// Simulate lagged CPA runtime still reporting [A, B] after [B, A] PATCH.
+				// Simulate lagged CPA v8 readback still reporting [A, B] after [B, A] PATCH.
+				reorderedStored = append([]map[string]any{}, fixture.state.storedGroups[openAICompatibilityFamily]...)
+				fixture.state.storedGroups[openAICompatibilityFamily] = staleOrderStored
 				fixture.state.oaiProviders = staleOrderRuntime
 			}
 		}
@@ -2285,22 +2293,23 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Save [B, A] while runtime lags at [A, B]: must return 502 and keep intent pending!
+		// Save [B, A] while readback lags at [A, B]: must return 502 and keep intent pending!
 		resp, body := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true",
 			`{"family":"openai-compatibility","expected_name":"ds-order","expected_auth_indexes":["oa-a","oa-b"],"name":"ds-order","base_url":"https://api.deepseek.com/v1","keys":[{"source_index":1,"api_key":""},{"source_index":0,"api_key":""}]}`)
 		if resp.StatusCode != http.StatusBadGateway || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
 			t.Fatalf("lagged compat reorder = %d %s, want 502 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
 		}
 		if !fixture.handler.hasPendingConnectionRemaps(ctx) {
-			t.Fatal("compat reorder finalized prematurely on lagged [A,B] runtime")
+			t.Fatal("compat reorder finalized prematurely on lagged [A,B] readback")
 		}
 		pins, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderBalancePins)
 		if pins["openai-compat-0"] != "1" {
-			t.Fatalf("pin mutated while runtime still lagged: %#v", pins)
+			t.Fatalf("pin mutated while readback still lagged: %#v", pins)
 		}
 
-		// Once CPA runtime reloads [B, A], recovery commits and remaps pin 1 -> 0!
+		// Once CPA v8 readback settles to [B, A], recovery commits and remaps pin 1 -> 0!
 		fixture.state.mu.Lock()
+		fixture.state.storedGroups[openAICompatibilityFamily] = reorderedStored
 		fixture.state.oaiProviders = flattenGroups(openAICompatibilityFamily, fixture.state.storedGroups[openAICompatibilityFamily], fixture.state.oaiProviders)
 		fixture.state.mu.Unlock()
 		resp, body = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")

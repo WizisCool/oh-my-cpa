@@ -17,14 +17,17 @@
         "disable-cooling": true,
         "keys": [
           {
-            "api-key": "k1"
+            "api-key": "k1",
+            "auth_index": "i1"
           },
           {
             "api-key": "k2",
-            "weight": 2
+            "weight": 2,
+            "auth_index": "i2"
           },
           {
-            "api-key": "k3"
+            "api-key": "k3",
+            "auth_index": "i3"
           }
         ]
       },
@@ -34,65 +37,12 @@
         "keys": [
           {
             "api-key": "k9",
-            "proxy-url": "http://proxy.test"
+            "proxy-url": "http://proxy.test",
+            "auth_index": "i9"
           }
         ]
       }
     ],
-    "runtime": {
-      "claude-api-key": [
-        {
-          "api-key": "k1",
-          "base-url": "https://a.test",
-          "priority": 3,
-          "proxy-url": "",
-          "models": [
-            {
-              "name": "m1",
-              "alias": "x"
-            }
-          ],
-          "disable-cooling": true,
-          "auth-index": "i1"
-        },
-        {
-          "api-key": "k2",
-          "base-url": "https://a.test",
-          "priority": 3,
-          "proxy-url": "",
-          "weight": 2,
-          "models": [
-            {
-              "name": "m1",
-              "alias": "x"
-            }
-          ],
-          "disable-cooling": true,
-          "auth-index": "i2"
-        },
-        {
-          "api-key": "k3",
-          "base-url": "https://a.test",
-          "priority": 3,
-          "proxy-url": "",
-          "models": [
-            {
-              "name": "m1",
-              "alias": "x"
-            }
-          ],
-          "disable-cooling": true,
-          "auth-index": "i3"
-        },
-        {
-          "api-key": "k9",
-          "base-url": "https://b.test",
-          "proxy-url": "http://proxy.test",
-          "models": [],
-          "auth-index": "i9"
-        }
-      ]
-    },
     "edits": {
       "1": {
         "excluded-models": [

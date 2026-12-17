@@ -108,18 +108,15 @@ func (c *Client) DoJSONWithMeta(ctx context.Context, method, endpoint string, ou
 	return c.do(request, output)
 }
 
-// newRequest addresses /v8/management, which every operation uses.
-func (c *Client) newRequest(ctx context.Context, method, endpoint string, body io.Reader, contentType string) (*http.Request, error) {
-	return c.newRequestAt(ctx, method, APIGenerationV8, endpoint, body, contentType)
-}
+// managementV8Prefix is the /v8/management API tree Oh My CPA speaks exclusively.
+const managementV8Prefix = "/v8/management"
 
-// newRequestAt addresses one API generation. Endpoints are fixed strings from
-// this package, so the generation is the only part of the path a caller picks.
-func (c *Client) newRequestAt(ctx context.Context, method string, generation APIGeneration, endpoint string, body io.Reader, contentType string) (*http.Request, error) {
+// newRequest addresses /v8/management, which every client operation uses.
+func (c *Client) newRequest(ctx context.Context, method, endpoint string, body io.Reader, contentType string) (*http.Request, error) {
 	if c == nil {
 		return nil, errors.New("CPA client is not initialized")
 	}
-	request, err := http.NewRequestWithContext(ctx, method, c.baseURL+"/"+string(generation)+"/management"+endpoint, body)
+	request, err := http.NewRequestWithContext(ctx, method, c.baseURL+managementV8Prefix+endpoint, body)
 	if err != nil {
 		return nil, fmt.Errorf("create CPA request: %w", err)
 	}
@@ -231,7 +228,7 @@ func (c *Client) sendAccepting(request *http.Request, acceptedStatus int) (*http
 	if httpErr.StatusCode == http.StatusUnauthorized || httpErr.StatusCode == http.StatusForbidden {
 		c.invalidateAllCredentialCache()
 	}
-	if IsMissingCapability(httpErr) && strings.Contains(request.URL.Path, "/"+string(APIGenerationV8)+"/management/") {
+	if IsMissingCapability(httpErr) && strings.Contains(request.URL.Path, managementV8Prefix+"/") {
 		// Refusal of a conditional If-None-Match probe (405/501) does not indicate
 		// that the v8 management tree disappeared; keep 404 eviction intact for rollback detection.
 		if request.Header.Get("If-None-Match") == "" || httpErr.StatusCode == http.StatusNotFound {

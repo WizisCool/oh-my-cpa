@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"strings"
 )
 
 // ConnectionPoolConfig is a credential-scoped opt-in. A non-nil empty value
@@ -241,43 +242,19 @@ func (e ConfigAPIKey) CopyConnectionPoolTo(target *ConfigAPIKey) {
 	}
 }
 
-// ProviderRuntimeView retains CPA's normalized endpoint, models and behaviour
-// while carrying pool ownership from storage. Only pool editing needs raw values;
-// replacing the entire provider read with stored fields would regress implicit URLs.
+// ProviderRuntimeView returns a read projection carrying the effective base URL
+// (substituting the family's implicit default endpoint when storage omits it)
+// while keeping pool ownership from storage intact.
 func (e ConfigAPIKey) ProviderRuntimeView() ConfigAPIKey {
-	if e.runtimeView == nil {
-		return e
-	}
-	view := *e.runtimeView
-	view.ConnectionPool, view.pool = e.ConnectionPool, e.pool
-	view.ExcludedModels = append([]string(nil), e.ExcludedModels...)
-	view.origin = e.origin
-	view.groupKeyIndexPlus1 = e.groupKeyIndexPlus1
-	view.runtimeBaseURL = e.runtimeBaseURL
-	return view
-}
-
-func (e OpenAICompatibility) ProviderRuntimeView() OpenAICompatibility {
-	if e.runtimeView == nil {
-		return e
-	}
-	view := *e.runtimeView
-	view.Disabled = e.Disabled
-	view.ConnectionPool = e.ConnectionPool
-	view.APIKeyEntries = append([]APIKeyEntry(nil), view.APIKeyEntries...)
-	for i := range view.APIKeyEntries {
-		for _, stored := range e.APIKeyEntries {
-			if view.APIKeyEntries[i].APIKey == stored.APIKey {
-				view.APIKeyEntries[i].ConnectionPool = stored.ConnectionPool
-				break
-			}
-		}
+	view := e
+	if strings.TrimSpace(view.BaseURL) == "" && strings.TrimSpace(view.runtimeBaseURL) != "" {
+		view.BaseURL = view.runtimeBaseURL
 	}
 	return view
 }
 
-// CopyRuntimeMetadataFrom preserves unexported runtime projections across deep clones
-// without sharing mutable pool defaults, overrides, or runtime-view fields.
+// CopyRuntimeMetadataFrom preserves unexported stored-group and pool metadata
+// across deep clones without sharing mutable pool defaults or overrides.
 func (e *ConfigAPIKey) CopyRuntimeMetadataFrom(source ConfigAPIKey) {
 	e.runtimeBaseURL = source.runtimeBaseURL
 	e.explicitAllowVertexSignaturesFalse = source.explicitAllowVertexSignaturesFalse
@@ -287,18 +264,5 @@ func (e *ConfigAPIKey) CopyRuntimeMetadataFrom(source ConfigAPIKey) {
 	e.groupKeyIndexPlus1 = source.groupKeyIndexPlus1
 	if source.pool != nil {
 		e.pool = cloneConfigKeyPool(source.pool)
-	}
-	if source.runtimeView != nil {
-		viewCopy := cloneConfigAPIKeyBase(*source.runtimeView)
-		e.runtimeView = &viewCopy
-	}
-}
-
-// CopyRuntimeMetadataFrom preserves unexported runtime projections across deep clones
-// without sharing mutable headers, pools, entries, or models with the source view.
-func (e *OpenAICompatibility) CopyRuntimeMetadataFrom(source OpenAICompatibility) {
-	if source.runtimeView != nil {
-		viewCopy := cloneOpenAICompatibilityBase(*source.runtimeView)
-		e.runtimeView = &viewCopy
 	}
 }

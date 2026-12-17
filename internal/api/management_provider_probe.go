@@ -345,8 +345,8 @@ func (h *Handler) probeProvider(writer http.ResponseWriter, request *http.Reques
 				ctx := request.Context()
 				switch {
 				case storedFamily == openAICompatibilityFamily:
-					if resp, err := client.OpenAICompatibility(ctx); err == nil && index < len(resp.Entries) {
-						entry := resp.Entries[index]
+					if entries, err := client.EditableOpenAICompatibility(ctx); err == nil && index < len(entries) {
+						entry := entries[index]
 						storedBaseURL = entry.BaseURL
 						if len(entry.APIKeyEntries) > 0 {
 							stored := entry.APIKeyEntries[0]
@@ -358,8 +358,8 @@ func (h *Handler) probeProvider(writer http.ResponseWriter, request *http.Reques
 					}
 				default:
 					if spec, isConfigFamily := lookupProviderConfigFamily(storedFamily); isConfigFamily {
-						if entries, err := client.ConfigAPIKeys(ctx, spec.Family); err == nil && index < len(entries) {
-							entry := entries[index]
+						if entries, err := client.EditableConfigAPIKeys(ctx, spec.Family); err == nil && index < len(entries) {
+							entry := entries[index].ProviderRuntimeView()
 							storedBaseURL = entry.BaseURL
 							storedKey = entry.APIKey
 							storedInteractions = entry.Interactions

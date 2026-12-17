@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 )
@@ -14,28 +13,28 @@ import (
 func TestMoveProviderFamilyKeepsUnrelatedStoredGroupsAndUsesOneGuardedWrite(t *testing.T) {
 	t.Parallel()
 	const sourceJSON = `[
-	 {"name":"hidden","base-url":"https://hidden.test","keys":[{"api-key":"unusable-key","operator-setting":true}]},
-	 {"name":"team","base-url":"https://relay.test","priority":3,"keys":[{"api-key":"first"},{"api-key":"moved","weight":2},{"api-key":"last"}]}
+	 {"name":"hidden","keys":[{"api-key":"","operator-setting":true}]},
+	 {"name":"team","base-url":"https://relay.test","priority":3,"keys":[{"api-key":"first","auth_index":"first-index"},{"api-key":"moved","auth_index":"move-index","weight":2},{"api-key":"last","auth_index":"last-index"}]}
 	]`
-	const targetJSON = `[{"name":"codex-1","base-url":"https://dest.test","keys":[{"api-key":"dest","websockets":true}]}]`
+	const targetJSON = `[{"name":"codex-1","base-url":"https://dest.test","keys":[{"api-key":"dest","auth_index":"dest-index","websockets":true}]}]`
 	const storedYAML = "config-version: 8\n# exact operator document\n"
-	before := decodeGroups(t, sourceJSON)
-	targetBefore := decodeGroups(t, targetJSON)
+	before := stripAuthIndexesFromGroups(decodeGroups(t, sourceJSON))
+	targetBefore := stripAuthIndexesFromGroups(decodeGroups(t, targetJSON))
 	var written map[string][]map[string]any
 	writes := 0
 	backup := &recordingBackup{}
 	server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
-		case "GET /v0/management/config.yaml":
+		case "GET /v8/management/config.yaml":
+			if r.URL.Query().Get("raw") != "true" {
+				t.Errorf("expected raw=true on stored config read, got query %q", r.URL.RawQuery)
+			}
+			w.Header().Set("ETag", storedConfigVersion(storedYAML))
 			_, _ = w.Write([]byte(storedYAML))
 		case "GET /v8/management/config/api-keys/claude":
 			_, _ = w.Write([]byte(sourceJSON))
 		case "GET /v8/management/config/api-keys/codex":
 			_, _ = w.Write([]byte(targetJSON))
-		case "GET /v0/management/claude-api-key":
-			_, _ = w.Write([]byte(`{"claude-api-key":[{"api-key":"first","base-url":"https://relay.test"},{"api-key":"moved","base-url":"https://relay.test","auth-index":"move-index"},{"api-key":"last","base-url":"https://relay.test"}]}`))
-		case "GET /v0/management/codex-api-key":
-			_, _ = w.Write([]byte(`{"codex-api-key":[{"api-key":"dest","base-url":"https://dest.test"}]}`))
 		case "PATCH /v8/management/config":
 			writes++
 			if len(backup.documents) != 1 || backup.documents[0] != storedYAML {
@@ -65,7 +64,7 @@ func TestMoveProviderFamilyKeepsUnrelatedStoredGroupsAndUsesOneGuardedWrite(t *t
 	client.WithConfigBackup(backup)
 	start, count, err := client.MoveProviderFamily(context.Background(), "claude", "codex", 1, false, func(source ProviderFamilyEntry) (ProviderFamilyEntry, error) {
 		if source.Keys[0].APIKey != "moved" || source.Keys[0].AuthIndex != "move-index" || *source.Keys[0].Priority != 3 {
-			t.Error("wrong stored/runtime source identity")
+			t.Errorf("wrong source identity: %+v", source.Keys[0])
 		}
 		return ProviderFamilyEntry{Keys: []ConfigAPIKey{{APIKey: source.Keys[0].APIKey, BaseURL: "https://relay.test"}}}, nil
 	})
@@ -75,25 +74,24 @@ func TestMoveProviderFamilyKeepsUnrelatedStoredGroupsAndUsesOneGuardedWrite(t *t
 	if start != 1 || count != 1 || writes != 1 || len(written) != 2 {
 		t.Fatal("move was not one two-family patch")
 	}
-	wantSource := decodeGroups(t, sourceJSON)
+	wantSource := stripAuthIndexesFromGroups(decodeGroups(t, sourceJSON))
 	wantSource[1]["keys"] = []any{wantSource[1]["keys"].([]any)[0], wantSource[1]["keys"].([]any)[2]}
 	if !reflect.DeepEqual(written["claude"], wantSource) || !reflect.DeepEqual(written["codex"][0], targetBefore[0]) {
-		t.Fatal("move changed unrelated stored settings")
+		t.Fatalf("move changed unrelated stored settings or leaked auth_index:\nclaude=%#v\nwant=%#v\ncodex0=%#v\nwant0=%#v", written["claude"], wantSource, written["codex"][0], targetBefore[0])
 	}
 	if written["codex"][1]["name"] == "codex-1" {
 		t.Fatal("destination group name collided")
 	}
 	if !reflect.DeepEqual(before[0], written["claude"][0]) {
-		t.Fatal("runtime-hidden source group was lost")
+		t.Fatal("unrelated source group was lost")
 	}
 }
 
 func TestMoveProviderFamilyRefusesAHiddenSourceDuplicate(t *testing.T) {
 	t.Parallel()
 	gateway := &groupsGateway{
-		family:  "claude",
-		stored:  `[{"name":"team","base-url":"https://relay.test","keys":[{"api-key":"duplicate"},{"api-key":"duplicate"}]}]`,
-		runtime: `{"claude-api-key":[{"api-key":"duplicate","base-url":"https://relay.test"}]}`,
+		family: "claude",
+		stored: `[{"name":"team","base-url":"https://relay.test","keys":[{"api-key":"duplicate"},{"api-key":"duplicate"}]}]`,
 	}
 	client := newGroupsClient(t, gateway)
 	_, _, err := client.MoveProviderFamily(context.Background(), "claude", "codex", 0, false,
@@ -120,14 +118,14 @@ func TestMoveProviderFamilyBackupFailureAndRevisionConflict(t *testing.T) {
 			}
 			server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
-				case r.URL.Path == "/v0/management/config.yaml":
-					_, _ = w.Write([]byte("config-version: 8\n"))
-				case strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/"):
+				case r.URL.Path == "/v8/management/config.yaml" && r.URL.Query().Get("raw") == "true":
+					const rawYAML = "config-version: 8\n"
+					w.Header().Set("ETag", storedConfigVersion(rawYAML))
+					_, _ = w.Write([]byte(rawYAML))
+				case r.URL.Path == "/v8/management/config/api-keys/claude":
 					_, _ = w.Write([]byte(`[{"name":"entry","base-url":"https://relay.test","keys":[{"api-key":"move-key"}]}]`))
-				case r.URL.Path == "/v0/management/claude-api-key":
-					_, _ = w.Write([]byte(`{"claude-api-key":[{"api-key":"move-key","base-url":"https://relay.test"}]}`))
-				case r.URL.Path == "/v0/management/codex-api-key":
-					_, _ = w.Write([]byte(`{"codex-api-key":[]}`))
+				case r.URL.Path == "/v8/management/config/api-keys/codex":
+					_, _ = w.Write([]byte(`[]`))
 				case r.Method == http.MethodPatch:
 					writes++
 					w.WriteHeader(http.StatusPreconditionFailed)

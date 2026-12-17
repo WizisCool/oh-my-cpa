@@ -3,7 +3,7 @@ import { WarningOutlined } from '../icons';
 import { useT } from '../../i18n';
 import { CodeFrame } from './CodeFrame';
 
-const CPA_UPGRADE_IMAGE = 'eceasy/cli-proxy-api:v8.0.2';
+const CPA_UPGRADE_IMAGE = 'eceasy/cli-proxy-api:v8.1.29';
 
 export const CpaUpgradeRequired: React.FC = () => {
   const t = useT();

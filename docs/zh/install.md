@@ -1,6 +1,6 @@
 # 安装
 
-Oh My CPA（OMC）需配合 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)（CPA）**v8.0.0 及以上版本**运行。控制台的登录密码即 CPA 的管理密钥。官方镜像为 Docker Hub 上的 **`wiziscool/oh-my-cpa`**，支持 `linux/amd64` 与 `linux/arm64`。按 CPA 当前的运行位置选择路径：
+Oh My CPA（OMC）需配合 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)（CPA）**v8.1.29 及以上版本**运行。控制台的登录密码即 CPA 的管理密钥。官方镜像为 Docker Hub 上的 **`wiziscool/oh-my-cpa`**，支持 `linux/amd64` 与 `linux/arm64`。按 CPA 当前的运行位置选择路径：
 
 | 当前情况 | 指南 |
 | --- | --- |

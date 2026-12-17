@@ -83,16 +83,18 @@ func TestVertexOpenAPIReadbackRefusesDroppedPolicy(t *testing.T) {
 		switch {
 		case r.URL.Path == "/v8/management/config/config-version":
 			fmt.Fprint(w, "8")
-		case r.URL.Path == "/v0/management/config.yaml":
-			fmt.Fprint(w, "config-version: 8\n")
+		case r.URL.Path == "/v8/management/config.yaml" && r.URL.Query().Get("raw") == "true":
+			const rawYAML = "config-version: 8\n"
+			w.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+			fmt.Fprint(w, rawYAML)
 		case r.URL.Path == "/v8/management/config/api-keys/vertex":
+			const rawYAML = "config-version: 8\n"
+			w.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
 			fmt.Fprint(w, `[{"name":"vertex","keys":[{"api-key":"SYNTHETIC-KEY","openapi":true}]}]`)
 		case r.URL.Path == "/v8/management/config" && r.Method == http.MethodPatch:
 			fmt.Fprint(w, `{"status":"ok"}`)
-		case r.URL.Path == "/v0/management/vertex-api-key":
-			fmt.Fprint(w, `{"vertex-api-key":[{"api-key":"SYNTHETIC-KEY","openapi":true}]}`)
 		default:
-			fmt.Fprint(w, `{}`)
+			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
@@ -239,20 +241,20 @@ func TestVertexGroupedUpdateReadFailureQueuesAndRecoversOnlyAfterBothChecksPass(
 	}
 }
 
-func TestVertexGroupedReadbackRequiresRuntimeOpenAPIMatch(t *testing.T) {
+func TestVertexGroupedReadbackRequiresOpenAPIMatch(t *testing.T) {
 	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	ctx := context.Background()
 	fixture.state.mu.Lock()
+	// V8 readback still lags with openapi=false/global instead of expected openapi=true/us-central1.
 	fixture.state.storedGroups = map[string][]map[string]any{
 		"vertex": {{
 			"name": "vx-group",
 			"keys": []any{
-				map[string]any{"api-key": "vx-rt-1", "openapi": true, "openapi-location": "us-central1"},
+				map[string]any{"api-key": "vx-rt-1", "auth_index": "va-1", "openapi": false, "openapi-location": "global"},
 			},
 		}},
 	}
-	// Stored group already has openapi=true/us-central1, while runtime lags with openapi=false/global.
 	*fixture.state.providerList("vertex") = []map[string]any{
 		{"api-key": "vx-rt-1", "auth-index": "va-1", "openapi": false, "openapi-location": "global"},
 	}
@@ -272,17 +274,20 @@ func TestVertexGroupedReadbackRequiresRuntimeOpenAPIMatch(t *testing.T) {
 		Edit:      persistedMetadataEdit{Name: "Vertex Runtime Verified"},
 	})
 
-	// While runtime disagrees with stored group, remap must remain pending.
+	// While v8 readback disagrees with expected Vertex OpenAPI policy, remap must remain pending.
 	resp, raw := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET while vertex runtime disagrees = %d %s", resp.StatusCode, raw)
+		t.Fatalf("GET while vertex readback disagrees = %d %s", resp.StatusCode, raw)
 	}
 	if !fixture.handler.hasPendingConnectionRemaps(ctx) {
-		t.Fatal("Vertex remap cleared even though runtime OpenAPI disagreed with stored group")
+		t.Fatal("Vertex remap cleared even though v8 OpenAPI policy disagreed")
 	}
 
-	// Once runtime matches openapi=true/us-central1, reconciliation drains and commits metadata.
+	// Once v8 readback matches openapi=true/us-central1, reconciliation drains and commits metadata.
 	fixture.state.mu.Lock()
+	fixture.state.storedGroups["vertex"][0]["keys"] = []any{
+		map[string]any{"api-key": "vx-rt-1", "auth_index": "va-1", "openapi": true, "openapi-location": "us-central1"},
+	}
 	*fixture.state.providerList("vertex") = []map[string]any{
 		{"api-key": "vx-rt-1", "auth-index": "va-1", "openapi": true, "openapi-location": "us-central1"},
 	}
@@ -290,10 +295,10 @@ func TestVertexGroupedReadbackRequiresRuntimeOpenAPIMatch(t *testing.T) {
 
 	resp, raw = getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET after vertex runtime matches = %d %s", resp.StatusCode, raw)
+		t.Fatalf("GET after vertex readback matches = %d %s", resp.StatusCode, raw)
 	}
 	if fixture.handler.hasPendingConnectionRemaps(ctx) {
-		t.Fatal("Vertex remap stayed pending after both stored and runtime matched")
+		t.Fatal("Vertex remap stayed pending after v8 readback matched")
 	}
 	gotNames, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderNames)
 	if gotNames["vertex-0"] != "Vertex Runtime Verified" {
