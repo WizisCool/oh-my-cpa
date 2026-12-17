@@ -139,12 +139,15 @@ finishing beyond 30 seconds still converge automatically. The credential model c
 strong ETag write or transition to reduce the risk of pre-reload model membership sticking
 under the new ETag; a pre-reload request that finishes after the 30-second window expires can
 still be cached under the new ETag for the regular 30–45 minute TTL. Automatic fallback to a
-single `GET /v8/management/config.yaml` revision check per tick occurs when a gateway omits or
-weakens strong ETags, answers a conditional probe with `404`, `405` or `501`, or returns a
-non-`200`/`304` `2xx` or non-`8` probe response; other HTTP errors—including an intermediary
-proxy rejecting `If-None-Match` with `412`—propagate as refresh errors rather than falling
-back to YAML reads, and operators behind such proxies can manually disable conditional probing
-by setting `OMCPA_STATE_CONDITIONAL_REFRESH=false`. A changed baseline replaces the
+single `GET /v8/management/config.yaml` revision check per tick occurs when the baseline lacks a
+strong `ETag`, a `200` probe omits or weakens its strong `ETag` (or a `304` response carries a
+weak or mismatched `ETag`—when OMC already holds a strong baseline `ETag`, a conditional `304`
+without an `ETag` header is treated as reliable and does not fall back to YAML), the gateway
+answers a conditional probe with `404`, `405` or `501`, or it returns a non-`200`/`304` `2xx` or
+non-`8` probe response; other HTTP errors—including an intermediary proxy rejecting
+`If-None-Match` with `412`—propagate as refresh errors rather than falling back to YAML reads,
+and operators behind such proxies can manually disable conditional probing by setting
+`OMCPA_STATE_CONDITIONAL_REFRESH=false`. A changed baseline replaces the
 full in-memory projection before connected consoles are notified; failed reads retain the
 last successful baseline and are retried. Pending batches validate their baseline before
 their first write, and a stale batch reports a conflict and reloads upstream state.
