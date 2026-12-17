@@ -459,19 +459,20 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 	if nowFn == nil {
 		nowFn = time.Now
 	}
+	var coord *statecoord.Coordinator[projectedConfigState]
 	var reloadGraceMu sync.Mutex
 	var hasBaseline bool
-	var lastBaselineVersion uint64
+	var lastBaselineGen uint64
 	var lastBaselineETag string
 	var lastBaselineRevision string
 	var lastCommittedETag string
 	var reloadGraceUntil time.Time
 	var identityCheckPending bool
-	checkRuntimeIdentity := func(ctx context.Context, client *management.Client, probe stateRefreshProbe, preparedVersion uint64) (bool, error) {
+	checkRuntimeIdentity := func(ctx context.Context, client *management.Client, probe stateRefreshProbe, preparedBaselineGen uint64) (bool, error) {
 		reloadGraceMu.Lock()
 		pending := identityCheckPending
 		until := reloadGraceUntil
-		if !pending || lastBaselineVersion != preparedVersion {
+		if !pending || lastBaselineGen != preparedBaselineGen || coord.BaselineGen() != preparedBaselineGen {
 			reloadGraceMu.Unlock()
 			return false, nil
 		}
@@ -482,12 +483,12 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 			return false, err
 		}
 		reloadGraceMu.Lock()
-		if lastBaselineVersion == preparedVersion {
+		if lastBaselineGen == preparedBaselineGen && coord.BaselineGen() == preparedBaselineGen {
 			// Close the grace window only after a successful identity comparison
 			// started at or after reloadGraceUntil against the same baseline
-			// version captured by PrepareHasChanged. OnCommit intentionally never
-			// closes grace by wall clock alone so an in-flight load started before
-			// the deadline cannot skip the final closing check.
+			// generation captured by PrepareHasChanged and still current in coord.
+			// OnCommit intentionally never closes grace by wall clock alone so an
+			// in-flight load started before the deadline cannot skip the closing check.
 			if !changed && (until.IsZero() || !checkStartedAt.Before(until)) {
 				reloadGraceUntil = time.Time{}
 				identityCheckPending = false
@@ -561,7 +562,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 		return out
 	}
 
-	coord := statecoord.New(statecoord.Options[projectedConfigState]{
+	coord = statecoord.New(statecoord.Options[projectedConfigState]{
 		DebounceWindow:  opts.DebounceWindow,
 		MaxBatchWait:    opts.MaxBatchWait,
 		RefreshInterval: opts.RefreshInterval,
@@ -570,19 +571,19 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 		Load: func(loadCtx context.Context) (projectedConfigState, error) {
 			return h.loadUpstreamProjectedState(loadCtx)
 		},
-		OnCommit: func(committed projectedConfigState, version uint64) {
+		OnCommit: func(committed projectedConfigState, baselineGen uint64) {
 			secrets := collectSecrets(committed)
 			stateSecretsMu.Lock()
-			if version >= lastSecretVersion {
-				lastSecretVersion = version
+			if baselineGen >= lastSecretVersion {
+				lastSecretVersion = baselineGen
 				lastViewYAML = committed.ViewYAML
 				knownSecrets = secrets
 			}
 			stateSecretsMu.Unlock()
 
 			reloadGraceMu.Lock()
-			if version >= lastBaselineVersion {
-				lastBaselineVersion = version
+			if baselineGen >= lastBaselineGen {
+				lastBaselineGen = baselineGen
 				if !hasBaseline {
 					hasBaseline = true
 					lastBaselineETag = committed.StoredETag
@@ -684,7 +685,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 			h.afterConfigWriteSideEffects()
 			h.refreshCoordinatorBaseline(ctx)
 		},
-		PrepareHasChanged: func(state projectedConfigState, preparedVersion uint64) func(context.Context) (bool, error) {
+		PrepareHasChanged: func(state projectedConfigState, preparedBaselineGen uint64) func(context.Context) (bool, error) {
 			probe := extractStateRefreshProbe(state)
 			if !conditionalRefresh {
 				return func(ctx context.Context) (bool, error) {
@@ -696,7 +697,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					if err != nil || changed {
 						return changed, err
 					}
-					return checkRuntimeIdentity(ctx, client, probe, preparedVersion)
+					return checkRuntimeIdentity(ctx, client, probe, preparedBaselineGen)
 				}
 			}
 			return func(ctx context.Context) (bool, error) {
@@ -712,7 +713,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					if err != nil || changed {
 						return changed, err
 					}
-					return checkRuntimeIdentity(ctx, client, probe, preparedVersion)
+					return checkRuntimeIdentity(ctx, client, probe, preparedBaselineGen)
 				}
 				etagResult, err := client.ConfigETagCheck(ctx, probe.storedETag)
 				if err != nil {
@@ -723,12 +724,12 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					if err != nil || changed {
 						return changed, err
 					}
-					return checkRuntimeIdentity(ctx, client, probe, preparedVersion)
+					return checkRuntimeIdentity(ctx, client, probe, preparedBaselineGen)
 				}
 				if etagResult.Changed {
 					return true, nil
 				}
-				return checkRuntimeIdentity(ctx, client, probe, preparedVersion)
+				return checkRuntimeIdentity(ctx, client, probe, preparedBaselineGen)
 			}
 		},
 		AfterRefresh: h.afterConfigWriteSideEffects,

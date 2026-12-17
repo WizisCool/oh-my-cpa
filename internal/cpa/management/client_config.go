@@ -238,7 +238,6 @@ func (c *Client) StoredConfigYAML(ctx context.Context) (string, error) {
 	if c == nil {
 		return "", errors.New("CPA client is not initialized")
 	}
-	readSeq := c.configReadSeq()
 	request, err := c.newRequest(ctx, http.MethodGet, "/config.yaml?raw=true", nil, "")
 	if err != nil {
 		return "", err
@@ -256,7 +255,6 @@ func (c *Client) StoredConfigYAML(ctx context.Context) (string, error) {
 	if !isSHA256StrongETag(etag) || !strings.EqualFold(etag, storedConfigVersion(string(data))) {
 		return "", fmt.Errorf("%w: /v8/management/config.yaml?raw=true lacks a matching SHA-256 ETag, so the bytes cannot be verified as stored", ErrManagementV8Required)
 	}
-	c.observeConfigETagIfSeq(etag, readSeq)
 	return string(data), nil
 }
 
@@ -422,6 +420,12 @@ var ErrManagementSecretKeyChange = errors.New("the CPA management key is deploym
 // longer the version OMC read (and backed up) before writing: another writer
 // saved in between. Nothing of that request was written.
 var ErrConfigChanged = errors.New("the CPA configuration changed after it was read")
+
+// ErrConfigRevisionProofMissing reports that a CPA v8 configuration read
+// omitted or weakened its strong ETag, so OMC cannot bind the read to
+// If-Match before writing. This typically points to an intermediary or reverse
+// proxy stripping or weakening ETag headers on /v8/management/config/*.
+var ErrConfigRevisionProofMissing = errors.New("CPA configuration read lacks a strong ETag revision proof; check that any proxy preserves strong ETag headers on /v8/management/config/*")
 
 // storedConfigVersion is CPA's entity tag for a stored file: the SHA-256 of its
 // exact bytes, which is what CPA v8.0.31+ compares If-Match against. The

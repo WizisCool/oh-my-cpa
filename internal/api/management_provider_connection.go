@@ -1306,6 +1306,7 @@ func isDefinitiveCPARefusal(err error) bool {
 		errors.Is(err, management.ErrProviderSourceConflict) ||
 		errors.Is(err, management.ErrProviderDestinationConflict) ||
 		errors.Is(err, management.ErrConfigChanged) ||
+		errors.Is(err, management.ErrConfigRevisionProofMissing) ||
 		errors.As(err, &writeErr) ||
 		(errors.As(err, &httpErr) && httpErr.StatusCode >= 400 && httpErr.StatusCode < 500)
 }

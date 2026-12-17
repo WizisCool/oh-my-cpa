@@ -78,6 +78,10 @@ func classifyCPAFacadeError(err error) (status int, code string, message string,
 		status = http.StatusConflict
 		code = "management_key_environment_owned"
 		message = "the CPA management key is deployment-owned; rotate it through the deployment environment and restart CPA and Oh My CPA together"
+	} else if errors.Is(err, management.ErrConfigRevisionProofMissing) {
+		status = http.StatusBadGateway
+		code = providerRevisionProofMissingCode
+		message = "the gateway response lacked a strong ETag revision proof; ensure proxies preserve strong ETag headers on /v8/management/config/* and retry"
 	} else if errors.Is(err, management.ErrConfigChanged) {
 		// CPA refused the first request because another writer saved after the
 		// file was read and backed up, so nothing was written. The editors

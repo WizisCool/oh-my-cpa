@@ -554,6 +554,7 @@ export function useApiConnectionManagement({
       case 'provider_duplicate_key': return t('pro.error_duplicate_key');
       case 'provider_credential_exists': return t('pro.error_credential_exists');
       case 'provider_hidden_duplicate_conflict': return t('pro.error_hidden_duplicate_conflict');
+      case 'provider_revision_proof_missing': return t('pro.error_revision_proof_missing');
       case 'provider_stale_identity': return t('pro.error_stale_identity');
       case 'write_busy': return t('pro.status_update_busy');
       case 'provider_commit_partial': return t('pro.error_partial_commit');

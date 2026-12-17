@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -621,6 +622,158 @@ func TestUpdateConfigKeyProviderRefusesRegroupSplitShadowingHiddenTwin(t *testin
 	}
 }
 
+func TestUpdateConfigKeyProviderTwoKeyReplacementPreservesHiddenDuplicateShadow(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups = map[string][]map[string]any{
+		"gemini": {
+			{"name": "g-1", "keys": []any{map[string]any{"api-key": "dup", "auth_index": "idx-a"}}},
+			{"name": "g-2", "keys": []any{map[string]any{"api-key": "dup", "auth_index": "idx-a", "operator-note": "keep"}}},
+		},
+	}
+	fixture.state.mu.Unlock()
+
+	// Single-key rotation [fresh] reveals hidden g-2 and must be refused with 409.
+	writesBefore := countProviderWrites(fixture.state)
+	resp, payload := doJSON(t, fixture.client, http.MethodPut,
+		fixture.baseURL+"/omc/api/v1/management/providers/gemini-0",
+		`{"family":"gemini","name":"Rotated Solo","keys":[{"api_key":"fresh"}]}`)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("single-key PUT [fresh] = %d %s, want 409", resp.StatusCode, payload)
+	}
+	var errResp struct {
+		Code  string `json:"code"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(payload, &errResp); err != nil || errResp.Code != "provider_hidden_duplicate_conflict" || strings.TrimSpace(errResp.Error) == "" {
+		t.Fatalf("single-key PUT conflict payload = %s, want code %q", payload, "provider_hidden_duplicate_conflict")
+	}
+	if after := countProviderWrites(fixture.state); after != writesBefore {
+		t.Fatalf("refused single-key PUT mutated CPA: before=%d after=%d", writesBefore, after)
+	}
+
+	// Two-key edit [fresh, dup] places fresh at gemini-0 and appends dup at
+	// gemini-1 ahead of trailing hidden g-2, so g-2 stays hidden and PUT succeeds.
+	resp, payload = doJSON(t, fixture.client, http.MethodPut,
+		fixture.baseURL+"/omc/api/v1/management/providers/gemini-0",
+		`{"family":"gemini","name":"Two Keys","keys":[{"api_key":"fresh"},{"api_key":"dup"}]}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("two-key PUT [fresh, dup] = %d %s, want 200", resp.StatusCode, payload)
+	}
+	listResp, listPayload := getJSON(t, fixture.client, fixture.baseURL+"/omc/api/v1/management/providers?include_keys=true")
+	if listResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /providers = %d %s", listResp.StatusCode, listPayload)
+	}
+	var listed struct {
+		Providers []ProviderItemDTO `json:"providers"`
+	}
+	if err := json.Unmarshal(listPayload, &listed); err != nil {
+		t.Fatal(err)
+	}
+	var geminiRows []ProviderItemDTO
+	for _, row := range listed.Providers {
+		if row.Family == "gemini" {
+			geminiRows = append(geminiRows, row)
+		}
+	}
+	if len(geminiRows) != 2 || geminiRows[0].APIKey != "fresh" || geminiRows[1].APIKey != "dup" {
+		t.Fatalf("post two-key PUT gemini rows = %+v, want [fresh, dup]", geminiRows)
+	}
+	fixture.state.mu.Lock()
+	remaining := fixture.state.storedGroups["gemini"]
+	fixture.state.mu.Unlock()
+	wantRemaining := []map[string]any{
+		{
+			"name": "g-1",
+			"keys": []any{
+				map[string]any{"api-key": "fresh"},
+				map[string]any{"api-key": "dup"},
+			},
+		},
+		{
+			"name": "g-2",
+			"keys": []any{
+				map[string]any{"api-key": "dup", "operator-note": "keep"},
+			},
+		},
+	}
+	if !reflect.DeepEqual(remaining, wantRemaining) {
+		t.Fatalf("two-key PUT stored groups =\n got: %#v\nwant: %#v", remaining, wantRemaining)
+	}
+}
+
+func TestUpdateConfigKeyProviderMissingFamilyETagReturnsRevisionProofMissing(t *testing.T) {
+	t.Parallel()
+	for _, familyETag := range []string{"", `W/"weak-proxy-etag"`} {
+		label := "missing_etag"
+		if familyETag != "" {
+			label = "weak_etag"
+		}
+		t.Run(label, func(t *testing.T) {
+			const rawYAML = "config-version: 8\n# rev-1\n"
+			var writes int
+			cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/v8/management"+management.MANAGEMENT_V8_PROBE_ENDPOINT:
+					_, _ = w.Write([]byte("8"))
+				case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config.yaml" && r.URL.Query().Get("raw") == "true":
+					// Proxy preserved ?raw=true strong SHA-256 ETag.
+					w.Header().Set("Content-Type", "application/yaml")
+					w.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+					_, _ = w.Write([]byte(rawYAML))
+				case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/api-keys/gemini":
+					// Proxy stripped or weakened ETag on the family GET route.
+					if familyETag != "" {
+						w.Header().Set("ETag", familyETag)
+					}
+					_, _ = w.Write([]byte(`[{"name":"g-1","keys":[{"api-key":"solo","auth_index":"idx-solo"}]}]`))
+				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/"):
+					_, _ = w.Write([]byte(`[]`))
+				case r.Method == http.MethodPatch && r.URL.Path == "/v8/management/config":
+					writes++
+					_, _ = w.Write([]byte(`{"status":"ok"}`))
+				default:
+					_, _ = w.Write([]byte(`{}`))
+				}
+			}))
+			t.Cleanup(cpaServer.Close)
+
+			fixture := newProviderTestFixture(t)
+			ctx := context.Background()
+			inst, err := fixture.handler.repo.GetInstance(ctx, "default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			inst.BaseURL = cpaServer.URL
+			inst.UpdatedAt = time.Now().UTC()
+			if err := fixture.handler.repo.UpsertInstance(ctx, inst); err != nil {
+				t.Fatal(err)
+			}
+
+			resp, payload := doJSON(t, fixture.client, http.MethodPut,
+				fixture.baseURL+"/omc/api/v1/management/providers/gemini-0",
+				`{"family":"gemini","name":"Edited","priority":3,"keys":[{"api_key":""}]}`)
+			if resp.StatusCode != http.StatusBadGateway {
+				t.Fatalf("PUT with %s = %d %s, want 502", label, resp.StatusCode, payload)
+			}
+			var errResp struct {
+				Code  string `json:"code"`
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(payload, &errResp); err != nil ||
+				errResp.Code != "provider_revision_proof_missing" ||
+				strings.TrimSpace(errResp.Error) == "" {
+				t.Fatalf("PUT with %s payload = %s, want code %q and non-empty error", label, payload, "provider_revision_proof_missing")
+			}
+			if writes != 0 {
+				t.Fatalf("fail-closed write with %s reached CPA: writes=%d", label, writes)
+			}
+		})
+	}
+}
+
 func TestDeleteLastConfigKeyProviderUsesReadGuardAndPreservesHiddenGroup(t *testing.T) {
 	t.Parallel()
 
@@ -726,8 +879,16 @@ func TestDeleteLastConfigKeyProviderUsesReadGuardAndPreservesHiddenGroup(t *test
 		fixture.state.mu.Lock()
 		remaining := fixture.state.storedGroups["gemini"]
 		fixture.state.mu.Unlock()
-		if len(remaining) != 1 || remaining[0]["name"] != "g-hidden" {
-			t.Fatalf("deleting last visible key did not preserve unrelated g-hidden: %#v", remaining)
+		wantRemaining := []map[string]any{
+			{
+				"name": "g-hidden",
+				"keys": []any{
+					map[string]any{"api-key": "", "operator-note": "keep"},
+				},
+			},
+		}
+		if !reflect.DeepEqual(remaining, wantRemaining) {
+			t.Fatalf("deleting last visible key did not preserve full g-hidden:\n got: %#v\nwant: %#v", remaining, wantRemaining)
 		}
 	})
 }

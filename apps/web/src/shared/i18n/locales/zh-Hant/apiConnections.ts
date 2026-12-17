@@ -33,6 +33,7 @@ export default {
   "pro.error_duplicate_key": "同一個 API 金鑰不能重複提交",
   "pro.error_credential_exists": "該接入憑證已存在，請修改金鑰或端點",
   "pro.error_hidden_duplicate_conflict": "該憑證在 config.yaml 中存在隱藏重複項，請先刪除重複項再修改或刪除",
+  "pro.error_revision_proof_missing": "閘道回應缺少強 ETag 修訂證明，請檢查代理是否在 /v8/management/config/* 完整透傳強 ETag 後重試",
   "pro.error_stale_identity": "該接入已在閘道中發生變化，請重新整理後重試",
   "pro.error_partial_commit": "接入設定已在閘道生效，但本機中繼資料未能儲存，請重新整理後重試",
   "pro.error_metadata_unverified": "接入設定已在閘道生效，但閘道讀回結果未能確認對應憑證，請重新整理後重試",

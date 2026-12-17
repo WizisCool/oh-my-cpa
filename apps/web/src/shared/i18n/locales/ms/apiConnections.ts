@@ -33,6 +33,7 @@ export default {
   "pro.error_duplicate_key": "Kunci API yang sama tidak boleh dihantar dua kali",
   "pro.error_credential_exists": "Kelayakan ini sudah wujud; tukar kunci atau titik akhir",
   "pro.error_hidden_duplicate_conflict": "Kelayakan ini mempunyai salinan tersembunyi dalam config.yaml; alih keluar salinan tersebut sebelum mengubah atau memadamkannya",
+  "pro.error_revision_proof_missing": "Respons get laluan tidak menyertakan pengepala ETag kuat; pastikan proksi mengekalkan pengepala ETag kuat pada /v8/management/config/* dan cuba lagi",
   "pro.error_stale_identity": "Sambungan ini telah berubah dalam get laluan; muat semula dan cuba lagi",
   "pro.error_partial_commit": "Sambungan telah berubah dalam get laluan, tetapi metadata setempat tidak dapat disimpan; muat semula sebelum mencuba lagi",
   "pro.error_metadata_unverified": "Sambungan telah berubah dalam get laluan, tetapi kelayakan yang disimpan tidak dapat disahkan semasa bacaan semula; muat semula sebelum mencuba lagi",

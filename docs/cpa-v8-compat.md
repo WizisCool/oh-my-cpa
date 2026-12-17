@@ -90,7 +90,13 @@ on `/v8/management/config/config-version` while ignoring `?raw=true` (returning 
 YAML alongside the SHA-256 `ETag` of the untouched on-disk bytes), `StoredConfigYAML` requires
 a strong 64-hex SHA-256 `ETag` matching the response body bytes and refuses any missing, weak,
 or mismatched `ETag` with `ErrManagementV8Required` (`cpa_v8_required`) before saving a backup
-or sending a write.
+or sending a write. Whole-family provider writes likewise require a strong `ETag` on
+`GET /v8/management/config/api-keys/*` so the read snapshot binds to the exact `If-Match`
+revision; any reverse proxy or intermediary between OMC and CPA must preserve strong `ETag`
+headers across every `/v8/management/config/*` route (both `?raw=true` and family reads). If an
+intermediary strips or weakens the `ETag` on a family read, OMC fails closed with
+`ErrConfigRevisionProofMissing` (`provider_revision_proof_missing`) rather than misreporting
+`cpa_v8_required`.
 
 ## Read and write boundaries
 

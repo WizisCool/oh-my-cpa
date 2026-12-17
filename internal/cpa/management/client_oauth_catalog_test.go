@@ -989,7 +989,7 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndConfigETag(t *testing
 
 	// 3. Accepted write with undecodable JSON reply still evicts the cached entry,
 	// while a pre-dispatch admission refusal preserves the cache entry.
-	if _, err := clientA.StoredConfigYAML(context.Background()); err != nil {
+	if _, err := clientA.ConfigYAML(context.Background()); err != nil {
 		t.Fatalf("establish baseline config ETag failed: %v", err)
 	}
 	modelReads.Store(0)
@@ -1058,8 +1058,8 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndConfigETag(t *testing
 	// pre-write ETag observations via writeSeq, defer caching during
 	// configWriteReloadGrace so pre-reload models cannot stick under the new
 	// ETag, and resume caching once the grace window elapses.
-	if _, err := clientA.StoredConfigYAML(context.Background()); err != nil {
-		t.Fatalf("initial StoredConfigYAML failed: %v", err)
+	if _, err := clientA.ConfigYAML(context.Background()); err != nil {
+		t.Fatalf("initial ConfigYAML failed: %v", err)
 	}
 	staleReadSeq := clientA.configReadSeq()
 	clientA.invalidateCredentialModelsAfterConfigWrite(`"etag-v2"`)
@@ -1109,6 +1109,18 @@ func TestCredentialCacheInFlightInvalidationKeyIsolationAndConfigETag(t *testing
 	}
 	if !hit2 || modelReads.Load() != 1 || len(cachedPost) != 1 || cachedPost[0].ID != "post-write-clean" {
 		t.Fatalf("expected cache hit after post-grace fetch, hit=%v reads=%d models=%v", hit2, modelReads.Load(), cachedPost)
+	}
+	// StoredConfigYAML (pre-write backup read) must NOT publish its ETag into the
+	// model cache or re-arm configWriteReloadGrace on an already settled bucket.
+	if _, err := clientA.StoredConfigYAML(context.Background()); err != nil {
+		t.Fatalf("StoredConfigYAML failed: %v", err)
+	}
+	afterBackupRead, hitAfterBackup, err := clientA.cachedAuthFileModels(context.Background(), file, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hitAfterBackup || modelReads.Load() != 1 || len(afterBackupRead) != 1 || afterBackupRead[0].ID != "post-write-clean" {
+		t.Fatalf("StoredConfigYAML polluted model cache ETag or evicted bucket: hit=%v reads=%d models=%v", hitAfterBackup, modelReads.Load(), afterBackupRead)
 	}
 
 	// 5. External strong ETag transition invalidates cached models immediately,

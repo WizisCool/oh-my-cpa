@@ -496,9 +496,8 @@ func WouldAlterHiddenDuplicateProjection(family ConfigKeyFamily, list []ConfigAP
 		return false, nil
 	}
 	original := list[index]
-	if HasHiddenDuplicateTwin(family, original) &&
-		(len(replacement) == 0 || WouldRevealHiddenDuplicateTwin(family, original, replacement[0])) {
-		return true, nil
+	if len(replacement) == 0 {
+		return HasHiddenDuplicateTwin(family, original), nil
 	}
 	var snapshot *storedFamilySnapshot
 	for _, entry := range list {
@@ -507,7 +506,7 @@ func WouldAlterHiddenDuplicateProjection(family ConfigKeyFamily, list []ConfigAP
 			break
 		}
 	}
-	if !snapshot.hasHiddenEntries() || len(replacement) == 0 {
+	if !snapshot.hasHiddenEntries() {
 		return false, nil
 	}
 	candidate := make([]ConfigAPIKey, 0, len(list)+len(replacement)-1)
@@ -623,7 +622,7 @@ func (c *Client) UpdateConfigAPIKeysWithReadGuard(ctx context.Context, family Co
 		if found {
 			etag := strings.TrimSpace(meta.Header.Get("ETag"))
 			if !IsStrongETag(etag) {
-				return fmt.Errorf("%w: %s lacks a strong ETag, so the read cannot be bound to If-Match", ErrManagementV8Required, strings.Join(family.GroupsPath(), "."))
+				return fmt.Errorf("%w: %s lacks a strong ETag, so the read cannot be bound to If-Match", ErrConfigRevisionProofMissing, strings.Join(family.GroupsPath(), "."))
 			}
 			if !strings.EqualFold(etag, storedVersion) {
 				return ErrConfigChanged
@@ -717,7 +716,7 @@ func verifyPreservedWriteGuards(storedVersion string, guards []*preservedWriteGu
 			continue
 		}
 		if !IsStrongETag(guard.revision) {
-			return fmt.Errorf("%w: %s lacks a strong ETag, so the read cannot be bound to If-Match", ErrManagementV8Required, strings.Join(guard.path, "."))
+			return fmt.Errorf("%w: %s lacks a strong ETag, so the read cannot be bound to If-Match", ErrConfigRevisionProofMissing, strings.Join(guard.path, "."))
 		}
 		if !strings.EqualFold(guard.revision, storedVersion) {
 			return ErrConfigChanged
@@ -1340,7 +1339,7 @@ func (c *Client) UpdateOpenAICompatibilityWithReadGuard(ctx context.Context, ent
 		if found {
 			etag := strings.TrimSpace(meta.Header.Get("ETag"))
 			if !IsStrongETag(etag) {
-				return fmt.Errorf("%w: %s lacks a strong ETag, so the read cannot be bound to If-Match", ErrManagementV8Required, strings.Join(OPENAI_COMPATIBILITY_GROUPS_PATH, "."))
+				return fmt.Errorf("%w: %s lacks a strong ETag, so the read cannot be bound to If-Match", ErrConfigRevisionProofMissing, strings.Join(OPENAI_COMPATIBILITY_GROUPS_PATH, "."))
 			}
 			if !strings.EqualFold(etag, storedVersion) {
 				return ErrConfigChanged

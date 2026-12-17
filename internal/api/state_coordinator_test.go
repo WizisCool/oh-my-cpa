@@ -2507,7 +2507,11 @@ func TestStateCoordinatorGraceClosingPassCatchesLateReloadAndProbeOutage(t *test
 				if pauseNextLoadClaude.Load() && authIdx == "idx-mid" && claudeReadsAtMid.Add(1) == 2 {
 					pauseNextLoadClaude.Store(false)
 					close(loadClaudePaused)
-					<-resumeLoadClaude
+					select {
+					case <-resumeLoadClaude:
+					case <-request.Context().Done():
+						return
+					}
 				}
 				writer.Header().Set("Content-Type", "application/json")
 				writer.Header().Set("ETag", etag)
@@ -2654,7 +2658,11 @@ func TestStateCoordinatorGraceClosingPassCatchesLateReloadAndProbeOutage(t *test
 			if request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/config-version" &&
 				request.Header.Get("If-None-Match") == etagV1 && pauseFirstV1Probe.CompareAndSwap(true, false) {
 				close(v1ProbePaused)
-				<-releaseV1Probe
+				select {
+				case <-releaseV1Probe:
+				case <-request.Context().Done():
+					return
+				}
 				// Answer 304 for the stale v1 probe after v2 has committed.
 				writer.Header().Set("ETag", etagV1)
 				writer.WriteHeader(http.StatusNotModified)
@@ -2810,6 +2818,155 @@ func TestStateCoordinatorGraceClosingPassCatchesLateReloadAndProbeOutage(t *test
 		counting.Store(false)
 		if configVersionReqs.Load() != 1 || apiKeyReqs.Load() != 0 {
 			t.Fatalf("v2 steady-state tick did not short-circuit: configVersion=%d apiKeys=%d",
+				configVersionReqs.Load(), apiKeyReqs.Load())
+		}
+	})
+
+	t.Run("notify_during_grace_does_not_suppress_auth_index_catchup", func(t *testing.T) {
+		t.Setenv(envStateConditionalRefresh, "true")
+		var (
+			mu                sync.Mutex
+			yamlDoc           = "config-version: 8\nobservability:\n  logs:\n    debug: false\n"
+			claudeAuthIndex   = "idx-before-notify"
+			clock             = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+			counting          atomic.Bool
+			configVersionReqs atomic.Int64
+			apiKeyReqs        atomic.Int64
+		)
+		nowFn := func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return clock
+		}
+		advance := func(d time.Duration) {
+			mu.Lock()
+			clock = clock.Add(d)
+			mu.Unlock()
+		}
+
+		cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			mu.Lock()
+			doc := yamlDoc
+			authIdx := claudeAuthIndex
+			mu.Unlock()
+			etag := rawConfigYAMLTag(doc)
+			isCounting := counting.Load()
+
+			switch {
+			case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/config-version":
+				if isCounting {
+					configVersionReqs.Add(1)
+				}
+				writer.Header().Set("ETag", etag)
+				if request.Header.Get("If-None-Match") == etag {
+					writer.WriteHeader(http.StatusNotModified)
+					return
+				}
+				writer.Header().Set("Content-Type", "application/json")
+				_, _ = writer.Write([]byte("8"))
+			case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml":
+				writer.Header().Set("Content-Type", "application/yaml")
+				writer.Header().Set("ETag", etag)
+				_, _ = writer.Write([]byte(doc))
+			case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
+				writer.Header().Set("Content-Type", "application/json")
+				writer.Header().Set("ETag", etag)
+				_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
+			case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/api-keys/claude":
+				if isCounting {
+					apiKeyReqs.Add(1)
+				}
+				writer.Header().Set("Content-Type", "application/json")
+				writer.Header().Set("ETag", etag)
+				_, _ = fmt.Fprintf(writer, `[{"name":"claude-1","base-url":"https://relay.test","keys":[{"api-key":"sk-claude","auth_index":%q}]}]`, authIdx)
+			case strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/"):
+				if isCounting {
+					apiKeyReqs.Add(1)
+				}
+				writer.Header().Set("Content-Type", "application/json")
+				writer.Header().Set("ETag", etag)
+				_, _ = writer.Write([]byte(`[]`))
+			case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials":
+				writer.Header().Set("Content-Type", "application/json")
+				_, _ = writer.Write([]byte(`{"files":[]}`))
+			default:
+				writer.Header().Set("Content-Type", "application/json")
+				_, _ = writer.Write([]byte(`{}`))
+			}
+		}))
+		t.Cleanup(cpaServer.Close)
+
+		var handler *Handler
+		httpClient, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+		inst, err := repo.GetInstance(t.Context(), "default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		inst.BaseURL = cpaServer.URL
+		inst.UpdatedAt = time.Now().UTC()
+		if err := repo.UpsertInstance(t.Context(), inst); err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+			RefreshInterval: time.Hour,
+			ReloadGrace:     30 * time.Second,
+			Now:             nowFn,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+		frames := openSSEAndWaitReady(t, httpClient, baseURL)
+
+		// Saving a local preference (such as custom model icons) calls Notify,
+		// advancing SSE Version without changing BaselineGen.
+		versionBefore := handler.stateCoord.Version()
+		baselineGenBefore := handler.stateCoord.BaselineGen()
+		handler.stateCoord.Notify("preferences")
+		if handler.stateCoord.Version() <= versionBefore {
+			t.Fatalf("Notify did not advance Version: before=%d after=%d", versionBefore, handler.stateCoord.Version())
+		}
+		if handler.stateCoord.BaselineGen() != baselineGenBefore {
+			t.Fatalf("Notify unexpectedly advanced BaselineGen: before=%d after=%d", baselineGenBefore, handler.stateCoord.BaselineGen())
+		}
+		// Drain the preferences state_sync frame emitted by Notify.
+		select {
+		case frame := <-frames:
+			if frame.event != statecoord.EventStateSync {
+				t.Fatalf("expected preferences state_sync frame, got %+v", frame)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for Notify state_sync frame")
+		}
+
+		// CPA finishes async hot reload during the grace window (ETag unchanged -> 304).
+		advance(5 * time.Second)
+		mu.Lock()
+		claudeAuthIndex = "idx-after-notify"
+		mu.Unlock()
+		if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+			t.Fatalf("RefreshNow after Notify failed: %v", err)
+		}
+		if got := readHTTPStateProviderAuthIndex(t, httpClient, baseURL, "claude-0"); got != "idx-after-notify" {
+			t.Fatalf("Notify suppressed grace catchup on HTTP /management/state: got %q, want idx-after-notify", got)
+		}
+		expectStateSyncWithScopes(t, frames, "post-notify catchup")
+
+		// Post-deadline closing pass closes grace and returns to steady-state 304.
+		advance(30 * time.Second)
+		if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+			t.Fatalf("post-deadline closing RefreshNow failed: %v", err)
+		}
+		advance(5 * time.Second)
+		configVersionReqs.Store(0)
+		apiKeyReqs.Store(0)
+		counting.Store(true)
+		if err := handler.stateCoord.RefreshNow(t.Context()); err != nil {
+			t.Fatalf("steady-state RefreshNow failed: %v", err)
+		}
+		counting.Store(false)
+		if configVersionReqs.Load() != 1 || apiKeyReqs.Load() != 0 {
+			t.Fatalf("steady-state tick did not short-circuit after Notify catchup: configVersion=%d apiKeys=%d",
 				configVersionReqs.Load(), apiKeyReqs.Load())
 		}
 	})

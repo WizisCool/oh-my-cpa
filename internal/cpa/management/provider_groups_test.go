@@ -1638,6 +1638,42 @@ func TestHasHiddenDuplicateTwinIdentifiesOnlyResurrectableWinners(t *testing.T) 
 	if WouldRevealHiddenDuplicateTwin(ConfigFamilyGemini, entries[0], nonIdentity) {
 		t.Fatal("priority/excluded-models edit must not report WouldRevealHiddenDuplicateTwin=true")
 	}
+
+	// Non-empty two-key replacement [new, dup] on [g-1(dup), g-2(hidden dup)]
+	// keeps hidden g-2 shadowed behind the appended dup and must be allowed,
+	// whereas replacing with [new] alone reveals hidden g-2 and must be refused.
+	twoGroupStored := `[
+		{"name":"g-1","keys":[{"api-key":"dup","auth_index":"a"}]},
+		{"name":"g-2","keys":[{"api-key":"dup","auth_index":"a","operator-note":"keep"}]}
+	]`
+	twoEntries, err := editableConfigAPIKeysFromGroups(ConfigFamilyGemini, decodeGroups(t, twoGroupStored))
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstKey := twoEntries[0]
+	firstKey.APIKey = "fresh"
+	secondKey := ConfigAPIKey{APIKey: "dup"}
+	conflictTwoKeys, err := WouldAlterHiddenDuplicateProjection(ConfigFamilyGemini, twoEntries, 0, []ConfigAPIKey{firstKey, secondKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conflictTwoKeys {
+		t.Fatal("replacing duplicate winner with [fresh, dup] while hidden g-2 trails must not report conflict")
+	}
+	conflictSingleKey, err := WouldAlterHiddenDuplicateProjection(ConfigFamilyGemini, twoEntries, 0, []ConfigAPIKey{firstKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !conflictSingleKey {
+		t.Fatal("replacing duplicate winner with [fresh] alone must report conflict because hidden g-2 resurrects")
+	}
+	conflictEmpty, err := WouldAlterHiddenDuplicateProjection(ConfigFamilyGemini, twoEntries, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !conflictEmpty {
+		t.Fatal("empty replacement on duplicate winner must report conflict")
+	}
 }
 
 func TestOriginBackedWholeFamilyWritesRejectExternalHiddenEntryChange(t *testing.T) {
@@ -1859,8 +1895,8 @@ func TestOriginBackedWholeFamilyWritesRejectExternalHiddenEntryChange(t *testing
 							t.Fatal(err)
 						}
 						err = client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyGemini, entries)
-						if !errors.Is(err, ErrManagementV8Required) {
-							t.Fatalf("expected ErrManagementV8Required when GET ETag is %s, got %v", etagLabel, err)
+						if !errors.Is(err, ErrConfigRevisionProofMissing) || errors.Is(err, ErrManagementV8Required) {
+							t.Fatalf("expected ErrConfigRevisionProofMissing (not ErrManagementV8Required) when GET ETag is %s, got %v", etagLabel, err)
 						}
 					} else {
 						entries, err := client.EditableOpenAICompatibility(context.Background())
@@ -1868,8 +1904,8 @@ func TestOriginBackedWholeFamilyWritesRejectExternalHiddenEntryChange(t *testing
 							t.Fatal(err)
 						}
 						err = client.UpdateOpenAICompatibility(context.Background(), entries)
-						if !errors.Is(err, ErrManagementV8Required) {
-							t.Fatalf("expected ErrManagementV8Required when openai-compat GET ETag is %s, got %v", etagLabel, err)
+						if !errors.Is(err, ErrConfigRevisionProofMissing) || errors.Is(err, ErrManagementV8Required) {
+							t.Fatalf("expected ErrConfigRevisionProofMissing (not ErrManagementV8Required) when openai-compat GET ETag is %s, got %v", etagLabel, err)
 						}
 					}
 					if writes != 0 || len(backup.documents) != 0 {
@@ -1953,12 +1989,16 @@ func TestOriginBackedWholeFamilyWritesRejectExternalHiddenEntryChange(t *testing
 		}
 		apiKeys, _ := lastPatch["api-keys"].(map[string]any)
 		writtenGroups, _ := apiKeys["gemini"].([]any)
-		if len(writtenGroups) != 1 {
-			t.Fatalf("written groups = %#v, want only preserved g-hidden", writtenGroups)
+		wantWritten := []any{
+			map[string]any{
+				"name": "g-hidden",
+				"keys": []any{
+					map[string]any{"api-key": "", "operator-note": "keep-me"},
+				},
+			},
 		}
-		onlyGroup, _ := writtenGroups[0].(map[string]any)
-		if onlyGroup["name"] != "g-hidden" {
-			t.Fatalf("preserved group = %#v, want g-hidden", onlyGroup)
+		if !reflect.DeepEqual(writtenGroups, wantWritten) {
+			t.Fatalf("written groups = %#v, want full preserved g-hidden %#v", writtenGroups, wantWritten)
 		}
 	})
 
