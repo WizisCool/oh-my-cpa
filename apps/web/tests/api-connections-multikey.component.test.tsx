@@ -204,7 +204,7 @@ it('edits Codex group and per-key disable_image_generation independently without
 
     // Switching away from codex via the protocol selector hides the controls and omits both overrides.
     fireEvent.click(screen.getByRole('button', { name: 'Open Codex' }));
-    fireEvent.click(await screen.findByRole('combobox', { name: 'Driver / protocol' }));
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Protocol' }));
     fireEvent.click(await screen.findByRole('option', { name: /Anthropic Messages/i }));
     expect(document.getElementById('api-connection-policy-image-generation')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));

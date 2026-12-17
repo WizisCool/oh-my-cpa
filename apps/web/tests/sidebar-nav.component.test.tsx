@@ -19,7 +19,7 @@ let api: OmcApi;
 const MODEL_ORDER = [
   'Dashboard', 'Agent', 'Playground', 'Model Square',
   'API Connections', 'OAuth Management', 'Key Management', 'Routing',
-  'Request Events', 'Logs', 'Audit Trail',
+  'Request Records', 'Logs', 'Audit Trail',
   'Insights', 'Trends', 'Ranking', 'Model Pricing',
   'Plugin Management', 'Plugin Store',
   'Config', 'OMC Settings', 'System Information',

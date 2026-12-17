@@ -5,7 +5,7 @@ export default {
   "af.field_proxy_auth_hint": "Saved proxy credentials are masked; entering a new URL will overwrite",
   'af.enabled': 'Enabled',
   'af.disabled': 'Disabled',
-  'af.unsupported': 'The installed CPA version does not support this action. Please upgrade CLIProxyAPI.',
+  'af.unsupported': 'The installed CPA version does not support this action. Upgrade CLIProxyAPI.',
   'af.request_failed': 'CPA management request failed',
   'af.error': 'Failed to load auth files',
   'af.deleted': 'Deleted {n} auth files',

@@ -27,7 +27,20 @@ import {
   matchesInstalledState,
   validatePluginSettingsDraft,
 } from '../../src/features/plugins/components/pluginStoreLogic.ts';
-import type { PluginConfigField, PluginItem, StorePluginItem } from '../../src/shared/types/plugin.ts';
+import {
+  normalizePluginRouteSubpath,
+  PLUGIN_GENERATION_HEADER,
+  PLUGIN_SHA256_HEADER,
+  pluginScopedRouteHeaders,
+  pluginScopedRoutePath,
+  type PluginConfigField,
+  type PluginItem,
+  type StorePluginItem,
+} from '../../src/shared/types/plugin.ts';
+import {
+  isPluginRunning,
+  pluginRuntimeIdentity,
+} from '../../src/features/plugins/components/pluginRuntime.ts';
 import { test } from 'vitest';
 import { selectInstalledPluginMetadata, selectStorePluginMetadata } from '../../src/shared/types/pluginStoreMetadata.ts';
 
@@ -330,6 +343,11 @@ test('plugin config', () => {
     (['running', 'stopped'] as const).map((state) => [multiPortalPlugin, { ...multiPortalPlugin, effective_enabled: false }].filter((plugin) => matchesInstalledState(plugin, state)).length),
     [1, 1],
   );
+  // A panic-fused plugin stays loaded and switched on, yet serves nothing: it is not running.
+  const fusedPlugin = { ...multiPortalPlugin, fused: true };
+  assert.equal(isPluginRunning(fusedPlugin), false);
+  assert.equal(isPluginRunning({ ...multiPortalPlugin, fused: false }), true);
+  assert.deepEqual((['running', 'stopped'] as const).map((state) => matchesInstalledState(fusedPlugin, state)), [false, true]);
   assert.equal(storeInstallConfirmToken(entry({ id: 'deepseek-search' })), 'deepseek-search');
 
   // ── plugin system settings ─────────────────────────────────────────────────
@@ -370,4 +388,33 @@ test('plugin config', () => {
   assert.equal(pluginFieldDefaultText({ name: 'hosts', type: 'array', default: ['a', 'b'] }), '["a","b"]');
   assert.equal(pluginFieldDefaultText({ name: 'mode', type: 'string' }), undefined);
   assert.equal(pluginFieldDefaultText({ name: 'blob', type: 'string', default: 'x'.repeat(200) })?.length, 80);
+
+  // ── v8.1.29 scoped plugin routes & runtime identity helpers ────────────────
+  assert.equal(normalizePluginRouteSubpath('/v0/management/example/checkin'), '/example/checkin');
+  assert.equal(normalizePluginRouteSubpath('/example/status'), '/example/status');
+  // Strip at most one `/v0/management` prefix so nested subpaths stay intact.
+  assert.equal(normalizePluginRouteSubpath('/v0/management/v0/management/foo'), '/v0/management/foo');
+  for (const invalid of ['', '/', '/example/status/', '/example/../secret', '/ex%61mple/status', '/example:id', '/example/*', '/example/\u0085ctrl']) {
+    assert.equal(normalizePluginRouteSubpath(invalid), null, invalid);
+  }
+  assert.equal(pluginScopedRoutePath('alpha..beta', '/v0/management/dotdot/status'), '/v8/management/plugin-routes/alpha..beta/dotdot/status');
+  assert.equal(pluginScopedRoutePath('alpha', '/v0/management/v0/management/foo'), '/v8/management/plugin-routes/alpha/v0/management/foo');
+  assert.equal(pluginScopedRoutePath('../bad', '/example/status'), null);
+  assert.equal(pluginScopedRouteHeaders({ runtime_generation: undefined }), null);
+  assert.equal(pluginScopedRouteHeaders({ runtime_generation: '0' }), null);
+  assert.equal(pluginScopedRouteHeaders({ runtime_generation: '18446744073709551616' }), null);
+  const sha = 'a'.repeat(64);
+  assert.deepEqual(pluginScopedRouteHeaders({ runtime_generation: '9007199254740993', artifact_sha256: ` ${sha.toUpperCase()} ` }), {
+    [PLUGIN_GENERATION_HEADER]: '9007199254740993',
+    [PLUGIN_SHA256_HEADER]: sha,
+  });
+  assert.deepEqual(pluginScopedRouteHeaders({ runtime_generation: '18446744073709551615', artifact_sha256: 'not-hex' }), {
+    [PLUGIN_GENERATION_HEADER]: '18446744073709551615',
+  });
+
+  // The drawer's runtime identity: an older gateway reports none of it, and an explicit 0 priority is kept.
+  assert.equal(pluginRuntimeIdentity({}), undefined);
+  assert.equal(pluginRuntimeIdentity({ artifact_sha256: '' }), undefined);
+  assert.deepEqual(pluginRuntimeIdentity({ priority: 0 }), { generation: undefined, artifactSHA256: undefined, priority: 0 });
+  assert.deepEqual(pluginRuntimeIdentity({ runtime_generation: '9007199254740993', artifact_sha256: sha, priority: -3 }), { generation: '9007199254740993', artifactSHA256: sha, priority: -3 });
 });

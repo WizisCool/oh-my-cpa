@@ -1,6 +1,8 @@
 import React from 'react';
 
 import { usePreference } from '../../../shared/hooks/usePreference';
+import { useTextSize } from '../../../shared/hooks/useTextSize';
+import { TEXT } from '../../../shared/theme/typography';
 import type { DropSide } from '../../../shared/types/displayOrder';
 import { isMotionReduced } from '../../../shared/utils/motionPreference';
 import {
@@ -52,8 +54,15 @@ import {
  * Server preferences are written only after the initial read succeeds (`loaded`),
  * so a transient preference read failure never overwrites unread server state with
  * defaults; in that state controls remain usable for the current session only.
+ *
+ * Widths, folding and spare room are reckoned at the standard type scale, in which the
+ * columns are measured and the preference is stored. On the large optical tier the list is
+ * drawn at the caption step's ratio, measured widths are read back at the standard scale and a
+ * grip's travel is divided by it, so a column holds the same characters on every screen.
  */
 export function useRequestColumnLayout(isSelecting: boolean) {
+  const scale = useTextSize('caption') / TEXT.caption;
+  const scaleRef = React.useRef(scale);
   const {
     value: prefDoc,
     ready: isReady,
@@ -145,16 +154,24 @@ export function useRequestColumnLayout(isSelecting: boolean) {
 
   const refold = React.useCallback(() => {
     const width = streamWidth.current;
-    setMeasuredWidth(width);
+    const standardWidth = width === null ? null : width / scaleRef.current;
+    setMeasuredWidth(standardWidth);
+    // The stacked records follow the list's drawn width, as its container query does.
     setIsStacked(width !== null && width > 0 && width <= REQUEST_STACK_WIDTH);
-    const room = requestSpareRoom(width);
+    const room = requestSpareRoom(standardWidth);
     setSpareRoom((previous) => (
       previous.gap === room.gap && previous.padInline === room.padInline && previous.providerExtra === room.providerExtra
         ? previous
         : room
     ));
-    setFoldedKey([...foldRequestColumns(width, widthsRef.current, userHiddenRef.current)].join(' '));
+    setFoldedKey([...foldRequestColumns(standardWidth, widthsRef.current, userHiddenRef.current)].join(' '));
   }, []);
+
+  React.useLayoutEffect(() => {
+    if (scaleRef.current === scale) return;
+    scaleRef.current = scale;
+    refold();
+  }, [scale, refold]);
 
   const observer = React.useRef<ResizeObserver | null>(null);
   const streamRef = React.useCallback((node: HTMLElement | null) => {
@@ -226,15 +243,15 @@ export function useRequestColumnLayout(isSelecting: boolean) {
   // The row lays out the widths with a wide list's spare room; the widths themselves, which the
   // grips, the saved preference and an exported sheet read, stay the operator's.
   const laidOutWidths = React.useMemo(() => withSpareRoom(colWidths, spareRoom), [colWidths, spareRoom]);
-  const gridGap = spareRoom.gap;
-  const gridPadInline = spareRoom.padInline;
+  const gridGap = Math.round(spareRoom.gap * scale);
+  const gridPadInline = Math.round(spareRoom.padInline * scale);
   const gridTemplate = React.useMemo(
-    () => buildGridTemplateColumns(laidOutWidths, chrome, effectiveHiddenSet, columnOrder),
-    [laidOutWidths, chrome, effectiveHiddenSet, columnOrder],
+    () => buildGridTemplateColumns(laidOutWidths, chrome, effectiveHiddenSet, columnOrder, scale),
+    [laidOutWidths, chrome, effectiveHiddenSet, columnOrder, scale],
   );
   const gridMinWidth = React.useMemo(
-    () => computeGridMinWidth(laidOutWidths, gridGap, gridPadInline, chrome, effectiveHiddenSet),
-    [laidOutWidths, gridGap, gridPadInline, chrome, effectiveHiddenSet],
+    () => Math.round(computeGridMinWidth(laidOutWidths, spareRoom.gap, spareRoom.padInline, chrome, effectiveHiddenSet) * scale),
+    [laidOutWidths, spareRoom, chrome, effectiveHiddenSet, scale],
   );
   const resizeGrips = React.useMemo<ReadonlyMap<RequestColumnId, RequestColumnGrip>>(() => {
     const grips = new Map<RequestColumnId, RequestColumnGrip>();
@@ -258,7 +275,8 @@ export function useRequestColumnLayout(isSelecting: boolean) {
     widthsRef.current = parsed.widths;
     userHiddenRef.current = userHiddenSet;
 
-    const nextFoldedKey = [...foldRequestColumns(streamWidth.current, parsed.widths, userHiddenSet)].join(' ');
+    const width = streamWidth.current;
+    const nextFoldedKey = [...foldRequestColumns(width === null ? null : width / scaleRef.current, parsed.widths, userHiddenSet)].join(' ');
     if (nextFoldedKey !== foldedKey) {
       setFoldedKey(nextFoldedKey);
       return;
@@ -290,7 +308,8 @@ export function useRequestColumnLayout(isSelecting: boolean) {
   const resizeLimits = React.useCallback((colId: RequestColumnId) => {
     const widths = latestRef.current.widths;
     const { edges, excluded } = resizeRef.current;
-    const grip = requestColumnGrip(colId, widths, excluded, streamWidth.current);
+    const width = streamWidth.current;
+    const grip = requestColumnGrip(colId, widths, excluded, width === null ? null : width / scaleRef.current);
     return {
       width: grip.start,
       // A grip on a column's left edge widens it when it moves left.
@@ -313,7 +332,8 @@ export function useRequestColumnLayout(isSelecting: boolean) {
       setDragWidth({ colId, width: latestWidth });
 
       const onPointerMove = (moveEvent: PointerEvent) => {
-        latestWidth = Math.round(Math.min(max, Math.max(min, startWidth + direction * (moveEvent.clientX - startX))));
+        const travel = (moveEvent.clientX - startX) / scaleRef.current;
+        latestWidth = Math.round(Math.min(max, Math.max(min, startWidth + direction * travel)));
         setDragWidth({ colId, width: latestWidth });
       };
 

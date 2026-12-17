@@ -32,7 +32,7 @@ export default {
   'pricing.mode.custom': 'Tùy chỉnh',
   'pricing.mode.unpriced': 'Chưa có giá',
   'pricing.mode.legacy': 'models.dev (cũ)',
-  'pricing.mode.auto_hint': 'Khớp với giá OpenRouter theo tên (ưu tiên endpoint của nhà sản xuất hoặc đám mây được uỷ quyền) và làm mới mỗi lần đồng bộ.',
+  'pricing.mode.auto_hint': 'Khớp với giá OpenRouter theo tên (ưu tiên endpoint của nhà sản xuất hoặc đám mây được ủy quyền) và làm mới mỗi lần đồng bộ.',
   'pricing.mode.linked_hint': 'Luôn theo model OpenRouter bạn chọn, làm mới mỗi lần đồng bộ.',
   'pricing.pin_unverified': 'Liên kết chưa xác nhận',
   'pricing.mode.custom_hint': 'Dùng đơn giá bạn nhập; đồng bộ không bao giờ ghi đè.',

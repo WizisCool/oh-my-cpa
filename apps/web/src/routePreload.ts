@@ -148,7 +148,7 @@ export const ROUTE_DESCRIPTORS: readonly RouteDescriptor[] = [
   {
     path: '/usage/events',
     priority: 'high',
-    loadingBody: 'table',
+    loadingBody: 'requests',
     preloadChunk: loadUsageEventsPage,
     prefetchData: prefetchUsageEventsData,
   },

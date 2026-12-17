@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
@@ -48,6 +49,11 @@ const (
 	// omcPluginOwner is the GitHub organization that maintains OMC-Community plugins.
 	// Its registry also lists external community authors' plugins, which stay in their own accounts.
 	omcPluginOwner = "omc-community"
+	// pluginDefaultLimit bounds a declared default. The editor only shows it as the
+	// value an unset key falls back to, so an oversized one is dropped, not cut.
+	pluginDefaultLimit = 2048
+	// pluginMaxSafeInteger bounds signed integer fields to IEEE-754 safe integer precision.
+	pluginMaxSafeInteger = (1 << 53) - 1
 )
 
 var pluginLocaleKey = regexp.MustCompile(`^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$`)
@@ -62,10 +68,6 @@ type PluginConfigFieldDTO struct {
 	Default     json.RawMessage `json:"default,omitempty"`
 }
 
-// pluginDefaultLimit bounds a declared default. The editor only shows it as the
-// value an unset key falls back to, so an oversized one is dropped, not cut.
-const pluginDefaultLimit = 2048
-
 type PluginMetadataDTO struct {
 	Name    string `json:"name,omitempty"`
 	Version string `json:"version,omitempty"`
@@ -73,23 +75,43 @@ type PluginMetadataDTO struct {
 	Logo    string `json:"logo,omitempty"`
 }
 
+// PluginManagementRouteDTO is one active management route owned by a loaded plugin on CPA v8.1.29+.
+// `path` is CPA's canonical `/v0/management/<subpath>` route key; scoped invocation targets
+// `/v8/management/plugin-routes/<id>/<subpath>`.
+type PluginManagementRouteDTO struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+}
+
 type PluginItemDTO struct {
-	ID               string                 `json:"id"`
-	Path             string                 `json:"path,omitempty"`
-	Configured       bool                   `json:"configured"`
-	Registered       bool                   `json:"registered"`
-	Enabled          bool                   `json:"enabled"`
-	EffectiveEnabled bool                   `json:"effective_enabled"`
-	SupportsOAuth    bool                   `json:"supports_oauth,omitempty"`
-	OAuthProvider    string                 `json:"oauth_provider,omitempty"`
-	OAuthProviders   []string               `json:"oauth_providers,omitempty"`
-	SupportsQuota    bool                   `json:"supports_quota,omitempty"`
-	QuotaProvider    string                 `json:"quota_provider,omitempty"`
-	Pages            []PluginPageDTO        `json:"pages"`
-	Logo             string                 `json:"logo,omitempty"`
-	RepositoryURL    string                 `json:"repository_url,omitempty"`
-	ConfigFields     []PluginConfigFieldDTO `json:"config_fields"`
-	Metadata         *PluginMetadataDTO     `json:"metadata,omitempty"`
+	ID         string `json:"id"`
+	Path       string `json:"path,omitempty"`
+	Configured bool   `json:"configured"`
+	Registered bool   `json:"registered"`
+	// Priority is the plugin's runtime execution priority on CPA v8.1.29+ (`0` is preserved; omitted when unregistered or unsupported).
+	Priority *int `json:"priority,omitempty"`
+	// Fused reports whether CPA panic-fused this loaded plugin (`false` is preserved; omitted when unregistered or unsupported).
+	Fused *bool `json:"fused,omitempty"`
+	// ArtifactSHA256 is the 64-character lowercase hex SHA-256 digest of the loaded plugin artifact.
+	ArtifactSHA256 string `json:"artifact_sha256,omitempty"`
+	// RuntimeGeneration is CPA's per-process monotonic positive uint64 runtime generation,
+	// serialized as a base-10 string so JavaScript clients never lose precision above 2^53-1
+	// (omitted when unregistered or 0).
+	RuntimeGeneration string          `json:"runtime_generation,omitempty"`
+	Enabled           bool            `json:"enabled"`
+	EffectiveEnabled  bool            `json:"effective_enabled"`
+	SupportsOAuth     bool            `json:"supports_oauth,omitempty"`
+	OAuthProvider     string          `json:"oauth_provider,omitempty"`
+	OAuthProviders    []string        `json:"oauth_providers,omitempty"`
+	SupportsQuota     bool            `json:"supports_quota,omitempty"`
+	QuotaProvider     string          `json:"quota_provider,omitempty"`
+	Pages             []PluginPageDTO `json:"pages"`
+	// ManagementRoutes lists active plugin-owned management routes on CPA v8.1.29+ (empty array when disabled or fused; omitted when unregistered or unsupported).
+	ManagementRoutes *[]PluginManagementRouteDTO `json:"management_routes,omitempty"`
+	Logo             string                      `json:"logo,omitempty"`
+	RepositoryURL    string                      `json:"repository_url,omitempty"`
+	ConfigFields     []PluginConfigFieldDTO      `json:"config_fields"`
+	Metadata         *PluginMetadataDTO          `json:"metadata,omitempty"`
 	// OAuthProviderEntries carries each portal's own name and logo, so a plugin that
 	// fronts several brands does not have to show one title and one mark for all.
 	OAuthProviderEntries []PluginOAuthProviderEntryDTO `json:"oauth_provider_entries,omitempty"`
@@ -200,6 +222,10 @@ func projectPluginItem(plugin management.PluginItem) PluginItemDTO {
 		Path:                 boundedText(plugin.Path, pluginTextLimit),
 		Configured:           plugin.Configured,
 		Registered:           plugin.Registered,
+		Priority:             projectPluginPriority(plugin.Priority),
+		Fused:                projectPluginFused(plugin.Fused),
+		ArtifactSHA256:       projectPluginArtifactSHA256(plugin.ArtifactSHA256),
+		RuntimeGeneration:    projectPluginRuntimeGeneration(plugin.RuntimeGeneration),
 		Enabled:              plugin.Enabled,
 		EffectiveEnabled:     plugin.EffectiveEnabled,
 		SupportsOAuth:        plugin.SupportsOAuth,
@@ -208,12 +234,89 @@ func projectPluginItem(plugin management.PluginItem) PluginItemDTO {
 		SupportsQuota:        plugin.SupportsQuota,
 		QuotaProvider:        boundedText(plugin.QuotaProvider, pluginTextLimit),
 		Pages:                projectPluginPages(plugin),
+		ManagementRoutes:     projectPluginManagementRoutes(plugin),
 		Logo:                 pluginLogoURL(plugin),
 		RepositoryURL:        pluginRepositoryURL(repository),
 		ConfigFields:         projectPluginConfigFields(fields),
 		Metadata:             projectPluginMetadata(plugin.Metadata),
 		OAuthProviderEntries: projectPluginOAuthProviderEntries(plugin.OAuthProviderEntries),
 	}
+}
+
+func projectPluginPriority(priority *int) *int {
+	if priority == nil {
+		return nil
+	}
+	value := *priority
+	if int64(value) < -pluginMaxSafeInteger || int64(value) > pluginMaxSafeInteger {
+		return nil
+	}
+	return &value
+}
+
+func projectPluginFused(fused *bool) *bool {
+	if fused == nil {
+		return nil
+	}
+	value := *fused
+	return &value
+}
+
+func projectPluginArtifactSHA256(raw string) string {
+	normalized := strings.ToLower(strings.TrimSpace(raw))
+	if !management.IsValidPluginSHA256(normalized) {
+		return ""
+	}
+	return normalized
+}
+
+func projectPluginRuntimeGeneration(generation *management.PluginRuntimeGeneration) string {
+	if generation == nil || *generation == 0 {
+		return ""
+	}
+	return strconv.FormatUint(uint64(*generation), 10)
+}
+
+// projectPluginManagementRoutes keeps only canonical, non-reserved plugin-owned routes
+// on CPA's allowlisted HTTP methods, preserving the distinction between an omitted field
+// (unregistered plugin or pre-v8.1.29 gateway) and an explicit empty list (disabled,
+// fused, or route-less registered plugin).
+func projectPluginManagementRoutes(plugin management.PluginItem) *[]PluginManagementRouteDTO {
+	if plugin.ManagementRoutes == nil {
+		return nil
+	}
+	routes := make([]PluginManagementRouteDTO, 0, min(len(*plugin.ManagementRoutes), pluginListLimit))
+	if !plugin.EffectiveEnabled || (plugin.Fused != nil && *plugin.Fused) {
+		return &routes
+	}
+	seen := make(map[string]bool, min(len(*plugin.ManagementRoutes), pluginListLimit))
+	for _, route := range *plugin.ManagementRoutes {
+		if len(routes) >= pluginListLimit {
+			break
+		}
+		method := strings.ToUpper(strings.TrimSpace(route.Method))
+		if !management.IsScopedPluginRouteMethodAllowed(method) {
+			continue
+		}
+		routePath := strings.TrimSpace(route.Path)
+		if len(routePath) > pluginTextLimit || !strings.HasPrefix(routePath, management.PluginRoutePrefix) {
+			continue
+		}
+		subpath := "/" + strings.TrimPrefix(routePath, management.PluginRoutePrefix)
+		if !management.IsWireSafeScopedPluginSubpath(subpath) || management.IsReservedPluginManagementRoute(method, routePath) {
+			continue
+		}
+		key := method + " " + routePath
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		routes = append(routes, PluginManagementRouteDTO{
+			Method: method,
+			Path:   routePath,
+		})
+	}
+	return &routes
 }
 
 // Login identifiers must not be truncated into a different upstream identity.

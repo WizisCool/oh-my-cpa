@@ -72,7 +72,7 @@ export default {
   'trends.quota.projected_exhaust': 'Dự kiến chạm giới hạn lúc {at}',
   'trends.quota.exhaust_marker': 'Giới hạn {at}',
   'trends.quota.open_credentials': 'Mở quản lý OAuth',
-  'trends.quota.chart_role': 'Biểu đồ xu hướng hạn mức',
+  'trends.quota.chart_role': 'Biểu đồ xu hướng hạn mức gói thuê bao',
   'trends.quota.chart_label': 'Xu hướng hạn mức {window} của {name}; dùng phím mũi tên để di chuyển',
   'trends.quota.measured': 'Đo được',
   'trends.quota.forecast': 'Dự kiến',
@@ -85,7 +85,7 @@ export default {
   'trends.quota.cycle_actual': 'Đã dùng',
   'trends.quota.cycle_full': 'Quy đổi cả cửa sổ',
   'trends.quota.cycle_current': 'Chu kỳ hiện tại',
-  'trends.quota.current_net': '{value} token thuần trong chu kỳ này',
+  'trends.quota.current_net': '{value} token ròng trong chu kỳ này',
   'trends.quota.current_requests': '{n} request',
   'trends.quota.observed': 'Ghi nhận lúc {at}',
   'trends.quota.empty': 'Chưa có hạn mức gói thuê bao để dự báo',
@@ -96,7 +96,7 @@ export default {
   'trends.quota.stale_notice': 'Đang hiển thị số liệu ghi nhận lúc {at}; dự báo sẽ tiếp tục khi làm mới hạn mức thành công.',
   'trends.quota.cpa_unreachable_notice': 'Không kết nối được CPA. Đang hiển thị số liệu ghi nhận lúc {at}; dự báo sẽ tiếp tục khi kết nối khôi phục.',
   'trends.quota.cpa_unreachable_empty_notice': 'Không kết nối được CPA. Chưa thể đọc hạn mức gói thuê bao cho đến khi kết nối khôi phục.',
-  'trends.quota.approximate_hint': 'Ước tính từ dữ liệu sử dụng gộp theo 15 phút',
+  'trends.quota.approximate_hint': 'Ước tính từ dữ liệu sử dụng suy diễn',
   'trends.quota.physical_unavailable': 'Hạn mức tính năng không được theo dõi theo từng request',
 
   'trends.window.demo_reset': 'Đặt lại khoảng thời gian và bộ lọc',
@@ -187,5 +187,5 @@ export default {
   'trends.stability.drawer.unassigned_unfilterable': 'Không thể lọc bản ghi chưa gán theo thông tin xác thực',
   'trends.stability.drawer.unfilterable': 'Định danh này đã bị ẩn nên không thể đối chiếu với bản ghi request',
   'trends.stability.drawer.lookup_unavailable': 'Không thể truy vấn bản ghi request phù hợp cho phạm vi này',
-  'trends.stability.drawer.more_in_requests': 'Đang hiển thị {n} bản ghi mới nhất; mở Bản ghi request để xem toàn bộ.',
+  'trends.stability.drawer.more_in_requests': 'Đang hiển thị {n} bản ghi mới nhất; mở bản ghi request để xem toàn bộ.',
 } satisfies Translation<typeof source>;

@@ -2,7 +2,7 @@ import type { Translation } from '../../catalog';
 import type source from '../zh/logs';
 
 export default {
-  "logs.tab_tail": "Ekor hidup",
+  "logs.tab_tail": "Log langsung",
   "logs.tab_errors": "Fail log ralat",
   "logs.search_placeholder": "Cari baris yang dimuatkan",
   "logs.pause": "Jeda muat semula",
@@ -11,7 +11,7 @@ export default {
   "logs.retry": "Cuba semula",
   "logs.clear": "Kosongkan log",
   "logs.clear_hint": "Potong fail log CPA",
-  "logs.clear_confirm": "Sahkan jelas",
+  "logs.clear_confirm": "Sahkan kosongkan",
   "logs.clear_success": "Log berjaya dibersihkan",
   "logs.clear_failed": "Gagal mengosongkan log: {err}",
   "logs.auth_failed": "Pengesahan pengurusan CPA gagal",
@@ -50,12 +50,12 @@ export default {
   "logs.viewer_failed": "Fail log tidak dapat dibaca",
   "logs.viewer_too_large": "Fail melebihi {limit}; muat turun untuk membacanya",
   "logs.viewer_empty": "Fail ini kosong",
-  "logs.source_cpa": "Get laluan CPA",
+  "logs.source_cpa": "Gerbang CPA",
   "logs.source_service": "Perkhidmatan OMC",
   "logs.service_counts": "{shown} daripada {total} rekod",
   "logs.service_retention": "{capacity} terkini disimpan dalam memori sejak {since}",
   "logs.service_gap": "Sesetengah rekod terdahulu ditimpa sebelum dibaca",
-  "logs.service_off": "Pelayan ini tidak menyimpan salinan lognya; baca stderr bekas",
+  "logs.service_off": "Pelayan ini tidak menyimpan salinan lognya; baca stderr kontena",
   "logs.service_empty": "Belum ada rekod log perkhidmatan",
   "logs.service_search": "Cari mesej dan medan",
   "logs.service_failed": "Tidak dapat membaca log perkhidmatan",

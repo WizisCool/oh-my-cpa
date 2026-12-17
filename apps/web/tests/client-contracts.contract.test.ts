@@ -431,3 +431,103 @@ describe('warmup contract', () => {
     }
   });
 });
+
+describe('plugin scoped route contract', () => {
+  it('resolves equivalent targets across v8 and legacy entries, preserves target plugin ownership and 64-bit generations, keeps plugin 401 separate from sign-out, and accepts non-JSON/empty responses', async () => {
+    vi.stubGlobal('window', { __OMCPA_CONFIG__: { basePath: '/omc' } });
+    const sha = 'b'.repeat(64);
+    const largeGen = '9007199254740993'; // Number.MAX_SAFE_INTEGER + 2
+    const v8Plugin = { id: 'alpha', runtime_generation: largeGen, artifact_sha256: sha };
+    const legacyPlugin = { id: 'alpha' };
+
+    const calls: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
+    const responses: Response[] = [
+      new Response(JSON.stringify({ ok: 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      new Response('plain-ok', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }),
+      new Response(null, { status: 200 }),
+      new Response('', { status: 200 }),
+      new Response(JSON.stringify({ nested: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      new Response(JSON.stringify({ legacy: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      new Response(JSON.stringify({ legacy: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      new Response(JSON.stringify({ legacy: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      new Response(JSON.stringify({ legacy: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      new Response(JSON.stringify({ error: 'plugin token expired' }), { status: 401, headers: { 'Content-Type': 'application/json' } }),
+    ];
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      calls.push({
+        url: input,
+        method: init?.method ?? 'GET',
+        headers: (init?.headers as Record<string, string>) ?? {},
+      });
+      return responses.shift()!;
+    }));
+
+    const unauthorizedHandler = vi.fn();
+    setUnauthorizedHandler(unauthorizedHandler);
+
+    // Both /example/status and /v0/management/example/status select the exact same v8 scoped target
+    // and preserve 64-bit runtime_generation above Number.MAX_SAFE_INTEGER without rounding.
+    expect(await api.invokePluginRoute<{ ok: number }>(v8Plugin, 'GET', '/example/status')).toEqual({ ok: 1 });
+    expect(await api.invokePluginRoute<string>(v8Plugin, 'POST', '/v0/management/example/status', {
+      headers: { 'x-cpa-plugin-generation': '99' },
+      query: '?',
+    })).toBe('plain-ok');
+    // HEAD and empty 200 responses resolve cleanly without JSON parse errors.
+    expect(await api.invokePluginRoute<void>(v8Plugin, 'HEAD', '/example/status')).toBeUndefined();
+    expect(await api.invokePluginRoute<void>(v8Plugin, 'POST', '/example/status')).toBeUndefined();
+    // Single-pass prefix stripping: nested `/v0/management/v0/management/foo` strips only the outer prefix.
+    expect(await api.invokePluginRoute<{ nested: boolean }>(v8Plugin, 'GET', '/v0/management/v0/management/foo')).toEqual({ nested: true });
+
+    // Legacy fallback (omitted runtime_generation) targets /v0/management<subpath> AND preserves X-OMC-Plugin-ID
+    // so v8 gateways still bind ownership to the selected plugin rather than another plugin sharing the path.
+    expect(await api.invokePluginRoute(legacyPlugin, 'GET', '/example/status')).toEqual({ legacy: true });
+    expect(await api.invokePluginRoute(legacyPlugin, 'GET', '/v0/management/example/status')).toEqual({ legacy: true });
+    expect(await api.invokePluginRoute(legacyPlugin, 'GET', '/example/status', {
+      headers: { 'x-omc-plugin-id': 'explicit-owner' },
+    })).toEqual({ legacy: true });
+    // Blank or whitespace-only owner headers must not suppress the selected plugin ID on legacy fallback.
+    expect(await api.invokePluginRoute(legacyPlugin, 'GET', '/example/status', {
+      headers: { 'x-omc-plugin-id': '   ' },
+    })).toEqual({ legacy: true });
+
+    // A plugin-returned 401 rejects with ApiError(401) without signing out the console session.
+    await expect(api.invokePluginRoute(v8Plugin, 'GET', '/example/status')).rejects.toMatchObject({
+      constructor: ApiError,
+      status: 401,
+    });
+    expect(unauthorizedHandler).not.toHaveBeenCalled();
+
+    // Invalid or empty plugin ID throws on BOTH v8 and legacy fallback paths instead of silently dropping ownership.
+    await expect(
+      api.invokePluginRoute({ id: '../evil', runtime_generation: largeGen }, 'GET', '/example/status'),
+    ).rejects.toThrow('Invalid plugin ID');
+    await expect(
+      api.invokePluginRoute({ id: '../evil' }, 'GET', '/example/status'),
+    ).rejects.toThrow('Invalid plugin ID');
+    await expect(
+      api.invokePluginRoute({ id: '' }, 'GET', '/example/status'),
+    ).rejects.toThrow('Invalid plugin ID');
+
+    expect(calls[0]!.url).toBe('/omc/api/v1/plugin-host/v8/management/plugin-routes/alpha/example/status');
+    expect(calls[0]!.headers['X-CPA-Plugin-Generation']).toBe(largeGen);
+    expect(calls[0]!.headers['X-CPA-Plugin-SHA256']).toBe(sha);
+    expect(calls[0]!.headers['X-OMC-Plugin-ID']).toBeUndefined();
+
+    expect(calls[1]!.url).toBe('/omc/api/v1/plugin-host/v8/management/plugin-routes/alpha/example/status');
+    expect(calls[1]!.headers['x-cpa-plugin-generation']).toBe('99');
+    expect(calls[1]!.headers['X-CPA-Plugin-Generation']).toBeUndefined();
+    expect(calls[1]!.headers['X-CPA-Plugin-SHA256']).toBe(sha);
+
+    expect(calls[4]!.url).toBe('/omc/api/v1/plugin-host/v8/management/plugin-routes/alpha/v0/management/foo');
+
+    expect(calls[5]!.url).toBe('/omc/api/v1/plugin-host/v0/management/example/status');
+    expect(calls[5]!.headers['X-CPA-Plugin-Generation']).toBeUndefined();
+    expect(calls[5]!.headers['X-OMC-Plugin-ID']).toBe('alpha');
+    expect(calls[6]!.url).toBe('/omc/api/v1/plugin-host/v0/management/example/status');
+    expect(calls[6]!.headers['X-OMC-Plugin-ID']).toBe('alpha');
+    expect(calls[7]!.headers['x-omc-plugin-id']).toBe('explicit-owner');
+    expect(calls[7]!.headers['X-OMC-Plugin-ID']).toBeUndefined();
+    expect(calls[8]!.headers['X-OMC-Plugin-ID']).toBe('alpha');
+    expect(calls[8]!.headers['x-omc-plugin-id']).toBeUndefined();
+  });
+});

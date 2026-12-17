@@ -188,7 +188,7 @@ export default {
   'dash.receipt.tokens_cache_read': 'Cache read',
   'dash.receipt.cache_rate': 'Cache hit rate',
   'dash.receipt.unpriced': '{n} requests have no price',
-  'dash.receipt.items_unavailable': 'Itemised lines could not be read',
+  'dash.receipt.items_unavailable': 'Itemized lines could not be read',
   'dash.receipt.copy': 'Copy image',
   'dash.receipt.download': 'Export image',
   'dash.receipt.copied': 'Receipt image copied',

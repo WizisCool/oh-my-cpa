@@ -233,8 +233,8 @@ func newUpstreamState(now time.Time) *upstreamState {
 	yamlSum := sha256.Sum256([]byte(renderedYAML))
 	configETag := `"` + hex.EncodeToString(yamlSum[:]) + `"`
 	plugins := make([]map[string]any, 0, len(pluginCatalog()))
-	for _, plugin := range pluginCatalog() {
-		plugins = append(plugins, map[string]any{
+	for index, plugin := range pluginCatalog() {
+		entry := map[string]any{
 			"id":                plugin.id,
 			"path":              "plugins/" + plugin.id + ".so",
 			"configured":        plugin.isConfigured,
@@ -251,7 +251,20 @@ func newUpstreamState(now time.Time) *upstreamState {
 				"name": plugin.name, "version": plugin.version, "author": plugin.author,
 				"github_repository": plugin.repository, "logo": plugin.logo, "config_fields": plugin.configFields,
 			},
-		})
+		}
+		if plugin.isRegistered {
+			priority := 0
+			if configuredPriority, ok := plugin.config["priority"].(int); ok {
+				priority = configuredPriority
+			}
+			digest := sha256.Sum256([]byte("omc-demo-plugin:" + plugin.id + ":" + plugin.version))
+			entry["priority"] = priority
+			entry["fused"] = false
+			entry["artifact_sha256"] = hex.EncodeToString(digest[:])
+			entry["runtime_generation"] = uint64(101 + index)
+			entry["management_routes"] = []any{}
+		}
+		plugins = append(plugins, entry)
 	}
 	installed := make(map[string]pluginEntry, len(pluginCatalog()))
 	for _, plugin := range pluginCatalog() {
@@ -481,7 +494,7 @@ func (u *Upstream) refuse(writer http.ResponseWriter, request *http.Request, pat
 	if request.Method == http.MethodGet || request.Method == http.MethodHead {
 		// Reads that hand back raw credential or log bytes, and the sign-in endpoint a
 		// caller reaches with a GET even though it starts an OAuth exchange.
-		if path == "/credentials/download" || strings.HasPrefix(path, "/observability/logs/errors/") || path == "/oauth/auth-url" {
+		if path == "/credentials/download" || strings.HasPrefix(path, "/observability/logs/errors/") || path == "/oauth/auth-url" || path == "/plugin-routes" || strings.HasPrefix(path, "/plugin-routes/") {
 			return refuseDemo(writer)
 		}
 		return false

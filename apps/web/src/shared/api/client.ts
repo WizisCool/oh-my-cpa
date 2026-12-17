@@ -85,14 +85,22 @@ import {
   ReleaseProduct,
   DataRetentionResponse,
 } from '../types/system';
-import type {
-  PluginConfigResponse,
-  PluginDeleteResponse,
-  PluginInstallResponse,
-  PluginSettings,
-  PluginSettingsUpdate,
-  PluginsResponse,
-  PluginStoreResponse,
+import {
+  formatPluginScopedRoutePath,
+  isValidPluginId,
+  normalizePluginRouteSubpath,
+  PLUGIN_LEGACY_MANAGEMENT_PREFIX,
+  PLUGIN_OWNER_HEADER,
+  pluginScopedRouteHeaders,
+  type PluginConfigResponse,
+  type PluginDeleteResponse,
+  type PluginInstallResponse,
+  type PluginItem,
+  type PluginManagementRouteMethod,
+  type PluginSettings,
+  type PluginSettingsUpdate,
+  type PluginsResponse,
+  type PluginStoreResponse,
 } from '../types/plugin';
 import type {
   PricingAttention,
@@ -389,7 +397,11 @@ export function recordProviderLayoutRevision(keys: Iterable<string> | 'all', rev
   }
 }
 
-export async function requestResponse(path: string, options: RequestInit = {}): Promise<Response> {
+export async function requestResponse(
+  path: string,
+  options: RequestInit = {},
+  behavior?: { handleUnauthorized?: boolean },
+): Promise<Response> {
   const { apiBaseUrl } = getAppConfig();
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   const authBaseUrl = `${apiRoot()}/api/auth`;
@@ -449,7 +461,7 @@ export async function requestResponse(path: string, options: RequestInit = {}): 
   }
   if (!response.ok) {
     const error = await readError(response);
-    if (response.status === 401) unauthorizedHandler?.();
+    if (response.status === 401 && behavior?.handleUnauthorized !== false) unauthorizedHandler?.();
     throw new ApiError(error.message, response.status, error.data, error.demoBlocked);
   }
   // Sandbox-handled mutations persist in the visitor's browser session; only server-side
@@ -1507,6 +1519,95 @@ export const api = {
   // Plugins
   async getPlugins(): Promise<PluginsResponse> {
     return request<PluginsResponse>('/management/plugins', { method: 'GET' });
+  },
+
+  /**
+   * Invokes a plugin-owned management route through Plugin Host, preferring CPA
+   * v8.1.29+'s scoped `/v8/management/plugin-routes/<id>/<subpath>` endpoint with
+   * `runtime_generation` and `artifact_sha256` assertions from the plugin's v8 entry,
+   * and falling back to `/v0/management<subpath>` (preserving `X-OMC-Plugin-ID` for
+   * owner binding on v8 gateways) when runtime generation is unavailable.
+   *
+   * Plugin `401` responses are kept separate from console session expiry, and empty,
+   * `HEAD`, or non-JSON success responses are returned without failing JSON decoding.
+   */
+  async invokePluginRoute<T = unknown>(
+    plugin: Pick<PluginItem, 'id' | 'runtime_generation' | 'artifact_sha256'>,
+    method: PluginManagementRouteMethod,
+    routeOrSubpath: string,
+    options: { query?: string; body?: BodyInit; headers?: Record<string, string>; signal?: AbortSignal } = {},
+  ): Promise<T> {
+    const subpath = normalizePluginRouteSubpath(routeOrSubpath);
+    if (!subpath) {
+      throw new Error('Invalid plugin management route path');
+    }
+    const pluginId = plugin.id?.trim() ?? '';
+    if (!pluginId || !isValidPluginId(pluginId)) {
+      throw new Error('Invalid plugin ID');
+    }
+    const scopedHeaders = pluginScopedRouteHeaders(plugin);
+    let hostTarget: string;
+    if (scopedHeaders) {
+      const scopedTarget = formatPluginScopedRoutePath(pluginId, subpath);
+      if (!scopedTarget) {
+        throw new Error('Invalid plugin ID');
+      }
+      hostTarget = scopedTarget;
+    } else {
+      hostTarget = `${PLUGIN_LEGACY_MANAGEMENT_PREFIX}${subpath}`;
+    }
+    const ownerHeaderLower = PLUGIN_OWNER_HEADER.toLowerCase();
+    const scopedHeaderNames = new Set(Object.keys(scopedHeaders ?? {}).map((key) => key.toLowerCase()));
+    const headers: Record<string, string> = {};
+    const seenHeaderNames = new Set<string>();
+    for (const [key, value] of Object.entries(options.headers ?? {})) {
+      const lower = key.toLowerCase();
+      if ((lower === ownerHeaderLower || scopedHeaderNames.has(lower)) && value.trim() === '') {
+        continue;
+      }
+      headers[key] = value;
+      seenHeaderNames.add(lower);
+    }
+    if (scopedHeaders) {
+      for (const [key, value] of Object.entries(scopedHeaders)) {
+        if (!seenHeaderNames.has(key.toLowerCase())) {
+          headers[key] = value;
+        }
+      }
+    } else if (!seenHeaderNames.has(ownerHeaderLower)) {
+      headers[PLUGIN_OWNER_HEADER] = pluginId;
+    }
+    const rawQuery = options.query?.replace(/^\?/, '') ?? '';
+    const search = rawQuery ? `?${rawQuery}` : '';
+    const response = await requestResponse(
+      `/plugin-host${hostTarget}${search}`,
+      {
+        method,
+        body: options.body,
+        headers,
+        signal: options.signal,
+      },
+      { handleUnauthorized: false },
+    );
+    if (method === 'HEAD' || response.status === 204 || response.status === 205) {
+      return undefined as T;
+    }
+    const text = await response.text();
+    if (!text) {
+      return undefined as T;
+    }
+    const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+    if (contentType.includes('application/json') || contentType.includes('+json')) {
+      return JSON.parse(text) as T;
+    }
+    if (!contentType) {
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        return text as T;
+      }
+    }
+    return text as T;
   },
 
   /**

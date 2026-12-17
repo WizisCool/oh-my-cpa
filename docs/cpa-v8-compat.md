@@ -32,6 +32,28 @@ not by inventing data when a field is absent.
 
 Plugin login discovery follows the identifiers declared in the installed-plugin list,
 bounded by the [plugin DTO projection](../internal/api/management_plugin_projection.go).
+On CPA v8.1.29 and later, registered entries in `/v8/management/plugins` also report
+runtime `priority`, `fused` state, 64-character hex `artifact_sha256`, monotonic positive
+uint64 `runtime_generation` (projected as a base-10 string in OMC's DTO so JavaScript clients
+preserve 64-bit precision), and active `management_routes` (`method` + `/v0/management/<subpath>`,
+empty when disabled or panic-fused, omitted when unregistered or unsupported). OMC projects
+these fields with strict format, wire-safe path, and method-scoped reserved-path checks while
+preserving explicit `0`, `false` and `[]` distinct from absent fields on older gateways.
+Automatic upgrades from non-reserved `/v0/management/<subpath>` calls to scoped
+`/v8/management/plugin-routes/<id>/<subpath>` fail closed whenever explicit
+`X-CPA-Plugin-Generation`/`X-CPA-Plugin-SHA256` assertion headers cannot be enforced (including
+reserved core routes, non-wire-safe paths, or gateways lacking v8 runtime identity), whenever a
+v8 gateway attributes a wire-safe call to a plugin (via `X-OMC-Plugin-ID`, same-origin `Referer`,
+declared `management_routes`, `/plugins/<id>` path hint, or a leading segment matching a listed
+plugin ID) whose target is missing, fused, disabled, or lacks a valid `runtime_generation`, or
+when `/v8/management/plugins` fails with a transient `5xx` error. Because automatic upgrades bind
+hosted plugin pages to their own plugin ID by default, cross-plugin calls from a hosted page must
+target the destination's scoped `/v8/management/plugin-routes/<id>/<subpath>` route or pass an
+explicit `X-OMC-Plugin-ID` header. Unscoped `/v0/management/<subpath>` passthrough continues
+only when no assertion headers are supplied and either the route is a reserved core path, the
+gateway lacks v8 runtime identity (`404`/`405`/`501` or absent identity fields), the legacy path
+is not wire-safe for scoped dispatch, or on a v8 gateway the request is completely unattributed
+to any plugin.
 The [shared identity resolver](../apps/web/src/shared/types/pluginOAuthProviders.ts) distinguishes
 login entries from their owning plugin's credential identity and branding, while retaining
 older single-entry declarations. A plugin that publishes `oauth_provider_entries` names
@@ -133,12 +155,15 @@ finishing beyond 30 seconds still converge automatically. The credential model c
 strong ETag write or transition to reduce the risk of pre-reload model membership sticking
 under the new ETag; a pre-reload request that finishes after the 30-second window expires can
 still be cached under the new ETag for the regular 30–45 minute TTL. Automatic fallback to a
-single `GET /v8/management/config.yaml` revision check per tick occurs when a gateway omits or
-weakens strong ETags, answers a conditional probe with `404`, `405` or `501`, or returns a
-non-`200`/`304` `2xx` or non-`8` probe response; other HTTP errors—including an intermediary
-proxy rejecting `If-None-Match` with `412`—propagate as refresh errors rather than falling
-back to YAML reads, and operators behind such proxies can manually disable conditional probing
-by setting `OMCPA_STATE_CONDITIONAL_REFRESH=false`. A changed baseline replaces the
+single `GET /v8/management/config.yaml` revision check per tick occurs when the baseline lacks a
+strong `ETag`, a `200` probe omits or weakens its strong `ETag` (or a `304` response carries a
+weak or mismatched `ETag`—when OMC already holds a strong baseline `ETag`, a conditional `304`
+without an `ETag` header is treated as reliable and does not fall back to YAML), the gateway
+answers a conditional probe with `404`, `405` or `501`, or it returns a non-`200`/`304` `2xx` or
+non-`8` probe response; other HTTP errors—including an intermediary proxy rejecting
+`If-None-Match` with `412`—propagate as refresh errors rather than falling back to YAML reads,
+and operators behind such proxies can manually disable conditional probing by setting
+`OMCPA_STATE_CONDITIONAL_REFRESH=false`. A changed baseline replaces the
 full in-memory projection before connected consoles are notified; failed reads retain the
 last successful baseline and are retried. Pending batches validate their baseline before
 their first write, and a stale batch reports a conflict and reloads upstream state.

@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { makeT, useI18n, type Lang } from '../src/shared/i18n';
 import { PluginStorePanel } from '../src/features/plugins/components/PluginStorePanel';
 import { InstalledPluginsPanel } from '../src/features/plugins/components/InstalledPluginsPanel';
+import { PluginConfigDrawer } from '../src/features/plugins/components/PluginConfigDrawer';
 import { storeListingsByPluginId } from '../src/features/plugins/components/pluginStoreLogic';
 import type { PluginItem, PluginStoreResponse, StorePluginItem } from '../src/shared/types/plugin';
 import { installOmcApi, json } from './support/omcApi';
@@ -499,4 +500,85 @@ it('lands a registry too long to glide without dealing its cards', async () => {
   fireEvent.click(await screen.findByRole('button', { name: new RegExp(t('plugin.section_more')) }));
   await waitFor(() => expect(container.querySelectorAll('[data-plugin-id]')).toHaveLength(FILTER_GLIDING_LIMIT + 1));
   expect([...container.querySelectorAll<HTMLElement>('[data-plugin-id]')].some((card) => card.style.getPropertyValue('--deal-order') !== '')).toBe(false);
+});
+
+it('marks a fused plugin in its card state and keeps it out of the running filter', async () => {
+  const t = makeT('en');
+  installOmcApi();
+  const fused: PluginItem = { ...installed, id: 'fused-plugin', fused: true, metadata: { name: 'Fused plugin' } };
+  const healthy: PluginItem = { ...installed, fused: false };
+  const { container } = renderWithOmc(
+    <InstalledPluginsPanel plugins={[healthy, fused]} catalog={new Map()} isLoading={false} isPluginSystemEnabled isDemo={false} onConfigure={() => {}} onBrowseStore={() => {}} onOpenSettings={() => {}} onCheckUpdates={async () => {}} isCheckingUpdates={false} />,
+  );
+  const fusedCard = await waitFor(() => container.querySelector<HTMLElement>('[data-plugin-id="fused-plugin"]')!);
+  const healthyCard = container.querySelector<HTMLElement>(`[data-plugin-id="${installed.id}"]`)!;
+  // Only the exception takes its tone's ink; the healthy card stays quiet, and the fused trigger is keyboard-reachable.
+  const fusedStatus = within(fusedCard).getByText(t('plugin.state_fused')).closest<HTMLElement>('.status-label');
+  expect(fusedStatus?.classList.contains('is-danger')).toBe(true);
+  expect(fusedStatus?.getAttribute('tabindex')).toBe('0');
+  expect(within(healthyCard).getByText(t('plugin.state_running')).closest('.status-label')?.classList.contains('is-success')).toBe(true);
+  fireEvent.click(screen.getByRole('radio', { name: `${t('plugin.filter_running')} 1` }));
+  await waitFor(() => expect(container.querySelector('[data-plugin-id="fused-plugin"]')).toBeNull());
+  expect(container.querySelector(`[data-plugin-id="${installed.id}"]`)).not.toBeNull();
+  fireEvent.click(screen.getByRole('radio', { name: `${t('plugin.filter_stopped')} 1` }));
+  await waitFor(() => expect(container.querySelector('[data-plugin-id="fused-plugin"]')).not.toBeNull());
+});
+
+it('shows the loaded copy\'s identity and routes in the drawer, copies full values, and leaves them out on older gateways', async () => {
+  const t = makeT('en');
+  const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  const server = installOmcApi();
+  server.on('GET', `/management/plugins/${installed.id}/config`, () => ({ config: { enabled: true } }));
+  const v8: PluginItem = {
+    ...installed,
+    fused: false,
+    priority: 0,
+    runtime_generation: '9007199254740993',
+    artifact_sha256: digest,
+    management_routes: [
+      { method: 'GET', path: '/v0/management/stable-plugin/status' },
+      { method: 'DELETE', path: '/v0/management/stable-plugin/cache' },
+    ],
+  };
+  let show: (plugin: PluginItem) => void = () => {};
+  function Drawer() {
+    const [plugin, setPlugin] = React.useState(v8);
+    show = setPlugin;
+    return <PluginConfigDrawer plugin={plugin} isPluginSystemEnabled isDemo={false} onClose={() => {}} />;
+  }
+  renderWithOmc(<Drawer />, { route: '/plugins' });
+  const runtime = await waitFor(() => screen.getByRole('dialog').querySelector<HTMLElement>('[data-plugin-runtime]')!);
+  expect(within(runtime).getByText('9007199254740993')).toBeTruthy();
+  // The digest reads as its first twelve digits (keyboard-focusable for the full tooltip); the copy takes all sixty-four.
+  const digestTrigger = within(runtime).getByText(`${digest.slice(0, 12)}\u2026`);
+  expect(digestTrigger).toBeTruthy();
+  expect(digestTrigger.getAttribute('tabindex')).toBe('0');
+  expect(within(runtime).queryByText(digest)).toBeNull();
+  // An explicit 0 priority is a reading, not an absence.
+  expect(within(runtime).getByText(t('plugin.runtime_priority')).closest('.fact-list-row')?.textContent).toContain('0');
+  fireEvent.click(within(runtime).getByRole('button', { name: t('plugin.runtime_artifact_copy') }));
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(digest));
+  fireEvent.click(within(runtime).getByRole('button', { name: t('plugin.runtime_generation_copy') }));
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('9007199254740993'));
+  const routes = within(runtime).getByRole('list', { name: new RegExp(t('plugin.routes_heading')) });
+  const rows = within(routes).getAllByRole('listitem');
+  expect(rows.map((row) => row.textContent)).toEqual(['GET/v0/management/stable-plugin/status', 'DELETE/v0/management/stable-plugin/cache']);
+  // Route paths wrap directly instead of hiding behind hover-only overflow truncation.
+  expect(within(rows[0]!).getByText('/v0/management/stable-plugin/status').hasAttribute('data-tip-overflow')).toBe(false);
+  fireEvent.click(within(rows[1]!).getByRole('button', { name: t('plugin.routes_copy') }));
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('/v0/management/stable-plugin/cache'));
+
+  // A fused plugin serves no routes; the drawer says so once, and the head carries the state.
+  act(() => show({ ...v8, fused: true, management_routes: [] }));
+  await waitFor(() => expect(within(runtime).getByText(t('plugin.routes_empty'))).toBeTruthy());
+  expect(within(runtime).queryByRole('list')).toBeNull();
+  expect(within(runtime).queryByText(t('plugin.state_fused'))).toBeNull();
+  expect(within(screen.getByRole('dialog').querySelector<HTMLElement>('[data-plugin-config-identity]')!).getByText(t('plugin.state_fused'))).toBeTruthy();
+
+  // An older gateway reports none of it: no empty section stands in for it.
+  act(() => show(installed));
+  await waitFor(() => expect(screen.getByRole('dialog').querySelector('[data-plugin-runtime]')).toBeNull());
+  Reflect.deleteProperty(navigator, 'clipboard');
 });

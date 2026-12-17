@@ -69,30 +69,60 @@ about the blends between them.
 
 ## Page frame
 
-Every page and the top bar stand on one frame inside the panel: a gutter that grows with the
-window, from 32px on a laptop to 48px on a 2K screen (`--page-gutter`), and content that fills the
-panel up to a measure (`--page-max`) past which a table row or a band of tiles stops being one line
-the eye can run along. The top bar draws its row on the same frame, so the sidebar toggle's glyph
-stands over the page title's first letter and the last tool over the page's last action, and the
-bar reserves the page scroller's gutter so the right edges agree. A page never floats as a narrow
-island between two empty margins under a bar whose tools sit far from it. Only a screen wider than
-the measure shows the frame centred, and the bar centres with it; a full-bleed workspace (the
-Agent) takes the whole panel, and so does its bar.
+Every page and the top bar stand on one frame inside the panel: a gutter (`--page-gutter`, which
+narrows when the sidebar becomes a sheet and again on a phone) and a measure (`--page-max`) that
+the content fills before it centres. The measure is the width a band of tiles, a table row or a row
+of figures can run before the eye loses the line between its first column and its last: about 110
+body steps. A wider window adds even air on both sides of the frame, never longer rows: a frame
+as wide as a 2K screen put a credential's name and its quota a screen apart and flattened the page
+into one long scan. The top bar draws its row on the same frame, so the sidebar toggle's glyph
+stands over the page title's first letter and the last tool over the page's last action, and the bar
+reserves the page scroller's gutter so the right edges agree. A full-bleed workspace (the Agent)
+takes the whole panel, and so does its bar.
 
-Inside the frame a page spends width by its kind:
+A page reads the measure of its kind, all on the frame's axis:
 
-| Page | Wide-screen shape |
+| Page | Measure |
 | --- | --- |
-| A workspace of tiles, lists, tables or charts | Fills the frame; grids gain columns through `auto-fill` tracks or container queries instead of stretching a fixed set |
-| The configuration workbench | Section rail and card outline anchored to the frame's edges; the settings column grows to `--config-column` and then centres between them |
-| A page of one-line preferences (OMC Settings) | One column across the frame; its groups split into two columns, in reading order, once the frame holds two |
+| A workspace of tiles, lists, tables or charts | The frame (`--page-max`); grids gain columns inside it through `auto-fill` tracks or container queries |
+| A page of one-line preferences (OMC Settings) | The form measure (`is-form`, `--page-form-max`, about 70 body steps), one column read top to bottom |
+| The configuration workbench | The frame: section rail and card outline at its edges, the settings column at the form measure centred between them |
+| The request list, a dozen columns that each hold a whole value | The wide measure (`is-wide`, `--page-wide-max`, about 135 body steps), still centred; its spare room widens the gaps and the provider column (`requestSpareRoom`) |
 
-A row with its label at one end and its control at the other never spans more than a reading
-measure: give spare width to more columns or to even air around the column, not to a longer row.
-Wide behaviour comes from container queries on the page rather than from new viewport
+A row with its label at one end and its control at the other never spans more than the form
+measure, and a form never splits into side-by-side columns of groups, which turns one downward read
+into a zigzag. Wide behaviour inside a page comes from container queries rather than new viewport
 breakpoints; the shell's own widths stay 900px and 640px (see
-[Small screens](#small-screens-keyboard-and-touch)). A page does not set a width of its own on
-`.terminal-page`.
+[Small screens](#small-screens-keyboard-and-touch)). A page root never sets a width of its own: it
+takes a measure modifier on `.terminal-page` (`is-form`, `is-wide`), which its loading frame takes
+too, and a logic test holds every page root to that. The top bar stays on the frame whichever
+measure the page reads, so its tools never move between routes; every measure shares its axis.
+
+## Optical scale
+
+A window 2200px or wider is a desktop screen of about 2K or more at 100% scaling. Its pixels are
+smaller than a 1080p monitor's (about 109 against 92 per inch at the usual 27 and 24 inches) and it
+is read from arm's length, so the console's reading size reads a step smaller there than on a
+laptop or a 1080p screen. That window takes the large optical tier: `LARGE_TIER_QUERY` and
+`TEXT_LARGE` in [`typography.ts`](../../apps/web/src/shared/theme/typography.ts), and the one block
+under that query in [`index.css`](../../apps/web/src/index.css), which raises the six `--text-*` steps
+and the three page measures.
+
+Every step grows by about a thirteenth (the reading size by one pixel) and lands on a whole pixel,
+so no glyph renders between two sizes, and each step keeps its rank against its neighbours. The page
+measures grow in the body step's proportion, so a line keeps its length in characters and a 2K
+screen shows the same page larger rather than a longer one. Controls keep their 32px and 28px
+heights: one pixel more text in a 32px control is still the conventional desktop pairing, and every
+row, toolbar and title line is built on the 32px line.
+A 1920px window keeps the standard tier, because a 1080p monitor's larger pixels already draw the
+reading size comfortably.
+
+Everything that draws text follows the tier from the stylesheet. Tailwind's `text-*` steps and the
+`--text-*` properties change with it; SVG chart text inherits the `text-caption` of its chart
+container rather than naming a size; a canvas label or the code editor reads `textSize` (or
+`useTextSize`) when it draws, and the request list, whose columns are counted in characters at the
+standard scale, draws its tracks at the tier's ratio while it stores and folds them at the standard
+one. Only an exported image keeps the standard `TEXT`, since it is read on another screen.
 
 ## Typography
 
@@ -121,9 +151,10 @@ There are two font roles, and **semantic identity — not whether a string conta
   a numeric KPI, counter or date.
 
 The scale has six sizes named by role - `caption` 12, `body` 13, `title` 16, `heading` 20,
-`figure` 24, `display` 32 - three weights (400, 500 for a label that must hold beside a value,
+`figure` 24, `display` 32, each a little larger on the [large optical tier](#optical-scale) - three weights (400, 500 for a label that must hold beside a value,
 600 for titles and figures), three leadings and three trackings; `index.css` documents each step
-and `TEXT` in `theme/typography.ts` carries the sizes to charts and editors. A stylesheet names a
+and `TEXT` in `theme/typography.ts` carries the sizes to canvas painters, the editor and exported
+images. A stylesheet names a
 step, never a length: the only literal sizes are icon glyphs drawn from a font, marked
 `/* glyph */`. A logic test holds every stylesheet and Tailwind class to the scale and the two
 roles.

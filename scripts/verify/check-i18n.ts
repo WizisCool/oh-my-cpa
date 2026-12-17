@@ -11,8 +11,8 @@
  * - Empty, whitespace-padded, or structurally malformed translation values are rejected;
  * - Every key in the source catalog is referenced somewhere in codebase or through a computed prefix;
  * - Every registered Agent capability has localized copy;
- * - Enforced GLOSSARY.md terms, CJK quote/parenthesis conventions, cross-locale sentence-period
- *   parity, and nav/page-title casing contracts from STYLE.md hold across every locale.
+ * - Enforced GLOSSARY.md terms, CJK quote/parenthesis/punctuation conventions, cross-locale
+ *   sentence-period parity, and nav/page-title casing contracts from STYLE.md hold across every locale.
  *
  * Whether a sentence reads naturally is a linguistic question requiring native review: `--report`
  * lists entries that share verbatim strings with their source language for targeted human audit.
@@ -290,6 +290,9 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
       if (hasCjkHalfWidthParens(value)) {
         fail('punctuation', `zh: "${key}" uses half-width parentheses with CJK text; use full-width （…） (see STYLE.md)`);
       }
+      if (hasCjkHalfWidthPunctuation(value)) {
+        fail('punctuation', `zh: "${key}" uses half-width punctuation in Chinese prose; use full-width ，；：？！ (see STYLE.md)`);
+      }
     }
   }
   const zhHantCatalog = catalogs.get('zh-Hant');
@@ -300,6 +303,9 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
       }
       if (hasCjkHalfWidthParens(value)) {
         fail('punctuation', `zh-Hant: "${key}" uses half-width parentheses with CJK text; use full-width （…） (see STYLE.md)`);
+      }
+      if (hasCjkHalfWidthPunctuation(value)) {
+        fail('punctuation', `zh-Hant: "${key}" uses half-width punctuation in Chinese prose; use full-width ，；：？！ (see STYLE.md)`);
       }
     }
   }
@@ -395,6 +401,7 @@ const PAGE_TITLE_KEYS = new Set([
   'pricing.title',
   'omc.title',
   'sys.title',
+  'events.title',
 ]);
 // Dedicated page-title keys that must match their sidebar `nav.*` entry in every locale.
 // (`nav.ranking` vs `ranking.title` is intentionally excluded: the sidebar uses the short label
@@ -406,6 +413,7 @@ const NAV_PAGE_TITLE_PARITY: ReadonlyArray<readonly [string, string]> = [
   ['nav.pricing', 'pricing.title'],
   ['nav.omc_settings', 'omc.title'],
   ['nav.system', 'sys.title'],
+  ['nav.usage_events', 'events.title'],
 ];
 const TITLE_CASE_MINOR_WORDS = new Set([
   'a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'of', 'on', 'or', 'the', 'to', 'via', 'with',
@@ -420,7 +428,33 @@ const CANONICAL_TITLE_TOKENS: Readonly<Record<string, string>> = {
 };
 
 const CJK_HALF_WIDTH_PAREN = /[\u3400-\u4dbf\u4e00-\u9fff]\s*\(|\)\s*[\u3400-\u4dbf\u4e00-\u9fff]|\([^)]*[\u3400-\u4dbf\u4e00-\u9fff][^)]*\)/;
+// Half-width punctuation in Chinese prose: directly after a CJK character or Chinese closing
+// quote/bracket, after a placeholder (preserving contrast ratios like `{floor}:1`), after inline
+// Latin/digits immediately before CJK prose or a trailing `?`/`!`, or a key-value colon before a
+// placeholder (`UA: {val}`). Literal URLs, JSON/YAML snippets, regexes, numeric lists, and
+// space-separated symbol lists (`/ \ : 或`) are unaffected.
+const CJK_CHAR = /[\u3400-\u4dbf\u4e00-\u9fff]/;
+const CJK_HALF_WIDTH_PUNCTUATION_DIRECT = new RegExp([
+  '[\\u3400-\\u4dbf\\u4e00-\\u9fff”」》）][,;:?!]',
+  '\\{[A-Za-z0-9_]+\\}(?:[,;?!]|:(?!\\d))',
+].join('|'));
+const CJK_HALF_WIDTH_PUNCTUATION_IN_PROSE = new RegExp([
+  '[A-Za-z0-9][,;?!]\\s*[\\u3400-\\u4dbf\\u4e00-\\u9fff]',
+  '[A-Za-z0-9]:\\s*\\{[A-Za-z0-9_]+\\}',
+  '[A-Za-z0-9][?!]\\s*$',
+].join('|'));
+const LITERAL_URL_SPAN = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s\u3400-\u4dbf\u4e00-\u9fff，。、；：！？（）“”「」《》"'<>`]+/g;
 const LATIN_ABBREV_END = /\b(?:prev|etc|e\.g|i\.e|vs)\.$/i;
+
+export function hasCjkHalfWidthPunctuation(value: string): boolean {
+  // Strip literal URL spans (preserving any trailing sentence punctuation) and ICU plural headers
+  // (`{n, plural,`) so URL and ICU syntax separators are not mistaken for Chinese prose punctuation.
+  const cleaned = value
+    .replace(LITERAL_URL_SPAN, (match) => `x${match.match(/[,;?!:]+$/)?.[0] ?? ''}`)
+    .replace(/\{[A-Za-z0-9_]+\s*,\s*plural\s*,/g, '{');
+  if (CJK_HALF_WIDTH_PUNCTUATION_DIRECT.test(cleaned)) return true;
+  return CJK_CHAR.test(cleaned) && CJK_HALF_WIDTH_PUNCTUATION_IN_PROSE.test(cleaned);
+}
 
 export function hasCjkHalfWidthParens(value: string): boolean {
   // Ignore mathematical half-open intervals (`[0, 1)`), protocol suffix shorthands (`HTTP(S)`,

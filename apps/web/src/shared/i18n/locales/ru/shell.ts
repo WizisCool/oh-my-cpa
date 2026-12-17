@@ -131,7 +131,7 @@ export default {
   'nav.auth_files': 'Управление OAuth',
   'nav.logs': 'Журналы',
   'nav.audit': 'Журнал аудита',
-  'nav.usage_events': 'События запросов',
+  'nav.usage_events': 'Записи запросов',
   'nav.pricing': 'Цены на модели',
   'nav.config': 'Конфигурация',
   'nav.omc_settings': 'Настройки OMC',

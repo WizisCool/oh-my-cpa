@@ -3,7 +3,7 @@ import type source from '../zh/trends';
 
 export default {
   'trends.error_title': 'Trend tidak dapat dimuatkan',
-  'trends.uncaptured': 'Demo ini menyimpan trend seluruh penggunaan untuk julat pratetap sahaja; julat tersuai dan penapis berfungsi pada penggunaan penuh.',
+  'trends.uncaptured': 'Demo ini menyimpan trend seluruh pemasangan untuk julat pratetap sahaja; julat tersuai dan penapis berfungsi pada pemasangan penuh.',
   'trends.unavailable': 'Demo tidak menyimpan paparan ini',
   'trends.view_requests': 'Lihat permintaan',
   'trends.view_requests_of': 'Lihat permintaan: {name}',
@@ -72,7 +72,7 @@ export default {
   'trends.quota.projected_exhaust': 'Dijangka capai had pada {at}',
   'trends.quota.exhaust_marker': 'Had {at}',
   'trends.quota.open_credentials': 'Buka Pengurusan OAuth',
-  'trends.quota.chart_role': 'Carta trend kuota',
+  'trends.quota.chart_role': 'Carta trend kuota langganan',
   'trends.quota.chart_label': 'Trend kuota {window} untuk {name}; langkah dengan kekunci anak panah',
   'trends.quota.measured': 'Diukur',
   'trends.quota.forecast': 'Unjuran',
@@ -96,7 +96,7 @@ export default {
   'trends.quota.stale_notice': 'Menunjukkan bacaan yang diperhatikan pada {at}; unjuran akan disambung selepas penyegaran berjaya.',
   'trends.quota.cpa_unreachable_notice': 'Tidak dapat menyambung ke CPA. Menunjukkan bacaan yang diperhatikan pada {at}; unjuran akan disambung selepas sambungan pulih.',
   'trends.quota.cpa_unreachable_empty_notice': 'Tidak dapat menyambung ke CPA. Kuota langganan tidak dapat dibaca sehingga sambungan pulih.',
-  'trends.quota.approximate_hint': 'Dianggarkan daripada ringkasan penggunaan 15 minit',
+  'trends.quota.approximate_hint': 'Dianggarkan daripada data penggunaan terhitung',
   'trends.quota.physical_unavailable': 'Penggunaan kuota ciri ini tidak dijejaki mengikut permintaan',
 
   'trends.window.demo_reset': 'Tetapkan semula julat dan penapis',
@@ -185,7 +185,7 @@ export default {
   'trends.stability.drawer.related_errors': 'Peristiwa ralat berkaitan ({n})',
   'trends.stability.drawer.no_samples': 'Tiada rekod permintaan sepadan dalam rentang ini',
   'trends.stability.drawer.unassigned_unfilterable': 'Rekod tanpa kelayakan tidak dapat ditapis mengikut kelayakan',
-  'trends.stability.drawer.unfilterable': 'Pengecam ini telah disunting dan tidak dapat dipadankan dengan rekod permintaan',
-  'trends.stability.drawer.lookup_unavailable': 'Rekod permintaan sepadan tidak dapat ditanya untuk skop ini',
-  'trends.stability.drawer.more_in_requests': 'Menunjukkan {n} rekod terkini; buka Rekod permintaan untuk senarai penuh.',
+  'trends.stability.drawer.unfilterable': 'Pengecam ini disembunyikan dan tidak dapat dipadankan dengan peristiwa permintaan',
+  'trends.stability.drawer.lookup_unavailable': 'Peristiwa permintaan sepadan tidak dapat dicari untuk skop ini',
+  'trends.stability.drawer.more_in_requests': 'Menunjukkan {n} rekod terkini; buka Rekod Permintaan untuk senarai penuh.',
 } satisfies Translation<typeof source>;

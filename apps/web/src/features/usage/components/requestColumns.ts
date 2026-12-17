@@ -462,32 +462,37 @@ const NO_COLUMNS: ReadonlySet<RequestColumnId> = new Set();
  * A hidden or folded column contributes no track. When no visible data column is flexible,
  * the trailing chevron track absorbs spare width so the chevron stays anchored to the row's
  * trailing edge rather than floating mid-row.
+ *
+ * The widths are counted at the standard type scale. `scale` draws them at a larger optical tier
+ * (docs/dev/design.md, Optical scale), where every character is that much wider, so a track still
+ * holds the value it was measured for; an exported sheet keeps the standard scale.
  */
 export function buildGridTemplateColumns(
   widths: RequestColumnWidths = {},
   chrome: RequestGridChrome = LIST_GRID_CHROME,
   excluded: ReadonlySet<RequestColumnId> = NO_COLUMNS,
   order: readonly RequestColumnId[] = REQUEST_COLUMN_IDS,
+  scale = 1,
 ): string {
+  const px = (width: number) => `${Math.round(width * scale)}px`;
   let hasFlexibleDataTrack = false;
   const tracks = orderedRequestColumns(order)
     .filter((col) => !excluded.has(col.id))
     .map((col) => {
       const manualWidth = col.resizable ? widths[col.id] : undefined;
       if (manualWidth !== undefined && Number.isFinite(manualWidth)) {
-        const clamped = Math.min(col.maxWidth, Math.max(col.minWidth, manualWidth));
-        return `${Math.round(clamped)}px`;
+        return px(Math.min(col.maxWidth, Math.max(col.minWidth, manualWidth)));
       }
       if (col.flexGrow > 0) {
         hasFlexibleDataTrack = true;
-        return `minmax(${col.minWidth}px, ${col.flexGrow}fr)`;
+        return `minmax(${px(col.minWidth)}, ${col.flexGrow}fr)`;
       }
-      return `${col.defaultWidth}px`;
+      return px(col.defaultWidth);
     });
 
-  if (chrome.hasSelection) tracks.unshift(`${chrome.isSelectionClosed ? 0 : SELECT_TRACK_WIDTH}px`);
+  if (chrome.hasSelection) tracks.unshift(px(chrome.isSelectionClosed ? 0 : SELECT_TRACK_WIDTH));
   if (chrome.hasChevron) {
-    tracks.push(hasFlexibleDataTrack ? `${CHEVRON_TRACK_WIDTH}px` : `minmax(${CHEVRON_TRACK_WIDTH}px, 1fr)`);
+    tracks.push(hasFlexibleDataTrack ? px(CHEVRON_TRACK_WIDTH) : `minmax(${px(CHEVRON_TRACK_WIDTH)}, 1fr)`);
   }
   return tracks.join(' ');
 }

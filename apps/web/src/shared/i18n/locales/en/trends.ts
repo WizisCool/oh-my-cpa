@@ -72,7 +72,7 @@ export default {
   'trends.quota.projected_exhaust': 'Projected to hit the limit at {at}',
   'trends.quota.exhaust_marker': 'Limit {at}',
   'trends.quota.open_credentials': 'Open OAuth Management',
-  'trends.quota.chart_role': 'Quota trend chart',
+  'trends.quota.chart_role': 'Subscription quota trend chart',
   'trends.quota.chart_label': '{window} quota trend for {name}; step with the arrow keys',
   'trends.quota.measured': 'Measured',
   'trends.quota.forecast': 'Projected',
@@ -96,7 +96,7 @@ export default {
   'trends.quota.stale_notice': 'Showing the reading observed at {at}; forecasts resume once a quota refresh succeeds.',
   'trends.quota.cpa_unreachable_notice': 'Cannot reach CPA. Showing the reading observed at {at}; forecasts resume once the connection recovers.',
   'trends.quota.cpa_unreachable_empty_notice': 'Cannot reach CPA. Subscription quota cannot be read until the connection recovers.',
-  'trends.quota.approximate_hint': 'Approximated from rolled-up 15-minute usage facts',
+  'trends.quota.approximate_hint': 'Approximated from estimated usage data',
   'trends.quota.physical_unavailable': 'Feature quota usage is not tracked per request',
 
   'trends.window.demo_reset': 'Reset range and filters',
@@ -187,5 +187,5 @@ export default {
   'trends.stability.drawer.unassigned_unfilterable': 'Unassigned records cannot be filtered by credential',
   'trends.stability.drawer.unfilterable': 'This identifier is redacted and cannot be matched to request records',
   'trends.stability.drawer.lookup_unavailable': 'Matching request records cannot be queried for this scope',
-  'trends.stability.drawer.more_in_requests': 'Showing the latest {n} records; open Request records for the full list.',
+  'trends.stability.drawer.more_in_requests': 'Showing the latest {n} records; open Request Records for the full list.',
 } satisfies Translation<typeof source>;

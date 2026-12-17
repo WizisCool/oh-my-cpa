@@ -1521,7 +1521,7 @@ describe('quota consumption and window capacity dialog', () => {
       await waitFor(() => expect(within(dialog).getByRole('region', { name: 'This cycle' }).textContent).toContain('$18.50'));
       expect(within(dialog).getByRole('region', { name: 'Last cycle' }).textContent).toContain('No record of the last cycle yet');
       expect(within(dialog).getByRole('region', { name: 'Projected total' }).textContent).toContain('Cycle just started');
-      expect(dialog.textContent).toContain('widened to whole buckets');
+      expect(dialog.textContent).toContain('widened to whole intervals');
     } finally { view.unmount(); }
 
     // Claude / Antigravity without verified subscription start+expiry must not show the trigger.

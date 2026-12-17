@@ -11,6 +11,7 @@ import { Tooltip } from '../../../shared/components/common/Tooltip';
 import { Tag } from '../../../shared/components/common/Tag';
 import { StatusLabel } from '../../../shared/components/common/StatusLabel';
 import type { PluginItem } from '../../../shared/types/plugin';
+import { isPluginRunning } from './pluginRuntime';
 
 interface PluginLogoProps {
   logo?: string;
@@ -125,16 +126,23 @@ export function PluginOriginBadge({ origin, isCompact = false }: { origin: Store
 
 /**
  * Whether a plugin runs, in words: "enabled" alone is not what an operator needs, since a
- * plugin can be switched on and still not run while the plugin system is off or the host
- * has not registered it.
+ * plugin can be switched on and still not run while the plugin system is off, the host
+ * has not registered it, or CPA fused it after a panic. Only the exceptions take their ink.
  */
 export function PluginStateLabel({ plugin, isPluginSystemEnabled }: { plugin: PluginItem; isPluginSystemEnabled: boolean }) {
   const t = useT();
-  if (plugin.effective_enabled) return <StatusLabel tone="success">{t('plugin.state_running')}</StatusLabel>;
+  if (plugin.enabled && plugin.fused === true) {
+    return (
+      <Tooltip title={t('plugin.state_fused_hint')}>
+        <StatusLabel tone="danger" tabIndex={0} className={styles['state-hint']}>{t('plugin.state_fused')}</StatusLabel>
+      </Tooltip>
+    );
+  }
+  if (isPluginRunning(plugin)) return <StatusLabel tone="success">{t('plugin.state_running')}</StatusLabel>;
   if (!plugin.enabled) return <StatusLabel tone="neutral">{t('plugin.state_disabled')}</StatusLabel>;
   return (
     <Tooltip title={isPluginSystemEnabled ? t('plugin.state_waiting_register') : t('plugin.state_waiting_system')}>
-      <span><StatusLabel tone="warn">{t('plugin.state_waiting')}</StatusLabel></span>
+      <StatusLabel tone="warn" tabIndex={0} className={styles['state-hint']}>{t('plugin.state_waiting')}</StatusLabel>
     </Tooltip>
   );
 }

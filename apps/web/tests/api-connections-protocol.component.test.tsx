@@ -173,7 +173,7 @@ it('saves a changed protocol with the original identity and refreshes migrated i
   const view = renderWithOmc(<Editor />, { client });
   try {
     fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
-    const protocol = await screen.findByRole('combobox', { name: 'Driver / protocol' });
+    const protocol = await screen.findByRole('combobox', { name: 'Protocol' });
     expect((protocol as HTMLInputElement).disabled).toBe(false);
     await openSelect(protocol);
     fireEvent.click(await screen.findByText('OpenAI Responses'));
@@ -302,7 +302,7 @@ it('associates every single-control Field label with its focusable control in Ap
   try {
     fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
 
-    const family = await screen.findByRole('combobox', { name: 'Driver / protocol' });
+    const family = await screen.findByRole('combobox', { name: 'Protocol' });
     const name = screen.getByRole('textbox', { name: 'Display name' }) as HTMLInputElement;
     const baseUrl = screen.getByRole('textbox', { name: 'Endpoint Base URL' }) as HTMLInputElement;
     const website = screen.getByRole('textbox', { name: 'Website' }) as HTMLInputElement;
@@ -311,7 +311,7 @@ it('associates every single-control Field label with its focusable control in Ap
     const testModel = screen.getByRole('combobox', { name: 'Test model' });
 
     // Confirm DOM <label htmlFor> lookup matches the exact same focusable controls.
-    expect(screen.getByLabelText(/Driver \/ protocol/)).toBe(family);
+    expect(screen.getByLabelText(/Protocol/)).toBe(family);
     expect(screen.getByLabelText(/Display name/)).toBe(name);
     expect(screen.getByLabelText(/Endpoint Base URL/, { selector: 'input' })).toBe(baseUrl);
     expect(screen.getByLabelText('Website')).toBe(website);
@@ -354,7 +354,7 @@ it('shows five primary protocols by default, reveals secondary drivers via Show 
   const view = renderWithOmc(<Editor />, { client });
   try {
     fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
-    const protocol = await screen.findByRole('combobox', { name: 'Driver / protocol' });
+    const protocol = await screen.findByRole('combobox', { name: 'Protocol' });
     const displayName = screen.getByRole('textbox', { name: 'Display name' }) as HTMLInputElement;
     const baseUrl = screen.getByRole('textbox', { name: 'Endpoint Base URL' }) as HTMLInputElement;
     const readBaseUrlHint = async () => {
