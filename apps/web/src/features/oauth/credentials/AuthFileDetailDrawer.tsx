@@ -494,7 +494,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       // edits the operator made to Note/Name/Priority/Weight while pending.
       setDraft((prev) => ({
         ...next,
-        display_name: prev.display_name,
+        display_name: prev.display_name === prevBaseline.display_name ? next.display_name : prev.display_name,
         priority: prev.priority === prevBaseline.priority ? next.priority : prev.priority,
         weight: prev.weight === prevBaseline.weight ? next.weight : prev.weight,
         note: prev.note === prevBaseline.note ? next.note : prev.note,

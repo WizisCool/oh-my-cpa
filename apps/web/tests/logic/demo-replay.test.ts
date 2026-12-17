@@ -1111,4 +1111,51 @@ describe('sandbox verify cooldown behavior', () => {
       ['chat', 'inherit'],
     );
   });
+
+  test('sandbox SIWC field PATCH keeps use_siwc false across subsequent safe-fields and list reads', async () => {
+    resetDemoSandbox();
+    const codexName = 'codex-siwc-demo.json';
+    const baseFetch = async (urlPath: string): Promise<Response> => {
+      if (urlPath.startsWith('/management/auth-files/safe-fields')) {
+        return new Response(JSON.stringify({ name: codexName, use_siwc: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (urlPath.startsWith('/management/auth-files')) {
+        return new Response(JSON.stringify({
+          total: 1,
+          files: [{ name: codexName, auth_index: 'idx-siwc', type: 'codex', provider: 'codex', use_siwc: false }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+
+    const bindRes = await interceptDemoRequest(
+      '/management/oauth/siwc/bind',
+      { method: 'POST', body: JSON.stringify({ name: codexName, auth_index: 'idx-siwc' }) },
+      baseFetch,
+    );
+    const { state: bindState } = (await bindRes!.json()) as { state: string };
+    await interceptDemoRequest(
+      `/management/oauth/siwc/callback?state=${encodeURIComponent(bindState)}`,
+      { method: 'POST', body: JSON.stringify({ callback_url: 'http://127.0.0.1:1455/callback?code=ok&client_id=c' }) },
+      baseFetch,
+    );
+
+    const patchRes = await interceptDemoRequest(
+      '/management/auth-files/fields',
+      { method: 'PATCH', body: JSON.stringify({ name: codexName, auth_index: 'idx-siwc', use_siwc: false }) },
+      baseFetch,
+    );
+    assert.equal(patchRes?.status, 200);
+
+    const safeRes = await interceptDemoRequest(`/management/auth-files/safe-fields?name=${codexName}`, { method: 'GET' }, baseFetch);
+    const safeFields = (await safeRes!.json()) as { use_siwc?: boolean };
+    assert.equal(safeFields.use_siwc, false);
+
+    const listRes = await interceptDemoRequest('/management/auth-files', { method: 'GET' }, baseFetch);
+    const listed = (await listRes!.json()) as { files: Array<{ name: string; use_siwc?: boolean }> };
+    assert.equal(listed.files.find((f) => f.name === codexName)?.use_siwc, false);
+  });
 });

@@ -58,7 +58,7 @@ export default {
   "recovery.refresh_error": "上次续期失败",
   "oauth.use_default_route": "使用 CPA 默认路由",
   "oauth.session_proxy": "登录代理",
-  "oauth.session_proxy_hint": "留空时使用 CPA 默认路由。填写后，CPA 通过此代理登录，授权成功后将代理地址保存到凭据中。支持 HTTP、HTTPS、SOCKS5 和 SOCKS5H。",
+  "oauth.session_proxy_hint": "填写后，CPA 通过此代理登录，授权成功后将代理地址保存到凭据中。支持 HTTP、HTTPS、SOCKS5 和 SOCKS5H。",
   "oauth.proxy_upgrade_required": "请升级 CPA 以使用登录代理。未使用所选代理发起授权。",
   "oauth.proxy_invalid": "请输入有效的 HTTP(S) 或 SOCKS5(H) 代理地址；SOCKS 代理必须包含端口。",
   "oauth.proxy_start_failed": "无法使用所选代理发起授权。请检查代理和 CPA 连接，然后重新输入代理。",

@@ -61,7 +61,7 @@ export default {
   'recovery.refresh_error': 'Lần gia hạn thất bại gần nhất',
   'oauth.use_default_route': 'Dùng định tuyến mặc định của CPA',
   'oauth.session_proxy': 'Proxy đăng nhập',
-  'oauth.session_proxy_hint': 'Để trống để dùng định tuyến mặc định của CPA. Nếu bạn nhập URL proxy, CPA sẽ dùng proxy này để đăng nhập và lưu URL vào thông tin xác thực sau khi ủy quyền thành công. Hỗ trợ HTTP, HTTPS, SOCKS5 và SOCKS5H.',
+  'oauth.session_proxy_hint': 'Nếu bạn nhập URL proxy, CPA sẽ dùng proxy này để đăng nhập và lưu URL vào thông tin xác thực sau khi ủy quyền thành công. Hỗ trợ HTTP, HTTPS, SOCKS5 và SOCKS5H.',
   'oauth.proxy_upgrade_required': 'Nâng cấp CPA để dùng proxy đăng nhập. Chưa có phiên ủy quyền nào được bắt đầu với proxy đã chọn.',
   'oauth.proxy_invalid': 'Nhập URL proxy HTTP(S) hoặc SOCKS5(H) hợp lệ; proxy SOCKS cần có cổng.',
   'oauth.proxy_start_failed': 'Không thể bắt đầu ủy quyền với proxy đã chọn. Kiểm tra proxy và kết nối tới CPA, rồi nhập lại proxy.',

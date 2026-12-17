@@ -319,15 +319,34 @@ export const OAuthManagementPage: React.FC = () => {
     return () => window.cancelAnimationFrame(frame);
   }, [filesQuery.data, filesQuery.isError, pendingFocusQuota]);
 
+  const [pendingRevealKey, setPendingRevealKey] = React.useState<string>();
+  React.useEffect(() => {
+    if (!pendingRevealKey) return;
+    const frame = window.requestAnimationFrame(() => {
+      const target = document.querySelector(`[data-identity="${CSS.escape(pendingRevealKey)}"]`);
+      if (target) {
+        target.scrollIntoView({ block: 'center' });
+        setPendingRevealKey(undefined);
+      } else if (filesQuery.data && !pagedRecords.some((record) => record.key === pendingRevealKey)) {
+        setPendingRevealKey(undefined);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [filesQuery.data, pagedRecords, pendingRevealKey]);
+
   const [completionPending, setCompletionPending] = React.useState<Record<string, CompletionPending>>({});
   const [panelResult, setPanelResult] = React.useState<CompletionResult>();
   const preStartSnapshotRef = React.useRef<Record<string, Set<string>>>({});
   const announceCompletionRef = React.useRef<(result: CompletionResult) => void>(() => undefined);
+  const connectPanelStateRef = React.useRef({ open: isConnectOpen, providerId: connectProviderId });
+  connectPanelStateRef.current = { open: isConnectOpen, providerId: connectProviderId };
   const handleAuthorizationCompleted = React.useCallback((providerId: string, recovery?: OAuthRecoveryTarget) => {
     if (recovery) {
       void api.getManagementAuthFiles({ name: recovery.name, auth_index: recovery.auth_index }).then((result) => {
         if (result.files.length !== 1) { toast.warning(t('recovery.read_failed')); return; }
-        if (!isConnectOpen || connectProviderId !== providerId) toast.info(t('recovery.complete'));
+        if (!connectPanelStateRef.current.open || connectPanelStateRef.current.providerId !== providerId) {
+          toast.info(t('recovery.complete'));
+        }
       }).catch(() => toast.warning(t('recovery.read_failed')));
       return;
     }
@@ -337,7 +356,7 @@ export const OAuthManagementPage: React.FC = () => {
       ...previous,
       [providerId]: { providerId, snapshot, startedAt: Date.now() },
     }));
-  }, [connectProviderId, isConnectOpen, t, toast]);
+  }, [t, toast]);
   const siwcBindings = useSIWCBindings();
   const [siwcRecordKey, setSIWCRecordKey] = React.useState<string>();
   const sessions = useOAuthSessions(choices, handleAuthorizationCompleted, { shouldNotifyCompletion: false });
@@ -566,13 +585,32 @@ export const OAuthManagementPage: React.FC = () => {
       : undefined;
     const displayProvider = completedRecord?.displayProvider
       || displayProviderForAuthorization(providerId);
-    setSearch({ provider: displayProvider, page: null });
-    closeConnect();
     if (recordKey) {
-      window.requestAnimationFrame(() => {
-        document.querySelector(`[data-identity="${CSS.escape(recordKey)}"]`)?.scrollIntoView({ block: 'center' });
+      const providerRecords = orderBySection(
+        sortOAuthWorkspaceRecords(
+          records.filter((record) => record.displayProvider === displayProvider),
+          queryState.sort,
+        ),
+        quotaColumnSorts,
+        isCustomOrder ? credentialOrder.value : undefined,
+        sectionOrder.ordered,
+      );
+      const index = providerRecords.findIndex((record) => record.key === recordKey);
+      const targetPage = index >= 0 ? Math.floor(index / pageSize) + 1 : 1;
+      setResetSearchToken((value) => value + 1);
+      setSearch({
+        provider: displayProvider,
+        q: null,
+        status: null,
+        quota: null,
+        health: null,
+        page: targetPage > 1 ? targetPage : null,
       });
+      setPendingRevealKey(recordKey);
+    } else {
+      setSearch({ provider: displayProvider, page: null });
     }
+    closeConnect();
   };
   const displayedResult = panelResult?.providerId === connectProviderId ? panelResult : undefined;
   const completionWarning = (result?: CompletionResult) => {

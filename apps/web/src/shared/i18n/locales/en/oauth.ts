@@ -61,7 +61,7 @@ export default {
   "recovery.refresh_error": "Last renewal failure",
   "oauth.use_default_route": "Use CPA’s default route",
   "oauth.session_proxy": "Sign-in proxy",
-  "oauth.session_proxy_hint": "Leave blank to use CPA’s default route. If you enter a proxy URL, CPA uses it to sign in and saves it with the credential after authorization. Supports HTTP, HTTPS, SOCKS5, and SOCKS5H.",
+  "oauth.session_proxy_hint": "If you enter a proxy URL, CPA uses it to sign in and saves it with the credential after authorization. Supports HTTP, HTTPS, SOCKS5, and SOCKS5H.",
   "oauth.proxy_upgrade_required": "Upgrade CPA to use a sign-in proxy. No authorization was started with the selected proxy.",
   "oauth.proxy_invalid": "Enter a valid HTTP(S) or SOCKS5(H) proxy URL; SOCKS proxies require a port.",
   "oauth.proxy_start_failed": "Could not start authorization with the selected proxy. Check the proxy and CPA connection, then enter the proxy again.",

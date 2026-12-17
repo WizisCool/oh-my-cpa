@@ -61,7 +61,7 @@ export default {
   "recovery.refresh_error": "上次續期失敗",
   "oauth.use_default_route": "使用 CPA 預設路由",
   "oauth.session_proxy": "登入代理",
-  "oauth.session_proxy_hint": "留空時使用 CPA 預設路由。填寫後，CPA 會透過此代理登入，授權成功後將代理位址儲存至憑證中。支援 HTTP、HTTPS、SOCKS5 和 SOCKS5H。",
+  "oauth.session_proxy_hint": "填寫後，CPA 會透過此代理登入，授權成功後將代理位址儲存至憑證中。支援 HTTP、HTTPS、SOCKS5 和 SOCKS5H。",
   "oauth.proxy_upgrade_required": "請升級 CPA 以使用登入代理。未使用所選代理發起授權。",
   "oauth.proxy_invalid": "請輸入有效的 HTTP(S) 或 SOCKS5(H) 代理網址；SOCKS 代理必須包含連接埠。",
   "oauth.proxy_start_failed": "無法使用所選代理發起授權。請檢查代理與 CPA 連線，然後重新輸入代理。",

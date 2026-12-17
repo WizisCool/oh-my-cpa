@@ -858,3 +858,50 @@ it('hydrates stored HTTP to WebSockets once safe-fields resolves even after Note
     view.unmount();
   }
 });
+
+it('adopts a refreshed display name while another eager field is edited before safe-fields resolves', async () => {
+  const initialFile: ManagementAuthFile = {
+    ...FILE,
+    name: 'codex-rename.json',
+    auth_index: 'exact-codex-rename',
+    display_name: 'Name A',
+    display_name_version: 1,
+  };
+  const refreshedFile: ManagementAuthFile = {
+    ...initialFile,
+    display_name: 'Name B',
+    display_name_version: 2,
+  };
+  const api = installOmcApi({
+    authFiles: [{ file: refreshedFile, fields: { ...FIELDS, name: initialFile.name } }],
+  });
+  const safeFieldsHold = api.hold('GET', '/management/auth-files/safe-fields');
+
+  const onSaved = vi.fn();
+  let setCurrentFile!: (next: ManagementAuthFile) => void;
+  const Harness = () => {
+    const [current, setCurrent] = useState(initialFile);
+    setCurrentFile = setCurrent;
+    return (
+      <AuthFileDetailDrawer file={current} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={onSaved} onDownload={vi.fn()} />
+    );
+  };
+  const view = renderWithOmc(<Harness />);
+  try {
+    await safeFieldsHold.arrived;
+    const priority = await screen.findByLabelText('Priority');
+    fireEvent.change(priority, { target: { value: '5' } });
+    act(() => setCurrentFile(refreshedFile));
+    safeFieldsHold.release();
+
+    await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
+    expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Name B');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
+    await waitFor(() => expect(api.writes('/management/auth-files/fields')).toHaveLength(1));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(api.writes('/management/auth-files/display-name')).toHaveLength(0);
+  } finally {
+    view.unmount();
+  }
+});

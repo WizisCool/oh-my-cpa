@@ -61,7 +61,7 @@ export default {
   "recovery.refresh_error": "Kegagalan pembaharuan terakhir",
   "oauth.use_default_route": "Gunakan laluan lalai CPA",
   "oauth.session_proxy": "Proksi log masuk",
-  "oauth.session_proxy_hint": "Biarkan kosong untuk menggunakan laluan lalai CPA. Jika anda memasukkan URL proksi, CPA menggunakan proksi ini untuk log masuk dan menyimpan URL tersebut bersama kelayakan selepas kebenaran diberikan. HTTP, HTTPS, SOCKS5 dan SOCKS5H disokong.",
+  "oauth.session_proxy_hint": "Jika anda memasukkan URL proksi, CPA menggunakan proksi ini untuk log masuk dan menyimpan URL tersebut bersama kelayakan selepas kebenaran diberikan. HTTP, HTTPS, SOCKS5 dan SOCKS5H disokong.",
   "oauth.proxy_upgrade_required": "Naik taraf CPA untuk menggunakan proksi log masuk. Tiada kebenaran dimulakan dengan proksi yang dipilih.",
   "oauth.proxy_invalid": "Masukkan URL proksi HTTP(S) atau SOCKS5(H) yang sah; proksi SOCKS memerlukan port.",
   "oauth.proxy_start_failed": "Tidak dapat memulakan kebenaran dengan proksi yang dipilih. Semak proksi dan sambungan CPA, kemudian masukkan proksi semula.",
