@@ -513,9 +513,9 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 			}
 			if needsAliases {
 				if wm, ok := credentialMetaWatermark(file); ok {
-					if cachedRules, cachedPrefix, hit := store.getMeta(scope, name, wm); hit {
-						credentialRules[i] = cachedRules
-						credentialPrefixes[i] = cachedPrefix
+					if cachedMeta, hit := store.getMeta(scope, name, wm); hit {
+						credentialRules[i] = cachedMeta.aliases
+						credentialPrefixes[i] = cachedMeta.prefix
 						needsAliases = false
 					}
 				}
@@ -575,13 +575,13 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 							}()
 							go func() {
 								defer itemWG.Done()
-								rules, prefix, _, err := c.cachedCredentialCatalogMeta(ctx, item.file)
+								meta, _, err := c.cachedCredentialCatalogMeta(ctx, item.file)
 								if err != nil {
 									aliasFailures[item.index] = fmt.Errorf("auth-file %q model aliases: %w", item.file.Name, err)
 									return
 								}
-								credentialRules[item.index] = rules
-								credentialPrefixes[item.index] = prefix
+								credentialRules[item.index] = meta.aliases
+								credentialPrefixes[item.index] = meta.prefix
 							}()
 							itemWG.Wait()
 							continue
@@ -599,13 +599,13 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 						// read is a failed source: publishing without it would prune the hidden
 						// upstream and its rate, so the snapshot is refused instead.
 						if item.needsAliases {
-							rules, prefix, _, err := c.cachedCredentialCatalogMeta(ctx, item.file)
+							meta, _, err := c.cachedCredentialCatalogMeta(ctx, item.file)
 							if err != nil {
 								aliasFailures[item.index] = fmt.Errorf("auth-file %q model aliases: %w", item.file.Name, err)
 								continue
 							}
-							credentialRules[item.index] = rules
-							credentialPrefixes[item.index] = prefix
+							credentialRules[item.index] = meta.aliases
+							credentialPrefixes[item.index] = meta.prefix
 						}
 					}
 				}()

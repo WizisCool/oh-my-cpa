@@ -56,7 +56,7 @@ const (
 // versions follow the stable fallbacks CPA itself sends when it cannot reach the
 // vendors' update channels, so they move with each CPA baseline.
 const (
-	CodexUserAgent = "codex-tui/0.149.1 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.149.1)"
+	CodexUserAgent = "codex-tui/0.178.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.178.0)"
 	// Anthropic's reset-grant program answers by client: a request without a
 	// Claude Code identity gets eligible=false ("surface"), and one below the
 	// version floor gets "cli_version", each with an empty grant list. Keep this
@@ -149,6 +149,10 @@ type CPAClient interface {
 
 type credentialDownloader interface {
 	DownloadAuthFile(context.Context, string) ([]byte, management.ResponseMeta, error)
+}
+
+type credentialUserAgentReader interface {
+	CredentialUserAgentForFile(context.Context, management.AuthFile) (string, error)
 }
 
 func hasStoredQuotaCredential(file management.AuthFile) bool {
@@ -912,18 +916,75 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 	return result, nil
 }
 
-func (s *Service) fetchCodexQuota(ctx context.Context, file management.AuthFile, nowMS int64) (*QuotaPlan, []QuotaWindow, *CodexResetCreditsInfo, error) {
+// resolveCodexUserAgent returns the credential's configured User-Agent header
+// override when present, falling back to CodexUserAgent otherwise. Unlike Meta
+// and built-in Copilot, Codex authenticates through CPA's server-side $TOKEN$
+// placeholder and never reads or transmits secret tokens from the file; it
+// reuses the non-secret watermark-cached catalog metadata projection (the same
+// path model-alias discovery uses) and zeroes downloaded bytes immediately.
+// Only caller context cancellation aborts the read; non-context download
+// failures (such as demo mode 403 or missing mock routes) degrade to
+// CodexUserAgent without caching the failure.
+func (s *Service) resolveCodexUserAgent(ctx context.Context, file management.AuthFile) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if s.client == nil || file.RuntimeOnly || strings.TrimSpace(file.Name) == "" {
+		return CodexUserAgent, nil
+	}
+	var (
+		ua  string
+		err error
+	)
+	switch client := s.client.(type) {
+	case credentialUserAgentReader:
+		ua, err = client.CredentialUserAgentForFile(ctx, file)
+	case credentialDownloader:
+		var raw []byte
+		raw, _, err = client.DownloadAuthFile(ctx, file.Name)
+		defer clear(raw)
+		if err == nil {
+			ua = management.ExtractAuthFileUserAgent(raw)
+		}
+	default:
+		return CodexUserAgent, nil
+	}
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		return CodexUserAgent, nil
+	}
+	if ua = strings.TrimSpace(ua); ua != "" {
+		return ua, nil
+	}
+	return CodexUserAgent, nil
+}
+
+func (s *Service) codexRequestHeaders(ctx context.Context, file management.AuthFile) (map[string]string, error) {
+	ua, err := s.resolveCodexUserAgent(ctx, file)
+	if err != nil {
+		return nil, err
+	}
 	// CPA substitutes "Bearer $TOKEN$" with the stored OAuth access token
 	// for auth_index (see management.QuotaTokenPlaceholder). Without the
 	// marker CPA forwards the request with no credential and every OAuth
 	// refresh fails with 401.
 	headers := management.WithQuotaCredential(map[string]string{
 		"Content-Type": "application/json",
-		"User-Agent":   CodexUserAgent,
+		"User-Agent":   ua,
 		"Accept":       "application/json",
 	})
 	if accountID := resolveCodexAccountID(file); accountID != "" {
 		headers["Chatgpt-Account-Id"] = accountID
+	}
+	return headers, nil
+}
+
+func (s *Service) fetchCodexQuota(ctx context.Context, file management.AuthFile, nowMS int64) (*QuotaPlan, []QuotaWindow, *CodexResetCreditsInfo, error) {
+	headers, err := s.codexRequestHeaders(ctx, file)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 
 	resp, err := s.SafeApiCall(ctx, file.AuthIndex, "GET", CodexUsageURL, headers, "")
@@ -1035,9 +1096,16 @@ func (s *Service) fetchCodexResetCredits(ctx context.Context, file management.Au
 		"Originator":   "Codex Desktop",
 	}
 	for key, value := range headers {
-		if key != "Content-Type" {
-			creditsHeaders[key] = value
+		if strings.EqualFold(key, "Content-Type") {
+			continue
 		}
+		if strings.EqualFold(key, "User-Agent") {
+			if trimmed := strings.TrimSpace(value); trimmed != "" {
+				creditsHeaders["User-Agent"] = trimmed
+			}
+			continue
+		}
+		creditsHeaders[key] = value
 	}
 
 	resp, err := s.SafeApiCall(ctx, file.AuthIndex, "GET", CodexResetCreditsURL, creditsHeaders, "")
@@ -1429,13 +1497,9 @@ func (s *Service) RedeemCodexCredit(ctx context.Context, file management.AuthFil
 		return "", errors.New("auth_index is required")
 	}
 	file.AuthIndex = authIndex
-	headers := management.WithQuotaCredential(map[string]string{
-		"Content-Type": "application/json",
-		"Accept":       "application/json",
-		"User-Agent":   CodexUserAgent,
-	})
-	if accountID := resolveCodexAccountID(file); accountID != "" {
-		headers["Chatgpt-Account-Id"] = accountID
+	headers, err := s.codexRequestHeaders(ctx, file)
+	if err != nil {
+		return "", fmt.Errorf("redeem codex credit: %w", err)
 	}
 
 	// Without credit_id, upstream may spend a later-expiring credit first.

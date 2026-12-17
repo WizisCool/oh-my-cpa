@@ -2119,3 +2119,215 @@ func TestGoogleUltraQuotaRefreshViaAPICall(t *testing.T) {
 		t.Fatalf("persisted 502 attempt invalid or leaked body: ok=%v attempt=%+v", ok, attempt)
 	}
 }
+
+func TestCodexQuotaRefreshHonorsCredentialUserAgentAndPatchInvalidation(t *testing.T) {
+	t.Parallel()
+	const managementKey = "management-secret"
+	const customUA = "example-quota-client/1.0"
+	const rotatedUA = "rotated-quota-client/2.0"
+
+	type observedCall struct {
+		authIndex string
+		url       string
+		userAgent string
+		auth      string
+	}
+	var (
+		mu             sync.Mutex
+		downloadCounts = map[string]int{}
+		storedFiles    = map[string]map[string]any{
+			"codex-custom.json": {
+				"type":    "codex",
+				"headers": map[string]any{"User-Agent": customUA, "Authorization": "Bearer wrong-secret"},
+			},
+			"codex-default.json": {
+				"type": "codex",
+			},
+		}
+		observed []observedCall
+	)
+
+	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "Bearer "+managementKey {
+			writer.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials":
+			_, _ = writer.Write([]byte(`{"files":[
+				{"id":"cx-1","name":"codex-custom.json","auth_index":"codex-custom","type":"codex","provider":"codex","updated_at":"2026-12-17T10:00:00Z","disabled":false},
+				{"id":"cx-2","name":"codex-default.json","auth_index":"codex-default","type":"codex","provider":"codex","updated_at":"2026-12-17T10:00:00Z","disabled":false}
+			]}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials/download":
+			name := request.URL.Query().Get("name")
+			mu.Lock()
+			downloadCounts[name]++
+			doc, ok := storedFiles[name]
+			var encoded []byte
+			if ok {
+				encoded, _ = json.Marshal(doc)
+			}
+			mu.Unlock()
+			if !ok {
+				writer.WriteHeader(http.StatusNotFound)
+				_, _ = writer.Write([]byte(`{"error":"not_found"}`))
+				return
+			}
+			_, _ = writer.Write(encoded)
+		case request.Method == http.MethodPatch && request.URL.Path == "/v8/management/credentials/fields":
+			var patch map[string]any
+			if err := json.NewDecoder(request.Body).Decode(&patch); err != nil {
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			name, _ := patch["name"].(string)
+			mu.Lock()
+			if doc, ok := storedFiles[name]; ok {
+				if rawHeaders, hasHeaders := patch["headers"]; hasHeaders {
+					if rawHeaders == nil {
+						delete(doc, "headers")
+					} else if hdrMap, ok := rawHeaders.(map[string]any); ok {
+						existing, _ := doc["headers"].(map[string]any)
+						if existing == nil {
+							existing = map[string]any{}
+						}
+						for k, v := range hdrMap {
+							if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+								existing[k] = strings.TrimSpace(s)
+							} else {
+								delete(existing, k)
+							}
+						}
+						if len(existing) == 0 {
+							delete(doc, "headers")
+						} else {
+							doc["headers"] = existing
+						}
+					}
+				}
+			}
+			mu.Unlock()
+			_, _ = writer.Write([]byte(`{"status":"ok"}`))
+		case request.Method == http.MethodPost && request.URL.Path == "/v8/management/requests/api-call":
+			var req struct {
+				AuthIndex string            `json:"auth_index"`
+				URL       string            `json:"url"`
+				Header    map[string]string `json:"header"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&req); err != nil {
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			observed = append(observed, observedCall{
+				authIndex: req.AuthIndex,
+				url:       req.URL,
+				userAgent: req.Header["User-Agent"],
+				auth:      req.Header["Authorization"],
+			})
+			mu.Unlock()
+			switch req.URL {
+			case quota.CodexUsageURL:
+				_, _ = writer.Write([]byte(`{"status_code":200,"body":{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":15,"limit_window_seconds":18000,"reset_after_seconds":3600}}}}`))
+			case quota.CodexResetCreditsURL:
+				_, _ = writer.Write([]byte(`{"status_code":200,"body":{"available_count":1,"credits":[{"id":"cr-1","status":"available","reset_type":"codex_rate_limits"}]}}`))
+			default:
+				_, _ = writer.Write([]byte(`{"status_code":200,"body":{}}`))
+			}
+		default:
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	defer cpaServer.Close()
+
+	handler := testHandler(t, "")
+	appServer := httptest.NewServer(handler.Router())
+	defer appServer.Close()
+
+	cipher, err := crypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ciphertext, nonce, err := cipher.Encrypt([]byte(managementKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := handler.repo.UpsertInstance(context.Background(), domain.CPAInstance{
+		ID:                      "default",
+		Name:                    "Default",
+		BaseURL:                 cpaServer.URL,
+		UsageAddr:               strings.TrimPrefix(cpaServer.URL, "http://"),
+		ManagementKeyCiphertext: ciphertext,
+		ManagementKeyNonce:      nonce,
+		CreatedAt:               now,
+		UpdatedAt:               now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	client := signedInClient(t, appServer.URL+"/api/auth/login", managementKey)
+
+	refreshAndCheck := func(authIndex, wantUA string) {
+		t.Helper()
+		mu.Lock()
+		observed = nil
+		mu.Unlock()
+
+		resp, payload := doJSON(t, client, http.MethodPost, appServer.URL+"/api/v1/management/quota/refresh", fmt.Sprintf(`{"auth_index":%q}`, authIndex))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("refresh %s status=%d payload=%s", authIndex, resp.StatusCode, string(payload))
+		}
+		mu.Lock()
+		calls := slices.Clone(observed)
+		mu.Unlock()
+		var sawUsage, sawResetCredits bool
+		for _, call := range calls {
+			if call.userAgent != wantUA {
+				t.Errorf("%s %s User-Agent = %q, want %q", authIndex, call.url, call.userAgent, wantUA)
+			}
+			if call.auth != management.QuotaTokenPlaceholder {
+				t.Errorf("%s %s Authorization = %q, want CPA placeholder", authIndex, call.url, call.auth)
+			}
+			if call.url == quota.CodexUsageURL {
+				sawUsage = true
+			}
+			if call.url == quota.CodexResetCreditsURL {
+				sawResetCredits = true
+			}
+		}
+		if !sawUsage || !sawResetCredits {
+			t.Fatalf("%s missing expected calls: usage=%v resetCredits=%v (calls=%+v)", authIndex, sawUsage, sawResetCredits, calls)
+		}
+	}
+
+	// 1. Custom UA credential uses customUA on both wham/usage and wham/rate-limit-reset-credits.
+	refreshAndCheck("codex-custom", customUA)
+	// 2. Credential without UA override uses updated default CodexUserAgent.
+	refreshAndCheck("codex-default", quota.CodexUserAgent)
+	// 3. Repeat refresh reuses watermark cache without re-downloading.
+	refreshAndCheck("codex-custom", customUA)
+	mu.Lock()
+	customDownloadsBeforePatch := downloadCounts["codex-custom.json"]
+	mu.Unlock()
+	if customDownloadsBeforePatch != 1 {
+		t.Fatalf("custom downloads before patch = %d, want 1 (watermark cache hit)", customDownloadsBeforePatch)
+	}
+
+	// 4. Updating headers.User-Agent via PATCH /auth-files/fields invalidates cache immediately.
+	patchResp, patchBody := doJSON(t, client, http.MethodPatch, appServer.URL+"/api/v1/management/auth-files/fields",
+		fmt.Sprintf(`{"name":"codex-custom.json","auth_index":"codex-custom","headers":{"User-Agent":%q}}`, rotatedUA))
+	if patchResp.StatusCode != http.StatusOK {
+		t.Fatalf("patch UA status=%d body=%s", patchResp.StatusCode, string(patchBody))
+	}
+	refreshAndCheck("codex-custom", rotatedUA)
+
+	// 5. Removing headers.User-Agent restores the built-in fallback immediately.
+	clearResp, clearBody := doJSON(t, client, http.MethodPatch, appServer.URL+"/api/v1/management/auth-files/fields",
+		`{"name":"codex-custom.json","auth_index":"codex-custom","headers":{"User-Agent":""}}`)
+	if clearResp.StatusCode != http.StatusOK {
+		t.Fatalf("clear UA status=%d body=%s", clearResp.StatusCode, string(clearBody))
+	}
+	refreshAndCheck("codex-custom", quota.CodexUserAgent)
+}

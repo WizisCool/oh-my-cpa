@@ -1968,3 +1968,184 @@ func TestIndependentPoolQuotaEvaluationPolicy(t *testing.T) {
 		}
 	})
 }
+
+func TestCodexQuotaAndResetCreditsHonorCredentialUserAgent(t *testing.T) {
+	t.Parallel()
+
+	if !strings.HasPrefix(CodexUserAgent, "codex-tui/0.178.0 ") || strings.Contains(CodexUserAgent, "0.149.1") || !strings.Contains(CodexUserAgent, "(codex-tui; 0.178.0)") {
+		t.Fatalf("CodexUserAgent = %q, want updated codex-tui/0.178.0 fallback", CodexUserAgent)
+	}
+
+	const customUA = "example-quota-client/1.0"
+	filesByName := map[string]string{
+		"codex-custom.json":  `{"type":"codex","headers":{"User-Agent":"` + customUA + `","Authorization":"Bearer wrong-secret","X-Extra":"do-not-forward"}}`,
+		"codex-default.json": `{"type":"codex","headers":{"X-Extra":"do-not-forward"}}`,
+	}
+
+	type capturedCall struct {
+		authIndex string
+		method    string
+		url       string
+		header    map[string]string
+	}
+	var calls []capturedCall
+
+	client := &storedQuotaClient{
+		download: func(_ context.Context, name string) ([]byte, management.ResponseMeta, error) {
+			raw, ok := filesByName[name]
+			if !ok {
+				return nil, management.ResponseMeta{}, errors.New("404 not found")
+			}
+			return []byte(raw), management.ResponseMeta{}, nil
+		},
+	}
+	client.apiCallFunc = func(_ context.Context, req management.ApiCallRequest) (management.ApiCallResponse, error) {
+		clonedHeaders := make(map[string]string, len(req.Header))
+		for k, v := range req.Header {
+			clonedHeaders[k] = v
+		}
+		calls = append(calls, capturedCall{
+			authIndex: req.AuthIndex,
+			method:    req.Method,
+			url:       req.URL,
+			header:    clonedHeaders,
+		})
+		switch {
+		case req.URL == CodexUsageURL:
+			return management.ApiCallResponse{
+				StatusCode: 200,
+				Body:       json.RawMessage(`{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":12,"limit_window_seconds":18000,"reset_after_seconds":3600}}}`),
+			}, nil
+		case strings.HasPrefix(req.URL, CodexSubscriptionURL):
+			return management.ApiCallResponse{
+				StatusCode: 200,
+				Body:       json.RawMessage(`{"plan_type":"pro","active_start":"2026-12-01T00:00:00Z","active_until":"2027-01-01T00:00:00Z","billing_period":"monthly","will_renew":true}`),
+			}, nil
+		case req.URL == CodexResetCreditsURL:
+			return management.ApiCallResponse{
+				StatusCode: 200,
+				Body:       json.RawMessage(availableCodexResetCreditsJSON),
+			}, nil
+		case req.URL == CodexRedeemCreditURL:
+			return management.ApiCallResponse{
+				StatusCode: 200,
+				Body:       json.RawMessage(`{"code":"reset"}`),
+			}, nil
+		default:
+			return management.ApiCallResponse{StatusCode: 404}, nil
+		}
+	}
+
+	svc := NewService(client)
+	customFile := management.AuthFile{
+		AuthIndex: "cx-custom",
+		Name:      "codex-custom.json",
+		Type:      "codex",
+		Provider:  "codex",
+		IDToken:   json.RawMessage(`{"chatgpt_account_id":"acct-custom"}`),
+	}
+	defaultFile := management.AuthFile{
+		AuthIndex: "cx-default",
+		Name:      "codex-default.json",
+		Type:      "codex",
+		Provider:  "codex",
+		IDToken:   json.RawMessage(`{"chatgpt_account_id":"acct-default"}`),
+	}
+
+	// 1. Quota refresh for both credentials exercises usage, subscription, and reset-credits GETs.
+	for _, tc := range []struct {
+		name   string
+		file   management.AuthFile
+		wantUA string
+	}{
+		{"custom UA credential", customFile, customUA},
+		{"default UA credential", defaultFile, CodexUserAgent},
+	} {
+		calls = nil
+		res, err := svc.RefreshCredentialQuota(context.Background(), tc.file, nil)
+		if err != nil || res.Status != "healthy" {
+			t.Fatalf("%s refresh failed: err=%v res=%+v", tc.name, err, res)
+		}
+		var sawUsage, sawResetCredits, sawSubscription bool
+		for _, call := range calls {
+			if gotUA := call.header["User-Agent"]; gotUA != tc.wantUA {
+				t.Errorf("%s %s %s User-Agent = %q, want %q", tc.name, call.method, call.url, gotUA, tc.wantUA)
+			}
+			if call.header["Authorization"] != management.QuotaTokenPlaceholder {
+				t.Errorf("%s %s %s Authorization = %q, want CPA placeholder", tc.name, call.method, call.url, call.header["Authorization"])
+			}
+			if _, leaked := call.header["X-Extra"]; leaked {
+				t.Errorf("%s %s %s unexpectedly forwarded unrelated credential header X-Extra", tc.name, call.method, call.url)
+			}
+			switch {
+			case call.url == CodexUsageURL:
+				sawUsage = true
+			case call.url == CodexResetCreditsURL:
+				sawResetCredits = true
+			case strings.HasPrefix(call.url, CodexSubscriptionURL):
+				sawSubscription = true
+			}
+		}
+		if !sawUsage || !sawResetCredits || !sawSubscription {
+			t.Fatalf("%s missing expected calls: usage=%v resetCredits=%v subscription=%v", tc.name, sawUsage, sawResetCredits, sawSubscription)
+		}
+	}
+
+	// 2. RedeemCodexCredit also honors custom vs default UA on both preflight GET and consume POST.
+	for _, tc := range []struct {
+		name   string
+		file   management.AuthFile
+		wantUA string
+	}{
+		{"custom UA redeem", customFile, customUA},
+		{"default UA redeem", defaultFile, CodexUserAgent},
+	} {
+		calls = nil
+		if _, err := svc.RedeemCodexCredit(context.Background(), tc.file, ""); err != nil {
+			t.Fatalf("%s failed: %v", tc.name, err)
+		}
+		if len(calls) != 2 || calls[0].url != CodexResetCreditsURL || calls[1].url != CodexRedeemCreditURL {
+			t.Fatalf("%s calls = %+v, want reset-credits GET then consume POST", tc.name, calls)
+		}
+		for _, call := range calls {
+			if gotUA := call.header["User-Agent"]; gotUA != tc.wantUA {
+				t.Errorf("%s %s %s User-Agent = %q, want %q", tc.name, call.method, call.url, gotUA, tc.wantUA)
+			}
+		}
+	}
+
+	// 3. Download failure (e.g. demo 403 / missing file) and RuntimeOnly degrade cleanly to CodexUserAgent.
+	for _, tc := range []struct {
+		name string
+		file management.AuthFile
+	}{
+		{"missing download file", management.AuthFile{AuthIndex: "cx-missing", Name: "missing.json", Type: "codex", Provider: "codex"}},
+		{"runtime-only credential", management.AuthFile{AuthIndex: "cx-rt", Name: "codex-custom.json", Type: "codex", Provider: "codex", RuntimeOnly: true}},
+	} {
+		calls = nil
+		res, err := svc.RefreshCredentialQuota(context.Background(), tc.file, nil)
+		if err != nil || res.Status != "healthy" {
+			t.Fatalf("%s refresh failed: err=%v res=%+v", tc.name, err, res)
+		}
+		if len(calls) == 0 {
+			t.Fatalf("%s issued no api calls", tc.name)
+		}
+		for _, call := range calls {
+			if gotUA := call.header["User-Agent"]; gotUA != CodexUserAgent {
+				t.Errorf("%s %s User-Agent = %q, want fallback %q", tc.name, call.url, gotUA, CodexUserAgent)
+			}
+		}
+	}
+
+	// 4. Caller context cancellation aborts before calling upstream api-call.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	calls = nil
+	res, err := svc.RefreshCredentialQuota(canceledCtx, customFile, nil)
+	if err != nil || res.Status != "error" {
+		t.Fatalf("canceled refresh = (%+v, %v), want error status", res, err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("canceled refresh issued %d api calls, want 0", len(calls))
+	}
+}
