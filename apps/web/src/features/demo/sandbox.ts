@@ -3562,6 +3562,7 @@ export async function interceptDemoRequest(
     const search = new URLSearchParams({ name });
     if (typeof body?.auth_index === 'string') search.set('auth_index', body.auth_index);
     const current = await readDemoAuthFileFields(state, search, { method: 'GET' }, fetchBaseline);
+    if (loadState() !== state) return errorResponse('Sandbox was reset during credential update', 'sandbox_reset', 409);
     if (current instanceof Response) return current;
     const fields: Record<string, unknown> = { ...state.authFiles.safeFieldsOverrides[name] };
     for (const [k, v] of Object.entries(body ?? {})) {

@@ -90,6 +90,7 @@ export function useOAuthSessions(
   const choicesRef = React.useRef(choices);
   const recoveryTargetsRef = React.useRef<Record<string, OAuthRecoveryTarget | undefined>>({});
   const generationRef = React.useRef<Record<string, number>>({});
+  const callbackSubmissionsRef = React.useRef<Record<string, symbol>>({});
   const startInFlightRef = React.useRef<Record<string, boolean>>({});
   const disposedRef = React.useRef(false);
   const statusTimersRef = React.useRef<Record<string, number>>({});
@@ -451,6 +452,8 @@ export function useOAuthSessions(
     }
 
     const generation = generationRef.current[providerId] ?? 0;
+    const submission = Symbol();
+    callbackSubmissionsRef.current[providerId] = submission;
     updateProviderState(providerId, {
       callbackSubmitting: true,
       callbackStatus: undefined,
@@ -489,6 +492,14 @@ export function useOAuthSessions(
         callbackError: errorMessage,
       });
       toast.error(t('oauth.callback_failed', { msg: errorMessage }));
+    } finally {
+      // A failed or refused cancellation invalidates the result but leaves the editor open.
+      if (callbackSubmissionsRef.current[providerId] === submission) {
+        delete callbackSubmissionsRef.current[providerId];
+        if (!disposedRef.current && generationRef.current[providerId] !== generation) {
+          updateProviderState(providerId, { callbackSubmitting: false });
+        }
+      }
     }
   }, [complete, enqueueCheck, toast, performStatusCheck, scheduleStatusPoll, states, t, updateProviderState]);
 

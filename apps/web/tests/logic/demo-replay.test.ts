@@ -548,8 +548,13 @@ test('demo sandbox isolates provider, api key, routing, and reset state', async 
   assert.ok(audit.events.some((e) => e.action === 'oauth.recover_sandbox'));
   assert.ok(countDemoSandboxChanges() >= 2);
 
-    // Reset restores baseline cleanly
+    const pendingSave = interceptDemoRequest(
+      '/management/auth-files/fields',
+      { method: 'PATCH', body: JSON.stringify({ name: 'antigravity-studio.json', priority: 3 }) },
+      fetchBaseline,
+    );
     resetDemoSandbox();
+    assert.equal((await pendingSave)?.status, 409);
     assert.equal(countDemoSandboxChanges(), 0);
     const keysResetRes = await interceptDemoRequest('/management/api-keys?include_keys=true', { method: 'GET' }, fetchBaseline);
     const keysReset = (await keysResetRes!.json()) as { keys: Array<{ key: string }> };

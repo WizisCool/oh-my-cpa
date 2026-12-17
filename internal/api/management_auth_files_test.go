@@ -544,7 +544,7 @@ func TestManagementAuthFileFieldsPatchRequiresReadback(t *testing.T) {
 func TestAuthFileSchedulingAndHeaderProjection(t *testing.T) {
 	t.Parallel()
 	fields, err := projectManagementAuthFileSafeFields("test.json", []byte(`{
-		"priority":null,"weight":0,"headers":{"X-Route":"east","Authorization":"private-value"}
+		"priority":null,"weight":0,"headers":{"X-Route":"east","X-Unused":null,"Authorization":"private-value"}
 	}`))
 	if err != nil {
 		t.Fatal(err)
@@ -583,6 +583,28 @@ func TestAuthFileSchedulingAndHeaderProjection(t *testing.T) {
 		}
 		if got := managementAuthFileFieldMismatch(patch, management.AuthFile{}, fields); got != tc.want {
 			t.Errorf("mismatch for %s = %q, want %q", tc.body, got, tc.want)
+		}
+	}
+}
+
+func TestAuthFileProjectionPreservesUnrelatedFields(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		input    string
+		priority *int
+	}{
+		{`{"prefix":"team","priority":""}`, nil},
+		{`{"prefix":"team","priority":1.0}`, new(1)},
+		{`{"prefix":"team","priority":" 0 "}`, new(0)},
+		{`{"prefix":"team","headers":"unused"}`, nil},
+	} {
+		fields, err := projectManagementAuthFileSafeFields("test.json", []byte(tc.input))
+		if err != nil {
+			t.Errorf("%s: %v", tc.input, err)
+			continue
+		}
+		if fields.Prefix != "team" || !equalOptionalInt(fields.Priority, tc.priority) {
+			t.Errorf("%s: unexpected prefix or priority", tc.input)
 		}
 	}
 }

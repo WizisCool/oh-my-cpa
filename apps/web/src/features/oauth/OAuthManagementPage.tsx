@@ -555,6 +555,11 @@ export const OAuthManagementPage: React.FC = () => {
     setIsConnectOpen(true);
   };
 
+  const closeConnect = () => {
+    setIsConnectOpen(false);
+    setPanelResult(undefined);
+  };
+
   const revealCompletedCredential = (providerId: string, recordKey?: string) => {
     const completedRecord = recordKey
       ? records.find((record) => record.key === recordKey)
@@ -562,7 +567,7 @@ export const OAuthManagementPage: React.FC = () => {
     const displayProvider = completedRecord?.displayProvider
       || displayProviderForAuthorization(providerId);
     setSearch({ provider: displayProvider, page: null });
-    setIsConnectOpen(false);
+    closeConnect();
     if (recordKey) {
       window.requestAnimationFrame(() => {
         document.querySelector(`[data-identity="${CSS.escape(recordKey)}"]`)?.scrollIntoView({ block: 'center' });
@@ -985,7 +990,7 @@ export const OAuthManagementPage: React.FC = () => {
           recoveryTarget={connectRecoveryTarget}
           isRecoverySupported={isRecoverySupported}
           onSelectProvider={(providerId) => { setConnectRecoveryTarget(undefined); setConnectProviderId(providerId); }}
-          onClose={() => setIsConnectOpen(false)}
+          onClose={closeConnect}
           completionWarning={completionWarning(displayedResult)}
           onViewCredentials={(providerId) => revealCompletedCredential(providerId, displayedResult?.recordKey)}
           sessions={sessionController}

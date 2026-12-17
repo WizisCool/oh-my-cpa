@@ -264,40 +264,36 @@ func projectManagementAuthFileSafeFields(name string, data []byte) (managementAu
 		httpToWS := firstCredentialBool(source, "http_to_websockets", "http-to-websockets")
 		fields.HTTPToWebsockets = &httpToWS
 	}
-	for _, key := range []string{"priority", "weight"} {
-		value := source[key]
-		if value == nil {
-			continue
+	// CPA truncates numeric priorities and ignores strings that are not integers.
+	switch value := source["priority"].(type) {
+	case json.Number:
+		if number, err := value.Float64(); err == nil {
+			fields.Priority = new(int(number))
 		}
+	case string:
+		if priority, err := strconv.Atoi(strings.TrimSpace(value)); err == nil {
+			fields.Priority = &priority
+		}
+	}
+	if value := source["weight"]; value != nil {
 		if text, ok := value.(string); ok {
 			value = json.Number(strings.TrimSpace(text))
 		}
-		number, err := numberInt64(value)
+		weight, err := numberInt64(value)
 		if err != nil {
-			return managementAuthFileSafeFields{}, fmt.Errorf("invalid credential %s", key)
+			return managementAuthFileSafeFields{}, errors.New("invalid credential weight")
 		}
-		if key == "priority" {
-			priority := int(number)
-			fields.Priority = &priority
-		} else {
-			fields.Weight = &number
-		}
+		fields.Weight = &weight
 	}
-	if source["headers"] != nil {
-		headers, ok := source["headers"].(map[string]any)
-		if !ok {
-			return managementAuthFileSafeFields{}, errors.New("invalid credential headers")
-		}
+	if headers, ok := source["headers"].(map[string]any); ok {
 		fields.headerValues = make(map[string]string, len(headers))
 		for name, raw := range headers {
 			name = strings.TrimSpace(name)
-			value, ok := raw.(string)
-			if !ok || len(name) > 256 || !httpguts.ValidHeaderFieldName(name) {
-				return managementAuthFileSafeFields{}, errors.New("invalid credential header")
+			value := stringValue(raw)
+			if value == "" || len(name) > 256 || !httpguts.ValidHeaderFieldName(name) {
+				continue
 			}
-			if value = strings.TrimSpace(value); value != "" {
-				fields.headerValues[name] = value
-			}
+			fields.headerValues[name] = value
 		}
 		fields.HeaderNames = slices.Sorted(maps.Keys(fields.headerValues))
 	}

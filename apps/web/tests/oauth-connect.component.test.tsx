@@ -304,6 +304,27 @@ it('keeps a refused cancellation waiting and says so', async () => {
   } finally { surface.unmount(); }
 });
 
+it('unlocks a pending callback after cancellation fails and the callback settles', async () => {
+  const server = installOmcApi();
+  server.on('POST', '/management/oauth/start', () => ({ url: 'https://auth.example.test/authorize', state: 'codex-login' }));
+  server.on('GET', '/management/oauth/status', () => ({ status: 'wait' }));
+  server.on('DELETE', '/management/oauth/session', () => json({ error: 'Cancel failed' }, 502));
+  let finish!: (response: Response) => void;
+  server.on('POST', '/management/oauth/callback', () => new Promise<Response>((resolve) => { finish = resolve; }));
+  const surface = renderWithOmc(<BuiltinConnectWorkspace initialProviderId="codex" />, { route: '/omc/oauth-management' });
+  try {
+    await act(async () => { fireEvent.click(surface.baseElement.querySelector('[data-oauth-start="codex"]')!); });
+    const callback = surface.baseElement.querySelector<HTMLTextAreaElement>('[data-oauth-callback-input]')!;
+    fireEvent.change(callback, { target: { value: 'http://localhost:1455/auth/callback?code=first&state=codex-login' } });
+    await act(async () => { fireEvent.click(surface.baseElement.querySelector('[data-oauth-callback-submit]')!); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: makeT('en')('oauth.cancel_session') })); });
+    expect(callback.readOnly).toBe(true);
+    await act(async () => { finish(json({ completed: true })); });
+    expect(callback.readOnly).toBe(false);
+    expect(JSON.parse(screen.getByTestId('sessions').textContent!).codex.status).toBe('waiting');
+  } finally { surface.unmount(); }
+});
+
 it('shows the active Claude OAuth scope in the connect drawer without adding a toggle there', async () => {
   const t = makeT('en');
   const server = installOmcApi();
@@ -360,9 +381,12 @@ function BuiltinConnectWorkspace({
   const [isOpen, setIsOpen] = React.useState(true);
   const [providerId, setProviderId] = React.useState(initialProviderId);
   const sessions = useOAuthSessions(choices);
+  const [completionWarning, setCompletionWarning] = React.useState<string>();
   return <>
+    <button data-testid="refresh-failed" onClick={() => setCompletionWarning(makeT('en')('omc.oauth_success_refresh_failed'))} />
     <output data-testid="sessions">{JSON.stringify(sessions.states)}</output>
     <OAuthConnectPanel
+      completionWarning={completionWarning}
       recoveryTarget={recovery}
       isRecoverySupported={Boolean(recovery)}
       open={isOpen}
@@ -375,6 +399,26 @@ function BuiltinConnectWorkspace({
     />
   </>;
 }
+
+it('keeps a late credential refresh warning visible after the completed session resets', async () => {
+  vi.useFakeTimers();
+  const server = installOmcApi();
+  server.on('POST', '/management/oauth/start', () => ({ url: 'https://auth.example.test/authorize', state: 'codex-login' }));
+  server.on('GET', '/management/oauth/status', () => ({ status: 'ok' }));
+  const surface = renderWithOmc(<BuiltinConnectWorkspace initialProviderId="codex" />, { route: '/omc/oauth-management' });
+  try {
+    await act(async () => { fireEvent.click(surface.baseElement.querySelector('[data-oauth-start="codex"]')!); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000 + 9900); });
+    expect(JSON.parse(screen.getByTestId('sessions').textContent!).codex.status).toBe('success');
+    fireEvent.click(screen.getByTestId('refresh-failed'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(JSON.parse(screen.getByTestId('sessions').textContent!).codex.status).toBe('idle');
+    expect(screen.getByText(makeT('en')('omc.oauth_success_refresh_failed'))).toBeTruthy();
+  } finally {
+    surface.unmount();
+    vi.useRealTimers();
+  }
+});
 
 it('runs GitHub Copilot device sign-in from the picker and supports targeted device recovery', async () => {
   vi.useFakeTimers();

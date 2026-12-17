@@ -101,7 +101,8 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
   const session = selectedProviderId ? sessions.states[selectedProviderId] : undefined;
   const flow = session?.flow ?? choice?.flow;
   const isWaiting = session?.status === 'waiting';
-  const isSuccess = session?.status === 'success';
+  // The credential refresh can report a warning just before the session resets.
+  const isSuccess = session?.status === 'success' || (session?.status === 'idle' && Boolean(completionWarning));
   const isError = session?.status === 'error';
   const isClaude = choice?.id === 'anthropic';
   const isGoogleUltra = choice?.id === 'google-ultra';
