@@ -96,7 +96,7 @@ export default {
   'trends.quota.stale_notice': 'Menunjukkan bacaan yang diperhatikan pada {at}; unjuran akan disambung selepas penyegaran berjaya.',
   'trends.quota.cpa_unreachable_notice': 'Tidak dapat menyambung ke CPA. Menunjukkan bacaan yang diperhatikan pada {at}; unjuran akan disambung selepas sambungan pulih.',
   'trends.quota.cpa_unreachable_empty_notice': 'Tidak dapat menyambung ke CPA. Kuota langganan tidak dapat dibaca sehingga sambungan pulih.',
-  'trends.quota.approximate_hint': 'Dianggarkan daripada ringkasan penggunaan 15 minit',
+  'trends.quota.approximate_hint': 'Dianggarkan daripada data penggunaan terhitung',
   'trends.quota.physical_unavailable': 'Penggunaan kuota ciri ini tidak dijejaki mengikut permintaan',
 
   'trends.window.demo_reset': 'Tetapkan semula julat dan penapis',

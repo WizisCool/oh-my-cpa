@@ -94,7 +94,7 @@ export default {
   'trends.quota.stale_notice': 'Отображается снимок от {at}; прогнозы возобновятся после успешного обновления квоты.',
   'trends.quota.cpa_unreachable_notice': 'Недоступен CPA. Отображается снимок от {at}; прогнозы возобновятся после восстановления соединения.',
   'trends.quota.cpa_unreachable_empty_notice': 'Недоступен CPA. Квоты подписки нельзя прочитать до восстановления соединения.',
-  'trends.quota.approximate_hint': 'Приближённо по сводным фактам использования за 15 минут',
+  'trends.quota.approximate_hint': 'Приближённо по расчётным данным использования',
   'trends.quota.physical_unavailable': 'Использование квот возможностей не отслеживается по запросам',
   'trends.window.demo_reset': 'Сбросить диапазон и фильтры',
   'trends.perf.title': 'Тест скорости',

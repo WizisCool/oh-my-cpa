@@ -120,7 +120,7 @@ export default {
   "nav.group.control": "控制",
   "nav.group.plugins": "外掛",
   "nav.agent": "智能體",
-  "nav.playground": "調試台",
+  "nav.playground": "操練場",
   "nav.dashboard": "儀表板",
   "nav.insights": "洞察",
   "nav.trends": "趨勢",

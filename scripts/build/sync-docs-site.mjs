@@ -249,7 +249,7 @@ export const DOCS_SECTIONS = [
       {
         slug: 'playground',
         source: { en: 'docs/features/playground.md', zh: 'docs/zh/features/playground.md' },
-        title: { en: 'Playground and models', zh: '调试台与模型' },
+        title: { en: 'Playground and models', zh: '操练场与模型' },
         description: {
           en: 'Try a model with a real client key and browse the live model directory.',
           zh: '用真实客户端密钥试用模型，浏览实时模型目录。',

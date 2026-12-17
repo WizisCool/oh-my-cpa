@@ -95,7 +95,7 @@ export default {
   "audit.field_result": "結果",
   "audit.field_time": "時間",
   "audit.field_request": "請求 ID",
-  "audit.field_ip": "來源 IP",
+  "audit.field_ip": "來源網絡",
   "audit.field_agent": "客戶端",
   "audit.field_details": "詳情",
   "audit.col_operation": "操作",

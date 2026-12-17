@@ -117,7 +117,7 @@ export default {
   'nav.group.control': '控制',
   'nav.group.plugins': '插件',
   'nav.agent': '智能体',
-  'nav.playground': '调试台',
+  'nav.playground': '操练场',
   'nav.dashboard': '仪表盘',
   'nav.insights': '洞察',
   'nav.trends': '趋势',

@@ -21,7 +21,7 @@ not enforce them, and a translator who settles one moves it up.
 | `zh` | provider | 提供商 | 供应商 | The catalog's own count before this table existed: 101 against 7. |
 | `zh` | provider | 提供商 | 提供方 | One word across API Connections, OAuth, plugins, and agent capabilities. |
 | `zh` | credential | 凭据 | 凭证 | Unified across OAuth, quota, audit, dashboard, settings, and usage views. |
-| `zh` | playground | 调试台 | 操练场 | Clear API testing console terminology; synced across UI, docs, and landing page. |
+| `zh` | playground | 操练场 | 调试台 | Canonical console term for Playground; synced across UI, docs, and landing page. |
 | `zh` | subscription quota | 订阅配额 | 定额配额 | Matches the rest of the quota and trends copy. |
 | `zh` | time window | 统计窗口 | 桶宽 | `dash.window_minutes` renders the full span (`to − from`); avoids leaking internal bucket jargon. |
 | `zh` | request header | 请求头 | 协议头 | Standard HTTP terminology across Claude, Codex, and provider settings. |
@@ -30,7 +30,6 @@ not enforce them, and a translator who settles one moves it up.
 | `zh` | session affinity | 会话亲和性 | 粘性路由 | Unified across Routing, Config, and Agent capabilities. |
 | `zh` | SIWC binding | SIWC 绑定 | SIWC 分区 | Matches all sibling SIWC UI copy; avoids internal auth-file partition storage jargon. |
 | `zh` | auth files | 认证文件 | Auth Files | Avoids unnecessary English leakage in Chinese error messages. |
-| `zh` | source IP | 来源 IP | 来源网络 | Clearer column and drawer label for audit source addresses (masked `/24` or `/64`). |
 | `zh` | cost leaderboard | 费用榜 | 总价榜 | Matches `费用` across usage, pricing, and ranking views. |
 | `zh` | redaction | 脱敏 | 打码 | Professional operator terminology matching `脱敏诊断包` and `脱敏来源标识`. |
 | `zh` | masked secret | 掩码 | 遮罩 | A masked key value is `掩码`; `遮罩` means a UI backdrop overlay. |
@@ -58,7 +57,7 @@ not enforce them, and a translator who settles one moves it up.
 | `zh-Hant` | agent | 智能體 | 智慧體 | Hong Kong usage (`人工智能` / `智能體`); eliminates split in Agent, Logs, and Config. |
 | `zh-Hant` | click | 點擊 | 點選 | Hong Kong Traditional Chinese standard (`點選` is the Taiwan form). |
 | `zh-Hant` | server side | 伺服器端 | 伺服端 | Unified across Agent and Config. |
-| `zh-Hant` | debug | 調試 | 除錯 | Hong Kong Traditional Chinese standard; matches `調試台`. |
+| `zh-Hant` | debug | 調試 | 除錯 | Hong Kong Traditional Chinese standard. |
 | `zh-Hant` | plugin | 外掛 | 插件 | Unified on `外掛` (121 occurrences across Plugins, OAuth, Logs, and Config). |
 | `zh-Hant` | data | 資料 | 數據 | Hong Kong Traditional Chinese standard; unified across Trends, Ranking, and Agent. |
 | `zh-Hant` | custom | 自訂 | 自定義 | Traditional Chinese standard. |
@@ -68,7 +67,7 @@ not enforce them, and a translator who settles one moves it up.
 | `zh-Hant` | callback | 回呼 | 回調 | Unified with `回呼`. |
 | `zh-Hant` | section | 分區 | 分割槽 | Fixes automated conversion artifact (`分割槽` means a disk partition). |
 | `zh-Hant` | advanced | 進階 | 高階 | Unified across Config, Usage Events, and System backups. |
-| `zh-Hant` | playground | 調試台 | 操練場 | Synced with `zh` `调试台`. |
+| `zh-Hant` | playground | 操練場 | 調試台 | Synced with `zh` `操练场`. |
 | `zh-Hant` | subscription quota | 訂閱配額 | 定額配額 | Synced with `zh` `订阅配额`. |
 | `zh-Hant` | time window | 統計窗口 | 桶寬 | Synced with `zh` `统计窗口`. |
 | `zh-Hant` | request header | 請求標頭 | 協議頭 | Unified with `回應標頭` across API Connections and Config. |
@@ -157,6 +156,9 @@ These pairs are intentionally distinct and must not be merged by blind search-an
   `Bản ghi request` / `Записи запросов`) and are gated by `NAV_PAGE_TITLE_PARITY`.
 - **Time/quota window vs GUI popup window (`zh-Hant`)**: Time, quota, and context windows use `窗口`
   (`配額窗口`, `統計窗口`, `窗口預熱`), while browser or modal popups keep `視窗` (`授權視窗`).
+- **Audit source network vs host IP (`audit.field_ip`)**: Audit events store a masked network prefix
+  (`/24` for IPv4, `/64` for IPv6) rather than an individual host address, so the label stays
+  `Source network` / `来源网络` / `來源網絡` / `Rangkaian sumber` / `Mạng nguồn` / `Исходная сеть`.
 
 ## Under review
 
@@ -191,7 +193,7 @@ formatter, not of a catalog.
 zh	供应商	提供商
 zh	提供方	提供商
 zh	凭证	凭据
-zh	操练场	调试台
+zh	调试台	操练场
 zh	定额配额	订阅配额
 zh	桶宽	统计窗口
 zh	协议头	请求头
@@ -200,7 +202,6 @@ zh	粘性会话	会话亲和性
 zh	粘性路由	会话亲和性
 zh	SIWC 分区	SIWC 绑定
 zh	Auth Files	认证文件
-zh	来源网络	来源 IP
 zh	总价榜	费用榜
 zh	打码	脱敏
 zh	遮罩	掩码
@@ -238,7 +239,7 @@ zh-Hant	回撥	回呼
 zh-Hant	回調	回呼
 zh-Hant	分割槽	分區
 zh-Hant	高階	進階
-zh-Hant	操練場	調試台
+zh-Hant	調試台	操練場
 zh-Hant	定額配額	訂閱配額
 zh-Hant	桶寬	統計窗口
 zh-Hant	協議頭	請求標頭

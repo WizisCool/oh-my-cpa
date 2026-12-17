@@ -138,7 +138,7 @@ export default {
   'insights.export_csv': 'Xuất CSV',
   'insights.csv.dimension': 'Chiều dữ liệu',
   'insights.csv.name': 'Tên',
-  'insights.csv.detail': 'Ẩn dữ liệu hoặc nguồn gốc',
+  'insights.csv.detail': 'Dạng che hoặc nguồn gốc',
   'insights.csv.failures': 'Thất bại',
   'insights.csv.cache_rate': 'Tỷ lệ đọc cache (%)',
   'insights.csv.ttft_ms': 'TTFT TB (ms)',

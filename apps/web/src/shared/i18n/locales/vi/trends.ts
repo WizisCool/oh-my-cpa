@@ -96,7 +96,7 @@ export default {
   'trends.quota.stale_notice': 'Đang hiển thị số liệu ghi nhận lúc {at}; dự báo sẽ tiếp tục khi làm mới hạn mức thành công.',
   'trends.quota.cpa_unreachable_notice': 'Không kết nối được CPA. Đang hiển thị số liệu ghi nhận lúc {at}; dự báo sẽ tiếp tục khi kết nối khôi phục.',
   'trends.quota.cpa_unreachable_empty_notice': 'Không kết nối được CPA. Chưa thể đọc hạn mức gói thuê bao cho đến khi kết nối khôi phục.',
-  'trends.quota.approximate_hint': 'Ước tính từ dữ liệu sử dụng gộp theo 15 phút',
+  'trends.quota.approximate_hint': 'Ước tính từ dữ liệu sử dụng suy diễn',
   'trends.quota.physical_unavailable': 'Hạn mức tính năng không được theo dõi theo từng request',
 
   'trends.window.demo_reset': 'Đặt lại khoảng thời gian và bộ lọc',

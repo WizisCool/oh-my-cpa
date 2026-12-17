@@ -96,7 +96,7 @@ export default {
   'trends.quota.stale_notice': '目前顯示 {at} 的觀測讀數，重新整理恢復後將繼續推演。',
   'trends.quota.cpa_unreachable_notice': '無法連線至 CPA，目前顯示 {at} 的觀測讀數，恢復連線後將繼續推演。',
   'trends.quota.cpa_unreachable_empty_notice': '無法連線至 CPA，暫無法讀取訂閱配額，恢復連線後將繼續推演。',
-  'trends.quota.approximate_hint': '基於 15 分鐘彙總資料推算的近似口徑',
+  'trends.quota.approximate_hint': '基於推算用量資料的近似口徑',
   'trends.quota.physical_unavailable': '該功能配額暫無請求用量明細',
 
   'trends.window.demo_reset': '恢復預設範圍與篩選',

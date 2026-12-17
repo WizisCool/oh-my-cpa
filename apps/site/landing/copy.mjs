@@ -275,7 +275,7 @@ export const COPY = {
     console: {
       caption: '操作员让 Oh My CPA 的 Agent 对比最近 24 小时各提供商的请求数与失败率，发现 Codex 因 team-2 接近 5 小时限额导致失败率偏高，随后批准将 team-3 调到 Codex 路由第一优先级并自动保存配置备份。',
       nav: [
-        ['运行', [['gauge', '仪表盘'], ['bot', '智能体'], ['test-tube-diagonal', '调试台'], ['blocks', '模型广场']]],
+        ['运行', [['gauge', '仪表盘'], ['bot', '智能体'], ['test-tube-diagonal', '操练场'], ['blocks', '模型广场']]],
         ['网关', [['cloud', 'API 接入'], ['log-in', 'OAuth 管理'], ['key-round', '密钥管理'], ['layers', '路由编排']]],
         ['观测', [['chart-line', '洞察'], ['list-clock', '请求记录'], ['dollar-sign', '模型定价'], ['file-text', '日志查看'], ['scroll-text', '操作审计']]],
         ['插件', [['puzzle', '插件管理'], ['store', '插件商店']]],

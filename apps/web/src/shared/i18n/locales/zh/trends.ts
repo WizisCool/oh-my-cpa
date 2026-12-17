@@ -93,7 +93,7 @@ export default {
   'trends.quota.stale_notice': '当前显示 {at} 的观测读数，刷新恢复后将继续推演。',
   'trends.quota.cpa_unreachable_notice': '无法连接 CPA，当前显示 {at} 的观测读数，恢复连接后将继续推演。',
   'trends.quota.cpa_unreachable_empty_notice': '无法连接 CPA，暂无法读取订阅配额，恢复连接后将继续推演。',
-  'trends.quota.approximate_hint': '基于 15 分钟汇总数据推算的近似口径',
+  'trends.quota.approximate_hint': '基于推算用量数据的近似口径',
   'trends.quota.physical_unavailable': '该功能配额暂无请求用量明细',
 
   'trends.window.demo_reset': '恢复默认范围与筛选',

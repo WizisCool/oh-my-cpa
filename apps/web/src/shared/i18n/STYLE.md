@@ -68,7 +68,7 @@ does and what a control changes; it does not congratulate, apologise, or explain
 ## Names of things
 
 A surface is named once and keeps that name: the same word for the page title, the menu entry, the
-breadcrumb, the empty state, and every cross-reference (`调试台正在处理…`, `open Request Records`).
+breadcrumb, the empty state, and every cross-reference (`操练场正在处理…`, `open Request Records`).
 Name what the operator sees rather than how the code stores it (`统计窗口：{n} 分钟` for the
 dashboard's whole range, `SIWC 绑定` rather than `SIWC 分区`, `协议类型` / `Protocol` rather than
 `协议驱动` / `Driver / protocol`). `GLOSSARY.md` is where the name for a concept is decided; this

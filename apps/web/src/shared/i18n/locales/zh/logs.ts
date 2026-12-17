@@ -92,7 +92,7 @@ export default {
   'audit.field_result': '结果',
   'audit.field_time': '时间',
   'audit.field_request': '请求 ID',
-  'audit.field_ip': '来源 IP',
+  'audit.field_ip': '来源网络',
   'audit.field_agent': '客户端',
   'audit.field_details': '详情',
   'audit.col_operation': '操作',

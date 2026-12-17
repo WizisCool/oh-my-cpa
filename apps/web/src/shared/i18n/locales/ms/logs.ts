@@ -95,7 +95,7 @@ export default {
   "audit.field_result": "Keputusan",
   "audit.field_time": "Masa",
   "audit.field_request": "ID permintaan",
-  "audit.field_ip": "IP sumber",
+  "audit.field_ip": "Rangkaian sumber",
   "audit.field_agent": "Klien",
   "audit.field_details": "Butiran",
   "audit.col_operation": "Operasi",

@@ -443,11 +443,15 @@ const CJK_HALF_WIDTH_PUNCTUATION_IN_PROSE = new RegExp([
   '[A-Za-z0-9]:\\s*\\{[A-Za-z0-9_]+\\}',
   '[A-Za-z0-9][?!]\\s*$',
 ].join('|'));
+const LITERAL_URL_SPAN = /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s\u3400-\u4dbf\u4e00-\u9fff，。、；：！？（）“”「」《》"'<>`]+/g;
 const LATIN_ABBREV_END = /\b(?:prev|etc|e\.g|i\.e|vs)\.$/i;
 
 export function hasCjkHalfWidthPunctuation(value: string): boolean {
-  // Strip ICU plural headers (`{n, plural,`) so their syntax commas are not mistaken for prose.
-  const cleaned = value.replace(/\{[A-Za-z0-9_]+\s*,\s*plural\s*,/g, '{');
+  // Strip literal URL spans (preserving any trailing sentence punctuation) and ICU plural headers
+  // (`{n, plural,`) so URL and ICU syntax separators are not mistaken for Chinese prose punctuation.
+  const cleaned = value
+    .replace(LITERAL_URL_SPAN, (match) => `x${match.match(/[,;?!:]+$/)?.[0] ?? ''}`)
+    .replace(/\{[A-Za-z0-9_]+\s*,\s*plural\s*,/g, '{');
   if (CJK_HALF_WIDTH_PUNCTUATION_DIRECT.test(cleaned)) return true;
   return CJK_CHAR.test(cleaned) && CJK_HALF_WIDTH_PUNCTUATION_IN_PROSE.test(cleaned);
 }

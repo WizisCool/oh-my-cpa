@@ -95,7 +95,7 @@ export default {
   'audit.field_result': 'Результат',
   'audit.field_time': 'Время',
   'audit.field_request': 'ID запроса',
-  'audit.field_ip': 'IP источника',
+  'audit.field_ip': 'Исходная сеть',
   'audit.field_agent': 'Клиент',
   'audit.field_details': 'Подробности',
   'audit.col_operation': 'Операция',
