@@ -14,13 +14,10 @@
 }
 /* The workbench spans the page frame under the toolbar, so the section rail stands under the title
    and, once the frame is wide enough for a third track, the card outline stands under the save
-   action: both rails are anchored to the frame's edges rather than packed around the cards. The
-   rails and their gaps widen a little with the frame. The settings column between them grows to
-   `--config-column` and then centres in its track - past that measure a row's label and its
-   control drift too far apart to read as one setting - so a 2K screen spends its spare width as
-   even air on both sides of the cards instead of as two empty margins outside the whole tool.
-   The track sizes are declared on `.config-page` (index.css) so the route's loading frame draws
-   the same tracks. */
+   action. The settings column between them grows to `--config-column`, the form measure, and then
+   centres in its track: past that measure a row's label and its control drift too far apart to
+   read as one setting. The track sizes are declared on `.config-page` (index.css) so the route's
+   loading frame draws the same tracks. */
 .config-workbench {
   display: grid;
   grid-template-columns: var(--config-rail) minmax(0, 1fr);
@@ -76,6 +73,7 @@
 .config-main {
   grid-column: 2;
   display: block;
+  max-width: var(--config-column);
   min-width: 0;
 }
 .config-section-header {
@@ -328,14 +326,15 @@
   font-size: var(--text-body);
   border-radius: var(--radius-md);
 }
-/* The outline joins as a third track once both rails fit beside a settings column at least 920px
-   wide (216 + 32 + 920 + 32 + 216). */
+/* The outline joins as a third track once both rails fit beside a settings column of the form
+   measure (216 + 32 + 920 + 32 + 216). */
 @container config-page (min-width: 1416px) {
   .config-main {
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--config-rail);
     column-gap: var(--config-gap);
     align-items: start;
+    max-width: none;
   }
   .config-main > :not(.config-outline) {
     grid-column: 1;

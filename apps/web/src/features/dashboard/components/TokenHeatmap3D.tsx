@@ -7,7 +7,7 @@ import { useIsRouteActive } from '../../../shared/performance/routeContract';
 import { sharedResizeObserverHub } from '../../../shared/performance/resizeObserverHub';
 import { useTheme } from '../../../shared/theme/ThemeContext';
 import { heatmapRampPosition } from '../../../shared/theme/heatmapRamp';
-import { TEXT } from '../../../shared/theme/typography';
+import { TEXT, textSize } from '../../../shared/theme/typography';
 import { isMotionReduced, useMotionPreference } from '../../../shared/utils/motionPreference';
 import {
   heatmapFocusDay,
@@ -213,6 +213,8 @@ interface IsoEngine {
   width: number;
   height: number;
   dpr: number;
+  /** The caption step the DOM axis draws at on this screen (`textSize`), and the font built on it. */
+  fontPx: number;
   font: string;
   months: ReadonlyArray<{ column: number; label: string }>;
   measuredMonths: MeasuredMonth[];
@@ -319,6 +321,7 @@ function createEmptyEngine(initialViewport: HeatmapViewportHint | null, transiti
     width: 0,
     height: 0,
     dpr: 1,
+    fontPx: TEXT.caption,
     font: `${TEXT.caption}px sans-serif`,
     months: [],
     measuredMonths: [],
@@ -1155,11 +1158,11 @@ export const TokenHeatmap3D: React.FC<TokenHeatmap3DProps> = React.memo(function
           width: canMeasure ? ctx.measureText(item.label).width : 24,
         }));
         const metrics = canMeasure ? ctx.measureText('Mg') : null;
-        engine.fontAscent = metrics?.fontBoundingBoxAscent || TEXT.caption * 0.8;
-        engine.fontDescent = metrics?.fontBoundingBoxDescent || TEXT.caption * 0.2;
+        engine.fontAscent = metrics?.fontBoundingBoxAscent || engine.fontPx * 0.8;
+        engine.fontDescent = metrics?.fontBoundingBoxDescent || engine.fontPx * 0.2;
       }
       const matrix = engine.textMatrix;
-      const fontPx = TEXT.caption;
+      const fontPx = engine.fontPx;
 
       const backAlpha = morphFlat && morphGeometry && morphGeometry.monthTop !== null
         ? 1 - smoothstep(0.12, 0.42, tiltT)
@@ -1876,8 +1879,10 @@ export const TokenHeatmap3D: React.FC<TokenHeatmap3DProps> = React.memo(function
 
     const syncFont = () => {
       const family = getComputedStyle(stage).fontFamily || 'sans-serif';
-      const nextFont = `${TEXT.caption}px ${family}`;
+      const fontPx = textSize('caption');
+      const nextFont = `${fontPx}px ${family}`;
       if (nextFont !== engine.font) {
+        engine.fontPx = fontPx;
         engine.font = nextFont;
         engine.measuredMonthsFont = '';
         requestDraw();
@@ -2017,6 +2022,8 @@ export const TokenHeatmap3D: React.FC<TokenHeatmap3DProps> = React.memo(function
       stage,
       ({ width, height }) => {
         applyStageSize(width, height);
+        // Crossing into or out of the large optical tier is a resize of the window.
+        syncFont();
         requestDraw();
       },
       { freezeOnTransition: true, epsilonPx: 1 },

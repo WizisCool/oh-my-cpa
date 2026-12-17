@@ -21,7 +21,6 @@ import dayjs from '../../../shared/utils/time';
 import { useTimeZone } from '../../../shared/utils/TimeZoneProvider';
 import { useT } from '../../../shared/i18n';
 import { useTheme } from '../../../shared/theme/ThemeContext';
-import { TEXT } from '../../../shared/theme/typography';
 import { useTokenDisplayStyle } from '../../../shared/types/tokenDisplayContext';
 import type { InsightsBucket } from '../../../shared/types/insights';
 import { isAdditiveMetric, type CubeMetric, type InsightsDimension, type TrendGroup } from '../../../shared/types/insightsCube';
@@ -309,7 +308,7 @@ const InsightsTrendLinesView: React.FC<InsightsTrendChartProps> = (props) => {
               fillOpacity={0.55}
               label={
                 run === longestQuietRun
-                  ? { value: t('insights.no_requests_bucket'), position: 'insideTop', fill: theme.palette.fg2, fontSize: TEXT.caption }
+                  ? { value: t('insights.no_requests_bucket'), position: 'insideTop', fill: theme.palette.fg2 }
                   : undefined
               }
             />
