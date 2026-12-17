@@ -294,66 +294,20 @@ func (h *Handler) commitQuotaReadAfterAudit(ctx context.Context, svc *quota.Serv
 	return h.persistNormalizedQuotaSnapshotForFile(ctx, file, reading)
 }
 
-// sameLivePluginQuotaCredential reports whether live still refers to the same
-// plugin-hosted credential identity as expected (allowing runtime-only plugin
-// credentials while rejecting disabled, unavailable, replaced, or withdrawn
-// plugin entries).
-func sameLivePluginQuotaCredential(expected, live management.AuthFile) bool {
-	if live.Disabled || live.Unavailable || live.RuntimeOnly != expected.RuntimeOnly {
-		return false
-	}
-	if !quota.IsPluginQuotaFile(live) {
-		return false
-	}
-	if strings.TrimSpace(live.AuthIndex) != strings.TrimSpace(expected.AuthIndex) ||
-		strings.TrimSpace(live.Name) != strings.TrimSpace(expected.Name) ||
-		strings.TrimSpace(live.ID) != strings.TrimSpace(expected.ID) ||
-		quota.DetectProvider(live.Type, live.Provider) != quota.DetectProvider(expected.Type, expected.Provider) ||
-		!strings.EqualFold(strings.TrimSpace(live.Email), strings.TrimSpace(expected.Email)) ||
-		strings.TrimSpace(live.Account) != strings.TrimSpace(expected.Account) ||
-		strings.TrimSpace(live.Label) != strings.TrimSpace(expected.Label) ||
-		strings.TrimSpace(live.QuotaPluginID) != strings.TrimSpace(expected.QuotaPluginID) ||
-		strings.TrimSpace(live.QuotaProvider) != strings.TrimSpace(expected.QuotaProvider) {
-		return false
-	}
-	return headerCredentialIdentity(live) == headerCredentialIdentity(expected)
-}
-
-func verifyLivePluginQuotaCredential(ctx context.Context, list func(context.Context) (management.AuthFilesResponse, error), expected management.AuthFile) (*management.AuthFile, bool) {
-	targetIndex := strings.TrimSpace(expected.AuthIndex)
-	if targetIndex == "" || list == nil {
-		return nil, false
-	}
-	filesResp, err := list(ctx)
-	if err != nil {
-		return nil, false
-	}
-	var matched *management.AuthFile
-	matches := 0
-	for i := range filesResp.Files {
-		candidate := filesResp.Files[i]
-		if strings.TrimSpace(candidate.AuthIndex) != targetIndex {
-			continue
-		}
-		matches++
-		if matches == 1 {
-			c := candidate
-			matched = &c
-		}
-	}
-	if matches != 1 || matched == nil || !sameLivePluginQuotaCredential(expected, *matched) {
-		return nil, false
-	}
-	return matched, true
-}
-
 // releaseRestoredCooldown lifts a CPA cooldown once a fresh read shows the credential has
 // capacity again. A provider can reset a quota before the recovery time CPA recorded, and
 // without this the credential stays blocked until that time even though it could serve.
 //
-// It runs for every read, so a manual refresh, the background loop and the warmup probe all
-// release the credential the same way. Best effort: the read itself already succeeded.
+// It runs for eligible providers so a manual refresh, the background loop and the warmup
+// probe all release the credential the same way. Copilot (both built-in and plugin-hosted)
+// is excluded from automatic credential-wide cooldown resets; operators and agents clear
+// Copilot cooldowns through the explicit audited endpoint instead. Admission is fail-closed
+// on the pre-reset attempt audit while keeping the quota reading itself intact.
 func (h *Handler) releaseRestoredCooldown(ctx context.Context, svc *quota.Service, file management.AuthFile, reading *quota.NormalizedQuota) {
+	if quota.DetectProvider(file.Type, file.Provider) == "copilot" ||
+		quota.DetectProvider(reading.Type, reading.Provider) == "copilot" {
+		return
+	}
 	authIndex := strings.TrimSpace(reading.AuthIndex)
 	if h.repo == nil || authIndex == "" {
 		return
@@ -377,12 +331,21 @@ func (h *Handler) releaseRestoredCooldown(ctx context.Context, svc *quota.Servic
 	// auth_index; re-verify the live CPA listing first so an intervening account
 	// replacement or plugin withdrawal never clears a successor's cooldown.
 	if quota.IsPluginQuotaFile(file) {
-		if _, ok := verifyLivePluginQuotaCredential(ctx, svc.AuthFiles, file); !ok {
+		if _, err := quota.VerifyLivePluginQuotaCredential(ctx, svc.AuthFiles, file); err != nil {
 			if h.logger != nil {
 				h.logger.Warn("skipping CPA cooldown release: live credential changed after plugin quota read", "auth_index", authIndex)
 			}
 			return
 		}
+	}
+	if err := h.recordBackgroundAuditStrict(ctx, "quota.clear_cooldown.automatic", "quota", authIndex, "attempt", map[string]any{"reason": "capacity_restored"}); err != nil {
+		if h.logger != nil {
+			h.logger.Warn("skipping CPA cooldown release: automatic cooldown audit could not be recorded",
+				"auth_index", authIndex,
+				"error", err.Error(),
+			)
+		}
+		return
 	}
 	clearErr := svc.ClearCPACooldown(ctx, authIndex)
 	var evidenceErr error

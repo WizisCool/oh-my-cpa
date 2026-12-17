@@ -753,6 +753,17 @@ func Upcoming(trigger Trigger, window *QuotaWindow, now time.Time, count int) []
 
 // ValidateTask checks whether a TaskInput has valid provider, credential, and trigger settings.
 func ValidateTask(input TaskInput) error {
+	return validateTask(input, false)
+}
+
+// ValidateTaskStructure validates TaskInput fields without rejecting legacy
+// display-only window targets, allowing pure-disable updates of pre-existing
+// tasks before enforcing target eligibility on create, re-enable, or retarget.
+func ValidateTaskStructure(input TaskInput) error {
+	return validateTask(input, true)
+}
+
+func validateTask(input TaskInput, allowLegacyDisplayOnlyWindow bool) error {
 	provider := strings.ToLower(strings.TrimSpace(input.Provider))
 	if provider == "" {
 		return errors.New("invalid_provider")
@@ -766,7 +777,7 @@ func ValidateTask(input TaskInput) error {
 		if window == "" {
 			return errors.New("missing_window")
 		}
-		if strings.EqualFold(window, "copilot_premium") {
+		if !allowLegacyDisplayOnlyWindow && strings.EqualFold(window, "copilot_premium") {
 			return errors.New("invalid_window")
 		}
 	case "daily":

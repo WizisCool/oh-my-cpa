@@ -77,6 +77,7 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 	}
 	var pluginCalled bool
 	client := &storedQuotaClient{
+		files: []management.AuthFile{file},
 		download: func(context.Context, string) ([]byte, management.ResponseMeta, error) {
 			t.Fatal("plugin-hosted Copilot must not download stored credential file")
 			return nil, management.ResponseMeta{}, nil
@@ -215,6 +216,7 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 			QuotaPluginID: "copilot-quota-plugin",
 		}
 		c := &storedQuotaClient{
+			files: []management.AuthFile{pluginFile},
 			download: func(context.Context, string) ([]byte, management.ResponseMeta, error) {
 				t.Fatal("plugin-hosted Copilot must not download stored credential file")
 				return nil, management.ResponseMeta{}, nil
@@ -255,7 +257,7 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 			SupportsQuota: true,
 			QuotaPluginID: "copilot-quota-plugin",
 		}
-		c := &storedQuotaClient{}
+		c := &storedQuotaClient{files: []management.AuthFile{pluginFile}}
 		c.pluginQuotaFn = func(context.Context, string, string) (json.RawMessage, error) {
 			return json.RawMessage(`{"groups":[
 				{"displayName":"Alpha · Fast","buckets":[{"bucketId":"fast_monthly","displayName":"Monthly","window":"monthly","remainingFraction":0}]},
@@ -294,6 +296,101 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 		}
 		if !HasRestoredCapacity(reloaded, reloaded.ObservedAtMS) {
 			t.Fatal("reloaded reading must still report restored capacity while Alpha · Slow is at 80%")
+		}
+	})
+
+	// Distinct upstream groups whose names collide after TrimSpace and case-folding
+	// (e.g. "Pro" and " pro ") must stay separate pools on both live reads and
+	// JSON snapshot round-trips rather than collapsing into one exhausted pool.
+	t.Run("colliding normalized plugin group names stay distinct across snapshot round-trip", func(t *testing.T) {
+		pluginFile := management.AuthFile{
+			AuthIndex:     "copilot-colliding-groups",
+			Name:          "copilot-plugin.json",
+			Type:          "copilot",
+			Provider:      "copilot",
+			SupportsQuota: true,
+			QuotaPluginID: "copilot-quota-plugin",
+		}
+		c := &storedQuotaClient{files: []management.AuthFile{pluginFile}}
+		c.pluginQuotaFn = func(context.Context, string, string) (json.RawMessage, error) {
+			return json.RawMessage(`{"groups":[
+				{"displayName":"Pro","buckets":[{"bucketId":"m1","displayName":"Monthly","window":"monthly","remainingFraction":0}]},
+				{"displayName":" pro ","buckets":[{"bucketId":"m2","displayName":"Monthly","window":"monthly","remainingFraction":0.8}]}
+			]}`), nil
+		}
+		live, err := NewService(c).RefreshCredentialQuota(t.Context(), pluginFile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if live.Status != "warning" || len(live.ExhaustedPools) != 1 || live.ExhaustedPools[0] != "Pro" {
+			t.Fatalf("colliding plugin groups merged on live read: status=%q exhausted=%v windows=%+v", live.Status, live.ExhaustedPools, live.Windows)
+		}
+		if !HasRestoredCapacity(live, live.ObservedAtMS) {
+			t.Fatal("live reading must report restored capacity while second Pro group is at 80%")
+		}
+		encodedWindows, err := json.Marshal(live.Windows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var restoredWindows []QuotaWindow
+		if err := json.Unmarshal(encodedWindows, &restoredWindows); err != nil {
+			t.Fatal(err)
+		}
+		reloaded := &NormalizedQuota{
+			AuthIndex:    live.AuthIndex,
+			Provider:     "copilot",
+			ObservedAtMS: live.ObservedAtMS,
+			Windows:      restoredWindows,
+		}
+		EvaluateStatusAndRecommendation(reloaded, live.ObservedAtMS)
+		if reloaded.Status != "warning" || len(reloaded.ExhaustedPools) != 1 || reloaded.ExhaustedPools[0] != "Pro" {
+			t.Fatalf("colliding plugin groups merged after snapshot round-trip: status=%q exhausted=%v windows=%+v", reloaded.Status, reloaded.ExhaustedPools, reloaded.Windows)
+		}
+		if !HasRestoredCapacity(reloaded, reloaded.ObservedAtMS) {
+			t.Fatal("reloaded reading must still report restored capacity while second Pro group is at 80%")
+		}
+	})
+
+	// If CPA replaces or withdraws the plugin credential while fetchPluginQuota is
+	// in flight, RefreshCredentialQuota must reject and withhold the reading.
+	t.Run("plugin quota read rejects credential swapped during fetch", func(t *testing.T) {
+		pluginFile := management.AuthFile{
+			AuthIndex:     "copilot-swap-read",
+			Name:          "copilot-plugin.json",
+			Type:          "copilot",
+			Provider:      "copilot",
+			Label:         "octoalice",
+			SupportsQuota: true,
+			QuotaPluginID: "copilot-quota-plugin",
+		}
+		// Control case: live listing unchanged -> succeeds.
+		controlClient := &storedQuotaClient{files: []management.AuthFile{pluginFile}}
+		controlClient.pluginQuotaFn = func(context.Context, string, string) (json.RawMessage, error) {
+			return json.RawMessage(`{"groups":[{"displayName":"Copilot","buckets":[{"bucketId":"premium","displayName":"Premium","window":"monthly","remainingFraction":0.7}]}]}`), nil
+		}
+		control, err := NewService(controlClient).RefreshCredentialQuota(t.Context(), pluginFile, nil)
+		if err != nil || control.Status != "healthy" || len(control.Windows) != 1 {
+			t.Fatalf("control plugin refresh failed: reading=%+v err=%v", control, err)
+		}
+
+		// Swapped case: live listing switches label to octobob during fetchPluginQuota -> withheld.
+		liveFiles := []management.AuthFile{pluginFile}
+		swappedClient := &storedQuotaClient{}
+		swappedClient.authFilesFunc = func(context.Context) (management.AuthFilesResponse, error) {
+			return management.AuthFilesResponse{Files: liveFiles}, nil
+		}
+		swappedClient.pluginQuotaFn = func(context.Context, string, string) (json.RawMessage, error) {
+			replaced := pluginFile
+			replaced.Label = "octobob"
+			liveFiles = []management.AuthFile{replaced}
+			return json.RawMessage(`{"groups":[{"displayName":"Copilot","buckets":[{"bucketId":"premium","displayName":"Premium","window":"monthly","remainingFraction":0.7}]}]}`), nil
+		}
+		swapped, err := NewService(swappedClient).RefreshCredentialQuota(t.Context(), pluginFile, control)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if swapped.Status != "error" || len(swapped.Windows) != 0 || swapped.Plan != nil || !strings.Contains(swapped.Error, "plugin quota credential changed during refresh") {
+			t.Fatalf("expected swapped plugin refresh to fail closed without windows/plan, got %+v", swapped)
 		}
 	})
 }
@@ -389,7 +486,18 @@ const pluginQuotaFixture = `{
 func TestRefreshCredentialQuotaPluginBranch(t *testing.T) {
 	t.Parallel()
 	var calledPlugin, calledIndex string
+	pluginFile := management.AuthFile{
+		AuthIndex:     "auth-plugin-1",
+		Name:          "codebuddy.json",
+		Type:          "codebuddy",
+		Provider:      "codebuddy",
+		SupportsQuota: true,
+		QuotaProvider: "codebuddy",
+	}
 	client := &mockCPAClient{
+		authFilesFunc: func(ctx context.Context) (management.AuthFilesResponse, error) {
+			return management.AuthFilesResponse{Files: []management.AuthFile{pluginFile}}, nil
+		},
 		pluginsFunc: func(ctx context.Context) ([]management.PluginItem, error) {
 			return pluginTestItems(), nil
 		},
@@ -399,14 +507,7 @@ func TestRefreshCredentialQuotaPluginBranch(t *testing.T) {
 		},
 	}
 
-	result, err := NewService(client).RefreshCredentialQuota(context.Background(), management.AuthFile{
-		AuthIndex:     "auth-plugin-1",
-		Name:          "codebuddy.json",
-		Type:          "codebuddy",
-		Provider:      "codebuddy",
-		SupportsQuota: true,
-		QuotaProvider: "codebuddy",
-	}, nil)
+	result, err := NewService(client).RefreshCredentialQuota(context.Background(), pluginFile, nil)
 	if err != nil {
 		t.Fatalf("RefreshCredentialQuota error: %v", err)
 	}
@@ -451,15 +552,21 @@ func TestWorkBuddyQuotaAvailability(t *testing.T) {
 		{"different plugin with the same provider", "another-workbuddy", total + "," + base + "," + extra, "exhausted", 3, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			client := &mockCPAClient{pluginQuotaFn: func(_ context.Context, pluginID, _ string) (json.RawMessage, error) {
-				if pluginID != tt.plugin {
-					t.Fatalf("plugin = %q, want %q", pluginID, tt.plugin)
-				}
-				return json.RawMessage(`{"groups":[{"displayName":"WorkBuddy","buckets":[` + tt.buckets + `]}]}`), nil
-			}}
-			reading, err := NewService(client).RefreshCredentialQuota(context.Background(), management.AuthFile{
+			wbFile := management.AuthFile{
 				AuthIndex: "workbuddy-index", Type: "workbuddy", QuotaPluginID: tt.plugin, SupportsQuota: true,
-			}, nil)
+			}
+			client := &mockCPAClient{
+				authFilesFunc: func(context.Context) (management.AuthFilesResponse, error) {
+					return management.AuthFilesResponse{Files: []management.AuthFile{wbFile}}, nil
+				},
+				pluginQuotaFn: func(_ context.Context, pluginID, _ string) (json.RawMessage, error) {
+					if pluginID != tt.plugin {
+						t.Fatalf("plugin = %q, want %q", pluginID, tt.plugin)
+					}
+					return json.RawMessage(`{"groups":[{"displayName":"WorkBuddy","buckets":[` + tt.buckets + `]}]}`), nil
+				},
+			}
+			reading, err := NewService(client).RefreshCredentialQuota(context.Background(), wbFile, nil)
 			if err != nil || reading == nil {
 				t.Fatalf("refresh = %+v, %v", reading, err)
 			}

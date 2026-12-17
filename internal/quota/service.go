@@ -229,6 +229,69 @@ type sanitizedCauseError struct {
 func (e sanitizedCauseError) Error() string { return e.message }
 func (e sanitizedCauseError) Unwrap() error { return e.cause }
 
+// SameLivePluginQuotaCredential reports whether live still refers to the same
+// plugin-hosted credential identity as expected (allowing runtime-only plugin
+// credentials while rejecting disabled, unavailable, replaced, or withdrawn
+// plugin entries).
+func SameLivePluginQuotaCredential(expected, live management.AuthFile) bool {
+	if live.Disabled || live.Unavailable || live.RuntimeOnly != expected.RuntimeOnly {
+		return false
+	}
+	if !IsPluginQuotaFile(live) {
+		return false
+	}
+	if strings.TrimSpace(live.AuthIndex) != strings.TrimSpace(expected.AuthIndex) ||
+		strings.TrimSpace(live.Name) != strings.TrimSpace(expected.Name) ||
+		strings.TrimSpace(live.ID) != strings.TrimSpace(expected.ID) ||
+		DetectProvider(live.Type, live.Provider) != DetectProvider(expected.Type, expected.Provider) ||
+		!strings.EqualFold(strings.TrimSpace(live.Email), strings.TrimSpace(expected.Email)) ||
+		strings.TrimSpace(live.Account) != strings.TrimSpace(expected.Account) ||
+		strings.TrimSpace(live.Label) != strings.TrimSpace(expected.Label) ||
+		strings.TrimSpace(live.CodexChatgptAccountID()) != strings.TrimSpace(expected.CodexChatgptAccountID()) ||
+		strings.TrimSpace(live.QuotaPluginID) != strings.TrimSpace(expected.QuotaPluginID) ||
+		strings.TrimSpace(live.QuotaProvider) != strings.TrimSpace(expected.QuotaProvider) ||
+		normalizeOptionalJSONRaw(live.QuotaProbe) != normalizeOptionalJSONRaw(expected.QuotaProbe) {
+		return false
+	}
+	return normalizeOptionalJSONRaw(live.CreatedAt) == normalizeOptionalJSONRaw(expected.CreatedAt) &&
+		normalizeOptionalJSONRaw(live.UpdatedAt) == normalizeOptionalJSONRaw(expected.UpdatedAt) &&
+		normalizeOptionalJSONRaw(live.ModTime) == normalizeOptionalJSONRaw(expected.ModTime)
+}
+
+// VerifyLivePluginQuotaCredential re-fetches CPA's live credential listing and
+// confirms that expected is still the unique, active, unmodified plugin-hosted
+// credential at its auth_index.
+func VerifyLivePluginQuotaCredential(ctx context.Context, list func(context.Context) (management.AuthFilesResponse, error), expected management.AuthFile) (*management.AuthFile, error) {
+	targetIndex := strings.TrimSpace(expected.AuthIndex)
+	if targetIndex == "" || list == nil {
+		return nil, errors.New("plugin quota credential changed during refresh")
+	}
+	filesResp, err := list(ctx)
+	if err != nil {
+		return nil, sanitizedCauseError{
+			message: "plugin quota credential verification failed",
+			cause:   err,
+		}
+	}
+	var matched *management.AuthFile
+	matches := 0
+	for i := range filesResp.Files {
+		candidate := filesResp.Files[i]
+		if strings.TrimSpace(candidate.AuthIndex) != targetIndex {
+			continue
+		}
+		matches++
+		if matches == 1 {
+			c := candidate
+			matched = &c
+		}
+	}
+	if matches != 1 || matched == nil || !SameLivePluginQuotaCredential(expected, *matched) {
+		return nil, errors.New("plugin quota credential changed during refresh")
+	}
+	return matched, nil
+}
+
 func (s *Service) verifyLiveQuotaCredential(ctx context.Context, file management.AuthFile, provider string) error {
 	targetIndex := strings.TrimSpace(file.AuthIndex)
 	if targetIndex == "" || s.client == nil {
@@ -655,6 +718,11 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 			fetchErr = err
 		} else if windows, plan, err := s.fetchPluginQuota(ctx, pluginID, authIndex, nowMS); err != nil {
 			fetchErr = err
+		} else if _, err := VerifyLivePluginQuotaCredential(ctx, s.client.AuthFiles, file); err != nil {
+			fetchErr = err
+			prior = nil
+			result.Plan = nil
+			result.Windows = nil
 		} else {
 			result.Windows = windows
 			result.Plan = plan

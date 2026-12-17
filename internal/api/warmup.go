@@ -37,9 +37,10 @@ const (
 )
 
 var (
-	errWarmupTaskNotFound = errors.New("warmup task not found")
-	errWarmupTaskBusy     = errors.New("warmup task already running")
-	errWarmupSlotConsumed = errors.New("warmup slot already consumed")
+	errWarmupTaskNotFound       = errors.New("warmup task not found")
+	errWarmupTaskBusy           = errors.New("warmup task already running")
+	errWarmupSlotConsumed       = errors.New("warmup slot already consumed")
+	errWarmupPreDispatchRefused = errors.New("warmup pre-dispatch refused")
 )
 
 type warmupRuntime struct {
@@ -692,7 +693,7 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 		return warmup.StateView{}, errors.New("repository unavailable")
 	}
 	input = h.normalizeWarmupTask(input)
-	if err := warmup.ValidateTask(input); err != nil {
+	if err := warmup.ValidateTaskStructure(input); err != nil {
 		return warmup.StateView{}, err
 	}
 
@@ -744,6 +745,9 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 			return warmup.StateView{}, errWarmupTaskNotFound
 		}
 		if !isPureWarmupTaskDisable(existing, input) {
+			if err := warmup.ValidateTask(input); err != nil {
+				return warmup.StateView{}, err
+			}
 			if err := h.validateWarmupWindowTarget(ctx, client, input, targetFile); err != nil {
 				return warmup.StateView{}, err
 			}
@@ -762,6 +766,9 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 		}
 		action = "warmup.task.update"
 	} else {
+		if err := warmup.ValidateTask(input); err != nil {
+			return warmup.StateView{}, err
+		}
 		if err := h.validateWarmupWindowTarget(ctx, client, input, targetFile); err != nil {
 			return warmup.StateView{}, err
 		}
@@ -1025,12 +1032,12 @@ func (h *Handler) executeTaskRun(
 	account := findCatalogAccount(catalog, task)
 	file := warmupTaskFile(task, account, filesByIndex)
 	if source != "manual" && !isWindowWarmupEligibleTask(task, account, filesByIndex) {
-		return warmup.Run{}, errWarmupTaskNotFound
+		return warmup.Run{}, errWarmupPreDispatchRefused
 	}
 	if source != "manual" && isPluginDependentWindowTask(task, file) {
 		liveFile, eligible := h.verifyLiveWarmupWindowEligibility(ctx, client, task, file)
 		if !eligible {
-			return warmup.Run{}, errWarmupTaskNotFound
+			return warmup.Run{}, errWarmupPreDispatchRefused
 		}
 		if liveFile != nil {
 			file = liveFile
@@ -1277,6 +1284,9 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 				}
 			}
 			var due *warmup.WindowDueResult
+			var reservedKeys []string
+			var prevLastReset string
+			var didUpdateLastReset bool
 			updatedMarks, err := h.repo.UpdateWarmupMarks(ctx, warmupInstanceID, task.ID, now.UnixMilli(), func(current warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
 				reconciled, isChanged := warmup.ReconcileWindowMarks(task, account, current, now)
 				candidate := warmup.CurrentWindowDue(task, account, reconciled, now)
@@ -1288,11 +1298,13 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 					return reconciled, isChanged, errWarmupSlotConsumed
 				}
 				due = candidate
+				reservedKeys = append(reservedKeys[:0], candidate.ResetKey)
 				reconciled.ResetKeys = append(reconciled.ResetKeys, candidate.ResetKey)
 				if !candidate.Idle {
 					if window := warmup.FindAccountWindow(account, task.Trigger.Window); window != nil && (window.UsedPercent == nil || *window.UsedPercent == 0) {
 						idleKey := warmup.IdleResetKey(now)
 						if !slices.Contains(reconciled.ResetKeys, idleKey) {
+							reservedKeys = append(reservedKeys, idleKey)
 							reconciled.ResetKeys = append(reconciled.ResetKeys, idleKey)
 						}
 					}
@@ -1300,7 +1312,10 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 				if len(reconciled.ResetKeys) > warmup.MAX_RESET_KEYS {
 					reconciled.ResetKeys = reconciled.ResetKeys[len(reconciled.ResetKeys)-warmup.MAX_RESET_KEYS:]
 				}
+				prevLastReset = reconciled.LastReset
+				didUpdateLastReset = false
 				if window := warmup.FindAccountWindow(account, task.Trigger.Window); window != nil && !candidate.Idle && !reconciled.IsSlidingIdle {
+					didUpdateLastReset = true
 					if windowReset, ok := warmup.ParseISO(window.ResetsAt); ok && windowReset.After(now) {
 						reconciled.LastReset = window.ResetsAt
 					} else {
@@ -1318,7 +1333,13 @@ func (h *Handler) runCredentialWarmupRound(ctx context.Context) error {
 			}
 			marksMap[task.ID] = updatedMarks
 			if _, err := h.executeTaskRun(ctx, client, &catalog, filesByIndex, task, "schedule", due.At, due.ResetKey); err != nil {
-				h.reportSkippedWarmup(task, err)
+				if errors.Is(err, errWarmupPreDispatchRefused) {
+					if rolledBack, rbErr := h.releaseReservedWarmupSlot(ctx, task.ID, reservedKeys, prevLastReset, didUpdateLastReset, h.now().UTC().UnixMilli()); rbErr == nil {
+						marksMap[task.ID] = rolledBack
+					}
+				} else {
+					h.reportSkippedWarmup(task, err)
+				}
 			} else if refreshedMarks, readErr := h.repo.ReadWarmupMarks(ctx, warmupInstanceID, task.ID); readErr == nil {
 				marksMap[task.ID] = refreshedMarks
 			}
@@ -1725,11 +1746,43 @@ func (h *Handler) verifyLiveWarmupWindowEligibility(ctx context.Context, client 
 	if client == nil || expected == nil {
 		return nil, false
 	}
-	live, ok := verifyLivePluginQuotaCredential(ctx, client.AuthFiles, *expected)
-	if !ok || live == nil || live.RuntimeOnly || !isWindowWarmupEligibleFile(task.Provider, live) {
+	live, err := quota.VerifyLivePluginQuotaCredential(ctx, client.AuthFiles, *expected)
+	if err != nil || live == nil || live.RuntimeOnly || !isWindowWarmupEligibleFile(task.Provider, live) {
 		return nil, false
 	}
 	return live, true
+}
+
+// releaseReservedWarmupSlot rolls back ResetKeys reserved in the current round
+// when executeTaskRun deterministically refused before writing a run or
+// dispatching any request to CPA. Never called once a send was attempted.
+func (h *Handler) releaseReservedWarmupSlot(
+	ctx context.Context,
+	taskID string,
+	reservedKeys []string,
+	prevLastReset string,
+	restoreLastReset bool,
+	nowMS int64,
+) (warmup.TaskMarks, error) {
+	return h.repo.UpdateWarmupMarks(ctx, warmupInstanceID, taskID, nowMS, func(current warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+		changed := false
+		if len(reservedKeys) > 0 && len(current.ResetKeys) > 0 {
+			filtered := make([]string, 0, len(current.ResetKeys))
+			for _, key := range current.ResetKeys {
+				if slices.Contains(reservedKeys, key) {
+					changed = true
+					continue
+				}
+				filtered = append(filtered, key)
+			}
+			current.ResetKeys = filtered
+		}
+		if restoreLastReset && current.LastReset != prevLastReset {
+			current.LastReset = prevLastReset
+			changed = true
+		}
+		return current, changed, nil
+	})
 }
 
 func warmupAccountWindows(provider, authIndex string, file *management.AuthFile, snapshots map[string]repository.QuotaSnapshotRecord) ([]warmup.QuotaWindow, string) {

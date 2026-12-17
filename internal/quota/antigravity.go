@@ -141,6 +141,9 @@ func parseGroupedQuota(raw []byte, nowMS int64, serverOffsetMS int64, isKeepingD
 
 	windows := make([]QuotaWindow, 0)
 
+	rawGroupNames := make([]string, len(payload.Groups))
+	groupNameCounts := make(map[string]int, len(payload.Groups))
+	reservedPoolKeys := make(map[string]bool, len(payload.Groups))
 	for groupIndex, group := range payload.Groups {
 		gName := group.DisplayName
 		if gName == "" {
@@ -148,6 +151,36 @@ func parseGroupedQuota(raw []byte, nowMS int64, serverOffsetMS int64, isKeepingD
 		}
 		if gName == "" {
 			gName = fmt.Sprintf("Group %d", groupIndex+1)
+		}
+		rawGroupNames[groupIndex] = gName
+		norm := strings.ToLower(strings.TrimSpace(gName))
+		groupNameCounts[norm]++
+		reservedPoolKeys[norm] = true
+	}
+	assignedPoolKeys := make(map[string]bool, len(payload.Groups))
+
+	for groupIndex, group := range payload.Groups {
+		gName := rawGroupNames[groupIndex]
+		norm := strings.ToLower(strings.TrimSpace(gName))
+		poolGroup := gName
+		if groupNameCounts[norm] > 1 {
+			base := strings.TrimSpace(gName)
+			if !assignedPoolKeys[norm] {
+				poolGroup = base
+				assignedPoolKeys[norm] = true
+			} else {
+				for suffix := 2; ; suffix++ {
+					candidate := fmt.Sprintf("%s #%d", base, suffix)
+					candidateKey := strings.ToLower(candidate)
+					if !reservedPoolKeys[candidateKey] && !assignedPoolKeys[candidateKey] {
+						poolGroup = candidate
+						assignedPoolKeys[candidateKey] = true
+						break
+					}
+				}
+			}
+		} else {
+			assignedPoolKeys[norm] = true
 		}
 
 		// Keep each group's windows contiguous while ordering 5h before weekly.
@@ -243,7 +276,7 @@ func parseGroupedQuota(raw []byte, nowMS int64, serverOffsetMS int64, isKeepingD
 			windows = append(windows, QuotaWindow{
 				ID:               fmt.Sprintf("ag_%s_%s", gName, bucketID),
 				Label:            fullLabel,
-				Group:            gName,
+				Group:            poolGroup,
 				Scope:            "group",
 				ModelFamilies:    AntigravityModelFamilies(gName),
 				UsedPercent:      usedPercent,
