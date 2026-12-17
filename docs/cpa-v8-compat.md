@@ -34,15 +34,22 @@ Plugin login discovery follows the identifiers declared in the installed-plugin 
 bounded by the [plugin DTO projection](../internal/api/management_plugin_projection.go).
 On CPA v8.1.29 and later, registered entries in `/v8/management/plugins` also report
 runtime `priority`, `fused` state, 64-character hex `artifact_sha256`, monotonic positive
-`runtime_generation`, and active `management_routes` (`method` + `/v0/management/<subpath>`,
+uint64 `runtime_generation` (projected as a base-10 string in OMC's DTO so JavaScript clients
+preserve 64-bit precision), and active `management_routes` (`method` + `/v0/management/<subpath>`,
 empty when disabled or panic-fused, omitted when unregistered or unsupported). OMC projects
 these fields with strict format, wire-safe path, and method-scoped reserved-path checks while
 preserving explicit `0`, `false` and `[]` distinct from absent fields on older gateways.
-Automatic upgrades from plugin-owned `/v0/management/<subpath>` calls to scoped
-`/v8/management/plugin-routes/<id>/<subpath>` fall back to legacy `/v0/management/<subpath>`
-only when the gateway lacks v8 runtime identity (`404`/`405`/`501` or absent identity fields)
-and no explicit `X-CPA-Plugin-Generation`/`X-CPA-Plugin-SHA256` assertion is required;
-transient `5xx` plugin-list errors and unresolved target identities on v8 gateways fail closed.
+Automatic upgrades from non-reserved `/v0/management/<subpath>` calls to scoped
+`/v8/management/plugin-routes/<id>/<subpath>` fail closed whenever explicit
+`X-CPA-Plugin-Generation`/`X-CPA-Plugin-SHA256` assertion headers cannot be enforced (including
+non-wire-safe paths or gateways lacking v8 runtime identity), whenever a v8 gateway attributes
+the call to a plugin (via `X-OMC-Plugin-ID`, same-origin `Referer`, declared `management_routes`,
+`/plugins/<id>` path hint, or a leading segment matching a listed plugin ID) whose target is
+missing, fused, disabled, or lacks a valid `runtime_generation`, or when `/v8/management/plugins`
+fails with a transient `5xx` error. Unscoped `/v0/management/<subpath>` passthrough continues
+only when no assertion headers are supplied and either the gateway lacks v8 runtime identity
+(`404`/`405`/`501` or absent identity fields), the legacy path is not wire-safe for scoped
+dispatch, or on a v8 gateway the request is completely unattributed to any plugin.
 The [shared identity resolver](../apps/web/src/shared/types/pluginOAuthProviders.ts) distinguishes
 login entries from their owning plugin's credential identity and branding, while retaining
 older single-entry declarations. A plugin that publishes `oauth_provider_entries` names

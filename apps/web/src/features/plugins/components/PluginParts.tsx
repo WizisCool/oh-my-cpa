@@ -134,7 +134,7 @@ export function PluginStateLabel({ plugin, isPluginSystemEnabled }: { plugin: Pl
   if (plugin.enabled && plugin.fused === true) {
     return (
       <Tooltip title={t('plugin.state_fused_hint')}>
-        <span><StatusLabel tone="danger">{t('plugin.state_fused')}</StatusLabel></span>
+        <StatusLabel tone="danger" tabIndex={0} className={styles['state-hint']}>{t('plugin.state_fused')}</StatusLabel>
       </Tooltip>
     );
   }
@@ -142,7 +142,7 @@ export function PluginStateLabel({ plugin, isPluginSystemEnabled }: { plugin: Pl
   if (!plugin.enabled) return <StatusLabel tone="neutral">{t('plugin.state_disabled')}</StatusLabel>;
   return (
     <Tooltip title={isPluginSystemEnabled ? t('plugin.state_waiting_register') : t('plugin.state_waiting_system')}>
-      <span><StatusLabel tone="warn">{t('plugin.state_waiting')}</StatusLabel></span>
+      <StatusLabel tone="warn" tabIndex={0} className={styles['state-hint']}>{t('plugin.state_waiting')}</StatusLabel>
     </Tooltip>
   );
 }

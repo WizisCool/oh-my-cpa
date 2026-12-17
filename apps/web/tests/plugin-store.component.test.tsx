@@ -512,8 +512,10 @@ it('marks a fused plugin in its card state and keeps it out of the running filte
   );
   const fusedCard = await waitFor(() => container.querySelector<HTMLElement>('[data-plugin-id="fused-plugin"]')!);
   const healthyCard = container.querySelector<HTMLElement>(`[data-plugin-id="${installed.id}"]`)!;
-  // Only the exception takes its tone's ink; the healthy card stays quiet.
-  expect(within(fusedCard).getByText(t('plugin.state_fused')).closest('.status-label')?.classList.contains('is-danger')).toBe(true);
+  // Only the exception takes its tone's ink; the healthy card stays quiet, and the fused trigger is keyboard-reachable.
+  const fusedStatus = within(fusedCard).getByText(t('plugin.state_fused')).closest<HTMLElement>('.status-label');
+  expect(fusedStatus?.classList.contains('is-danger')).toBe(true);
+  expect(fusedStatus?.getAttribute('tabindex')).toBe('0');
   expect(within(healthyCard).getByText(t('plugin.state_running')).closest('.status-label')?.classList.contains('is-success')).toBe(true);
   fireEvent.click(screen.getByRole('radio', { name: `${t('plugin.filter_running')} 1` }));
   await waitFor(() => expect(container.querySelector('[data-plugin-id="fused-plugin"]')).toBeNull());
@@ -533,7 +535,7 @@ it('shows the loaded copy\'s identity and routes in the drawer, copies full valu
     ...installed,
     fused: false,
     priority: 0,
-    runtime_generation: 42,
+    runtime_generation: '9007199254740993',
     artifact_sha256: digest,
     management_routes: [
       { method: 'GET', path: '/v0/management/stable-plugin/status' },
@@ -548,7 +550,7 @@ it('shows the loaded copy\'s identity and routes in the drawer, copies full valu
   }
   renderWithOmc(<Drawer />, { route: '/plugins' });
   const runtime = await waitFor(() => screen.getByRole('dialog').querySelector<HTMLElement>('[data-plugin-runtime]')!);
-  expect(within(runtime).getByText('42')).toBeTruthy();
+  expect(within(runtime).getByText('9007199254740993')).toBeTruthy();
   // The digest reads as its first twelve digits; the copy takes all sixty-four.
   expect(within(runtime).getByText(`${digest.slice(0, 12)}\u2026`)).toBeTruthy();
   expect(within(runtime).queryByText(digest)).toBeNull();
@@ -557,10 +559,12 @@ it('shows the loaded copy\'s identity and routes in the drawer, copies full valu
   fireEvent.click(within(runtime).getByRole('button', { name: t('plugin.runtime_artifact_copy') }));
   await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(digest));
   fireEvent.click(within(runtime).getByRole('button', { name: t('plugin.runtime_generation_copy') }));
-  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('42'));
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('9007199254740993'));
   const routes = within(runtime).getByRole('list', { name: new RegExp(t('plugin.routes_heading')) });
   const rows = within(routes).getAllByRole('listitem');
   expect(rows.map((row) => row.textContent)).toEqual(['GET/v0/management/stable-plugin/status', 'DELETE/v0/management/stable-plugin/cache']);
+  // Route paths wrap directly instead of hiding behind hover-only overflow truncation.
+  expect(within(rows[0]!).getByText('/v0/management/stable-plugin/status').hasAttribute('data-tip-overflow')).toBe(false);
   fireEvent.click(within(rows[1]!).getByRole('button', { name: t('plugin.routes_copy') }));
   await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('/v0/management/stable-plugin/cache'));
 

@@ -988,14 +988,23 @@
   list-style: none;
 }
 
+.state-hint {
+  border-radius: var(--radius-xs);
+  outline: none;
+}
+
+.state-hint:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+
 /* A short list of entities keeps its soft row rules; the method column holds one width so the
-   paths start on one line. */
+   paths start on one line, and long paths wrap cleanly so every character stays readable. */
 .route-row {
   display: flex;
   min-width: 0;
   align-items: center;
   gap: 10px;
-  padding: 4px 0;
+  padding: 6px 0;
   border-top: 1px solid var(--border-soft);
 }
 
@@ -1013,12 +1022,12 @@
 .route-path {
   min-width: 0;
   flex: 1 1 auto;
-  overflow: hidden;
   color: var(--fg-2);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .route-empty {

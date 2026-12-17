@@ -675,10 +675,19 @@ func unresolvedPluginAssertionRejection(callerGen uint64, callerSHA string) *Plu
 // CPA v8.1.29+'s `/v8/management/plugin-routes/<id>/<subpath>` contract when the gateway
 // advertises v8 runtime identity, resolving `runtime_generation` and `artifact_sha256`
 // from the plugin's v8 entry while preserving any explicit caller assertion headers.
-// On older gateways without v8 runtime identity fields (when no caller assertion headers
-// are required), `upgraded` is false so legacy `/v0/management/...` passthrough continues.
-// When caller assertions cannot be enforced or a v8 gateway cannot resolve the target's
-// runtime identity, the call fails closed rather than falling back to unscoped dispatch.
+//
+// Legacy `/v0/management/...` passthrough (`upgraded == false`, `rejection == nil`) is
+// permitted only when no explicit `X-CPA-Plugin-Generation`/`X-CPA-Plugin-SHA256`
+// assertion is required AND either:
+//   - the gateway lacks v8 runtime identity (`404`/`405`/`501` or absent identity fields),
+//   - the subpath is not wire-safe for scoped dispatch, or
+//   - on a v8 gateway, the call is completely unattributed (no owner hint, no declared
+//     route owner, no `/plugins/<id>` path hint, and no leading segment matching a listed
+//     plugin ID), which preserves unenumerated legacy `/v0/management/*` endpoints.
+//
+// Once a request carries explicit assertion headers or attributes to a plugin on a v8
+// gateway, any missing target, fused state, missing/stale generation, artifact mismatch,
+// non-wire-safe path with assertions, or transient `5xx` plugin-list error fails closed.
 func (c *Client) ResolvePluginScopedRoute(
 	ctx context.Context,
 	expectedPluginID string,
@@ -693,7 +702,7 @@ func (c *Client) ResolvePluginScopedRoute(
 		return ScopedPluginRoute{}, nil, false, nil, nil
 	}
 	subpath := "/" + strings.TrimPrefix(legacyRoutePath, PluginRoutePrefix)
-	if !IsScopedPluginRouteMethodAllowed(method) || !IsCanonicalPluginRouteSubpath(subpath) || IsReservedPluginManagementRoute(method, legacyRoutePath) {
+	if !IsScopedPluginRouteMethodAllowed(method) || IsReservedPluginManagementRoute(method, legacyRoutePath) {
 		return ScopedPluginRoute{}, nil, false, nil, nil
 	}
 	if refused := c.VerifyPluginHostCredential(header); refused != nil {
@@ -785,7 +794,7 @@ func (c *Client) ResolvePluginScopedRoute(
 		return ScopedPluginRoute{}, nil, false, scopedPluginErrorResponse(http.StatusConflict, "plugin_generation_mismatch", "plugin runtime generation is unavailable"), nil
 	}
 
-	activeGen := *targetPlugin.RuntimeGeneration
+	activeGen := uint64(*targetPlugin.RuntimeGeneration)
 	if callerGen != 0 && callerGen != activeGen {
 		return ScopedPluginRoute{}, nil, false, scopedPluginErrorResponse(http.StatusConflict, "plugin_generation_mismatch", "plugin runtime generation mismatch"), nil
 	}

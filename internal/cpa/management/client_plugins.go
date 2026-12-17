@@ -1,6 +1,7 @@
 package management
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -31,6 +33,32 @@ type PluginMetadata struct {
 	ConfigFields     []PluginConfigField `json:"config_fields,omitempty"`
 }
 
+// PluginRuntimeGeneration decodes CPA's unsigned 64-bit runtime generation from either
+// a JSON integer or a decimal JSON string without passing through float64.
+type PluginRuntimeGeneration uint64
+
+func (g *PluginRuntimeGeneration) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*g = 0
+		return nil
+	}
+	raw := string(trimmed)
+	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		var quoted string
+		if err := json.Unmarshal(trimmed, &quoted); err != nil {
+			return fmt.Errorf("invalid plugin runtime_generation string: %w", err)
+		}
+		raw = strings.TrimSpace(quoted)
+	}
+	parsed, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid plugin runtime_generation %q: %w", raw, err)
+	}
+	*g = PluginRuntimeGeneration(parsed)
+	return nil
+}
+
 // PluginItem is one entry of CPA's `GET /plugins`: a plugin file discovered on
 // disk, configured in `plugins.configs`, registered with the running host, or
 // any combination of the three.
@@ -42,7 +70,7 @@ type PluginItem struct {
 	Priority          *int                     `json:"priority,omitempty"`
 	Fused             *bool                    `json:"fused,omitempty"`
 	ArtifactSHA256    string                   `json:"artifact_sha256,omitempty"`
-	RuntimeGeneration *uint64                  `json:"runtime_generation,omitempty"`
+	RuntimeGeneration *PluginRuntimeGeneration `json:"runtime_generation,omitempty"`
 	Enabled           bool                     `json:"enabled"`
 	EffectiveEnabled  bool                     `json:"effective_enabled,omitempty"`
 	SupportsOAuth     bool                     `json:"supports_oauth,omitempty"`

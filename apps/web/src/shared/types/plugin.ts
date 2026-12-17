@@ -54,8 +54,8 @@ export interface PluginItem {
   fused?: boolean;
   /** Lowercase 64-character hex SHA-256 digest of the loaded plugin artifact. */
   artifact_sha256?: string;
-  /** Per-process monotonic positive runtime generation on CPA v8.1.29+; omitted when unregistered or 0. */
-  runtime_generation?: number;
+  /** Per-process monotonic positive uint64 runtime generation (base-10 string) on CPA v8.1.29+; omitted when unregistered or 0. */
+  runtime_generation?: string;
   enabled: boolean;
   /** Enabled here, registered with the running host, and the plugin system switched on. */
   effective_enabled: boolean;
@@ -218,16 +218,28 @@ export const PLUGIN_LEGACY_MANAGEMENT_PREFIX = '/v0/management';
 export const PLUGIN_SCOPED_ROUTE_PREFIX = '/v8/management/plugin-routes';
 export const PLUGIN_GENERATION_HEADER = 'X-CPA-Plugin-Generation';
 export const PLUGIN_SHA256_HEADER = 'X-CPA-Plugin-SHA256';
+export const PLUGIN_OWNER_HEADER = 'X-OMC-Plugin-ID';
 
 const PLUGIN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const PLUGIN_SHA256_PATTERN = /^[0-9a-f]{64}$/;
+const PLUGIN_GENERATION_PATTERN = /^[1-9][0-9]{0,19}$/;
+const MAX_UINT64_DECIMAL = '18446744073709551615';
 
-/** Normalizes a plugin-owned `/v0/management/<subpath>` or `/<subpath>` into canonical `/<subpath>`. */
-export function normalizePluginRouteSubpath(routeOrSubpath: string): string | null {
-  const trimmed = routeOrSubpath.trim();
-  const subpath = trimmed.startsWith(`${PLUGIN_LEGACY_MANAGEMENT_PREFIX}/`)
-    ? trimmed.slice(PLUGIN_LEGACY_MANAGEMENT_PREFIX.length)
-    : trimmed;
+/** Reports whether pluginId matches CPA's plugin identifier contract. */
+export function isValidPluginId(pluginId: string): boolean {
+  return PLUGIN_ID_PATTERN.test(pluginId.trim());
+}
+
+/** Validates a positive base-10 uint64 runtime generation string without float64 rounding. */
+export function normalizePluginRuntimeGeneration(raw: string | undefined): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!PLUGIN_GENERATION_PATTERN.test(trimmed)) return undefined;
+  if (trimmed.length === MAX_UINT64_DECIMAL.length && trimmed > MAX_UINT64_DECIMAL) return undefined;
+  return trimmed;
+}
+
+function isCanonicalPluginRouteSubpath(subpath: string): boolean {
   if (
     subpath.length <= 1 ||
     subpath.length > 2048 ||
@@ -237,34 +249,46 @@ export function normalizePluginRouteSubpath(routeOrSubpath: string): string | nu
     subpath.includes('//') ||
     /[\u0000-\u0020\u007f-\u009f\s:*%\\;?#]/.test(subpath)
   ) {
-    return null;
+    return false;
   }
   const segments = subpath.slice(1).split('/');
-  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
-    return null;
-  }
-  return subpath;
+  return !segments.some((segment) => segment === '' || segment === '.' || segment === '..');
+}
+
+/** Normalizes a plugin-owned `/v0/management/<subpath>` or `/<subpath>` into canonical `/<subpath>` (stripping at most one `/v0/management` prefix). */
+export function normalizePluginRouteSubpath(routeOrSubpath: string): string | null {
+  const trimmed = routeOrSubpath.trim();
+  const subpath = trimmed.startsWith(`${PLUGIN_LEGACY_MANAGEMENT_PREFIX}/`)
+    ? trimmed.slice(PLUGIN_LEGACY_MANAGEMENT_PREFIX.length)
+    : trimmed;
+  return isCanonicalPluginRouteSubpath(subpath) ? subpath : null;
+}
+
+/** Builds CPA v8.1.29+'s scoped `/v8/management/plugin-routes/<id>/<subpath>` from an already-normalized canonical subpath. */
+export function formatPluginScopedRoutePath(pluginId: string, canonicalSubpath: string): string | null {
+  const id = pluginId.trim();
+  if (!PLUGIN_ID_PATTERN.test(id)) return null;
+  if (!isCanonicalPluginRouteSubpath(canonicalSubpath)) return null;
+  return `${PLUGIN_SCOPED_ROUTE_PREFIX}/${id}${canonicalSubpath}`;
 }
 
 /** Builds CPA v8.1.29+'s scoped `/v8/management/plugin-routes/<id>/<subpath>` target, or null when invalid. */
 export function pluginScopedRoutePath(pluginId: string, routeOrSubpath: string): string | null {
-  const id = pluginId.trim();
-  if (!PLUGIN_ID_PATTERN.test(id)) return null;
   const subpath = normalizePluginRouteSubpath(routeOrSubpath);
   if (!subpath) return null;
-  return `${PLUGIN_SCOPED_ROUTE_PREFIX}/${id}${subpath}`;
+  return formatPluginScopedRoutePath(pluginId, subpath);
 }
 
 /** Builds `X-CPA-Plugin-Generation` and optional `X-CPA-Plugin-SHA256` headers from a v8 plugin entry. */
 export function pluginScopedRouteHeaders(
   plugin: Pick<PluginItem, 'runtime_generation' | 'artifact_sha256'>,
 ): Record<string, string> | null {
-  const generation = plugin.runtime_generation;
-  if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation <= 0) {
+  const generation = normalizePluginRuntimeGeneration(plugin.runtime_generation);
+  if (!generation) {
     return null;
   }
   const headers: Record<string, string> = {
-    [PLUGIN_GENERATION_HEADER]: String(generation),
+    [PLUGIN_GENERATION_HEADER]: generation,
   };
   const digest = plugin.artifact_sha256?.trim().toLowerCase();
   if (digest && PLUGIN_SHA256_PATTERN.test(digest)) {

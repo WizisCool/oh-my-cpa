@@ -244,17 +244,17 @@ func (h *Handler) servePluginResource(writer http.ResponseWriter, request *http.
 	h.writePluginHostResponse(writer, response, body)
 }
 
-// serveScopedPluginRoute invokes a plugin-owned management route under CPA v8.1.29+'s
-// isolated `/v8/management/plugin-routes/<id>/<subpath>` contract.
+// serveScopedPluginRoute invokes a read-only plugin-owned management route under CPA
+// v8.1.29+'s isolated `/v8/management/plugin-routes/<id>/<subpath>` contract.
 //
-// @Summary Invoke scoped plugin management route (read / delete)
-// @Description Forward authenticated GET, HEAD, or DELETE calls to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions and fail-closed audit logging.
+// @Summary Invoke scoped plugin management read route
+// @Description Forward authenticated GET or HEAD calls to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions and fail-closed audit logging.
 // @Tags PluginHost
 // @Produce json
 // @Security CookieAuth
 // @Param id path string true "CPA plugin ID"
 // @Param path path string true "Canonical plugin-owned management subpath"
-// @Param X-CPA-Plugin-Generation header int true "Expected positive CPA plugin runtime generation"
+// @Param X-CPA-Plugin-Generation header string true "Expected positive CPA plugin runtime generation (unsigned 64-bit decimal integer)"
 // @Param X-CPA-Plugin-SHA256 header string false "Optional 64-character hex SHA-256 artifact digest"
 // @Success 200 {object} object
 // @Failure 400 {object} ErrorResponseDTO
@@ -266,8 +266,35 @@ func (h *Handler) servePluginResource(writer http.ResponseWriter, request *http.
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/plugin-host/v8/management/plugin-routes/{id}/{path} [get]
 // @Router /v1/plugin-host/v8/management/plugin-routes/{id}/{path} [head]
-// @Router /v1/plugin-host/v8/management/plugin-routes/{id}/{path} [delete]
 func (h *Handler) serveScopedPluginRoute(writer http.ResponseWriter, request *http.Request) {
+	h.handlePluginRoute(writer, request)
+}
+
+// serveScopedPluginRouteDelete invokes a DELETE plugin-owned management route with an
+// optional payload under CPA v8.1.29+'s isolated scoped route contract.
+//
+// @Summary Invoke scoped plugin management delete route
+// @Description Forward authenticated DELETE calls with an optional payload to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions, write serialization, pre-write encrypted backup, and fail-closed audit logging.
+// @Tags PluginHost
+// @Accept json
+// @Produce json
+// @Security CookieAuth
+// @Param id path string true "CPA plugin ID"
+// @Param path path string true "Canonical plugin-owned management subpath"
+// @Param X-CPA-Plugin-Generation header string true "Expected positive CPA plugin runtime generation (unsigned 64-bit decimal integer)"
+// @Param X-CPA-Plugin-SHA256 header string false "Optional 64-character hex SHA-256 artifact digest"
+// @Param body body any false "Optional JSON payload forwarded to the plugin-owned management route"
+// @Success 200 {object} object
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 404 {object} ErrorResponseDTO
+// @Failure 409 {object} ErrorResponseDTO
+// @Failure 413 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/plugin-host/v8/management/plugin-routes/{id}/{path} [delete]
+func (h *Handler) serveScopedPluginRouteDelete(writer http.ResponseWriter, request *http.Request) {
 	h.handlePluginRoute(writer, request)
 }
 
@@ -279,7 +306,7 @@ func (h *Handler) serveScopedPluginRoute(writer http.ResponseWriter, request *ht
 // @Security CookieAuth
 // @Param id path string true "CPA plugin ID"
 // @Param path path string true "Canonical plugin-owned management subpath"
-// @Param X-CPA-Plugin-Generation header int true "Expected positive CPA plugin runtime generation"
+// @Param X-CPA-Plugin-Generation header string true "Expected positive CPA plugin runtime generation (unsigned 64-bit decimal integer)"
 // @Param X-CPA-Plugin-SHA256 header string false "Optional 64-character hex SHA-256 artifact digest"
 // @Param body body any false "Optional JSON payload forwarded to the plugin-owned management route"
 // @Success 200 {object} object
@@ -405,12 +432,12 @@ func (h *Handler) handlePluginRoute(writer http.ResponseWriter, request *http.Re
 				return
 			}
 		}
-		h.serveAuditedPluginCall(writer, request, scoped.RoutePath, scoped.PluginID, func() (management.PluginHostResponse, string, string, error) {
+		h.serveAuditedPluginCall(writer, request, scoped.RoutePath, scoped.PluginID, func() (management.PluginHostResponse, error) {
 			response, err := client.PluginRoute(request.Context(), request.Method, scoped.RoutePath, request.URL.RawQuery, headers, body)
 			if isNativeWrite && err == nil && response.StatusCode >= 200 && response.StatusCode < 300 {
 				h.afterConfigWrite()
 			}
-			return response, "", "", err
+			return response, err
 		})
 		return
 	}
@@ -430,7 +457,41 @@ func (h *Handler) handlePluginRoute(writer http.ResponseWriter, request *http.Re
 	}
 
 	headers := forwardedPluginHeaders(request)
-	isNativeWrite := management.IsPluginHostNativeWrite(request.Method, routePath)
+	effectiveRoute := routePath
+	effectiveHeaders := headers
+	effectivePluginID := ""
+
+	isCandidatePluginV0 := strings.HasPrefix(routePath, management.PluginRoutePrefix) &&
+		management.IsScopedPluginRouteMethodAllowed(request.Method) &&
+		!management.IsReservedPluginManagementRoute(request.Method, routePath)
+	if isCandidatePluginV0 {
+		expectedOwner := strings.TrimSpace(request.Header.Get(pluginHostOwnerHeader))
+		if expectedOwner == "" {
+			expectedOwner = h.pluginHostRefererOwner(request)
+		}
+		upgradedScoped, resolvedHeaders, upgraded, rejection, resolveErr := client.ResolvePluginScopedRoute(
+			request.Context(), expectedOwner, request.Method, routePath, headers,
+		)
+		if resolveErr != nil {
+			writePluginHostError(writer, resolveErr)
+			return
+		}
+		if rejection != nil {
+			if rejection.Header == nil {
+				rejection.Header = http.Header{}
+			}
+			rejection.Header.Set("Cache-Control", "no-store")
+			h.writePluginHostResponse(writer, *rejection, rejection.Body)
+			return
+		}
+		if upgraded {
+			effectiveRoute = upgradedScoped.RoutePath
+			effectiveHeaders = resolvedHeaders
+			effectivePluginID = upgradedScoped.PluginID
+		}
+	}
+
+	isNativeWrite := management.IsPluginHostNativeWrite(request.Method, effectiveRoute)
 	if isNativeWrite {
 		if err := h.providerWrites.acquire(request.Context()); err != nil {
 			writeProviderWriteError(writer, err)
@@ -443,49 +504,12 @@ func (h *Handler) handlePluginRoute(writer http.ResponseWriter, request *http.Re
 		}
 	}
 
-	isCandidatePluginV0 := strings.HasPrefix(routePath, management.PluginRoutePrefix) &&
-		management.IsScopedPluginRouteMethodAllowed(request.Method) &&
-		management.IsCanonicalPluginRouteSubpath("/"+strings.TrimPrefix(routePath, management.PluginRoutePrefix)) &&
-		!management.IsReservedPluginManagementRoute(request.Method, routePath)
-	expectedOwner := strings.TrimSpace(request.Header.Get(pluginHostOwnerHeader))
-	if expectedOwner == "" {
-		expectedOwner = h.pluginHostRefererOwner(request)
-	}
-
-	h.serveAuditedPluginCall(writer, request, routePath, "", func() (management.PluginHostResponse, string, string, error) {
-		if isCandidatePluginV0 {
-			upgradedScoped, resolvedHeaders, upgraded, rejection, resolveErr := client.ResolvePluginScopedRoute(
-				request.Context(), expectedOwner, request.Method, routePath, headers,
-			)
-			if resolveErr != nil {
-				return management.PluginHostResponse{}, "", "", resolveErr
-			}
-			if rejection != nil {
-				return *rejection, "", "", nil
-			}
-			if upgraded {
-				isUpgradedWrite := management.IsPluginHostNativeWrite(request.Method, upgradedScoped.RoutePath)
-				if isUpgradedWrite && !isNativeWrite {
-					if err := h.providerWrites.acquire(request.Context()); err != nil {
-						return management.PluginHostResponse{}, upgradedScoped.RoutePath, upgradedScoped.PluginID, err
-					}
-					defer h.providerWrites.release()
-					if err := h.flushCoordinatorUnderProviderGate(request.Context()); err != nil {
-						return management.PluginHostResponse{}, upgradedScoped.RoutePath, upgradedScoped.PluginID, err
-					}
-				}
-				response, err := client.PluginRoute(request.Context(), request.Method, upgradedScoped.RoutePath, request.URL.RawQuery, resolvedHeaders, body)
-				if isUpgradedWrite && err == nil && response.StatusCode >= 200 && response.StatusCode < 300 {
-					h.afterConfigWrite()
-				}
-				return response, upgradedScoped.RoutePath, upgradedScoped.PluginID, err
-			}
-		}
-		response, err := client.PluginRoute(request.Context(), request.Method, routePath, request.URL.RawQuery, headers, body)
+	h.serveAuditedPluginCall(writer, request, effectiveRoute, effectivePluginID, func() (management.PluginHostResponse, error) {
+		response, err := client.PluginRoute(request.Context(), request.Method, effectiveRoute, request.URL.RawQuery, effectiveHeaders, body)
 		if isNativeWrite && err == nil && response.StatusCode >= 200 && response.StatusCode < 300 {
 			h.afterConfigWrite()
 		}
-		return response, "", "", err
+		return response, err
 	})
 }
 
@@ -504,9 +528,8 @@ func (h *Handler) servePluginModels(writer http.ResponseWriter, request *http.Re
 	if !ok {
 		return
 	}
-	h.serveAuditedPluginCall(writer, request, management.PluginModelsPath, "", func() (management.PluginHostResponse, string, string, error) {
-		response, err := client.PluginModels(request.Context(), request.URL.RawQuery, forwardedPluginHeaders(request))
-		return response, "", "", err
+	h.serveAuditedPluginCall(writer, request, management.PluginModelsPath, "", func() (management.PluginHostResponse, error) {
+		return client.PluginModels(request.Context(), request.URL.RawQuery, forwardedPluginHeaders(request))
 	})
 }
 
@@ -539,7 +562,7 @@ func (h *Handler) serveAuditedPluginCall(
 	request *http.Request,
 	routePath string,
 	pluginID string,
-	call func() (response management.PluginHostResponse, effectivePath string, effectivePluginID string, err error),
+	call func() (management.PluginHostResponse, error),
 ) {
 	// Caller path segments and query values can themselves carry opaque tokens or secrets,
 	// so every plugin-host audit row records only the fixed API surface (plus the validated
@@ -549,17 +572,9 @@ func (h *Handler) serveAuditedPluginCall(
 		writeAuditFailure(writer, "audit failure; plugin request aborted")
 		return
 	}
-	response, effectivePath, effectivePluginID, err := call()
-	outcomeTarget := target
-	if effectivePath != "" {
-		outcomeTarget = pluginRouteAuditTarget(effectivePath)
-	}
-	outcomePluginID := pluginID
-	if effectivePluginID != "" {
-		outcomePluginID = effectivePluginID
-	}
+	response, err := call()
 	if err != nil {
-		_ = h.recordAudit(request, "plugin.route_call", "plugin_route", outcomeTarget, "failure", pluginRouteAuditDetails(request.Method, outcomePluginID, 0))
+		_ = h.recordAudit(request, "plugin.route_call", "plugin_route", target, "failure", pluginRouteAuditDetails(request.Method, pluginID, 0))
 		writePluginHostError(writer, err)
 		return
 	}
@@ -567,7 +582,7 @@ func (h *Handler) serveAuditedPluginCall(
 	if response.StatusCode >= http.StatusBadRequest {
 		result = "failure"
 	}
-	auditErr := h.recordAudit(request, "plugin.route_call", "plugin_route", outcomeTarget, result, pluginRouteAuditDetails(request.Method, outcomePluginID, response.StatusCode))
+	auditErr := h.recordAudit(request, "plugin.route_call", "plugin_route", target, result, pluginRouteAuditDetails(request.Method, pluginID, response.StatusCode))
 	if auditErr != nil && (request.Method == http.MethodGet || request.Method == http.MethodHead) {
 		writeAuditFailure(writer, "audit log failure; credential reveal aborted")
 		return

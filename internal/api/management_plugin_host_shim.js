@@ -95,10 +95,17 @@
           nextOwner = pageOwnerFor(matched.path);
         }
       }
-      const result = open.apply(this, arguments);
+      const prevOwner = this._omcOwner;
+      const prevHasExplicitOwner = this._omcHasExplicitOwner;
       this._omcOwner = nextOwner;
       this._omcHasExplicitOwner = false;
-      return result;
+      try {
+        return open.apply(this, arguments);
+      } catch (err) {
+        this._omcOwner = prevOwner;
+        this._omcHasExplicitOwner = prevHasExplicitOwner;
+        throw err;
+      }
     };
     if (setRequestHeader) {
       XHR.prototype.setRequestHeader = function(name) {

@@ -1,4 +1,8 @@
-import type { PluginItem, PluginsResponse } from '../../../shared/types/plugin';
+import {
+  normalizePluginRuntimeGeneration,
+  type PluginItem,
+  type PluginsResponse,
+} from '../../../shared/types/plugin';
 
 /**
  * Waiting for the gateway to act on a plugin switch.
@@ -72,7 +76,7 @@ export function isPluginRunning(plugin: Pick<PluginItem, 'effective_enabled' | '
 
 /** What CPA v8.1.29+ reports about the copy it has loaded; older gateways report none of it. */
 export interface PluginRuntimeIdentity {
-  generation?: number;
+  generation?: string;
   artifactSHA256?: string;
   priority?: number;
 }
@@ -82,7 +86,7 @@ export function pluginRuntimeIdentity(
   plugin: Pick<PluginItem, 'runtime_generation' | 'artifact_sha256' | 'priority'>,
 ): PluginRuntimeIdentity | undefined {
   const identity: PluginRuntimeIdentity = {
-    generation: plugin.runtime_generation,
+    generation: normalizePluginRuntimeGeneration(plugin.runtime_generation),
     artifactSHA256: plugin.artifact_sha256 || undefined,
     // An explicit 0 is a priority like any other.
     priority: plugin.priority ?? undefined,

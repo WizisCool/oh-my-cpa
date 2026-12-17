@@ -192,18 +192,22 @@ for (const prefix of ['/api/v1/plugin-host', '/omc/api/v1/plugin-host', '/consol
   });
 }
 
-test('XHR shim preserves owner after failed reopen and avoids duplicating explicit owner headers', () => {
+test('XHR shim preserves owner after failed reopen, handles synchronous OPENED callbacks, and avoids duplicating explicit owner headers', () => {
   const sent = [];
   class FakeXHR {
     constructor() {
       this.headers = new Map();
       this.url = '';
+      this.onreadystatechange = null;
+      this.readyState = 0;
     }
     open(method, url) {
       if (method === 'INVALID METHOD') throw new SyntaxError('invalid method');
       this.method = method;
       this.url = url;
       this.headers = new Map();
+      this.readyState = 1;
+      if (typeof this.onreadystatechange === 'function') this.onreadystatechange();
     }
     setRequestHeader(name, value) {
       const key = String(name).toLowerCase();
@@ -220,11 +224,39 @@ test('XHR shim preserves owner after failed reopen and avoids duplicating explic
   const context = vm.createContext({ window, location, URL, Request });
   vm.runInContext(shimSource.replace('"__OMC_PLUGIN_HOST_PREFIX__"', JSON.stringify(prefix)), context);
 
-  // Failed second open must leave the original request's owner intact.
+  // Failed second open must leave both _omcOwner and _omcHasExplicitOwner intact.
   const first = new window.XMLHttpRequest();
   first.open('POST', '/v0/management/example/run');
   assert.throws(() => first.open('INVALID METHOD', 'https://other.example/unrelated'));
   first.send();
+  assert.deepEqual(sent.at(-1), {
+    url: `http://console.example${prefix}/v0/management/example/run`,
+    owner: 'example',
+  });
+
+  // Failed reopen after an explicit X-OMC-Plugin-ID must not lose _omcHasExplicitOwner either.
+  const firstExplicit = new window.XMLHttpRequest();
+  firstExplicit.open('POST', '/v0/management/example/run');
+  firstExplicit.setRequestHeader('X-OMC-Plugin-ID', 'custom-owner');
+  assert.throws(() => firstExplicit.open('INVALID METHOD', 'https://other.example/unrelated'));
+  firstExplicit.send();
+  assert.equal(sent.at(-1).owner, 'custom-owner');
+
+  // Synchronous readystatechange (OPENED) setting an explicit owner must not be clobbered after open() returns.
+  const syncHeader = new window.XMLHttpRequest();
+  syncHeader.onreadystatechange = function() {
+    if (this.readyState === 1) this.setRequestHeader('X-OMC-Plugin-ID', 'example');
+  };
+  syncHeader.open('POST', '/v0/management/example/run');
+  syncHeader.send();
+  assert.equal(sent.at(-1).owner, 'example');
+
+  // Synchronous readystatechange (OPENED) sending immediately inside open() must see the new owner.
+  const syncSend = new window.XMLHttpRequest();
+  syncSend.onreadystatechange = function() {
+    if (this.readyState === 1) this.send();
+  };
+  syncSend.open('POST', '/v0/management/example/run');
   assert.deepEqual(sent.at(-1), {
     url: `http://console.example${prefix}/v0/management/example/run`,
     owner: 'example',

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
@@ -93,8 +94,10 @@ type PluginItemDTO struct {
 	Fused *bool `json:"fused,omitempty"`
 	// ArtifactSHA256 is the 64-character lowercase hex SHA-256 digest of the loaded plugin artifact.
 	ArtifactSHA256 string `json:"artifact_sha256,omitempty"`
-	// RuntimeGeneration is CPA's per-process monotonic positive runtime generation (omitted when unregistered or 0).
-	RuntimeGeneration *uint64         `json:"runtime_generation,omitempty"`
+	// RuntimeGeneration is CPA's per-process monotonic positive uint64 runtime generation,
+	// serialized as a base-10 string so JavaScript clients never lose precision above 2^53-1
+	// (omitted when unregistered or 0).
+	RuntimeGeneration string          `json:"runtime_generation,omitempty"`
 	Enabled           bool            `json:"enabled"`
 	EffectiveEnabled  bool            `json:"effective_enabled"`
 	SupportsOAuth     bool            `json:"supports_oauth,omitempty"`
@@ -267,12 +270,11 @@ func projectPluginArtifactSHA256(raw string) string {
 	return normalized
 }
 
-func projectPluginRuntimeGeneration(generation *uint64) *uint64 {
+func projectPluginRuntimeGeneration(generation *management.PluginRuntimeGeneration) string {
 	if generation == nil || *generation == 0 {
-		return nil
+		return ""
 	}
-	value := *generation
-	return &value
+	return strconv.FormatUint(uint64(*generation), 10)
 }
 
 // projectPluginManagementRoutes keeps only canonical, non-reserved plugin-owned routes
@@ -287,7 +289,7 @@ func projectPluginManagementRoutes(plugin management.PluginItem) *[]PluginManage
 	if !plugin.EffectiveEnabled || (plugin.Fused != nil && *plugin.Fused) {
 		return &routes
 	}
-	seen := make(map[string]bool, len(*plugin.ManagementRoutes))
+	seen := make(map[string]bool, min(len(*plugin.ManagementRoutes), pluginListLimit))
 	for _, route := range *plugin.ManagementRoutes {
 		if len(routes) >= pluginListLimit {
 			break

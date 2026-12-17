@@ -86,10 +86,12 @@ import {
   DataRetentionResponse,
 } from '../types/system';
 import {
+  formatPluginScopedRoutePath,
+  isValidPluginId,
   normalizePluginRouteSubpath,
   PLUGIN_LEGACY_MANAGEMENT_PREFIX,
+  PLUGIN_OWNER_HEADER,
   pluginScopedRouteHeaders,
-  pluginScopedRoutePath,
   type PluginConfigResponse,
   type PluginDeleteResponse,
   type PluginInstallResponse,
@@ -1523,7 +1525,8 @@ export const api = {
    * Invokes a plugin-owned management route through Plugin Host, preferring CPA
    * v8.1.29+'s scoped `/v8/management/plugin-routes/<id>/<subpath>` endpoint with
    * `runtime_generation` and `artifact_sha256` assertions from the plugin's v8 entry,
-   * and falling back to `/v0/management<subpath>` only when talking to an older gateway.
+   * and falling back to `/v0/management<subpath>` (preserving `X-OMC-Plugin-ID` for
+   * owner binding on v8 gateways) when runtime generation is unavailable.
    *
    * Plugin `401` responses are kept separate from console session expiry, and empty,
    * `HEAD`, or non-JSON success responses are returned without failing JSON decoding.
@@ -1538,10 +1541,14 @@ export const api = {
     if (!subpath) {
       throw new Error('Invalid plugin management route path');
     }
+    const pluginId = plugin.id?.trim() ?? '';
+    if (pluginId !== '' && !isValidPluginId(pluginId)) {
+      throw new Error('Invalid plugin ID');
+    }
     const scopedHeaders = pluginScopedRouteHeaders(plugin);
     let hostTarget: string;
     if (scopedHeaders) {
-      const scopedTarget = pluginScopedRoutePath(plugin.id, subpath);
+      const scopedTarget = pluginId ? formatPluginScopedRoutePath(pluginId, subpath) : null;
       if (!scopedTarget) {
         throw new Error('Invalid plugin ID');
       }
@@ -1561,6 +1568,8 @@ export const api = {
           headers[key] = value;
         }
       }
+    } else if (pluginId !== '' && !seenHeaderNames.has(PLUGIN_OWNER_HEADER.toLowerCase())) {
+      headers[PLUGIN_OWNER_HEADER] = pluginId;
     }
     const rawQuery = options.query?.replace(/^\?/, '') ?? '';
     const search = rawQuery ? `?${rawQuery}` : '';

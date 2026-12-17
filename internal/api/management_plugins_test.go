@@ -1163,7 +1163,7 @@ func TestListPluginsProjectsBoundedV8RuntimeIdentity(t *testing.T) {
 				"priority": 0,
 				"fused": false,
 				"artifact_sha256": " ` + strings.ToUpper(validSHA) + ` ",
-				"runtime_generation": 4294967301,
+				"runtime_generation": 9007199254740993,
 				"management_routes": [` + strings.Join(rawRoutes, ",") + `],
 				"metadata": {"name": "Active V8", "version": "1.0.0"}
 			},
@@ -1223,8 +1223,8 @@ func TestListPluginsProjectsBoundedV8RuntimeIdentity(t *testing.T) {
 	if string(activeRaw["priority"]) != "0" || string(activeRaw["fused"]) != "false" {
 		t.Fatalf("active-v8 priority/fused = %s / %s, want 0 / false", activeRaw["priority"], activeRaw["fused"])
 	}
-	if string(activeRaw["artifact_sha256"]) != `"`+validSHA+`"` || string(activeRaw["runtime_generation"]) != "4294967301" {
-		t.Fatalf("active-v8 sha/gen = %s / %s", activeRaw["artifact_sha256"], activeRaw["runtime_generation"])
+	if string(activeRaw["artifact_sha256"]) != `"`+validSHA+`"` || string(activeRaw["runtime_generation"]) != `"9007199254740993"` {
+		t.Fatalf("active-v8 sha/gen = %s / %s, want exact base-10 string runtime_generation", activeRaw["artifact_sha256"], activeRaw["runtime_generation"])
 	}
 	var activeRoutes []PluginManagementRouteDTO
 	if err := json.Unmarshal(activeRaw["management_routes"], &activeRoutes); err != nil {

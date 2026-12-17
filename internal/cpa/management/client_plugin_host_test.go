@@ -307,7 +307,7 @@ func TestPluginListDecodesV8RuntimeIdentityAndOmissions(t *testing.T) {
 						"priority": 0,
 						"fused": false,
 						"artifact_sha256": "` + validSHA + `",
-						"runtime_generation": 1099511627777,
+						"runtime_generation": 9007199254740993,
 						"management_routes": [
 							{"method": "GET", "path": "/v0/management/example/status"},
 							{"method": "POST", "path": "/v0/management/example/checkin"}
@@ -320,7 +320,7 @@ func TestPluginListDecodesV8RuntimeIdentityAndOmissions(t *testing.T) {
 						"effective_enabled": true,
 						"priority": -5,
 						"fused": true,
-						"runtime_generation": 1099511627778,
+						"runtime_generation": "18446744073709551615",
 						"management_routes": []
 					},
 					{
@@ -360,8 +360,8 @@ func TestPluginListDecodesV8RuntimeIdentityAndOmissions(t *testing.T) {
 	if alpha.ArtifactSHA256 != validSHA {
 		t.Fatalf("alpha sha256 = %q, want %q", alpha.ArtifactSHA256, validSHA)
 	}
-	if alpha.RuntimeGeneration == nil || *alpha.RuntimeGeneration != 1099511627777 {
-		t.Fatalf("alpha runtime_generation = %v, want 1099511627777", alpha.RuntimeGeneration)
+	if alpha.RuntimeGeneration == nil || *alpha.RuntimeGeneration != 9007199254740993 {
+		t.Fatalf("alpha runtime_generation = %v, want 9007199254740993", alpha.RuntimeGeneration)
 	}
 	if alpha.ManagementRoutes == nil || len(*alpha.ManagementRoutes) != 2 {
 		t.Fatalf("alpha management_routes = %#v, want 2 routes", alpha.ManagementRoutes)
@@ -370,6 +370,9 @@ func TestPluginListDecodesV8RuntimeIdentityAndOmissions(t *testing.T) {
 	fused := list.Plugins[1]
 	if fused.Priority == nil || *fused.Priority != -5 || fused.Fused == nil || !*fused.Fused {
 		t.Fatalf("fused plugin priority/fused = %v / %v", fused.Priority, fused.Fused)
+	}
+	if fused.RuntimeGeneration == nil || *fused.RuntimeGeneration != 18446744073709551615 {
+		t.Fatalf("fused runtime_generation = %v, want max uint64 18446744073709551615", fused.RuntimeGeneration)
 	}
 	if fused.ManagementRoutes == nil || len(*fused.ManagementRoutes) != 0 {
 		t.Fatalf("fused management_routes = %#v, want non-nil empty slice", fused.ManagementRoutes)
@@ -715,6 +718,30 @@ func TestResolvePluginScopedRouteExactMethodOwnerPrecedenceAndFailClosed(t *test
 	)
 	if err != nil || rejection != nil || upgraded {
 		t.Fatalf("utf8 legacy passthrough = (upgraded=%v, rejection=%#v, err=%v), want legacy fallback", upgraded, rejection, err)
+	}
+
+	// Non-canonical legacy path (e.g. containing `..` inside a segment) refuses explicit assertion headers
+	// instead of silently dropping them, while still passing through legacy calls without assertions.
+	_, _, upgraded, rejection, err = client.ResolvePluginScopedRoute(
+		context.Background(), "", http.MethodGet, "/v0/management/example/version..info",
+		http.Header{PluginHeaderGeneration: {"601"}},
+	)
+	if err != nil || upgraded || rejection == nil || rejection.StatusCode != http.StatusBadRequest || !strings.Contains(string(rejection.Body), `"error":"invalid_plugin_route_path"`) {
+		t.Fatalf("non-canonical with assertion = (upgraded=%v, rejection=%#v, err=%v), want 400 invalid_plugin_route_path", upgraded, rejection, err)
+	}
+	_, _, upgraded, rejection, err = client.ResolvePluginScopedRoute(
+		context.Background(), "", http.MethodGet, "/v0/management/example/version..info", nil,
+	)
+	if err != nil || rejection != nil || upgraded {
+		t.Fatalf("non-canonical without assertion = (upgraded=%v, rejection=%#v, err=%v), want legacy passthrough", upgraded, rejection, err)
+	}
+
+	// Completely unattributed, assertion-free legacy call on a v8 gateway passes through unscoped.
+	_, _, upgraded, rejection, err = client.ResolvePluginScopedRoute(
+		context.Background(), "", http.MethodGet, "/v0/management/unlisted-legacy/status", nil,
+	)
+	if err != nil || rejection != nil || upgraded {
+		t.Fatalf("unattributed assertion-free call = (upgraded=%v, rejection=%#v, err=%v), want legacy passthrough", upgraded, rejection, err)
 	}
 
 	// Unresolved runtime_generation on a v8 gateway fails closed instead of falling back to unscoped dispatch.

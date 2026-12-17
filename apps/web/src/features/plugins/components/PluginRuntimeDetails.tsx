@@ -33,7 +33,7 @@ export function PluginRuntimeDetails({ plugin, name }: PluginRuntimeDetailsProps
 
   const facts: Fact[] = [];
   if (identity?.generation !== undefined) {
-    const generation = String(identity.generation);
+    const generation = identity.generation;
     facts.push({
       key: 'generation',
       label: t('plugin.runtime_generation'),
@@ -86,7 +86,7 @@ export function PluginRuntimeDetails({ plugin, name }: PluginRuntimeDetailsProps
               {routes.map((route) => (
                 <li key={`${route.method} ${route.path}`} className={styles['route-row']}>
                   <Tag size="small" className={styles['route-method']}>{route.method}</Tag>
-                  <span className={styles['route-path']} data-tip={route.path} data-tip-overflow="">{route.path}</span>
+                  <span className={styles['route-path']}>{route.path}</span>
                   <CopyButton text={route.path} label={t('plugin.routes_copy')} />
                 </li>
               ))}

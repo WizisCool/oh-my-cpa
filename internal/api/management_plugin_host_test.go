@@ -743,6 +743,118 @@ func TestPluginHostScopedPluginRoutesAndAutomaticV8Upgrade(t *testing.T) {
 	staleResp.Body.Close()
 	assertWireError(t, "stale generation", staleResp, staleBody, http.StatusConflict, "plugin_generation_mismatch")
 
+	// Non-canonical legacy path (e.g., `version..info`) fails closed when explicit assertion headers are set,
+	// while continuing legacy passthrough when no assertion headers are present.
+	state.mu.Lock()
+	callsBeforeNonCanonical := len(state.routeCalls)
+	state.mu.Unlock()
+	nonCanonAssertReq, _ := http.NewRequest(http.MethodGet, host+"/v0/management/logger/version..info", nil)
+	nonCanonAssertReq.Header.Set("X-CPA-Plugin-Generation", "777")
+	nonCanonAssertResp, err := client.Do(nonCanonAssertReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonCanonAssertBody, _ := io.ReadAll(nonCanonAssertResp.Body)
+	nonCanonAssertResp.Body.Close()
+	assertWireError(t, "non-canonical path with assertion", nonCanonAssertResp, nonCanonAssertBody, http.StatusBadRequest, "invalid_plugin_route_path")
+	state.mu.Lock()
+	if len(state.routeCalls) != callsBeforeNonCanonical {
+		state.mu.Unlock()
+		t.Fatalf("non-canonical path with assertion reached CPA")
+	}
+	state.mu.Unlock()
+
+	nonCanonLegacyResp, nonCanonLegacyBody := doJSON(t, client, http.MethodGet, host+"/v0/management/logger/version..info", "")
+	if nonCanonLegacyResp.StatusCode != http.StatusOK || !strings.Contains(string(nonCanonLegacyBody), `"ok":true`) {
+		t.Fatalf("non-canonical legacy passthrough: status=%d body=%s", nonCanonLegacyResp.StatusCode, nonCanonLegacyBody)
+	}
+
+	// Auto-upgraded legacy write records resolved scoped surface and plugin_id on the pre-write durable `attempt` row,
+	// preserving attribution even if the post-write outcome audit insert fails.
+	if _, err := repo.SQL().Exec(`DELETE FROM audit_events WHERE action = 'plugin.route_call'`); err != nil {
+		t.Fatal(err)
+	}
+	upgradedWriteReq, _ := http.NewRequest(http.MethodPost, host+"/v0/management/plugins/logger/sync?token=query-secret-456", strings.NewReader(`{"sync":true}`))
+	upgradedWriteReq.Header.Set("Origin", baseURL)
+	upgradedWriteReq.Header.Set("Content-Type", "application/json")
+	upgradedWriteResp, err := client.Do(upgradedWriteReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgradedWriteBody, _ := io.ReadAll(upgradedWriteResp.Body)
+	upgradedWriteResp.Body.Close()
+	if upgradedWriteResp.StatusCode != http.StatusOK || !strings.Contains(string(upgradedWriteBody), `"/v8/management/plugin-routes/logger/plugins/logger/sync"`) {
+		t.Fatalf("auto-upgraded POST: status=%d body=%s", upgradedWriteResp.StatusCode, upgradedWriteBody)
+	}
+	upgradedAuditEvents, err := repo.ListAuditEvents(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var upgradedResults []string
+	for _, event := range upgradedAuditEvents {
+		if event.Action != "plugin.route_call" {
+			continue
+		}
+		if event.TargetID != "/v8/management/plugin-routes/" {
+			t.Fatalf("auto-upgraded write audit (%s) target = %q, want fixed scoped surface", event.Result, event.TargetID)
+		}
+		encoded, _ := json.Marshal(event)
+		if !strings.Contains(string(encoded), `"plugin_id":"logger"`) {
+			t.Fatalf("auto-upgraded write audit (%s) missing plugin_id: %s", event.Result, encoded)
+		}
+		if strings.Contains(string(encoded), "query-secret-456") || strings.Contains(string(encoded), "/sync") {
+			t.Fatalf("auto-upgraded write audit (%s) leaked subpath or query: %s", event.Result, encoded)
+		}
+		upgradedResults = append(upgradedResults, event.Result)
+	}
+	if len(upgradedResults) != 2 || upgradedResults[0] != "success" || upgradedResults[1] != "attempt" {
+		t.Fatalf("auto-upgraded write audit results = %#v, want [success attempt]", upgradedResults)
+	}
+
+	// Even when the post-write outcome audit fails, the surviving durable `attempt` row keeps the scoped target and plugin_id.
+	if _, err := repo.SQL().Exec(`DELETE FROM audit_events WHERE action = 'plugin.route_call'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().Exec(`CREATE TRIGGER reject_upgraded_write_outcome BEFORE INSERT ON audit_events WHEN NEW.action = 'plugin.route_call' AND NEW.result = 'success' BEGIN SELECT RAISE(FAIL, 'audit outcome unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	upgradedOutcomeFailReq, _ := http.NewRequest(http.MethodPost, host+"/v0/management/plugins/logger/sync?token=query-secret-789", strings.NewReader(`{"sync":true}`))
+	upgradedOutcomeFailReq.Header.Set("Origin", baseURL)
+	upgradedOutcomeFailReq.Header.Set("Content-Type", "application/json")
+	upgradedOutcomeFailResp, err := client.Do(upgradedOutcomeFailReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(upgradedOutcomeFailResp.Body)
+	upgradedOutcomeFailResp.Body.Close()
+	if upgradedOutcomeFailResp.StatusCode != http.StatusOK {
+		t.Fatalf("auto-upgraded write with failed outcome audit: status=%d, want 200", upgradedOutcomeFailResp.StatusCode)
+	}
+	survivingEvents, err := repo.ListAuditEvents(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attemptCount := 0
+	for _, event := range survivingEvents {
+		if event.Action != "plugin.route_call" {
+			continue
+		}
+		attemptCount++
+		encoded, _ := json.Marshal(event)
+		if event.Result != "attempt" || event.TargetID != "/v8/management/plugin-routes/" || !strings.Contains(string(encoded), `"plugin_id":"logger"`) {
+			t.Fatalf("surviving pre-write attempt row = %s, want scoped target + plugin_id=logger", encoded)
+		}
+		if strings.Contains(string(encoded), "query-secret-789") || strings.Contains(string(encoded), "/sync") {
+			t.Fatalf("surviving pre-write attempt row leaked subpath or query: %s", encoded)
+		}
+	}
+	if attemptCount != 1 {
+		t.Fatalf("surviving attempt rows = %d, want 1", attemptCount)
+	}
+	if _, err := repo.SQL().Exec(`DROP TRIGGER reject_upgraded_write_outcome`); err != nil {
+		t.Fatal(err)
+	}
+
 	// Fail-closed pre-write backup on scoped POST aborts before reaching CPA when a new config snapshot cannot be stored.
 	state.mu.Lock()
 	state.configYAML += "# unsaved revision\n"

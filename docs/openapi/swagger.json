@@ -13354,14 +13354,14 @@
             "CookieAuth": []
           }
         ],
-        "description": "Forward authenticated GET, HEAD, or DELETE calls to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions and fail-closed audit logging.",
+        "description": "Forward authenticated GET or HEAD calls to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions and fail-closed audit logging.",
         "produces": [
           "application/json"
         ],
         "tags": [
           "PluginHost"
         ],
-        "summary": "Invoke scoped plugin management route (read / delete)",
+        "summary": "Invoke scoped plugin management read route",
         "parameters": [
           {
             "type": "string",
@@ -13378,8 +13378,8 @@
             "required": true
           },
           {
-            "type": "integer",
-            "description": "Expected positive CPA plugin runtime generation",
+            "type": "string",
+            "description": "Expected positive CPA plugin runtime generation (unsigned 64-bit decimal integer)",
             "name": "X-CPA-Plugin-Generation",
             "in": "header",
             "required": true
@@ -13475,8 +13475,8 @@
             "required": true
           },
           {
-            "type": "integer",
-            "description": "Expected positive CPA plugin runtime generation",
+            "type": "string",
+            "description": "Expected positive CPA plugin runtime generation (unsigned 64-bit decimal integer)",
             "name": "X-CPA-Plugin-Generation",
             "in": "header",
             "required": true
@@ -13584,8 +13584,8 @@
             "required": true
           },
           {
-            "type": "integer",
-            "description": "Expected positive CPA plugin runtime generation",
+            "type": "string",
+            "description": "Expected positive CPA plugin runtime generation (unsigned 64-bit decimal integer)",
             "name": "X-CPA-Plugin-Generation",
             "in": "header",
             "required": true
@@ -13666,14 +13666,17 @@
             "CookieAuth": []
           }
         ],
-        "description": "Forward authenticated GET, HEAD, or DELETE calls to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions and fail-closed audit logging.",
+        "description": "Forward authenticated DELETE calls with an optional payload to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions, write serialization, pre-write encrypted backup, and fail-closed audit logging.",
+        "consumes": [
+          "application/json"
+        ],
         "produces": [
           "application/json"
         ],
         "tags": [
           "PluginHost"
         ],
-        "summary": "Invoke scoped plugin management route (read / delete)",
+        "summary": "Invoke scoped plugin management delete route",
         "parameters": [
           {
             "type": "string",
@@ -13690,8 +13693,8 @@
             "required": true
           },
           {
-            "type": "integer",
-            "description": "Expected positive CPA plugin runtime generation",
+            "type": "string",
+            "description": "Expected positive CPA plugin runtime generation (unsigned 64-bit decimal integer)",
             "name": "X-CPA-Plugin-Generation",
             "in": "header",
             "required": true
@@ -13701,6 +13704,12 @@
             "description": "Optional 64-character hex SHA-256 artifact digest",
             "name": "X-CPA-Plugin-SHA256",
             "in": "header"
+          },
+          {
+            "description": "Optional JSON payload forwarded to the plugin-owned management route",
+            "name": "body",
+            "in": "body",
+            "schema": {}
           }
         ],
         "responses": {
@@ -13734,6 +13743,12 @@
               "$ref": "#/definitions/api.ErrorResponseDTO"
             }
           },
+          "413": {
+            "description": "Request Entity Too Large",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
           "500": {
             "description": "Internal Server Error",
             "schema": {
@@ -13760,14 +13775,14 @@
             "CookieAuth": []
           }
         ],
-        "description": "Forward authenticated GET, HEAD, or DELETE calls to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions and fail-closed audit logging.",
+        "description": "Forward authenticated GET or HEAD calls to an isolated CPA v8 plugin-owned management route (`/v8/management/plugin-routes/{id}/{path}`) with runtime generation and optional artifact SHA-256 assertions and fail-closed audit logging.",
         "produces": [
           "application/json"
         ],
         "tags": [
           "PluginHost"
         ],
-        "summary": "Invoke scoped plugin management route (read / delete)",
+        "summary": "Invoke scoped plugin management read route",
         "parameters": [
           {
             "type": "string",
@@ -13784,8 +13799,8 @@
             "required": true
           },
           {
-            "type": "integer",
-            "description": "Expected positive CPA plugin runtime generation",
+            "type": "string",
+            "description": "Expected positive CPA plugin runtime generation (unsigned 64-bit decimal integer)",
             "name": "X-CPA-Plugin-Generation",
             "in": "header",
             "required": true
@@ -13881,8 +13896,8 @@
             "required": true
           },
           {
-            "type": "integer",
-            "description": "Expected positive CPA plugin runtime generation",
+            "type": "string",
+            "description": "Expected positive CPA plugin runtime generation (unsigned 64-bit decimal integer)",
             "name": "X-CPA-Plugin-Generation",
             "in": "header",
             "required": true
@@ -18287,8 +18302,8 @@
           "type": "string"
         },
         "runtime_generation": {
-          "description": "RuntimeGeneration is CPA's per-process monotonic positive runtime generation (omitted when unregistered or 0).",
-          "type": "integer"
+          "description": "RuntimeGeneration is CPA's per-process monotonic positive uint64 runtime generation,\nserialized as a base-10 string so JavaScript clients never lose precision above 2^53-1\n(omitted when unregistered or 0).",
+          "type": "string"
         },
         "supports_oauth": {
           "type": "boolean"
