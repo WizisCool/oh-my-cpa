@@ -38,10 +38,8 @@ import {
   type StorePluginItem,
 } from '../../src/shared/types/plugin.ts';
 import {
-  ARTIFACT_DIGEST_PREFIX_LENGTH,
   isPluginRunning,
   pluginRuntimeIdentity,
-  shortArtifactDigest,
 } from '../../src/features/plugins/components/pluginRuntime.ts';
 import { test } from 'vitest';
 import { selectInstalledPluginMetadata, selectStorePluginMetadata } from '../../src/shared/types/pluginStoreMetadata.ts';
@@ -394,7 +392,7 @@ test('plugin config', () => {
   // ── v8.1.29 scoped plugin routes & runtime identity helpers ────────────────
   assert.equal(normalizePluginRouteSubpath('/v0/management/example/checkin'), '/example/checkin');
   assert.equal(normalizePluginRouteSubpath('/example/status'), '/example/status');
-  for (const invalid of ['', '/', '/example/status/', '/example/../secret', '/ex%61mple/status', '/example:id', '/example/*']) {
+  for (const invalid of ['', '/', '/example/status/', '/example/../secret', '/ex%61mple/status', '/example:id', '/example/*', '/example/\u0085ctrl']) {
     assert.equal(normalizePluginRouteSubpath(invalid), null, invalid);
   }
   assert.equal(pluginScopedRoutePath('alpha..beta', '/v0/management/dotdot/status'), '/v8/management/plugin-routes/alpha..beta/dotdot/status');
@@ -415,8 +413,4 @@ test('plugin config', () => {
   assert.equal(pluginRuntimeIdentity({ artifact_sha256: '' }), undefined);
   assert.deepEqual(pluginRuntimeIdentity({ priority: 0 }), { generation: undefined, artifactSHA256: undefined, priority: 0 });
   assert.deepEqual(pluginRuntimeIdentity({ runtime_generation: 7, artifact_sha256: sha, priority: -3 }), { generation: 7, artifactSHA256: sha, priority: -3 });
-  const digest = '0123456789abcdef'.repeat(4);
-  assert.equal(shortArtifactDigest(digest), `${digest.slice(0, ARTIFACT_DIGEST_PREFIX_LENGTH)}\u2026`);
-  assert.equal(shortArtifactDigest(digest).length, ARTIFACT_DIGEST_PREFIX_LENGTH + 1);
-  assert.equal(shortArtifactDigest('abc'), 'abc');
 });

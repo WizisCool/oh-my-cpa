@@ -301,7 +301,7 @@ func projectPluginManagementRoutes(plugin management.PluginItem) *[]PluginManage
 			continue
 		}
 		subpath := "/" + strings.TrimPrefix(routePath, management.PluginRoutePrefix)
-		if !management.IsCanonicalPluginRouteSubpath(subpath) || management.IsReservedPluginManagementRoute(method, routePath) {
+		if !management.IsWireSafeScopedPluginSubpath(subpath) || management.IsReservedPluginManagementRoute(method, routePath) {
 			continue
 		}
 		key := method + " " + routePath

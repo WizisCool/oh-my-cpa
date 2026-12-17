@@ -36,8 +36,13 @@ On CPA v8.1.29 and later, registered entries in `/v8/management/plugins` also re
 runtime `priority`, `fused` state, 64-character hex `artifact_sha256`, monotonic positive
 `runtime_generation`, and active `management_routes` (`method` + `/v0/management/<subpath>`,
 empty when disabled or panic-fused, omitted when unregistered or unsupported). OMC projects
-these fields with strict format, method and reserved-path checks while preserving explicit
-`0`, `false` and `[]` distinct from absent fields on older gateways.
+these fields with strict format, wire-safe path, and method-scoped reserved-path checks while
+preserving explicit `0`, `false` and `[]` distinct from absent fields on older gateways.
+Automatic upgrades from plugin-owned `/v0/management/<subpath>` calls to scoped
+`/v8/management/plugin-routes/<id>/<subpath>` fall back to legacy `/v0/management/<subpath>`
+only when the gateway lacks v8 runtime identity (`404`/`405`/`501` or absent identity fields)
+and no explicit `X-CPA-Plugin-Generation`/`X-CPA-Plugin-SHA256` assertion is required;
+transient `5xx` plugin-list errors and unresolved target identities on v8 gateways fail closed.
 The [shared identity resolver](../apps/web/src/shared/types/pluginOAuthProviders.ts) distinguishes
 login entries from their owning plugin's credential identity and branding, while retaining
 older single-entry declarations. A plugin that publishes `oauth_provider_entries` names

@@ -235,7 +235,7 @@ export function normalizePluginRouteSubpath(routeOrSubpath: string): string | nu
     subpath.endsWith('/') ||
     subpath.includes('..') ||
     subpath.includes('//') ||
-    /[\u0000-\u0020\u007f\s:*%\\;?#]/.test(subpath)
+    /[\u0000-\u0020\u007f-\u009f\s:*%\\;?#]/.test(subpath)
   ) {
     return null;
   }

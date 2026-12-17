@@ -529,8 +529,9 @@ func TestPluginHostScopedPluginRoutesAndAutomaticV8Upgrade(t *testing.T) {
 	host := baseURL + "/omc/api/v1/plugin-host"
 	validSHA := strings.Repeat("e", 64)
 
-	// 1. Direct scoped route calls: valid invocation, write backup, and audit target with plugin ID & route path (no query leaks).
-	scopedReq, _ := http.NewRequest(http.MethodPost, host+"/v8/management/plugin-routes/alpha..beta/dotdot/checkin?token=query-secret-123", strings.NewReader(`{"hello":"world"}`))
+	// 1. Direct scoped route calls: valid invocation, write backup, and fixed-surface audit target (no subpath or query leaks).
+	const opaquePathToken = "synthetic-opaque-path-token-0123456789"
+	scopedReq, _ := http.NewRequest(http.MethodPost, host+"/v8/management/plugin-routes/alpha..beta/tokens/"+opaquePathToken+"?token=query-secret-123", strings.NewReader(`{"hello":"world"}`))
 	scopedReq.Header.Set("Origin", baseURL)
 	scopedReq.Header.Set("Content-Type", "application/json")
 	scopedReq.Header.Set("X-CPA-Plugin-Generation", "9001")
@@ -541,7 +542,7 @@ func TestPluginHostScopedPluginRoutesAndAutomaticV8Upgrade(t *testing.T) {
 	}
 	scopedBody, _ := io.ReadAll(scopedResp.Body)
 	scopedResp.Body.Close()
-	if scopedResp.StatusCode != http.StatusOK || !strings.Contains(string(scopedBody), `"/v8/management/plugin-routes/alpha..beta/dotdot/checkin"`) {
+	if scopedResp.StatusCode != http.StatusOK || !strings.Contains(string(scopedBody), `"/v8/management/plugin-routes/alpha..beta/tokens/`+opaquePathToken+`"`) {
 		t.Fatalf("scoped POST: status=%d body=%s", scopedResp.StatusCode, scopedBody)
 	}
 
@@ -565,24 +566,39 @@ func TestPluginHostScopedPluginRoutesAndAutomaticV8Upgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scopedAuditCount := 0
+	var scopedResults []string
 	for _, event := range events {
 		if event.Action != "plugin.route_call" {
 			continue
 		}
-		if event.TargetID == "/v8/management/plugin-routes/alpha..beta/dotdot/checkin" {
-			scopedAuditCount++
+		if event.TargetID != "/v8/management/plugin-routes/" {
+			t.Fatalf("scoped audit target = %q, want fixed scoped surface", event.TargetID)
 		}
 		encoded, _ := json.Marshal(event)
-		if strings.Contains(string(encoded), "query-secret-123") {
-			t.Fatalf("scoped audit leaked query string: %s", encoded)
+		if strings.Contains(string(encoded), "query-secret-123") || strings.Contains(string(encoded), opaquePathToken) {
+			t.Fatalf("scoped audit leaked query or subpath secret: %s", encoded)
 		}
 		if !strings.Contains(string(encoded), `"plugin_id":"alpha..beta"`) {
 			t.Fatalf("scoped audit missing plugin_id: %s", encoded)
 		}
+		scopedResults = append(scopedResults, event.Result)
 	}
-	if scopedAuditCount != 2 {
-		t.Fatalf("scoped audit rows = %d, want 2 (attempt + outcome)", scopedAuditCount)
+	// ListAuditEvents returns newest first: outcome ("success") precedes "attempt".
+	if len(scopedResults) != 2 || scopedResults[0] != "success" || scopedResults[1] != "attempt" {
+		t.Fatalf("scoped audit results (newest-first) = %#v, want [success attempt]", scopedResults)
+	}
+
+	assertWireError := func(t *testing.T, label string, resp *http.Response, body []byte, wantStatus int, wantError string) {
+		t.Helper()
+		var payload struct {
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			t.Fatalf("%s: decode JSON %q: %v", label, body, err)
+		}
+		if resp.StatusCode != wantStatus || payload.Error != wantError {
+			t.Fatalf("%s: status=%d error=%q body=%s, want %d %q", label, resp.StatusCode, payload.Error, body, wantStatus, wantError)
+		}
 	}
 
 	// 2. Missing/invalid headers, traversal, percent-encoding, trailing slash, and reserved core/OAuth paths fail closed before CPA or backup.
@@ -619,9 +635,7 @@ func TestPluginHostScopedPluginRoutesAndAutomaticV8Upgrade(t *testing.T) {
 		}
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if resp.StatusCode != rejected.status || !strings.Contains(string(body), rejected.code) {
-			t.Fatalf("%s: status=%d body=%s, want %d %s", rejected.name, resp.StatusCode, body, rejected.status, rejected.code)
-		}
+		assertWireError(t, rejected.name, resp, body, rejected.status, rejected.code)
 	}
 	if err := repo.SQL().QueryRow("SELECT COUNT(*) FROM cpa_config_backups").Scan(&backups); err != nil || backups != 1 {
 		t.Fatalf("rejected calls created backups=%d err=%v, want still 1", backups, err)
@@ -701,15 +715,22 @@ func TestPluginHostScopedPluginRoutesAndAutomaticV8Upgrade(t *testing.T) {
 	}
 	mismatchBody, _ := io.ReadAll(mismatchResp.Body)
 	mismatchResp.Body.Close()
-	if mismatchResp.StatusCode != http.StatusConflict || !strings.Contains(string(mismatchBody), "plugin_route_owner_mismatch") {
-		t.Fatalf("owner mismatch: status=%d body=%s", mismatchResp.StatusCode, mismatchBody)
+	assertWireError(t, "owner mismatch header", mismatchResp, mismatchBody, http.StatusConflict, "plugin_route_owner_mismatch")
+
+	// Server-side same-origin Referer fallback binds owner even when X-OMC-Plugin-ID is absent.
+	refererMismatchReq, _ := http.NewRequest(http.MethodGet, host+"/v0/management/logger/status", nil)
+	refererMismatchReq.Header.Set("Referer", host+"/v0/resource/plugins/other-plugin/console")
+	refererMismatchResp, err := client.Do(refererMismatchReq)
+	if err != nil {
+		t.Fatal(err)
 	}
+	refererMismatchBody, _ := io.ReadAll(refererMismatchResp.Body)
+	refererMismatchResp.Body.Close()
+	assertWireError(t, "owner mismatch referer fallback", refererMismatchResp, refererMismatchBody, http.StatusConflict, "plugin_route_owner_mismatch")
 
 	// Fused plugin is rejected with 409 plugin_fused before handler runs.
 	fusedResp, fusedBody := doJSON(t, client, http.MethodGet, host+"/v0/management/plugins/fused-logger/status", "")
-	if fusedResp.StatusCode != http.StatusConflict || !strings.Contains(string(fusedBody), "plugin_fused") {
-		t.Fatalf("fused plugin: status=%d body=%s", fusedResp.StatusCode, fusedBody)
-	}
+	assertWireError(t, "fused plugin", fusedResp, fusedBody, http.StatusConflict, "plugin_fused")
 
 	// Stale caller generation header is preserved (never silently overwritten) and rejected with 409.
 	staleReq, _ := http.NewRequest(http.MethodGet, host+"/v0/management/logger/status", nil)
@@ -720,9 +741,40 @@ func TestPluginHostScopedPluginRoutesAndAutomaticV8Upgrade(t *testing.T) {
 	}
 	staleBody, _ := io.ReadAll(staleResp.Body)
 	staleResp.Body.Close()
-	if staleResp.StatusCode != http.StatusConflict || !strings.Contains(string(staleBody), "plugin_generation_mismatch") {
-		t.Fatalf("stale generation: status=%d body=%s", staleResp.StatusCode, staleBody)
+	assertWireError(t, "stale generation", staleResp, staleBody, http.StatusConflict, "plugin_generation_mismatch")
+
+	// Fail-closed pre-write backup on scoped POST aborts before reaching CPA when a new config snapshot cannot be stored.
+	state.mu.Lock()
+	state.configYAML += "# unsaved revision\n"
+	callsBeforeBackupFail := len(state.routeCalls)
+	state.mu.Unlock()
+	if _, err := repo.SQL().Exec(`CREATE TRIGGER reject_scoped_backup BEFORE INSERT ON cpa_config_backups BEGIN SELECT RAISE(FAIL, 'backup unavailable'); END`); err != nil {
+		t.Fatal(err)
 	}
+	backupFailReq, _ := http.NewRequest(http.MethodPost, host+"/v8/management/plugin-routes/logger/plugins/logger/sync", strings.NewReader(`{}`))
+	backupFailReq.Header.Set("Origin", baseURL)
+	backupFailReq.Header.Set("X-CPA-Plugin-Generation", "777")
+	backupFailResp, err := client.Do(backupFailReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupFailBody, _ := io.ReadAll(backupFailResp.Body)
+	backupFailResp.Body.Close()
+	var backupFailPayload struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(backupFailBody, &backupFailPayload); err != nil {
+		t.Fatalf("backup failure JSON %q: %v", backupFailBody, err)
+	}
+	if backupFailResp.StatusCode != http.StatusServiceUnavailable || backupFailPayload.Code != "config_backup_failed" {
+		t.Fatalf("scoped backup failure: status=%d code=%q body=%s", backupFailResp.StatusCode, backupFailPayload.Code, backupFailBody)
+	}
+	state.mu.Lock()
+	if len(state.routeCalls) != callsBeforeBackupFail {
+		state.mu.Unlock()
+		t.Fatalf("failed backup dispatched scoped write upstream")
+	}
+	state.mu.Unlock()
 
 	// Fail-closed audit on scoped read withholds response body when audit outcome write fails.
 	if _, err := repo.SQL().Exec(`CREATE TRIGGER reject_scoped_read_audit BEFORE INSERT ON audit_events WHEN NEW.action = 'plugin.route_call' AND NEW.result = 'success' BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END`); err != nil {
@@ -736,7 +788,13 @@ func TestPluginHostScopedPluginRoutesAndAutomaticV8Upgrade(t *testing.T) {
 	}
 	auditFailBody, _ := io.ReadAll(auditFailResp.Body)
 	auditFailResp.Body.Close()
-	if auditFailResp.StatusCode != http.StatusInternalServerError || !strings.Contains(string(auditFailBody), auditWriteFailedCode) || strings.Contains(string(auditFailBody), `"scoped":true`) {
-		t.Fatalf("failed scoped audit leaked response: status=%d body=%s", auditFailResp.StatusCode, auditFailBody)
+	var auditFailPayload struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(auditFailBody, &auditFailPayload); err != nil {
+		t.Fatalf("audit failure JSON %q: %v", auditFailBody, err)
+	}
+	if auditFailResp.StatusCode != http.StatusInternalServerError || auditFailPayload.Code != auditWriteFailedCode || strings.Contains(string(auditFailBody), `"scoped":true`) {
+		t.Fatalf("failed scoped audit leaked response: status=%d code=%q body=%s", auditFailResp.StatusCode, auditFailPayload.Code, auditFailBody)
 	}
 }

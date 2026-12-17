@@ -53,17 +53,27 @@
     if (!matched) return nativeFetch.call(this, input, init);
     const owner = pageOwnerFor(matched.path);
     if (input && input.url) {
-      const request = new Request(input, init);
-      if (owner && !request.headers.has('X-OMC-Plugin-ID')) request.headers.set('X-OMC-Plugin-ID', owner);
+      const requestInit = owner && ((init && init.mode === 'no-cors') || ((!init || !init.mode) && input.mode === 'no-cors'))
+        ? {...init, mode: 'same-origin'}
+        : init;
+      const request = new Request(input, requestInit);
       const options = {};
       for (const key of ['method', 'headers', 'mode', 'credentials', 'cache', 'redirect', 'referrer', 'referrerPolicy', 'integrity', 'keepalive', 'signal']) options[key] = request[key];
       options.credentials = 'same-origin';
+      if (owner) {
+        // Same-origin management calls must not use no-cors, which drops X-OMC-Plugin-ID.
+        if (options.mode === 'no-cors') options.mode = 'same-origin';
+        const headers = new Request(matched.href, {headers: request.headers}).headers;
+        if (!headers.has('X-OMC-Plugin-ID')) headers.set('X-OMC-Plugin-ID', owner);
+        options.headers = headers;
+      }
       // HTTP/1 cannot upload a Request's ReadableStream, even for an original JSON body.
       if (request.body) return request.arrayBuffer().then(body => nativeFetch.call(this, matched.href, {...options, body}));
       return nativeFetch.call(this, matched.href, options);
     }
     const nextInit = {...init, credentials: 'same-origin'};
     if (owner) {
+      if (nextInit.mode === 'no-cors') nextInit.mode = 'same-origin';
       const headers = new Request(matched.href, init && init.headers ? {headers: init.headers} : undefined).headers;
       if (!headers.has('X-OMC-Plugin-ID')) headers.set('X-OMC-Plugin-ID', owner);
       nextInit.headers = headers;
@@ -75,21 +85,32 @@
   if (XHR) {
     const open = XHR.prototype.open;
     const send = XHR.prototype.send;
+    const setRequestHeader = XHR.prototype.setRequestHeader;
     XHR.prototype.open = function() {
-      this._omcOwner = '';
+      let nextOwner = '';
       if (arguments.length > 1) {
         const matched = hostMatch(String(arguments[1]));
         if (matched) {
           arguments[1] = matched.href;
-          this._omcOwner = pageOwnerFor(matched.path);
+          nextOwner = pageOwnerFor(matched.path);
         }
       }
-      return open.apply(this, arguments);
+      const result = open.apply(this, arguments);
+      this._omcOwner = nextOwner;
+      this._omcHasExplicitOwner = false;
+      return result;
     };
+    if (setRequestHeader) {
+      XHR.prototype.setRequestHeader = function(name) {
+        const result = setRequestHeader.apply(this, arguments);
+        if (String(name).toLowerCase() === 'x-omc-plugin-id') this._omcHasExplicitOwner = true;
+        return result;
+      };
+    }
     if (send) {
       XHR.prototype.send = function() {
-        if (this._omcOwner && typeof this.setRequestHeader === 'function') {
-          try { this.setRequestHeader('X-OMC-Plugin-ID', this._omcOwner); } catch {}
+        if (this._omcOwner && !this._omcHasExplicitOwner && typeof setRequestHeader === 'function') {
+          try { setRequestHeader.call(this, 'X-OMC-Plugin-ID', this._omcOwner); } catch {}
         }
         return send.apply(this, arguments);
       };

@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -80,6 +81,28 @@ func (h *Handler) pluginHostRawTarget(request *http.Request) (string, bool) {
 		return "", false
 	}
 	return strings.TrimPrefix(rawPath, prefix), true
+}
+
+// pluginHostRefererOwner extracts the owning plugin ID from a same-origin hosted page
+// Referer URL when X-OMC-Plugin-ID was omitted (e.g., stripped by a fetch mode or client).
+func (h *Handler) pluginHostRefererOwner(request *http.Request) string {
+	referer := strings.TrimSpace(request.Referer())
+	if referer == "" {
+		return ""
+	}
+	parsed, err := url.Parse(referer)
+	if err != nil || parsed.Host == "" || !strings.EqualFold(parsed.Host, request.Host) {
+		return ""
+	}
+	prefix := h.pluginHostPrefix()
+	if !strings.HasPrefix(parsed.Path, prefix+"/") {
+		return ""
+	}
+	_, owner, ok := management.PluginResourcePath(strings.TrimPrefix(parsed.Path, prefix))
+	if !ok || !management.ValidatePluginID(owner) {
+		return ""
+	}
+	return owner
 }
 
 func forwardedPluginHeaders(request *http.Request) http.Header {
@@ -425,6 +448,9 @@ func (h *Handler) handlePluginRoute(writer http.ResponseWriter, request *http.Re
 		management.IsCanonicalPluginRouteSubpath("/"+strings.TrimPrefix(routePath, management.PluginRoutePrefix)) &&
 		!management.IsReservedPluginManagementRoute(request.Method, routePath)
 	expectedOwner := strings.TrimSpace(request.Header.Get(pluginHostOwnerHeader))
+	if expectedOwner == "" {
+		expectedOwner = h.pluginHostRefererOwner(request)
+	}
 
 	h.serveAuditedPluginCall(writer, request, routePath, "", func() (management.PluginHostResponse, string, string, error) {
 		if isCandidatePluginV0 {
@@ -486,7 +512,7 @@ func (h *Handler) servePluginModels(writer http.ResponseWriter, request *http.Re
 
 func pluginRouteAuditTarget(routePath string) string {
 	if strings.HasPrefix(routePath, management.PluginScopedRoutePrefix) {
-		return boundedText(security.MaskEmailAddresses(security.RedactText(routePath)), 256)
+		return management.PluginScopedRoutePrefix
 	}
 	if strings.HasPrefix(routePath, management.PluginRouteV8Prefix) {
 		return management.PluginRouteV8Prefix
@@ -515,9 +541,9 @@ func (h *Handler) serveAuditedPluginCall(
 	pluginID string,
 	call func() (response management.PluginHostResponse, effectivePath string, effectivePluginID string, err error),
 ) {
-	// Unscoped native config path segments and query values can themselves be secrets,
-	// so they record only the fixed API surface; validated scoped plugin routes record
-	// the owning plugin ID and canonical route path without queries or bodies.
+	// Caller path segments and query values can themselves carry opaque tokens or secrets,
+	// so every plugin-host audit row records only the fixed API surface (plus the validated
+	// owning plugin ID on scoped routes), never dynamic subpath segments, queries, or bodies.
 	target := pluginRouteAuditTarget(routePath)
 	if auditErr := h.recordAudit(request, "plugin.route_call", "plugin_route", target, "attempt", pluginRouteAuditDetails(request.Method, pluginID, 0)); auditErr != nil {
 		writeAuditFailure(writer, "audit failure; plugin request aborted")
@@ -545,6 +571,9 @@ func (h *Handler) serveAuditedPluginCall(
 	if auditErr != nil && (request.Method == http.MethodGet || request.Method == http.MethodHead) {
 		writeAuditFailure(writer, "audit log failure; credential reveal aborted")
 		return
+	}
+	if response.Header == nil {
+		response.Header = http.Header{}
 	}
 	response.Header.Set("Cache-Control", "no-store")
 	h.writePluginHostResponse(writer, response, response.Body)

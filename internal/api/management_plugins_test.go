@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1133,6 +1134,8 @@ func TestListPluginsProjectsBoundedV8RuntimeIdentity(t *testing.T) {
 		`{"method":" post ","path":"/v0/management/example/checkin"}`,
 		`{"method":"POST","path":"/v0/management/example/checkin"}`,
 		`{"method":"GET","path":"/v0/management/example/status"}`,
+		`{"method":"POST","path":"/v0/management/logs"}`,
+		`{"method":"GET","path":"/v0/management/logs"}`,
 		`{"method":"TRACE","path":"/v0/management/example/trace"}`,
 		`{"method":"GET","path":"/v0/management/config"}`,
 		`{"method":"PUT","path":"/v0/management/plugins/beta/config"}`,
@@ -1140,6 +1143,7 @@ func TestListPluginsProjectsBoundedV8RuntimeIdentity(t *testing.T) {
 		`{"method":"POST","path":"/v0/management/api-call"}`,
 		`{"method":"GET","path":"/v0/management/example/../escape"}`,
 		`{"method":"GET","path":"/v0/management/example/trailing/"}`,
+		`{"method":"GET","path":"/v0/management/example/café"}`,
 	}
 	for index := 0; index < 80; index++ {
 		rawRoutes = append(rawRoutes, fmt.Sprintf(`{"method":"GET","path":"/v0/management/bulk/route-%02d"}`, index))
@@ -1226,12 +1230,22 @@ func TestListPluginsProjectsBoundedV8RuntimeIdentity(t *testing.T) {
 	if err := json.Unmarshal(activeRaw["management_routes"], &activeRoutes); err != nil {
 		t.Fatal(err)
 	}
-	if len(activeRoutes) != pluginListLimit {
-		t.Fatalf("active-v8 management_routes len = %d, want bounded %d", len(activeRoutes), pluginListLimit)
+	wantRoutes := make([]PluginManagementRouteDTO, 0, pluginListLimit)
+	wantRoutes = append(wantRoutes,
+		PluginManagementRouteDTO{Method: http.MethodPost, Path: "/v0/management/example/checkin"},
+		PluginManagementRouteDTO{Method: http.MethodGet, Path: "/v0/management/example/status"},
+		PluginManagementRouteDTO{Method: http.MethodPost, Path: "/v0/management/logs"},
+	)
+	for index := 0; len(wantRoutes) < pluginListLimit; index++ {
+		wantRoutes = append(wantRoutes, PluginManagementRouteDTO{
+			Method: http.MethodGet,
+			Path:   fmt.Sprintf("/v0/management/bulk/route-%02d", index),
+		})
 	}
-	if activeRoutes[0] != (PluginManagementRouteDTO{Method: http.MethodPost, Path: "/v0/management/example/checkin"}) ||
-		activeRoutes[1] != (PluginManagementRouteDTO{Method: http.MethodGet, Path: "/v0/management/example/status"}) {
-		t.Fatalf("active-v8 leading routes = %#v", activeRoutes[:2])
+	if !slices.Equal(activeRoutes, wantRoutes) {
+		t.Fatalf("active-v8 management_routes mismatch:\ngot  len=%d first=%#v last=%#v\nwant len=%d first=%#v last=%#v",
+			len(activeRoutes), activeRoutes[:min(4, len(activeRoutes))], activeRoutes[max(0, len(activeRoutes)-2):],
+			len(wantRoutes), wantRoutes[:4], wantRoutes[len(wantRoutes)-2:])
 	}
 
 	// Fused and disabled plugins advertise explicit empty `management_routes: []`, and malformed digests / 0 generations are omitted.

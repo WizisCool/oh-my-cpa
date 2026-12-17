@@ -42,6 +42,10 @@ const (
 
 	// PLUGIN_HOST_BODY_LIMIT bounds one plugin page request or response body.
 	PLUGIN_HOST_BODY_LIMIT = 32 * 1024 * 1024
+
+	maxPluginIDLen          = 128
+	maxPluginSubpathLen     = 2048
+	maxScopedPluginRouteLen = len(PluginScopedRoutePrefix) + maxPluginIDLen + maxPluginSubpathLen
 )
 
 var pluginIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -66,60 +70,61 @@ var coreManagementSegments = map[string]struct{}{
 	"vertex-api-key": {}, "ws-auth": {}, "xai-api-key": {}, "xai-auth-url": {},
 }
 
-// reservedCoreV0Subpaths are CPA's exact core `/v0/management<subpath>` endpoints.
-// Scoped plugin routes and projected `management_routes` never address or expose them.
-var reservedCoreV0Subpaths = map[string]struct{}{
-	"/api-call":                            {},
-	"/api-key-usage":                       {},
-	"/api-keys":                            {},
-	"/auth-files":                          {},
-	"/auth-files/download":                 {},
-	"/auth-files/fields":                   {},
-	"/auth-files/models":                   {},
-	"/auth-files/refresh":                  {},
-	"/auth-files/status":                   {},
-	"/claude-api-key":                      {},
-	"/codex-api-key":                       {},
-	"/config":                              {},
-	"/config.yaml":                         {},
-	"/debug":                               {},
-	"/error-logs-max-files":                {},
-	"/force-model-prefix":                  {},
-	"/gemini-api-key":                      {},
-	"/get-auth-status":                     {},
-	"/interactions-api-key":                {},
-	"/latest-version":                      {},
-	"/logging-to-file":                     {},
-	"/logs":                                {},
-	"/logs-max-total-size-mb":              {},
-	"/max-retry-credentials":               {},
-	"/max-retry-interval":                  {},
-	"/meta-api-key":                        {},
-	"/oauth-callback":                      {},
-	"/oauth-excluded-models":               {},
-	"/oauth-model-alias":                   {},
-	"/oauth-request-scoped-errors":         {},
-	"/oauth-session":                       {},
-	"/openai-compatibility":                {},
-	"/plugin-store":                        {},
-	"/plugins":                             {},
-	"/proxy-url":                           {},
-	"/quota-exceeded/switch-preview-model": {},
-	"/quota-exceeded/switch-project":       {},
-	"/quota/fetch":                         {},
-	"/quota/providers":                     {},
-	"/quota/reset":                         {},
-	"/request-error-logs":                  {},
-	"/request-log":                         {},
-	"/request-retry":                       {},
-	"/reset-quota":                         {},
-	"/routing/strategy":                    {},
-	"/usage-queue":                         {},
-	"/usage-statistics-enabled":            {},
-	"/vertex-api-key":                      {},
-	"/vertex/import":                       {},
-	"/ws-auth":                             {},
-	"/xai-api-key":                         {},
+// reservedCoreV0Routes are CPA v8.1.29's exact core `(method, subpath)` endpoints
+// under `/v0/management`. Scoped plugin routes and projected `management_routes`
+// reserve these method/path pairs while permitting plugins to register unreserved
+// methods on the same path (e.g., `POST /v0/management/logs`).
+var reservedCoreV0Routes = map[string]map[string]struct{}{
+	"/api-key-usage":                       {http.MethodGet: {}},
+	"/api-keys":                            {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}, http.MethodDelete: {}},
+	"/auth-files":                          {http.MethodGet: {}, http.MethodPost: {}, http.MethodDelete: {}},
+	"/auth-files/download":                 {http.MethodGet: {}},
+	"/auth-files/fields":                   {http.MethodPatch: {}},
+	"/auth-files/models":                   {http.MethodGet: {}},
+	"/auth-files/refresh":                  {http.MethodPost: {}},
+	"/auth-files/status":                   {http.MethodPatch: {}},
+	"/claude-api-key":                      {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}, http.MethodDelete: {}},
+	"/codex-api-key":                       {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}, http.MethodDelete: {}},
+	"/config":                              {http.MethodGet: {}},
+	"/config.yaml":                         {http.MethodGet: {}, http.MethodPut: {}},
+	"/debug":                               {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/error-logs-max-files":                {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/force-model-prefix":                  {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/gemini-api-key":                      {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}, http.MethodDelete: {}},
+	"/get-auth-status":                     {http.MethodGet: {}},
+	"/interactions-api-key":                {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}, http.MethodDelete: {}},
+	"/latest-version":                      {http.MethodGet: {}},
+	"/logging-to-file":                     {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/logs":                                {http.MethodGet: {}, http.MethodDelete: {}},
+	"/logs-max-total-size-mb":              {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/max-retry-credentials":               {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/max-retry-interval":                  {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/meta-api-key":                        {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}, http.MethodDelete: {}},
+	"/oauth-callback":                      {http.MethodGet: {}, http.MethodPost: {}},
+	"/oauth-excluded-models":               {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}, http.MethodDelete: {}},
+	"/oauth-model-alias":                   {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}, http.MethodDelete: {}},
+	"/oauth-request-scoped-errors":         {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}, http.MethodDelete: {}},
+	"/oauth-session":                       {http.MethodDelete: {}},
+	"/openai-compatibility":                {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}, http.MethodDelete: {}},
+	"/plugin-store":                        {http.MethodGet: {}},
+	"/plugins":                             {http.MethodGet: {}},
+	"/proxy-url":                           {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}, http.MethodDelete: {}},
+	"/quota-exceeded/switch-preview-model": {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/quota-exceeded/switch-project":       {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/quota/fetch":                         {http.MethodPost: {}},
+	"/quota/providers":                     {http.MethodGet: {}},
+	"/quota/reset":                         {http.MethodPost: {}},
+	"/request-error-logs":                  {http.MethodGet: {}},
+	"/request-log":                         {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/request-retry":                       {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/reset-quota":                         {http.MethodPost: {}},
+	"/routing/strategy":                    {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/usage-queue":                         {http.MethodGet: {}},
+	"/usage-statistics-enabled":            {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/vertex-api-key":                      {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}, http.MethodDelete: {}},
+	"/vertex/import":                       {http.MethodPost: {}},
+	"/ws-auth":                             {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}},
+	"/xai-api-key":                         {http.MethodGet: {}, http.MethodPut: {}, http.MethodPatch: {}, http.MethodDelete: {}},
 }
 
 // ErrPluginHostPath marks a path that is not a plugin resource or a plugin route.
@@ -173,7 +178,7 @@ func IsScopedPluginRouteMethodAllowed(method string) bool {
 // IsCanonicalPluginRouteSubpath validates `<subpath>` (including its leading `/`) under
 // CPA v8.1.29's canonical plugin management route rules.
 func IsCanonicalPluginRouteSubpath(subpath string) bool {
-	if len(subpath) <= 1 || len(subpath) > 2048 || !strings.HasPrefix(subpath, "/") || strings.HasSuffix(subpath, "/") || !utf8.ValidString(subpath) {
+	if len(subpath) <= 1 || len(subpath) > maxPluginSubpathLen || !strings.HasPrefix(subpath, "/") || strings.HasSuffix(subpath, "/") || !utf8.ValidString(subpath) {
 		return false
 	}
 	if strings.Contains(subpath, "..") || strings.Contains(subpath, "//") {
@@ -194,6 +199,13 @@ func IsCanonicalPluginRouteSubpath(subpath string) bool {
 		}
 	}
 	return true
+}
+
+// IsWireSafeScopedPluginSubpath reports whether subpath is canonical and serializes
+// verbatim through Go's URL path encoder without percent-encoding (which CPA v8.1.29
+// rejects in scoped `/v8/management/plugin-routes/<id>/<subpath>` raw paths).
+func IsWireSafeScopedPluginSubpath(subpath string) bool {
+	return IsCanonicalPluginRouteSubpath(subpath) && (&url.URL{Path: subpath}).EscapedPath() == subpath
 }
 
 // IsPluginAuthURLManagementPath reports whether fullPath matches CPA's reserved
@@ -221,8 +233,21 @@ func IsPluginAuthURLManagementPath(fullPath string) bool {
 	return true
 }
 
+func methodMatchesReserved(method string, allowed ...string) bool {
+	if method == "" {
+		return true
+	}
+	for _, candidate := range allowed {
+		if method == candidate {
+			return true
+		}
+	}
+	return false
+}
+
 // IsReservedPluginManagementRoute reports whether `(method, fullPath)` collides with CPA's
 // core `/v0/management/*` endpoints, outbound `api-call` bridge, or `<provider>-auth-url` routes.
+// When method is empty, any core reserved path is treated conservatively as reserved.
 func IsReservedPluginManagementRoute(method, fullPath string) bool {
 	normalizedMethod := strings.ToUpper(strings.TrimSpace(method))
 	trimmed := strings.TrimSpace(fullPath)
@@ -237,34 +262,43 @@ func IsReservedPluginManagementRoute(method, fullPath string) bool {
 	if IsPluginAuthURLManagementPath(lowerFull) {
 		return true
 	}
-	if _, reserved := reservedCoreV0Subpaths[subpath]; reserved {
-		return true
+	if methods, exists := reservedCoreV0Routes[subpath]; exists {
+		if normalizedMethod == "" {
+			return true
+		}
+		if _, reserved := methods[normalizedMethod]; reserved {
+			return true
+		}
 	}
 	segments := strings.Split(strings.TrimPrefix(subpath, "/"), "/")
 	switch len(segments) {
 	case 2:
 		switch segments[0] {
 		case "request-error-logs", "request-log-by-id", "model-definitions":
-			return segments[1] != ""
+			return segments[1] != "" && methodMatchesReserved(normalizedMethod, http.MethodGet)
 		case "plugins":
-			return segments[1] != "" && (normalizedMethod == "" || normalizedMethod == http.MethodDelete)
+			return segments[1] != "" && methodMatchesReserved(normalizedMethod, http.MethodDelete)
 		}
 	case 3:
 		if segments[0] == "plugin-store" && segments[1] != "" && segments[2] == "install" {
-			return true
+			return methodMatchesReserved(normalizedMethod, http.MethodPost)
 		}
 		if segments[0] == "plugins" && segments[1] != "" {
 			switch segments[2] {
-			case "enabled", "config", "quota":
-				return true
+			case "enabled":
+				return methodMatchesReserved(normalizedMethod, http.MethodPatch)
+			case "config":
+				return methodMatchesReserved(normalizedMethod, http.MethodGet, http.MethodPut, http.MethodPatch)
+			case "quota":
+				return methodMatchesReserved(normalizedMethod, http.MethodGet, http.MethodPost, http.MethodDelete)
 			}
 		}
 	case 4:
 		if segments[0] == "plugins" && segments[1] == "store" && segments[2] != "" && segments[3] == "install" {
-			return true
+			return methodMatchesReserved(normalizedMethod, http.MethodPost)
 		}
 		if segments[0] == "plugins" && segments[1] != "" && segments[2] == "quota" && segments[3] == "reset" {
-			return true
+			return methodMatchesReserved(normalizedMethod, http.MethodPost)
 		}
 	}
 	return false
@@ -293,7 +327,7 @@ func ParseScopedPluginRoute(method, decodedPath, rawPath string) (route ScopedPl
 		lowerRaw != lowerRoot && !strings.HasPrefix(lowerRaw, lowerRoot+"/") {
 		return ScopedPluginRoute{}, nil, false
 	}
-	if !strings.HasPrefix(decodedPath, PluginScopedRoutePrefix) || len(decodedPath) > 2048 {
+	if !strings.HasPrefix(decodedPath, PluginScopedRoutePrefix) || len(decodedPath) > maxScopedPluginRouteLen {
 		return ScopedPluginRoute{}, scopedPluginErrorResponse(http.StatusNotFound, "plugin_route_not_found", "plugin management route not found"), true
 	}
 	rest := strings.TrimPrefix(decodedPath, PluginScopedRoutePrefix)
@@ -311,7 +345,7 @@ func ParseScopedPluginRoute(method, decodedPath, rawPath string) (route ScopedPl
 		return ScopedPluginRoute{}, scopedPluginErrorResponse(http.StatusBadRequest, "invalid_plugin_id", "invalid plugin id"), true
 	}
 	subpath := "/" + subpathTail
-	if !IsCanonicalPluginRouteSubpath(subpath) {
+	if !IsWireSafeScopedPluginSubpath(subpath) {
 		return ScopedPluginRoute{}, scopedPluginErrorResponse(http.StatusBadRequest, "invalid_plugin_route_path", "invalid plugin management route path"), true
 	}
 	if rawPath != "" {
@@ -325,7 +359,7 @@ func ParseScopedPluginRoute(method, decodedPath, rawPath string) (route ScopedPl
 			return ScopedPluginRoute{}, scopedPluginErrorResponse(http.StatusBadRequest, "invalid_plugin_route_path", "invalid plugin management route path"), true
 		}
 		rawSubpath := rawPath[len(expectedRawPrefix):]
-		if !IsCanonicalPluginRouteSubpath(rawSubpath) || rawSubpath != subpath {
+		if !IsWireSafeScopedPluginSubpath(rawSubpath) || rawSubpath != subpath {
 			return ScopedPluginRoute{}, scopedPluginErrorResponse(http.StatusBadRequest, "invalid_plugin_route_path", "invalid plugin management route path"), true
 		}
 	}
@@ -619,7 +653,7 @@ func findPluginRouteOwner(plugins []PluginItem, method, legacyPath string) *Plug
 			if strings.TrimSpace(route.Path) != legacyPath {
 				continue
 			}
-			if routeMethod == upper || (upper == http.MethodHead && routeMethod == http.MethodGet) {
+			if routeMethod == upper {
 				return &plugins[index]
 			}
 		}
@@ -627,12 +661,24 @@ func findPluginRouteOwner(plugins []PluginItem, method, legacyPath string) *Plug
 	return nil
 }
 
+func unresolvedPluginAssertionRejection(callerGen uint64, callerSHA string) *PluginHostResponse {
+	if callerGen != 0 {
+		return scopedPluginErrorResponse(http.StatusConflict, "plugin_generation_mismatch", "plugin runtime generation cannot be verified")
+	}
+	if callerSHA != "" {
+		return scopedPluginErrorResponse(http.StatusConflict, "plugin_artifact_mismatch", "plugin artifact SHA-256 cannot be verified")
+	}
+	return scopedPluginErrorResponse(http.StatusNotFound, "plugin_route_not_found", "plugin management route not found")
+}
+
 // ResolvePluginScopedRoute upgrades a plugin-owned `/v0/management/<subpath>` call to
 // CPA v8.1.29+'s `/v8/management/plugin-routes/<id>/<subpath>` contract when the gateway
 // advertises v8 runtime identity, resolving `runtime_generation` and `artifact_sha256`
 // from the plugin's v8 entry while preserving any explicit caller assertion headers.
-// On older gateways without v8 runtime identity fields, `upgraded` is false so legacy
-// `/v0/management/...` passthrough continues working.
+// On older gateways without v8 runtime identity fields (when no caller assertion headers
+// are required), `upgraded` is false so legacy `/v0/management/...` passthrough continues.
+// When caller assertions cannot be enforced or a v8 gateway cannot resolve the target's
+// runtime identity, the call fails closed rather than falling back to unscoped dispatch.
 func (c *Client) ResolvePluginScopedRoute(
 	ctx context.Context,
 	expectedPluginID string,
@@ -661,16 +707,28 @@ func (c *Client) ResolvePluginScopedRoute(
 	if hdrRejection != nil {
 		return ScopedPluginRoute{}, nil, false, hdrRejection, nil
 	}
+	hasCallerAssertion := callerGen != 0 || callerSHA != ""
+	if !IsWireSafeScopedPluginSubpath(subpath) {
+		if hasCallerAssertion {
+			return ScopedPluginRoute{}, nil, false, scopedPluginErrorResponse(http.StatusBadRequest, "invalid_plugin_route_path", "invalid plugin management route path"), nil
+		}
+		return ScopedPluginRoute{}, nil, false, nil, nil
+	}
 
 	list, err := c.PluginList(ctx)
 	if err != nil {
-		var httpErr *HTTPError
-		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
+		if IsMissingCapability(err) {
+			if hasCallerAssertion {
+				return ScopedPluginRoute{}, nil, false, unresolvedPluginAssertionRejection(callerGen, callerSHA), nil
+			}
 			return ScopedPluginRoute{}, nil, false, nil, nil
 		}
 		return ScopedPluginRoute{}, nil, false, nil, err
 	}
 	if !hasV8PluginRuntimeIdentity(list.Plugins) {
+		if hasCallerAssertion {
+			return ScopedPluginRoute{}, nil, false, unresolvedPluginAssertionRejection(callerGen, callerSHA), nil
+		}
 		return ScopedPluginRoute{}, nil, false, nil, nil
 	}
 
@@ -686,10 +744,10 @@ func (c *Client) ResolvePluginScopedRoute(
 	targetID := expectedPluginID
 	if targetID == "" {
 		switch {
-		case pathPluginID != "":
-			targetID = pathPluginID
 		case routeOwner != nil:
 			targetID = routeOwner.ID
+		case pathPluginID != "":
+			targetID = pathPluginID
 		default:
 			firstSeg, _, _ := strings.Cut(subpath[1:], "/")
 			if ValidatePluginID(firstSeg) && findPluginItemByID(list.Plugins, firstSeg) != nil {
@@ -698,12 +756,10 @@ func (c *Client) ResolvePluginScopedRoute(
 		}
 	}
 	if targetID == "" {
-		return ScopedPluginRoute{}, nil, false, nil, nil
-	}
-	if pathPluginID != "" && expectedPluginID != "" && pathPluginID != expectedPluginID {
-		if routeOwner != nil && routeOwner.ID != expectedPluginID {
-			return ScopedPluginRoute{}, nil, false, scopedPluginErrorResponse(http.StatusConflict, "plugin_route_owner_mismatch", "plugin management route belongs to another plugin"), nil
+		if hasCallerAssertion {
+			return ScopedPluginRoute{}, nil, false, unresolvedPluginAssertionRejection(callerGen, callerSHA), nil
 		}
+		return ScopedPluginRoute{}, nil, false, nil, nil
 	}
 	if routeOwner != nil && routeOwner.ID != targetID {
 		return ScopedPluginRoute{}, nil, false, scopedPluginErrorResponse(http.StatusConflict, "plugin_route_owner_mismatch", "plugin management route belongs to another plugin"), nil
@@ -711,7 +767,10 @@ func (c *Client) ResolvePluginScopedRoute(
 
 	targetPlugin := findPluginItemByID(list.Plugins, targetID)
 	if targetPlugin == nil {
-		return ScopedPluginRoute{}, nil, false, nil, nil
+		if hasCallerAssertion {
+			return ScopedPluginRoute{}, nil, false, unresolvedPluginAssertionRejection(callerGen, callerSHA), nil
+		}
+		return ScopedPluginRoute{}, nil, false, scopedPluginErrorResponse(http.StatusNotFound, "plugin_route_not_found", "plugin management route not found"), nil
 	}
 	if targetPlugin.Fused != nil && *targetPlugin.Fused {
 		return ScopedPluginRoute{}, nil, false, scopedPluginErrorResponse(http.StatusConflict, "plugin_fused", "plugin is fused"), nil
@@ -720,7 +779,10 @@ func (c *Client) ResolvePluginScopedRoute(
 		return ScopedPluginRoute{}, nil, false, scopedPluginErrorResponse(http.StatusNotFound, "plugin_route_not_found", "plugin management route not found"), nil
 	}
 	if targetPlugin.RuntimeGeneration == nil || *targetPlugin.RuntimeGeneration == 0 {
-		return ScopedPluginRoute{}, nil, false, nil, nil
+		if hasCallerAssertion {
+			return ScopedPluginRoute{}, nil, false, unresolvedPluginAssertionRejection(callerGen, callerSHA), nil
+		}
+		return ScopedPluginRoute{}, nil, false, scopedPluginErrorResponse(http.StatusConflict, "plugin_generation_mismatch", "plugin runtime generation is unavailable"), nil
 	}
 
 	activeGen := *targetPlugin.RuntimeGeneration

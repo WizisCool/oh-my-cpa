@@ -395,7 +395,11 @@ export function recordProviderLayoutRevision(keys: Iterable<string> | 'all', rev
   }
 }
 
-export async function requestResponse(path: string, options: RequestInit = {}): Promise<Response> {
+export async function requestResponse(
+  path: string,
+  options: RequestInit = {},
+  behavior?: { handleUnauthorized?: boolean },
+): Promise<Response> {
   const { apiBaseUrl } = getAppConfig();
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   const authBaseUrl = `${apiRoot()}/api/auth`;
@@ -455,7 +459,7 @@ export async function requestResponse(path: string, options: RequestInit = {}): 
   }
   if (!response.ok) {
     const error = await readError(response);
-    if (response.status === 401) unauthorizedHandler?.();
+    if (response.status === 401 && behavior?.handleUnauthorized !== false) unauthorizedHandler?.();
     throw new ApiError(error.message, response.status, error.data, error.demoBlocked);
   }
   // Sandbox-handled mutations persist in the visitor's browser session; only server-side
@@ -1520,6 +1524,9 @@ export const api = {
    * v8.1.29+'s scoped `/v8/management/plugin-routes/<id>/<subpath>` endpoint with
    * `runtime_generation` and `artifact_sha256` assertions from the plugin's v8 entry,
    * and falling back to `/v0/management<subpath>` only when talking to an older gateway.
+   *
+   * Plugin `401` responses are kept separate from console session expiry, and empty,
+   * `HEAD`, or non-JSON success responses are returned without failing JSON decoding.
    */
   async invokePluginRoute<T = unknown>(
     plugin: Pick<PluginItem, 'id' | 'runtime_generation' | 'artifact_sha256'>,
@@ -1532,18 +1539,60 @@ export const api = {
       throw new Error('Invalid plugin management route path');
     }
     const scopedHeaders = pluginScopedRouteHeaders(plugin);
-    const scopedTarget = scopedHeaders ? pluginScopedRoutePath(plugin.id, subpath) : null;
-    const hostTarget = scopedTarget ?? `${PLUGIN_LEGACY_MANAGEMENT_PREFIX}${subpath}`;
-    const search = options.query ? `?${options.query.replace(/^\?/, '')}` : '';
-    return request<T>(`/plugin-host${hostTarget}${search}`, {
-      method,
-      body: options.body,
-      headers: {
-        ...(scopedHeaders ?? {}),
-        ...(options.headers ?? {}),
+    let hostTarget: string;
+    if (scopedHeaders) {
+      const scopedTarget = pluginScopedRoutePath(plugin.id, subpath);
+      if (!scopedTarget) {
+        throw new Error('Invalid plugin ID');
+      }
+      hostTarget = scopedTarget;
+    } else {
+      hostTarget = `${PLUGIN_LEGACY_MANAGEMENT_PREFIX}${subpath}`;
+    }
+    const headers: Record<string, string> = {};
+    const seenHeaderNames = new Set<string>();
+    for (const [key, value] of Object.entries(options.headers ?? {})) {
+      headers[key] = value;
+      seenHeaderNames.add(key.toLowerCase());
+    }
+    if (scopedHeaders) {
+      for (const [key, value] of Object.entries(scopedHeaders)) {
+        if (!seenHeaderNames.has(key.toLowerCase())) {
+          headers[key] = value;
+        }
+      }
+    }
+    const rawQuery = options.query?.replace(/^\?/, '') ?? '';
+    const search = rawQuery ? `?${rawQuery}` : '';
+    const response = await requestResponse(
+      `/plugin-host${hostTarget}${search}`,
+      {
+        method,
+        body: options.body,
+        headers,
+        signal: options.signal,
       },
-      signal: options.signal,
-    });
+      { handleUnauthorized: false },
+    );
+    if (method === 'HEAD' || response.status === 204 || response.status === 205) {
+      return undefined as T;
+    }
+    const text = await response.text();
+    if (!text) {
+      return undefined as T;
+    }
+    const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+    if (contentType.includes('application/json') || contentType.includes('+json')) {
+      return JSON.parse(text) as T;
+    }
+    if (!contentType) {
+      try {
+        return JSON.parse(text) as T;
+      } catch {
+        return text as T;
+      }
+    }
+    return text as T;
   },
 
   /**

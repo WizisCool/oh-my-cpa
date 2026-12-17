@@ -178,4 +178,67 @@ for (const prefix of ['/api/v1/plugin-host', '/omc/api/v1/plugin-host', '/consol
     assert.equal(location.pathname, `${prefix}/v0/resource/plugins/other/panel`);
     assert.equal(location.search, '?variant=a');
   });
+
+  test(`management fetch in no-cors mode still preserves X-OMC-Plugin-ID: ${prefix}`, async () => {
+    const { window, requests } = host(prefix);
+    await window.fetch('/v0/management/example/run', { method: 'POST', mode: 'no-cors', body: 'ok' });
+    assert.equal(requests.at(-1).mode, 'same-origin');
+    assert.equal(requests.at(-1).headers.get('X-OMC-Plugin-ID'), 'example');
+
+    const noCorsReq = new Request('http://console.example/v0/management/example/run', { method: 'POST', mode: 'no-cors', body: 'ok' });
+    await window.fetch(noCorsReq);
+    assert.equal(requests.at(-1).mode, 'same-origin');
+    assert.equal(requests.at(-1).headers.get('X-OMC-Plugin-ID'), 'example');
+  });
 }
+
+test('XHR shim preserves owner after failed reopen and avoids duplicating explicit owner headers', () => {
+  const sent = [];
+  class FakeXHR {
+    constructor() {
+      this.headers = new Map();
+      this.url = '';
+    }
+    open(method, url) {
+      if (method === 'INVALID METHOD') throw new SyntaxError('invalid method');
+      this.method = method;
+      this.url = url;
+      this.headers = new Map();
+    }
+    setRequestHeader(name, value) {
+      const key = String(name).toLowerCase();
+      const prev = this.headers.get(key);
+      this.headers.set(key, prev ? `${prev}, ${value}` : String(value));
+    }
+    send() {
+      sent.push({ url: this.url, owner: this.headers.get('x-omc-plugin-id') ?? null });
+    }
+  }
+  const prefix = '/omc/api/v1/plugin-host';
+  const location = new URL(`http://console.example${prefix}/v0/resource/plugins/example/panel`);
+  const window = { XMLHttpRequest: FakeXHR };
+  const context = vm.createContext({ window, location, URL, Request });
+  vm.runInContext(shimSource.replace('"__OMC_PLUGIN_HOST_PREFIX__"', JSON.stringify(prefix)), context);
+
+  // Failed second open must leave the original request's owner intact.
+  const first = new window.XMLHttpRequest();
+  first.open('POST', '/v0/management/example/run');
+  assert.throws(() => first.open('INVALID METHOD', 'https://other.example/unrelated'));
+  first.send();
+  assert.deepEqual(sent.at(-1), {
+    url: `http://console.example${prefix}/v0/management/example/run`,
+    owner: 'example',
+  });
+
+  // Explicit X-OMC-Plugin-ID must not be appended a second time on send.
+  const second = new window.XMLHttpRequest();
+  second.open('POST', '/v0/management/example/run');
+  second.setRequestHeader('x-omc-plugin-id', 'example');
+  second.send();
+  assert.equal(sent.at(-1).owner, 'example');
+
+  // Successful reopen onto an unmatched URL clears the previous owner.
+  second.open('GET', 'https://other.example/unrelated');
+  second.send();
+  assert.equal(sent.at(-1).owner, null);
+});

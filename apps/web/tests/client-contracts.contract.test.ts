@@ -431,3 +431,73 @@ describe('warmup contract', () => {
     }
   });
 });
+
+describe('plugin scoped route contract', () => {
+  it('resolves equivalent targets across v8 and legacy entries, keeps plugin 401 separate from sign-out, and accepts non-JSON/empty responses', async () => {
+    vi.stubGlobal('window', { __OMCPA_CONFIG__: { basePath: '/omc' } });
+    const sha = 'b'.repeat(64);
+    const v8Plugin = { id: 'alpha', runtime_generation: 42, artifact_sha256: sha };
+    const legacyPlugin = { id: 'alpha' };
+
+    const calls: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
+    const responses: Response[] = [
+      new Response(JSON.stringify({ ok: 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      new Response('plain-ok', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }),
+      new Response(null, { status: 200 }),
+      new Response('', { status: 200 }),
+      new Response(JSON.stringify({ legacy: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      new Response(JSON.stringify({ legacy: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      new Response(JSON.stringify({ error: 'plugin token expired' }), { status: 401, headers: { 'Content-Type': 'application/json' } }),
+    ];
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      calls.push({
+        url: input,
+        method: init?.method ?? 'GET',
+        headers: (init?.headers as Record<string, string>) ?? {},
+      });
+      return responses.shift()!;
+    }));
+
+    const unauthorizedHandler = vi.fn();
+    setUnauthorizedHandler(unauthorizedHandler);
+
+    // Both /example/status and /v0/management/example/status select the exact same v8 scoped target.
+    expect(await api.invokePluginRoute<{ ok: number }>(v8Plugin, 'GET', '/example/status')).toEqual({ ok: 1 });
+    expect(await api.invokePluginRoute<string>(v8Plugin, 'POST', '/v0/management/example/status', {
+      headers: { 'x-cpa-plugin-generation': '99' },
+      query: '?',
+    })).toBe('plain-ok');
+    // HEAD and empty 200 responses resolve cleanly without JSON parse errors.
+    expect(await api.invokePluginRoute<void>(v8Plugin, 'HEAD', '/example/status')).toBeUndefined();
+    expect(await api.invokePluginRoute<void>(v8Plugin, 'POST', '/example/status')).toBeUndefined();
+
+    // Legacy plugins (without runtime_generation) select identical /v0/management targets for both path forms.
+    expect(await api.invokePluginRoute(legacyPlugin, 'GET', '/example/status')).toEqual({ legacy: true });
+    expect(await api.invokePluginRoute(legacyPlugin, 'GET', '/v0/management/example/status')).toEqual({ legacy: true });
+
+    // A plugin-returned 401 rejects with ApiError(401) without signing out the console session.
+    await expect(api.invokePluginRoute(v8Plugin, 'GET', '/example/status')).rejects.toMatchObject({
+      constructor: ApiError,
+      status: 401,
+    });
+    expect(unauthorizedHandler).not.toHaveBeenCalled();
+
+    // Invalid plugin ID on a v8 entry throws instead of silently falling back to unscoped /v0/management.
+    await expect(
+      api.invokePluginRoute({ id: '../evil', runtime_generation: 42 }, 'GET', '/example/status'),
+    ).rejects.toThrow('Invalid plugin ID');
+
+    expect(calls[0]!.url).toBe('/omc/api/v1/plugin-host/v8/management/plugin-routes/alpha/example/status');
+    expect(calls[0]!.headers['X-CPA-Plugin-Generation']).toBe('42');
+    expect(calls[0]!.headers['X-CPA-Plugin-SHA256']).toBe(sha);
+
+    expect(calls[1]!.url).toBe('/omc/api/v1/plugin-host/v8/management/plugin-routes/alpha/example/status');
+    expect(calls[1]!.headers['x-cpa-plugin-generation']).toBe('99');
+    expect(calls[1]!.headers['X-CPA-Plugin-Generation']).toBeUndefined();
+    expect(calls[1]!.headers['X-CPA-Plugin-SHA256']).toBe(sha);
+
+    expect(calls[4]!.url).toBe('/omc/api/v1/plugin-host/v0/management/example/status');
+    expect(calls[5]!.url).toBe('/omc/api/v1/plugin-host/v0/management/example/status');
+    expect(calls[4]!.headers['X-CPA-Plugin-Generation']).toBeUndefined();
+  });
+});

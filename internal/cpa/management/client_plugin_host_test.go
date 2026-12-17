@@ -383,14 +383,37 @@ func TestPluginListDecodesV8RuntimeIdentityAndOmissions(t *testing.T) {
 
 func TestScopedPluginRouteValidationAndHeaderForwarding(t *testing.T) {
 	t.Parallel()
+	longPluginID := strings.Repeat("a", 128)
+	longSubpath := "/" + strings.Repeat("b", 1899)
 	for _, valid := range []string{
 		"/v8/management/plugin-routes/alpha/example/status",
 		"/v8/management/plugin-routes/store/install",
 		"/v8/management/plugin-routes/alpha..beta/dotdot/status",
+		"/v8/management/plugin-routes/" + longPluginID + longSubpath,
 	} {
 		if got, ok := PluginRoutePath(valid); !ok || got != valid {
 			t.Errorf("PluginRoutePath(%q) = (%q, %v), want (%q, true)", valid, got, ok, valid)
 		}
+	}
+	// Core reservations are keyed by HTTP method when a method is supplied.
+	if IsReservedPluginManagementRoute(http.MethodPost, "/v0/management/logs") {
+		t.Errorf("POST /v0/management/logs should not be reserved as a core method")
+	}
+	if !IsReservedPluginManagementRoute(http.MethodGet, "/v0/management/logs") ||
+		!IsReservedPluginManagementRoute(http.MethodDelete, "/v0/management/logs") {
+		t.Errorf("GET and DELETE /v0/management/logs must remain reserved")
+	}
+	if IsReservedPluginManagementRoute(http.MethodPost, "/v0/management/plugins/beta/enabled") {
+		t.Errorf("POST /v0/management/plugins/beta/enabled should not be reserved (core only reserves PATCH)")
+	}
+	if !IsReservedPluginManagementRoute(http.MethodPatch, "/v0/management/plugins/beta/enabled") {
+		t.Errorf("PATCH /v0/management/plugins/beta/enabled must remain reserved")
+	}
+	if route, rejection, isScoped := ParseScopedPluginRoute(http.MethodPost, "/v8/management/plugin-routes/alpha/logs", "/v8/management/plugin-routes/alpha/logs"); !isScoped || rejection != nil || route.RoutePath != "/v8/management/plugin-routes/alpha/logs" {
+		t.Fatalf("scoped POST /logs = (%#v, %#v, %v), want allowed", route, rejection, isScoped)
+	}
+	if _, rejection, isScoped := ParseScopedPluginRoute(http.MethodGet, "/v8/management/plugin-routes/alpha/logs", "/v8/management/plugin-routes/alpha/logs"); !isScoped || rejection == nil || rejection.StatusCode != http.StatusNotFound {
+		t.Fatalf("scoped GET /logs = (%#v, %v), want 404 reserved", rejection, isScoped)
 	}
 	for _, invalid := range []string{
 		"/v8/management/plugin-routes",
@@ -586,14 +609,147 @@ func TestInvokeAndResolvePluginScopedRoute(t *testing.T) {
 		{"mismatched caller sha256", "alpha", "/example/status", http.Header{PluginHeaderSHA256: {strings.Repeat("d", 64)}}, http.StatusConflict, "plugin_artifact_mismatch"},
 		{"reserved core path", "alpha", "/config", nil, http.StatusNotFound, "plugin_route_not_found"},
 		{"reserved auth-url", "alpha", "/customoauth-auth-url", nil, http.StatusNotFound, "plugin_route_not_found"},
+		{"missing target with generation assertion", "missing-plugin", "/missing/status", http.Header{PluginHeaderGeneration: {"501"}}, http.StatusConflict, "plugin_generation_mismatch"},
+		{"missing target on v8 gateway", "missing-plugin", "/missing/status", nil, http.StatusNotFound, "plugin_route_not_found"},
+		{"non-wire-safe utf8 with generation assertion", "alpha", "/example/café", http.Header{PluginHeaderGeneration: {"501"}}, http.StatusBadRequest, "invalid_plugin_route_path"},
 	} {
 		before := len(scopedCalls)
 		got, callErr := client.InvokePluginRoute(context.Background(), tc.pluginID, http.MethodGet, tc.subpath, "", tc.header, nil)
-		if callErr != nil || got.StatusCode != tc.status || !strings.Contains(string(got.Body), tc.code) {
+		if callErr != nil || got.StatusCode != tc.status || !strings.Contains(string(got.Body), `"error":"`+tc.code+`"`) {
 			t.Fatalf("%s: status=%d body=%s err=%v, want %d %s", tc.name, got.StatusCode, got.Body, callErr, tc.status, tc.code)
 		}
 		if len(scopedCalls) != before {
 			t.Fatalf("%s dispatched upstream unexpectedly", tc.name)
 		}
+	}
+}
+
+func TestResolvePluginScopedRouteExactMethodOwnerPrecedenceAndFailClosed(t *testing.T) {
+	t.Parallel()
+	const alphaSHA = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	const betaSHA = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	pluginsStatus := http.StatusOK
+	pluginsPayload := `{
+		"plugins_enabled": true,
+		"plugins_dir": "plugins",
+		"plugins": [
+			{
+				"id": "alpha",
+				"registered": true,
+				"enabled": true,
+				"effective_enabled": true,
+				"fused": false,
+				"artifact_sha256": "` + alphaSHA + `",
+				"runtime_generation": 601,
+				"management_routes": [
+					{"method": "GET", "path": "/v0/management/example/status"},
+					{"method": "POST", "path": "/v0/management/plugins/beta/sync"}
+				]
+			},
+			{
+				"id": "beta",
+				"registered": true,
+				"enabled": true,
+				"effective_enabled": true,
+				"fused": false,
+				"artifact_sha256": "` + betaSHA + `",
+				"runtime_generation": 602,
+				"management_routes": [
+					{"method": "HEAD", "path": "/v0/management/example/status"}
+				]
+			},
+			{
+				"id": "no-gen",
+				"registered": true,
+				"enabled": true,
+				"effective_enabled": true,
+				"fused": false,
+				"management_routes": []
+			}
+		]
+	}`
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/v8/management/config/config-version":
+			_, _ = writer.Write([]byte("8"))
+		case "/v8/management/plugins":
+			writer.WriteHeader(pluginsStatus)
+			if pluginsStatus == http.StatusOK {
+				_, _ = writer.Write([]byte(pluginsPayload))
+			} else {
+				_, _ = writer.Write([]byte(`{"error":"unavailable"}`))
+			}
+		default:
+			calls = append(calls, request.Method+" "+request.URL.Path)
+			_, _ = writer.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer server.Close()
+
+	client, err := NewClient(server.URL, "synthetic-server-key", time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Exact method match: beta's HEAD declaration must not be claimed by alpha's GET.
+	resp, err := client.InvokePluginRoute(context.Background(), "beta", http.MethodHead, "/example/status", "", nil, nil)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("HEAD beta /example/status: status=%d body=%s err=%v", resp.StatusCode, resp.Body, err)
+	}
+	if len(calls) != 1 || calls[0] != "HEAD /v8/management/plugin-routes/beta/example/status" {
+		t.Fatalf("HEAD dispatch calls = %#v", calls)
+	}
+
+	// Advertised owner takes precedence over `/plugins/<id>` path hint on ownerless calls.
+	resolved, resolvedHdr, upgraded, rejection, err := client.ResolvePluginScopedRoute(
+		context.Background(), "", http.MethodPost, "/v0/management/plugins/beta/sync", nil,
+	)
+	if err != nil || rejection != nil || !upgraded || resolved.PluginID != "alpha" || resolved.RoutePath != "/v8/management/plugin-routes/alpha/plugins/beta/sync" || resolvedHdr.Get(PluginHeaderGeneration) != "601" {
+		t.Fatalf("owner precedence = (%#v, %#v, %v, %#v, %v)", resolved, resolvedHdr, upgraded, rejection, err)
+	}
+
+	// Non-wire-safe UTF-8 path without caller assertions preserves legacy passthrough rather than producing CPA 400.
+	_, _, upgraded, rejection, err = client.ResolvePluginScopedRoute(
+		context.Background(), "alpha", http.MethodGet, "/v0/management/example/café", nil,
+	)
+	if err != nil || rejection != nil || upgraded {
+		t.Fatalf("utf8 legacy passthrough = (upgraded=%v, rejection=%#v, err=%v), want legacy fallback", upgraded, rejection, err)
+	}
+
+	// Unresolved runtime_generation on a v8 gateway fails closed instead of falling back to unscoped dispatch.
+	before := len(calls)
+	noGenResp, err := client.InvokePluginRoute(context.Background(), "no-gen", http.MethodGet, "/no-gen/status", "", nil, nil)
+	if err != nil || noGenResp.StatusCode != http.StatusConflict || !strings.Contains(string(noGenResp.Body), `"error":"plugin_generation_mismatch"`) {
+		t.Fatalf("no-gen invoke = (status=%d, body=%s, err=%v), want 409 plugin_generation_mismatch", noGenResp.StatusCode, noGenResp.Body, err)
+	}
+	if len(calls) != before {
+		t.Fatalf("no-gen dispatched unscoped upstream: %#v", calls)
+	}
+
+	// Transient 503 on /v8/management/plugins fails closed (propagates error rather than downgrading).
+	pluginsStatus = http.StatusServiceUnavailable
+	_, _, upgraded, rejection, err = client.ResolvePluginScopedRoute(
+		context.Background(), "alpha", http.MethodGet, "/v0/management/example/status", nil,
+	)
+	if err == nil || upgraded || rejection != nil {
+		t.Fatalf("503 plugin list = (upgraded=%v, rejection=%#v, err=%v), want error", upgraded, rejection, err)
+	}
+
+	// Missing capability (404) on an older gateway falls back when no caller assertion is present,
+	// and refuses when the caller supplies an explicit generation assertion.
+	pluginsStatus = http.StatusNotFound
+	_, _, upgraded, rejection, err = client.ResolvePluginScopedRoute(
+		context.Background(), "alpha", http.MethodGet, "/v0/management/example/status", nil,
+	)
+	if err != nil || rejection != nil || upgraded {
+		t.Fatalf("404 without assertion = (upgraded=%v, rejection=%#v, err=%v), want legacy fallback", upgraded, rejection, err)
+	}
+	_, _, upgraded, rejection, err = client.ResolvePluginScopedRoute(
+		context.Background(), "alpha", http.MethodGet, "/v0/management/example/status",
+		http.Header{PluginHeaderGeneration: {"601"}},
+	)
+	if err != nil || upgraded || rejection == nil || rejection.StatusCode != http.StatusConflict || !strings.Contains(string(rejection.Body), `"error":"plugin_generation_mismatch"`) {
+		t.Fatalf("404 with assertion = (upgraded=%v, rejection=%#v, err=%v), want 409 plugin_generation_mismatch", upgraded, rejection, err)
 	}
 }

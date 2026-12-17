@@ -142,9 +142,10 @@ The frame's parent document also carries the console's colour mode and reading
 language, which is what CPAMC's own document supplies to a page it embeds.
 
 Unscoped API reads and writes record fixed surface/method/status, while validated scoped
-`/v8/management/plugin-routes/<id>/<subpath>` calls record the owning plugin ID and
-canonical route path; queries, bodies, credentials and upstream transport errors are
-never recorded. Responses are `no-store`.
+`/v8/management/plugin-routes/<id>/<subpath>` calls record the fixed scoped surface
+(`/v8/management/plugin-routes/`), owning plugin ID, method, and status; dynamic subpath
+segments, queries, bodies, credentials and upstream transport errors are never recorded.
+Responses are `no-store`.
 Configuration-affecting native writes and scoped plugin writes join the same serialization
 and encrypted backup gate as console writes. Native plugin writes retain CPA's last-write
 semantics; do not promise the console's revision-checked editing contract for those calls.
