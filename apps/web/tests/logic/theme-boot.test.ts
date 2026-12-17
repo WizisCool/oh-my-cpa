@@ -2113,12 +2113,17 @@ test('skeleton breathing, sidebar selection highlight, and request stream avoid 
  * and its quota a screen apart. A page of another kind reads another declared measure through a
  * modifier on `.terminal-page`; a width of its own would float it off the bar's axis.
  */
-test('the page measures are reading widths that keep their length in characters on both tiers', () => {
+test('the page measures and config rails scale proportionally across both optical tiers', () => {
   const { standard, large } = opticalTierCss();
-  for (const measure of ['page-max', 'page-form-max', 'page-wide-max']) {
+  for (const measure of ['page-max', 'page-form-max', 'page-wide-max', 'config-rail']) {
     const [standardPx, ...rest] = declaredPx(standard, measure);
     const [largePx] = declaredPx(large, measure);
-    assert.deepEqual(rest, [], `--${measure} is declared once on the standard tier`);
+    if (measure === 'config-rail') {
+      // Narrow desktop (`<= 1100px`) shrinks `--config-rail` to 200px inside `.config-page`.
+      assert.deepEqual(rest, [200], `--${measure} is declared once on :root and once for <=1100px`);
+    } else {
+      assert.deepEqual(rest, [], `--${measure} is declared once on the standard tier`);
+    }
     assert.ok(standardPx && largePx, `--${measure} is declared on both tiers`);
     // The large tier grows the measure in the body step's own proportion, to the nearest 8px.
     assert.ok(Math.abs(largePx - (standardPx * TEXT_LARGE.body) / TEXT.body) <= 8, measure);
@@ -2131,23 +2136,44 @@ test('the page measures are reading widths that keep their length in characters 
   assert.ok(ems('page-form-max') >= 60 && ems('page-form-max') <= 80, `--page-form-max is ${ems('page-form-max')} body steps`);
   assert.ok(ems('page-wide-max') > ems('page-max') && ems('page-wide-max') <= 140, `--page-wide-max is ${ems('page-wide-max')} body steps`);
 
+  // Both config rails fit beside the form-measure settings column on both optical tiers.
+  const configGap = 32;
+  const standardRail = declaredPx(standard, 'config-rail')[0]!;
+  const largeRail = declaredPx(large, 'config-rail')[0]!;
+  assert.ok(standardRail * 2 + configGap * 2 + declaredPx(standard, 'page-form-max')[0]! <= declaredPx(standard, 'page-max')[0]!);
+  assert.ok(largeRail * 2 + configGap * 2 + declaredPx(large, 'page-form-max')[0]! <= declaredPx(large, 'page-max')[0]!);
+
   const indexCss = readStrippedSource('index.css');
   assert.match(indexCss, /\.terminal-page\.is-form\s*\{\s*--page-max:\s*var\(--page-form-max\);\s*\}/);
   assert.match(indexCss, /\.terminal-page\.is-wide\s*\{\s*--page-max:\s*var\(--page-wide-max\);\s*\}/);
   // A form is one column: the preference groups are never split into side-by-side columns.
   assert.match(readSource('features/settings/OmcSettingsPage.tsx'), /className="terminal-page is-form omc-settings-page"/);
   assert.doesNotMatch(indexCss, /omc-settings-columns/);
+
+  // Config workbench rails share one row height, resting ink parity and non-shrinking 16px icons.
+  const configCss = readStrippedSource('features/config/components/config.css');
+  const navBtnRule = configCss.match(/\.config-nav-btn\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(navBtnRule, /height:\s*var\(--config-nav-row\);/);
+  assert.match(navBtnRule, /color:\s*var\(--fg-2\);/);
+  assert.match(navBtnRule, /font-size:\s*var\(--text-body\);/);
+  const navIconRule = configCss.match(/\.config-nav-btn-left\s*>\s*\.omc-icon\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(navIconRule, /flex:\s*none;/);
+  assert.match(navIconRule, /width:\s*16px;/);
+  assert.match(navIconRule, /font-size:\s*var\(--text-title\);/);
+  const outlineTrackRule = configCss.match(/\.config-outline-track\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(outlineTrackRule, /--outline-row:\s*var\(--config-nav-row\);/);
 });
 
-test('every page stands on the page frame the top bar draws on', () => {
+test('every page stands on the page frame while shell top-bar chrome stays anchored full-width', () => {
   const indexCss = readStrippedSource('index.css');
   const frameWidth = /max-width:\s*calc\(var\(--page-max\)\s*\+\s*var\(--page-gutter\)\s*\*\s*2\)/;
   assert.match(indexCss.match(/\.terminal-page\s*\{([^}]*)\}/)?.[1] ?? '', frameWidth);
   assert.match(indexCss.match(/\.terminal-page\s*\{([^}]*)\}/)?.[1] ?? '', /padding:[^;]*var\(--page-gutter\)/);
   const headerFrame = indexCss.match(/\.app-header-frame\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(headerFrame, frameWidth);
+  assert.match(headerFrame, /width:\s*100%;/);
+  assert.doesNotMatch(headerFrame, /max-width:/);
   assert.match(headerFrame, /padding-inline:[^;]*var\(--page-gutter\)/);
-  assert.match(indexCss.match(/\.app-header\s*\{([^}]*)\}/)?.[1] ?? '', /scrollbar-gutter:\s*stable/);
+  assert.match(indexCss.match(/(?:^|\n)\.app-breadcrumb\s*\{([^}]*)\}/)?.[1] ?? '', /font-size:\s*var\(--text-body\);/);
   for (const shell of ['shared/components/common/AppLayout.tsx', 'shared/components/common/ShellLoading.tsx']) {
     assert.match(readSource(shell), /className="app-header[^"]*">\s*<div className="app-header-frame">/, shell);
   }

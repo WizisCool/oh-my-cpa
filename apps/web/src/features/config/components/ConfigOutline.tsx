@@ -108,9 +108,9 @@ export const ConfigOutline: React.FC<{ entries: ConfigOutlineEntry[] }> = ({ ent
                     target.scrollIntoView({ behavior: isMotionReduced() ? 'auto' : 'smooth', block: 'start' });
                   }}
                 >
-                  <span className="config-outline-label" data-tip={entry.label} data-tip-overflow="">{entry.label}</span>
+                  <span className="config-outline-label glyph-label is-clipped" data-tip={entry.label} data-tip-overflow="">{entry.label}</span>
                   {entry.isDirty && <span className="config-change-dot" role="img" aria-label={t('cfg.source_dirty')} />}
-                  <span className="config-outline-count">{entry.count}</span>
+                  <span className="config-outline-count glyph-label">{entry.count}</span>
                 </button>
               </li>
             );

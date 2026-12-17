@@ -42,19 +42,21 @@
   justify-content: space-between;
   gap: 10px;
   width: 100%;
-  padding: 9px 12px;
+  height: var(--config-nav-row);
+  padding: 0 12px;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--muted);
+  color: var(--fg-2);
   font: inherit;
   font-size: var(--text-body);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
 }
-/* The section nav is a rail like the console's own: hover and the current section are washes of
-   the ink, and the current one takes the text colour at weight 500. */
+/* The section nav is a rail like the console's own: resting labels take `--fg-2` with fixed 16px
+   muted glyphs, hover and the current section are washes of the ink, and the current one takes
+   full foreground ink at weight 500. */
 .config-nav-btn:hover {
   color: var(--fg);
   background: color-mix(in srgb, var(--fg) 5%, transparent);
@@ -68,7 +70,26 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 1 1 auto;
   min-width: 0;
+}
+.config-nav-btn-left > .omc-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  font-size: var(--text-title);
+  color: var(--muted);
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+.config-nav-btn:is(:hover, .is-active) .config-nav-btn-left > .omc-icon {
+  color: var(--fg);
+}
+.config-nav-btn-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .config-main {
   grid-column: 2;
@@ -106,7 +127,7 @@
   scrollbar-width: none;
 }
 .config-outline-track {
-  --outline-row: 38px;
+  --outline-row: var(--config-nav-row);
   --outline-gap: 3px;
   position: relative;
 }
@@ -384,7 +405,16 @@
   }
   .config-nav-btn {
     width: auto;
+    height: 34px;
     white-space: nowrap;
+  }
+  .config-nav-btn-left,
+  .config-nav-btn-label {
+    flex: none;
+  }
+  .config-nav-btn-label {
+    overflow: visible;
+    text-overflow: clip;
   }
   .config-toolbar-actions {
     width: 100%;
