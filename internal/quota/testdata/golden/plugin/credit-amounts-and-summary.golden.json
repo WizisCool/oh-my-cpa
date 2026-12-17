@@ -17,6 +17,7 @@
     {
       "id": "ag_Harbor_bucket_0_0",
       "label": "Harbor · Credits",
+      "group": "Harbor",
       "scope": "group",
       "used_percent": 0,
       "remaining_percent": 100,
@@ -27,6 +28,7 @@
     {
       "id": "ag_Harbor_bucket_0_1",
       "label": "Harbor · Add-on credits",
+      "group": "Harbor",
       "scope": "group",
       "used_percent": 0,
       "remaining_percent": 100,

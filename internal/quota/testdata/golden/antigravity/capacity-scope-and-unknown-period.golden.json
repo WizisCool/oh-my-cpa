@@ -3,6 +3,7 @@
     {
       "id": "ag_Gemini models_five",
       "label": "Gemini models · 5小时限制 (5-Hour)",
+      "group": "Gemini models",
       "scope": "group",
       "used_percent": 20,
       "remaining_percent": 80,
@@ -17,6 +18,7 @@
     {
       "id": "ag_Gemini and future models_future",
       "label": "Gemini and future models · unreported",
+      "group": "Gemini and future models",
       "scope": "group",
       "used_percent": 20,
       "remaining_percent": 80,
@@ -28,6 +30,7 @@
     {
       "id": "ag_Gemini 4 Argon_argon-week",
       "label": "Gemini 4 Argon · 每周限制 (Weekly)",
+      "group": "Gemini 4 Argon",
       "scope": "group",
       "used_percent": 4,
       "remaining_percent": 96,

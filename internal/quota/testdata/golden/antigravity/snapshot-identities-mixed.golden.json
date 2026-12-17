@@ -3,6 +3,7 @@
     {
       "id": "ag_Plugin_bucket_0_3",
       "label": "Plugin · 5小时限制 (5-Hour)",
+      "group": "Plugin",
       "scope": "group",
       "used_percent": 75,
       "remaining_percent": 25,
@@ -12,6 +13,7 @@
     {
       "id": "ag_Plugin_upstream-week",
       "label": "Plugin · 每周限制 (Weekly)",
+      "group": "Plugin",
       "scope": "group",
       "used_percent": 62.5,
       "remaining_percent": 37.5,
@@ -21,6 +23,7 @@
     {
       "id": "ag_Plugin_bucket_0_1",
       "label": "Plugin · 每周限制 (Weekly)",
+      "group": "Plugin",
       "scope": "group",
       "used_percent": 37.5,
       "remaining_percent": 62.5,
@@ -30,6 +33,7 @@
     {
       "id": "ag_Plugin_bucket_0_2",
       "label": "Plugin · monthly",
+      "group": "Plugin",
       "scope": "group",
       "used_percent": 87.5,
       "remaining_percent": 12.5,
@@ -39,6 +43,7 @@
     {
       "id": "ag_Plugin_upstream-day",
       "label": "Plugin · 每日限制 (Daily)",
+      "group": "Plugin",
       "scope": "group",
       "used_percent": 50,
       "remaining_percent": 50,
@@ -48,6 +53,7 @@
     {
       "id": "ag_Plugin_bucket_0_5",
       "label": "Plugin · burst",
+      "group": "Plugin",
       "scope": "group",
       "used_percent": 25,
       "remaining_percent": 75,
@@ -57,6 +63,7 @@
     {
       "id": "ag_Other_bucket_1_0",
       "label": "Other · monthly",
+      "group": "Other",
       "scope": "group",
       "used_percent": 12.5,
       "remaining_percent": 87.5,

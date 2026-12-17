@@ -20,7 +20,7 @@ func warmupTaskTarget(taskID string) string {
 
 func (repository *Repository) ListWarmupTasks(ctx context.Context, instance string) ([]warmup.Task, error) {
 	rows, err := repository.SQL().QueryContext(ctx,
-		`SELECT document_json FROM credential_warmup_policies WHERE instance_id=? AND scope='credential' AND target LIKE 'task/%' ORDER BY updated_at_ms ASC, target ASC`,
+		`SELECT document_json, updated_at_ms FROM credential_warmup_policies WHERE instance_id=? AND scope='credential' AND target LIKE 'task/%' ORDER BY updated_at_ms ASC, target ASC`,
 		instance,
 	)
 	if err != nil {
@@ -30,11 +30,13 @@ func (repository *Repository) ListWarmupTasks(ctx context.Context, instance stri
 	tasks := make([]warmup.Task, 0)
 	for rows.Next() {
 		var raw string
-		if err := rows.Scan(&raw); err != nil {
+		var version int64
+		if err := rows.Scan(&raw, &version); err != nil {
 			return nil, err
 		}
 		var task warmup.Task
 		if json.Unmarshal([]byte(raw), &task) == nil && task.ID != "" {
+			task.Version = version
 			tasks = append(tasks, task)
 		}
 	}
@@ -49,10 +51,11 @@ func (repository *Repository) ListWarmupTasks(ctx context.Context, instance stri
 
 func (repository *Repository) ReadWarmupTask(ctx context.Context, instance, taskID string) (*warmup.Task, error) {
 	var raw string
+	var version int64
 	err := repository.SQL().QueryRowContext(ctx,
-		`SELECT document_json FROM credential_warmup_policies WHERE instance_id=? AND scope='credential' AND target=?`,
+		`SELECT document_json, updated_at_ms FROM credential_warmup_policies WHERE instance_id=? AND scope='credential' AND target=?`,
 		instance, warmupTaskTarget(taskID),
-	).Scan(&raw)
+	).Scan(&raw, &version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -63,38 +66,36 @@ func (repository *Repository) ReadWarmupTask(ctx context.Context, instance, task
 	if err := json.Unmarshal([]byte(raw), &task); err != nil {
 		return nil, err
 	}
+	task.Version = version
 	return &task, nil
 }
 
 func (repository *Repository) WriteWarmupTask(ctx context.Context, instance string, task warmup.Task, nowMS int64) error {
-	return repository.WriteWarmupTaskWithMarks(ctx, instance, task, false, nowMS, nil)
+	return repository.WriteWarmupTaskWithMarks(ctx, instance, task, false, nowMS, nil, nil)
 }
 
-// WriteWarmupTaskWithMarks persists a warmup task and, when reconcile is provided, reads the
-// currently persisted task and scheduling marks inside the same SQLite transaction so concurrent
-// saves and scheduler mark writes always reconcile against authoritative state.
+func sameWarmupScheduleGeneration(a, b warmup.Task) bool {
+	if a.Provider != b.Provider || a.AuthIndex != b.AuthIndex || a.Trigger != b.Trigger {
+		return false
+	}
+	return a.AuthIndex != "" || a.Account == b.Account
+}
+
+// WriteWarmupTaskWithMarks persists a warmup task and, when beforeWrite or reconcile is provided,
+// validates and reconciles against the currently persisted task and scheduling marks inside the
+// same SQLite transaction. Target or trigger changes monotonically advance updated_at_ms so
+// stale scheduler rounds cannot write marks after an A -> B -> A retarget cycle, while pure
+// Enabled toggles and display-only edits preserve the existing schedule generation.
 func (repository *Repository) WriteWarmupTaskWithMarks(
 	ctx context.Context,
 	instance string,
 	task warmup.Task,
 	requireExisting bool,
 	nowMS int64,
+	beforeWrite func(persisted *warmup.Task) error,
 	reconcile func(persisted *warmup.Task, current warmup.TaskMarks) (*warmup.TaskMarks, error),
 ) error {
 	target := warmupTaskTarget(task.ID)
-	if !requireExisting && reconcile == nil {
-		rawTask, err := json.Marshal(task)
-		if err != nil {
-			return fmt.Errorf("marshal warmup task: %w", err)
-		}
-		if _, err := repository.SQL().ExecContext(ctx,
-			`INSERT INTO credential_warmup_policies(instance_id,scope,target,document_json,updated_at_ms) VALUES(?,?,?,?,?) ON CONFLICT(instance_id,scope,target) DO UPDATE SET document_json=excluded.document_json,updated_at_ms=excluded.updated_at_ms`,
-			instance, "credential", target, string(rawTask), nowMS,
-		); err != nil {
-			return fmt.Errorf("write warmup task: %w", err)
-		}
-		return nil
-	}
 	tx, err := repository.SQL().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin warmup task transaction: %w", err)
@@ -110,13 +111,29 @@ func (repository *Repository) WriteWarmupTaskWithMarks(
 		}
 		task.CreatedAt = persisted.CreatedAt
 	}
+	if beforeWrite != nil {
+		if err := beforeWrite(persisted); err != nil {
+			return err
+		}
+	}
+	writeVersion := nowMS
+	if writeVersion <= 0 {
+		writeVersion = 1
+	}
+	if persisted != nil {
+		if sameWarmupScheduleGeneration(*persisted, task) {
+			writeVersion = persisted.Version
+		} else if writeVersion <= persisted.Version {
+			writeVersion = persisted.Version + 1
+		}
+	}
 	rawTask, err := json.Marshal(task)
 	if err != nil {
 		return fmt.Errorf("marshal warmup task: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO credential_warmup_policies(instance_id,scope,target,document_json,updated_at_ms) VALUES(?,?,?,?,?) ON CONFLICT(instance_id,scope,target) DO UPDATE SET document_json=excluded.document_json,updated_at_ms=excluded.updated_at_ms`,
-		instance, "credential", target, string(rawTask), nowMS,
+		instance, "credential", target, string(rawTask), writeVersion,
 	); err != nil {
 		return fmt.Errorf("write warmup task: %w", err)
 	}
@@ -171,12 +188,48 @@ func (repository *Repository) UpdateWarmupMarks(
 	return updated, err
 }
 
+// UpdateWarmupMarksIfTask atomically reads both the live task policy and its
+// scheduling marks inside a single SQLite transaction so slot reservation and
+// rollback can verify task target ownership without TOCTOU races.
+func (repository *Repository) UpdateWarmupMarksIfTask(
+	ctx context.Context,
+	instance, taskID string,
+	nowMS int64,
+	mutate func(persisted *warmup.Task, current warmup.TaskMarks) (warmup.TaskMarks, bool, error),
+) (warmup.TaskMarks, error) {
+	tx, err := repository.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		return warmup.TaskMarks{}, fmt.Errorf("begin warmup marks transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	persisted, err := readWarmupTaskTx(ctx, tx, instance, taskID)
+	if err != nil {
+		return warmup.TaskMarks{}, err
+	}
+	current, err := readWarmupMarksTx(ctx, tx, instance, taskID)
+	if err != nil {
+		return warmup.TaskMarks{}, err
+	}
+	updated, shouldWrite, err := mutate(persisted, current)
+	if !shouldWrite {
+		return updated, err
+	}
+	if writeErr := writeWarmupMarksTx(ctx, tx, instance, taskID, updated, nowMS); writeErr != nil {
+		return warmup.TaskMarks{}, writeErr
+	}
+	if commitErr := tx.Commit(); commitErr != nil {
+		return warmup.TaskMarks{}, fmt.Errorf("commit warmup marks transaction: %w", commitErr)
+	}
+	return updated, err
+}
+
 func readWarmupTaskTx(ctx context.Context, tx *sql.Tx, instance, taskID string) (*warmup.Task, error) {
 	var raw string
+	var version int64
 	err := tx.QueryRowContext(ctx,
-		`SELECT document_json FROM credential_warmup_policies WHERE instance_id=? AND scope='credential' AND target=?`,
+		`SELECT document_json, updated_at_ms FROM credential_warmup_policies WHERE instance_id=? AND scope='credential' AND target=?`,
 		instance, warmupTaskTarget(taskID),
-	).Scan(&raw)
+	).Scan(&raw, &version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -187,6 +240,7 @@ func readWarmupTaskTx(ctx context.Context, tx *sql.Tx, instance, taskID string) 
 	if err := json.Unmarshal([]byte(raw), &task); err != nil {
 		return nil, fmt.Errorf("unmarshal warmup task: %w", err)
 	}
+	task.Version = version
 	return &task, nil
 }
 
@@ -367,17 +421,24 @@ func (repository *Repository) WriteWarmupRun(ctx context.Context, instance strin
 		updatedAtMS = t.UnixMilli()
 	}
 	target := warmupTaskTarget(run.TaskID)
-	if _, err := repository.SQL().ExecContext(ctx,
+	tx, err := repository.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin warmup run transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO credential_warmup_runs(instance_id,auth_index,request_id,document_json,updated_at_ms) VALUES(?,?,?,?,?) ON CONFLICT(instance_id,auth_index,request_id) DO UPDATE SET document_json=excluded.document_json,updated_at_ms=excluded.updated_at_ms`,
 		instance, target, run.ID, string(raw), updatedAtMS,
 	); err != nil {
 		return err
 	}
-	_, err = repository.SQL().ExecContext(ctx,
+	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM credential_warmup_runs WHERE instance_id=? AND auth_index=? AND request_id NOT IN (SELECT request_id FROM credential_warmup_runs WHERE instance_id=? AND auth_index=? ORDER BY updated_at_ms DESC, rowid DESC LIMIT ?)`,
 		instance, target, instance, target, warmup.MAX_RUNS_PER_TASK,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ClearWarmupRuns deletes the run history of the given tasks, or of every task when none is named.

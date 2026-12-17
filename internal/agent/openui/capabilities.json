@@ -4520,6 +4520,9 @@
                     "label": {
                       "type": "string"
                     },
+                    "group": {
+                      "type": "string"
+                    },
                     "kind": {
                       "type": "string"
                     },
@@ -4857,6 +4860,9 @@
                 "type": "string"
               },
               "label": {
+                "type": "string"
+              },
+              "group": {
                 "type": "string"
               },
               "kind": {

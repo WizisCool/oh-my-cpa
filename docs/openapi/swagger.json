@@ -8779,6 +8779,12 @@
               "$ref": "#/definitions/api.ErrorResponseDTO"
             }
           },
+          "409": {
+            "description": "Conflict",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
           "413": {
             "description": "Request Entity Too Large",
             "schema": {
@@ -26472,6 +26478,10 @@
         },
         "description": {
           "description": "Description is the provider's own words for the window's standing, such as\n\"183 / 2,000 credits left\". A plugin bucket publishes its amounts only here,\nso it is the one figure a plugin window has beside its percentage.",
+          "type": "string"
+        },
+        "group": {
+          "description": "Group preserves the raw upstream group boundary for grouped quotas (such\nas Antigravity and plugin payloads) so display separators inside a group\nname never merge distinct pools across live reads or persisted snapshots.",
           "type": "string"
         },
         "id": {

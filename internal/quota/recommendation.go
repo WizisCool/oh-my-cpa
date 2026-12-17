@@ -2,6 +2,7 @@ package quota
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -68,9 +69,11 @@ func EvaluateStatusAndRecommendation(q *NormalizedQuota, nowMS int64) {
 	}
 
 	if len(q.Windows) > 0 {
-		// Copilot publishes only the Premium allowance. Spending it does not
-		// prevent the credential from serving included models.
-		if q.Provider == "copilot" {
+		// Built-in Copilot publishes only the display-only Premium allowance;
+		// spending it does not stop the credential from serving included models.
+		// Plugin-hosted Copilot credentials carry grouped non-display-only buckets
+		// and evaluate through the independent-pool policy below.
+		if DetectProvider(q.Type, q.Provider) == "copilot" && !slices.ContainsFunc(q.Windows, func(w QuotaWindow) bool { return !w.IsDisplayOnly }) {
 			q.Status = "healthy"
 			q.Recommendation = QuotaRecommendation{Status: "healthy", Priority: "none", Action: "none"}
 			return

@@ -4,8 +4,12 @@ import "github.com/oh-my-cpa/oh-my-cpa/internal/warmup"
 
 // QuotaWindow represents a normalized quota usage window (e.g. 5-hour rolling, weekly, model-specific).
 type QuotaWindow struct {
-	ID               string   `json:"id"`
-	Label            string   `json:"label"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Group preserves the raw upstream group boundary for grouped quotas (such
+	// as Antigravity and plugin payloads) so display separators inside a group
+	// name never merge distinct pools across live reads or persisted snapshots.
+	Group            string   `json:"group,omitempty"`
 	Kind             string   `json:"kind,omitempty"` // "five_hour", "weekly", "daily", "monthly", "model_scoped", "credit_usage", "custom"
 	Scope            string   `json:"scope"`          // "standard", "model", "group"
 	Model            string   `json:"model,omitempty"`

@@ -17,14 +17,36 @@ func (service *Service) registerWarmup(registry *capability.Registry) error {
 	}
 	metadata := Meta("quota_warmup_task_save", "Create or update a credential window warmup task. Requires confirmation; enabled tasks send minimal inference probes through CPA on schedule.", "write", "high")
 	if err := capability.Register(registry, metadata,
-		func(_ context.Context, input warmup.TaskSaveInput) (capability.Preview, error) {
+		func(ctx context.Context, input warmup.TaskSaveInput) (capability.Preview, error) {
 			if service.NormalizeWarmupTask == nil {
 				return capability.Preview{}, errors.New("capability_unavailable")
 			}
 			// The save fills in what a caller may leave out, so the preview checks and shows that.
 			input.TaskInput = service.NormalizeWarmupTask(input.TaskInput)
-			if err := warmup.ValidateTask(input.TaskInput); err != nil {
+			if err := warmup.ValidateTaskStructure(input.TaskInput); err != nil {
 				return capability.Preview{}, invalidParameters{detail: err.Error()}
+			}
+			isPureDisable := false
+			if id := strings.TrimSpace(input.ID); id != "" && !input.Enabled && service.Repo != nil {
+				existing, err := service.Repo.ReadWarmupTask(ctx, "default", id)
+				if err != nil {
+					return capability.Preview{}, err
+				}
+				if existing != nil {
+					candidate := input.TaskInput
+					if candidate.Account == "" && existing.AuthIndex != "" && existing.AuthIndex == candidate.AuthIndex {
+						candidate.Account = existing.Account
+					}
+					if warmup.IsPureTaskDisable(existing, candidate) {
+						input.TaskInput = candidate
+						isPureDisable = true
+					}
+				}
+			}
+			if !isPureDisable {
+				if err := warmup.ValidateTask(input.TaskInput); err != nil {
+					return capability.Preview{}, invalidParameters{detail: err.Error()}
+				}
 			}
 			target := strings.TrimSpace(input.ID)
 			if target == "" {

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
@@ -2133,19 +2134,21 @@ func TestTrendsQuotaResetsRechargeCardsAndAccountSwitch(t *testing.T) {
 	resetMS := start.Add(5 * time.Hour).UnixMilli()
 	period5h := 5.0
 	const (
-		authOwnerSwitch = "trends-quota-owner-switch"
-		authCodexCredit = "trends-quota-codex-credit"
-		authCodexFlat   = "trends-quota-codex-flat-credit"
-		authCreditErr   = "trends-quota-credit-read-error"
-		authClaudeGrant = "trends-quota-claude-grant"
-		authRecharge    = "trends-quota-recharge-card"
-		authPartialTop  = "trends-quota-partial-topup"
-		authPlanUpgrade = "trends-quota-plan-upgrade"
-		authPendingPost = "trends-quota-pending-post-reset"
+		authOwnerSwitch       = "trends-quota-owner-switch"
+		authOwnerSwitchSingle = "trends-quota-owner-switch-single"
+		authCodexCredit       = "trends-quota-codex-credit"
+		authCodexFlat         = "trends-quota-codex-flat-credit"
+		authCreditErr         = "trends-quota-credit-read-error"
+		authClaudeGrant       = "trends-quota-claude-grant"
+		authRecharge          = "trends-quota-recharge-card"
+		authPartialTop        = "trends-quota-partial-topup"
+		authPlanUpgrade       = "trends-quota-plan-upgrade"
+		authPendingPost       = "trends-quota-pending-post-reset"
 	)
 
 	client, baseURL, repo := startDashboardTestServer(t, trendsAuthFilesHandler([]map[string]any{
 		{"auth_index": authOwnerSwitch, "name": "owner.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
+		{"auth_index": authOwnerSwitchSingle, "name": "owner-single.json", "type": "codex", "provider": "codex", "account_type": "oauth", "email": "new-single@example.test"},
 		{"auth_index": authCodexCredit, "name": "codex-credit.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
 		{"auth_index": authCodexFlat, "name": "codex-flat.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
 		{"auth_index": authCreditErr, "name": "credit-err.json", "type": "codex", "provider": "codex", "account_type": "oauth"},
@@ -2177,22 +2180,38 @@ func TestTrendsQuotaResetsRechargeCardsAndAccountSwitch(t *testing.T) {
 
 	// 1. Credential replacement (OwnerFingerprint changes on the same auth_index):
 	//    Old account hit 80%; new account started at 10% and rose to 20% over 1h -> rate ~10%/h.
+	ownerOldFP := headerCredentialIdentity(management.AuthFile{Name: "owner.json", Type: "codex", Provider: "codex", Email: "old@example.test"})
+	ownerNewFP := headerCredentialIdentity(management.AuthFile{Name: "owner.json", Type: "codex", Provider: "codex"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "owner-old", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: "acct-old",
+		ID: "owner-old", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: ownerOldFP,
 		ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
 	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(80), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "owner-new-1", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: "acct-new",
+		ID: "owner-new-1", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: ownerNewFP,
 		ObservedAtMS: start.Add(2 * time.Hour).UnixMilli(),
 	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(10), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "owner-new-2", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: "acct-new",
+		ID: "owner-new-2", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: ownerNewFP,
 		ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
 	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(20), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 	saveSnap(repository.QuotaSnapshotRecord{
-		ID: "owner-new-3", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: "acct-new",
+		ID: "owner-new-3", AuthIndex: authOwnerSwitch, Provider: "codex", OwnerFingerprint: ownerNewFP,
 		ObservedAtMS: now.UnixMilli(),
 	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(30), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+
+	// 1b. Single post-replacement observation mid-cycle: live history filtering must
+	//     propagate the owner boundary so forecast does not synthesize 0% at cycle start
+	//     and emit a bogus burn rate or false underutilized verdict.
+	ownerSingleOldFP := headerCredentialIdentity(management.AuthFile{Name: "owner-single.json", Type: "codex", Provider: "codex", Email: "old-single@example.test"})
+	ownerSingleNewFP := headerCredentialIdentity(management.AuthFile{Name: "owner-single.json", Type: "codex", Provider: "codex", Email: "new-single@example.test"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "owner-single-old", AuthIndex: authOwnerSwitchSingle, Provider: "codex", OwnerFingerprint: ownerSingleOldFP,
+		ObservedAtMS: start.Add(1 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(80), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
+	saveSnap(repository.QuotaSnapshotRecord{
+		ID: "owner-single-new", AuthIndex: authOwnerSwitchSingle, Provider: "codex", OwnerFingerprint: ownerSingleNewFP,
+		ObservedAtMS: start.Add(3 * time.Hour).UnixMilli(),
+	}, quota.QuotaWindow{ID: "five_hour", Scope: "standard", Kind: "five_hour", PeriodHours: &period5h, UsedPercent: f64Ptr(10), ResetAtMS: &resetMS, ResetAccuracy: "exact"})
 
 	// 2. Codex reset credit redemption mid-cycle (recovering from 100% exhausted):
 	//    100% (credits=2) -> 0% (credits=1) at t+2h -> 30% at t+3h -> 60% at t+4h.
@@ -2361,13 +2380,18 @@ func TestTrendsQuotaResetsRechargeCardsAndAccountSwitch(t *testing.T) {
 		return resp.Items[0].Windows[0]
 	}
 
-	// Assert 1: Owner switch ignores old 80% account snapshot.
+	// Assert 1: Owner switch ignores old 80% account snapshot and preserves exact post-switch
+	// slope without synthesizing a 0% anchor at cycle start.
 	ownerWin := readWin(authOwnerSwitch)
-	if ownerWin.BurnRatePerHour == nil || math.Abs(*ownerWin.BurnRatePerHour-10.0) > 0.25 {
-		t.Fatalf("owner switch burn rate=%v, want ~10%%/h", ownerWin.BurnRatePerHour)
+	if ownerWin.BurnRatePerHour == nil || math.Abs(*ownerWin.BurnRatePerHour-10.0) > 1e-6 {
+		t.Fatalf("owner switch burn rate=%v, want exact 10%%/h (without synthetic cycle-start 0%%)", ownerWin.BurnRatePerHour)
 	}
-	if ownerWin.ProjectedEndPercent == nil || math.Abs(*ownerWin.ProjectedEndPercent-40.0) > 0.5 {
-		t.Fatalf("owner switch projected end=%v, want ~40%%", ownerWin.ProjectedEndPercent)
+	if ownerWin.ProjectedEndPercent == nil || math.Abs(*ownerWin.ProjectedEndPercent-40.0) > 1e-6 {
+		t.Fatalf("owner switch projected end=%v, want exact 40%%", ownerWin.ProjectedEndPercent)
+	}
+	ownerSingleWin := readWin(authOwnerSwitchSingle)
+	if ownerSingleWin.BurnRatePerHour != nil || ownerSingleWin.Status == trendsQuotaUnderutilized {
+		t.Fatalf("single post-replacement snapshot must not synthesize cycle-start 0%% forecast: %+v", ownerSingleWin)
 	}
 
 	// Assert 2: Codex reset credit clears prior 100% exhaustion, computes post-reset burn rate (~30%/h),

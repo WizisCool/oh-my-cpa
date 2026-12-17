@@ -1,13 +1,14 @@
 package repository
 
 import (
-	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
-
 	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/warmup"
 )
 
 func TestModelCooldownCaptureAndCorrelation(t *testing.T) {
@@ -1299,5 +1300,131 @@ func TestSaveQuotaSnapshotDoesNotRecordCarried100PercentWindowAndSupportsCAS(t *
 	c7dAfterLate := cyclesAfterLate["codex|weekly|standard|"]
 	if len(c7dAfterLate) != 1 || len(c7dAfterLate[0].Points) != 1 || c7dAfterLate[0].Points[0].ObservedAtMS != t2 || c7dAfterLate[0].Points[0].Requests != 3 {
 		t.Fatalf("carried weekly cycle failed to reconcile late usage without adding point: %+v", c7dAfterLate)
+	}
+}
+
+func TestWriteWarmupRunRollsBackIntentOnRetentionDeleteFailure(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, _ := testRepository(t)
+	if _, err := repo.SQL().ExecContext(ctx, `INSERT INTO cpa_instances (id, name, base_url, usage_addr, management_key_ciphertext, management_key_nonce, status, created_at, updated_at) VALUES ('default', 'Default', 'http://127.0.0.1:8317', '127.0.0.1:8317', x'00', x'00', 'unknown', 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 4, 15, 10, 0, 0, 0, time.UTC)
+	for i := 0; i < warmup.MAX_RUNS_PER_TASK; i++ {
+		if err := repo.WriteWarmupRun(ctx, "default", warmup.Run{
+			ID:        fmt.Sprintf("r-ok-%02d", i),
+			TaskID:    "task-atomic",
+			At:        warmup.FormatISO(base.Add(time.Duration(i) * time.Second)),
+			Outcome:   "ok",
+			Source:    "schedule",
+			Provider:  "codex",
+			AuthIndex: "codex-1",
+		}); err != nil {
+			t.Fatalf("seed run %d: %v", i, err)
+		}
+	}
+
+	if _, err := repo.SQL().ExecContext(ctx, `CREATE TRIGGER fail_warmup_run_retention BEFORE DELETE ON credential_warmup_runs BEGIN SELECT RAISE(ABORT, 'retention delete failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	err := repo.WriteWarmupRun(ctx, "default", warmup.Run{
+		ID:        "r-orphaned-running",
+		TaskID:    "task-atomic",
+		At:        warmup.FormatISO(base.Add(time.Hour)),
+		Outcome:   "running",
+		Source:    "schedule",
+		Provider:  "codex",
+		AuthIndex: "codex-1",
+	})
+	if err == nil {
+		t.Fatal("expected WriteWarmupRun to fail when retention delete fails")
+	}
+	if _, dropErr := repo.SQL().ExecContext(ctx, `DROP TRIGGER fail_warmup_run_retention`); dropErr != nil {
+		t.Fatal(dropErr)
+	}
+
+	runs, err := repo.ListWarmupRuns(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != warmup.MAX_RUNS_PER_TASK {
+		t.Fatalf("expected %d seeded runs intact, got %d", warmup.MAX_RUNS_PER_TASK, len(runs))
+	}
+	for _, r := range runs {
+		if r.ID == "r-orphaned-running" || r.Outcome == "running" {
+			t.Fatalf("failed retention delete left orphaned running record: %+v", r)
+		}
+	}
+}
+
+func TestWriteWarmupTaskMonotonicVersionOnScheduleChange(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo, _ := testRepository(t)
+	if _, err := repo.SQL().ExecContext(ctx, `INSERT INTO cpa_instances (id, name, base_url, usage_addr, management_key_ciphertext, management_key_nonce, status, created_at, updated_at) VALUES ('default', 'Default', 'http://127.0.0.1:8317', '127.0.0.1:8317', x'00', x'00', 'unknown', 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	const ts = int64(1700000000000)
+	taskA := warmup.Task{
+		ID: "task-gen", Name: "Task A", Enabled: true, Provider: "codex", AuthIndex: "codex-a", Account: "a.json",
+		Trigger: warmup.Trigger{Kind: "window", Window: "five_hour"},
+	}
+	if err := repo.WriteWarmupTask(ctx, "default", taskA, ts); err != nil {
+		t.Fatal(err)
+	}
+	v1, err := repo.ReadWarmupTask(ctx, "default", taskA.ID)
+	if err != nil || v1 == nil || v1.Version != ts {
+		t.Fatalf("initial task version = %+v err=%v", v1, err)
+	}
+	// Display-only rename keeps the same schedule generation.
+	renamed := *v1
+	renamed.Account = "a-renamed.json"
+	if err := repo.WriteWarmupTask(ctx, "default", renamed, ts); err != nil {
+		t.Fatal(err)
+	}
+	vRename, err := repo.ReadWarmupTask(ctx, "default", taskA.ID)
+	if err != nil || vRename == nil || vRename.Version != v1.Version {
+		t.Fatalf("display-only rename must keep schedule generation: before=%d after=%+v err=%v", v1.Version, vRename, err)
+	}
+	// Pure Enabled toggles (disable -> re-enable, even at later timestamps) keep
+	// the same schedule generation so in-flight LastSent and pre-dispatch slot
+	// rollbacks still recognize ownership.
+	disabled := *vRename
+	disabled.Enabled = false
+	if err := repo.WriteWarmupTask(ctx, "default", disabled, ts+5000); err != nil {
+		t.Fatal(err)
+	}
+	vDisabled, err := repo.ReadWarmupTask(ctx, "default", taskA.ID)
+	if err != nil || vDisabled == nil || vDisabled.Version != v1.Version {
+		t.Fatalf("pure disable must keep schedule generation: before=%d after=%+v err=%v", v1.Version, vDisabled, err)
+	}
+	reenabled := *vDisabled
+	reenabled.Enabled = true
+	if err := repo.WriteWarmupTask(ctx, "default", reenabled, ts+10000); err != nil {
+		t.Fatal(err)
+	}
+	vReenabled, err := repo.ReadWarmupTask(ctx, "default", taskA.ID)
+	if err != nil || vReenabled == nil || vReenabled.Version != v1.Version {
+		t.Fatalf("pure re-enable must keep schedule generation: before=%d after=%+v err=%v", v1.Version, vReenabled, err)
+	}
+	// A -> B -> A at the exact same timestamp strictly advances Version twice.
+	taskB := *vRename
+	taskB.Provider = "claude"
+	taskB.AuthIndex = "claude-b"
+	taskB.Account = "b.json"
+	if err := repo.WriteWarmupTask(ctx, "default", taskB, ts); err != nil {
+		t.Fatal(err)
+	}
+	vB, err := repo.ReadWarmupTask(ctx, "default", taskA.ID)
+	if err != nil || vB == nil || vB.Version <= v1.Version {
+		t.Fatalf("retarget A->B must advance version: v1=%d vB=%+v err=%v", v1.Version, vB, err)
+	}
+	if err := repo.WriteWarmupTask(ctx, "default", taskA, ts); err != nil {
+		t.Fatal(err)
+	}
+	vA2, err := repo.ReadWarmupTask(ctx, "default", taskA.ID)
+	if err != nil || vA2 == nil || vA2.Version <= vB.Version {
+		t.Fatalf("retarget B->A must strictly advance version beyond B: vB=%d vA2=%+v err=%v", vB.Version, vA2, err)
 	}
 }

@@ -325,8 +325,9 @@ func (h *Handler) readTrendsQuota(ctx context.Context, providers, indexes []stri
 		}
 		matchedAuths := make([]string, 0, len(authIndexes))
 		for _, index := range authIndexes {
-			provider := quota.DetectProvider(files[index].Type, files[index].Provider)
-			if snap, ok := latestByAuth[index]; ok && snap.Provider != "" {
+			file, hasFile := files[index]
+			provider := quota.DetectProvider(file.Type, file.Provider)
+			if snap, ok := latestByAuth[index]; ok && snap.Provider != "" && (!hasFile || snapshotMatchesFile(file, snap)) {
 				provider = snap.Provider
 			}
 			if trendsMatches(providers, provider) {
@@ -379,6 +380,28 @@ func (h *Handler) readTrendsQuota(ctx context.Context, providers, indexes []stri
 			continue
 		}
 		history := historyByAuth[index]
+		hasOwnerSwitch := false
+		if isLive {
+			// Walk newest-first and stop at the first owner mismatch against the live
+			// credential so replaced accounts at the same auth_index never surface here,
+			// while carrying the owner boundary signal into forecast preparation.
+			// For labeled Copilot credentials, pre-upgrade label-less 4-field fingerprints
+			// intentionally fail closed rather than risking cross-account attribution.
+			matched := make([]repository.QuotaSnapshotRecord, 0, len(history))
+			for idx, record := range history {
+				if !snapshotMatchesFile(file, record) {
+					for _, prior := range history[idx:] {
+						if prior.Status != "stale" && prior.Status != "error" && prior.ObservedAtMS > 0 {
+							hasOwnerSwitch = true
+							break
+						}
+					}
+					break
+				}
+				matched = append(matched, record)
+			}
+			history = matched
+		}
 		var snapshot repository.QuotaSnapshotRecord
 		hasStoredReading := len(history) > 0
 		if hasStoredReading {
@@ -450,6 +473,7 @@ func (h *Handler) readTrendsQuota(ctx context.Context, providers, indexes []stri
 			file:                 file,
 			snapshot:             snapshot,
 			history:              history,
+			hasOwnerSwitch:       hasOwnerSwitch,
 			item:                 item,
 			isTrustworthyReading: isTrustworthyReading,
 		}
@@ -615,6 +639,7 @@ type trendsQuotaPreparedCred struct {
 	file                 management.AuthFile
 	snapshot             repository.QuotaSnapshotRecord
 	history              []repository.QuotaSnapshotRecord
+	hasOwnerSwitch       bool
 	item                 TrendsQuotaCredentialDTO
 	isTrustworthyReading bool
 	windows              []*trendsQuotaPreparedWindow
@@ -729,7 +754,7 @@ func prepareTrendsQuotaCredentialWindows(cred *trendsQuotaPreparedCred, cyclesBy
 	// snapshots from a replaced account at the same auth_index never contaminate this cycle.
 	latestOwner := cred.snapshot.OwnerFingerprint
 	sameOwnerHistory := make([]repository.QuotaSnapshotRecord, 0, len(cred.history))
-	hasOwnerSwitch := false
+	hasOwnerSwitch := cred.hasOwnerSwitch
 	var ownerBoundaryAtMS int64
 	for _, record := range cred.history {
 		if record.Status == "stale" || record.Status == "error" || record.ObservedAtMS <= 0 {

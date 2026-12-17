@@ -223,6 +223,814 @@ func TestCredentialQuotaOutcomeAuditFailureWithholdsResponse(t *testing.T) {
 	}
 }
 
+func TestQuotaSnapshotOwnerFingerprintIsolationOnReplacement(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("copilot replacement with same auth_index and filename isolated by label", func(t *testing.T) {
+		var mu sync.Mutex
+		currentFile := `{"name":"copilot.json","auth_index":"shared-idx","type":"copilot","provider":"copilot","label":"alice"}`
+		credentialBody := `{"type":"copilot","username":"alice","refresh_token":"private-alice"}`
+		githubStatus := http.StatusOK
+		githubBody := `{"login":"alice","quota_snapshots":{"premium_interactions":{"percent_remaining":25,"quota_remaining":25,"entitlement":100}}}`
+
+		var handler *Handler
+		client, baseURL, _ := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			mu.Lock()
+			fileJSON, credJSON, status, body := currentFile, credentialBody, githubStatus, githubBody
+			mu.Unlock()
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				io.WriteString(w, `{"files":[`+fileJSON+`]}`)
+			case "/v8/management/credentials/download":
+				io.WriteString(w, credJSON)
+			case "/v8/management/requests/api-call":
+				fmt.Fprintf(w, `{"status_code":%d,"body":%s}`, status, body)
+			default:
+				io.WriteString(w, `{}`)
+			}
+		}, func(h *Handler) { handler = h })
+
+		// 1. Refresh Alice so her snapshot is persisted with her Copilot label fingerprint.
+		resp, err := client.Post(baseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"shared-idx"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("alice refresh status=%d", resp.StatusCode)
+		}
+
+		// 2. Replace the same auth_index and filename with Bob (different Label, no email/account).
+		mu.Lock()
+		currentFile = `{"name":"copilot.json","auth_index":"shared-idx","type":"copilot","provider":"copilot","label":"bob"}`
+		credentialBody = `{"type":"copilot","username":"bob","refresh_token":"private-bob"}`
+		mu.Unlock()
+
+		// Overview must not expose Alice's windows or status on Bob.
+		overviewResp, overviewRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/quota")
+		if overviewResp.StatusCode != http.StatusOK {
+			t.Fatalf("overview status=%d body=%s", overviewResp.StatusCode, overviewRaw)
+		}
+		var overview struct {
+			Quotas []QuotaItemDTO `json:"quotas"`
+		}
+		if err := json.Unmarshal(overviewRaw, &overview); err != nil || len(overview.Quotas) != 1 {
+			t.Fatalf("decode overview: %v %s", err, overviewRaw)
+		}
+		if overview.Quotas[0].Status != "idle" || len(overview.Quotas[0].Windows) != 0 {
+			t.Fatalf("overview leaked previous owner snapshot onto replacement: %+v", overview.Quotas[0])
+		}
+
+		// Detail and history must not expose Alice's snapshot or history on Bob.
+		detailResp, detailRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/quota/shared-idx")
+		if detailResp.StatusCode != http.StatusOK {
+			t.Fatalf("detail status=%d body=%s", detailResp.StatusCode, detailRaw)
+		}
+		var detail CredentialQuotaDetailResponseDTO
+		if err := json.Unmarshal(detailRaw, &detail); err != nil {
+			t.Fatalf("decode detail: %v %s", err, detailRaw)
+		}
+		if detail.Quota.Status != "idle" || len(detail.Quota.Windows) != 0 || len(detail.History) != 0 {
+			t.Fatalf("detail leaked previous owner snapshot/history: %+v", detail)
+		}
+
+		// Trends must not surface Alice's windows under Bob.
+		trends, err := handler.readTrendsQuota(ctx, nil, []string{"shared-idx"}, handler.now().UnixMilli())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(trends.Items) != 1 || len(trends.Items[0].Windows) != 0 || trends.Items[0].ObservedAtMS != 0 {
+			t.Fatalf("trends leaked previous owner snapshot: %+v", trends.Items)
+		}
+
+		// Disabled refresh on Bob must not carry Alice's windows.
+		mu.Lock()
+		currentFile = `{"name":"copilot.json","auth_index":"shared-idx","type":"copilot","provider":"copilot","label":"bob","disabled":true}`
+		mu.Unlock()
+		resp, err = client.Post(baseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"shared-idx"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var disabledOut QuotaSingleRefreshResponseDTO
+		err = json.NewDecoder(resp.Body).Decode(&disabledOut)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK || disabledOut.Quota == nil || len(disabledOut.Quota.Windows) != 0 || disabledOut.Quota.Status != "idle" {
+			t.Fatalf("disabled refresh carried previous owner windows: status=%d quota=%+v err=%v", resp.StatusCode, disabledOut.Quota, err)
+		}
+
+		// Failed refresh on enabled Bob must return status=error with no windows (not stale with Alice's windows).
+		mu.Lock()
+		currentFile = `{"name":"copilot.json","auth_index":"shared-idx","type":"copilot","provider":"copilot","label":"bob"}`
+		githubStatus = http.StatusBadGateway
+		githubBody = `{"message":"upstream down"}`
+		mu.Unlock()
+		resp, err = client.Post(baseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"shared-idx"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var failedOut QuotaSingleRefreshResponseDTO
+		err = json.NewDecoder(resp.Body).Decode(&failedOut)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK || failedOut.Quota == nil || failedOut.Quota.Status != "error" || len(failedOut.Quota.Windows) != 0 {
+			t.Fatalf("failed refresh fell back to previous owner windows: status=%d quota=%+v err=%v", resp.StatusCode, failedOut.Quota, err)
+		}
+	})
+
+	t.Run("meta replacement with same auth_index isolated across overview, detail, and refresh fallback", func(t *testing.T) {
+		var mu sync.Mutex
+		currentFile := `{"name":"meta.json","auth_index":"shared-meta","type":"meta","provider":"meta","email":"alice@example.test"}`
+		credentialBody := `{"type":"meta","email":"alice@example.test","dca_token":"dca:alice-token"}`
+		metaStatus := http.StatusOK
+		metaBody := `{"subs_tier_name":"Muse Pro","is_subs_active":true,"subs_usage":{"window":{"used_percent":40,"window_duration_mins":300},"weekly":{"used_percent":20}}}`
+
+		client, baseURL, _ := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			mu.Lock()
+			fileJSON, credJSON, status, body := currentFile, credentialBody, metaStatus, metaBody
+			mu.Unlock()
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				io.WriteString(w, `{"files":[`+fileJSON+`]}`)
+			case "/v8/management/credentials/download":
+				io.WriteString(w, credJSON)
+			case "/v8/management/requests/api-call":
+				fmt.Fprintf(w, `{"status_code":%d,"body":%s}`, status, body)
+			default:
+				io.WriteString(w, `{}`)
+			}
+		})
+
+		resp, err := client.Post(baseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"shared-meta"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("meta alice refresh status=%d", resp.StatusCode)
+		}
+
+		// Replace with Bob's Meta credential at the same auth_index and fail Bob's upstream refresh.
+		mu.Lock()
+		currentFile = `{"name":"meta.json","auth_index":"shared-meta","type":"meta","provider":"meta","email":"bob@example.test"}`
+		credentialBody = `{"type":"meta","email":"bob@example.test","dca_token":"dca:bob-token"}`
+		metaStatus = http.StatusBadGateway
+		metaBody = `{"message":"temporary failure"}`
+		mu.Unlock()
+
+		overviewResp, overviewRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/quota")
+		if overviewResp.StatusCode != http.StatusOK || strings.Contains(string(overviewRaw), "Muse Pro") {
+			t.Fatalf("meta overview leaked old owner snapshot: status=%d body=%s", overviewResp.StatusCode, overviewRaw)
+		}
+		detailResp, detailRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/quota/shared-meta")
+		var detail CredentialQuotaDetailResponseDTO
+		if err := json.Unmarshal(detailRaw, &detail); err != nil || detailResp.StatusCode != http.StatusOK || len(detail.Quota.Windows) != 0 || len(detail.History) != 0 {
+			t.Fatalf("meta detail leaked old owner snapshot: status=%d detail=%+v err=%v", detailResp.StatusCode, detail, err)
+		}
+		resp, err = client.Post(baseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"shared-meta"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var failedOut QuotaSingleRefreshResponseDTO
+		err = json.NewDecoder(resp.Body).Decode(&failedOut)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK || failedOut.Quota == nil || failedOut.Quota.Status != "error" || len(failedOut.Quota.Windows) != 0 {
+			t.Fatalf("meta failed refresh carried old owner windows: status=%d quota=%+v err=%v", resp.StatusCode, failedOut.Quota, err)
+		}
+	})
+}
+
+func TestMetaOutcomeAuditFailureDefersCooldownClearAndSnapshot(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	recoverAt := now.Add(30 * time.Minute)
+
+	var resetCalls int
+	var resetMu sync.Mutex
+	var handler *Handler
+	client, baseURL, repo := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v8/management/credentials":
+			io.WriteString(w, `{"files":[{"name":"meta-cooldown.json","auth_index":"meta-cool","type":"meta","provider":"meta","email":"owner@example.test","status":"error","unavailable":true}]}`)
+		case "/v8/management/credentials/download":
+			io.WriteString(w, `{"type":"meta","email":"owner@example.test","dca_token":"dca:cool-fixture"}`)
+		case "/v8/management/requests/api-call":
+			io.WriteString(w, `{"status_code":200,"body":{"subs_tier_name":"Muse Pro","is_subs_active":true,"subs_usage":{"window":{"used_percent":10,"window_duration_mins":300},"weekly":{"used_percent":15}}}}`)
+		case "/v8/management/routing/cooldown/reset":
+			resetMu.Lock()
+			resetCalls++
+			resetMu.Unlock()
+			io.WriteString(w, `{"status":"ok"}`)
+		default:
+			io.WriteString(w, `{}`)
+		}
+	}, func(h *Handler) { handler = h })
+
+	// Seed credential-scoped cooldown evidence for meta-cool.
+	credQuota := fmt.Sprintf(`{"timestamp":%q,"auth_index":"meta-cool","auth_status":{"quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":%q,"backoff_level":2}}}`,
+		now.Format(time.RFC3339), recoverAt.Format(time.RFC3339))
+	if err := repo.CaptureErrorEvent(ctx, "default", credQuota, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// Block outcome audit writes while allowing attempt audit writes.
+	if _, err := repo.SQL().Exec(`CREATE TRIGGER reject_meta_cool_outcome BEFORE INSERT ON audit_events
+		WHEN NEW.action = 'quota.refresh' AND NEW.target_type = 'quota' AND NEW.target_id = 'meta-cool' AND NEW.result IN ('success', 'failure')
+		BEGIN SELECT RAISE(ABORT, 'outcome audit unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. HTTP single refresh must fail closed without clearing CPA cooldown, local evidence, or persisting snapshot.
+	resp, err := client.Post(baseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"meta-cool"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("single refresh status=%d, want 500", resp.StatusCode)
+	}
+
+	// 2. HTTP batch refresh must fail closed without clearing cooldown or persisting snapshot.
+	resp, err = client.Post(baseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_indexes":["meta-cool"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("batch refresh status=%d, want 500", resp.StatusCode)
+	}
+
+	// 3. Capability RefreshQuota must fail closed without clearing cooldown or persisting snapshot.
+	if _, err := handler.operationsService().RefreshQuota(ctx, "meta-cool"); err == nil || err.Error() != auditWriteFailedCode {
+		t.Fatalf("capability RefreshQuota err=%v, want %s", err, auditWriteFailedCode)
+	}
+
+	// 4. Warmup refreshWarmupQuota must fail closed without clearing cooldown or persisting snapshot.
+	mgmtClient, err := handler.capabilityClient(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metaFile := management.AuthFile{Name: "meta-cooldown.json", AuthIndex: "meta-cool", Type: "meta", Provider: "meta", Email: "owner@example.test", Status: "error", Unavailable: true}
+	if outcome := handler.refreshWarmupQuota(ctx, mgmtClient, metaFile); outcome != warmupQuotaFailed {
+		t.Fatalf("warmup refresh outcome=%v, want warmupQuotaFailed", outcome)
+	}
+
+	// 5. Post-verify refreshQuotaAfterVerify must skip persisting Meta snapshot when outcome audit fails.
+	verifyReq := httptest.NewRequest(http.MethodPost, "/api/v1/management/auth-files/verify", nil)
+	handler.refreshQuotaAfterVerify(verifyReq, metaFile, 2*time.Second)
+
+	resetMu.Lock()
+	callsDuringAuditFailure := resetCalls
+	resetMu.Unlock()
+	if callsDuringAuditFailure != 0 {
+		t.Fatalf("ResetQuota called %d times while outcome audit failed, want 0", callsDuringAuditFailure)
+	}
+	hasEvidence, err := repo.HasCooldownEvidence(ctx, "meta-cool")
+	if err != nil || !hasEvidence {
+		t.Fatalf("local cooldown evidence lost despite outcome audit failure: hasEvidence=%t err=%v", hasEvidence, err)
+	}
+	snapshots, err := repo.GetLatestQuotaSnapshots(ctx, []string{"meta-cool"})
+	if err != nil || len(snapshots) != 0 {
+		t.Fatalf("unaudited Meta snapshot persisted: snapshots=%+v err=%v", snapshots, err)
+	}
+
+	// Once outcome audits recover, refresh clears cooldown, wipes local evidence, and persists the snapshot.
+	if _, err := repo.SQL().Exec(`DROP TRIGGER reject_meta_cool_outcome`); err != nil {
+		t.Fatal(err)
+	}
+	resp, err = client.Post(baseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"meta-cool"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("recovered refresh status=%d, want 200", resp.StatusCode)
+	}
+	resetMu.Lock()
+	callsAfterRecovery := resetCalls
+	resetMu.Unlock()
+	if callsAfterRecovery != 1 {
+		t.Fatalf("ResetQuota calls after audit recovery = %d, want 1", callsAfterRecovery)
+	}
+	hasEvidence, err = repo.HasCooldownEvidence(ctx, "meta-cool")
+	if err != nil || hasEvidence {
+		t.Fatalf("cooldown evidence not cleared after audited recovery: hasEvidence=%t err=%v", hasEvidence, err)
+	}
+	snapshots, err = repo.GetLatestQuotaSnapshots(ctx, []string{"meta-cool"})
+	if err != nil || len(snapshots) != 1 {
+		t.Fatalf("expected 1 persisted snapshot after audit recovery, got %+v err=%v", snapshots, err)
+	}
+}
+
+func TestPluginHostedCopilotAutoRefreshAndVerifyWithoutDownload(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	var pluginCalls, downloadCalls, apiCalls, resetCalls int
+	var mu sync.Mutex
+	pluginPayload := `{"groups":[{"displayName":"Group A","buckets":[{"bucketId":"a","displayName":"Monthly","window":"monthly","remainingFraction":0}]},{"displayName":"Group B","buckets":[{"bucketId":"b","displayName":"Monthly","window":"monthly","remainingFraction":0.8}]}]}`
+	var handler *Handler
+	client, baseURL, repo := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/v8/management/credentials":
+			io.WriteString(w, `{"files":[{"name":"copilot-plugin.json","auth_index":"copilot-plugin","type":"copilot","provider":"copilot","runtime_only":true,"supports_quota":true,"quota_plugin_id":"copilot-quota-plugin"}]}`)
+		case r.URL.Path == "/v8/management/credentials/download":
+			mu.Lock()
+			downloadCalls++
+			mu.Unlock()
+			w.WriteHeader(http.StatusForbidden)
+		case r.URL.Path == "/v8/management/requests/api-call":
+			mu.Lock()
+			apiCalls++
+			mu.Unlock()
+			w.WriteHeader(http.StatusForbidden)
+		case r.URL.Path == "/v8/management/routing/cooldown/reset":
+			mu.Lock()
+			resetCalls++
+			mu.Unlock()
+			io.WriteString(w, `{"status":"ok"}`)
+		case r.URL.Path == "/v8/management/plugins/copilot-quota-plugin/quota":
+			mu.Lock()
+			pluginCalls++
+			payload := pluginPayload
+			mu.Unlock()
+			io.WriteString(w, payload)
+		default:
+			io.WriteString(w, `{}`)
+		}
+	}, func(h *Handler) { handler = h })
+
+	// Seed credential-wide cooldown evidence to confirm that plugin-hosted
+	// Copilot refreshes evaluate multi-group pools independently (Group A 0%,
+	// Group B 80% -> warning) while never triggering automatic CPA cooldown clears.
+	now := handler.now().UTC()
+	credCooldown := fmt.Sprintf(`{"timestamp":%q,"auth_index":"copilot-plugin","auth_status":{"quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":%q,"backoff_level":2}}}`,
+		now.Format(time.RFC3339), now.Add(10*time.Minute).Format(time.RFC3339))
+	if err := repo.CaptureErrorEvent(ctx, "default", credCooldown, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Background auto-refresh reads plugin-hosted Copilot via CPA plugin endpoint.
+	round, err := handler.runQuotaAutoRefreshRound(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if round.Refreshed != 1 {
+		t.Fatalf("expected plugin-hosted Copilot to auto-refresh, got round=%+v", round)
+	}
+
+	// 2. Manual HTTP refresh uses plugin endpoint without credential-download audit.
+	resp, err := client.Post(baseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"copilot-plugin"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("plugin-hosted Copilot HTTP refresh status=%d", resp.StatusCode)
+	}
+
+	// 3. Post-verify refresh also uses plugin endpoint for plugin-hosted Copilot.
+	verifyReq := httptest.NewRequest(http.MethodPost, "/api/v1/management/auth-files/verify", nil)
+	handler.refreshQuotaAfterVerify(verifyReq, management.AuthFile{
+		Name: "copilot-plugin.json", AuthIndex: "copilot-plugin", Type: "copilot", Provider: "copilot",
+		RuntimeOnly: true, SupportsQuota: true, QuotaPluginID: "copilot-quota-plugin",
+	}, 2*time.Second)
+
+	mu.Lock()
+	gotPlugin, gotDownloads, gotAPI, gotResets := pluginCalls, downloadCalls, apiCalls, resetCalls
+	mu.Unlock()
+	if gotPlugin != 3 || gotDownloads != 0 || gotAPI != 0 || gotResets != 0 {
+		t.Fatalf("pluginCalls=%d downloadCalls=%d apiCalls=%d resetCalls=%d, want 3/0/0/0", gotPlugin, gotDownloads, gotAPI, gotResets)
+	}
+	hasCopilotCooldown, err := repo.HasCooldownEvidence(ctx, "copilot-plugin")
+	if err != nil || !hasCopilotCooldown {
+		t.Fatalf("expected plugin-hosted Copilot cooldown evidence to stay intact without automatic clear: hasEvidence=%t err=%v", hasCopilotCooldown, err)
+	}
+
+	// Verify stored snapshot readback preserves independent_pools warning status
+	// with only Group A marked exhausted (after clearing local test cooldown evidence).
+	if err := repo.ClearCooldownEvidence(ctx, "copilot-plugin"); err != nil {
+		t.Fatal(err)
+	}
+	overviewResp, overviewBody := getJSON(t, client, baseURL+"/omc/api/v1/management/quota")
+	if overviewResp.StatusCode != http.StatusOK {
+		t.Fatalf("quota overview status=%d body=%s", overviewResp.StatusCode, overviewBody)
+	}
+	var overview struct {
+		Quotas []struct {
+			AuthIndex      string   `json:"auth_index"`
+			Status         string   `json:"status"`
+			ExhaustedPools []string `json:"exhausted_pools"`
+		} `json:"quotas"`
+	}
+	if err := json.Unmarshal(overviewBody, &overview); err != nil {
+		t.Fatal(err)
+	}
+	if len(overview.Quotas) != 1 || overview.Quotas[0].Status != "warning" || !slices.Equal(overview.Quotas[0].ExhaustedPools, []string{"Group A"}) {
+		t.Fatalf("expected stored plugin Copilot snapshot to evaluate as warning with ExhaustedPools=[Group A], got %+v", overview.Quotas)
+	}
+
+	events, err := repo.ListAuditEvents(ctx, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.Action == "quota.refresh" && event.TargetID == "copilot-plugin" && event.Details["upstream_action"] == "quota_read" {
+			t.Fatalf("plugin-hosted Copilot must not emit credential-download audit: %+v", event)
+		}
+	}
+
+	// 4. Bare SupportsQuota=true or declarative-only QuotaProbe on Copilot (no
+	// QuotaProvider/QuotaPluginID) stays on the audited built-in path and off auto-refresh.
+	for _, builtInCopilot := range []management.AuthFile{
+		{Name: "copilot.json", AuthIndex: "copilot-bare", Type: "copilot", Provider: "copilot", SupportsQuota: true},
+		{Name: "copilot.json", AuthIndex: "copilot-probe", Type: "copilot", Provider: "copilot", SupportsQuota: true, QuotaProbe: json.RawMessage(`{"kind":"declarative"}`)},
+	} {
+		if action := quotaCredentialActionForFile(builtInCopilot); action == "" {
+			t.Fatalf("built-in Copilot %q must remain gated by credential-download audit", builtInCopilot.AuthIndex)
+		}
+		if quota.IsAutoRefreshFile(builtInCopilot) {
+			t.Fatalf("built-in Copilot %q must stay excluded from auto-refresh", builtInCopilot.AuthIndex)
+		}
+	}
+
+	// 5. Copilot identity fingerprint keeps 4-field stability when Label is empty
+	// and isolates replacements whenever Label is present or changes.
+	_, bareCopilotID := credentialAutoPauseIdentity(management.AuthFile{ID: "same-id", Type: "copilot", Provider: "copilot"})
+	_, bareCodexID := credentialAutoPauseIdentity(management.AuthFile{ID: "same-id", Type: "codex", Provider: "codex"})
+	_, aliceCopilotID := credentialAutoPauseIdentity(management.AuthFile{ID: "same-id", Type: "copilot", Provider: "copilot", Label: "octoalice"})
+	_, bobCopilotID := credentialAutoPauseIdentity(management.AuthFile{ID: "same-id", Type: "copilot", Provider: "copilot", Label: "octobob"})
+	if bareCopilotID == "" || bareCopilotID != bareCodexID {
+		t.Fatalf("empty-label Copilot fingerprint must match 4-field legacy fingerprint: copilot=%q codex=%q", bareCopilotID, bareCodexID)
+	}
+	if aliceCopilotID == bareCopilotID || aliceCopilotID == bobCopilotID {
+		t.Fatalf("labeled Copilot fingerprints must distinguish empty and different labels: bare=%q alice=%q bob=%q", bareCopilotID, aliceCopilotID, bobCopilotID)
+	}
+
+	// 6. Plugin quota read re-verifies live CPA credential identity before
+	// returning or persisting a snapshot; if auth_index was swapped during
+	// fetchPluginQuota, the reading fails closed with 0 persisted snapshots.
+	t.Run("plugin quota read withholds snapshot when auth_index is replaced during fetch", func(t *testing.T) {
+		var swapMu sync.Mutex
+		liveLabel := "octoalice"
+		swapDuringFetch := true
+		swapClient, swapBaseURL, swapRepo := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				swapMu.Lock()
+				label := liveLabel
+				swapMu.Unlock()
+				fmt.Fprintf(w, `{"files":[{"name":"copilot-plugin.json","auth_index":"copilot-swap","type":"copilot","provider":"copilot","label":%q,"runtime_only":true,"supports_quota":true,"quota_plugin_id":"copilot-quota-plugin"}]}`, label)
+			case "/v8/management/plugins/copilot-quota-plugin/quota":
+				swapMu.Lock()
+				if swapDuringFetch {
+					liveLabel = "octobob"
+				}
+				swapMu.Unlock()
+				io.WriteString(w, `{"groups":[{"displayName":"Alpha · Fast","buckets":[{"bucketId":"a","displayName":"Monthly","window":"monthly","remainingFraction":0}]},{"displayName":"Alpha · Slow","buckets":[{"bucketId":"b","displayName":"Monthly","window":"monthly","remainingFraction":0.8}]}]}`)
+			default:
+				io.WriteString(w, `{}`)
+			}
+		})
+
+		resp, err := swapClient.Post(swapBaseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"copilot-swap"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var swappedReading QuotaSingleRefreshResponseDTO
+		_ = json.NewDecoder(resp.Body).Decode(&swappedReading)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || swappedReading.Quota == nil || swappedReading.Quota.Status != "error" || len(swappedReading.Quota.Windows) != 0 || !strings.Contains(swappedReading.Quota.Error, "plugin quota credential changed during refresh") {
+			t.Fatalf("expected swapped plugin refresh to withhold reading, code=%d reading=%+v", resp.StatusCode, swappedReading.Quota)
+		}
+		snaps, err := swapRepo.GetLatestQuotaSnapshots(ctx, []string{"copilot-swap"})
+		if err != nil || len(snaps) != 0 {
+			t.Fatalf("expected 0 snapshots persisted for swapped plugin read, got %+v err=%v", snaps, err)
+		}
+
+		// Control case: no swap during fetch -> succeeds and persists snapshot.
+		swapMu.Lock()
+		swapDuringFetch = false
+		swapMu.Unlock()
+		okResp, err := swapClient.Post(swapBaseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"copilot-swap"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var okReading QuotaSingleRefreshResponseDTO
+		_ = json.NewDecoder(okResp.Body).Decode(&okReading)
+		okResp.Body.Close()
+		if okResp.StatusCode != http.StatusOK || okReading.Quota == nil || okReading.Quota.Status != "warning" || !slices.Equal(okReading.Quota.ExhaustedPools, []string{"Alpha · Fast"}) {
+			t.Fatalf("control plugin refresh failed: code=%d reading=%+v", okResp.StatusCode, okReading.Quota)
+		}
+		snaps, err = swapRepo.GetLatestQuotaSnapshots(ctx, []string{"copilot-swap"})
+		if err != nil || len(snaps) != 1 {
+			t.Fatalf("expected 1 snapshot persisted on unchanged control read, got %+v err=%v", snaps, err)
+		}
+	})
+
+	// 7. Copilot with QuotaProvider hint (no QuotaPluginID) resolves dynamically
+	// against CPA's live plugin catalog across manual refresh and auto-refresh:
+	//   - unmatched hint (even with QuotaProbe): audited built-in manual read succeeds,
+	//     automatic refresh refuses with 0 token downloads;
+	//   - transient /v8/management/plugins 500: both manual & auto fail closed with 0 downloads;
+	//   - matching registered quota plugin: uses plugin endpoint with 0 downloads & no download audit.
+	t.Run("copilot quota_provider hint resolves live plugin catalog across manual and auto refresh", func(t *testing.T) {
+		var mu sync.Mutex
+		pluginMode := "empty" // "empty" | "error" | "matched"
+		downloads := 0
+		pluginQuotaCalls := 0
+		cpaServer := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				io.WriteString(w, `{"files":[{"name":"copilot-hint.json","auth_index":"copilot-hint","type":"copilot","provider":"copilot","label":"octoalice","supports_quota":true,"quota_provider":"copilot","quota_probe":{"kind":"declarative"}}]}`)
+			case "/v8/management/plugins":
+				mu.Lock()
+				mode := pluginMode
+				mu.Unlock()
+				switch mode {
+				case "error":
+					w.WriteHeader(http.StatusInternalServerError)
+					io.WriteString(w, `{"error":"plugins unavailable","internal_path":"/srv/private/plugins/config.yaml"}`)
+				case "matched":
+					io.WriteString(w, `{"plugins":[{"id":"copilot-quota-plugin","registered":true,"enabled":true,"supports_quota":true,"quota_provider":"copilot"}]}`)
+				default:
+					io.WriteString(w, `{"plugins":[]}`)
+				}
+			case "/v8/management/plugins/copilot-quota-plugin/quota":
+				mu.Lock()
+				pluginQuotaCalls++
+				mu.Unlock()
+				io.WriteString(w, `{"groups":[{"displayName":"Copilot","buckets":[{"bucketId":"premium","displayName":"Premium","window":"monthly","remainingFraction":0.6}]}]}`)
+			case "/v8/management/credentials/download":
+				mu.Lock()
+				downloads++
+				mu.Unlock()
+				io.WriteString(w, `{"type":"copilot","username":"octoalice","refresh_token":"private-github"}`)
+			case "/v8/management/requests/api-call":
+				io.WriteString(w, `{"status_code":200,"body":{"login":"octoalice","copilot_plan":"pro","quota_snapshots":{"premium_interactions":{"percent_remaining":70}}}}`)
+			default:
+				io.WriteString(w, `{}`)
+			}
+		}))
+		t.Cleanup(cpaServer.Close)
+
+		fixture := newProviderTestFixture(t)
+		handler := fixture.handler
+		pointPlaygroundAt(t, handler, cpaServer.URL)
+		mgmtClient, err := handler.capabilityClient(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hintFile := management.AuthFile{
+			Name: "copilot-hint.json", AuthIndex: "copilot-hint", Type: "copilot", Provider: "copilot",
+			Label: "octoalice", SupportsQuota: true, QuotaProvider: "copilot", QuotaProbe: json.RawMessage(`{"kind":"declarative"}`),
+		}
+
+		// (a) Unmatched hint: auto-refresh refuses with 0 downloads; manual refresh
+		// writes fail-closed credential-read attempt+outcome audits and succeeds via built-in reader.
+		if _, err := handler.refreshAutomaticQuotaReading(ctx, handler.newQuotaService(mgmtClient), hintFile, nil); err == nil {
+			t.Fatal("expected auto-refresh to refuse Copilot with unmatched quota_provider hint")
+		}
+		if round, err := handler.runQuotaAutoRefreshRound(ctx); err != nil || round.Refreshed != 0 {
+			t.Fatalf("expected auto-refresh round to skip unmatched Copilot hint, round=%+v err=%v", round, err)
+		}
+		mu.Lock()
+		gotDownloads := downloads
+		mu.Unlock()
+		if gotDownloads != 0 {
+			t.Fatalf("auto-refresh downloaded token on unmatched Copilot hint: %d", gotDownloads)
+		}
+
+		req := httptest.NewRequest(http.MethodPost, "/api/management/quota/refresh", bytes.NewBufferString(`{"auth_index":"copilot-hint"}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.refreshCredentialQuota(rec, req)
+		var manualResp QuotaSingleRefreshResponseDTO
+		_ = json.Unmarshal(rec.Body.Bytes(), &manualResp)
+		if rec.Code != http.StatusOK || manualResp.Quota == nil || manualResp.Quota.Status != "healthy" || len(manualResp.Quota.Windows) != 1 || manualResp.Quota.Windows[0].ID != "copilot_premium" {
+			t.Fatalf("expected manual refresh of unmatched Copilot hint to succeed via audited built-in reader, code=%d body=%s", rec.Code, rec.Body.String())
+		}
+		events, err := handler.repo.ListAuditEvents(ctx, 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sawAttempt, sawSuccess := false, false
+		for _, ev := range events {
+			if ev.Action == "quota.refresh" && ev.TargetID == "copilot-hint" {
+				if ev.Result == "attempt" && ev.Details["upstream_action"] == "quota_read" {
+					sawAttempt = true
+				}
+				if ev.Result == "success" {
+					sawSuccess = true
+				}
+			}
+		}
+		if !sawAttempt || !sawSuccess {
+			t.Fatalf("expected fail-closed quota_read attempt and success audits on manual fallback, events=%+v", events)
+		}
+
+		// (b) Transient /v8/management/plugins 500 with internal diagnostic body:
+		//     fail closed with 0 downloads across auto-refresh, single refresh,
+		//     batch JSON, and batch SSE without leaking raw upstream diagnostics
+		//     into HTTP responses or persisted last_refresh.error.
+		const secretDiagnostic = "/srv/private/plugins/config.yaml"
+		mu.Lock()
+		pluginMode = "error"
+		downloads = 0
+		mu.Unlock()
+		if _, err := handler.refreshAutomaticQuotaReading(ctx, handler.newQuotaService(mgmtClient), hintFile, nil); err == nil {
+			t.Fatal("expected auto-refresh to fail closed on transient plugins 500")
+		} else if err.Error() != "failed to verify plugin quota route" || strings.Contains(err.Error(), secretDiagnostic) {
+			t.Fatalf("auto-refresh error leaked raw upstream text: %q", err.Error())
+		}
+
+		// 1) Single refresh JSON
+		errReq := httptest.NewRequest(http.MethodPost, "/api/management/quota/refresh", bytes.NewBufferString(`{"auth_index":"copilot-hint"}`))
+		errReq.Header.Set("Content-Type", "application/json")
+		errRec := httptest.NewRecorder()
+		handler.refreshCredentialQuota(errRec, errReq)
+		if strings.Contains(errRec.Body.String(), secretDiagnostic) {
+			t.Fatalf("single refresh response leaked internal diagnostic: %s", errRec.Body.String())
+		}
+		var errResp QuotaSingleRefreshResponseDTO
+		_ = json.Unmarshal(errRec.Body.Bytes(), &errResp)
+		if errResp.Quota == nil || errResp.Quota.Error != "failed to verify plugin quota route" {
+			t.Fatalf("single refresh must expose fixed public error, got %+v", errResp.Quota)
+		}
+
+		// 2) Batch JSON
+		batchReq := httptest.NewRequest(http.MethodPost, "/api/management/quota/refresh", bytes.NewBufferString(`{"auth_indexes":["copilot-hint"]}`))
+		batchReq.Header.Set("Content-Type", "application/json")
+		batchRec := httptest.NewRecorder()
+		handler.refreshCredentialQuota(batchRec, batchReq)
+		if strings.Contains(batchRec.Body.String(), secretDiagnostic) {
+			t.Fatalf("batch JSON response leaked internal diagnostic: %s", batchRec.Body.String())
+		}
+		var batchResp QuotaBatchRefreshResponseDTO
+		_ = json.Unmarshal(batchRec.Body.Bytes(), &batchResp)
+		if len(batchResp.Quotas) != 1 || batchResp.Quotas[0].Error != "failed to verify plugin quota route" {
+			t.Fatalf("batch JSON must expose fixed public error, got %+v", batchResp.Quotas)
+		}
+
+		// 3) Batch SSE
+		sseReq := httptest.NewRequest(http.MethodPost, "/api/management/quota/refresh", bytes.NewBufferString(`{"auth_indexes":["copilot-hint"]}`))
+		sseReq.Header.Set("Content-Type", "application/json")
+		sseReq.Header.Set("Accept", "text/event-stream")
+		sseRec := httptest.NewRecorder()
+		handler.refreshCredentialQuota(sseRec, sseReq)
+		sseBody := sseRec.Body.String()
+		if strings.Contains(sseBody, secretDiagnostic) || !strings.Contains(sseBody, `"error":"failed to verify plugin quota route"`) {
+			t.Fatalf("batch SSE response leaked diagnostics or missed fixed error: %s", sseBody)
+		}
+
+		// Verify persisted last_refresh.error and overview DTO are equally sanitized and 0 downloads occurred.
+		attempts, err := handler.repo.GetQuotaRefreshAttempts(ctx, []string{"copilot-hint"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if attempt, ok := attempts["copilot-hint"]; !ok || attempt.Error != "failed to verify plugin quota route" || strings.Contains(attempt.Error, secretDiagnostic) {
+			t.Fatalf("persisted last_refresh.error must be fixed public message, got %+v", attempts)
+		}
+		overview, err := handler.buildQuotaOverview(ctx, mgmtClient)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(overview.Quotas) != 1 || overview.Quotas[0].LastRefresh == nil || overview.Quotas[0].LastRefresh.Error != "failed to verify plugin quota route" {
+			t.Fatalf("overview last_refresh.error must be fixed public message, got %+v", overview.Quotas)
+		}
+		mu.Lock()
+		gotDownloads = downloads
+		mu.Unlock()
+		if gotDownloads != 0 {
+			t.Fatalf("transient plugins 500 must perform 0 downloads, got %d", gotDownloads)
+		}
+
+		// (c) Matching registered quota plugin: routes through plugin endpoint with 0 downloads.
+		mu.Lock()
+		pluginMode = "matched"
+		downloads = 0
+		pluginQuotaCalls = 0
+		mu.Unlock()
+		matchReq := httptest.NewRequest(http.MethodPost, "/api/management/quota/refresh", bytes.NewBufferString(`{"auth_index":"copilot-hint"}`))
+		matchReq.Header.Set("Content-Type", "application/json")
+		matchRec := httptest.NewRecorder()
+		handler.refreshCredentialQuota(matchRec, matchReq)
+		var matchResp QuotaSingleRefreshResponseDTO
+		_ = json.Unmarshal(matchRec.Body.Bytes(), &matchResp)
+		mu.Lock()
+		gotDownloads = downloads
+		gotPluginCalls := pluginQuotaCalls
+		mu.Unlock()
+		if matchRec.Code != http.StatusOK || gotDownloads != 0 || gotPluginCalls != 1 || matchResp.Quota == nil || matchResp.Quota.Status != "healthy" {
+			t.Fatalf("matched plugin Copilot hint must use plugin endpoint with 0 downloads: code=%d downloads=%d pluginCalls=%d reading=%+v", matchRec.Code, gotDownloads, gotPluginCalls, matchResp.Quota)
+		}
+	})
+
+	// 8. Automatic cooldown release on eligible providers (e.g. Codex) must fail
+	// closed when the pre-reset attempt audit cannot be written, without breaking
+	// the quota reading itself.
+	t.Run("automatic cooldown clear skips CPA reset when pre-write audit fails", func(t *testing.T) {
+		var resetMu sync.Mutex
+		codexResets := 0
+		var codexHandler *Handler
+		codexClient, codexBaseURL, codexRepo := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				io.WriteString(w, `{"files":[{"name":"codex.json","auth_index":"codex-cool","type":"codex","provider":"codex"}]}`)
+			case "/v8/management/requests/api-call":
+				io.WriteString(w, `{"status_code":200,"body":{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":18000,"reset_at":1900000000}}}}`)
+			case "/v8/management/routing/cooldown/reset":
+				resetMu.Lock()
+				codexResets++
+				resetMu.Unlock()
+				io.WriteString(w, `{"status":"ok"}`)
+			default:
+				io.WriteString(w, `{}`)
+			}
+		}, func(h *Handler) { codexHandler = h })
+
+		cNow := codexHandler.now().UTC()
+		cCooldown := fmt.Sprintf(`{"timestamp":%q,"auth_index":"codex-cool","auth_status":{"quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":%q,"backoff_level":1}}}`,
+			cNow.Format(time.RFC3339), cNow.Add(10*time.Minute).Format(time.RFC3339))
+		if err := codexRepo.CaptureErrorEvent(ctx, "default", cCooldown, cNow); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := codexRepo.SQL().Exec(`CREATE TRIGGER reject_auto_cooldown_attempt BEFORE INSERT ON audit_events
+			WHEN NEW.action = 'quota.clear_cooldown.automatic' AND NEW.target_id = 'codex-cool' AND NEW.result = 'attempt'
+			BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`); err != nil {
+			t.Fatal(err)
+		}
+
+		resp, err := codexClient.Post(codexBaseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"codex-cool"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var readBody QuotaSingleRefreshResponseDTO
+		_ = json.NewDecoder(resp.Body).Decode(&readBody)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || readBody.Quota == nil || len(readBody.Quota.Windows) == 0 {
+			t.Fatalf("quota reading must still succeed when automatic cooldown audit fails: code=%d body=%+v", resp.StatusCode, readBody.Quota)
+		}
+		resetMu.Lock()
+		gotBefore := codexResets
+		resetMu.Unlock()
+		if gotBefore != 0 {
+			t.Fatalf("expected 0 CPA cooldown resets when pre-write audit failed, got %d", gotBefore)
+		}
+		hasEv, err := codexRepo.HasCooldownEvidence(ctx, "codex-cool")
+		if err != nil || !hasEv {
+			t.Fatalf("expected local cooldown evidence to remain intact when audit failed: hasEv=%t err=%v", hasEv, err)
+		}
+
+		// Dropping the trigger allows the next refresh to audit attempt+outcome and clear cooldown.
+		if _, err := codexRepo.SQL().Exec(`DROP TRIGGER reject_auto_cooldown_attempt`); err != nil {
+			t.Fatal(err)
+		}
+		resp2, err := codexClient.Post(codexBaseURL+"/omc/api/v1/management/quota/refresh", "application/json", bytes.NewBufferString(`{"auth_index":"codex-cool"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp2.Body.Close()
+		if resp2.StatusCode != http.StatusOK {
+			t.Fatalf("recovery refresh status=%d, want 200", resp2.StatusCode)
+		}
+		resetMu.Lock()
+		gotAfter := codexResets
+		resetMu.Unlock()
+		if gotAfter != 1 {
+			t.Fatalf("expected 1 CPA cooldown reset after audit recovered, got %d", gotAfter)
+		}
+		hasEv, err = codexRepo.HasCooldownEvidence(ctx, "codex-cool")
+		if err != nil || hasEv {
+			t.Fatalf("expected local cooldown evidence cleared after audited reset: hasEv=%t err=%v", hasEv, err)
+		}
+		auditEvents, err := codexRepo.ListAuditEvents(ctx, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sawAttempt, sawSuccess bool
+		for _, ev := range auditEvents {
+			if ev.Action == "quota.clear_cooldown.automatic" && ev.TargetID == "codex-cool" {
+				if ev.Result == "attempt" {
+					sawAttempt = true
+				}
+				if ev.Result == "success" {
+					sawSuccess = true
+				}
+			}
+		}
+		if !sawAttempt || !sawSuccess {
+			t.Fatalf("expected both attempt and success audit events for automatic cooldown clear, attempt=%t success=%t", sawAttempt, sawSuccess)
+		}
+	})
+}
+
 func TestManagementQuotaEndpoints(t *testing.T) {
 	t.Parallel()
 	const managementKey = "management-secret"
@@ -644,7 +1452,7 @@ func TestQuotaSnapshotRoundTripsResetGrants(t *testing.T) {
 	if err := handler.persistNormalizedQuotaSnapshot(ctx, persisted); err != nil {
 		t.Fatalf("persist snapshot: %v", err)
 	}
-	restored := handler.loadPriorNormalizedQuota(ctx, "claude-idx-9")
+	restored := handler.loadPriorNormalizedQuota(ctx, management.AuthFile{AuthIndex: "claude-idx-9", Type: "claude"})
 	if restored == nil {
 		t.Fatal("snapshot missing after persist")
 	}
@@ -736,7 +1544,7 @@ func TestQuotaSnapshotRoundTripsPlanLabelsWithoutRewritingHistory(t *testing.T) 
 			if err := handler.persistNormalizedQuotaSnapshot(ctx, current); err != nil {
 				t.Fatal(err)
 			}
-			restored := handler.loadPriorNormalizedQuota(ctx, prior.AuthIndex)
+			restored := handler.loadPriorNormalizedQuota(ctx, management.AuthFile{AuthIndex: prior.AuthIndex, Type: test.provider})
 			if restored == nil || restored.Plan == nil || restored.Plan.PlanType != test.planType || restored.Plan.PlanLabel != test.label || restored.Plan.Tier != test.tier {
 				t.Fatalf("plan was not preserved: %+v", restored)
 			}

@@ -3,6 +3,7 @@
     {
       "id": "ag_Gemini Models_gem-5h",
       "label": "Gemini Models · 5小时限制 (5-Hour)",
+      "group": "Gemini Models",
       "scope": "group",
       "used_percent": 0,
       "remaining_percent": 100,
@@ -17,6 +18,7 @@
     {
       "id": "ag_Gemini Models_gem-week",
       "label": "Gemini Models · 每周限制 (Weekly)",
+      "group": "Gemini Models",
       "scope": "group",
       "used_percent": 49,
       "remaining_percent": 51,
@@ -31,6 +33,7 @@
     {
       "id": "ag_Claude and GPT models_ag-5h",
       "label": "Claude and GPT models · 5小时限制 (5-Hour)",
+      "group": "Claude and GPT models",
       "scope": "group",
       "used_percent": 0,
       "remaining_percent": 100,
@@ -46,6 +49,7 @@
     {
       "id": "ag_Claude and GPT models_ag-week",
       "label": "Claude and GPT models · 每周限制 (Weekly)",
+      "group": "Claude and GPT models",
       "scope": "group",
       "used_percent": 0,
       "remaining_percent": 100,

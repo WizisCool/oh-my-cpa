@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 )
 
 func TestParseAutoRefreshSettingsIsStrict(t *testing.T) {
@@ -113,6 +115,12 @@ func TestAutoRefreshTrigger(t *testing.T) {
 		{"unsupported provider", both, func() AutoRefreshCandidate { c := read(31*minute, 2*minute); c.IsSupported = false; return c }(), AutoRefreshTriggerNone},
 		{"meta is never read on its own", both, func() AutoRefreshCandidate { c := read(31*minute, 2*minute); c.Provider = "meta"; return c }(), AutoRefreshTriggerNone},
 		{"copilot requires a manual read", both, func() AutoRefreshCandidate { c := read(31*minute, 2*minute); c.Provider = "copilot"; return c }(), AutoRefreshTriggerNone},
+		{"plugin-hosted copilot stays eligible for automatic read", both, func() AutoRefreshCandidate {
+			c := read(31*minute, 2*minute)
+			c.Provider = "copilot"
+			c.IsPluginQuota = true
+			return c
+		}(), AutoRefreshTriggerReset},
 		{"failed reset attempt is not repeated", both, func() AutoRefreshCandidate {
 			c := read(3*60*minute, 2*minute)
 			c.LastAttemptAtMS = nowMS - minute/2
@@ -288,5 +296,67 @@ func TestWindowResetTimesSkipsUnstatedResets(t *testing.T) {
 	got := WindowResetTimes([]QuotaWindow{{ID: "a", ResetAtMS: &reset}, {ID: "b"}, {ID: "c", ResetAtMS: &zero}})
 	if len(got) != 1 || got[0] != reset {
 		t.Fatalf("resets = %v, want [42]", got)
+	}
+}
+
+func TestIsAutoRefreshFile(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		file management.AuthFile
+		want bool
+	}{
+		{"built-in codex", management.AuthFile{Type: "codex"}, true},
+		{"built-in meta", management.AuthFile{Type: "meta"}, false},
+		{"built-in meta with plugin flag still stays manual", management.AuthFile{Type: "meta", SupportsQuota: true, QuotaProvider: "meta"}, false},
+		{"built-in copilot", management.AuthFile{Type: "copilot"}, false},
+		{"bare supports_quota copilot stays manual", management.AuthFile{Type: "copilot", SupportsQuota: true}, false},
+		{"plugin-hosted copilot", management.AuthFile{Type: "copilot", SupportsQuota: true, QuotaProvider: "copilot"}, true},
+		{"plugin-id copilot", management.AuthFile{Type: "copilot", QuotaPluginID: "copilot-quota"}, true},
+	}
+	for _, tc := range cases {
+		if got := IsAutoRefreshFile(tc.file); got != tc.want {
+			t.Errorf("%s: IsAutoRefreshFile = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestAutoRefreshTriggerPrioritizesExpiredCooldownForCopilot(t *testing.T) {
+	t.Parallel()
+	settings := DefaultAutoRefreshSettings()
+	now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC).UnixMilli()
+	overdueReset := now - (5 * time.Minute).Milliseconds()
+	observed := now - (10 * time.Minute).Milliseconds()
+	expiredCooldown := now - (2 * time.Minute).Milliseconds()
+
+	// Plugin-hosted Copilot with BOTH an overdue window reset and an expired
+	// cooldown clears the expired cooldown first (Copilot reads skip automatic
+	// capacity-restored cooldown clears).
+	copilotCandidate := AutoRefreshCandidate{
+		Provider:                  "copilot",
+		IsPluginQuota:             true,
+		IsSupported:               true,
+		LastObservedAtMS:          observed,
+		ResetAtMS:                 []int64{overdueReset},
+		ActiveCooldownExpiredAtMS: expiredCooldown,
+	}
+	if got := AutoRefreshTrigger(settings, copilotCandidate, now); got != AutoRefreshTriggerCooldownExpired {
+		t.Fatalf("plugin Copilot with overdue reset + expired cooldown: got %q, want %q", got, AutoRefreshTriggerCooldownExpired)
+	}
+
+	// Once a failed clear enters backoff, the plugin reset read still proceeds.
+	copilotCandidate.LastClearAttemptAtMS = now - time.Minute.Milliseconds()
+	if got := AutoRefreshTrigger(settings, copilotCandidate, now); got != AutoRefreshTriggerReset {
+		t.Fatalf("plugin Copilot with backed-off cooldown clear: got %q, want %q", got, AutoRefreshTriggerReset)
+	}
+
+	// Non-Copilot providers keep prioritizing reset reads because a restored read
+	// releases the cooldown as well.
+	codexCandidate := copilotCandidate
+	codexCandidate.Provider = "codex"
+	codexCandidate.IsPluginQuota = false
+	codexCandidate.LastClearAttemptAtMS = 0
+	if got := AutoRefreshTrigger(settings, codexCandidate, now); got != AutoRefreshTriggerReset {
+		t.Fatalf("codex with overdue reset + expired cooldown: got %q, want %q", got, AutoRefreshTriggerReset)
 	}
 }

@@ -29,6 +29,7 @@
     {
       "id": "ag_Harbor_bucket_0_0",
       "label": "Harbor · 5小时限制 (5-Hour)",
+      "group": "Harbor",
       "scope": "group",
       "used_percent": 20,
       "remaining_percent": 80,
@@ -38,6 +39,7 @@
     {
       "id": "ag_Harbor_bucket_0_1",
       "label": "Harbor · Gift",
+      "group": "Harbor",
       "scope": "group",
       "used_percent": 60,
       "remaining_percent": 40,

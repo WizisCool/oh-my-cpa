@@ -360,4 +360,16 @@ func TestValidateTask(t *testing.T) {
 	if err := ValidateTask(TaskInput{Provider: "codex", AuthIndex: "auth-1", Trigger: Trigger{Kind: "every", Hours: 0, Anchor: "2026-04-12T00:00:00Z"}}); err == nil {
 		t.Fatal("expected invalid interval hours error")
 	}
+	if err := ValidateTask(TaskInput{Provider: "copilot", AuthIndex: "auth-1", Trigger: Trigger{Kind: "window", Window: "copilot_premium"}}); err == nil {
+		t.Fatal("expected display-only copilot_premium window to be rejected")
+	}
+	if err := ValidateTask(TaskInput{Provider: "copilot", AuthIndex: "auth-1", Trigger: Trigger{Kind: "window", Window: "ag_Copilot_premium"}}); err == nil {
+		t.Fatal("expected all copilot window warmup tasks (including plugin windows) to be rejected")
+	}
+	if err := ValidateTaskStructure(TaskInput{Provider: "copilot", AuthIndex: "auth-1", Trigger: Trigger{Kind: "window", Window: "ag_Copilot_premium"}}); err != nil {
+		t.Fatalf("ValidateTaskStructure must allow legacy copilot window shape for pure disable, got %v", err)
+	}
+	if err := ValidateTask(TaskInput{Provider: "copilot", AuthIndex: "auth-1", Trigger: Trigger{Kind: "daily", Time: "09:00", TimeZone: "UTC"}}); err != nil {
+		t.Fatalf("expected non-window daily copilot trigger to remain valid, got %v", err)
+	}
 }

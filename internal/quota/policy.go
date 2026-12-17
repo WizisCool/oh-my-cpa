@@ -55,16 +55,30 @@ var quotaEvaluationPolicies = []QuotaEvaluationPolicy{
 		PoolOf:   GroupScopeQuotaPool,
 		// Keep independent-pool evaluation only for stored legacy per-model
 		// group readings until a refresh replaces them with the pooled monthly window.
-		Matches: hasOnlyLegacyGroupWindows,
+		Matches: hasOnlyGroupWindows,
+	},
+	{
+		Provider: "copilot",
+		Mode:     QuotaPoolModeIndependentPools,
+		PoolOf:   GroupScopeQuotaPool,
+		// Plugin-hosted Copilot credentials emit grouped pools via parseGroupedQuota
+		// (Scope == "group"), whereas built-in Copilot emits only the display-only
+		// standard Premium window. Evaluating grouped Copilot pools independently
+		// prevents exhausting one model group from marking healthy groups exhausted
+		// or blocking cooldown recovery while another pool still has capacity.
+		Matches: hasOnlyGroupWindows,
 	},
 }
 
-func hasOnlyLegacyGroupWindows(q *NormalizedQuota) bool {
+func hasOnlyGroupWindows(q *NormalizedQuota) bool {
 	if q == nil {
 		return false
 	}
 	hasGroup := false
 	for _, w := range q.Windows {
+		if w.IsDisplayOnly {
+			continue
+		}
 		scope := strings.ToLower(strings.TrimSpace(w.Scope))
 		if scope == "standard" {
 			return false
@@ -81,11 +95,13 @@ func hasOnlyLegacyGroupWindows(q *NormalizedQuota) bool {
 func GroupScopeQuotaPool(window QuotaWindow) (key, label string) {
 	switch strings.ToLower(strings.TrimSpace(window.Scope)) {
 	case "group":
-		group := ""
-		if idx := strings.Index(window.Label, quotaGroupLabelSeparator); idx >= 0 {
-			group = strings.TrimSpace(window.Label[:idx])
-		} else {
-			group = strings.TrimSpace(window.Label)
+		group := strings.TrimSpace(window.Group)
+		if group == "" {
+			if idx := strings.Index(window.Label, quotaGroupLabelSeparator); idx >= 0 {
+				group = strings.TrimSpace(window.Label[:idx])
+			} else {
+				group = strings.TrimSpace(window.Label)
+			}
 		}
 		if group == "" && len(window.ModelFamilies) > 0 {
 			group = strings.Join(window.ModelFamilies, ", ")

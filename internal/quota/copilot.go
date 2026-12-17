@@ -20,6 +20,7 @@ func (s *Service) fetchCopilotQuota(ctx context.Context, file management.AuthFil
 	var credential struct {
 		Type         string `json:"type"`
 		RefreshToken string `json:"refresh_token"`
+		Username     string `json:"username"`
 	}
 	if err := s.readQuotaCredential(ctx, file, "Copilot", &credential); err != nil {
 		return nil, err
@@ -41,6 +42,7 @@ func (s *Service) fetchCopilotQuota(ctx context.Context, file management.AuthFil
 	}
 	body, err := response.NormalizedBody()
 	var payload struct {
+		Login     string `json:"login"`
 		Snapshots struct {
 			Premium *struct {
 				Unlimited        bool `json:"unlimited"`
@@ -52,6 +54,16 @@ func (s *Service) fetchCopilotQuota(ctx context.Context, file management.AuthFil
 	}
 	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(body)), "{") || json.Unmarshal(body, &payload) != nil {
 		return nil, errors.New("invalid Copilot quota response")
+	}
+	// Verify GitHub's reported login against the credential identity without ever
+	// persisting or surfacing the login string.
+	if login := strings.TrimSpace(payload.Login); login != "" {
+		if username := strings.TrimSpace(credential.Username); username != "" && !strings.EqualFold(login, username) {
+			return nil, errors.New("Copilot quota response identity mismatch")
+		}
+		if label := strings.TrimSpace(file.Label); label != "" && !strings.EqualFold(login, label) {
+			return nil, errors.New("Copilot quota response identity mismatch")
+		}
 	}
 	premium := payload.Snapshots.Premium
 	if premium == nil {

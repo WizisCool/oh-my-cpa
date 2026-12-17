@@ -396,7 +396,7 @@ func TestClaudeQuotaRereadSendsOnlyTheUsageRequest(t *testing.T) {
 	file := management.AuthFile{AuthIndex: "claude-1", Name: "claude-1.json", Type: "claude", Provider: "claude"}
 	read := func() *quota.NormalizedQuota {
 		t.Helper()
-		reading, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, "claude-1"))
+		reading, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, file))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -447,7 +447,7 @@ func TestClaudeRefusedGrantsListingNeitherPausesNorRepeats(t *testing.T) {
 	read := func(authIndex string) *quota.NormalizedQuota {
 		t.Helper()
 		file := management.AuthFile{AuthIndex: authIndex, Name: authIndex + ".json", Type: "claude", Provider: "claude"}
-		reading, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, authIndex))
+		reading, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, file))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -499,9 +499,10 @@ func TestClaudeRefusedGrantsListingNeitherPausesNorRepeats(t *testing.T) {
 	}
 	// A refresh carrying a stale prior.ResetGrantsError inside the fresh window still reflects
 	// the gate's cleared error state once it enters the provider slot.
-	stalePrior := handler.loadPriorNormalizedQuota(ctx, "claude-1")
+	claude1File := management.AuthFile{AuthIndex: "claude-1", Name: "claude-1.json", Type: "claude", Provider: "claude"}
+	stalePrior := handler.loadPriorNormalizedQuota(ctx, claude1File)
 	stalePrior.ResetGrantsError = quota.ClaudeResetGrantsErrorRateLimited
-	rechecked, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), management.AuthFile{AuthIndex: "claude-1", Name: "claude-1.json", Type: "claude", Provider: "claude"}, stalePrior)
+	rechecked, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), claude1File, stalePrior)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +522,7 @@ func TestClaudeRefusedGrantsListingNeitherPausesNorRepeats(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	restoredEmpty := handler.loadPriorNormalizedQuota(ctx, "claude-2")
+	restoredEmpty := handler.loadPriorNormalizedQuota(ctx, management.AuthFile{AuthIndex: "claude-2", Name: "claude-2.json", Type: "claude", Provider: "claude"})
 	if restoredEmpty == nil || !restoredEmpty.ResetGrantsObserved || len(restoredEmpty.ResetGrants) != 0 {
 		t.Fatalf("restored empty grants snapshot = %+v, want ResetGrantsObserved=true with 0 grants", restoredEmpty)
 	}
@@ -597,8 +598,8 @@ func TestClaudeQueuedRefreshPreservesNewestResetGrants(t *testing.T) {
 		fixture := &claudeRateLimitFixture{claudeRequests: map[string]int{}, claudeURLs: map[string]int{}, codexReads: map[string]int{}}
 		handler, client, now, clockMu := setup(t, fixture)
 
-		priorFirst := handler.loadPriorNormalizedQuota(ctx, authIndex)
-		priorQueued := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		priorFirst := handler.loadPriorNormalizedQuota(ctx, file)
+		priorQueued := handler.loadPriorNormalizedQuota(ctx, file)
 
 		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, priorFirst)
 		if err != nil {
@@ -626,7 +627,7 @@ func TestClaudeQueuedRefreshPreservesNewestResetGrants(t *testing.T) {
 			t.Fatalf("queued read grants = %+v observed=%v err=%q, want grant-1", queued.ResetGrants, queued.ResetGrantsObserved, queued.ResetGrantsError)
 		}
 
-		persisted := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		persisted := handler.loadPriorNormalizedQuota(ctx, file)
 		if persisted == nil || len(persisted.ResetGrants) != 1 || persisted.ResetGrants[0].ID != "grant-1" || !persisted.ResetGrantsObserved || persisted.ObservedAtMS != queued.ObservedAtMS {
 			t.Fatalf("persisted latest snapshot = %+v, want grant-1 at observed_at_ms=%d", persisted, queued.ObservedAtMS)
 		}
@@ -661,8 +662,8 @@ func TestClaudeQueuedRefreshPreservesNewestResetGrants(t *testing.T) {
 			}
 			handler, client, now, clockMu := setup(t, fixture)
 
-			priorFirst := handler.loadPriorNormalizedQuota(ctx, authIndex)
-			priorQueued := handler.loadPriorNormalizedQuota(ctx, authIndex)
+			priorFirst := handler.loadPriorNormalizedQuota(ctx, file)
+			priorQueued := handler.loadPriorNormalizedQuota(ctx, file)
 
 			first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, priorFirst)
 			if err != nil {
@@ -690,7 +691,7 @@ func TestClaudeQueuedRefreshPreservesNewestResetGrants(t *testing.T) {
 				t.Fatalf("queued read grants = %+v observed=%v err=%q, want observed empty list", queued.ResetGrants, queued.ResetGrantsObserved, queued.ResetGrantsError)
 			}
 
-			persisted := handler.loadPriorNormalizedQuota(ctx, authIndex)
+			persisted := handler.loadPriorNormalizedQuota(ctx, file)
 			if persisted == nil || len(persisted.ResetGrants) != 0 || !persisted.ResetGrantsObserved {
 				t.Fatalf("persisted latest snapshot = %+v, want observed empty grants list", persisted)
 			}
@@ -721,8 +722,8 @@ func TestClaudeQueuedRefreshPreservesNewestResetGrants(t *testing.T) {
 		}
 		handler, client, now, clockMu := setup(t, fixture)
 
-		priorInitial := handler.loadPriorNormalizedQuota(ctx, authIndex)
-		priorQueued := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		priorInitial := handler.loadPriorNormalizedQuota(ctx, file)
+		priorQueued := handler.loadPriorNormalizedQuota(ctx, file)
 
 		// Initial failure before any in-gate success preserves persisted old-grant and exposes error.
 		failed, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, priorInitial)
@@ -831,7 +832,7 @@ func TestClaudeQueuedRefreshPreservesNewestResetGrants(t *testing.T) {
 		handler, client, now, clockMu := setup(t, fixture)
 
 		originalFile := management.AuthFile{ID: "c1", AuthIndex: authIndex, Name: "claude-1.json", Email: "first@example.com", Type: "claude", Provider: "claude"}
-		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), originalFile, handler.loadPriorNormalizedQuota(ctx, authIndex))
+		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), originalFile, handler.loadPriorNormalizedQuota(ctx, originalFile))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -885,8 +886,8 @@ func TestClaudeQueuedRefreshPreservesNewestResetGrants(t *testing.T) {
 		// Registered after setup so LIFO cleanup unblocks the fake CPA handler before closing the server.
 		t.Cleanup(releaseFirst)
 
-		priorFirst := handler.loadPriorNormalizedQuota(ctx, authIndex)
-		priorQueued := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		priorFirst := handler.loadPriorNormalizedQuota(ctx, file)
+		priorQueued := handler.loadPriorNormalizedQuota(ctx, file)
 
 		type refreshResult struct {
 			reading *quota.NormalizedQuota
@@ -954,7 +955,7 @@ func TestClaudeQueuedRefreshPreservesNewestResetGrants(t *testing.T) {
 		if len(queuedReading.ResetGrants) != 1 || queuedReading.ResetGrants[0].ID != "grant-1" {
 			t.Fatalf("queued concurrent read grants = %+v, want grant-1", queuedReading.ResetGrants)
 		}
-		persisted := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		persisted := handler.loadPriorNormalizedQuota(ctx, file)
 		if persisted == nil || len(persisted.ResetGrants) != 1 || persisted.ResetGrants[0].ID != "grant-1" || persisted.ObservedAtMS != queuedReading.ObservedAtMS {
 			t.Fatalf("persisted snapshot after concurrent refresh = %+v, want grant-1 at observed_at_ms=%d", persisted, queuedReading.ObservedAtMS)
 		}
@@ -1251,8 +1252,8 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		}
 		handler, client, now, clockMu := setup(t, fixture)
 
-		priorFirst := handler.loadPriorNormalizedQuota(ctx, authIndex)
-		priorQueued := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		priorFirst := handler.loadPriorNormalizedQuota(ctx, file)
+		priorQueued := handler.loadPriorNormalizedQuota(ctx, file)
 
 		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, priorFirst)
 		if err != nil {
@@ -1297,7 +1298,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 			t.Fatalf("queued read usage-only fields = extra:%+v balances:%+v, want disabled extra_usage and no balances", queued.Plan.ExtraUsage, queued.Plan.Balances)
 		}
 
-		persisted := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		persisted := handler.loadPriorNormalizedQuota(ctx, file)
 		if persisted == nil || persisted.ObservedAtMS != queued.ObservedAtMS ||
 			persisted.Plan == nil || persisted.Plan.PlanType != "max" || persisted.Plan.PlanLabel != "Claude Max" || persisted.Plan.Tier != "elite" ||
 			len(persisted.Windows) != 1 || persisted.Windows[0].UsedPercent == nil || *persisted.Windows[0].UsedPercent != 45 ||
@@ -1314,7 +1315,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		*now = now.Add(time.Second)
 		clockMu.Unlock()
 
-		steady, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, authIndex))
+		steady, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, file))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1339,7 +1340,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		*now = now.Add(QUOTA_CLAUDE_PROFILE_MAX_AGE + time.Second)
 		clockMu.Unlock()
 
-		afterTTL, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, authIndex))
+		afterTTL, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, file))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1366,7 +1367,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		}
 		handler, client, now, clockMu := setup(t, fixture)
 
-		prior := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		prior := handler.loadPriorNormalizedQuota(ctx, file)
 		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, prior)
 		if err != nil {
 			t.Fatal(err)
@@ -1455,7 +1456,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		}
 		handler, client, now, clockMu := setup(t, fixture)
 
-		staleProPrior := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		staleProPrior := handler.loadPriorNormalizedQuota(ctx, file)
 		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, staleProPrior)
 		if err != nil {
 			t.Fatal(err)
@@ -1489,7 +1490,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 				usageFailed.Status, usageFailed.ObservedAtMS, usageFailed.Plan, first.ObservedAtMS)
 		}
 		// Failed usage read must not overwrite the persisted snapshot or advance its ObservedAtMS.
-		persistedAfterFail := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		persistedAfterFail := handler.loadPriorNormalizedQuota(ctx, file)
 		if persistedAfterFail == nil || persistedAfterFail.ObservedAtMS != first.ObservedAtMS || persistedAfterFail.Plan.PlanType != "max" {
 			t.Fatalf("persisted snapshot changed after failed usage read: %+v", persistedAfterFail)
 		}
@@ -1544,7 +1545,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		}
 		handler, client, now, clockMu := setup(t, fixture)
 
-		staleProPrior := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		staleProPrior := handler.loadPriorNormalizedQuota(ctx, file)
 		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, staleProPrior)
 		if err != nil {
 			t.Fatal(err)
@@ -1640,7 +1641,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		handler, client, now, clockMu := setup(t, fixture)
 
 		originalFile := management.AuthFile{ID: "c1", AuthIndex: authIndex, Name: "claude-1.json", Email: "first@example.com", Type: "claude", Provider: "claude"}
-		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), originalFile, handler.loadPriorNormalizedQuota(ctx, authIndex))
+		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), originalFile, handler.loadPriorNormalizedQuota(ctx, originalFile))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1661,7 +1662,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		*now = now.Add(time.Second)
 		clockMu.Unlock()
 
-		priorFromA := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		priorFromA := handler.loadPriorNormalizedQuota(ctx, originalFile)
 		replacedFail, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), replacementFile, priorFromA)
 		if err != nil {
 			t.Fatal(err)
@@ -1806,7 +1807,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 
 		file := file
 		file.OrganizationType = "claude_pro"
-		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, authIndex))
+		first, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, handler.loadPriorNormalizedQuota(ctx, file))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1827,7 +1828,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		*now = now.Add(QUOTA_CLAUDE_PROFILE_MAX_AGE + time.Second)
 		clockMu.Unlock()
 
-		staleMaxPrior := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		staleMaxPrior := handler.loadPriorNormalizedQuota(ctx, file)
 		rateLimited, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), file, staleMaxPrior)
 		if err != nil {
 			t.Fatal(err)
@@ -1906,7 +1907,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		}
 		resACh := make(chan refreshResult, 1)
 		go func() {
-			reading, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), fileA, handler.loadPriorNormalizedQuota(ctx, authIndex))
+			reading, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), fileA, handler.loadPriorNormalizedQuota(ctx, fileA))
 			resACh <- refreshResult{reading: reading, err: err}
 		}()
 
@@ -1942,7 +1943,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		clockMu.Unlock()
 
 		sparseB := management.AuthFile{AuthIndex: authIndex, Type: "claude", Provider: "claude"}
-		resB, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), sparseB, handler.loadPriorNormalizedQuota(ctx, authIndex))
+		resB, err := handler.refreshQuotaReading(ctx, handler.newQuotaService(client), sparseB, handler.loadPriorNormalizedQuota(ctx, sparseB))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1980,8 +1981,8 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		handler, client, now, clockMu := setup(t, fixture)
 		t.Cleanup(releaseFirst)
 
-		priorFirst := handler.loadPriorNormalizedQuota(ctx, authIndex)
-		priorQueued := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		priorFirst := handler.loadPriorNormalizedQuota(ctx, file)
+		priorQueued := handler.loadPriorNormalizedQuota(ctx, file)
 
 		type refreshResult struct {
 			reading *quota.NormalizedQuota
@@ -2052,7 +2053,7 @@ func TestClaudeQueuedRefreshPreservesNewestPlan(t *testing.T) {
 		if len(queuedReading.Windows) != 1 || queuedReading.Windows[0].UsedPercent == nil || *queuedReading.Windows[0].UsedPercent != 55 {
 			t.Fatalf("queued concurrent read windows = %+v, want used_percent=55", queuedReading.Windows)
 		}
-		persisted := handler.loadPriorNormalizedQuota(ctx, authIndex)
+		persisted := handler.loadPriorNormalizedQuota(ctx, file)
 		if persisted == nil || persisted.ObservedAtMS != queuedReading.ObservedAtMS ||
 			persisted.Plan == nil || persisted.Plan.PlanType != "max" {
 			t.Fatalf("persisted snapshot after concurrent refresh = %+v, want max at observed_at_ms=%d", persisted, queuedReading.ObservedAtMS)

@@ -14,12 +14,14 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pluginregistry"
 )
 
-// builtInQuotaProviders are the credentials with a dedicated quota reader in
-// RefreshCredentialQuota. A plugin card is generic by definition: built-ins win
-// even when a plugin also advertises quota for the same provider.
+// builtInQuotaProviders are the credentials whose built-in reader always takes
+// precedence over a plugin advertisement in RefreshCredentialQuota. Copilot is
+// intentionally excluded so CPA plugin-hosted Copilot credentials keep using
+// their plugin quota endpoint (without downloading GitHub OAuth tokens), while
+// unadvertised Copilot credentials fall back to the built-in Premium reader.
 var builtInQuotaProviders = map[string]bool{
 	"codex": true, "claude": true, "antigravity": true, "kimi": true,
-	"xai": true, "meta": true, "devin": true, "google-ultra": true, "copilot": true,
+	"xai": true, "meta": true, "devin": true, "google-ultra": true,
 }
 
 // pluginQuotaCapabilities is what a plugin-provided credential supports: live
@@ -34,18 +36,29 @@ func pluginQuotaCapabilities() QuotaCapabilities {
 	}
 }
 
-// isPluginQuotaFile reports a credential whose quota comes from a plugin: a
-// non-built-in provider carrying CPA's quota advertisement (`supports_quota` /
-// `quota_provider`, or a declarative `quota_probe` that resolves to an explicit
-// unsupported message instead of a fetch).
-func isPluginQuotaFile(file management.AuthFile) bool {
-	if builtInQuotaProviders[DetectProvider(file.Type, file.Provider)] {
+// IsPluginQuotaFile reports a credential whose quota comes from a plugin: a
+// non-built-in provider carrying CPA's quota advertisement (`supports_quota`,
+// `quota_provider`, `quota_plugin_id`, or a declarative `quota_probe` that
+// resolves to an explicit unsupported message instead of a fetch). For Copilot,
+// only an executable plugin quota route (`quota_provider` or `quota_plugin_id`)
+// classifies as plugin-hosted; bare `supports_quota` and declarative-only
+// `quota_probe` stay on the audited built-in reader so reads, auto-refresh, and
+// warmup stay aligned.
+func IsPluginQuotaFile(file management.AuthFile) bool {
+	provider := DetectProvider(file.Type, file.Provider)
+	if builtInQuotaProviders[provider] {
+		return false
+	}
+	if strings.TrimSpace(file.QuotaProvider) != "" || strings.TrimSpace(file.QuotaPluginID) != "" {
+		return true
+	}
+	if provider == "copilot" {
 		return false
 	}
 	if len(nonNullJSON(file.QuotaProbe)) > 0 {
 		return true
 	}
-	return file.SupportsQuota || strings.TrimSpace(file.QuotaProvider) != ""
+	return file.SupportsQuota
 }
 
 func nonNullJSON(raw json.RawMessage) json.RawMessage {
@@ -53,6 +66,17 @@ func nonNullJSON(raw json.RawMessage) json.RawMessage {
 		return nil
 	}
 	return raw
+}
+
+var errNoMatchingQuotaPlugin = errors.New("no enabled plugin provides quota")
+
+// PluginQuotaRoute records the resolved plugin-vs-built-in routing decision for
+// a single credential read. When Err is non-nil, IsPlugin is true so callers
+// fail closed without falling back to downloading a stored credential file.
+type PluginQuotaRoute struct {
+	IsPlugin bool
+	PluginID string
+	Err      error
 }
 
 // resolvePluginQuotaID maps a credential's advertised quota provider to the
@@ -87,30 +111,88 @@ func resolvePluginQuotaID(plugins []management.PluginItem, provider string) (str
 	if id := matchID(func(plugin management.PluginItem) string { return plugin.OAuthProvider }); id != "" {
 		return id, nil
 	}
-	return "", fmt.Errorf("no enabled plugin provides quota for %q", provider)
+	return "", fmt.Errorf("%w for %q", errNoMatchingQuotaPlugin, provider)
 }
 
-// pluginQuotaTarget resolves the plugin id serving a plugin-quota credential.
-// CPA's own selection wins when the gateway reports it: matching names here
-// cannot see which plugin CPA has fused, so it could pick one CPA bypasses.
-// Gateways older than v8.0.25 report no selection and fall back to the match.
-// Declarative quota_probe credentials have no v8 management route and report an
-// explicit unsupported message instead of failing a fetch.
-func (s *Service) pluginQuotaTarget(ctx context.Context, file management.AuthFile) (string, error) {
+// ResolvePluginQuotaTarget resolves the plugin id serving a plugin-quota
+// credential. CPA's own selection wins when the gateway reports it: matching
+// names here cannot see which plugin CPA has fused, so it could pick one CPA
+// bypasses. Gateways older than v8.0.25 report no selection and fall back to
+// matching the installed plugin catalog. Declarative quota_probe credentials
+// have no v8 management route and report an explicit unsupported message.
+func ResolvePluginQuotaTarget(ctx context.Context, listPlugins func(context.Context) ([]management.PluginItem, error), file management.AuthFile) (string, error) {
 	if pluginID := strings.TrimSpace(file.QuotaPluginID); pluginID != "" {
 		return pluginID, nil
 	}
-	if s.client == nil {
+	if listPlugins == nil {
 		return "", errors.New("CPA client is not configured")
 	}
 	if len(nonNullJSON(file.QuotaProbe)) > 0 && strings.TrimSpace(file.QuotaProvider) == "" {
 		return "", errors.New("declarative quota probes are not available through the v8 management API")
 	}
-	plugins, err := s.client.Plugins(ctx)
+	plugins, err := listPlugins(ctx)
 	if err != nil {
-		return "", err
+		return "", sanitizedCauseError{
+			message: "failed to verify plugin quota route",
+			cause:   err,
+		}
 	}
 	return resolvePluginQuotaID(plugins, file.QuotaProvider)
+}
+
+// ResolvePluginQuotaRoute determines whether file routes through CPA's plugin
+// quota endpoint or a built-in reader.
+//
+// For non-Copilot credentials this matches IsPluginQuotaFile. For Copilot:
+//   - Explicit QuotaPluginID always routes to that plugin (never falls back to
+//     downloading the stored GitHub OAuth token).
+//   - A QuotaProvider hint without QuotaPluginID queries CPA's installed plugin
+//     catalog: a matching registered quota plugin routes through that plugin; a
+//     clean catalog miss returns IsPlugin=false so authorized manual refreshes
+//     may use the audited built-in Copilot reader while automatic refreshes
+//     remain excluded; transient plugin-listing errors fail closed (IsPlugin=true,
+//     Err!=nil) without ever downloading stored credentials.
+//   - Bare supports_quota or declarative-only quota_probe without QuotaPluginID
+//     or QuotaProvider returns IsPlugin=false.
+func ResolvePluginQuotaRoute(ctx context.Context, listPlugins func(context.Context) ([]management.PluginItem, error), file management.AuthFile) PluginQuotaRoute {
+	provider := DetectProvider(file.Type, file.Provider)
+	if builtInQuotaProviders[provider] {
+		return PluginQuotaRoute{}
+	}
+	if provider != "copilot" {
+		if !IsPluginQuotaFile(file) {
+			return PluginQuotaRoute{}
+		}
+		id, err := ResolvePluginQuotaTarget(ctx, listPlugins, file)
+		return PluginQuotaRoute{IsPlugin: true, PluginID: id, Err: err}
+	}
+	if id := strings.TrimSpace(file.QuotaPluginID); id != "" {
+		return PluginQuotaRoute{IsPlugin: true, PluginID: id}
+	}
+	if strings.TrimSpace(file.QuotaProvider) == "" {
+		return PluginQuotaRoute{}
+	}
+	if listPlugins == nil {
+		return PluginQuotaRoute{IsPlugin: true, Err: errors.New("CPA client is not configured")}
+	}
+	plugins, err := listPlugins(ctx)
+	if err != nil {
+		return PluginQuotaRoute{
+			IsPlugin: true,
+			Err: sanitizedCauseError{
+				message: "failed to verify plugin quota route",
+				cause:   err,
+			},
+		}
+	}
+	id, err := resolvePluginQuotaID(plugins, file.QuotaProvider)
+	if err != nil {
+		if errors.Is(err, errNoMatchingQuotaPlugin) {
+			return PluginQuotaRoute{}
+		}
+		return PluginQuotaRoute{IsPlugin: true, Err: err}
+	}
+	return PluginQuotaRoute{IsPlugin: true, PluginID: id}
 }
 
 // fetchPluginQuota reads a plugin quota payload and projects it onto the
@@ -136,7 +218,7 @@ func (s *Service) fetchPluginQuota(ctx context.Context, pluginID, authIndex stri
 // same quota owner selection as a live read. Older CPA versions report only
 // quota_provider; consult the plugin catalog only for the known WorkBuddy family.
 func RestorePluginQuotaAvailability(file management.AuthFile, windows []QuotaWindow, plugins func() []management.PluginItem) {
-	if len(windows) == 0 || !isPluginQuotaFile(file) || slices.ContainsFunc(windows, func(w QuotaWindow) bool { return w.IsDisplayOnly }) {
+	if len(windows) == 0 || !IsPluginQuotaFile(file) || slices.ContainsFunc(windows, func(w QuotaWindow) bool { return w.IsDisplayOnly }) {
 		return // New snapshots already carry the roles observed on their live read.
 	}
 	id := strings.TrimSpace(file.QuotaPluginID)
@@ -158,7 +240,13 @@ func applyPluginQuotaAvailability(windows []QuotaWindow, pluginID string) {
 		w.IsDisplayOnly = true
 		// WorkBuddy's SDK bucket has a `window` name and no separate bucket
 		// `displayName`, so the normalized label preserves that name.
-		group, bucket, _ := strings.Cut(w.Label, quotaGroupLabelSeparator)
+		group := strings.TrimSpace(w.Group)
+		bucket := ""
+		if group != "" && strings.HasPrefix(w.Label, group+quotaGroupLabelSeparator) {
+			bucket = w.Label[len(group)+len(quotaGroupLabelSeparator):]
+		} else {
+			group, bucket, _ = strings.Cut(w.Label, quotaGroupLabelSeparator)
+		}
 		if group != "WorkBuddy" || w.Scope != "group" {
 			continue
 		}

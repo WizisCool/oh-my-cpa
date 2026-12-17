@@ -39,7 +39,7 @@ func WindowObservedAtMS(window QuotaWindow, snapshotObservedAtMS int64) int64 {
 // SupportsHeaderQuotaFile reports whether file itself is an enabled Codex or
 // Claude OAuth credential eligible for real-time response-header quota updates.
 func SupportsHeaderQuotaFile(file management.AuthFile) bool {
-	if file.Disabled || isPluginQuotaFile(file) {
+	if file.Disabled || IsPluginQuotaFile(file) {
 		return false
 	}
 	provider := DetectProvider(file.Type, file.Provider)

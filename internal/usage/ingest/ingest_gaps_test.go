@@ -97,18 +97,12 @@ func TestRunnerShutdownFlushPreservesBufferedItems(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- runner.Run(ctx) }()
 
-	// Wait until subscription is established
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if runner.Status().Mode == ModeSubscribe {
-			break
-		}
-		time.Sleep(1 * time.Millisecond)
-	}
+	// Wait until subscription is established before pushing into the stream buffer.
+	waitForMode(t, runner, ModeSubscribe)
 
-	// Push one payload to the subscription channel
+	// Push one payload to the subscription channel and immediately trigger shutdown;
+	// runSubscribe must drain already-delivered stream messages before exiting.
 	fakeUpstream.push("usage", `{"request_id":"req-shutdown-flush","model":"m"}`)
-	time.Sleep(2 * time.Millisecond)
 
 	// Cancel context to trigger shutdown flush
 	cancel()
@@ -123,5 +117,31 @@ func TestRunnerShutdownFlushPreservesBufferedItems(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("expected 1 inbox item flushed on shutdown, found %d", count)
+	}
+}
+
+func TestRunnerRecordsIngestGapAfterCanceledAppend(t *testing.T) {
+	t.Parallel()
+	store := newStore(t)
+	runner, err := NewRunner("default", newFakeUpstream(), store, nil, nil, fastConfig(ModeRESPPull))
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	batch := []string{`{"request_id":"req-lost-1"}`, `{"request_id":"req-lost-2"}`}
+	if err := runner.flush(canceledCtx, ModeRESPPull, &batch); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected append to fail with context.Canceled, got %v", err)
+	}
+	gaps, err := store.ListIngestGaps(context.Background(), "default", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gaps) != 1 || gaps[0].EstimatedCount != 2 || gaps[0].ReasonCode != "append_failure" {
+		t.Fatalf("expected 1 durable gap persisted after canceled append, got %+v", gaps)
+	}
+	if runner.Status().CoverageGaps != 1 {
+		t.Fatalf("expected coverage_gaps=1, got %d", runner.Status().CoverageGaps)
 	}
 }

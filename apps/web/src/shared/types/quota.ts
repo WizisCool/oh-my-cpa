@@ -3,6 +3,7 @@ import { ManagementQuotaObservation } from './managementAuthFile';
 export interface QuotaWindow {
   id: string;
   label: string;
+  group?: string;
   kind?: 'five_hour' | 'weekly' | 'daily' | 'monthly' | 'credit_usage' | 'model_scoped' | 'custom';
   /**
    * Which set of limits a window belongs to. `standard` is the credential's plan, `model` and

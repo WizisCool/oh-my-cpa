@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -17,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
@@ -994,35 +997,81 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 		}
 	})
 
-	t.Run("copilot window task never downloads credential or calls GitHub", func(t *testing.T) {
+	t.Run("built-in copilot and display-only window tasks are rejected on create and update", func(t *testing.T) {
 		fixture := &warmupFixture{provider: "copilot", credentialFile: `{"type":"copilot","refresh_token":"private-github"}`}
 		handler := newWarmupHandler(t, fixture)
-		if _, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+
+		// Built-in Copilot rejects window tasks regardless of window ID or enabled state.
+		for _, tc := range []warmup.TaskInput{
+			{Provider: "copilot", AuthIndex: "exact-copilot", Enabled: true, Trigger: warmup.Trigger{Kind: "window", Window: "copilot_premium"}},
+			{Provider: "copilot", AuthIndex: "exact-copilot", Enabled: false, Trigger: warmup.Trigger{Kind: "window", Window: "copilot_premium"}},
+			{Provider: "copilot", AuthIndex: "exact-copilot", Enabled: true, Trigger: warmup.Trigger{Kind: "window", Window: "monthly"}},
+		} {
+			if _, err := handler.saveWarmupTask(ctx, "", tc); err == nil {
+				t.Fatalf("expected saveWarmupTask to reject built-in Copilot window task: %+v", tc)
+			}
+		}
+
+		// Daily tasks on Copilot remain allowed, but updating one into a window task is rejected.
+		created, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
 			Provider: "copilot", AuthIndex: "exact-copilot", Enabled: true,
-			Trigger: warmup.Trigger{Kind: "window", Window: "copilot_premium"},
+			Trigger: warmup.Trigger{Kind: "daily", Time: "08:00", TimeZone: "UTC"},
+		})
+		if err != nil || len(created.Tasks) != 1 {
+			t.Fatalf("expected daily Copilot warmup task to succeed, got state=%+v err=%v", created, err)
+		}
+		if _, err := handler.saveWarmupTask(ctx, created.Tasks[0].ID, warmup.TaskInput{
+			Provider: "copilot", AuthIndex: "exact-copilot", Enabled: true,
+			Trigger: warmup.Trigger{Kind: "window", Window: "monthly"},
+		}); err == nil {
+			t.Fatal("expected updating a Copilot task into a window trigger to be rejected")
+		}
+
+		// Any display-only window on another provider is also rejected.
+		metaFixture := &warmupFixture{provider: "meta", credentialFile: `{"type":"meta","dca_token":"dca:fixture"}`}
+		metaHandler := newWarmupHandler(t, metaFixture)
+		metaFile := management.AuthFile{ID: "meta-file", Name: "meta.json", Type: "meta", Provider: "meta", AuthIndex: "exact-meta"}
+		if err := metaHandler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+			AuthIndex:        "exact-meta",
+			Provider:         "meta",
+			OwnerFingerprint: headerCredentialIdentity(metaFile),
+			Status:           "healthy",
+			WindowsJSON:      `[{"id":"meta_breakdown","label":"Breakdown","kind":"monthly","scope":"standard","remaining_percent":50,"is_display_only":true}]`,
+			ObservedAtMS:     metaHandler.now().UnixMilli(),
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if err := handler.runCredentialWarmupRound(ctx); err != nil {
-			t.Fatal(err)
+		if _, err := metaHandler.saveWarmupTask(ctx, "", warmup.TaskInput{
+			Provider: "meta", AuthIndex: "exact-meta", Enabled: true,
+			Trigger: warmup.Trigger{Kind: "window", Window: "meta_breakdown"},
+		}); err == nil {
+			t.Fatal("expected display-only window warmup task to be rejected")
 		}
-		events, err := handler.repo.ListAuditEvents(ctx, 20)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, event := range events {
-			if event.Action == "quota.refresh" && event.TargetID == "exact-copilot" {
-				t.Fatalf("unexpected Copilot warmup quota audit event: %+v", event)
+
+		// Plugin-hosted Copilot window tasks are also rejected (all Copilot window warmup is unsupported).
+		pluginServer := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				_, _ = w.Write([]byte(`{"files":[{"id":"copilot-plugin-file","name":"copilot-plugin.json","auth_index":"plugin-copilot","type":"copilot","provider":"copilot","supports_quota":true,"quota_plugin_id":"copilot-quota-plugin"}]}`))
+			case "/v8/management/credentials/models":
+				_, _ = w.Write([]byte(`{"models":[{"id":"gpt-5.4-mini"}]}`))
+			default:
+				_, _ = w.Write([]byte(`{}`))
 			}
-		}
-		fixture.mu.Lock()
-		defer fixture.mu.Unlock()
-		if fixture.usageReads != 0 || fixture.sends != 0 {
-			t.Fatalf("copilot window warmup triggered read/send: usageReads=%d sends=%d", fixture.usageReads, fixture.sends)
+		}))
+		t.Cleanup(pluginServer.Close)
+		pluginFixture := newProviderTestFixture(t)
+		pointPlaygroundAt(t, pluginFixture.handler, pluginServer.URL)
+		if _, err := pluginFixture.handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+			Provider: "copilot", AuthIndex: "plugin-copilot", Enabled: true,
+			Trigger: warmup.Trigger{Kind: "window", Window: "plugin_monthly"},
+		}); err == nil {
+			t.Fatal("expected plugin-hosted Copilot window task to be rejected")
 		}
 	})
 
-	t.Run("saved display-only copilot snapshot is excluded from catalog and never triggers inference", func(t *testing.T) {
+	t.Run("pre-existing copilot window task in SQLite never downloads credential or triggers inference", func(t *testing.T) {
 		fixture := &warmupFixture{provider: "copilot", credentialFile: `{"type":"copilot","refresh_token":"private-github"}`}
 		handler := newWarmupHandler(t, fixture)
 		if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
@@ -1041,21 +1090,1168 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 		if acc := findCatalogAccount(state.Catalog, warmup.Task{Provider: "copilot", AuthIndex: "exact-copilot"}); acc == nil || len(acc.Windows) != 0 {
 			t.Fatalf("display-only Copilot window leaked into warmup catalog: %+v", acc)
 		}
-		if _, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
-			Provider: "copilot", AuthIndex: "exact-copilot", Enabled: true,
+		// Simulate a legacy/pre-existing row directly in SQLite to confirm runtime defense-in-depth.
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, warmup.Task{
+			ID: "legacy-copilot-window", Name: "Legacy Copilot", Enabled: true,
+			Provider: "copilot", AuthIndex: "exact-copilot", Account: "copilot.json",
 			Trigger: warmup.Trigger{Kind: "window", Window: "copilot_premium"},
-		}); err != nil {
+		}, handler.now().UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
 		if err := handler.runCredentialWarmupRound(ctx); err != nil {
 			t.Fatal(err)
 		}
+		events, err := handler.repo.ListAuditEvents(ctx, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if event.Action == "quota.refresh" && event.TargetID == "exact-copilot" {
+				t.Fatalf("unexpected Copilot warmup quota audit event: %+v", event)
+			}
+		}
 		fixture.mu.Lock()
-		defer fixture.mu.Unlock()
-		if fixture.usageReads != 0 || fixture.sends != 0 {
-			t.Fatalf("display-only copilot snapshot triggered warmup: usageReads=%d sends=%d", fixture.usageReads, fixture.sends)
+		gotReads, gotSends := fixture.usageReads, fixture.sends
+		fixture.mu.Unlock()
+		if gotReads != 0 || gotSends != 0 {
+			t.Fatalf("pre-existing copilot window task triggered read/send: usageReads=%d sends=%d", gotReads, gotSends)
+		}
+
+		// Operator can still purely disable a legacy copilot_premium task, while
+		// re-enabling or retargeting it remains rejected with 400.
+		putLegacy := func(body string) *httptest.ResponseRecorder {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPut, "/api/v1/management/quota/warmup/tasks/legacy-copilot-window", strings.NewReader(body))
+			routeCtx := chi.NewRouteContext()
+			routeCtx.URLParams.Add("id", "legacy-copilot-window")
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, routeCtx))
+			handler.updateWarmupTask(rec, req)
+			return rec
+		}
+		if rec := putLegacy(`{"enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","trigger":{"kind":"window","window":"copilot_premium"}}`); rec.Code != http.StatusOK {
+			t.Fatalf("expected pure disable of legacy copilot_premium task to return 200, got %d body=%s", rec.Code, rec.Body.String())
+		}
+		persistedLegacy, err := handler.repo.ReadWarmupTask(ctx, warmupInstanceID, "legacy-copilot-window")
+		if err != nil || persistedLegacy == nil || persistedLegacy.Enabled {
+			t.Fatalf("expected legacy copilot_premium task to persist enabled=false, got task=%+v err=%v", persistedLegacy, err)
+		}
+		if rec := putLegacy(`{"enabled":true,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","trigger":{"kind":"window","window":"copilot_premium"}}`); rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected re-enabling legacy copilot_premium task to fail with 400, got %d body=%s", rec.Code, rec.Body.String())
+		}
+		if rec := putLegacy(`{"enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"other.json","trigger":{"kind":"window","window":"copilot_premium"}}`); rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected retargeting legacy copilot_premium task while disabled to fail with 400, got %d body=%s", rec.Code, rec.Body.String())
 		}
 	})
+
+	t.Run("copilot window warmup is refused for both built-in and plugin-hosted credentials", func(t *testing.T) {
+		now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
+		var mu sync.Mutex
+		pluginReads, apiCalls, downloadCalls, verifyCalls := 0, 0, 0, 0
+		var onCopilotCredList func()
+
+		pluginFile := management.AuthFile{
+			ID: "copilot-plugin-1", Name: "copilot-1.json", AuthIndex: "copilot-plugin",
+			Type: "copilot", Provider: "copilot", Label: "octoalice",
+			SupportsQuota: true, QuotaPluginID: "copilot-quota-plugin",
+		}
+		builtInFile := management.AuthFile{
+			ID: "copilot-builtin-1", Name: "copilot-2.json", AuthIndex: "copilot-builtin",
+			Type: "copilot", Provider: "copilot", Label: "octobob",
+		}
+
+		cpaServer := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				mu.Lock()
+				hook := onCopilotCredList
+				mu.Unlock()
+				if hook != nil {
+					hook()
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"files": []management.AuthFile{pluginFile, builtInFile}})
+			case "/v8/management/credentials/models":
+				_, _ = w.Write([]byte(`{"models":[{"id":"gpt-5.4-mini"}]}`))
+			case "/v8/management/plugins/copilot-quota-plugin/quota":
+				mu.Lock()
+				pluginReads++
+				mu.Unlock()
+				_, _ = w.Write([]byte(`{"groups":[{"displayName":"Copilot","buckets":[{"bucketId":"premium","displayName":"Premium","window":"monthly","remainingFraction":0.5}]}]}`))
+			case "/v8/management/credentials/download":
+				mu.Lock()
+				downloadCalls++
+				mu.Unlock()
+				_, _ = w.Write([]byte(`{"type":"copilot","username":"octoalice","refresh_token":"private-github"}`))
+			case "/v8/management/requests/api-call":
+				mu.Lock()
+				apiCalls++
+				mu.Unlock()
+				w.WriteHeader(http.StatusForbidden)
+			case "/v8/management/credentials/verify":
+				mu.Lock()
+				verifyCalls++
+				mu.Unlock()
+				_, _ = w.Write([]byte(`{"verified":true,"status_code":200}`))
+			default:
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}))
+		t.Cleanup(cpaServer.Close)
+
+		fixture := newProviderTestFixture(t)
+		handler := fixture.handler
+		handler.nowFn = func() time.Time { return now }
+		pointPlaygroundAt(t, handler, cpaServer.URL)
+
+		assertWarmupHTTPError := func(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int, wantCode, label string) {
+			t.Helper()
+			if rec.Code != wantStatus {
+				t.Fatalf("%s: status = %d, want %d body=%s", label, rec.Code, wantStatus, rec.Body.String())
+			}
+			var body map[string]string
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("%s: decode JSON error: %v body=%s", label, err, rec.Body.String())
+			}
+			if body["code"] != wantCode || body["error"] != wantCode {
+				t.Fatalf("%s: JSON error = %+v, want code=%q error=%q", label, body, wantCode, wantCode)
+			}
+		}
+
+		// 1. Creating a Copilot window warmup task is rejected via HTTP with 400
+		//    invalid_parameters for BOTH plugin-hosted and built-in Copilot credentials.
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{"plugin-hosted copilot window create", `{"enabled":true,"provider":"copilot","auth_index":"copilot-plugin","account":"copilot-1.json","trigger":{"kind":"window","window":"ag_Copilot_premium"}}`},
+			{"built-in copilot window create", `{"enabled":true,"provider":"copilot","auth_index":"copilot-builtin","account":"copilot-2.json","trigger":{"kind":"window","window":"copilot_premium"}}`},
+		} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/management/quota/warmup/tasks", strings.NewReader(tc.body))
+			handler.createWarmupTask(rec, req)
+			assertWarmupHTTPError(t, rec, http.StatusBadRequest, "invalid_parameters", tc.name)
+		}
+
+		// 2. Even when a pre-existing plugin-hosted Copilot window task and a due
+		//    snapshot exist in SQLite, warmup catalog hides its windows, the scheduler
+		//    never reserves ResetKeys or calls CPA, and direct scheduled executeTaskRun
+		//    refuses pre-dispatch.
+		dueResetMS := now.Add(-10 * time.Minute).UnixMilli()
+		periodHours := 24.0
+		used := 100.0
+		rem := 0.0
+		winRaw, err := json.Marshal([]quota.QuotaWindow{{
+			ID: "ag_Copilot_premium", Label: "Copilot · Premium", Scope: "group",
+			UsedPercent: &used, RemainingPercent: &rem, ResetAtMS: &dueResetMS, PeriodHours: &periodHours,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+			AuthIndex:        "copilot-plugin",
+			Provider:         "copilot",
+			OwnerFingerprint: headerCredentialIdentity(pluginFile),
+			Status:           "exhausted",
+			WindowsJSON:      string(winRaw),
+			ObservedAtMS:     now.Add(-20 * time.Minute).UnixMilli(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		legacyPluginTask := warmup.Task{
+			ID:        "legacy-copilot-plugin-window",
+			Name:      "Legacy Plugin Copilot",
+			Enabled:   true,
+			Provider:  "copilot",
+			AuthIndex: "copilot-plugin",
+			Account:   "copilot-1.json",
+			Trigger:   warmup.Trigger{Kind: "window", Window: "ag_Copilot_premium"},
+		}
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, legacyPluginTask, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		persistedLegacyPlugin, err := handler.repo.ReadWarmupTask(ctx, warmupInstanceID, legacyPluginTask.ID)
+		if err != nil || persistedLegacyPlugin == nil || persistedLegacyPlugin.Version <= 0 {
+			t.Fatalf("reload persisted legacyPluginTask with positive version: got %+v err=%v", persistedLegacyPlugin, err)
+		}
+
+		afterState, err := handler.warmupState(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if acc := findCatalogAccount(afterState.Catalog, *persistedLegacyPlugin); acc == nil || len(acc.Windows) != 0 {
+			t.Fatalf("Copilot plugin windows must not appear in warmup catalog: %+v", acc)
+		}
+
+		// Reset counters after warmupState populated the OAuth model catalog cache
+		// so we assert strictly 0 upstream calls during the scheduler round & dispatch.
+		mu.Lock()
+		pluginReads, apiCalls, downloadCalls, verifyCalls = 0, 0, 0, 0
+		mu.Unlock()
+
+		if err := handler.runCredentialWarmupRound(ctx); err != nil {
+			t.Fatal(err)
+		}
+		mgmtClient, err := handler.capabilityClient(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Pass the reloaded persisted task (Version > 0) so sameWarmupTaskScheduleTarget
+		// passes and executeTaskRun exercises the Copilot window eligibility gate directly.
+		if _, err := handler.executeTaskRun(ctx, mgmtClient, &warmup.Catalog{}, map[string]management.AuthFile{"copilot-plugin": pluginFile}, *persistedLegacyPlugin, "schedule", now.Format(time.RFC3339), "reset-key-1"); !errors.Is(err, errWarmupPreDispatchRefused) {
+			t.Fatalf("expected scheduled executeTaskRun for Copilot window task to refuse with errWarmupPreDispatchRefused, got %v", err)
+		}
+		marks, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, legacyPluginTask.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(marks.ResetKeys) != 0 || marks.LastReset != "" {
+			t.Fatalf("Copilot window task must not consume reset keys or mutate marks: %+v", marks)
+		}
+		runs, err := handler.repo.ListWarmupRuns(ctx, warmupInstanceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(runs) != 0 {
+			t.Fatalf("Copilot window task must not record or execute runs: %+v", runs)
+		}
+		mu.Lock()
+		gotPluginReads, gotAPICalls, gotDownloads, gotVerifies := pluginReads, apiCalls, downloadCalls, verifyCalls
+		mu.Unlock()
+		if gotPluginReads != 0 || gotAPICalls != 0 || gotDownloads != 0 || gotVerifies != 0 {
+			t.Fatalf("Copilot window task triggered upstream calls: pluginReads=%d apiCalls=%d downloads=%d verifies=%d", gotPluginReads, gotAPICalls, gotDownloads, gotVerifies)
+		}
+
+		// 3. Operator can still purely disable the pre-existing Copilot window task,
+		//    while re-enabling or retargeting it remains rejected with 400.
+		putWarmupTask := func(body string) *httptest.ResponseRecorder {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPut, "/api/v1/management/quota/warmup/tasks/"+legacyPluginTask.ID, strings.NewReader(body))
+			routeCtx := chi.NewRouteContext()
+			routeCtx.URLParams.Add("id", legacyPluginTask.ID)
+			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, routeCtx))
+			handler.updateWarmupTask(rec, req)
+			return rec
+		}
+		if rec := putWarmupTask(`{"enabled":false,"provider":"copilot","auth_index":"copilot-plugin","account":"copilot-1.json","trigger":{"kind":"window","window":"ag_Copilot_premium"}}`); rec.Code != http.StatusOK {
+			t.Fatalf("expected pure disable of legacy Copilot window task to return 200, got %d body=%s", rec.Code, rec.Body.String())
+		}
+		persisted, err := handler.repo.ReadWarmupTask(ctx, warmupInstanceID, legacyPluginTask.ID)
+		if err != nil || persisted == nil || persisted.Enabled {
+			t.Fatalf("expected disabled task to persist enabled=false, got task=%+v err=%v", persisted, err)
+		}
+		assertWarmupHTTPError(t,
+			putWarmupTask(`{"enabled":true,"provider":"copilot","auth_index":"copilot-plugin","account":"copilot-1.json","trigger":{"kind":"window","window":"ag_Copilot_premium"}}`),
+			http.StatusBadRequest, "invalid_parameters", "re-enabling copilot window task",
+		)
+		assertWarmupHTTPError(t,
+			putWarmupTask(`{"enabled":false,"provider":"copilot","auth_index":"copilot-plugin","account":"copilot-1.json","trigger":{"kind":"window","window":"other_window"}}`),
+			http.StatusBadRequest, "invalid_parameters", "retargeting copilot window task while disabled",
+		)
+
+		// 4. Concurrent pure-disable race: if another request converts the task to a
+		//    valid daily schedule after pure-disable read existing and before the
+		//    save transaction executes, the pure-disable exemption must fail closed
+		//    with 409 resource_conflict without overwriting the new daily schedule.
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, legacyPluginTask, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		dailyReplacement := legacyPluginTask
+		dailyReplacement.Enabled = true
+		dailyReplacement.Trigger = warmup.Trigger{Kind: "daily", Time: "09:00", TimeZone: "UTC"}
+		var raceSwapErr error
+		raceSwapped := false
+		mu.Lock()
+		onCopilotCredList = func() {
+			mu.Lock()
+			if raceSwapped {
+				mu.Unlock()
+				return
+			}
+			raceSwapped = true
+			mu.Unlock()
+			raceSwapErr = handler.repo.WriteWarmupTask(ctx, warmupInstanceID, dailyReplacement, now.UnixMilli())
+		}
+		mu.Unlock()
+		beforeConflictEvents, err := handler.repo.ListAuditEvents(ctx, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforeSuccessUpdates := 0
+		for _, ev := range beforeConflictEvents {
+			if ev.Action == "warmup.task.update" && ev.TargetID == legacyPluginTask.ID && ev.Result == "success" {
+				beforeSuccessUpdates++
+			}
+		}
+		conflictRec := putWarmupTask(`{"enabled":false,"provider":"copilot","auth_index":"copilot-plugin","account":"copilot-1.json","trigger":{"kind":"window","window":"ag_Copilot_premium"}}`)
+		mu.Lock()
+		onCopilotCredList = nil
+		mu.Unlock()
+		if raceSwapErr != nil {
+			t.Fatalf("concurrent daily replacement setup failed: %v", raceSwapErr)
+		}
+		assertWarmupHTTPError(t, conflictRec, http.StatusConflict, "resource_conflict", "stale pure-disable after concurrent daily conversion")
+		afterConflict, err := handler.repo.ReadWarmupTask(ctx, warmupInstanceID, legacyPluginTask.ID)
+		if err != nil || afterConflict == nil || !afterConflict.Enabled || afterConflict.Trigger.Kind != "daily" || afterConflict.Trigger.Time != "09:00" {
+			t.Fatalf("stale pure-disable clobbered concurrent daily schedule: got %+v err=%v", afterConflict, err)
+		}
+		afterConflictEvents, err := handler.repo.ListAuditEvents(ctx, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		afterSuccessUpdates, failureUpdates := 0, 0
+		for _, ev := range afterConflictEvents {
+			if ev.Action == "warmup.task.update" && ev.TargetID == legacyPluginTask.ID {
+				switch ev.Result {
+				case "success":
+					afterSuccessUpdates++
+				case "failure":
+					failureUpdates++
+				}
+			}
+		}
+		if afterSuccessUpdates != beforeSuccessUpdates || failureUpdates == 0 {
+			t.Fatalf("409 resource_conflict must record failure and never a new success audit: beforeSuccess=%d afterSuccess=%d failures=%d", beforeSuccessUpdates, afterSuccessUpdates, failureUpdates)
+		}
+	})
+
+	t.Run("warmup slot rollback, LastReset restoration, and retarget guards protect window tasks", func(t *testing.T) {
+		now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
+		var mu sync.Mutex
+		verifyCalls := 0
+		var onCredList func()
+		var onVerify func()
+
+		codexFile := management.AuthFile{
+			ID: "codex-rb-1", Name: "codex-a.json", AuthIndex: "codex-a",
+			Type: "codex", Provider: "codex", Email: "alice@example.test",
+		}
+		claudeFile := management.AuthFile{
+			ID: "claude-rb-2", Name: "claude-b.json", AuthIndex: "claude-b",
+			Type: "claude", Provider: "claude", Email: "bob@example.test",
+		}
+
+		cpaServer := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				mu.Lock()
+				hook := onCredList
+				mu.Unlock()
+				if hook != nil {
+					hook()
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"files": []management.AuthFile{codexFile, claudeFile}})
+			case "/v8/management/credentials/models":
+				_, _ = w.Write([]byte(`{"models":[{"id":"gpt-5.4-mini"}]}`))
+			case "/v8/management/credentials/verify":
+				mu.Lock()
+				verifyCalls++
+				hook := onVerify
+				mu.Unlock()
+				if hook != nil {
+					hook()
+				}
+				_, _ = w.Write([]byte(`{"verified":true,"status_code":200}`))
+			default:
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}))
+		t.Cleanup(cpaServer.Close)
+
+		fixture := newProviderTestFixture(t)
+		handler := fixture.handler
+		handler.nowFn = func() time.Time { return now }
+		pointPlaygroundAt(t, handler, cpaServer.URL)
+
+		saved, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+			Provider: "codex", AuthIndex: "codex-a", Enabled: true,
+			Trigger: warmup.Trigger{Kind: "window", Window: "five_hour"},
+		})
+		if err != nil || len(saved.Tasks) != 1 {
+			t.Fatalf("saveWarmupTask failed: state=%+v err=%v", saved, err)
+		}
+		task := saved.Tasks[0]
+
+		// Non-idle due window: prior LastReset passed 5m ago while the current
+		// snapshot (observed 10s ago, after WINDOW_GRACE and within SLIDING_CONFIRM_INTERVAL)
+		// reports the next reset 5h in the future at 0% usage. Reservation advances
+		// LastReset from prevLastReset to nextResetISO, and rollback restores prevLastReset.
+		prevLastReset := warmup.FormatISO(now.Add(-5 * time.Minute))
+		nextResetAt := now.Add(5 * time.Hour)
+		nextResetMS := nextResetAt.UnixMilli()
+		nextResetISO := warmup.FormatISO(nextResetAt)
+		periodHours := 5.0
+		used := 0.0
+		rem := 100.0
+		winRaw, _ := json.Marshal([]quota.QuotaWindow{{
+			ID: "five_hour", Label: "5h window", Scope: "standard",
+			UsedPercent: &used, RemainingPercent: &rem, ResetAtMS: &nextResetMS, PeriodHours: &periodHours,
+		}})
+		if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+			AuthIndex:        "codex-a",
+			Provider:         "codex",
+			OwnerFingerprint: headerCredentialIdentity(codexFile),
+			Status:           "healthy",
+			WindowsJSON:      string(winRaw),
+			ObservedAtMS:     now.Add(-10 * time.Second).UnixMilli(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := handler.repo.UpdateWarmupMarks(ctx, warmupInstanceID, task.ID, now.UnixMilli(), func(m warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+			m.LastReset = prevLastReset
+			m.ResetKeys = nil
+			return m, true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// (a) Pre-dispatch WriteWarmupRun failure after non-idle reservation advances
+		//     LastReset to nextResetISO: verify the reservation updated LastReset
+		//     and rollback cleanly removes ResetKeys and restores prevLastReset.
+		if _, err := handler.repo.SQL().Exec(`CREATE TABLE observed_marks_history(doc TEXT);
+			CREATE TRIGGER record_marks_updates AFTER UPDATE ON credential_warmup_state BEGIN
+				INSERT INTO observed_marks_history(doc) VALUES(NEW.document_json);
+			END;
+			CREATE TRIGGER fail_warmup_run_insert BEFORE INSERT ON credential_warmup_runs BEGIN
+				SELECT RAISE(ABORT, 'run intent unavailable');
+			END`); err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.runCredentialWarmupRound(ctx); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := handler.repo.SQL().Query(`SELECT doc FROM observed_marks_history ORDER BY rowid ASC`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var historyDocs []warmup.TaskMarks
+		for rows.Next() {
+			var raw string
+			if err := rows.Scan(&raw); err != nil {
+				t.Fatal(err)
+			}
+			var m warmup.TaskMarks
+			if err := json.Unmarshal([]byte(raw), &m); err != nil {
+				t.Fatal(err)
+			}
+			historyDocs = append(historyDocs, m)
+		}
+		rows.Close()
+		if _, err := handler.repo.SQL().Exec(`DROP TRIGGER fail_warmup_run_insert; DROP TRIGGER record_marks_updates; DROP TABLE observed_marks_history`); err != nil {
+			t.Fatal(err)
+		}
+		if len(historyDocs) < 2 {
+			t.Fatalf("expected reservation + rollback state transitions, got %+v", historyDocs)
+		}
+		reservedSnap := historyDocs[len(historyDocs)-2]
+		if reservedSnap.LastReset != nextResetISO || !slices.Contains(reservedSnap.ResetKeys, prevLastReset) {
+			t.Fatalf("reservation did not advance non-idle LastReset: got %+v want LastReset=%q ResetKeys containing %q", reservedSnap, nextResetISO, prevLastReset)
+		}
+		afterIntentFailMarks, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(afterIntentFailMarks.ResetKeys) != 0 || afterIntentFailMarks.LastReset != prevLastReset {
+			t.Fatalf("pre-dispatch WriteWarmupRun failure must roll back ResetKeys and restore LastReset=%q, got %+v", prevLastReset, afterIntentFailMarks)
+		}
+		mu.Lock()
+		gotVerifies := verifyCalls
+		mu.Unlock()
+		if gotVerifies != 0 {
+			t.Fatalf("expected 0 verifies when WriteWarmupRun failed, got %d", gotVerifies)
+		}
+
+		// (b) Canceled ReadWarmupTask wraps errWarmupPreDispatchRefused + context.Canceled,
+		//     and detached releaseReservedWarmupSlot still restores prevLastReset and clears
+		//     ResetKeys even when passed an already-canceled context.
+		mgmtClient, err := handler.capabilityClient(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		staleFiles := map[string]management.AuthFile{"codex-a": codexFile, "claude-b": claudeFile}
+		if _, err := handler.repo.UpdateWarmupMarks(ctx, warmupInstanceID, task.ID, now.UnixMilli(), func(m warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+			m.LastReset = nextResetISO
+			m.ResetKeys = []string{prevLastReset}
+			return m, true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		canceledCtx, cancelImmediate := context.WithCancel(ctx)
+		cancelImmediate()
+		if _, err := handler.executeTaskRun(canceledCtx, mgmtClient, &warmup.Catalog{}, staleFiles, task, "schedule", now.Format(time.RFC3339), prevLastReset); !errors.Is(err, errWarmupPreDispatchRefused) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected canceled ReadWarmupTask to wrap errWarmupPreDispatchRefused + context.Canceled, got %v", err)
+		}
+		if _, err := handler.releaseReservedWarmupSlot(canceledCtx, task, []string{prevLastReset}, prevLastReset, nextResetISO, true, now.UnixMilli()); err != nil {
+			t.Fatalf("detached rollback failed under canceled ctx: %v", err)
+		}
+		afterCanceledRollback, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(afterCanceledRollback.ResetKeys) != 0 || afterCanceledRollback.LastReset != prevLastReset {
+			t.Fatalf("detached rollback under canceled ctx must clear ResetKeys and restore LastReset=%q, got %+v", prevLastReset, afterCanceledRollback)
+		}
+
+		// (c) Account-only display rename (same AuthIndex/Provider/Trigger) must NOT
+		//     block rollback or refuse dispatch / LastSent writeback.
+		renamed := task
+		renamed.Account = "renamed-display-label.json"
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, renamed, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := handler.repo.UpdateWarmupMarks(ctx, warmupInstanceID, task.ID, now.UnixMilli(), func(m warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+			m.LastReset = nextResetISO
+			m.ResetKeys = []string{prevLastReset}
+			return m, true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := handler.releaseReservedWarmupSlot(ctx, task, []string{prevLastReset}, prevLastReset, nextResetISO, true, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		afterRenameRollback, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(afterRenameRollback.ResetKeys) != 0 || afterRenameRollback.LastReset != prevLastReset {
+			t.Fatalf("account-only rename must still allow slot rollback: got %+v", afterRenameRollback)
+		}
+		if run, err := handler.executeTaskRun(ctx, mgmtClient, &warmup.Catalog{}, staleFiles, task, "schedule", now.Format(time.RFC3339), prevLastReset); err != nil || run.Outcome != "ok" {
+			t.Fatalf("account-only rename must not refuse scheduled dispatch: run=%+v err=%v", run, err)
+		}
+		afterRenameSendMarks, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterRenameSendMarks.LastSent == "" {
+			t.Fatalf("account-only rename must allow LastSent writeback, got %+v", afterRenameSendMarks)
+		}
+
+		// (d) Concurrent retarget while /verify is in flight: credential A's run
+		//     completes and is recorded, but UpdateWarmupMarksIfTask refuses to
+		//     clobber credential B's LastSent.
+		newTargetLastReset := now.Add(4 * time.Hour).Format(time.RFC3339)
+		newTargetMarks := warmup.TaskMarks{
+			LastReset: newTargetLastReset,
+			ResetKeys: []string{"claude-new-target-key"},
+		}
+		retargeted := task
+		retargeted.Provider = "claude"
+		retargeted.AuthIndex = "claude-b"
+		retargeted.Account = "claude-b.json"
+		retargeted.Trigger = warmup.Trigger{Kind: "window", Window: "five_hour"}
+		var retargetErr error
+		mu.Lock()
+		onVerify = func() {
+			if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, retargeted, now.UnixMilli()); err != nil {
+				retargetErr = err
+				return
+			}
+			_, retargetErr = handler.repo.UpdateWarmupMarks(ctx, warmupInstanceID, task.ID, now.UnixMilli(), func(warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+				return newTargetMarks, true, nil
+			})
+		}
+		mu.Unlock()
+		inFlightRun, err := handler.executeTaskRun(ctx, mgmtClient, &warmup.Catalog{}, staleFiles, renamed, "schedule", now.Format(time.RFC3339), "in-flight-key")
+		mu.Lock()
+		onVerify = nil
+		mu.Unlock()
+		if retargetErr != nil {
+			t.Fatalf("in-flight retarget setup failed: %v", retargetErr)
+		}
+		if err != nil || inFlightRun.Outcome != "ok" || inFlightRun.AuthIndex != "codex-a" {
+			t.Fatalf("expected in-flight run for credential A to finish ok, got run=%+v err=%v", inFlightRun, err)
+		}
+		afterInFlightMarks, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterInFlightMarks.LastSent != "" || afterInFlightMarks.LastReset != newTargetLastReset || !slices.Equal(afterInFlightMarks.ResetKeys, newTargetMarks.ResetKeys) {
+			t.Fatalf("in-flight completion for old credential clobbered retargeted task marks: got %+v want %+v", afterInFlightMarks, newTargetMarks)
+		}
+
+		// (e) Concurrent retarget before dispatch or reconciliation:
+		//     1) Direct executeTaskRun refuses with errWarmupPreDispatchRefused and
+		//        stale releaseReservedWarmupSlot refuses to clobber newTargetMarks;
+		//     2) Real production runCredentialWarmupRound that loaded task A before
+		//        concurrent retarget A -> B must NOT apply stale reconciliation or
+		//        dispatch against B's marks;
+		//     3) Real production runCredentialWarmupRound that loaded task A before
+		//        same-millisecond retarget A -> B -> A must NOT apply stale
+		//        reconciliation, reservation, or dispatch against the new A generation.
+		mu.Lock()
+		verifyCallsBefore := verifyCalls
+		mu.Unlock()
+		if _, err := handler.executeTaskRun(ctx, mgmtClient, &warmup.Catalog{}, staleFiles, task, "schedule", now.Format(time.RFC3339), "old-codex-key"); !errors.Is(err, errWarmupPreDispatchRefused) {
+			t.Fatalf("expected retargeted scheduled executeTaskRun to refuse with errWarmupPreDispatchRefused, got %v", err)
+		}
+		if _, err := handler.releaseReservedWarmupSlot(ctx, task, []string{"old-codex-key", "claude-new-target-key"}, "", newTargetLastReset, true, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		afterDirectRollback, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterDirectRollback.LastReset != newTargetLastReset || !slices.Equal(afterDirectRollback.ResetKeys, newTargetMarks.ResetKeys) {
+			t.Fatalf("stale rollback clobbered retargeted task marks: got %+v want %+v", afterDirectRollback, newTargetMarks)
+		}
+
+		// Drive real runCredentialWarmupRound across A -> B retarget after ListWarmupTasks
+		// and before reconciliation: old account A has a fresh snapshot whose ResetAt
+		// (now + 6h) would overwrite LastReset if stale reconciliation ran.
+		staleReconcileResetMS := now.Add(6 * time.Hour).UnixMilli()
+		used20, rem80 := 20.0, 80.0
+		staleWinRaw, _ := json.Marshal([]quota.QuotaWindow{{
+			ID: "five_hour", Label: "5h window", Scope: "standard",
+			UsedPercent: &used20, RemainingPercent: &rem80, ResetAtMS: &staleReconcileResetMS, PeriodHours: &periodHours,
+		}})
+		if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+			AuthIndex:        "codex-a",
+			Provider:         "codex",
+			OwnerFingerprint: headerCredentialIdentity(codexFile),
+			Status:           "healthy",
+			WindowsJSON:      string(staleWinRaw),
+			ObservedAtMS:     now.Add(-10 * time.Second).UnixMilli(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, task, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		var roundRetargetErr error
+		roundRetargetDone := false
+		mu.Lock()
+		onCredList = func() {
+			mu.Lock()
+			if roundRetargetDone {
+				mu.Unlock()
+				return
+			}
+			roundRetargetDone = true
+			mu.Unlock()
+			if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, retargeted, now.UnixMilli()); err != nil {
+				roundRetargetErr = err
+				return
+			}
+			_, roundRetargetErr = handler.repo.UpdateWarmupMarks(ctx, warmupInstanceID, task.ID, now.UnixMilli(), func(warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+				return newTargetMarks, true, nil
+			})
+		}
+		mu.Unlock()
+		if err := handler.runCredentialWarmupRound(ctx); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		onCredList = nil
+		mu.Unlock()
+		if roundRetargetErr != nil {
+			t.Fatalf("round A->B retarget setup failed: %v", roundRetargetErr)
+		}
+		afterRoundAB, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterRoundAB.LastReset != newTargetLastReset || !slices.Equal(afterRoundAB.ResetKeys, newTargetMarks.ResetKeys) {
+			t.Fatalf("real runCredentialWarmupRound applied stale reconciliation after A->B retarget: got %+v want %+v", afterRoundAB, newTargetMarks)
+		}
+
+		// Drive real runCredentialWarmupRound across same-millisecond A -> B -> A retarget:
+		// task ends back on codex-a/five_hour, but its monotonic schedule generation advanced,
+		// so the stale round holding A's prior generation must NOT mutate freshAMarks or send.
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, task, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		taskA1, err := handler.repo.ReadWarmupTask(ctx, warmupInstanceID, task.ID)
+		if err != nil || taskA1 == nil {
+			t.Fatalf("read taskA1: %+v err=%v", taskA1, err)
+		}
+		freshALastReset := warmup.FormatISO(now.Add(3 * time.Hour))
+		freshAMarks := warmup.TaskMarks{
+			LastReset: freshALastReset,
+			ResetKeys: []string{"fresh-a-gen-key"},
+		}
+		var abaErr error
+		abaDone := false
+		mu.Lock()
+		onCredList = func() {
+			mu.Lock()
+			if abaDone {
+				mu.Unlock()
+				return
+			}
+			abaDone = true
+			mu.Unlock()
+			if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, retargeted, now.UnixMilli()); err != nil {
+				abaErr = err
+				return
+			}
+			if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, task, now.UnixMilli()); err != nil {
+				abaErr = err
+				return
+			}
+			_, abaErr = handler.repo.UpdateWarmupMarks(ctx, warmupInstanceID, task.ID, now.UnixMilli(), func(warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+				return freshAMarks, true, nil
+			})
+		}
+		mu.Unlock()
+		if err := handler.runCredentialWarmupRound(ctx); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		onCredList = nil
+		mu.Unlock()
+		if abaErr != nil {
+			t.Fatalf("round A->B->A retarget setup failed: %v", abaErr)
+		}
+		afterRoundABA, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterRoundABA.LastReset != freshALastReset || !slices.Equal(afterRoundABA.ResetKeys, freshAMarks.ResetKeys) {
+			t.Fatalf("real runCredentialWarmupRound clobbered marks after A->B->A retarget: got %+v want %+v", afterRoundABA, freshAMarks)
+		}
+		if _, err := handler.executeTaskRun(ctx, mgmtClient, &warmup.Catalog{}, staleFiles, *taskA1, "schedule", now.Format(time.RFC3339), "stale-a1-key"); !errors.Is(err, errWarmupPreDispatchRefused) {
+			t.Fatalf("expected executeTaskRun with stale A1 generation after A->B->A to refuse, got %v", err)
+		}
+		if _, err := handler.releaseReservedWarmupSlot(ctx, *taskA1, []string{"fresh-a-gen-key"}, "", freshALastReset, true, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		afterStaleABARollback, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterStaleABARollback.LastReset != freshALastReset || !slices.Equal(afterStaleABARollback.ResetKeys, freshAMarks.ResetKeys) {
+			t.Fatalf("stale A1 rollback clobbered new A generation marks: got %+v want %+v", afterStaleABARollback, freshAMarks)
+		}
+		mu.Lock()
+		gotVerifies = verifyCalls - verifyCallsBefore
+		mu.Unlock()
+		if gotVerifies != 0 {
+			t.Fatalf("expected 0 verifies sent across A->B and A->B->A retarget guards, got %d", gotVerifies)
+		}
+
+		// (f) Daily/every schedule branch also rolls back LastDue atomically when
+		//     pre-dispatch refuses (WriteWarmupRun failure or canceled ReadWarmupTask),
+		//     and refuses to clobber a retargeted task's LastDue.
+		prevLastDue := warmup.FormatISO(now.Add(-24 * time.Hour).Add(-5 * time.Minute))
+		expectedDueISO := warmup.FormatISO(now.Add(-5 * time.Minute))
+		dailyTask := warmup.Task{
+			ID:        "daily-rollback-task",
+			Name:      "Daily Codex",
+			Enabled:   true,
+			Provider:  "codex",
+			AuthIndex: "codex-a",
+			Account:   "codex-a.json",
+			Trigger:   warmup.Trigger{Kind: "daily", Time: "11:55", TimeZone: "UTC"},
+			CreatedAt: warmup.FormatISO(now.Add(-48 * time.Hour)),
+			UpdatedAt: warmup.FormatISO(now.Add(-48 * time.Hour)),
+		}
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, dailyTask, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		loadedDaily, err := handler.repo.ReadWarmupTask(ctx, warmupInstanceID, dailyTask.ID)
+		if err != nil || loadedDaily == nil {
+			t.Fatalf("reload dailyTask: %+v err=%v", loadedDaily, err)
+		}
+		dailyTask = *loadedDaily
+		if _, err := handler.repo.UpdateWarmupMarks(ctx, warmupInstanceID, dailyTask.ID, now.UnixMilli(), func(m warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+			m.LastDue = prevLastDue
+			return m, true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Disable the window task so this round exercises only dailyTask.
+		disabledWindow := retargeted
+		disabledWindow.Enabled = false
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, disabledWindow, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+
+		mu.Lock()
+		dailyVerifiesBefore := verifyCalls
+		mu.Unlock()
+		if _, err := handler.repo.SQL().Exec(`CREATE TABLE observed_daily_marks(doc TEXT);
+			CREATE TRIGGER record_daily_marks AFTER UPDATE ON credential_warmup_state BEGIN
+				INSERT INTO observed_daily_marks(doc) VALUES(NEW.document_json);
+			END;
+			CREATE TRIGGER fail_daily_run_insert BEFORE INSERT ON credential_warmup_runs BEGIN
+				SELECT RAISE(ABORT, 'daily run intent unavailable');
+			END`); err != nil {
+			t.Fatal(err)
+		}
+		if err := handler.runCredentialWarmupRound(ctx); err != nil {
+			t.Fatal(err)
+		}
+		dailyRows, err := handler.repo.SQL().Query(`SELECT doc FROM observed_daily_marks ORDER BY rowid ASC`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var dailyHistory []warmup.TaskMarks
+		for dailyRows.Next() {
+			var raw string
+			if err := dailyRows.Scan(&raw); err != nil {
+				t.Fatal(err)
+			}
+			var m warmup.TaskMarks
+			if err := json.Unmarshal([]byte(raw), &m); err != nil {
+				t.Fatal(err)
+			}
+			dailyHistory = append(dailyHistory, m)
+		}
+		dailyRows.Close()
+		if _, err := handler.repo.SQL().Exec(`DROP TRIGGER fail_daily_run_insert; DROP TRIGGER record_daily_marks; DROP TABLE observed_daily_marks`); err != nil {
+			t.Fatal(err)
+		}
+		if len(dailyHistory) < 2 || dailyHistory[len(dailyHistory)-2].LastDue != expectedDueISO {
+			t.Fatalf("expected daily reservation to advance LastDue to %q before rollback, got %+v", expectedDueISO, dailyHistory)
+		}
+		afterDailyFail, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, dailyTask.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterDailyFail.LastDue != prevLastDue {
+			t.Fatalf("expected daily pre-dispatch failure to restore LastDue=%q, got %+v", prevLastDue, afterDailyFail)
+		}
+
+		// Canceled ReadWarmupTask + detached releaseReservedWarmupDueSlot under canceled ctx.
+		if _, err := handler.repo.UpdateWarmupMarks(ctx, warmupInstanceID, dailyTask.ID, now.UnixMilli(), func(m warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+			m.LastDue = expectedDueISO
+			return m, true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		canceledDailyCtx, cancelDaily := context.WithCancel(ctx)
+		cancelDaily()
+		if _, err := handler.executeTaskRun(canceledDailyCtx, mgmtClient, &warmup.Catalog{}, staleFiles, dailyTask, "schedule", expectedDueISO, ""); !isWarmupPreDispatchRefusal(err) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected canceled daily ReadWarmupTask to classify as pre-dispatch refusal + context.Canceled, got %v", err)
+		}
+		if _, err := handler.releaseReservedWarmupDueSlot(canceledDailyCtx, dailyTask, prevLastDue, expectedDueISO, now.UnixMilli()); err != nil {
+			t.Fatalf("detached daily LastDue rollback failed under canceled ctx: %v", err)
+		}
+		afterCanceledDaily, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, dailyTask.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterCanceledDaily.LastDue != prevLastDue {
+			t.Fatalf("expected detached daily rollback under canceled ctx to restore LastDue=%q, got %+v", prevLastDue, afterCanceledDaily)
+		}
+		mu.Lock()
+		gotDailyVerifies := verifyCalls - dailyVerifiesBefore
+		mu.Unlock()
+		if gotDailyVerifies != 0 {
+			t.Fatalf("expected 0 verifies on pre-dispatch daily refusal, got %d", gotDailyVerifies)
+		}
+
+		// Ownership guard: if the daily task was retargeted before rollback runs,
+		// releaseReservedWarmupDueSlot must NOT overwrite the new target's LastDue.
+		retargetedDaily := dailyTask
+		retargetedDaily.Provider = "claude"
+		retargetedDaily.AuthIndex = "claude-b"
+		retargetedDaily.Account = "claude-b.json"
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, retargetedDaily, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := handler.repo.UpdateWarmupMarks(ctx, warmupInstanceID, dailyTask.ID, now.UnixMilli(), func(m warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+			m.LastDue = expectedDueISO
+			return m, true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := handler.releaseReservedWarmupDueSlot(ctx, dailyTask, prevLastDue, expectedDueISO, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		afterRetargetDaily, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, dailyTask.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterRetargetDaily.LastDue != expectedDueISO {
+			t.Fatalf("stale daily rollback clobbered retargeted task LastDue: got %+v want %q", afterRetargetDaily, expectedDueISO)
+		}
+
+		// (g) Pure disable after window slot reservation keeps Version stable so
+		//     pre-dispatch refusal (errWarmupTaskNotFound) still cleanly releases
+		//     ResetKeys/LastReset, leaving the same-hour slot available on re-enable.
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, task, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		activeTask, err := handler.repo.ReadWarmupTask(ctx, warmupInstanceID, task.ID)
+		if err != nil || activeTask == nil {
+			t.Fatalf("reload active window task: %+v err=%v", activeTask, err)
+		}
+		if _, err := handler.repo.UpdateWarmupMarks(ctx, warmupInstanceID, activeTask.ID, now.UnixMilli(), func(warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+			return warmup.TaskMarks{LastReset: nextResetISO, ResetKeys: []string{prevLastReset}}, true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		disabledSameTarget := *activeTask
+		disabledSameTarget.Enabled = false
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, disabledSameTarget, now.UnixMilli()+1000); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := handler.executeTaskRun(ctx, mgmtClient, &warmup.Catalog{}, staleFiles, *activeTask, "schedule", now.Format(time.RFC3339), prevLastReset); !errors.Is(err, errWarmupTaskNotFound) {
+			t.Fatalf("expected disabled scheduled task to refuse with errWarmupTaskNotFound, got %v", err)
+		}
+		if _, err := handler.releaseReservedWarmupSlot(ctx, *activeTask, []string{prevLastReset}, prevLastReset, nextResetISO, true, now.UnixMilli()+1000); err != nil {
+			t.Fatal(err)
+		}
+		afterDisableRollback, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, activeTask.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(afterDisableRollback.ResetKeys) != 0 || afterDisableRollback.LastReset != prevLastReset {
+			t.Fatalf("pure disable after reservation must still release ResetKeys and restore LastReset=%q, got %+v", prevLastReset, afterDisableRollback)
+		}
+
+		// (h) Pure disable during an in-flight manual warmup run keeps Version stable
+		//     so successful CPA verify still records LastSent (preventing duplicate
+		//     sends against a stale idle snapshot after re-enable).
+		reenabledSameTarget := *activeTask
+		reenabledSameTarget.Enabled = true
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, reenabledSameTarget, now.UnixMilli()+2000); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := handler.repo.UpdateWarmupMarks(ctx, warmupInstanceID, activeTask.ID, now.UnixMilli()+2000, func(warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+			return warmup.TaskMarks{LastReset: prevLastReset}, true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var disableMidFlightErr error
+		mu.Lock()
+		onVerify = func() {
+			midDisabled := reenabledSameTarget
+			midDisabled.Enabled = false
+			disableMidFlightErr = handler.repo.WriteWarmupTask(ctx, warmupInstanceID, midDisabled, now.UnixMilli()+3000)
+		}
+		mu.Unlock()
+		manualRun, err := handler.executeTaskRun(ctx, mgmtClient, &warmup.Catalog{}, staleFiles, reenabledSameTarget, "manual", "", "")
+		mu.Lock()
+		onVerify = nil
+		mu.Unlock()
+		if disableMidFlightErr != nil {
+			t.Fatalf("mid-flight pure disable failed: %v", disableMidFlightErr)
+		}
+		if err != nil || manualRun.Outcome != "ok" {
+			t.Fatalf("expected manual run disabled mid-flight to complete ok, run=%+v err=%v", manualRun, err)
+		}
+		afterManualDisableMarks, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, activeTask.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterManualDisableMarks.LastSent == "" {
+			t.Fatalf("pure disable during successful manual verify must still persist LastSent, got %+v", afterManualDisableMarks)
+		}
+	})
+
+	t.Run("agent quota_warmup_task_save preview and approval disables legacy copilot_premium with mismatched filename or account-only target", func(t *testing.T) {
+		now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
+		copilotFile := management.AuthFile{
+			ID: "copilot-legacy-1", Name: "copilot-live.json", AuthIndex: "exact-copilot",
+			Type: "copilot", Provider: "copilot", Label: "octoalice",
+		}
+		cpaServer := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				_ = json.NewEncoder(w).Encode(map[string]any{"files": []management.AuthFile{copilotFile}})
+			case "/v8/management/credentials/models":
+				_, _ = w.Write([]byte(`{"models":[{"id":"gpt-5.4-mini"}]}`))
+			default:
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}))
+		t.Cleanup(cpaServer.Close)
+
+		fixture := newProviderTestFixture(t)
+		handler := fixture.handler
+		handler.nowFn = func() time.Time { return now }
+		pointPlaygroundAt(t, handler, cpaServer.URL)
+		if err := handler.ensureAgent(); err != nil {
+			t.Fatal(err)
+		}
+		legacyTask := warmup.Task{
+			ID:        "legacy-copilot-premium",
+			Name:      "Legacy Copilot",
+			Enabled:   true,
+			Provider:  "copilot",
+			AuthIndex: "exact-copilot",
+			Account:   "legacy-display-label",
+			Trigger:   warmup.Trigger{Kind: "window", Window: "copilot_premium"},
+		}
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, legacyTask, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+
+		principal := capability.Principal{ID: handler.auth.CapabilityIdentity(), Adapter: "agent", IsAdmin: true}
+		// 1. Omitted account succeeds BOTH preview and approved execution, keeping stored Account.
+		omitAccountBody := `{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`
+		previewRes, err := handler.agent.executor.Invoke(ctx, principal, "quota_warmup_task_save", json.RawMessage(omitAccountBody), "")
+		if err != nil || previewRes.Status != "pending" || previewRes.OperationID == "" {
+			t.Fatalf("expected omitted-account pure disable preview to succeed, res=%+v err=%v", previewRes, err)
+		}
+		decided, err := handler.agent.executor.Decide(ctx, principal, previewRes.OperationID, true, "")
+		if err != nil || decided.Status != "success" {
+			t.Fatalf("expected approved pure disable to succeed, op=%+v err=%v", decided, err)
+		}
+		persisted, err := handler.repo.ReadWarmupTask(ctx, warmupInstanceID, legacyTask.ID)
+		if err != nil || persisted == nil || persisted.Enabled || persisted.Account != "legacy-display-label" {
+			t.Fatalf("expected legacy task disabled with preserved account label, got %+v err=%v", persisted, err)
+		}
+
+		// 2. Legacy Account-only task (AuthIndex == "") must still purely disable
+		//    even when the live catalog has a matching credential with AuthIndex set.
+		accountOnlyTask := warmup.Task{
+			ID:        "legacy-copilot-account-only",
+			Name:      "Legacy Account-Only Copilot",
+			Enabled:   true,
+			Provider:  "copilot",
+			AuthIndex: "",
+			Account:   "copilot-live.json",
+			Trigger:   warmup.Trigger{Kind: "window", Window: "copilot_premium"},
+		}
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, accountOnlyTask, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		accountOnlyBody := `{"id":"legacy-copilot-account-only","name":"","enabled":false,"provider":"copilot","auth_index":"","account":"copilot-live.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`
+		acctPreview, err := handler.agent.executor.Invoke(ctx, principal, "quota_warmup_task_save", json.RawMessage(accountOnlyBody), "")
+		if err != nil || acctPreview.Status != "pending" || acctPreview.OperationID == "" {
+			t.Fatalf("expected account-only pure disable preview to succeed, res=%+v err=%v", acctPreview, err)
+		}
+		acctDecided, err := handler.agent.executor.Decide(ctx, principal, acctPreview.OperationID, true, "")
+		if err != nil || acctDecided.Status != "success" {
+			t.Fatalf("expected approved account-only pure disable to succeed, op=%+v err=%v", acctDecided, err)
+		}
+		persistedAcctOnly, err := handler.repo.ReadWarmupTask(ctx, warmupInstanceID, accountOnlyTask.ID)
+		if err != nil || persistedAcctOnly == nil || persistedAcctOnly.Enabled || persistedAcctOnly.AuthIndex != "" || persistedAcctOnly.Account != "copilot-live.json" {
+			t.Fatalf("expected account-only legacy task disabled without catalog AuthIndex fill, got %+v err=%v", persistedAcctOnly, err)
+		}
+
+		// 3. Explicitly tampering Account to CPA filename must be rejected at preview AND save.
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, legacyTask, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		tamperBody := `{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"copilot-live.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`
+		tamperRes, err := handler.agent.executor.Invoke(ctx, principal, "quota_warmup_task_save", json.RawMessage(tamperBody), "")
+		if err != nil || tamperRes.Status != "error" || tamperRes.Code != "invalid_parameters" || tamperRes.Detail != "invalid_window" {
+			t.Fatalf("expected tampered account disable preview rejection, res=%+v err=%v", tamperRes, err)
+		}
+		if _, err := handler.saveWarmupTask(ctx, legacyTask.ID, warmup.TaskInput{
+			Enabled: false, Provider: "copilot", AuthIndex: "exact-copilot", Account: "copilot-live.json",
+			Trigger: warmup.Trigger{Kind: "window", Window: "copilot_premium"},
+		}); err == nil {
+			t.Fatal("expected direct saveWarmupTask to reject explicitly tampered account on legacy copilot_premium")
+		}
+	})
+}
+
+func TestWarmupRefreshBackoffAndCatalogIsolatedAcrossCredentialReplacement(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	now := time.Date(2026, 4, 15, 10, 0, 0, 0, time.UTC)
+
+	var mu sync.Mutex
+	currentFile := management.AuthFile{
+		ID: "meta-id-a", Name: "meta-a.json", AuthIndex: "exact-meta",
+		Type: "meta", Provider: "meta", Email: "alice@example.test",
+	}
+	credentialRaw := `{"type":"meta","email":"alice@example.test","dca_token":"dca:alice"}`
+	usageReads := 0
+
+	cpaServer := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		liveFile := currentFile
+		credRaw := credentialRaw
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/v8/management/credentials":
+			_ = json.NewEncoder(w).Encode(map[string]any{"files": []management.AuthFile{liveFile}})
+		case "/v8/management/credentials/models":
+			_, _ = w.Write([]byte(`{"models":[{"id":"meta-mini"}]}`))
+		case "/v8/management/credentials/download":
+			_, _ = w.Write([]byte(credRaw))
+		case "/v8/management/requests/api-call":
+			mu.Lock()
+			usageReads++
+			mu.Unlock()
+			resetSec := now.Add(4 * time.Hour).Unix()
+			_, _ = fmt.Fprintf(w, `{"status_code":200,"body":{"subs_tier_name":"Muse Pro","is_subs_active":true,"subs_usage":{"window":{"used_percent":20,"window_duration_mins":300,"resets_at":%d},"weekly":{"used_percent":10}}}}`, resetSec)
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	fixture := newProviderTestFixture(t)
+	handler := fixture.handler
+	handler.nowFn = func() time.Time { return now }
+	pointPlaygroundAt(t, handler, cpaServer.URL)
+
+	// Persist Alice's snapshot with her owner fingerprint.
+	if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		AuthIndex:        "exact-meta",
+		Provider:         "meta",
+		OwnerFingerprint: headerCredentialIdentity(currentFile),
+		Status:           "healthy",
+		WindowsJSON:      fmt.Sprintf(`[{"id":"meta_window","label":"5-hour window","scope":"standard","used_percent":25,"remaining_percent":75,"reset_at_ms":%d}]`, now.Add(-2*time.Minute).UnixMilli()),
+		ObservedAtMS:     now.Add(-10 * time.Minute).UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+		Provider: "meta", AuthIndex: "exact-meta", Enabled: true,
+		Trigger: warmup.Trigger{Kind: "window", Window: "meta_window"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Trigger an audit failure on Alice so Alice enters the 5-minute warmup refresh backoff.
+	if _, err := handler.repo.SQL().Exec(`CREATE TRIGGER fail_meta_alice_audit BEFORE INSERT ON audit_events
+		WHEN NEW.action = 'quota.refresh' AND NEW.target_id = 'exact-meta' AND NEW.result = 'attempt'
+		BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.runCredentialWarmupRound(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !handler.warmupRefreshBackoffActive(currentFile, now) {
+		t.Fatal("expected Alice to enter warmup refresh backoff after failed audit")
+	}
+
+	// Restore audit writes and replace exact-meta with Bob without advancing the clock.
+	if _, err := handler.repo.SQL().Exec(`DROP TRIGGER fail_meta_alice_audit`); err != nil {
+		t.Fatal(err)
+	}
+	bobFile := management.AuthFile{
+		ID: "meta-id-b", Name: "meta-b.json", AuthIndex: "exact-meta",
+		Type: "meta", Provider: "meta", Email: "bob@example.test",
+	}
+	mu.Lock()
+	currentFile = bobFile
+	credentialRaw = `{"type":"meta","email":"bob@example.test","dca_token":"dca:bob"}`
+	mu.Unlock()
+
+	// Warmup catalog must not expose Alice's stored window onto Bob.
+	state, err := handler.warmupState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acc := findCatalogAccount(state.Catalog, warmup.Task{Provider: "meta", AuthIndex: "exact-meta"}); acc == nil || len(acc.Windows) != 0 || acc.SnapshotAt != "" {
+		t.Fatalf("warmup catalog leaked Alice's snapshot onto Bob: %+v", acc)
+	}
+
+	// Bob must not inherit Alice's backoff and refreshes immediately in the same minute.
+	if handler.warmupRefreshBackoffActive(bobFile, now) {
+		t.Fatal("Bob unexpectedly inherited Alice's warmup refresh backoff")
+	}
+	if err := handler.runCredentialWarmupRound(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	gotReads := usageReads
+	mu.Unlock()
+	if gotReads != 1 {
+		t.Fatalf("expected Bob to refresh immediately without Alice's backoff, usageReads=%d", gotReads)
+	}
 }
 
 func TestWarmupWindowTriggerIdleAndResetGrace(t *testing.T) {
@@ -1663,7 +2859,7 @@ func TestWarmupAntigravityGroupedWindowRolloverFiresAndHonorsRefreshBackoff(t *t
 			Model:     "gemini-3.8-flash",
 			Trigger:   warmup.Trigger{Kind: "window", Window: "ag_Gemini Models_gemini-week"},
 			UpdatedAt: warmup.FormatISO(now),
-		}, true, now.UnixMilli(), func(_ *warmup.Task, _ warmup.TaskMarks) (*warmup.TaskMarks, error) {
+		}, true, now.UnixMilli(), nil, func(_ *warmup.Task, _ warmup.TaskMarks) (*warmup.TaskMarks, error) {
 			close(enteredTargetTx)
 			<-releaseTargetTx
 			weeklyMarks := warmup.TaskMarks{LastReset: warmup.FormatISO(weekReset1)}

@@ -248,17 +248,19 @@ func (h *Handler) operationsService() *operations.Service {
 				h.agent.lastRefresh[targetIndex] = time.Now()
 				h.agent.refreshMu.Unlock()
 
-				if err := h.auditQuotaReadWithoutRequest(ctx, file, "capability"); err != nil {
+				route := h.resolvePluginQuotaRoute(ctx, client.Plugins, file)
+				if err := h.auditQuotaReadWithoutRequestForRoute(ctx, file, &route, "capability"); err != nil {
 					return operations.Quota{}, errors.New(auditWriteFailedCode)
 				}
-				value, err := h.refreshQuotaReading(ctx, h.newQuotaService(client), file, h.loadPriorNormalizedQuota(ctx, targetIndex))
-				if auditErr := h.recordQuotaReadOutcomeWithoutRequest(ctx, file, "capability", value, err); auditErr != nil {
+				svc := h.newQuotaService(client)
+				value, attemptedAtMS, err := h.refreshQuotaReadingWithAttemptAndRoute(ctx, svc, file, h.loadPriorNormalizedQuota(ctx, file), &route)
+				if auditErr := h.recordQuotaReadOutcomeWithoutRequestForRoute(ctx, file, &route, "capability", value, err); auditErr != nil {
 					return operations.Quota{}, errors.New(auditWriteFailedCode)
 				}
 				if err != nil {
 					return operations.Quota{}, err
 				}
-				if err = h.persistNormalizedQuotaSnapshotForFile(ctx, file, value); err != nil {
+				if err = h.commitQuotaReadAfterAuditForRoute(ctx, svc, file, value, attemptedAtMS, &route); err != nil {
 					return operations.Quota{}, err
 				}
 				h.attachQuotaCapacity(ctx, value, h.now().UnixMilli())

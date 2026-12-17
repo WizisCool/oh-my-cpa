@@ -3,6 +3,7 @@
     {
       "id": "ag_Gemini models_five_hour",
       "label": "Gemini models · 5小时限制 (5-Hour)",
+      "group": "Gemini models",
       "scope": "group",
       "used_percent": 15,
       "remaining_percent": 85,
@@ -17,6 +18,7 @@
     {
       "id": "ag_Gemini models_daily",
       "label": "Gemini models · 每日限制 (Daily)",
+      "group": "Gemini models",
       "scope": "group",
       "used_percent": 50,
       "remaining_percent": 50,

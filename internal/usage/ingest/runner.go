@@ -269,15 +269,20 @@ const finalFlushTimeout = 3 * time.Second
 func persistContext(ctx context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
 	persist, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	var timer *time.Timer
+	var done bool
 	var mu sync.Mutex
 	stop := context.AfterFunc(ctx, func() {
 		mu.Lock()
 		defer mu.Unlock()
+		if done {
+			return
+		}
 		timer = time.AfterFunc(grace, cancel)
 	})
 	return persist, func() {
 		stop()
 		mu.Lock()
+		done = true
 		if timer != nil {
 			timer.Stop()
 		}
@@ -627,6 +632,23 @@ func (r *Runner) runSubscribe(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			_ = captureErrors()
+			// Drain records already delivered into the subscription buffer before
+			// returning: CPA suppressed enqueue on delivery, so they exist nowhere else.
+			finalCtx, cancel := context.WithTimeout(context.Background(), finalFlushTimeout)
+			for drained := 0; drained < captureStreamDrain; drained++ {
+				select {
+				case payload, ok := <-stream.Messages():
+					if !ok {
+						drained = captureStreamDrain
+					} else if err := r.capture(finalCtx, ModeSubscribe, payload, &batch); err != nil {
+						drained = captureStreamDrain
+					}
+				default:
+					drained = captureStreamDrain
+				}
+			}
+			_ = r.flush(finalCtx, ModeSubscribe, &batch)
+			cancel()
 			return nil
 		case payload, ok := <-errorMessages:
 			if !ok {
@@ -639,21 +661,19 @@ func (r *Runner) runSubscribe(ctx context.Context) error {
 			if !ok {
 				return errors.New("usage subscription closed by CPA")
 			}
-			if err := r.capture(ctx, ModeSubscribe, payload, &batch); err != nil {
-				return err
-			}
 			// Write as soon as the subscription has nothing more queued. A lone
 			// record is persisted at once instead of waiting for the flush tick,
 			// while a burst still lands as one batch because the buffer is not
 			// empty until the burst has been read. The record exists nowhere else,
 			// so a shutdown arriving mid-write must not abort it: see persistContext.
-			if len(stream.Messages()) == 0 {
-				persistCtx, cancelPersist := persistContext(ctx, finalFlushTimeout)
-				err := r.flush(persistCtx, ModeSubscribe, &batch)
-				cancelPersist()
-				if err != nil {
-					return err
-				}
+			persistCtx, cancelPersist := persistContext(ctx, finalFlushTimeout)
+			err := r.capture(persistCtx, ModeSubscribe, payload, &batch)
+			if err == nil && len(stream.Messages()) == 0 {
+				err = r.flush(persistCtx, ModeSubscribe, &batch)
+			}
+			cancelPersist()
+			if err != nil {
+				return err
 			}
 		case <-flush.C:
 			if err := r.flush(ctx, ModeSubscribe, &batch); err != nil {
@@ -909,7 +929,7 @@ func (r *Runner) flush(ctx context.Context, mode Mode, batch *[]string) error {
 	*batch = payloads[:0]
 	if err != nil {
 		if recorder, ok := r.sink.(GapRecorder); ok {
-			_, _ = recorder.RecordIngestGap(context.Background(), repository.IngestGap{
+			_, gapErr := recorder.RecordIngestGap(context.Background(), repository.IngestGap{
 				InstanceID:     r.instanceID,
 				SourceMode:     string(mode),
 				StartedAtMS:    poppedAt.UnixMilli(),
@@ -918,6 +938,14 @@ func (r *Runner) flush(ctx context.Context, mode Mode, batch *[]string) error {
 				ReasonCode:     "append_failure",
 				Summary:        security.RedactText(err.Error()),
 			})
+			if gapErr != nil && r.logger != nil {
+				r.logger.Warn("usage ingest failed to record coverage gap",
+					"instance", r.instanceID,
+					"mode", string(mode),
+					"count", len(payloads),
+					"error", gapErr.Error(),
+				)
+			}
 		}
 		r.mu.Lock()
 		r.status.CoverageGaps++

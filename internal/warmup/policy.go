@@ -751,8 +751,32 @@ func Upcoming(trigger Trigger, window *QuotaWindow, now time.Time, count int) []
 	return out
 }
 
+// IsPureTaskDisable reports whether an update strictly disables an existing
+// task without changing its target credential or trigger, allowing operators
+// and agents to turn off a Copilot or legacy display-only window task.
+func IsPureTaskDisable(existing *Task, input TaskInput) bool {
+	if existing == nil || input.Enabled {
+		return false
+	}
+	return existing.Provider == input.Provider &&
+		existing.AuthIndex == input.AuthIndex &&
+		existing.Account == input.Account &&
+		existing.Trigger == input.Trigger
+}
+
 // ValidateTask checks whether a TaskInput has valid provider, credential, and trigger settings.
 func ValidateTask(input TaskInput) error {
+	return validateTask(input, false)
+}
+
+// ValidateTaskStructure validates TaskInput fields without rejecting legacy
+// display-only window targets, allowing pure-disable updates of pre-existing
+// tasks before enforcing target eligibility on create, re-enable, or retarget.
+func ValidateTaskStructure(input TaskInput) error {
+	return validateTask(input, true)
+}
+
+func validateTask(input TaskInput, allowLegacyDisplayOnlyWindow bool) error {
 	provider := strings.ToLower(strings.TrimSpace(input.Provider))
 	if provider == "" {
 		return errors.New("invalid_provider")
@@ -762,8 +786,12 @@ func ValidateTask(input TaskInput) error {
 	}
 	switch input.Trigger.Kind {
 	case "window":
-		if strings.TrimSpace(input.Trigger.Window) == "" {
+		window := strings.TrimSpace(input.Trigger.Window)
+		if window == "" {
 			return errors.New("missing_window")
+		}
+		if !allowLegacyDisplayOnlyWindow && (provider == "copilot" || strings.EqualFold(window, "copilot_premium")) {
+			return errors.New("invalid_window")
 		}
 	case "daily":
 		if _, _, ok := ParseClock(input.Trigger.Time); !ok {
