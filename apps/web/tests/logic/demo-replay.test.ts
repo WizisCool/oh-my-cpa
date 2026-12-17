@@ -1176,6 +1176,9 @@ describe('sandbox verify cooldown behavior', () => {
       baseFetch,
     );
     assert.equal(notePatchRes?.status, 200);
+    const notePatchBody = (await notePatchRes!.json()) as { fields?: { use_siwc?: boolean; note?: string } };
+    assert.equal(notePatchBody.fields?.use_siwc, true);
+    assert.equal(notePatchBody.fields?.note, 'keep siwc');
     const safeAfterNoteRes = await interceptDemoRequest(`/management/auth-files/safe-fields?name=${codexName}`, { method: 'GET' }, baseFetch);
     const safeAfterNote = (await safeAfterNoteRes!.json()) as { use_siwc?: boolean; note?: string };
     assert.equal(safeAfterNote.use_siwc, true);

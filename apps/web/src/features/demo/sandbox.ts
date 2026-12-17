@@ -3594,7 +3594,15 @@ export async function interceptDemoRequest(
     state.authFiles.safeFieldsOverrides[name] = fields as Partial<ManagementAuthFileSafeFields>;
     recordSandboxAudit(state, 'auth_file.fields_update', 'auth_file', name);
     saveState(state);
-    return jsonResponse({ status: 'ok', fields: { ...current, ...fields } });
+    const effectiveSiwc = state.authFiles.siwcOverrides[name]?.use_siwc;
+    return jsonResponse({
+      status: 'ok',
+      fields: {
+        ...current,
+        ...fields,
+        ...(effectiveSiwc !== undefined ? { use_siwc: effectiveSiwc } : {}),
+      },
+    });
   }
 
   if (pathname === '/management/auth-files/display-name' && method === 'PUT') {
@@ -3949,6 +3957,9 @@ export async function interceptDemoRequest(
         siwc_status: 'valid',
         siwc_expires_at: new Date(Date.now() + 14 * 86_400_000).toISOString(),
       };
+      if (state.authFiles.safeFieldsOverrides[session.name]) {
+        delete state.authFiles.safeFieldsOverrides[session.name].use_siwc;
+      }
       recordSandboxAudit(state, 'oauth.siwc_bind_sandbox', 'auth_file', session.name);
       saveState(state);
     }
