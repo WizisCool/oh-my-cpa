@@ -69,24 +69,30 @@ about the blends between them.
 
 ## Page frame
 
-Every page and the top bar stand on one frame inside the panel: a gutter (`--page-gutter`, which
-narrows when the sidebar becomes a sheet and again on a phone) and a measure (`--page-max`) that
-the content fills before it centres. The measure is the width a band of tiles, a table row or a row
-of figures can run before the eye loses the line between its first column and its last: about 110
-body steps. A wider window adds even air on both sides of the frame, never longer rows: a frame
-as wide as a 2K screen put a credential's name and its quota a screen apart and flattened the page
-into one long scan. The top bar draws its row on the same frame, so the sidebar toggle's glyph
-stands over the page title's first letter and the last tool over the page's last action, and the bar
-reserves the page scroller's gutter so the right edges agree. A full-bleed workspace (the Agent)
-takes the whole panel, and so does its bar.
+Every page stands on one frame inside the panel: a gutter (`--page-gutter`, which narrows when the
+sidebar becomes a sheet and again on a phone) and a measure (`--page-max`) that the content fills
+before it centres. The measure is the width a band of tiles, a table row or a row of figures can
+run before the eye loses the line between its first column and its last: about 110 body steps. A
+wider window adds even air on both sides of the frame, never longer rows: a frame as wide as a 2K
+screen put a credential's name and its quota a screen apart and flattened the page into one long
+scan.
 
-A page reads the measure of its kind, all on the frame's axis:
+The top bar is shell chrome anchored to the full width of the content panel rather than capped to a
+page measure. Keeping `.app-header-frame` full-width keeps the sidebar toggle and breadcrumb beside
+the rail seam and pins the global tools to the trailing corner across every route — standard pages,
+narrow forms (`is-form`), the wide request log (`is-wide`) and full-bleed workspaces (Agent,
+Playground, plugin pages) — so shell controls never float into open space on 2K/4K screens or jump
+horizontally when moving between routes. Its inline padding subtracts the ghost button's 8px inset
+from `--page-gutter`, so on standard desktop screens where the frame fills the panel the toggle's
+glyph still stands over the page title's first letter.
+
+A page reads the measure of its kind, all centred on the panel's axis:
 
 | Page | Measure |
 | --- | --- |
 | A workspace of tiles, lists, tables or charts | The frame (`--page-max`); grids gain columns inside it through `auto-fill` tracks or container queries |
 | A page of one-line preferences (OMC Settings) | The form measure (`is-form`, `--page-form-max`, about 70 body steps), one column read top to bottom |
-| The configuration workbench | The frame: section rail and card outline at its edges, the settings column at the form measure centred between them |
+| The configuration workbench | The frame: section rail and card outline at its edges (`--config-rail`, scaling with the optical tier, both rails sharing `--config-nav-row`), the settings column at the form measure centred between them |
 | The request list, a dozen columns that each hold a whole value | The wide measure (`is-wide`, `--page-wide-max`, about 135 body steps), still centred; its spare room widens the gaps and the provider column (`requestSpareRoom`) |
 
 A row with its label at one end and its control at the other never spans more than the form
@@ -95,8 +101,7 @@ into a zigzag. Wide behaviour inside a page comes from container queries rather 
 breakpoints; the shell's own widths stay 900px and 640px (see
 [Small screens](#small-screens-keyboard-and-touch)). A page root never sets a width of its own: it
 takes a measure modifier on `.terminal-page` (`is-form`, `is-wide`), which its loading frame takes
-too, and a logic test holds every page root to that. The top bar stays on the frame whichever
-measure the page reads, so its tools never move between routes; every measure shares its axis.
+too, and a logic test holds every page root to that.
 
 ## Optical scale
 
@@ -105,8 +110,8 @@ smaller than a 1080p monitor's (about 109 against 92 per inch at the usual 27 an
 is read from arm's length, so the console's reading size reads a step smaller there than on a
 laptop or a 1080p screen. That window takes the large optical tier: `LARGE_TIER_QUERY` and
 `TEXT_LARGE` in [`typography.ts`](../../apps/web/src/shared/theme/typography.ts), and the one block
-under that query in [`index.css`](../../apps/web/src/index.css), which raises the six `--text-*` steps
-and the three page measures.
+under that query in [`index.css`](../../apps/web/src/index.css), which raises the six `--text-*` steps,
+the three page measures and the configuration workbench rail (`--config-rail`).
 
 Every step grows by about a thirteenth (the reading size by one pixel) and lands on a whole pixel,
 so no glyph renders between two sizes, and each step keeps its rank against its neighbours. The page

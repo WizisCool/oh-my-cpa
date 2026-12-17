@@ -3,6 +3,7 @@ import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
 import {
   DEFAULT_TOOLTIP_CLOSE_DELAY_MS,
   NestedTooltipScope,
+  registerInteractiveTooltipHost,
   TIP_CARD_POPUP_CLASS,
   TipCardView,
   TooltipPrimitive,
@@ -378,8 +379,9 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
                 clearCorridor();
                 return;
               }
-              if (isInsideOwnOrNestedPopup(event.target)) {
-                isPointerInPopupRef.current = true;
+              const isOwnPopup = event.target instanceof Node && popupRef.current?.contains(event.target) === true;
+              if (isOwnPopup || isInsideOwnOrNestedPopup(event.target)) {
+                if (isOwnPopup) isPointerInPopupRef.current = true;
                 hasLandedInPopupRef.current = true;
                 clearCorridor();
                 cancelTimers();
@@ -451,9 +453,16 @@ export const Tooltip = React.forwardRef<TooltipHandle, TooltipProps>(
       (element: HTMLDivElement | null) => {
         popupRef.current = element;
         popupRegistrationCleanupRef.current?.();
-        popupRegistrationCleanupRef.current = element && nestedHost ? nestedHost.registerPopup(element) : null;
+        const cleanups: Array<() => void> = [];
+        if (element && nestedHost) cleanups.push(nestedHost.registerPopup(element));
+        if (element && nestedHostValue) cleanups.push(registerInteractiveTooltipHost(element, nestedHostValue));
+        popupRegistrationCleanupRef.current = cleanups.length > 0
+          ? () => {
+              for (const cleanup of cleanups) cleanup();
+            }
+          : null;
       },
-      [nestedHost],
+      [nestedHost, nestedHostValue],
     );
 
     React.useEffect(() => {

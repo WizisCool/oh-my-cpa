@@ -428,6 +428,7 @@
   --page-max: 1440px;
   --page-form-max: 920px;
   --page-wide-max: 1760px;
+  --config-rail: 216px;
   /* Shared duration steps for CSS transitions and the runtime motion tokens in `themeConfig.ts`. */
   --motion-fast: 120ms;
   --motion-base: 180ms;
@@ -484,6 +485,7 @@
     --page-max: 1552px;
     --page-form-max: 992px;
     --page-wide-max: 1896px;
+    --config-rail: 236px;
   }
 }
 
@@ -2257,32 +2259,28 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
    to the chrome that touches an edge rather than to `.app-content`, because a scroll
    container given a bottom inset scrolls its last line out from under itself. Each inset
    is a floor beneath the design system's own padding, never a replacement for it. */
-/* The top bar draws its row on the page frame (`--page-gutter`, `--page-max`), so the breadcrumb and
-   the shell's tools stand on the same two edges as the page's title and actions below them: the
-   ghost buttons' 8px of inner padding is taken out of the gutter, which puts the sidebar toggle's
-   glyph over the title's first letter and the last tool's glyph over the page's last action. The
-   bar reserves the scroll gutter the page scroller does, so the right edges agree on platforms
-   whose scrollbar takes room; a full-bleed workspace has no gutter and no cap, and neither does
-   its bar. */
-.app-header { flex: none; height: var(--app-header-height); overflow: hidden; scrollbar-gutter: stable; background: var(--bg); contain: layout style; }
+/* The top bar is shell chrome anchored to the inset content panel rather than a page-width block:
+   the sidebar toggle and breadcrumb stay beside the rail seam, and the global tools stay pinned
+   to the trailing corner across every route measure (`--page-max`, `is-form`, `is-wide`, and
+   full-bleed workspaces) with zero horizontal jump between routes. Subtracting the ghost button's
+   8px of inner padding from `--page-gutter` aligns the toggle's glyph with the page title's first
+   letter on standard desktop widths where the frame fills the panel. */
+.app-header { flex: none; height: var(--app-header-height); overflow: hidden; background: var(--bg); contain: layout style; }
 .app-header-frame {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  width: 100%;
   height: 100%;
-  max-width: calc(var(--page-max) + var(--page-gutter) * 2);
-  margin-inline: auto;
   padding-inline: max(calc(var(--page-gutter) - 8px), env(safe-area-inset-left)) max(calc(var(--page-gutter) - 8px), env(safe-area-inset-right));
 }
-.app-body:has(> .app-content.is-workspace) > .app-header { scrollbar-gutter: auto; }
-.app-body:has(> .app-content.is-workspace) .app-header-frame { max-width: none; }
 .app-header-left, .app-header-actions, .app-breadcrumb { display: flex; align-items: center; }
-.app-header-left { min-width: 0; gap: 8px; }
+.app-header-left { min-width: 0; gap: 10px; }
 .app-header-actions { gap: 6px; flex-shrink: 0; }
 .app-header-left > [data-slot="button"] { flex-shrink: 0; }
-.app-breadcrumb { min-width: 0; font-size: var(--text-caption); white-space: nowrap; }
-.app-breadcrumb-list { display: flex; align-items: center; gap: 4px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.app-breadcrumb { min-width: 0; font-size: var(--text-body); white-space: nowrap; }
+.app-breadcrumb-list { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; list-style: none; min-width: 0; }
 .app-breadcrumb-group { color: var(--muted); flex: none; text-box: trim-both cap alphabetic; }
 .app-breadcrumb-sep { display: inline-flex; color: var(--meta); flex: none; font-size: var(--text-caption); user-select: none; }
 .app-breadcrumb-item { min-width: 0; }
@@ -3079,7 +3077,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 34px;
+  height: var(--config-nav-row);
   padding: 0 12px;
   border-radius: var(--radius-md);
 }
@@ -3331,11 +3329,12 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   container: config-page / inline-size;
   --config-toolbar-height: 63px;
   /* The workbench's tracks (`config.css`), read by the loaded page and its loading frame alike:
-     the two rails, the gaps beside them and the settings column, which is a form and so takes the
+     the two rails (`--config-rail` on `:root`, scaling with the large optical tier), the gaps
+     beside them, the shared rail row height (`--config-nav-row`), and the settings column at the
      form measure. With the card outline as the third track, rail, gap, column, gap and rail fill
      the frame's measure, the column centred between the rails. */
-  --config-rail: 216px;
   --config-gap: 32px;
+  --config-nav-row: 36px;
   --config-column: var(--page-form-max);
   /* With the toolbar's own 14px, the title lands on the 32px line every other page's does. */
   padding: 18px var(--page-gutter) 48px;

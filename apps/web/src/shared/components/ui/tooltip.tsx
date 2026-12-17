@@ -75,6 +75,21 @@ export function useNestedTooltipHost(): NestedTooltipHostValue | null {
   return React.useContext(NestedTooltipHostContext);
 }
 
+const interactiveTooltipHosts = new WeakMap<HTMLElement, NestedTooltipHostValue>();
+
+/**
+ * Registers an interactive browsing card's popup DOM node so document-delegated hints triggered
+ * inside it can attach to the same nested-popup ownership lifecycle as `NestedTooltipScope`.
+ */
+export function registerInteractiveTooltipHost(element: HTMLElement, host: NestedTooltipHostValue): () => void {
+  interactiveTooltipHosts.set(element, host);
+  return () => {
+    if (interactiveTooltipHosts.get(element) === host) {
+      interactiveTooltipHosts.delete(element);
+    }
+  };
+}
+
 /**
  * Hints named inside a control-surface popup (`Tooltip isInteractive`) belong to that popup, not
  * to the page's group: in the group, opening one would close the card that holds it.
@@ -570,6 +585,8 @@ function TipCardView({ card, leadingRow, heading, footer }: {
 
 interface DelegatedTipState {
   element: HTMLElement;
+  describedBy: HTMLElement;
+  host: NestedTooltipHostValue | null;
   text: string;
   card: TipCard | null;
   side: TooltipPrimitive.Positioner.Props['side'];
@@ -579,6 +596,22 @@ interface DelegatedTipState {
 const DELEGATED_SWITCH_DELAY_MS = 80;
 /** The exit grace that lets the pointer cross from the trigger into the open card. */
 const DELEGATED_EXIT_GRACE_MS = TOOLTIP_HOVER_GRACE_MS;
+
+const DELEGATED_INTERACTIVE_SELECTOR =
+  'button:not(:disabled):not([aria-disabled="true"]), a[href]:not([aria-disabled="true"]), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [role="button"]:not([aria-disabled="true"]), [role="menuitem"]:not([aria-disabled="true"]), [role="option"]:not([aria-disabled="true"]), [role="tab"]:not([aria-disabled="true"]), [role="radio"]:not([aria-disabled="true"]), [role="switch"]:not(:disabled):not([aria-disabled="true"])';
+
+const DELEGATED_FOCUS_OWNER_SELECTOR = [
+  DELEGATED_INTERACTIVE_SELECTOR,
+  'a[href]',
+  '[role="link"]',
+  '[role="checkbox"]',
+  '[role="treeitem"]',
+  '[role="gridcell"]',
+  '[contenteditable="true"]',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+const INTERACTIVE_TOOLTIP_CARD_SELECTOR = '[data-slot="tooltip"][data-interactive="true"]';
 
 function isOverflowing(element: HTMLElement): boolean {
   return element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1;
@@ -593,22 +626,47 @@ function DelegatedTooltipLayer() {
   const [target, setTarget] = React.useState<DelegatedTipState | null>(null);
   const popupId = React.useId();
   const popupRef = React.useRef<HTMLDivElement | null>(null);
+  const nestedHostRef = React.useRef<NestedTooltipHostValue | null>(null);
+  const nestedPopupCleanupRef = React.useRef<(() => void) | null>(null);
   const group = useTooltipGroup();
   const groupRef = React.useRef(group);
   React.useLayoutEffect(() => {
     groupRef.current = group;
   }, [group]);
 
+  const syncNestedPopupRegistration = React.useCallback((popup: HTMLDivElement | null, host: NestedTooltipHostValue | null) => {
+    nestedPopupCleanupRef.current?.();
+    nestedPopupCleanupRef.current = popup && host ? host.registerPopup(popup) : null;
+  }, []);
+
+  const attachDelegatedPopup = React.useCallback((node: HTMLDivElement | null) => {
+    popupRef.current = node;
+    syncNestedPopupRegistration(node, nestedHostRef.current);
+  }, [syncNestedPopupRegistration]);
+
+  React.useLayoutEffect(() => {
+    const host = target?.isOpen ? target.host : null;
+    nestedHostRef.current = host;
+    syncNestedPopupRegistration(popupRef.current, host);
+    return () => {
+      nestedHostRef.current = null;
+      syncNestedPopupRegistration(null, null);
+    };
+  }, [syncNestedPopupRegistration, target]);
+
   React.useEffect(() => {
     let pending: ReturnType<typeof setTimeout> | undefined;
     let hovered: HTMLElement | null = null;
     let activeElement: HTMLElement | null = null;
+    let activeHost: NestedTooltipHostValue | null = null;
     let focused: HTMLElement | null = null;
     let isShowing = false;
+    let isGroupRegistered = false;
     // Whether the pointer is resting on the open card. Its own flag, because a pointer that
     // crossed the gap to reach the card has already left its trigger (`hovered` is null), and the
     // move that leaves the card again must still start the exit grace.
     let isOnPopup = false;
+    let isNestedPointerActive = false;
     let hasLandedInPopup = false;
     let lastPoint: CorridorPoint | null = null;
     let lastTriggerPoint: CorridorPoint | null = null;
@@ -620,6 +678,12 @@ function DelegatedTooltipLayer() {
       pending = undefined;
     };
 
+    const releaseNestedPointer = () => {
+      if (!isNestedPointerActive) return;
+      isNestedPointerActive = false;
+      activeHost?.onNestedPointerLeave();
+    };
+
     const findTipElement = (node: EventTarget | null): HTMLElement | null => {
       if (!(node instanceof Element)) return null;
       return node.closest<HTMLElement>('[data-tip]');
@@ -627,6 +691,14 @@ function DelegatedTooltipLayer() {
 
     const isInsidePopup = (node: EventTarget | null): boolean =>
       node instanceof Node && popupRef.current?.contains(node) === true;
+
+    const findInteractiveHost = (element: HTMLElement): NestedTooltipHostValue | null => {
+      const card = element.closest<HTMLElement>(INTERACTIVE_TOOLTIP_CARD_SELECTOR);
+      return card ? (interactiveTooltipHosts.get(card) ?? null) : null;
+    };
+
+    const isInsideInteractiveCard = (element: HTMLElement): boolean =>
+      element.closest(INTERACTIVE_TOOLTIP_CARD_SELECTOR) !== null;
 
     const isPointerProtected = (x: number, y: number): boolean => {
       if (!isShowing) return false;
@@ -665,39 +737,68 @@ function DelegatedTooltipLayer() {
 
     const hide = () => {
       const wasShowing = isShowing;
+      const wasGroupRegistered = isGroupRegistered;
       cancel();
+      releaseNestedPointer();
       isShowing = false;
+      isGroupRegistered = false;
       isOnPopup = false;
       hasLandedInPopup = false;
       activeElement = null;
+      activeHost = null;
       corridor = null;
       corridorExhausted = false;
       if (wasShowing) {
-        groupRef.current?.noteClose(popupId);
+        if (wasGroupRegistered) groupRef.current?.noteClose(popupId);
         noteHintClosed();
         setTarget((prev) => (prev?.isOpen ? { ...prev, isOpen: false } : prev));
       }
     };
 
-    const show = (element: HTMLElement) => {
+    const show = (element: HTMLElement, describedBy: HTMLElement = element) => {
       cancel();
+      if (describedBy !== element && (!describedBy.isConnected || hasOpenPopup(describedBy))) {
+        hide();
+        return;
+      }
       const text = canShow(element);
       // A target with nothing to add closes whatever hint the pointer came from.
       if (!text) {
         hide();
         return;
       }
+      releaseNestedPointer();
       isShowing = true;
       isOnPopup = false;
       hasLandedInPopup = false;
       activeElement = element;
+      const host = findInteractiveHost(element);
+      activeHost = host;
       corridor = null;
       corridorExhausted = false;
-      groupRef.current?.noteOpen(popupId, hide, {
-        isValid: () => element.isConnected,
-        isPointerProtected,
+      // Mirrors NestedTooltipScope for document-delegated hints: a trigger inside an interactive
+      // browsing card belongs to that card, so opening it must not close the host via the outer group.
+      if (isInsideInteractiveCard(element)) {
+        if (isGroupRegistered) {
+          isGroupRegistered = false;
+          groupRef.current?.noteClose(popupId);
+        }
+      } else {
+        isGroupRegistered = true;
+        groupRef.current?.noteOpen(popupId, hide, {
+          isValid: () => element.isConnected && describedBy.isConnected,
+          isPointerProtected,
+        });
+      }
+      setTarget({
+        element,
+        describedBy,
+        host,
+        text,
+        card: readTipCard(element.dataset.tipCard),
+        side: resolveSide(element),
+        isOpen: true,
       });
-      setTarget({ element, text, card: readTipCard(element.dataset.tipCard), side: resolveSide(element), isOpen: true });
     };
 
     const scheduleDeferredShow = (element: HTMLElement, delayMs: number) => {
@@ -706,7 +807,7 @@ function DelegatedTooltipLayer() {
         pending = undefined;
         if (hovered !== element) return;
         const point = lastPoint;
-        if (point && groupRef.current?.isPointerProtected(point.x, point.y, popupId)) {
+        if (point && !isInsideInteractiveCard(element) && groupRef.current?.isPointerProtected(point.x, point.y, popupId)) {
           scheduleDeferredShow(element, DELEGATED_EXIT_GRACE_MS);
           return;
         }
@@ -767,6 +868,10 @@ function DelegatedTooltipLayer() {
       // The pointer is reading the open card: keep it up while it is there.
       if (isInsidePopup(event.target)) {
         isOnPopup = true;
+        if (!isNestedPointerActive && activeHost) {
+          isNestedPointerActive = true;
+          activeHost.onNestedPointerEnter();
+        }
         hasLandedInPopup = true;
         corridor = null;
         corridorExhausted = false;
@@ -784,6 +889,7 @@ function DelegatedTooltipLayer() {
       // trigger, so `hovered` alone cannot tell that the reading has to end.
       const wasOnPopup = isOnPopup;
       isOnPopup = false;
+      if (wasOnPopup) releaseNestedPointer();
       if (element === hovered && !wasOnPopup) {
         if (isShowing && !focused && corridor && element !== activeElement && advanceOwnCorridor(point, false)) {
           cancel();
@@ -809,7 +915,7 @@ function DelegatedTooltipLayer() {
         scheduleDeferredShow(element, TOOLTIP_PROTECTED_SWITCH_MS);
         return;
       }
-      if (!isShowing) {
+      if (!isShowing && !isInsideInteractiveCard(element)) {
         const isGroupProtected = groupRef.current?.isPointerProtected(point.x, point.y, popupId) ?? false;
         const isInteractiveActive = groupRef.current?.hasActiveInteractive(popupId) ?? false;
         if (isGroupProtected || isInteractiveActive) {
@@ -829,14 +935,36 @@ function DelegatedTooltipLayer() {
       }
     };
 
+    const findFocusedOverflowTip = (focusTarget: HTMLElement): HTMLElement | null => {
+      if (hasOpenPopup(focusTarget)) return null;
+      for (const child of focusTarget.querySelectorAll<HTMLElement>('[data-tip][data-tip-overflow]')) {
+        const owner = child.closest<HTMLElement>(DELEGATED_FOCUS_OWNER_SELECTOR);
+        if (owner && owner !== focusTarget) continue;
+        if (canShow(child)) return child;
+      }
+      return null;
+    };
+
     const onFocusIn = (event: FocusEvent) => {
       if (isInsidePopup(event.target)) {
         cancel();
         return;
       }
-      const element = findTipElement(event.target);
-      focused = element && element.matches(':focus-visible') ? element : null;
-      if (focused) show(focused);
+      const focusTarget = event.target instanceof HTMLElement ? event.target : null;
+      if (!focusTarget || !focusTarget.matches(':focus-visible')) {
+        focused = null;
+        return;
+      }
+      if (focusTarget.hasAttribute('data-tip')) {
+        focused = focusTarget;
+        show(focusTarget);
+        return;
+      }
+      // Keyboard focus lands on a button/link, not the clipped text span inside it; reveal the
+      // control's own truncated overflow label without crossing into nested interactive controls.
+      const overflowChild = findFocusedOverflowTip(focusTarget);
+      focused = overflowChild;
+      if (overflowChild) show(overflowChild, focusTarget);
     };
 
     const onFocusOut = (event: FocusEvent) => {
@@ -851,9 +979,7 @@ function DelegatedTooltipLayer() {
     let touchStartPos: { x: number; y: number } | null = null;
 
     const isInteractiveTarget = (element: HTMLElement): boolean =>
-      element.closest(
-        'button:not(:disabled):not([aria-disabled="true"]), a[href]:not([aria-disabled="true"]), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [role="button"]:not([aria-disabled="true"]), [role="menuitem"]:not([aria-disabled="true"]), [role="option"]:not([aria-disabled="true"]), [role="tab"]:not([aria-disabled="true"]), [role="radio"]:not([aria-disabled="true"]), [role="switch"]:not(:disabled):not([aria-disabled="true"])',
-      ) !== null;
+      element.closest(DELEGATED_INTERACTIVE_SELECTOR) !== null;
 
     const onPointerDown = (event: PointerEvent) => {
       if (isInsidePopup(event.target)) return;
@@ -924,9 +1050,13 @@ function DelegatedTooltipLayer() {
     window.addEventListener('resize', onViewportChange);
     return () => {
       cancel();
+      releaseNestedPointer();
       if (isShowing) {
         isShowing = false;
-        groupRef.current?.noteClose(popupId);
+        if (isGroupRegistered) {
+          isGroupRegistered = false;
+          groupRef.current?.noteClose(popupId);
+        }
       }
       document.removeEventListener('pointermove', onPointerMove);
       document.removeEventListener('focusin', onFocusIn);
@@ -943,8 +1073,8 @@ function DelegatedTooltipLayer() {
   }, [popupId]);
 
   React.useLayoutEffect(() => {
-    if (!target?.isOpen || !target.element.isConnected) return;
-    const el = target.element;
+    if (!target?.isOpen || !target.describedBy.isConnected) return;
+    const el = target.describedBy;
     const prev = el.getAttribute('aria-describedby');
     const tokens = prev ? prev.split(/\s+/).filter(Boolean) : [];
     if (!tokens.includes(popupId)) el.setAttribute('aria-describedby', [...tokens, popupId].join(' '));
@@ -967,7 +1097,7 @@ function DelegatedTooltipLayer() {
       }}
     >
       <TooltipContent
-        ref={popupRef}
+        ref={attachDelegatedPopup}
         id={popupId}
         anchor={target.element}
         side={target.side}
