@@ -1269,12 +1269,16 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, legacyPluginTask, now.UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
+		persistedLegacyPlugin, err := handler.repo.ReadWarmupTask(ctx, warmupInstanceID, legacyPluginTask.ID)
+		if err != nil || persistedLegacyPlugin == nil || persistedLegacyPlugin.Version <= 0 {
+			t.Fatalf("reload persisted legacyPluginTask with positive version: got %+v err=%v", persistedLegacyPlugin, err)
+		}
 
 		afterState, err := handler.warmupState(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if acc := findCatalogAccount(afterState.Catalog, legacyPluginTask); acc == nil || len(acc.Windows) != 0 {
+		if acc := findCatalogAccount(afterState.Catalog, *persistedLegacyPlugin); acc == nil || len(acc.Windows) != 0 {
 			t.Fatalf("Copilot plugin windows must not appear in warmup catalog: %+v", acc)
 		}
 
@@ -1291,7 +1295,9 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := handler.executeTaskRun(ctx, mgmtClient, &warmup.Catalog{}, map[string]management.AuthFile{"copilot-plugin": pluginFile}, legacyPluginTask, "schedule", now.Format(time.RFC3339), "reset-key-1"); !errors.Is(err, errWarmupPreDispatchRefused) {
+		// Pass the reloaded persisted task (Version > 0) so sameWarmupTaskScheduleTarget
+		// passes and executeTaskRun exercises the Copilot window eligibility gate directly.
+		if _, err := handler.executeTaskRun(ctx, mgmtClient, &warmup.Catalog{}, map[string]management.AuthFile{"copilot-plugin": pluginFile}, *persistedLegacyPlugin, "schedule", now.Format(time.RFC3339), "reset-key-1"); !errors.Is(err, errWarmupPreDispatchRefused) {
 			t.Fatalf("expected scheduled executeTaskRun for Copilot window task to refuse with errWarmupPreDispatchRefused, got %v", err)
 		}
 		marks, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, legacyPluginTask.ID)
@@ -1366,6 +1372,16 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 			raceSwapErr = handler.repo.WriteWarmupTask(ctx, warmupInstanceID, dailyReplacement, now.UnixMilli())
 		}
 		mu.Unlock()
+		beforeConflictEvents, err := handler.repo.ListAuditEvents(ctx, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforeSuccessUpdates := 0
+		for _, ev := range beforeConflictEvents {
+			if ev.Action == "warmup.task.update" && ev.TargetID == legacyPluginTask.ID && ev.Result == "success" {
+				beforeSuccessUpdates++
+			}
+		}
 		conflictRec := putWarmupTask(`{"enabled":false,"provider":"copilot","auth_index":"copilot-plugin","account":"copilot-1.json","trigger":{"kind":"window","window":"ag_Copilot_premium"}}`)
 		mu.Lock()
 		onCopilotCredList = nil
@@ -1377,6 +1393,24 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 		afterConflict, err := handler.repo.ReadWarmupTask(ctx, warmupInstanceID, legacyPluginTask.ID)
 		if err != nil || afterConflict == nil || !afterConflict.Enabled || afterConflict.Trigger.Kind != "daily" || afterConflict.Trigger.Time != "09:00" {
 			t.Fatalf("stale pure-disable clobbered concurrent daily schedule: got %+v err=%v", afterConflict, err)
+		}
+		afterConflictEvents, err := handler.repo.ListAuditEvents(ctx, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		afterSuccessUpdates, failureUpdates := 0, 0
+		for _, ev := range afterConflictEvents {
+			if ev.Action == "warmup.task.update" && ev.TargetID == legacyPluginTask.ID {
+				switch ev.Result {
+				case "success":
+					afterSuccessUpdates++
+				case "failure":
+					failureUpdates++
+				}
+			}
+		}
+		if afterSuccessUpdates != beforeSuccessUpdates || failureUpdates == 0 {
+			t.Fatalf("409 resource_conflict must record failure and never a new success audit: beforeSuccess=%d afterSuccess=%d failures=%d", beforeSuccessUpdates, afterSuccessUpdates, failureUpdates)
 		}
 	})
 
@@ -1932,6 +1966,79 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 		}
 		if afterRetargetDaily.LastDue != expectedDueISO {
 			t.Fatalf("stale daily rollback clobbered retargeted task LastDue: got %+v want %q", afterRetargetDaily, expectedDueISO)
+		}
+
+		// (g) Pure disable after window slot reservation keeps Version stable so
+		//     pre-dispatch refusal (errWarmupTaskNotFound) still cleanly releases
+		//     ResetKeys/LastReset, leaving the same-hour slot available on re-enable.
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, task, now.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+		activeTask, err := handler.repo.ReadWarmupTask(ctx, warmupInstanceID, task.ID)
+		if err != nil || activeTask == nil {
+			t.Fatalf("reload active window task: %+v err=%v", activeTask, err)
+		}
+		if _, err := handler.repo.UpdateWarmupMarks(ctx, warmupInstanceID, activeTask.ID, now.UnixMilli(), func(warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+			return warmup.TaskMarks{LastReset: nextResetISO, ResetKeys: []string{prevLastReset}}, true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		disabledSameTarget := *activeTask
+		disabledSameTarget.Enabled = false
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, disabledSameTarget, now.UnixMilli()+1000); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := handler.executeTaskRun(ctx, mgmtClient, &warmup.Catalog{}, staleFiles, *activeTask, "schedule", now.Format(time.RFC3339), prevLastReset); !errors.Is(err, errWarmupTaskNotFound) {
+			t.Fatalf("expected disabled scheduled task to refuse with errWarmupTaskNotFound, got %v", err)
+		}
+		if _, err := handler.releaseReservedWarmupSlot(ctx, *activeTask, []string{prevLastReset}, prevLastReset, nextResetISO, true, now.UnixMilli()+1000); err != nil {
+			t.Fatal(err)
+		}
+		afterDisableRollback, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, activeTask.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(afterDisableRollback.ResetKeys) != 0 || afterDisableRollback.LastReset != prevLastReset {
+			t.Fatalf("pure disable after reservation must still release ResetKeys and restore LastReset=%q, got %+v", prevLastReset, afterDisableRollback)
+		}
+
+		// (h) Pure disable during an in-flight manual warmup run keeps Version stable
+		//     so successful CPA verify still records LastSent (preventing duplicate
+		//     sends against a stale idle snapshot after re-enable).
+		reenabledSameTarget := *activeTask
+		reenabledSameTarget.Enabled = true
+		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, reenabledSameTarget, now.UnixMilli()+2000); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := handler.repo.UpdateWarmupMarks(ctx, warmupInstanceID, activeTask.ID, now.UnixMilli()+2000, func(warmup.TaskMarks) (warmup.TaskMarks, bool, error) {
+			return warmup.TaskMarks{LastReset: prevLastReset}, true, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var disableMidFlightErr error
+		mu.Lock()
+		onVerify = func() {
+			midDisabled := reenabledSameTarget
+			midDisabled.Enabled = false
+			disableMidFlightErr = handler.repo.WriteWarmupTask(ctx, warmupInstanceID, midDisabled, now.UnixMilli()+3000)
+		}
+		mu.Unlock()
+		manualRun, err := handler.executeTaskRun(ctx, mgmtClient, &warmup.Catalog{}, staleFiles, reenabledSameTarget, "manual", "", "")
+		mu.Lock()
+		onVerify = nil
+		mu.Unlock()
+		if disableMidFlightErr != nil {
+			t.Fatalf("mid-flight pure disable failed: %v", disableMidFlightErr)
+		}
+		if err != nil || manualRun.Outcome != "ok" {
+			t.Fatalf("expected manual run disabled mid-flight to complete ok, run=%+v err=%v", manualRun, err)
+		}
+		afterManualDisableMarks, err := handler.repo.ReadWarmupMarks(ctx, warmupInstanceID, activeTask.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if afterManualDisableMarks.LastSent == "" {
+			t.Fatalf("pure disable during successful manual verify must still persist LastSent, got %+v", afterManualDisableMarks)
 		}
 	})
 

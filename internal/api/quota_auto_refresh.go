@@ -243,16 +243,27 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 			dueIndex[authIndex] = true
 		}
 	}
-	// Reset-driven reads go first, because they answer whether a credential can serve
-	// again; scheduled ones follow, oldest reading first.
+	// Priority tiers within one bounded round:
+	//   0. Non-Copilot reset-driven reads (fresh restored readings also clear cooldowns)
+	//   1. Expired cooldown clears (never crowded out by Copilot plugin resets)
+	//   2. Copilot plugin reset-driven reads (Copilot reads skip capacity-restored clears)
+	//   3. Scheduled interval and dirty reads, oldest reading first.
+	triggerPriority := func(item dueCredential) int {
+		switch item.trigger {
+		case quota.AutoRefreshTriggerReset:
+			if quota.DetectProvider(item.file.Type, item.file.Provider) == "copilot" {
+				return 2
+			}
+			return 0
+		case quota.AutoRefreshTriggerCooldownExpired:
+			return 1
+		default:
+			return 3
+		}
+	}
 	slices.SortFunc(due, func(a, b dueCredential) int {
-		if a.trigger != b.trigger {
-			if a.trigger == quota.AutoRefreshTriggerReset {
-				return -1
-			}
-			if b.trigger == quota.AutoRefreshTriggerReset {
-				return 1
-			}
+		if pa, pb := triggerPriority(a), triggerPriority(b); pa != pb {
+			return cmp.Compare(pa, pb)
 		}
 		return cmp.Or(cmp.Compare(a.observedMS, b.observedMS), strings.Compare(a.file.AuthIndex, b.file.AuthIndex))
 	})

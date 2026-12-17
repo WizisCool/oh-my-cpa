@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
@@ -737,4 +739,105 @@ func TestQuotaRefreshPublishesManagementQuotaStateSync(t *testing.T) {
 		t.Fatalf("batch stream lacks done total 1: %s", stream)
 	}
 	awaitQuotaSync()
+}
+
+func TestQuotaAutoRefreshCopilotPluginResetsDoNotCrowdOutCooldownClears(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
+	nowMS := now.UnixMilli()
+
+	const copilotCount = QUOTA_AUTO_REFRESH_ROUND_LIMIT + 4
+	files := make([]management.AuthFile, 0, copilotCount+1)
+	for i := 0; i < copilotCount; i++ {
+		files = append(files, management.AuthFile{
+			ID:            fmt.Sprintf("copilot-plugin-%02d", i),
+			Name:          fmt.Sprintf("copilot-%02d.json", i),
+			AuthIndex:     fmt.Sprintf("copilot-%02d", i),
+			Type:          "copilot",
+			Provider:      "copilot",
+			Label:         fmt.Sprintf("octo-%02d", i),
+			SupportsQuota: true,
+			QuotaPluginID: "copilot-quota-plugin",
+		})
+	}
+	codexFile := management.AuthFile{
+		ID:        "codex-cooled-1",
+		Name:      "codex-cooled.json",
+		AuthIndex: "z-codex-cooled", // lexicographically last to prove priority, not alpha order
+		Type:      "codex",
+		Provider:  "codex",
+		Email:     "cooled@example.test",
+	}
+	files = append(files, codexFile)
+
+	var mu sync.Mutex
+	codexResets := 0
+	copilotPluginReads := 0
+	cpaServer := newFakeCPA(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v8/management/credentials":
+			_ = json.NewEncoder(w).Encode(map[string]any{"files": files})
+		case "/v8/management/plugins/copilot-quota-plugin/quota":
+			mu.Lock()
+			copilotPluginReads++
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"groups":[{"displayName":"Copilot","buckets":[{"bucketId":"premium","displayName":"Premium","window":"monthly","remainingFraction":0.8}]}]}`))
+		case "/v8/management/routing/cooldown/reset":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["auth_index"] == codexFile.AuthIndex {
+				mu.Lock()
+				codexResets++
+				mu.Unlock()
+			}
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	fixture := newProviderTestFixture(t)
+	handler := fixture.handler
+	handler.nowFn = func() time.Time { return now }
+	pointPlaygroundAt(t, handler, cpaServer.URL)
+	setAutoRefreshPolicy(t, handler, `{"interval_minutes":0,"refresh_on_reset":true}`)
+
+	overdueResetMS := now.Add(-5 * time.Minute).UnixMilli()
+	observedMS := now.Add(-15 * time.Minute).UnixMilli()
+	used100, rem0 := 100.0, 0.0
+	winRaw, _ := json.Marshal([]quota.QuotaWindow{{
+		ID: "ag_Copilot_premium", Label: "Copilot · Premium", Group: "Copilot", Scope: "group",
+		UsedPercent: &used100, RemainingPercent: &rem0, ResetAtMS: &overdueResetMS,
+	}})
+	for i := 0; i < copilotCount; i++ {
+		if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+			AuthIndex:        files[i].AuthIndex,
+			Provider:         "copilot",
+			OwnerFingerprint: headerCredentialIdentity(files[i]),
+			Status:           "exhausted",
+			WindowsJSON:      string(winRaw),
+			ObservedAtMS:     observedMS,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertAutoRefreshCooldown(t, handler, "expired-codex-cooldown", codexFile.AuthIndex, nowMS-2*time.Minute.Milliseconds(), nowMS-10*time.Minute.Milliseconds())
+
+	round, err := handler.runQuotaAutoRefreshRound(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	gotCodexResets := codexResets
+	gotCopilotReads := copilotPluginReads
+	mu.Unlock()
+	if round.CooldownsCleared != 1 || gotCodexResets != 1 {
+		t.Fatalf("expired cooldown clear was crowded out by Copilot plugin resets: round=%+v codexResets=%d copilotReads=%d", round, gotCodexResets, gotCopilotReads)
+	}
+	if gotCopilotReads != QUOTA_AUTO_REFRESH_ROUND_LIMIT-1 {
+		t.Fatalf("expected remaining %d round slots used by Copilot plugin resets, got %d (round=%+v)", QUOTA_AUTO_REFRESH_ROUND_LIMIT-1, gotCopilotReads, round)
+	}
 }

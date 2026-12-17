@@ -1387,6 +1387,27 @@ func TestWriteWarmupTaskMonotonicVersionOnScheduleChange(t *testing.T) {
 	if err != nil || vRename == nil || vRename.Version != v1.Version {
 		t.Fatalf("display-only rename must keep schedule generation: before=%d after=%+v err=%v", v1.Version, vRename, err)
 	}
+	// Pure Enabled toggles (disable -> re-enable, even at later timestamps) keep
+	// the same schedule generation so in-flight LastSent and pre-dispatch slot
+	// rollbacks still recognize ownership.
+	disabled := *vRename
+	disabled.Enabled = false
+	if err := repo.WriteWarmupTask(ctx, "default", disabled, ts+5000); err != nil {
+		t.Fatal(err)
+	}
+	vDisabled, err := repo.ReadWarmupTask(ctx, "default", taskA.ID)
+	if err != nil || vDisabled == nil || vDisabled.Version != v1.Version {
+		t.Fatalf("pure disable must keep schedule generation: before=%d after=%+v err=%v", v1.Version, vDisabled, err)
+	}
+	reenabled := *vDisabled
+	reenabled.Enabled = true
+	if err := repo.WriteWarmupTask(ctx, "default", reenabled, ts+10000); err != nil {
+		t.Fatal(err)
+	}
+	vReenabled, err := repo.ReadWarmupTask(ctx, "default", taskA.ID)
+	if err != nil || vReenabled == nil || vReenabled.Version != v1.Version {
+		t.Fatalf("pure re-enable must keep schedule generation: before=%d after=%+v err=%v", v1.Version, vReenabled, err)
+	}
 	// A -> B -> A at the exact same timestamp strictly advances Version twice.
 	taskB := *vRename
 	taskB.Provider = "claude"

@@ -75,7 +75,7 @@ func (repository *Repository) WriteWarmupTask(ctx context.Context, instance stri
 }
 
 func sameWarmupScheduleGeneration(a, b warmup.Task) bool {
-	if a.Enabled != b.Enabled || a.Provider != b.Provider || a.AuthIndex != b.AuthIndex || a.Trigger != b.Trigger {
+	if a.Provider != b.Provider || a.AuthIndex != b.AuthIndex || a.Trigger != b.Trigger {
 		return false
 	}
 	return a.AuthIndex != "" || a.Account == b.Account
@@ -83,8 +83,9 @@ func sameWarmupScheduleGeneration(a, b warmup.Task) bool {
 
 // WriteWarmupTaskWithMarks persists a warmup task and, when beforeWrite or reconcile is provided,
 // validates and reconciles against the currently persisted task and scheduling marks inside the
-// same SQLite transaction. Schedule-affecting changes monotonically advance updated_at_ms so
-// stale scheduler rounds cannot write marks after an A -> B -> A retarget cycle.
+// same SQLite transaction. Target or trigger changes monotonically advance updated_at_ms so
+// stale scheduler rounds cannot write marks after an A -> B -> A retarget cycle, while pure
+// Enabled toggles and display-only edits preserve the existing schedule generation.
 func (repository *Repository) WriteWarmupTaskWithMarks(
 	ctx context.Context,
 	instance string,
@@ -121,9 +122,7 @@ func (repository *Repository) WriteWarmupTaskWithMarks(
 	}
 	if persisted != nil {
 		if sameWarmupScheduleGeneration(*persisted, task) {
-			if persisted.Version > 0 {
-				writeVersion = persisted.Version
-			}
+			writeVersion = persisted.Version
 		} else if writeVersion <= persisted.Version {
 			writeVersion = persisted.Version + 1
 		}

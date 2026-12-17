@@ -168,6 +168,7 @@ func (h *Handler) createWarmupTask(writer http.ResponseWriter, request *http.Req
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 404 {object} ErrorResponseDTO
+// @Failure 409 {object} ErrorResponseDTO
 // @Failure 413 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/management/quota/warmup/tasks/{id} [put]
@@ -809,13 +810,14 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 			UpdatedAt: nowISO,
 		}
 	}
-	if err := h.writeWarmupAudit(ctx, action, task.ID, map[string]any{
+	auditDetail := map[string]any{
 		"enabled":    task.Enabled,
 		"provider":   task.Provider,
 		"auth_index": task.AuthIndex,
 		"model":      task.Model,
 		"trigger":    task.Trigger,
-	}); err != nil {
+	}
+	if err := h.writeWarmupAuditResult(ctx, action, task.ID, "attempt", auditDetail); err != nil {
 		return warmup.StateView{}, err
 	}
 	var beforeWrite func(persisted *warmup.Task) error
@@ -832,11 +834,13 @@ func (h *Handler) saveWarmupTask(ctx context.Context, id string, input warmup.Ta
 	}
 	reconcileMarks := h.warmupTaskMarksReconciler(&catalog, task, now)
 	if err := h.repo.WriteWarmupTaskWithMarks(ctx, warmupInstanceID, task, existing != nil, now.UnixMilli(), beforeWrite, reconcileMarks); err != nil {
+		_ = h.writeWarmupAuditResult(context.WithoutCancel(ctx), action, task.ID, "failure", auditDetail)
 		if errors.Is(err, sql.ErrNoRows) {
 			return warmup.StateView{}, errWarmupTaskNotFound
 		}
 		return warmup.StateView{}, err
 	}
+	_ = h.writeWarmupAuditResult(context.WithoutCancel(ctx), action, task.ID, "success", auditDetail)
 	h.publishStateSync(warmupStateScope)
 	return h.buildWarmupStateView(ctx, &catalog)
 }
@@ -2285,6 +2289,10 @@ func (h *Handler) recoverWarmupRunsOnce(ctx context.Context) {
 }
 
 func (h *Handler) writeWarmupAudit(ctx context.Context, action, target string, detail map[string]any) error {
+	return h.writeWarmupAuditResult(ctx, action, target, "success", detail)
+}
+
+func (h *Handler) writeWarmupAuditResult(ctx context.Context, action, target, result string, detail map[string]any) error {
 	if h.repo == nil {
 		return nil
 	}
@@ -2293,7 +2301,7 @@ func (h *Handler) writeWarmupAudit(ctx context.Context, action, target string, d
 		Action:       action,
 		TargetType:   "warmup",
 		TargetID:     target,
-		Result:       "success",
+		Result:       result,
 		Details:      detail,
 	})
 	return err
