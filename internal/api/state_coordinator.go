@@ -467,27 +467,27 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 	var lastCommittedETag string
 	var reloadGraceUntil time.Time
 	var identityCheckPending bool
-	checkRuntimeIdentity := func(ctx context.Context, client *management.Client, probe stateRefreshProbe) (bool, error) {
+	checkRuntimeIdentity := func(ctx context.Context, client *management.Client, probe stateRefreshProbe, preparedVersion uint64) (bool, error) {
 		reloadGraceMu.Lock()
 		pending := identityCheckPending
 		until := reloadGraceUntil
-		seenVersion := lastBaselineVersion
-		reloadGraceMu.Unlock()
-		if !pending {
+		if !pending || lastBaselineVersion != preparedVersion {
+			reloadGraceMu.Unlock()
 			return false, nil
 		}
+		reloadGraceMu.Unlock()
 		checkStartedAt := nowFn()
 		changed, err := runtimeIdentityChanged(ctx, client, probe)
 		if err != nil {
 			return false, err
 		}
 		reloadGraceMu.Lock()
-		if lastBaselineVersion == seenVersion {
-			// Require at least one successful identity check started at or after
-			// reloadGraceUntil before closing the grace window, so a reload
-			// completing near the deadline or a transient probe outage spanning
-			// it cannot be skipped. When changed is true, keep pending until
-			// OnCommit lands the reloaded state so a failed Load retries cleanly.
+		if lastBaselineVersion == preparedVersion {
+			// Close the grace window only after a successful identity comparison
+			// started at or after reloadGraceUntil against the same baseline
+			// version captured by PrepareHasChanged. OnCommit intentionally never
+			// closes grace by wall clock alone so an in-flight load started before
+			// the deadline cannot skip the final closing check.
 			if !changed && (until.IsZero() || !checkStartedAt.Before(until)) {
 				reloadGraceUntil = time.Time{}
 				identityCheckPending = false
@@ -604,11 +604,6 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 						}
 						reloadGraceUntil = nowFn().Add(reloadGrace)
 						identityCheckPending = true
-					} else if !reloadGraceUntil.IsZero() && !nowFn().Before(reloadGraceUntil) {
-						// A post-deadline closing catchup load committed on the
-						// same ETag/revision: close the completed grace window.
-						reloadGraceUntil = time.Time{}
-						identityCheckPending = false
 					}
 				}
 			}
@@ -689,7 +684,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 			h.afterConfigWriteSideEffects()
 			h.refreshCoordinatorBaseline(ctx)
 		},
-		PrepareHasChanged: func(state projectedConfigState) func(context.Context) (bool, error) {
+		PrepareHasChanged: func(state projectedConfigState, preparedVersion uint64) func(context.Context) (bool, error) {
 			probe := extractStateRefreshProbe(state)
 			if !conditionalRefresh {
 				return func(ctx context.Context) (bool, error) {
@@ -701,7 +696,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					if err != nil || changed {
 						return changed, err
 					}
-					return checkRuntimeIdentity(ctx, client, probe)
+					return checkRuntimeIdentity(ctx, client, probe, preparedVersion)
 				}
 			}
 			return func(ctx context.Context) (bool, error) {
@@ -717,7 +712,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					if err != nil || changed {
 						return changed, err
 					}
-					return checkRuntimeIdentity(ctx, client, probe)
+					return checkRuntimeIdentity(ctx, client, probe, preparedVersion)
 				}
 				etagResult, err := client.ConfigETagCheck(ctx, probe.storedETag)
 				if err != nil {
@@ -728,12 +723,12 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					if err != nil || changed {
 						return changed, err
 					}
-					return checkRuntimeIdentity(ctx, client, probe)
+					return checkRuntimeIdentity(ctx, client, probe, preparedVersion)
 				}
 				if etagResult.Changed {
 					return true, nil
 				}
-				return checkRuntimeIdentity(ctx, client, probe)
+				return checkRuntimeIdentity(ctx, client, probe, preparedVersion)
 			}
 		},
 		AfterRefresh: h.afterConfigWriteSideEffects,

@@ -98,11 +98,12 @@ type Options[S any] struct {
 	AfterFlush func(ctx context.Context, domains []DomainKey)
 	// HasChanged checks the upstream baseline without rebuilding an unchanged projection.
 	HasChanged func(ctx context.Context, snapshot S) (bool, error)
-	// PrepareHasChanged extracts a lightweight check closure from live state under RLock
-	// without cloning S, then runs the closure outside all coordinator locks. Callers
-	// must not mutate state or perform I/O inside PrepareHasChanged. Returning nil
-	// triggers Load immediately. When set, PrepareHasChanged takes precedence over HasChanged.
-	PrepareHasChanged func(state S) func(ctx context.Context) (bool, error)
+	// PrepareHasChanged extracts a lightweight check closure from live state and
+	// its coordinator version under RLock without cloning S, then runs the closure
+	// outside all coordinator locks. Callers must not mutate state or perform I/O
+	// inside PrepareHasChanged. Returning nil triggers Load immediately. When set,
+	// PrepareHasChanged takes precedence over HasChanged.
+	PrepareHasChanged func(state S, version uint64) func(ctx context.Context) (bool, error)
 	// OnCommit is invoked outside mu and publishMu whenever a baseline state is committed
 	// (Bootstrap, ensureLoaded, RefreshNow, reconcileFlushFailure, UpdateBaseline), receiving
 	// the committed state snapshot and its strictly monotonic coordinator version. Discarded
@@ -680,7 +681,7 @@ func (c *Coordinator[S]) RefreshNow(ctx context.Context) error {
 	useSnapshotCheck := false
 	if isReady {
 		if c.opts.PrepareHasChanged != nil {
-			checkFn = c.opts.PrepareHasChanged(c.state)
+			checkFn = c.opts.PrepareHasChanged(c.state, observedVersion)
 		} else if c.opts.HasChanged != nil {
 			snapshot = c.opts.Clone(c.state)
 			useSnapshotCheck = true

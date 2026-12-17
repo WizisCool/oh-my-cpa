@@ -29,15 +29,21 @@ type keyGroupOrigin struct {
 	snapshot *storedFamilySnapshot
 }
 
-// storedFamilySnapshot captures an immutable, auth_index-stripped snapshot of
-// the stored v8 group list when one or more stored groups or keys were omitted
-// from the runtime-aligned editable list, so whole-family writes preserve them
-// verbatim instead of silently deleting them.
+// storedFamilySnapshot captures read-side provenance for a whole-family read:
+// the stored-file strong ETag observed on GET /v8/management/config/api-keys/<family>
+// plus an immutable, auth_index-stripped copy of any stored groups or keys
+// omitted from the runtime-aligned editable list so whole-family writes
+// preserve them verbatim and reject concurrent external changes.
 type storedFamilySnapshot struct {
-	groups       []map[string]any
-	hiddenGroups map[int]bool
-	hiddenKeys   map[int][]hiddenStoredKey
-	revision     string
+	groups          []map[string]any
+	hiddenGroups    map[int]bool
+	hiddenKeys      map[int][]hiddenStoredKey
+	revision        string
+	fromGatewayRead bool
+}
+
+func (s *storedFamilySnapshot) hasHiddenEntries() bool {
+	return s != nil && (len(s.hiddenGroups) > 0 || len(s.hiddenKeys) > 0)
 }
 
 type hiddenStoredKey struct {
@@ -48,17 +54,54 @@ type hiddenStoredKey struct {
 }
 
 type storedOpenAICompatSnapshot struct {
-	groups       []map[string]any
-	hiddenGroups map[int]bool
-	revision     string
+	groups          []map[string]any
+	hiddenGroups    map[int]bool
+	revision        string
+	fromGatewayRead bool
 }
 
 type preservedWriteGuard struct {
-	path           []string
-	revision       string
-	family         ConfigKeyFamily
-	isOpenAICompat bool
-	expectedHidden []map[string]any
+	path     []string
+	revision string
+}
+
+// ConfigAPIKeyFamilyGuard binds a whole-family write to the stored revision and
+// hidden-entry snapshot observed by an earlier EditableConfigAPIKeys read, even
+// when the edited slice becomes empty (such as deleting the last visible entry).
+type ConfigAPIKeyFamilyGuard struct {
+	family   ConfigKeyFamily
+	snapshot *storedFamilySnapshot
+}
+
+// ExtractConfigAPIKeyFamilyGuard captures the read-side revision and hidden
+// stored-entry snapshot from entries before a mutation or deletion can empty
+// the slice.
+func ExtractConfigAPIKeyFamilyGuard(family ConfigKeyFamily, entries []ConfigAPIKey) ConfigAPIKeyFamilyGuard {
+	for _, entry := range entries {
+		if entry.origin != nil && entry.origin.snapshot != nil {
+			return ConfigAPIKeyFamilyGuard{family: family, snapshot: entry.origin.snapshot}
+		}
+	}
+	return ConfigAPIKeyFamilyGuard{family: family}
+}
+
+// OpenAICompatibilityGuard binds an openai-compatibility whole-family write to
+// the stored revision and hidden-entry snapshot observed by an earlier
+// EditableOpenAICompatibility read, even when the edited slice becomes empty.
+type OpenAICompatibilityGuard struct {
+	snapshot *storedOpenAICompatSnapshot
+}
+
+// ExtractOpenAICompatibilityGuard captures the read-side revision and hidden
+// stored-entry snapshot from entries before a mutation or deletion can empty
+// the slice.
+func ExtractOpenAICompatibilityGuard(entries []OpenAICompatibility) OpenAICompatibilityGuard {
+	for _, entry := range entries {
+		if entry.storedSnapshot != nil {
+			return OpenAICompatibilityGuard{snapshot: entry.storedSnapshot}
+		}
+	}
+	return OpenAICompatibilityGuard{}
 }
 
 // groupSharedFields use whole-value inheritance. Nested connection-pool blocks
@@ -128,17 +171,17 @@ func isConfigPathMissing(err error) bool {
 
 // storedKeyGroups reads one credential group list as stored.
 func (c *Client) storedKeyGroups(ctx context.Context, path []string) ([]map[string]any, error) {
-	groups, _, err := c.storedKeyGroupsWithMeta(ctx, path)
+	groups, _, _, err := c.storedKeyGroupsWithMeta(ctx, path)
 	return groups, err
 }
 
-func (c *Client) storedKeyGroupsWithMeta(ctx context.Context, path []string) ([]map[string]any, ResponseMeta, error) {
+func (c *Client) storedKeyGroupsWithMeta(ctx context.Context, path []string) ([]map[string]any, bool, ResponseMeta, error) {
 	var groups []map[string]any
-	_, meta, err := c.configValueAtWithMeta(ctx, path, &groups)
+	found, meta, err := c.configValueAtWithMeta(ctx, path, &groups)
 	if err != nil {
-		return nil, meta, err
+		return nil, false, meta, err
 	}
-	return groups, meta, nil
+	return groups, found, meta, nil
 }
 
 // storedKey is one key of a stored group, flattened the way CPA flattens it.
@@ -207,7 +250,7 @@ func flattenKeyGroups(groups []map[string]any) []storedKey {
 // in order with its v8-injected `auth_index`, group provenance, and connection
 // pool ownership.
 func (c *Client) EditableConfigAPIKeys(ctx context.Context, family ConfigKeyFamily) ([]ConfigAPIKey, error) {
-	groups, meta, err := c.storedKeyGroupsWithMeta(ctx, family.GroupsPath())
+	groups, found, meta, err := c.storedKeyGroupsWithMeta(ctx, family.GroupsPath())
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +258,8 @@ func (c *Client) EditableConfigAPIKeys(ctx context.Context, family ConfigKeyFami
 	if err != nil {
 		return nil, err
 	}
-	if snapshot != nil {
+	if snapshot != nil && found {
+		snapshot.fromGatewayRead = true
 		if etag := strings.TrimSpace(meta.Header.Get("ETag")); IsStrongETag(etag) {
 			snapshot.revision = etag
 		}
@@ -294,14 +338,12 @@ func splitStoredKeyGroups(family ConfigKeyFamily, groups []map[string]any) ([]Co
 			break
 		}
 	}
-	var snapshot *storedFamilySnapshot
+	snapshot := &storedFamilySnapshot{}
 	if len(hiddenItems) > 0 || hasHiddenGroup {
 		cleanGroups := stripAuthIndexesFromGroups(groups)
-		snapshot = &storedFamilySnapshot{
-			groups:       cleanGroups,
-			hiddenGroups: make(map[int]bool),
-			hiddenKeys:   make(map[int][]hiddenStoredKey),
-		}
+		snapshot.groups = cleanGroups
+		snapshot.hiddenGroups = make(map[int]bool)
+		snapshot.hiddenKeys = make(map[int][]hiddenStoredKey)
 		for gIdx, visible := range visibleInGroup {
 			if !visible {
 				snapshot.hiddenGroups[gIdx] = true
@@ -328,10 +370,10 @@ func splitStoredKeyGroups(family ConfigKeyFamily, groups []map[string]any) ([]Co
 				dedupKey: hidden.dedupKey,
 			})
 		}
-		for i := range entries {
-			if entries[i].origin != nil {
-				entries[i].origin.snapshot = snapshot
-			}
+	}
+	for i := range entries {
+		if entries[i].origin != nil {
+			entries[i].origin.snapshot = snapshot
 		}
 	}
 	return entries, snapshot, nil
@@ -445,6 +487,56 @@ func WouldRevealHiddenDuplicateTwin(family ConfigKeyFamily, before, after Config
 	return afterKey == "" || afterKey != beforeKey
 }
 
+// WouldAlterHiddenDuplicateProjection reports whether mutating list at index
+// (replacing list[index] with replacement[0] and appending replacement[1:])
+// would cause a runtime-hidden duplicate to become active, shift positional
+// indices, or shadow the edited credential once regrouped into stored v8 groups.
+func WouldAlterHiddenDuplicateProjection(family ConfigKeyFamily, list []ConfigAPIKey, index int, replacement []ConfigAPIKey) (bool, error) {
+	if index < 0 || index >= len(list) {
+		return false, nil
+	}
+	original := list[index]
+	if HasHiddenDuplicateTwin(family, original) &&
+		(len(replacement) == 0 || WouldRevealHiddenDuplicateTwin(family, original, replacement[0])) {
+		return true, nil
+	}
+	var snapshot *storedFamilySnapshot
+	for _, entry := range list {
+		if entry.origin != nil && entry.origin.snapshot != nil {
+			snapshot = entry.origin.snapshot
+			break
+		}
+	}
+	if !snapshot.hasHiddenEntries() || len(replacement) == 0 {
+		return false, nil
+	}
+	candidate := make([]ConfigAPIKey, 0, len(list)+len(replacement)-1)
+	candidate = append(candidate, list[:index]...)
+	candidate = append(candidate, replacement[0])
+	candidate = append(candidate, list[index+1:]...)
+	candidate = append(candidate, replacement[1:]...)
+
+	candidateGroups, emittedPos, err := regroupConfigKeysTracked(string(family), candidate, nil, snapshot)
+	if err != nil {
+		return false, err
+	}
+	projected, _, err := splitStoredKeyGroups(family, candidateGroups)
+	if err != nil {
+		return false, err
+	}
+	if len(projected) != len(candidate) {
+		return true, nil
+	}
+	for i := range candidate {
+		if projected[i].origin == nil || !projected[i].origin.hasIndex ||
+			projected[i].origin.index != emittedPos[i][0] ||
+			projected[i].groupKeyIndexPlus1-1 != emittedPos[i][1] {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func normalizeCPAPrefix(prefix string) string {
 	trimmed := strings.Trim(strings.TrimSpace(prefix), "/")
 	if trimmed == "" || strings.Contains(trimmed, "/") {
@@ -509,15 +601,33 @@ func formatCPAConnectionPoolDedupID(pool *ConnectionPoolConfig) string {
 // read-side origin provenance, the pre-write stored backup revision is captured
 // before reading hidden groups so one If-Match revision guards the whole write.
 func (c *Client) UpdateConfigAPIKeys(ctx context.Context, family ConfigKeyFamily, entries []ConfigAPIKey) error {
+	return c.UpdateConfigAPIKeysWithReadGuard(ctx, family, entries, ConfigAPIKeyFamilyGuard{family: family})
+}
+
+// UpdateConfigAPIKeysWithReadGuard writes the whole family as v8 groups while
+// keeping readGuard's stored revision and hidden-entry snapshot bound to
+// If-Match even when entries is empty (e.g. after deleting the last visible
+// credential).
+func (c *Client) UpdateConfigAPIKeysWithReadGuard(ctx context.Context, family ConfigKeyFamily, entries []ConfigAPIKey, readGuard ConfigAPIKeyFamilyGuard) error {
 	ctx = WithBackupReason(ctx, BackupReasonProviderKeys)
-	if !hasOriginProvenance(entries) {
+	if readGuard.snapshot == nil && !hasOriginProvenance(entries) {
 		stored, err := c.keepStoredConfig(ctx)
 		if err != nil {
 			return err
 		}
-		storedGroups, err := c.storedKeyGroups(ctx, family.GroupsPath())
+		storedVersion := storedConfigVersion(stored)
+		storedGroups, found, meta, err := c.storedKeyGroupsWithMeta(ctx, family.GroupsPath())
 		if err != nil {
 			return err
+		}
+		if found {
+			etag := strings.TrimSpace(meta.Header.Get("ETag"))
+			if !IsStrongETag(etag) {
+				return fmt.Errorf("%w: %s lacks a strong ETag, so the read cannot be bound to If-Match", ErrManagementV8Required, strings.Join(family.GroupsPath(), "."))
+			}
+			if !strings.EqualFold(etag, storedVersion) {
+				return ErrConfigChanged
+			}
 		}
 		preserved, err := preservedOnlyGroups(family, storedGroups)
 		if err != nil {
@@ -531,7 +641,7 @@ func (c *Client) UpdateConfigAPIKeys(ctx context.Context, family ConfigKeyFamily
 					reserved[name] = true
 				}
 			}
-			added, err := regroupConfigKeysWithReserved(string(family), entries, reserved)
+			added, _, err := regroupConfigKeysTracked(string(family), entries, reserved, nil)
 			if err != nil {
 				return err
 			}
@@ -544,7 +654,7 @@ func (c *Client) UpdateConfigAPIKeys(ctx context.Context, family ConfigKeyFamily
 		}
 		return c.writeProviderGroups(ctx, stored, family.GroupsPath(), groups)
 	}
-	change, err := ConfigAPIKeysChange(family, entries)
+	change, err := configAPIKeysChangeWithSnapshot(family, entries, readGuard.snapshot)
 	if err != nil {
 		return err
 	}
@@ -584,50 +694,32 @@ func preservedOnlyGroups(family ConfigKeyFamily, storedGroups []map[string]any) 
 	return preservedHiddenGroupsOfSnapshot(snapshot), nil
 }
 
-func configAPIKeysPreservedGuard(family ConfigKeyFamily, entries []ConfigAPIKey) *preservedWriteGuard {
-	var snapshot *storedFamilySnapshot
+func configAPIKeysPreservedGuard(family ConfigKeyFamily, entries []ConfigAPIKey, explicitSnapshot *storedFamilySnapshot) *preservedWriteGuard {
+	snapshot := explicitSnapshot
 	for _, entry := range entries {
 		if entry.origin != nil && entry.origin.snapshot != nil {
 			snapshot = entry.origin.snapshot
 			break
 		}
 	}
-	if snapshot == nil {
+	if snapshot == nil || !snapshot.fromGatewayRead {
 		return nil
 	}
 	return &preservedWriteGuard{
-		path:           family.GroupsPath(),
-		revision:       snapshot.revision,
-		family:         family,
-		expectedHidden: preservedHiddenGroupsOfSnapshot(snapshot),
+		path:     family.GroupsPath(),
+		revision: snapshot.revision,
 	}
 }
 
-func (c *Client) verifyPreservedWriteGuards(ctx context.Context, storedVersion string, guards []*preservedWriteGuard) error {
+func verifyPreservedWriteGuards(storedVersion string, guards []*preservedWriteGuard) error {
 	for _, guard := range guards {
 		if guard == nil {
 			continue
 		}
-		if guard.revision != "" {
-			if !strings.EqualFold(guard.revision, storedVersion) {
-				return ErrConfigChanged
-			}
-			continue
+		if !IsStrongETag(guard.revision) {
+			return fmt.Errorf("%w: %s lacks a strong ETag, so the read cannot be bound to If-Match", ErrManagementV8Required, strings.Join(guard.path, "."))
 		}
-		liveGroups, err := c.storedKeyGroups(ctx, guard.path)
-		if err != nil {
-			return err
-		}
-		var liveHidden []map[string]any
-		if guard.isOpenAICompat {
-			liveHidden, err = preservedOnlyOpenAICompatGroups(liveGroups)
-		} else {
-			liveHidden, err = preservedOnlyGroups(guard.family, liveGroups)
-		}
-		if err != nil {
-			return err
-		}
-		if !reflect.DeepEqual(liveHidden, guard.expectedHidden) {
+		if !strings.EqualFold(guard.revision, storedVersion) {
 			return ErrConfigChanged
 		}
 	}
@@ -651,12 +743,16 @@ func buildPreservedHiddenGroup(snapshot *storedFamilySnapshot, gIdx int) map[str
 // ConfigAPIKeysChange is the change that writes the edited family as v8 groups.
 // It lets a caller that edits several families send them as one change set.
 func ConfigAPIKeysChange(family ConfigKeyFamily, entries []ConfigAPIKey) (ConfigChange, error) {
-	groups, err := regroupConfigKeys(string(family), entries)
+	return configAPIKeysChangeWithSnapshot(family, entries, nil)
+}
+
+func configAPIKeysChangeWithSnapshot(family ConfigKeyFamily, entries []ConfigAPIKey, explicitSnapshot *storedFamilySnapshot) (ConfigChange, error) {
+	groups, _, err := regroupConfigKeysTracked(string(family), entries, nil, explicitSnapshot)
 	if err != nil {
 		return ConfigChange{}, err
 	}
 	change := keyGroupsChange(family.GroupsPath(), groups)
-	change.preservedGuard = configAPIKeysPreservedGuard(family, entries)
+	change.preservedGuard = configAPIKeysPreservedGuard(family, entries, explicitSnapshot)
 	return change, nil
 }
 
@@ -679,11 +775,12 @@ func keyGroupsChange(path []string, groups []map[string]any) ConfigChange {
 // groups or keys omitted from the editable runtime list are preserved verbatim
 // at their original positions so whole-family writes never delete them.
 func regroupConfigKeys(family string, entries []ConfigAPIKey) ([]map[string]any, error) {
-	return regroupConfigKeysWithReserved(family, entries, nil)
+	groups, _, err := regroupConfigKeysTracked(family, entries, nil, nil)
+	return groups, err
 }
 
-func regroupConfigKeysWithReserved(family string, entries []ConfigAPIKey, reservedNames map[string]bool) ([]map[string]any, error) {
-	var snapshot *storedFamilySnapshot
+func regroupConfigKeysTracked(family string, entries []ConfigAPIKey, reservedNames map[string]bool, explicitSnapshot *storedFamilySnapshot) ([]map[string]any, [][2]int, error) {
+	snapshot := explicitSnapshot
 	for _, entry := range entries {
 		if entry.origin != nil && entry.origin.snapshot != nil {
 			snapshot = entry.origin.snapshot
@@ -692,6 +789,7 @@ func regroupConfigKeysWithReserved(family string, entries []ConfigAPIKey, reserv
 	}
 
 	fields := make([]map[string]any, len(entries))
+	emittedPos := make([][2]int, len(entries))
 	members := map[*keyGroupOrigin][]map[string]any{}
 	names := map[string]bool{}
 	for name := range reservedNames {
@@ -711,7 +809,7 @@ func regroupConfigKeysWithReserved(family string, entries []ConfigAPIKey, reserv
 	for i, entry := range entries {
 		entryFields, err := wireObject(entry)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// Runtime fields, never part of the stored configuration.
 		delete(entryFields, "auth-index")
@@ -818,7 +916,7 @@ func regroupConfigKeysWithReserved(family string, entries []ConfigAPIKey, reserv
 				key["http-to-websockets"] = false
 			}
 			if err := entries[i].writeKeyPool(key); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if openOrigin != origin {
 				name, _ := origin.group["name"].(string)
@@ -840,6 +938,7 @@ func regroupConfigKeysWithReserved(family string, entries []ConfigAPIKey, reserv
 					}
 				}
 			}
+			emittedPos[i] = [2]int{len(out) - 1, len(openGroup["keys"].([]any))}
 			openGroup["keys"] = append(openGroup["keys"].([]any), key)
 			if snapshot != nil && origin.snapshot == snapshot && origin.hasIndex && i == lastFittingEntry[origin.index] {
 				hidden := snapshot.hiddenKeys[origin.index]
@@ -875,14 +974,15 @@ func regroupConfigKeysWithReserved(family string, entries []ConfigAPIKey, reserv
 			standaloneKey["http-to-websockets"] = false
 		}
 		if err := entries[i].writeKeyPool(standaloneKey); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		emittedPos[i] = [2]int{len(out), 0}
 		out = append(out, standalone)
 	}
 	if snapshot != nil {
 		emitStandaloneHiddenBefore(len(snapshot.groups))
 	}
-	return out, nil
+	return out, emittedPos, nil
 }
 
 func fallbackGroupName(name, family string) string {
@@ -1051,7 +1151,7 @@ func wireObject(value any) (map[string]any, error) {
 // v8 `/v8/management/config/api-keys/openai-compatibility` tree, preserving
 // stored fields and v8-injected key/group `auth_index` values.
 func (c *Client) EditableOpenAICompatibility(ctx context.Context) ([]OpenAICompatibility, error) {
-	groups, meta, err := c.storedKeyGroupsWithMeta(ctx, OPENAI_COMPATIBILITY_GROUPS_PATH)
+	groups, found, meta, err := c.storedKeyGroupsWithMeta(ctx, OPENAI_COMPATIBILITY_GROUPS_PATH)
 	if err != nil {
 		return nil, err
 	}
@@ -1059,7 +1159,8 @@ func (c *Client) EditableOpenAICompatibility(ctx context.Context) ([]OpenAICompa
 	if err != nil {
 		return nil, err
 	}
-	if snapshot != nil {
+	if snapshot != nil && found {
+		snapshot.fromGatewayRead = true
 		if etag := strings.TrimSpace(meta.Header.Get("ETag")); IsStrongETag(etag) {
 			snapshot.revision = etag
 		}
@@ -1089,15 +1190,13 @@ func splitStoredOpenAICompatGroups(groups []map[string]any) ([]OpenAICompatibili
 		entry.storedGroupIndexPlus1 = groupIndex + 1
 		entries = append(entries, entry)
 	}
-	var snapshot *storedOpenAICompatSnapshot
+	snapshot := &storedOpenAICompatSnapshot{}
 	if len(hiddenGroups) > 0 {
-		snapshot = &storedOpenAICompatSnapshot{
-			groups:       stripAuthIndexesFromGroups(groups),
-			hiddenGroups: hiddenGroups,
-		}
-		for i := range entries {
-			entries[i].storedSnapshot = snapshot
-		}
+		snapshot.groups = stripAuthIndexesFromGroups(groups)
+		snapshot.hiddenGroups = hiddenGroups
+	}
+	for i := range entries {
+		entries[i].storedSnapshot = snapshot
 	}
 	return entries, snapshot, nil
 }
@@ -1210,25 +1309,42 @@ func (c *Client) UpdateOpenAICompatibility(ctx context.Context, entries []OpenAI
 // before the CPA PATCH so callers can durably record a write-ahead intent bound
 // to the exact If-Match revision.
 func (c *Client) UpdateOpenAICompatibilityWithGuard(ctx context.Context, entries []OpenAICompatibility, beforePatch func(baseConfigVersion string) error) error {
+	return c.UpdateOpenAICompatibilityWithReadGuard(ctx, entries, OpenAICompatibilityGuard{}, beforePatch)
+}
+
+// UpdateOpenAICompatibilityWithReadGuard writes the edited OpenAI-compatible
+// providers as v8 groups while keeping readGuard's stored revision and
+// hidden-entry snapshot bound to If-Match even when entries is empty.
+func (c *Client) UpdateOpenAICompatibilityWithReadGuard(ctx context.Context, entries []OpenAICompatibility, readGuard OpenAICompatibilityGuard, beforePatch func(baseConfigVersion string) error) error {
 	ctx = WithBackupReason(ctx, BackupReasonProviderKeys)
-	guard := openAICompatPreservedGuard(entries)
+	guard := openAICompatPreservedGuard(entries, readGuard.snapshot)
 	stored, err := c.keepStoredConfigChecked(ctx, func(stored string) error {
 		if guard == nil {
 			return nil
 		}
-		return c.verifyPreservedWriteGuards(ctx, storedConfigVersion(stored), []*preservedWriteGuard{guard})
+		return verifyPreservedWriteGuards(storedConfigVersion(stored), []*preservedWriteGuard{guard})
 	})
 	if err != nil {
 		return err
 	}
-	groups, err := openAICompatibilityGroups(entries)
+	storedVersion := storedConfigVersion(stored)
+	groups, err := openAICompatibilityGroupsWithSnapshot(entries, readGuard.snapshot)
 	if err != nil {
 		return err
 	}
-	if !hasOpenAICompatProvenance(entries) {
-		storedGroups, err := c.storedKeyGroups(ctx, OPENAI_COMPATIBILITY_GROUPS_PATH)
+	if readGuard.snapshot == nil && !hasOpenAICompatProvenance(entries) {
+		storedGroups, found, meta, err := c.storedKeyGroupsWithMeta(ctx, OPENAI_COMPATIBILITY_GROUPS_PATH)
 		if err != nil {
 			return err
+		}
+		if found {
+			etag := strings.TrimSpace(meta.Header.Get("ETag"))
+			if !IsStrongETag(etag) {
+				return fmt.Errorf("%w: %s lacks a strong ETag, so the read cannot be bound to If-Match", ErrManagementV8Required, strings.Join(OPENAI_COMPATIBILITY_GROUPS_PATH, "."))
+			}
+			if !strings.EqualFold(etag, storedVersion) {
+				return ErrConfigChanged
+			}
 		}
 		preserved, err := preservedOnlyOpenAICompatGroups(storedGroups)
 		if err != nil {
@@ -1239,7 +1355,7 @@ func (c *Client) UpdateOpenAICompatibilityWithGuard(ctx context.Context, entries
 		}
 	}
 	if beforePatch != nil {
-		if err := beforePatch(storedConfigVersion(stored)); err != nil {
+		if err := beforePatch(storedVersion); err != nil {
 			return err
 		}
 	}
@@ -1279,22 +1395,20 @@ func preservedOnlyOpenAICompatGroups(storedGroups []map[string]any) ([]map[strin
 	return preservedHiddenOpenAICompatGroupsOfSnapshot(snapshot), nil
 }
 
-func openAICompatPreservedGuard(entries []OpenAICompatibility) *preservedWriteGuard {
-	var snapshot *storedOpenAICompatSnapshot
+func openAICompatPreservedGuard(entries []OpenAICompatibility, explicitSnapshot *storedOpenAICompatSnapshot) *preservedWriteGuard {
+	snapshot := explicitSnapshot
 	for _, entry := range entries {
 		if entry.storedSnapshot != nil {
 			snapshot = entry.storedSnapshot
 			break
 		}
 	}
-	if snapshot == nil {
+	if snapshot == nil || !snapshot.fromGatewayRead {
 		return nil
 	}
 	return &preservedWriteGuard{
-		path:           OPENAI_COMPATIBILITY_GROUPS_PATH,
-		revision:       snapshot.revision,
-		isOpenAICompat: true,
-		expectedHidden: preservedHiddenOpenAICompatGroupsOfSnapshot(snapshot),
+		path:     OPENAI_COMPATIBILITY_GROUPS_PATH,
+		revision: snapshot.revision,
 	}
 }
 
@@ -1318,12 +1432,16 @@ func OpenAICompatibilityChange(entries []OpenAICompatibility) (ConfigChange, err
 		return ConfigChange{}, err
 	}
 	change := keyGroupsChange(OPENAI_COMPATIBILITY_GROUPS_PATH, groups)
-	change.preservedGuard = openAICompatPreservedGuard(entries)
+	change.preservedGuard = openAICompatPreservedGuard(entries, nil)
 	return change, nil
 }
 
 func openAICompatibilityGroups(entries []OpenAICompatibility) ([]map[string]any, error) {
-	var snapshot *storedOpenAICompatSnapshot
+	return openAICompatibilityGroupsWithSnapshot(entries, nil)
+}
+
+func openAICompatibilityGroupsWithSnapshot(entries []OpenAICompatibility, explicitSnapshot *storedOpenAICompatSnapshot) ([]map[string]any, error) {
+	snapshot := explicitSnapshot
 	for _, entry := range entries {
 		if entry.storedSnapshot != nil {
 			snapshot = entry.storedSnapshot

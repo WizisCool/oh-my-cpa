@@ -773,7 +773,7 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 				defer gateMu.Unlock()
 				return fn(ctx)
 			},
-			PrepareHasChanged: func(state fakeConfigState) func(context.Context) (bool, error) {
+			PrepareHasChanged: func(state fakeConfigState, _ uint64) func(context.Context) (bool, error) {
 				debugSnapshot := state.Debug
 				return func(context.Context) (bool, error) {
 					close(probeStarted)
@@ -867,7 +867,7 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 				committedKeys = append(committedKeys, slices.Clone(state.Keys))
 				committedMu.Unlock()
 			},
-			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+			PrepareHasChanged: func(fakeConfigState, uint64) func(context.Context) (bool, error) {
 				return func(context.Context) (bool, error) { return true, nil }
 			},
 		})
@@ -974,7 +974,7 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 					staleCommitted.Store(true)
 				}
 			},
-			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+			PrepareHasChanged: func(fakeConfigState, uint64) func(context.Context) (bool, error) {
 				return func(context.Context) (bool, error) { return true, nil }
 			},
 		})
@@ -1025,7 +1025,7 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 				return fakeConfigState{Debug: false}, nil
 			},
 			Clone: cloneFakeConfigState,
-			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+			PrepareHasChanged: func(fakeConfigState, uint64) func(context.Context) (bool, error) {
 				probeCalls.Add(1)
 				return func(context.Context) (bool, error) { return true, nil }
 			},
@@ -1104,7 +1104,7 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 			},
 			Clone:         cloneFakeConfigState,
 			IsWriteActive: func() bool { return writeActive.Load() },
-			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+			PrepareHasChanged: func(fakeConfigState, uint64) func(context.Context) (bool, error) {
 				probeCalls.Add(1)
 				return func(context.Context) (bool, error) { return true, nil }
 			},
@@ -1171,7 +1171,7 @@ func TestCoordinatorRefreshNonBlockingZeroCloneAndVersionGuard(t *testing.T) {
 				}
 			},
 			Clone: cloneFakeConfigState,
-			PrepareHasChanged: func(fakeConfigState) func(context.Context) (bool, error) {
+			PrepareHasChanged: func(fakeConfigState, uint64) func(context.Context) (bool, error) {
 				return func(context.Context) (bool, error) { return true, nil }
 			},
 			AfterRefresh: func() {

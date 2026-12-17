@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
@@ -458,10 +461,11 @@ func TestDeleteConfigKeyProviderRefusesResurrectingHiddenDuplicate(t *testing.T)
 		t.Fatalf("DELETE gemini-0 with hidden duplicate twin = %d %s, want 409", resp.StatusCode, payload)
 	}
 	var errResp struct {
-		Code string `json:"code"`
+		Code  string `json:"code"`
+		Error string `json:"error"`
 	}
-	if err := json.Unmarshal(payload, &errResp); err != nil || errResp.Code != providerHiddenDuplicateConflictCode {
-		t.Fatalf("DELETE gemini-0 conflict payload = %s, want code %q", payload, providerHiddenDuplicateConflictCode)
+	if err := json.Unmarshal(payload, &errResp); err != nil || errResp.Code != "provider_hidden_duplicate_conflict" || strings.TrimSpace(errResp.Error) == "" {
+		t.Fatalf("DELETE gemini-0 conflict payload = %s, want code %q and non-empty error", payload, "provider_hidden_duplicate_conflict")
 	}
 	if after := countProviderWrites(fixture.state); after != writesBefore {
 		t.Fatalf("refused duplicate deletion mutated CPA: writes before=%d after=%d", writesBefore, after)
@@ -512,10 +516,11 @@ func TestUpdateConfigKeyProviderRefusesRotatingHiddenDuplicateAndAllowsNonIdenti
 		t.Fatalf("PUT rotating gemini-0 with hidden duplicate twin = %d %s, want 409", resp.StatusCode, payload)
 	}
 	var errResp struct {
-		Code string `json:"code"`
+		Code  string `json:"code"`
+		Error string `json:"error"`
 	}
-	if err := json.Unmarshal(payload, &errResp); err != nil || errResp.Code != providerHiddenDuplicateConflictCode {
-		t.Fatalf("PUT conflict payload = %s, want code %q", payload, providerHiddenDuplicateConflictCode)
+	if err := json.Unmarshal(payload, &errResp); err != nil || errResp.Code != "provider_hidden_duplicate_conflict" || strings.TrimSpace(errResp.Error) == "" {
+		t.Fatalf("PUT conflict payload = %s, want code %q and non-empty error", payload, "provider_hidden_duplicate_conflict")
 	}
 	if after := countProviderWrites(fixture.state); after != writesBefore {
 		t.Fatalf("refused rotation mutated CPA: writes before=%d after=%d", writesBefore, after)
@@ -564,6 +569,167 @@ func TestUpdateConfigKeyProviderRefusesRotatingHiddenDuplicateAndAllowsNonIdenti
 	if geminiRows[1].ID != "gemini-1" || geminiRows[1].APIKey != "other" || geminiRows[1].Name != "Team Other" {
 		t.Fatalf("post-edit gemini-1 drifted: %+v", geminiRows[1])
 	}
+}
+
+func TestUpdateConfigKeyProviderRefusesRegroupSplitShadowingHiddenTwin(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	ctx := context.Background()
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups = map[string][]map[string]any{
+		"gemini": {
+			{
+				"name":          "g-1",
+				"request-retry": 2,
+				"keys": []any{
+					map[string]any{"api-key": "key-a", "auth_index": "idx-a"},
+					map[string]any{"api-key": "key-b", "auth_index": "idx-b"},
+					map[string]any{"api-key": "key-b", "auth_index": "idx-b", "operator-note": "hidden-twin"},
+				},
+			},
+		},
+	}
+	fixture.state.mu.Unlock()
+	if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"gemini-1":"Team B"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	writesBefore := countProviderWrites(fixture.state)
+	// Clearing request_retry on gemini-1 (key-b) would split key-b into a new
+	// group after g-1, placing g-1's hidden duplicate key-b (still with
+	// request-retry: 2) ahead of the edited entry. OMC must refuse with 409
+	// before touching CPA or SQLite metadata.
+	resp, payload := doJSON(t, fixture.client, http.MethodPut,
+		fixture.baseURL+"/omc/api/v1/management/providers/gemini-1",
+		`{"family":"gemini","name":"Team B Edited","runtime_policy":{"cooling":"inherit","request_retry":null},"keys":[{"api_key":""}]}`)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("PUT clearing request_retry on regroup-split twin = %d %s, want 409", resp.StatusCode, payload)
+	}
+	var errResp struct {
+		Code  string `json:"code"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(payload, &errResp); err != nil || errResp.Code != "provider_hidden_duplicate_conflict" || strings.TrimSpace(errResp.Error) == "" {
+		t.Fatalf("PUT regroup-split conflict payload = %s, want code %q and non-empty error", payload, "provider_hidden_duplicate_conflict")
+	}
+	if after := countProviderWrites(fixture.state); after != writesBefore {
+		t.Fatalf("refused regroup-split PUT mutated CPA: writes before=%d after=%d", writesBefore, after)
+	}
+	rawNames, found, err := fixture.handler.repo.GetPreference(ctx, repository.PreferenceProviderNames)
+	if err != nil || !found || rawNames != `{"gemini-1":"Team B"}` {
+		t.Fatalf("refused regroup-split PUT altered custom names: %q found=%v err=%v", rawNames, found, err)
+	}
+}
+
+func TestDeleteLastConfigKeyProviderUsesReadGuardAndPreservesHiddenGroup(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects_stale_empty_slice_delete_when_external_duplicate_added", func(t *testing.T) {
+		var (
+			mu          sync.Mutex
+			rawYAML     = "config-version: 8\n# rev-1\n"
+			storedGroup = []map[string]any{
+				{"name": "g-1", "keys": []any{map[string]any{"api-key": "solo", "auth_index": "idx-solo"}}},
+			}
+			writes int
+		)
+		cpaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.URL.Path == "/v8/management"+management.MANAGEMENT_V8_PROBE_ENDPOINT:
+				_, _ = w.Write([]byte("8"))
+			case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config.yaml" && r.URL.Query().Get("raw") == "true":
+				// Simulate an external writer adding duplicate g-2 right after
+				// EditableConfigAPIKeys read rev-1 and before pre-write backup/DELETE runs.
+				if len(storedGroup) == 1 {
+					rawYAML = "config-version: 8\n# rev-2 external duplicate g-2 added\n"
+					storedGroup = append(storedGroup, map[string]any{
+						"name": "g-2",
+						"keys": []any{map[string]any{"api-key": "solo", "auth_index": "idx-solo"}},
+					})
+				}
+				w.Header().Set("Content-Type", "application/yaml")
+				w.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+				_, _ = w.Write([]byte(rawYAML))
+			case r.Method == http.MethodGet && r.URL.Path == "/v8/management/config/api-keys/gemini":
+				w.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+				_ = json.NewEncoder(w).Encode(storedGroup)
+			case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/"):
+				w.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+				_, _ = w.Write([]byte(`[]`))
+			case (r.Method == http.MethodPatch && r.URL.Path == "/v8/management/config") ||
+				(r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/")):
+				writes++
+				_, _ = w.Write([]byte(`{"status":"ok"}`))
+			default:
+				_, _ = w.Write([]byte(`{}`))
+			}
+		}))
+		t.Cleanup(cpaServer.Close)
+
+		fixture := newProviderTestFixture(t)
+		ctx := context.Background()
+		inst, err := fixture.handler.repo.GetInstance(ctx, "default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		inst.BaseURL = cpaServer.URL
+		inst.UpdatedAt = time.Now().UTC()
+		if err := fixture.handler.repo.UpsertInstance(ctx, inst); err != nil {
+			t.Fatal(err)
+		}
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"gemini-0":"Solo Team"}`); err != nil {
+			t.Fatal(err)
+		}
+
+		resp, payload := doJSON(t, fixture.client, http.MethodDelete,
+			fixture.baseURL+"/omc/api/v1/management/providers/gemini-0", "")
+		if resp.StatusCode != http.StatusConflict {
+			t.Fatalf("stale empty-slice DELETE gemini-0 = %d %s, want 409", resp.StatusCode, payload)
+		}
+		var errResp struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(payload, &errResp); err != nil || errResp.Code != "config_conflict" {
+			t.Fatalf("stale empty-slice DELETE payload = %s, want code config_conflict", payload)
+		}
+		mu.Lock()
+		gotWrites := writes
+		mu.Unlock()
+		if gotWrites != 0 {
+			t.Fatalf("stale empty-slice DELETE reached CPA: writes=%d", gotWrites)
+		}
+		rawNames, found, err := fixture.handler.repo.GetPreference(ctx, repository.PreferenceProviderNames)
+		if err != nil || !found || rawNames != `{"gemini-0":"Solo Team"}` {
+			t.Fatalf("refused empty-slice DELETE shifted local metadata: %q found=%v err=%v", rawNames, found, err)
+		}
+	})
+
+	t.Run("preserves_unrelated_hidden_group_when_deleting_last_visible_key", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"gemini": {
+				{"name": "g-hidden", "keys": []any{map[string]any{"api-key": "", "operator-note": "keep"}}},
+				{"name": "g-1", "keys": []any{map[string]any{"api-key": "solo", "auth_index": "idx-solo"}}},
+			},
+		}
+		fixture.state.mu.Unlock()
+
+		resp, payload := doJSON(t, fixture.client, http.MethodDelete,
+			fixture.baseURL+"/omc/api/v1/management/providers/gemini-0", "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("DELETE last visible gemini-0 = %d %s, want 200", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		remaining := fixture.state.storedGroups["gemini"]
+		fixture.state.mu.Unlock()
+		if len(remaining) != 1 || remaining[0]["name"] != "g-hidden" {
+			t.Fatalf("deleting last visible key did not preserve unrelated g-hidden: %#v", remaining)
+		}
+	})
 }
 
 func TestOpenAICompatibilityDeleteRecoveryWithPrecedingHiddenGroup(t *testing.T) {

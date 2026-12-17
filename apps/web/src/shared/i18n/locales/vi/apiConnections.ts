@@ -32,6 +32,7 @@ export default {
   'pro.error_key_required': 'Cần ít nhất một API key',
   'pro.error_duplicate_key': 'Không thể gửi cùng một API key hai lần',
   'pro.error_credential_exists': 'Thông tin xác thực này đã tồn tại; hãy đổi khóa hoặc endpoint',
+  'pro.error_hidden_duplicate_conflict': 'Thông tin xác thực này có bản sao ẩn trong config.yaml; hãy xóa bản sao đó trước khi sửa hoặc xóa',
   'pro.error_stale_identity': 'Kết nối này đã thay đổi trong gateway; hãy tải lại rồi thử lại',
   'pro.error_partial_commit': 'Kết nối đã thay đổi trong gateway nhưng không lưu được metadata cục bộ; hãy tải lại trước khi thử lại',
   'pro.error_metadata_unverified': 'Kết nối đã thay đổi trong gateway nhưng không xác nhận được thông tin xác thực khi đọc lại; hãy tải lại trước khi thử lại',

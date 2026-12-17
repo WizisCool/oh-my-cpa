@@ -29,6 +29,7 @@ export default {
   'pro.error_key_required': '至少需要一个 API 密钥',
   'pro.error_duplicate_key': '同一个 API 密钥不能重复提交',
   'pro.error_credential_exists': '该接入凭据已存在，请修改密钥或端点',
+  'pro.error_hidden_duplicate_conflict': '该凭据在 config.yaml 中存在隐藏重复项，请先删除重复项再修改或删除',
   'pro.error_stale_identity': '该接入已在网关中发生变化，请刷新后重试',
   'pro.error_partial_commit': '接入配置已在网关生效，但本地元数据未能保存，请刷新后重试',
   'pro.error_metadata_unverified': '接入配置已在网关生效，但网关读回结果未能确认对应凭据，请刷新后重试',

@@ -68,6 +68,9 @@ func startDashboardTestServerStoring(t *testing.T, storedYAML string, handler fu
 			return
 		}
 		if handler != nil {
+			if request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+				writer.Header().Set("ETag", rawConfigYAMLTag(storedYAML))
+			}
 			handler(writer, request)
 			return
 		}
@@ -221,6 +224,9 @@ func newFakeCPAStoring(storedYAML string, handler http.Handler) *httptest.Server
 			writer.Header().Set("ETag", rawConfigYAMLTag(storedYAML))
 			_, _ = writer.Write([]byte(storedYAML))
 		default:
+			if request.Method == http.MethodGet && strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+				writer.Header().Set("ETag", rawConfigYAMLTag(storedYAML))
+			}
 			handler.ServeHTTP(writer, request)
 		}
 	}))

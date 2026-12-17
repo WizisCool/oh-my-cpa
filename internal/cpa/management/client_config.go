@@ -476,10 +476,8 @@ type ConfigChange struct {
 	Value  any      `json:"value,omitempty"`
 	Remove bool     `json:"remove,omitempty"`
 
-	// preservedGuard optionally binds a whole-family provider write that
-	// re-emits runtime-hidden stored groups/keys to the stored-file revision
-	// (or live hidden-entry set when GET omitted a strong ETag) captured when
-	// the family was read.
+	// preservedGuard optionally binds a whole-family provider write to the
+	// stored-file strong ETag captured when the family was read.
 	preservedGuard *preservedWriteGuard
 }
 
@@ -525,7 +523,7 @@ func (c *Client) ApplyConfigChanges(ctx context.Context, changes []ConfigChange)
 			if err := ensureChangesServerIDProtected(stored, changes); err != nil {
 				return err
 			}
-			return c.verifyPreservedWriteGuards(ctx, storedConfigVersion(stored), guards)
+			return verifyPreservedWriteGuards(storedConfigVersion(stored), guards)
 		},
 	)
 	if err != nil {
