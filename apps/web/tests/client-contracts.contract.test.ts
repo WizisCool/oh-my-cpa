@@ -450,6 +450,7 @@ describe('plugin scoped route contract', () => {
       new Response(JSON.stringify({ legacy: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
       new Response(JSON.stringify({ legacy: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
       new Response(JSON.stringify({ legacy: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      new Response(JSON.stringify({ legacy: true }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
       new Response(JSON.stringify({ error: 'plugin token expired' }), { status: 401, headers: { 'Content-Type': 'application/json' } }),
     ];
     vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
@@ -484,6 +485,10 @@ describe('plugin scoped route contract', () => {
     expect(await api.invokePluginRoute(legacyPlugin, 'GET', '/example/status', {
       headers: { 'x-omc-plugin-id': 'explicit-owner' },
     })).toEqual({ legacy: true });
+    // Blank or whitespace-only owner headers must not suppress the selected plugin ID on legacy fallback.
+    expect(await api.invokePluginRoute(legacyPlugin, 'GET', '/example/status', {
+      headers: { 'x-omc-plugin-id': '   ' },
+    })).toEqual({ legacy: true });
 
     // A plugin-returned 401 rejects with ApiError(401) without signing out the console session.
     await expect(api.invokePluginRoute(v8Plugin, 'GET', '/example/status')).rejects.toMatchObject({
@@ -492,12 +497,15 @@ describe('plugin scoped route contract', () => {
     });
     expect(unauthorizedHandler).not.toHaveBeenCalled();
 
-    // Invalid plugin ID throws on BOTH v8 and legacy fallback paths instead of silently dropping ownership.
+    // Invalid or empty plugin ID throws on BOTH v8 and legacy fallback paths instead of silently dropping ownership.
     await expect(
       api.invokePluginRoute({ id: '../evil', runtime_generation: largeGen }, 'GET', '/example/status'),
     ).rejects.toThrow('Invalid plugin ID');
     await expect(
       api.invokePluginRoute({ id: '../evil' }, 'GET', '/example/status'),
+    ).rejects.toThrow('Invalid plugin ID');
+    await expect(
+      api.invokePluginRoute({ id: '' }, 'GET', '/example/status'),
     ).rejects.toThrow('Invalid plugin ID');
 
     expect(calls[0]!.url).toBe('/omc/api/v1/plugin-host/v8/management/plugin-routes/alpha/example/status');
@@ -519,5 +527,7 @@ describe('plugin scoped route contract', () => {
     expect(calls[6]!.headers['X-OMC-Plugin-ID']).toBe('alpha');
     expect(calls[7]!.headers['x-omc-plugin-id']).toBe('explicit-owner');
     expect(calls[7]!.headers['X-OMC-Plugin-ID']).toBeUndefined();
+    expect(calls[8]!.headers['X-OMC-Plugin-ID']).toBe('alpha');
+    expect(calls[8]!.headers['x-omc-plugin-id']).toBeUndefined();
   });
 });

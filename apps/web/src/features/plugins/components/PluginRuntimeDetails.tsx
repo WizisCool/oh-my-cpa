@@ -53,7 +53,9 @@ export function PluginRuntimeDetails({ plugin, name }: PluginRuntimeDetailsProps
       value: (
         <span className={styles['runtime-copyable']}>
           <Tooltip title={<span className={styles['runtime-digest']}>{digest}</span>}>
-            <span className={styles['runtime-mono']}>{shortArtifactDigest(digest)}</span>
+            <span className={`${styles['runtime-mono']} ${styles['state-hint']}`} tabIndex={0}>
+              {shortArtifactDigest(digest)}
+            </span>
           </Tooltip>
           <CopyButton text={digest} label={t('plugin.runtime_artifact_copy')} />
         </span>

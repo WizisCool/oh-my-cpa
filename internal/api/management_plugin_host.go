@@ -1,7 +1,9 @@
 package api
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"io"
 	"mime"
@@ -226,7 +228,8 @@ func (h *Handler) servePluginResource(writer http.ResponseWriter, request *http.
 		return
 	}
 	body := response.Body
-	switch mediaType := pluginHostMediaType(response.Header); {
+	mediaType := pluginHostMediaType(response.Header)
+	switch {
 	case mediaType == "text/html":
 		body, err = hostPluginDocument(body, h.pluginHostPrefix())
 	case isRebasedPluginText(mediaType):
@@ -240,6 +243,12 @@ func (h *Handler) servePluginResource(writer http.ResponseWriter, request *http.
 	if err != nil {
 		writePluginHostError(writer, err)
 		return
+	}
+	if mediaType == "text/html" {
+		// Override the global no-referrer header on hosted plugin documents only so
+		// same-origin navigations and form submissions carry Referer owner binding
+		// while cross-origin requests still send no Referer.
+		writer.Header().Set("Referrer-Policy", "same-origin")
 	}
 	h.writePluginHostResponse(writer, response, body)
 }
@@ -462,8 +471,9 @@ func (h *Handler) handlePluginRoute(writer http.ResponseWriter, request *http.Re
 	effectivePluginID := ""
 
 	isCandidatePluginV0 := strings.HasPrefix(routePath, management.PluginRoutePrefix) &&
-		management.IsScopedPluginRouteMethodAllowed(request.Method) &&
-		!management.IsReservedPluginManagementRoute(request.Method, routePath)
+		((management.IsScopedPluginRouteMethodAllowed(request.Method) &&
+			!management.IsReservedPluginManagementRoute(request.Method, routePath)) ||
+			management.HasExplicitScopedPluginAssertion(headers))
 	if isCandidatePluginV0 {
 		expectedOwner := strings.TrimSpace(request.Header.Get(pluginHostOwnerHeader))
 		if expectedOwner == "" {
@@ -549,7 +559,12 @@ func pluginRouteAuditTarget(routePath string) string {
 func pluginRouteAuditDetails(method, pluginID string, status int) map[string]any {
 	details := map[string]any{"method": method}
 	if pluginID != "" {
-		details["plugin_id"] = boundedText(security.RedactText(pluginID), 128)
+		redacted := boundedText(security.RedactText(pluginID), 128)
+		details["plugin_id"] = redacted
+		if redacted != pluginID {
+			sum := sha256.Sum256([]byte(pluginID))
+			details["plugin_id_sha256"] = hex.EncodeToString(sum[:])
+		}
 	}
 	if status > 0 {
 		details["status"] = status

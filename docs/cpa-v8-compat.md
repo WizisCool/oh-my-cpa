@@ -42,14 +42,18 @@ preserving explicit `0`, `false` and `[]` distinct from absent fields on older g
 Automatic upgrades from non-reserved `/v0/management/<subpath>` calls to scoped
 `/v8/management/plugin-routes/<id>/<subpath>` fail closed whenever explicit
 `X-CPA-Plugin-Generation`/`X-CPA-Plugin-SHA256` assertion headers cannot be enforced (including
-non-wire-safe paths or gateways lacking v8 runtime identity), whenever a v8 gateway attributes
-the call to a plugin (via `X-OMC-Plugin-ID`, same-origin `Referer`, declared `management_routes`,
-`/plugins/<id>` path hint, or a leading segment matching a listed plugin ID) whose target is
-missing, fused, disabled, or lacks a valid `runtime_generation`, or when `/v8/management/plugins`
-fails with a transient `5xx` error. Unscoped `/v0/management/<subpath>` passthrough continues
-only when no assertion headers are supplied and either the gateway lacks v8 runtime identity
-(`404`/`405`/`501` or absent identity fields), the legacy path is not wire-safe for scoped
-dispatch, or on a v8 gateway the request is completely unattributed to any plugin.
+reserved core routes, non-wire-safe paths, or gateways lacking v8 runtime identity), whenever a
+v8 gateway attributes a wire-safe call to a plugin (via `X-OMC-Plugin-ID`, same-origin `Referer`,
+declared `management_routes`, `/plugins/<id>` path hint, or a leading segment matching a listed
+plugin ID) whose target is missing, fused, disabled, or lacks a valid `runtime_generation`, or
+when `/v8/management/plugins` fails with a transient `5xx` error. Because automatic upgrades bind
+hosted plugin pages to their own plugin ID by default, cross-plugin calls from a hosted page must
+target the destination's scoped `/v8/management/plugin-routes/<id>/<subpath>` route or pass an
+explicit `X-OMC-Plugin-ID` header. Unscoped `/v0/management/<subpath>` passthrough continues
+only when no assertion headers are supplied and either the route is a reserved core path, the
+gateway lacks v8 runtime identity (`404`/`405`/`501` or absent identity fields), the legacy path
+is not wire-safe for scoped dispatch, or on a v8 gateway the request is completely unattributed
+to any plugin.
 The [shared identity resolver](../apps/web/src/shared/types/pluginOAuthProviders.ts) distinguishes
 login entries from their owning plugin's credential identity and branding, while retaining
 older single-entry declarations. A plugin that publishes `oauth_provider_entries` names

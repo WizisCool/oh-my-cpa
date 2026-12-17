@@ -551,8 +551,10 @@ it('shows the loaded copy\'s identity and routes in the drawer, copies full valu
   renderWithOmc(<Drawer />, { route: '/plugins' });
   const runtime = await waitFor(() => screen.getByRole('dialog').querySelector<HTMLElement>('[data-plugin-runtime]')!);
   expect(within(runtime).getByText('9007199254740993')).toBeTruthy();
-  // The digest reads as its first twelve digits; the copy takes all sixty-four.
-  expect(within(runtime).getByText(`${digest.slice(0, 12)}\u2026`)).toBeTruthy();
+  // The digest reads as its first twelve digits (keyboard-focusable for the full tooltip); the copy takes all sixty-four.
+  const digestTrigger = within(runtime).getByText(`${digest.slice(0, 12)}\u2026`);
+  expect(digestTrigger).toBeTruthy();
+  expect(digestTrigger.getAttribute('tabindex')).toBe('0');
   expect(within(runtime).queryByText(digest)).toBeNull();
   // An explicit 0 priority is a reading, not an absence.
   expect(within(runtime).getByText(t('plugin.runtime_priority')).closest('.fact-list-row')?.textContent).toContain('0');

@@ -720,6 +720,22 @@ func TestResolvePluginScopedRouteExactMethodOwnerPrecedenceAndFailClosed(t *test
 		t.Fatalf("utf8 legacy passthrough = (upgraded=%v, rejection=%#v, err=%v), want legacy fallback", upgraded, rejection, err)
 	}
 
+	// Reserved core legacy routes fail closed when explicit assertion headers are supplied,
+	// while assertion-free calls keep existing legacy passthrough.
+	_, _, upgraded, rejection, err = client.ResolvePluginScopedRoute(
+		context.Background(), "", http.MethodGet, "/v0/management/config",
+		http.Header{PluginHeaderGeneration: {"601"}},
+	)
+	if err != nil || upgraded || rejection == nil || rejection.StatusCode != http.StatusBadRequest || !strings.Contains(string(rejection.Body), `"error":"invalid_plugin_route_path"`) {
+		t.Fatalf("reserved route with assertion = (upgraded=%v, rejection=%#v, err=%v), want 400 invalid_plugin_route_path", upgraded, rejection, err)
+	}
+	_, _, upgraded, rejection, err = client.ResolvePluginScopedRoute(
+		context.Background(), "", http.MethodGet, "/v0/management/config", nil,
+	)
+	if err != nil || rejection != nil || upgraded {
+		t.Fatalf("reserved route without assertion = (upgraded=%v, rejection=%#v, err=%v), want legacy passthrough", upgraded, rejection, err)
+	}
+
 	// Non-canonical legacy path (e.g. containing `..` inside a segment) refuses explicit assertion headers
 	// instead of silently dropping them, while still passing through legacy calls without assertions.
 	_, _, upgraded, rejection, err = client.ResolvePluginScopedRoute(

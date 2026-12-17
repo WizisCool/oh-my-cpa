@@ -671,6 +671,19 @@ func unresolvedPluginAssertionRejection(callerGen uint64, callerSHA string) *Plu
 	return scopedPluginErrorResponse(http.StatusNotFound, "plugin_route_not_found", "plugin management route not found")
 }
 
+// HasExplicitScopedPluginAssertion reports whether the request supplies an explicit
+// X-CPA-Plugin-Generation or X-CPA-Plugin-SHA256 assertion header (even if empty or malformed).
+func HasExplicitScopedPluginAssertion(header http.Header) bool {
+	if len(header) == 0 {
+		return false
+	}
+	if _, hasGen := headerValuesFold(header, PluginHeaderGeneration); hasGen {
+		return true
+	}
+	_, hasSHA := headerValuesFold(header, PluginHeaderSHA256)
+	return hasSHA
+}
+
 // ResolvePluginScopedRoute upgrades a plugin-owned `/v0/management/<subpath>` call to
 // CPA v8.1.29+'s `/v8/management/plugin-routes/<id>/<subpath>` contract when the gateway
 // advertises v8 runtime identity, resolving `runtime_generation` and `artifact_sha256`
@@ -678,16 +691,18 @@ func unresolvedPluginAssertionRejection(callerGen uint64, callerSHA string) *Plu
 //
 // Legacy `/v0/management/...` passthrough (`upgraded == false`, `rejection == nil`) is
 // permitted only when no explicit `X-CPA-Plugin-Generation`/`X-CPA-Plugin-SHA256`
-// assertion is required AND either:
+// assertion is supplied AND either:
+//   - the route is a reserved core `/v0/management/*` route or uses a non-scoped method,
 //   - the gateway lacks v8 runtime identity (`404`/`405`/`501` or absent identity fields),
 //   - the subpath is not wire-safe for scoped dispatch, or
 //   - on a v8 gateway, the call is completely unattributed (no owner hint, no declared
 //     route owner, no `/plugins/<id>` path hint, and no leading segment matching a listed
 //     plugin ID), which preserves unenumerated legacy `/v0/management/*` endpoints.
 //
-// Once a request carries explicit assertion headers or attributes to a plugin on a v8
-// gateway, any missing target, fused state, missing/stale generation, artifact mismatch,
-// non-wire-safe path with assertions, or transient `5xx` plugin-list error fails closed.
+// Once a request carries explicit assertion headers (including on reserved or non-wire-safe
+// legacy paths) or attributes a wire-safe call to a plugin on a v8 gateway, any missing
+// target, fused state, missing/stale generation, artifact mismatch, or transient `5xx`
+// plugin-list error fails closed.
 func (c *Client) ResolvePluginScopedRoute(
 	ctx context.Context,
 	expectedPluginID string,
@@ -703,6 +718,12 @@ func (c *Client) ResolvePluginScopedRoute(
 	}
 	subpath := "/" + strings.TrimPrefix(legacyRoutePath, PluginRoutePrefix)
 	if !IsScopedPluginRouteMethodAllowed(method) || IsReservedPluginManagementRoute(method, legacyRoutePath) {
+		if HasExplicitScopedPluginAssertion(header) {
+			if refused := c.VerifyPluginHostCredential(header); refused != nil {
+				return ScopedPluginRoute{}, nil, false, refused, nil
+			}
+			return ScopedPluginRoute{}, nil, false, scopedPluginErrorResponse(http.StatusBadRequest, "invalid_plugin_route_path", "invalid plugin management route path"), nil
+		}
 		return ScopedPluginRoute{}, nil, false, nil, nil
 	}
 	if refused := c.VerifyPluginHostCredential(header); refused != nil {

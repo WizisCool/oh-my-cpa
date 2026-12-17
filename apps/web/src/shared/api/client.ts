@@ -1542,13 +1542,13 @@ export const api = {
       throw new Error('Invalid plugin management route path');
     }
     const pluginId = plugin.id?.trim() ?? '';
-    if (pluginId !== '' && !isValidPluginId(pluginId)) {
+    if (!pluginId || !isValidPluginId(pluginId)) {
       throw new Error('Invalid plugin ID');
     }
     const scopedHeaders = pluginScopedRouteHeaders(plugin);
     let hostTarget: string;
     if (scopedHeaders) {
-      const scopedTarget = pluginId ? formatPluginScopedRoutePath(pluginId, subpath) : null;
+      const scopedTarget = formatPluginScopedRoutePath(pluginId, subpath);
       if (!scopedTarget) {
         throw new Error('Invalid plugin ID');
       }
@@ -1556,11 +1556,17 @@ export const api = {
     } else {
       hostTarget = `${PLUGIN_LEGACY_MANAGEMENT_PREFIX}${subpath}`;
     }
+    const ownerHeaderLower = PLUGIN_OWNER_HEADER.toLowerCase();
+    const scopedHeaderNames = new Set(Object.keys(scopedHeaders ?? {}).map((key) => key.toLowerCase()));
     const headers: Record<string, string> = {};
     const seenHeaderNames = new Set<string>();
     for (const [key, value] of Object.entries(options.headers ?? {})) {
+      const lower = key.toLowerCase();
+      if ((lower === ownerHeaderLower || scopedHeaderNames.has(lower)) && value.trim() === '') {
+        continue;
+      }
       headers[key] = value;
-      seenHeaderNames.add(key.toLowerCase());
+      seenHeaderNames.add(lower);
     }
     if (scopedHeaders) {
       for (const [key, value] of Object.entries(scopedHeaders)) {
@@ -1568,7 +1574,7 @@ export const api = {
           headers[key] = value;
         }
       }
-    } else if (pluginId !== '' && !seenHeaderNames.has(PLUGIN_OWNER_HEADER.toLowerCase())) {
+    } else if (!seenHeaderNames.has(ownerHeaderLower)) {
       headers[PLUGIN_OWNER_HEADER] = pluginId;
     }
     const rawQuery = options.query?.replace(/^\?/, '') ?? '';

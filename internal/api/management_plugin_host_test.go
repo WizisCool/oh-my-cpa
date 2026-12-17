@@ -63,8 +63,16 @@ func TestPluginHostServesThePluginPageRebasedOntoTheConsole(t *testing.T) {
 	if resp.Header.Get("Set-Cookie") != "" {
 		t.Errorf("a plugin set a cookie on the console's origin: %q", resp.Header.Get("Set-Cookie"))
 	}
+	// Hosted HTML sends same-origin Referer so navigation/form fallback owner binding works,
+	// while non-HTML assets retain the global no-referrer policy.
+	if got := resp.Header.Get("Referrer-Policy"); got != "same-origin" {
+		t.Errorf("hosted HTML Referrer-Policy = %q, want same-origin", got)
+	}
 
-	_, css := doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/plugin-host/v0/resource/plugins/logger/app.css", "")
+	cssResp, css := doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/plugin-host/v0/resource/plugins/logger/app.css", "")
+	if got := cssResp.Header.Get("Referrer-Policy"); got != "no-referrer" {
+		t.Errorf("hosted CSS Referrer-Policy = %q, want no-referrer", got)
+	}
 	if string(css) != `body{background:url(/omc/api/v1/plugin-host/v0/resource/plugins/logger/bg.png)}` {
 		t.Errorf("stylesheet = %s, want its reference re-based", css)
 	}
@@ -908,5 +916,54 @@ func TestPluginHostScopedPluginRoutesAndAutomaticV8Upgrade(t *testing.T) {
 	}
 	if auditFailResp.StatusCode != http.StatusInternalServerError || auditFailPayload.Code != auditWriteFailedCode || strings.Contains(string(auditFailBody), `"scoped":true`) {
 		t.Fatalf("failed scoped audit leaked response: status=%d code=%q body=%s", auditFailResp.StatusCode, auditFailPayload.Code, auditFailBody)
+	}
+}
+
+func TestPluginHostAssertedReservedRouteAndRedactedPluginAuditAttribution(t *testing.T) {
+	t.Parallel()
+	client, baseURL, _, state := startPluginTestServer(t)
+	host := baseURL + "/omc/api/v1/plugin-host"
+
+	// Reserved core legacy route carrying an explicit plugin generation assertion must fail closed
+	// rather than stripping the assertion and forwarding to CPA.
+	state.mu.Lock()
+	callsBefore := len(state.routeCalls)
+	state.mu.Unlock()
+	req, _ := http.NewRequest(http.MethodGet, host+"/v0/management/config", nil)
+	req.Header.Set("X-CPA-Plugin-Generation", "777")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), `"error":"invalid_plugin_route_path"`) {
+		t.Fatalf("asserted reserved legacy route: status=%d body=%s, want 400 invalid_plugin_route_path", resp.StatusCode, body)
+	}
+	if got := resp.Header.Get("Referrer-Policy"); got != "no-referrer" {
+		t.Fatalf("API error Referrer-Policy = %q, want no-referrer", got)
+	}
+	state.mu.Lock()
+	if len(state.routeCalls) != callsBefore {
+		state.mu.Unlock()
+		t.Fatalf("asserted reserved legacy route dispatched upstream")
+	}
+	state.mu.Unlock()
+
+	// Valid plugin IDs whose syntax overlaps credential prefixes stay redacted while retaining
+	// distinct collision-resistant attribution in audit details.
+	d1 := pluginRouteAuditDetails(http.MethodPost, "sk-plugin-alpha-1234567890", http.StatusOK)
+	d2 := pluginRouteAuditDetails(http.MethodPost, "sk-plugin-beta-1234567890", http.StatusOK)
+	if d1["plugin_id"] != "[redacted]" || d2["plugin_id"] != "[redacted]" {
+		t.Fatalf("expected secret-shaped plugin IDs to redact: d1=%#v d2=%#v", d1, d2)
+	}
+	h1, _ := d1["plugin_id_sha256"].(string)
+	h2, _ := d2["plugin_id_sha256"].(string)
+	if len(h1) != 64 || len(h2) != 64 || h1 == h2 {
+		t.Fatalf("expected distinct 64-hex plugin_id_sha256 for redacted plugin IDs: h1=%q h2=%q", h1, h2)
+	}
+	normal := pluginRouteAuditDetails(http.MethodPost, "logger", http.StatusOK)
+	if normal["plugin_id"] != "logger" || normal["plugin_id_sha256"] != nil {
+		t.Fatalf("ordinary plugin ID audit details = %#v, want plain plugin_id without extra hash", normal)
 	}
 }
