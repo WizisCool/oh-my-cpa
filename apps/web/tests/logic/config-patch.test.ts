@@ -2635,7 +2635,7 @@ test('KV store sync-mode, sync-interval (>=100ms), and ttl-refresh-threshold ([0
   assert.equal(parseStrictFiniteNumber('0.'), 0);
   assert.equal(parseStrictFiniteNumber('-0'), 0);
   assert.equal(parseStrictFiniteNumber('1e-1'), 0.1);
-  for (const unparsed of ['', '   ', '.', '-', '+', '-.', '1e', '1e-', 'abc', '0x0', 'NaN', 'Infinity', '1e309']) {
+  for (const unparsed of ['', '   ', '.', '-', '+', '-.', '1e', '1e-', 'abc', '0x0', 'NaN', 'Infinity', '1e309', `${'1'.repeat(40000)}x`]) {
     assert.equal(parseStrictFiniteNumber(unparsed), null, `expected unparsed null: ${JSON.stringify(unparsed)}`);
   }
 

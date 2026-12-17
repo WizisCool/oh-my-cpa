@@ -65,7 +65,7 @@ export function joinPhrases(t: TFunc, phrases: readonly (string | false | null |
   return shown.reduceRight<string>((rest, first) => (rest ? t('common.list_pair', { first, rest }) : first), '');
 }
 
-const STRICT_DECIMAL_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+const STRICT_DECIMAL_NUMBER_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 /**
  * Parses a strict finite decimal/scientific literal from an unparsed numeric draft.
