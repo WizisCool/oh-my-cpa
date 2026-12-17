@@ -552,6 +552,8 @@ func TestUpstreamRefusesCredentialAndLogBodies(t *testing.T) {
 		{http.MethodPatch, managementPrefix + "/config", `{"debug":true}`},
 		{http.MethodDelete, managementPrefix + "/plugins/usage-exporter", ""},
 		{http.MethodPost, managementPrefix + "/plugins/store/usage-exporter/install", `{}`},
+		{http.MethodGet, managementPrefix + "/plugin-routes/usage-exporter/status", ""},
+		{http.MethodPost, managementPrefix + "/plugin-routes/usage-exporter/flush", `{}`},
 		{http.MethodGet, managementPrefix + "/oauth/auth-url?provider=codex", ""},
 	} {
 		request, err := http.NewRequest(call.method, upstream.BaseURL()+call.path, strings.NewReader(call.body))

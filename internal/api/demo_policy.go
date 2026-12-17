@@ -375,6 +375,12 @@ var demoPolicy = []demoPolicyRule{
 	{http.MethodDelete, "/api/v1/plugin-host/v0/management/*", demoRefuse, "plugin pages are disabled: plugins execute inside the gateway"},
 
 	{http.MethodHead, "/api/v1/plugin-host/v0/management/*", demoRefuse, "plugin pages are disabled: plugins execute inside the gateway"},
+	{http.MethodGet, "/api/v1/plugin-host/v8/management/plugin-routes/{id}/*", demoRefuse, "plugin pages are disabled: plugins execute inside the gateway"},
+	{http.MethodHead, "/api/v1/plugin-host/v8/management/plugin-routes/{id}/*", demoRefuse, "plugin pages are disabled: plugins execute inside the gateway"},
+	{http.MethodPost, "/api/v1/plugin-host/v8/management/plugin-routes/{id}/*", demoRefuse, "plugin pages are disabled: plugins execute inside the gateway"},
+	{http.MethodPut, "/api/v1/plugin-host/v8/management/plugin-routes/{id}/*", demoRefuse, "plugin pages are disabled: plugins execute inside the gateway"},
+	{http.MethodPatch, "/api/v1/plugin-host/v8/management/plugin-routes/{id}/*", demoRefuse, "plugin pages are disabled: plugins execute inside the gateway"},
+	{http.MethodDelete, "/api/v1/plugin-host/v8/management/plugin-routes/{id}/*", demoRefuse, "plugin pages are disabled: plugins execute inside the gateway"},
 	{http.MethodGet, "/api/v1/plugin-host/v8/management/*", demoRefuse, "plugin pages are disabled: plugins execute inside the gateway"},
 	{http.MethodHead, "/api/v1/plugin-host/v8/management/*", demoRefuse, "plugin pages are disabled: plugins execute inside the gateway"},
 	{http.MethodPost, "/api/v1/plugin-host/v8/management/*", demoRefuse, "plugin pages are disabled: plugins execute inside the gateway"},

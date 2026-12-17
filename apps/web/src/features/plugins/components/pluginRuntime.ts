@@ -1,4 +1,8 @@
-import type { PluginsResponse } from '../../../shared/types/plugin';
+import {
+  normalizePluginRuntimeGeneration,
+  type PluginItem,
+  type PluginsResponse,
+} from '../../../shared/types/plugin';
 
 /**
  * Waiting for the gateway to act on a plugin switch.
@@ -60,4 +64,39 @@ export async function waitForPluginRuntime(
     await clock.sleep(Math.min(intervalMs, remaining));
     response = await readPlugins();
   }
+}
+
+/**
+ * Whether a plugin serves anything. A panic-fused plugin can stay loaded and switched on while
+ * CPA stops calling it, so every surface that says "running" reads this rather than the switch.
+ */
+export function isPluginRunning(plugin: Pick<PluginItem, 'effective_enabled' | 'fused'>): boolean {
+  return plugin.effective_enabled && plugin.fused !== true;
+}
+
+/** What CPA v8.1.29+ reports about the copy it has loaded; older gateways report none of it. */
+export interface PluginRuntimeIdentity {
+  generation?: string;
+  artifactSHA256?: string;
+  priority?: number;
+}
+
+/** The loaded copy's identity, or `undefined` when the gateway reports none of its fields. */
+export function pluginRuntimeIdentity(
+  plugin: Pick<PluginItem, 'runtime_generation' | 'artifact_sha256' | 'priority'>,
+): PluginRuntimeIdentity | undefined {
+  const identity: PluginRuntimeIdentity = {
+    generation: normalizePluginRuntimeGeneration(plugin.runtime_generation),
+    artifactSHA256: plugin.artifact_sha256 || undefined,
+    // An explicit 0 is a priority like any other.
+    priority: plugin.priority ?? undefined,
+  };
+  return Object.values(identity).some((value) => value !== undefined) ? identity : undefined;
+}
+
+/** Hex digits of an artifact digest the drawer shows; the full digest is a hover or a copy away. */
+export const ARTIFACT_DIGEST_PREFIX_LENGTH = 12;
+
+export function shortArtifactDigest(digest: string): string {
+  return digest.length > ARTIFACT_DIGEST_PREFIX_LENGTH ? `${digest.slice(0, ARTIFACT_DIGEST_PREFIX_LENGTH)}…` : digest;
 }

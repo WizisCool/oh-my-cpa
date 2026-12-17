@@ -9,6 +9,7 @@ import type {
   PluginStoreResponse,
   StorePluginItem,
 } from '../../../shared/types/plugin';
+import { isPluginRunning } from './pluginRuntime';
 
 export type PluginStoreFilter = 'all' | 'installed' | 'available' | 'updates';
 
@@ -113,12 +114,12 @@ export function filterInstalledPlugins(
   });
 }
 
-/** Whether an installed plugin runs; one switched on that the host has not loaded counts as stopped. */
+/** Whether an installed plugin runs; one switched on that the host has not loaded, or has fused, counts as stopped. */
 export type InstalledStateFilter = 'all' | 'running' | 'stopped';
 
 export function matchesInstalledState(plugin: PluginItem, filter: InstalledStateFilter): boolean {
-  if (filter === 'running') return plugin.effective_enabled;
-  if (filter === 'stopped') return !plugin.effective_enabled;
+  if (filter === 'running') return isPluginRunning(plugin);
+  if (filter === 'stopped') return !isPluginRunning(plugin);
   return true;
 }
 

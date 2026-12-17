@@ -93,6 +93,8 @@ func TestDemoPolicyRefusesTheDangerousSurface(t *testing.T) {
 		{http.MethodPut, "/api/v1/management/plugins/settings"},
 		{http.MethodDelete, "/api/v1/management/plugins/usage-exporter"},
 		{http.MethodPut, "/api/v1/management/plugins/usage-exporter/config"},
+		{http.MethodGet, "/api/v1/plugin-host/v8/management/plugin-routes/usage-exporter/status"},
+		{http.MethodPost, "/api/v1/plugin-host/v8/management/plugin-routes/usage-exporter/flush"},
 		{http.MethodPut, "/api/v1/management/config/source"},
 		{http.MethodPut, "/api/v1/management/config/debug"},
 		{http.MethodPost, "/api/v1/playground/chat"},

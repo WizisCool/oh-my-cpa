@@ -1,6 +1,7 @@
 package management
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -31,30 +33,69 @@ type PluginMetadata struct {
 	ConfigFields     []PluginConfigField `json:"config_fields,omitempty"`
 }
 
+// PluginRuntimeGeneration decodes CPA's unsigned 64-bit runtime generation from either
+// a JSON integer or a decimal JSON string without passing through float64.
+type PluginRuntimeGeneration uint64
+
+func (g *PluginRuntimeGeneration) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*g = 0
+		return nil
+	}
+	raw := string(trimmed)
+	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		var quoted string
+		if err := json.Unmarshal(trimmed, &quoted); err != nil {
+			return fmt.Errorf("invalid plugin runtime_generation string: %w", err)
+		}
+		raw = strings.TrimSpace(quoted)
+	}
+	parsed, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid plugin runtime_generation %q: %w", raw, err)
+	}
+	*g = PluginRuntimeGeneration(parsed)
+	return nil
+}
+
 // PluginItem is one entry of CPA's `GET /plugins`: a plugin file discovered on
 // disk, configured in `plugins.configs`, registered with the running host, or
 // any combination of the three.
 type PluginItem struct {
-	ID               string              `json:"id"`
-	Path             string              `json:"path,omitempty"`
-	Configured       bool                `json:"configured,omitempty"`
-	Registered       bool                `json:"registered,omitempty"`
-	Enabled          bool                `json:"enabled"`
-	EffectiveEnabled bool                `json:"effective_enabled,omitempty"`
-	SupportsOAuth    bool                `json:"supports_oauth,omitempty"`
-	OAuthProvider    string              `json:"oauth_provider,omitempty"`
-	OAuthProviders   []string            `json:"oauth_providers,omitempty"`
-	SupportsQuota    bool                `json:"supports_quota,omitempty"`
-	QuotaProvider    string              `json:"quota_provider,omitempty"`
-	Logo             string              `json:"logo,omitempty"`
-	ConfigFields     []PluginConfigField `json:"config_fields,omitempty"`
-	Menus            []PluginMenu        `json:"menus,omitempty"`
-	Metadata         *PluginMetadata     `json:"metadata,omitempty"`
+	ID                string                   `json:"id"`
+	Path              string                   `json:"path,omitempty"`
+	Configured        bool                     `json:"configured,omitempty"`
+	Registered        bool                     `json:"registered,omitempty"`
+	Priority          *int                     `json:"priority,omitempty"`
+	Fused             *bool                    `json:"fused,omitempty"`
+	ArtifactSHA256    string                   `json:"artifact_sha256,omitempty"`
+	RuntimeGeneration *PluginRuntimeGeneration `json:"runtime_generation,omitempty"`
+	Enabled           bool                     `json:"enabled"`
+	EffectiveEnabled  bool                     `json:"effective_enabled,omitempty"`
+	SupportsOAuth     bool                     `json:"supports_oauth,omitempty"`
+	OAuthProvider     string                   `json:"oauth_provider,omitempty"`
+	OAuthProviders    []string                 `json:"oauth_providers,omitempty"`
+	SupportsQuota     bool                     `json:"supports_quota,omitempty"`
+	QuotaProvider     string                   `json:"quota_provider,omitempty"`
+	Logo              string                   `json:"logo,omitempty"`
+	ConfigFields      []PluginConfigField      `json:"config_fields,omitempty"`
+	Menus             []PluginMenu             `json:"menus,omitempty"`
+	ManagementRoutes  *[]PluginManagementRoute `json:"management_routes,omitempty"`
+	Metadata          *PluginMetadata          `json:"metadata,omitempty"`
 	// OAuthProviderEntries is what CPA v8.0.51+ publishes next to the bare
 	// identifiers: the name and logo each login portal declares for itself. A
 	// plugin leaves either empty and CPA fills it from its own metadata, so a
 	// declared entry always carries both.
 	OAuthProviderEntries []PluginOAuthProviderEntry `json:"oauth_provider_entries,omitempty"`
+}
+
+// PluginManagementRoute is one active management route a loaded plugin owns on
+// CPA v8.1.29+. Path is CPA's canonical `/v0/management/<subpath>` route key;
+// scoped invocation targets `/v8/management/plugin-routes/<id>/<subpath>`.
+type PluginManagementRoute struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
 }
 
 // PluginOAuthProviderEntry is one login portal a plugin declares, with the display
