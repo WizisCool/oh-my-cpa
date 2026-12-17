@@ -1362,3 +1362,193 @@ func TestListConfiguredModelSnapshotRefetchesOnUntaggedAliasChangeWithStrongETag
 		t.Fatalf("repeat untagged snapshot should hit cache: models=%v reads=%d", snap3.Models, modelReads.Load())
 	}
 }
+
+func TestExtractAuthFileUserAgent(t *testing.T) {
+	t.Parallel()
+	overlong := strings.Repeat("a", maxCredentialUserAgentRunes+1)
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "canonical User-Agent",
+			raw:  `{"type":"codex","headers":{"User-Agent":"example-quota-client/1.0","Authorization":"Bearer secret"}}`,
+			want: "example-quota-client/1.0",
+		},
+		{
+			name: "lowercase user-agent trimmed",
+			raw:  `{"headers":{"user-agent":"  custom-client/2.0  "}}`,
+			want: "custom-client/2.0",
+		},
+		{
+			name: "canonical wins deterministically over lowercase",
+			raw:  `{"headers":{"user-agent":"lower/1.0","User-Agent":"canonical/1.0"}}`,
+			want: "canonical/1.0",
+		},
+		{
+			name: "blank canonical falls through to valid case-insensitive entry",
+			raw:  `{"headers":{"User-Agent":"   ","user-agent":"fallback-lower/1.0"}}`,
+			want: "fallback-lower/1.0",
+		},
+		{
+			name: "non-canonical duplicates sort deterministically",
+			raw:  `{"headers":{"user-agent":"lower/1.0","USER-AGENT":"upper/1.0"}}`,
+			want: "upper/1.0",
+		},
+		{
+			name: "unrelated headers only",
+			raw:  `{"headers":{"Authorization":"Bearer secret","X-Custom":"1"}}`,
+			want: "",
+		},
+		{
+			name: "empty and null headers",
+			raw:  `{"headers":{"User-Agent":""}}`,
+			want: "",
+		},
+		{
+			name: "non-object headers ignored safely",
+			raw:  `{"headers":"unused"}`,
+			want: "",
+		},
+		{
+			name: "non-string User-Agent ignored",
+			raw:  `{"headers":{"User-Agent":123}}`,
+			want: "",
+		},
+		{
+			name: "CRLF injection rejected",
+			raw:  `{"headers":{"User-Agent":"evil/1.0\r\nX-Injected: 1"}}`,
+			want: "",
+		},
+		{
+			name: "control character rejected",
+			raw:  `{"headers":{"User-Agent":"evil\u0000/1.0"}}`,
+			want: "",
+		},
+		{
+			name: "overlong User-Agent rejected",
+			raw:  `{"headers":{"User-Agent":"` + overlong + `"}}`,
+			want: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ExtractAuthFileUserAgent([]byte(tc.raw)); got != tc.want {
+				t.Fatalf("ExtractAuthFileUserAgent(%s) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCredentialUserAgentCacheAndInvalidation(t *testing.T) {
+	t.Parallel()
+	var (
+		mu            sync.Mutex
+		downloadReads atomic.Int64
+		storedByName  = map[string]string{
+			"codex-custom.json":    `{"type":"codex","model_aliases":[{"name":"gpt-5","alias":"fast"}],"headers":{"User-Agent":"example-quota-client/1.0","Authorization":"Bearer secret"}}`,
+			"codex-malformed.json": `{"type":"codex","model_aliases":[{"name":"gpt-5","alias":"safe"}],"headers":"unused"}`,
+		}
+	)
+	server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials/download":
+			downloadReads.Add(1)
+			name := r.URL.Query().Get("name")
+			mu.Lock()
+			body, ok := storedByName[name]
+			mu.Unlock()
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"not_found"}`))
+				return
+			}
+			_, _ = w.Write([]byte(body))
+		case r.Method == http.MethodPatch && r.URL.Path == "/v8/management/credentials/fields":
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := NewClient(server.URL, "key", 5*time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.credCache = newCredentialCacheStore()
+
+	// 1. RuntimeOnly and unnamed credentials never download.
+	for _, skip := range []AuthFile{
+		{Name: "codex-custom.json", RuntimeOnly: true},
+		{Name: "   "},
+	} {
+		ua, err := client.CredentialUserAgentForFile(context.Background(), skip)
+		if err != nil || ua != "" {
+			t.Fatalf("CredentialUserAgentForFile(%+v) = (%q, %v), want (\"\", nil)", skip, ua, err)
+		}
+	}
+	if downloadReads.Load() != 0 {
+		t.Fatalf("expected 0 downloads for skipped credentials, got %d", downloadReads.Load())
+	}
+
+	// 2. Watermark-keyed cache shares one download between UA and model aliases.
+	file := AuthFile{
+		Name:      "codex-custom.json",
+		AuthIndex: "cx-1",
+		Provider:  "codex",
+		Type:      "codex",
+		UpdatedAt: json.RawMessage(`"2026-12-17T10:00:00Z"`),
+	}
+	ua, err := client.CredentialUserAgentForFile(context.Background(), file)
+	if err != nil || ua != "example-quota-client/1.0" {
+		t.Fatalf("initial UA = (%q, %v), want example-quota-client/1.0", ua, err)
+	}
+	aliases, err := client.CredentialModelAliasesForFile(context.Background(), file)
+	if err != nil || len(aliases) != 1 || aliases[0].Alias != "fast" {
+		t.Fatalf("shared cache aliases = (%+v, %v), want [fast]", aliases, err)
+	}
+	if downloadReads.Load() != 1 {
+		t.Fatalf("downloadReads = %d, want 1 shared download", downloadReads.Load())
+	}
+
+	// 3. PatchAuthFileFields invalidates the cache immediately even with the same watermark.
+	mu.Lock()
+	storedByName["codex-custom.json"] = `{"type":"codex","headers":{"User-Agent":"rotated-client/2.0"}}`
+	mu.Unlock()
+	if _, err := client.PatchAuthFileFields(context.Background(), "codex-custom.json", map[string]any{"headers": map[string]any{"User-Agent": "rotated-client/2.0"}}); err != nil {
+		t.Fatalf("PatchAuthFileFields error: %v", err)
+	}
+	ua, err = client.CredentialUserAgentForFile(context.Background(), file)
+	if err != nil || ua != "rotated-client/2.0" {
+		t.Fatalf("post-patch UA = (%q, %v), want rotated-client/2.0", ua, err)
+	}
+	if downloadReads.Load() != 2 {
+		t.Fatalf("downloadReads = %d, want 2 after patch invalidation", downloadReads.Load())
+	}
+
+	// 4. External file change (new modtime) misses cache automatically.
+	mu.Lock()
+	storedByName["codex-custom.json"] = `{"type":"codex"}`
+	mu.Unlock()
+	file.ModTime = json.RawMessage(`"2026-12-17T10:05:00Z"`)
+	ua, err = client.CredentialUserAgentForFile(context.Background(), file)
+	if err != nil || ua != "" {
+		t.Fatalf("post-external-clear UA = (%q, %v), want empty", ua, err)
+	}
+	if downloadReads.Load() != 3 {
+		t.Fatalf("downloadReads = %d, want 3 after watermark change", downloadReads.Load())
+	}
+
+	// 5. Non-object "headers" never breaks alias discovery and resolves to empty UA.
+	malformed := AuthFile{Name: "codex-malformed.json", AuthIndex: "cx-2", Provider: "codex", Type: "codex", UpdatedAt: json.RawMessage(`"2026-12-17T10:00:00Z"`)}
+	aliases, err = client.CredentialModelAliasesForFile(context.Background(), malformed)
+	if err != nil || len(aliases) != 1 || aliases[0].Alias != "safe" {
+		t.Fatalf("malformed headers broke alias discovery: aliases=%+v err=%v", aliases, err)
+	}
+	ua, err = client.CredentialUserAgentForFile(context.Background(), malformed)
+	if err != nil || ua != "" {
+		t.Fatalf("malformed headers UA = (%q, %v), want empty", ua, err)
+	}
+}

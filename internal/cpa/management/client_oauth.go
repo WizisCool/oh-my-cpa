@@ -1,15 +1,19 @@
 package management
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"golang.org/x/net/http/httpguts"
 )
 
 type OAuthAuthURLResponse struct {
@@ -391,36 +395,96 @@ func sanitizeOAuthModelAliasList(entries []OAuthModelAlias) []OAuthModelAlias {
 // file is downloaded for this read alone, so only the alias metadata is decoded
 // and the credential's own material is dropped with the buffer.
 func (c *Client) CredentialModelAliases(ctx context.Context, name string) ([]OAuthModelAlias, error) {
-	aliases, _, err := c.credentialCatalogMeta(ctx, name)
-	return aliases, err
+	meta, err := c.credentialCatalogMeta(ctx, name)
+	return meta.aliases, err
 }
 
-// credentialCatalogMeta reads both credential-local model aliases (snake_case or
-// hyphenated, matching CPA) and credential prefix in a single download, zeroing
-// the credential bytes before returning.
-func (c *Client) credentialCatalogMeta(ctx context.Context, name string) ([]OAuthModelAlias, string, error) {
-	data, _, err := c.DownloadAuthFile(ctx, name)
-	if err != nil {
-		return nil, "", err
+const maxCredentialUserAgentRunes = 4096
+
+// ExtractAuthFileUserAgent extracts a sanitized User-Agent override from a
+// stored credential JSON document's top-level "headers" map. Only the
+// User-Agent header is read; every other header and secret field is ignored.
+func ExtractAuthFileUserAgent(data []byte) string {
+	var document struct {
+		Headers json.RawMessage `json:"headers"`
 	}
-	defer func() {
-		for i := range data {
-			data[i] = 0
+	if err := json.Unmarshal(data, &document); err != nil {
+		return ""
+	}
+	return extractHeaderUserAgent(document.Headers)
+}
+
+func extractHeaderUserAgent(raw json.RawMessage) string {
+	trimmedRaw := bytes.TrimSpace(raw)
+	if len(trimmedRaw) == 0 || trimmedRaw[0] != '{' {
+		return ""
+	}
+	var headers map[string]any
+	if err := json.Unmarshal(trimmedRaw, &headers); err != nil || len(headers) == 0 {
+		return ""
+	}
+	if rawValue, ok := headers["User-Agent"]; ok {
+		if ua, valid := sanitizeCredentialUserAgent(rawValue); valid {
+			return ua
 		}
-	}()
+	}
+	var matchingKeys []string
+	for key := range headers {
+		if key == "User-Agent" {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(key), "User-Agent") {
+			matchingKeys = append(matchingKeys, key)
+		}
+	}
+	slices.Sort(matchingKeys)
+	for _, key := range matchingKeys {
+		if ua, valid := sanitizeCredentialUserAgent(headers[key]); valid {
+			return ua
+		}
+	}
+	return ""
+}
+
+func sanitizeCredentialUserAgent(raw any) (string, bool) {
+	text, ok := raw.(string)
+	if !ok {
+		return "", false
+	}
+	ua := strings.TrimSpace(text)
+	if ua == "" || len([]rune(ua)) > maxCredentialUserAgentRunes || !httpguts.ValidHeaderFieldValue(ua) {
+		return "", false
+	}
+	return ua, true
+}
+
+// credentialCatalogMeta reads non-secret credential-local routing metadata
+// (model aliases, prefix, and sanitized User-Agent header override) in a single
+// download, zeroing the credential bytes before returning.
+func (c *Client) credentialCatalogMeta(ctx context.Context, name string) (credentialMetaResult, error) {
+	data, _, err := c.DownloadAuthFile(ctx, name)
+	defer clear(data)
+	if err != nil {
+		return credentialMetaResult{}, err
+	}
 	var document struct {
 		ModelAliases       []OAuthModelAlias `json:"model_aliases"`
 		LegacyModelAliases []OAuthModelAlias `json:"model-aliases"`
 		Prefix             string            `json:"prefix"`
+		Headers            json.RawMessage   `json:"headers"`
 	}
 	if err := json.Unmarshal(data, &document); err != nil {
-		return nil, "", fmt.Errorf("decode credential model aliases: %w", err)
+		return credentialMetaResult{}, fmt.Errorf("decode credential model aliases: %w", err)
 	}
 	rawAliases := document.ModelAliases
 	if len(rawAliases) == 0 && len(document.LegacyModelAliases) > 0 {
 		rawAliases = document.LegacyModelAliases
 	}
-	return sanitizeOAuthModelAliasList(rawAliases), strings.Trim(strings.TrimSpace(document.Prefix), "/"), nil
+	return credentialMetaResult{
+		aliases:   sanitizeOAuthModelAliasList(rawAliases),
+		prefix:    strings.Trim(strings.TrimSpace(document.Prefix), "/"),
+		userAgent: extractHeaderUserAgent(document.Headers),
+	}, nil
 }
 
 func canonicalOAuthConfigProviderKey(raw string) string {

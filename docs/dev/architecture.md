@@ -65,7 +65,11 @@ it failed; preserve that outcome while reporting audit trouble appropriately.
 Meta Muse and built-in GitHub Copilot quota reads download their stored credential file from
 CPA only after a fail-closed per-credential audit attempt, dispatch the upstream
 probe (`api.meta.ai` or `api.github.com`) through CPA's `api-call` endpoint, and
-never persist tokens or raw upstream bodies.
+never persist tokens or raw upstream bodies. By contrast, non-secret per-credential
+routing metadata (`model_aliases`, `prefix`, and sanitized `headers.User-Agent`
+for Codex quota probes) is projected internally via the watermark-cached catalog
+metadata reader, zeroing downloaded bytes immediately while leaving upstream
+authentication on CPA's server-side `$TOKEN$` substitution.
 
 ### Content Security Policy and external images
 

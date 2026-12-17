@@ -27,8 +27,8 @@ const (
 	// force-model-prefix still converge promptly.
 	credentialModelsUntaggedTTL = 10 * time.Minute
 	// credentialMetaCacheTTL bounds how long watermark-verified credential-local
-	// aliases and prefix (parsed from /credentials/download) are reused. Staggered
-	// jitter spreads refreshes over [60m, 90m).
+	// aliases, prefix, and User-Agent override (parsed from /credentials/download)
+	// are reused. Staggered jitter spreads refreshes over [60m, 90m).
 	credentialMetaCacheTTL = 60 * time.Minute
 	// configWriteReloadGrace bounds how long a newly written or changed strong
 	// config ETag defers caching /credentials/models while CPA's asynchronous
@@ -50,12 +50,14 @@ type cachedCredentialMeta struct {
 	watermark string
 	aliases   []OAuthModelAlias
 	prefix    string
+	userAgent string
 	expiresAt time.Time
 }
 
 type credentialMetaResult struct {
-	aliases []OAuthModelAlias
-	prefix  string
+	aliases   []OAuthModelAlias
+	prefix    string
+	userAgent string
 }
 
 type inflightCall[T any] struct {
@@ -142,10 +144,10 @@ type gatewayCredentialCache struct {
 }
 
 // credentialCacheStore holds ONLY non-secret catalog projections (advertised
-// model IDs, sanitized credential-local aliases, and prefix) keyed by an
-// opaque digest of (gateway base URL, management key) and credential name +
-// modification watermark. Raw credential files, tokens, and keys never enter
-// this cache.
+// model IDs, sanitized credential-local aliases, prefix, and sanitized
+// User-Agent header override) keyed by an opaque digest of (gateway base URL,
+// management key) and credential name + modification watermark. Raw credential
+// files, tokens, keys, and all other headers never enter this cache.
 type credentialCacheStore struct {
 	mu       sync.Mutex
 	gateways map[string]*gatewayCredentialCache
@@ -449,22 +451,26 @@ func (s *credentialCacheStore) putModelsIfGen(scope, name, watermark, configKey 
 	}
 }
 
-func (s *credentialCacheStore) getMeta(scope, name, watermark string) ([]OAuthModelAlias, string, bool) {
+func (s *credentialCacheStore) getMeta(scope, name, watermark string) (credentialMetaResult, bool) {
 	gw := s.gateway(scope, false)
 	if gw == nil {
-		return nil, "", false
+		return credentialMetaResult{}, false
 	}
 	now := s.clock()
 	gw.mu.RLock()
 	entry, ok := gw.meta[name]
 	gw.mu.RUnlock()
 	if !ok || entry.watermark != watermark || !now.Before(entry.expiresAt) {
-		return nil, "", false
+		return credentialMetaResult{}, false
 	}
-	return cloneOAuthModelAliases(entry.aliases), entry.prefix, true
+	return credentialMetaResult{
+		aliases:   cloneOAuthModelAliases(entry.aliases),
+		prefix:    entry.prefix,
+		userAgent: entry.userAgent,
+	}, true
 }
 
-func (s *credentialCacheStore) putMetaIfGen(scope, name, watermark string, aliases []OAuthModelAlias, prefix string, expectedMetaGen, expectedCredGen uint64) {
+func (s *credentialCacheStore) putMetaIfGen(scope, name, watermark string, meta credentialMetaResult, expectedMetaGen, expectedCredGen uint64) {
 	gw := s.gateway(scope, true)
 	if gw == nil {
 		return
@@ -480,8 +486,9 @@ func (s *credentialCacheStore) putMetaIfGen(scope, name, watermark string, alias
 	}
 	gw.meta[name] = cachedCredentialMeta{
 		watermark: watermark,
-		aliases:   cloneOAuthModelAliases(aliases),
-		prefix:    prefix,
+		aliases:   cloneOAuthModelAliases(meta.aliases),
+		prefix:    meta.prefix,
+		userAgent: meta.userAgent,
 		expiresAt: expiresAt,
 	}
 }
@@ -758,29 +765,37 @@ func (c *Client) cachedAuthFileModels(ctx context.Context, file AuthFile, explic
 	return cloneAuthModels(models), false, nil
 }
 
-// cachedCredentialCatalogMeta returns credential-local aliases and prefix for
-// file, reusing the watermark-keyed cache when CPA provided a file modification
-// watermark and deduplicating concurrent in-flight downloads within the same
-// invalidation generation.
-func (c *Client) cachedCredentialCatalogMeta(ctx context.Context, file AuthFile) ([]OAuthModelAlias, string, bool, error) {
+// cachedCredentialCatalogMeta returns credential-local aliases, prefix, and
+// sanitized User-Agent override for file, reusing the watermark-keyed cache
+// when CPA provided a file modification watermark and deduplicating concurrent
+// in-flight downloads within the same invalidation generation.
+func (c *Client) cachedCredentialCatalogMeta(ctx context.Context, file AuthFile) (credentialMetaResult, bool, error) {
 	name := strings.TrimSpace(file.Name)
 	if name == "" {
-		return nil, "", false, nil
+		return credentialMetaResult{}, false, nil
 	}
 	watermark, cacheable := credentialMetaWatermark(file)
 	if !cacheable {
-		aliases, prefix, err := c.credentialCatalogMeta(ctx, name)
-		return aliases, prefix, false, err
+		meta, err := c.credentialCatalogMeta(ctx, name)
+		return meta, false, err
 	}
 	store := c.credentialCache()
 	scope := c.cacheScope()
 	gw := store.gateway(scope, true)
+	if gw == nil {
+		meta, err := c.credentialCatalogMeta(ctx, name)
+		return meta, false, err
+	}
 	now := store.clock()
 	gw.mu.RLock()
 	if entry, ok := gw.meta[name]; ok && entry.watermark == watermark && now.Before(entry.expiresAt) {
-		aliases, prefix := cloneOAuthModelAliases(entry.aliases), entry.prefix
+		meta := credentialMetaResult{
+			aliases:   cloneOAuthModelAliases(entry.aliases),
+			prefix:    entry.prefix,
+			userAgent: entry.userAgent,
+		}
 		gw.mu.RUnlock()
-		return aliases, prefix, true, nil
+		return meta, true, nil
 	}
 	metaGen := gw.metaGen
 	cGen := gw.credGen[name]
@@ -788,20 +803,21 @@ func (c *Client) cachedCredentialCatalogMeta(ctx context.Context, file AuthFile)
 
 	flightKey := name + "\x00" + watermark + "\x00" + strconv.FormatUint(metaGen, 10) + ":" + strconv.FormatUint(cGen, 10)
 	res, err := gw.metaFlight.Do(ctx, flightKey, func(callCtx context.Context) (credentialMetaResult, error) {
-		if aliases, prefix, ok := store.getMeta(scope, name, watermark); ok {
-			return credentialMetaResult{aliases: aliases, prefix: prefix}, nil
+		if meta, ok := store.getMeta(scope, name, watermark); ok {
+			return meta, nil
 		}
-		aliases, prefix, fetchErr := c.credentialCatalogMeta(callCtx, name)
+		meta, fetchErr := c.credentialCatalogMeta(callCtx, name)
 		if fetchErr != nil {
 			return credentialMetaResult{}, fetchErr
 		}
-		store.putMetaIfGen(scope, name, watermark, aliases, prefix, metaGen, cGen)
-		return credentialMetaResult{aliases: aliases, prefix: prefix}, nil
+		store.putMetaIfGen(scope, name, watermark, meta, metaGen, cGen)
+		return meta, nil
 	})
 	if err != nil {
-		return nil, "", false, err
+		return credentialMetaResult{}, false, err
 	}
-	return cloneOAuthModelAliases(res.aliases), res.prefix, false, nil
+	res.aliases = cloneOAuthModelAliases(res.aliases)
+	return res, false, nil
 }
 
 // AuthFileModelsForFile reads a credential's model list using the per-gateway
@@ -820,6 +836,23 @@ func (c *Client) CredentialModelAliasesForFile(ctx context.Context, file AuthFil
 	if c == nil {
 		return nil, errors.New("CPA client is not initialized")
 	}
-	aliases, _, _, err := c.cachedCredentialCatalogMeta(ctx, file)
-	return aliases, err
+	meta, _, err := c.cachedCredentialCatalogMeta(ctx, file)
+	return meta.aliases, err
+}
+
+// CredentialUserAgentForFile reads a credential's sanitized User-Agent header
+// override (from the stored file's "headers" map) using the per-gateway
+// watermark cache when CPA reported a modification timestamp.
+func (c *Client) CredentialUserAgentForFile(ctx context.Context, file AuthFile) (string, error) {
+	if c == nil {
+		return "", errors.New("CPA client is not initialized")
+	}
+	if file.RuntimeOnly || strings.TrimSpace(file.Name) == "" {
+		return "", nil
+	}
+	meta, _, err := c.cachedCredentialCatalogMeta(ctx, file)
+	if err != nil {
+		return "", err
+	}
+	return meta.userAgent, nil
 }
