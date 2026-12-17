@@ -117,7 +117,7 @@ export type ConfigStringValidation =
   | 'min_100ms_duration'
   | 'http_header_value';
 
-export type ConfigNumberValidation = 'unit_interval';
+export type ConfigNumberValidation = 'unit_interval' | 'cooldown_status_code';
 
 export interface ConfigFieldDefinition {
   id: string;
@@ -237,7 +237,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     labelKey: 'cfg.grp_proxy_retry',
     descKey: 'cfg.grp_proxy_retry_desc',
     variant: 'form-grid',
-    fieldIds: ['proxyUrl', 'tlsHandshakeTimeoutSeconds', 'requestRetry', 'maxRetryCredentials', 'maxRetryInterval', 'transientErrorCooldownSeconds', 'authAutoRefreshWorkers'],
+    fieldIds: ['proxyUrl', 'tlsHandshakeTimeoutSeconds', 'requestRetry', 'maxRetryCredentials', 'maxRetryInterval', 'transientErrorCooldownSeconds', 'cooldownStatusCode', 'authAutoRefreshWorkers'],
   },
   {
     id: 'grp_routing_affinity',
@@ -962,6 +962,21 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     unitKey: 'cfg.unit_seconds',
     defaultValue: 0,
     keywords: ['cooldown', 'transient', '5xx', 'error'],
+  },
+  {
+    id: 'cooldownStatusCode',
+    sectionId: 'network',
+    labelKey: 'cfg.f_cooldown_status_code',
+    descKey: 'cfg.f_cooldown_status_code_desc',
+    // 0 or omitted keeps HTTP 429; integers in 400-599 are returned as-is.
+    yamlPath: ['routing', 'cooldown', 'status-code'],
+    type: 'number',
+    defaultValue: undefined,
+    allowEmpty: true,
+    placeholder: '429',
+    precision: 0,
+    numberValidation: 'cooldown_status_code',
+    keywords: ['cooldown', 'status', 'code', 'http', '429', '529', 'overloaded'],
   },
   {
     id: 'routingSessionAffinitySubagents',

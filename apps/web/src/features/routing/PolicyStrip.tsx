@@ -11,7 +11,8 @@ import { SettingRow } from '../../shared/components/common/SettingRow';
 import { Switch } from '../../shared/components/common/Switch';
 import { Fold } from '../../shared/components/common/Fold';
 import { DisconnectOutlined, DownOutlined, RightOutlined } from '../../shared/components/icons';
-import type { RoutingSettings, RoutingStrategy } from '../../shared/types/routing';
+import { isValidCooldownStatusCode, type RoutingSettings, type RoutingStrategy } from '../../shared/types/routing';
+import { parseStrictFiniteNumber } from '../../shared/utils/format';
 import styles from './RoutingPage.module.css';
 
 const STRATEGIES: { value: RoutingStrategy; labelKey: MessageKey; descKey: MessageKey }[] = [
@@ -39,6 +40,8 @@ const StrategyGlyph: React.FC<{ strategy: RoutingStrategy }> = ({ strategy }) =>
 export interface PolicyStripProps {
   settings: RoutingSettings;
   onChange: (settings: RoutingSettings) => void;
+  cooldownStatusDraft?: string | null;
+  onCooldownStatusDraftChange?: (draft: string | null) => void;
   disabled?: boolean;
   onOpenReleaseSession?: () => void;
 }
@@ -48,12 +51,23 @@ export interface PolicyStripProps {
  * requests, whether a session stays on one credential, and how far a failing request travels. The
  * strategy is the one choice every tier reads, so it leads; failover is folded until it is wanted.
  */
-export const PolicyStrip: React.FC<PolicyStripProps> = ({ settings, onChange, disabled, onOpenReleaseSession }) => {
+export const PolicyStrip: React.FC<PolicyStripProps> = ({
+  settings,
+  onChange,
+  cooldownStatusDraft = null,
+  onCooldownStatusDraftChange,
+  disabled,
+  onOpenReleaseSession,
+}) => {
   const t = useT();
   const [isFailoverOpen, setIsFailoverOpen] = React.useState(false);
   const set = <K extends keyof RoutingSettings>(key: K, value: RoutingSettings[K]) => onChange({ ...settings, [key]: value });
   const current = STRATEGIES.find((strategy) => strategy.value === settings.strategy) ?? STRATEGIES[0];
   const whole = (value: number | null, minimum: number) => Math.max(minimum, Math.trunc(value ?? minimum));
+  const isCooldownStatusInvalid = cooldownStatusDraft !== null || !isValidCooldownStatusCode(settings.cooldown_status_code);
+  const cooldownStatusValue = cooldownStatusDraft !== null
+    ? cooldownStatusDraft
+    : (settings.cooldown_status_code === 0 ? null : settings.cooldown_status_code);
 
   return (
     <Panel className={styles['policy']}>
@@ -147,6 +161,50 @@ export const PolicyStrip: React.FC<PolicyStripProps> = ({ settings, onChange, di
           <SettingRow
             label={t('cfg.f_transient_cooldown')}
             control={<NumberInput size="sm" min={-1} precision={0} aria-label={t('cfg.f_transient_cooldown')} value={settings.transient_error_cooldown_seconds} disabled={disabled} onChange={(value) => set('transient_error_cooldown_seconds', whole(value ?? 0, -1))} />}
+          />
+          <SettingRow
+            label={t('cfg.f_cooldown_status_code')}
+            hint={t('cfg.f_cooldown_status_code_desc')}
+            description={isCooldownStatusInvalid ? (
+              <span id="routing-cooldown-status-err" className={styles['policy-error']} role="alert">
+                {t('cfg.f_cooldown_status_code_err_range')}
+              </span>
+            ) : undefined}
+            control={(
+              <NumberInput<number | string>
+                size="sm"
+                precision={0}
+                stringMode
+                controls={false}
+                keyboard={false}
+                placeholder="429"
+                aria-label={t('cfg.f_cooldown_status_code')}
+                aria-invalid={isCooldownStatusInvalid || undefined}
+                aria-describedby={isCooldownStatusInvalid ? 'routing-cooldown-status-err' : undefined}
+                status={isCooldownStatusInvalid ? 'error' : undefined}
+                value={cooldownStatusValue}
+                disabled={disabled}
+                onChange={(value) => {
+                  if (value === null || value === '') {
+                    onCooldownStatusDraftChange?.(null);
+                    set('cooldown_status_code', 0);
+                    return;
+                  }
+                  if (typeof value === 'string') {
+                    const parsed = parseStrictFiniteNumber(value);
+                    if (parsed !== null) {
+                      onCooldownStatusDraftChange?.(null);
+                      set('cooldown_status_code', parsed);
+                    } else {
+                      onCooldownStatusDraftChange?.(value);
+                    }
+                    return;
+                  }
+                  onCooldownStatusDraftChange?.(null);
+                  set('cooldown_status_code', value);
+                }}
+              />
+            )}
           />
           <SettingRow
             label={t('cfg.f_disable_cooling')}

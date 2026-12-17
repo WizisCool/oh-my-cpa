@@ -3,7 +3,11 @@ import type { Document } from 'yaml';
 import type { TFunc } from '../../../shared/i18n/catalog';
 import type { ConfigFieldDefinition } from '../../../shared/types/configSchema';
 import { ALL_CONFIG_FIELDS } from '../../../shared/types/configSchema';
+import { isValidCooldownStatusCode } from '../../../shared/types/routing';
+import { parseStrictFiniteNumber } from '../../../shared/utils/format';
 import { getFieldSemanticValue } from './configDirty';
+
+export { parseStrictFiniteNumber };
 
 export type WholeSecondDurationIssue =
   | { kind: 'invalid' }
@@ -23,6 +27,7 @@ export type ConfigStringIssue =
 export type ConfigScalarIssue =
   | ConfigStringIssue
   | { kind: 'unit_interval' }
+  | { kind: 'cooldown_status_code' }
   | { kind: 'invalid_select_option' };
 
 const MAX_INT64 = (1n << 63n) - 1n;
@@ -196,20 +201,6 @@ export function validateMin100msDuration(raw: unknown): Min100msDurationIssue | 
   return null;
 }
 
-const STRICT_DECIMAL_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
-
-/**
- * Parses a strict finite decimal/scientific literal from an unparsed numeric draft.
- * Rejects incomplete fragments (".", "-", "-.", "1e") and non-decimal prefixes ("0x", "NaN").
- */
-export function parseStrictFiniteNumber(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!STRICT_DECIMAL_NUMBER_RE.test(trimmed)) return null;
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed)) return null;
-  return Object.is(parsed, -0) ? 0 : parsed;
-}
-
 /**
  * Matches CPA's `validateKVStoreTTLRefreshThreshold`: absent or YAML null means disabled (0);
  * any explicit value must parse as a finite YAML float in [0, 1).
@@ -220,6 +211,15 @@ export function validateUnitInterval(raw: unknown): { kind: 'unit_interval' } | 
     return { kind: 'unit_interval' };
   }
   return null;
+}
+
+/**
+ * Matches CPA's `SDKConfig.EffectiveCooldownStatusCode`: absent, YAML null, or 0 uses HTTP 429;
+ * any other explicit value must be an integer HTTP status code in [400, 599].
+ */
+export function validateCooldownStatusCode(raw: unknown): { kind: 'cooldown_status_code' } | null {
+  if (raw === undefined || raw === null) return null;
+  return isValidCooldownStatusCode(raw) ? null : { kind: 'cooldown_status_code' };
 }
 
 function validateSelectOption(
@@ -317,12 +317,17 @@ export function validateConfigScalarFields(
   if (!doc) return {};
   const issues: Record<string, ConfigScalarIssue> = validateConfigStringFields(doc);
   for (const field of VALIDATED_NUMBER_FIELDS) {
+    const hasDraft = Object.prototype.hasOwnProperty.call(numberDrafts, field.id);
+    const rawValue = hasDraft
+      ? (parseStrictFiniteNumber(numberDrafts[field.id]) ?? Number.NaN)
+      : getFieldSemanticValue(doc, field);
     if (field.numberValidation === 'unit_interval') {
-      const hasDraft = Object.prototype.hasOwnProperty.call(numberDrafts, field.id);
-      const rawValue = hasDraft
-        ? (parseStrictFiniteNumber(numberDrafts[field.id]) ?? Number.NaN)
-        : getFieldSemanticValue(doc, field);
       const issue = validateUnitInterval(rawValue);
+      if (issue) {
+        issues[field.id] = issue;
+      }
+    } else if (field.numberValidation === 'cooldown_status_code') {
+      const issue = validateCooldownStatusCode(rawValue);
       if (issue) {
         issues[field.id] = issue;
       }
@@ -360,6 +365,8 @@ export function formatConfigScalarIssue(issue: ConfigScalarIssue, t: TFunc): str
   switch (issue.kind) {
     case 'unit_interval':
       return t('cfg.f_kv_store_ttl_refresh_threshold_err_range');
+    case 'cooldown_status_code':
+      return t('cfg.f_cooldown_status_code_err_range');
     case 'invalid_select_option':
       return t('cfg.f_kv_store_sync_mode_err_invalid');
     default:

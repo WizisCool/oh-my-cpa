@@ -23,10 +23,11 @@ import (
 // credentials and the routing settings, and applying the writes the board makes
 // so the read back after a plan reflects them.
 type routingFixtureCPA struct {
-	mu       sync.Mutex
-	strategy string
-	groups   []map[string]any
-	files    []map[string]any
+	mu                 sync.Mutex
+	strategy           string
+	cooldownStatusCode *int64
+	groups             []map[string]any
+	files              []map[string]any
 	// isDroppingFields makes the gateway accept a credential patch without
 	// persisting it, the way an older CPA drops a field it does not know.
 	isDroppingFields bool
@@ -76,7 +77,11 @@ func (f *routingFixtureCPA) serve(writer http.ResponseWriter, request *http.Requ
 	path := request.URL.Path
 	switch {
 	case request.Method == http.MethodGet && path == "/v8/management/config":
-		_ = json.NewEncoder(writer).Encode(map[string]any{"routing": map[string]any{"strategy": f.strategy}})
+		routing := map[string]any{"strategy": f.strategy}
+		if f.cooldownStatusCode != nil {
+			routing["cooldown"] = map[string]any{"status-code": *f.cooldownStatusCode}
+		}
+		_ = json.NewEncoder(writer).Encode(map[string]any{"routing": routing})
 	case request.Method == http.MethodGet && path == "/v8/management/config/api-keys/claude":
 		_ = json.NewEncoder(writer).Encode(f.groupsWithAuthIndex())
 	case request.Method == http.MethodGet && strings.HasPrefix(path, "/v8/management/config/api-keys/"):
@@ -88,6 +93,12 @@ func (f *routingFixtureCPA) serve(writer http.ResponseWriter, request *http.Requ
 		if routing, ok := body["routing"].(map[string]any); ok {
 			if strategy, ok := routing["strategy"].(string); ok {
 				f.strategy = strategy
+			}
+			if cooldown, ok := routing["cooldown"].(map[string]any); ok {
+				if rawCode, ok := cooldown["status-code"].(float64); ok {
+					code := int64(rawCode)
+					f.cooldownStatusCode = &code
+				}
 			}
 		}
 		if apiKeys, ok := body["api-keys"].(map[string]any); ok {
@@ -139,7 +150,8 @@ func (f *routingFixtureCPA) serve(writer http.ResponseWriter, request *http.Requ
 type routingBoardReply struct {
 	Revision string `json:"revision"`
 	Settings struct {
-		Strategy string `json:"strategy"`
+		Strategy           string `json:"strategy"`
+		CooldownStatusCode int64  `json:"cooldown_status_code"`
 	} `json:"settings"`
 	Members []struct {
 		Key      string `json:"key"`
@@ -788,5 +800,71 @@ func TestRoutingRejectsReplacedOrUnidentifiableEmptyAuthIndexCredential(t *testi
 	}
 	if routingWeightIdentityMatches(operations.RoutingWeight{}, "") {
 		t.Fatal("two empty routing weight identities must never match")
+	}
+}
+
+func TestRoutingCooldownStatusCodeRoundTripAndValidation(t *testing.T) {
+	t.Parallel()
+	fixture := newRoutingFixtureCPA()
+	client, baseURL, _ := startDashboardTestServer(t, fixture.serve)
+
+	// Absent status-code reads as 0 (CPA default 429).
+	board := readRoutingBoardReply(t, client, baseURL)
+	if board.Settings.CooldownStatusCode != 0 {
+		t.Fatalf("initial cooldown_status_code = %d, want 0", board.Settings.CooldownStatusCode)
+	}
+
+	// Out-of-range status codes are rejected before any upstream CPA write.
+	for _, invalid := range []int{-1, 200, 399, 600} {
+		response, payload := patchRoutingPlan(t, client, baseURL, map[string]any{
+			"revision": board.Revision,
+			"settings": map[string]any{"cooldown_status_code": invalid},
+		})
+		if response.StatusCode != http.StatusBadRequest || !strings.Contains(string(payload), `"code":"invalid_parameters"`) {
+			t.Fatalf("invalid cooldown_status_code %d: status=%d body=%s", invalid, response.StatusCode, payload)
+		}
+	}
+	if len(fixture.configWrites) != 0 {
+		t.Fatalf("rejected plans must not write to CPA, got %d writes", len(fixture.configWrites))
+	}
+
+	// Setting 529 writes routing.cooldown.status-code and reads back 529.
+	response, payload := patchRoutingPlan(t, client, baseURL, map[string]any{
+		"revision": board.Revision,
+		"settings": map[string]any{"cooldown_status_code": 529},
+	})
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("set 529 status = %d body %s", response.StatusCode, payload)
+	}
+	var outcome routingOutcomeReply
+	if err := json.Unmarshal(payload, &outcome); err != nil {
+		t.Fatal(err)
+	}
+	if !outcome.IsComplete || outcome.Board == nil || outcome.Board.Settings.CooldownStatusCode != 529 {
+		t.Fatalf("set 529 outcome = %s", payload)
+	}
+	if len(fixture.configWrites) != 1 {
+		t.Fatalf("configWrites = %d, want 1", len(fixture.configWrites))
+	}
+	writtenRouting, _ := fixture.configWrites[0]["routing"].(map[string]any)
+	writtenCooldown, _ := writtenRouting["cooldown"].(map[string]any)
+	if writtenCooldown["status-code"] != float64(529) {
+		t.Fatalf("written routing.cooldown = %+v, want status-code 529", writtenCooldown)
+	}
+
+	// Resetting to 0 writes 0 back to CPA and updates the board readback.
+	response, payload = patchRoutingPlan(t, client, baseURL, map[string]any{
+		"revision": outcome.Board.Revision,
+		"settings": map[string]any{"cooldown_status_code": 0},
+	})
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("reset 0 status = %d body %s", response.StatusCode, payload)
+	}
+	var resetOutcome routingOutcomeReply
+	if err := json.Unmarshal(payload, &resetOutcome); err != nil {
+		t.Fatal(err)
+	}
+	if !resetOutcome.IsComplete || resetOutcome.Board == nil || resetOutcome.Board.Settings.CooldownStatusCode != 0 {
+		t.Fatalf("reset 0 outcome = %s", payload)
 	}
 }

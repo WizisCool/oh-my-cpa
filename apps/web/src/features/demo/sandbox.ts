@@ -59,13 +59,14 @@ import type {
 } from '../../shared/types/providers';
 import type { CodexResetCredit, CodexResetCreditsInfo, QuotaItem, QuotaOverviewResponse, QuotaOverviewSummary } from '../../shared/types/quota';
 import { evaluateQuotaWindows } from '../../shared/types/quotaPolicy';
-import type {
-  RoutingBoard,
-  RoutingMember,
-  RoutingModels,
-  RoutingPlanRequest,
-  RoutingResultStatus,
-  RoutingSettings,
+import {
+  isValidCooldownStatusCode,
+  type RoutingBoard,
+  type RoutingMember,
+  type RoutingModels,
+  type RoutingPlanRequest,
+  type RoutingResultStatus,
+  type RoutingSettings,
 } from '../../shared/types/routing';
 import type {
   BackupAutomation,
@@ -1787,6 +1788,7 @@ function mergeRoutingBoard(
 
   const settings: RoutingSettings = {
     ...baseline.settings,
+    cooldown_status_code: baseline.settings.cooldown_status_code ?? 0,
     ...(state.config.scalars
       ? {
           strategy: state.config.scalars.routing_strategy as RoutingSettings['strategy'],
@@ -4012,6 +4014,12 @@ export async function interceptDemoRequest(
     const preAuthFiles = authRes ? mergeAuthFiles(authRes, state).files : undefined;
     const currentBoard = base ? mergeRoutingBoard(base, state, preProviders, preAuthFiles) : undefined;
     if (plan.settings) {
+      if (
+        plan.settings.cooldown_status_code !== undefined
+        && !isValidCooldownStatusCode(plan.settings.cooldown_status_code)
+      ) {
+        return errorResponse('cooldown_status_code must be 0 or between 400 and 599', 'invalid_parameters', 400);
+      }
       state.routing.settingsOverrides = {
         ...state.routing.settingsOverrides,
         ...(plan.settings as Partial<RoutingSettings>),

@@ -23,6 +23,7 @@ import {
   trimGoSpace,
   validateConfigScalarFields,
   validateConfigStringFields,
+  validateCooldownStatusCode,
   validateHttpHeaderValue,
   validateMin100msDuration,
   validateTrimmedPositiveDuration,
@@ -2946,4 +2947,98 @@ test('visualDiff masks replaced, added, context, collection, caller-key, and pro
   const scalarText = scalarDiff.hunks.flat().map((line) => line.text).join('\n');
   assert.ok(scalarText.includes('name: gpt-5'));
   assert.ok(!scalarText.includes('&a1'));
+});
+
+test('routing.cooldown.status-code schema, validation, patching, and rebasing match CPA semantics', () => {
+  const networkGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_proxy_retry');
+  assert.ok(networkGroup);
+  const transientIdx = networkGroup.fieldIds.indexOf('transientErrorCooldownSeconds');
+  const statusIdx = networkGroup.fieldIds.indexOf('cooldownStatusCode');
+  assert.equal(statusIdx, transientIdx + 1);
+
+  const field = ALL_CONFIG_FIELDS.find((entry) => entry.id === 'cooldownStatusCode');
+  assert.ok(field);
+  assert.deepEqual(field.yamlPath, ['routing', 'cooldown', 'status-code']);
+  assert.equal(field.allowEmpty, true);
+  assert.equal(field.placeholder, '429');
+  assert.equal(field.numberValidation, 'cooldown_status_code');
+
+  for (const valid of [undefined, null, 0, -0, 400, 429, 529, 599]) {
+    assert.equal(validateCooldownStatusCode(valid), null, `expected valid status code: ${JSON.stringify(valid)}`);
+  }
+  for (const invalid of [-1, 1, 200, 399, 600, 429.5, Number.NaN, Number.POSITIVE_INFINITY, '529', '', true, [529]]) {
+    assert.deepEqual(
+      validateCooldownStatusCode(invalid),
+      { kind: 'cooldown_status_code' },
+      `expected cooldown_status_code error: ${JSON.stringify(invalid)}`,
+    );
+  }
+
+  // Raw unparsed drafts and out-of-range YAML values both trigger validation errors.
+  const validDoc = parseDocument('routing:\n  cooldown:\n    status-code: 529\n');
+  const omittedDoc = parseDocument('routing:\n  cooldown:\n    disable-cooling: false\n');
+  assert.deepEqual(validateConfigScalarFields(validDoc), {});
+  assert.deepEqual(validateConfigScalarFields(omittedDoc), {});
+  assert.deepEqual(
+    validateConfigScalarFields(parseDocument('routing:\n  cooldown:\n    status-code: 200\n')),
+    { cooldownStatusCode: { kind: 'cooldown_status_code' } },
+  );
+  assert.deepEqual(
+    validateConfigScalarFields(parseDocument('routing:\n  cooldown:\n    status-code: "529"\n')),
+    { cooldownStatusCode: { kind: 'cooldown_status_code' } },
+  );
+  for (const badDraft of ['.', '-', 'abc', '200', '399', '600', '529.5']) {
+    assert.deepEqual(
+      validateConfigScalarFields(validDoc, { cooldownStatusCode: badDraft }),
+      { cooldownStatusCode: { kind: 'cooldown_status_code' } },
+      `expected draft error for ${JSON.stringify(badDraft)}`,
+    );
+  }
+  assert.deepEqual(validateConfigScalarFields(omittedDoc, { cooldownStatusCode: '0' }), {});
+  assert.deepEqual(validateConfigScalarFields(omittedDoc, { cooldownStatusCode: '529' }), {});
+
+  // Visual updates patch only routing.cooldown.status-code, preserve siblings/comments, and rebase cleanly.
+  const serverYaml = [
+    'routing:',
+    '  cooldown:',
+    '    disable-cooling: false # keep comment',
+    '    transient-error-cooldown-seconds: 30',
+    '',
+  ].join('\n');
+  const serverDoc = parseDocument(serverYaml);
+  const draftDoc = parseDocument(serverYaml);
+  assert.equal(getFieldSemanticValue(serverDoc, field), undefined);
+
+  updateFieldWithBaseline(draftDoc, serverDoc, field, 529);
+  assert.deepEqual(computeConfigChanges(serverDoc, draftDoc), [
+    { path: ['routing', 'cooldown', 'status-code'], value: 529 },
+  ]);
+
+  // Explicit 0 writes numeric 0; clearing reverts cleanly to baseline.
+  updateFieldWithBaseline(draftDoc, serverDoc, field, 0);
+  assert.deepEqual(computeConfigChanges(serverDoc, draftDoc), [
+    { path: ['routing', 'cooldown', 'status-code'], value: 0 },
+  ]);
+  updateFieldWithBaseline(draftDoc, serverDoc, field, null);
+  assert.equal(isConfigSemanticallyEqual(draftDoc, serverDoc, ALL_CONFIG_FIELDS), true);
+  assert.equal(draftDoc.toString(), serverYaml);
+
+  // Clearing an existing status-code emits a removal patch while preserving siblings.
+  const configuredDoc = parseDocument('routing:\n  cooldown:\n    disable-cooling: false\n    status-code: 529\n');
+  const clearedDoc = configuredDoc.clone();
+  updateFieldWithBaseline(clearedDoc, configuredDoc, field, null);
+  assert.deepEqual(computeConfigChanges(configuredDoc, clearedDoc), [
+    { path: ['routing', 'cooldown', 'status-code'], remove: true },
+  ]);
+
+  // Rebasing preserves a local status-code edit alongside an external sibling change.
+  const editedDoc = serverDoc.clone();
+  updateFieldWithBaseline(editedDoc, serverDoc, field, 529);
+  const newerServerYaml = serverYaml.replace('transient-error-cooldown-seconds: 30', 'transient-error-cooldown-seconds: 45');
+  const rebasedYaml = rebaseDraft(serverDoc, editedDoc, newerServerYaml);
+  assert.ok(rebasedYaml);
+  const rebasedDoc = parseDocument(rebasedYaml);
+  assert.equal(rebasedDoc.getIn(['routing', 'cooldown', 'transient-error-cooldown-seconds']), 45);
+  assert.equal(rebasedDoc.getIn(['routing', 'cooldown', 'status-code']), 529);
+  assert.ok(rebasedYaml.includes('# keep comment'));
 });

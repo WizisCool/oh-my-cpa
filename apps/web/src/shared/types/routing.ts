@@ -11,8 +11,14 @@ export interface RoutingSettings {
   max_retry_interval: number;
   disable_cooling: boolean;
   transient_error_cooldown_seconds: number;
+  cooldown_status_code: number;
   /** Read for model eligibility; the board does not edit it. */
   force_model_prefix: boolean;
+}
+
+/** Mirrors CPA's `EffectiveCooldownStatusCode`: 0 keeps HTTP 429; integers in 400-599 are returned as-is. */
+export function isValidCooldownStatusCode(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && (value === 0 || (value >= 400 && value <= 599));
 }
 
 /** The settings a routing plan may change. */

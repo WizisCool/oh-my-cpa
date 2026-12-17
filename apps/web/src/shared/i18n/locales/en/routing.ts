@@ -61,6 +61,7 @@ export default {
   'orch.change_weight': '{name}: weight {from} → {to}',
   'orch.change_setting': '{name}: {from} → {to}',
   'orch.value_default': 'default',
+  'orch.value_default_code': '{code} (default)',
   'orch.value_on': 'on',
   'orch.value_off': 'off',
   'orch.confirm_title': 'Apply this routing?',

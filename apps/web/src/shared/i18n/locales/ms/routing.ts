@@ -61,6 +61,7 @@ export default {
   "orch.change_weight": "{name}: pemberat {from} → {to}",
   "orch.change_setting": "{name}: {from} → {to}",
   "orch.value_default": "lalai",
+  "orch.value_default_code": "{code} (lalai)",
   "orch.value_on": "hidup",
   "orch.value_off": "mati",
   "orch.confirm_title": "Gunakan penghalaan ini?",

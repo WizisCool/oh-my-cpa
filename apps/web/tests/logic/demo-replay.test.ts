@@ -253,6 +253,7 @@ test('demo sandbox isolates provider, api key, routing, and reset state', async 
         max_retry_interval: 10,
         disable_cooling: false,
         transient_error_cooldown_seconds: 60,
+        cooldown_status_code: 0,
       },
       tiers: [
         {

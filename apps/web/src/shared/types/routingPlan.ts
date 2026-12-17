@@ -257,6 +257,7 @@ const SETTING_KEYS: RoutingSettingKey[] = [
   'max_retry_interval',
   'disable_cooling',
   'transient_error_cooldown_seconds',
+  'cooldown_status_code',
 ];
 
 /** What applying the draft would change against the board, and the request that applies it. */

@@ -61,6 +61,7 @@ export default {
   'orch.change_weight': '{name}: вес {from} → {to}',
   'orch.change_setting': '{name}: {from} → {to}',
   'orch.value_default': 'по умолчанию',
+  'orch.value_default_code': '{code} (по умолчанию)',
   'orch.value_on': 'вкл',
   'orch.value_off': 'выкл',
   'orch.confirm_title': 'Применить эту маршрутизацию?',

@@ -58,6 +58,7 @@ export default {
   'orch.change_weight': '{name}：权重 {from} → {to}',
   'orch.change_setting': '{name}：{from} → {to}',
   'orch.value_default': '默认',
+  'orch.value_default_code': '{code}（默认）',
   'orch.value_on': '开',
   'orch.value_off': '关',
   'orch.confirm_title': '应用路由配置？',

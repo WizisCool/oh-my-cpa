@@ -182,6 +182,7 @@ type RoutingSettingsEdit struct {
 	MaxRetryInterval              *int64  `json:"max_retry_interval,omitempty"`
 	DisableCooling                *bool   `json:"disable_cooling,omitempty"`
 	TransientErrorCooldownSeconds *int64  `json:"transient_error_cooldown_seconds,omitempty"`
+	CooldownStatusCode            *int64  `json:"cooldown_status_code,omitempty"`
 }
 
 // RoutingPlan is an arrangement prepared against the board revision it quotes.
@@ -358,6 +359,14 @@ func normalizeRoutingSettings(edit RoutingSettingsEdit) (map[string]any, error) 
 		}
 		settings["transient_error_cooldown_seconds"] = *edit.TransientErrorCooldownSeconds
 	}
+	if edit.CooldownStatusCode != nil {
+		// 0 keeps CPA's default HTTP 429; any other value must be an HTTP 4xx/5xx status code.
+		code := *edit.CooldownStatusCode
+		if code != 0 && (code < 400 || code > 599) {
+			return nil, invalidParameters{"cooldown_status_code must be 0 or between 400 and 599"}
+		}
+		settings["cooldown_status_code"] = code
+	}
 	return settings, nil
 }
 
@@ -384,6 +393,8 @@ func RoutingSettingValue(settings management.RoutingSettings, key string) any {
 		return settings.DisableCooling
 	case "transient_error_cooldown_seconds":
 		return settings.TransientErrorCooldownSeconds
+	case "cooldown_status_code":
+		return settings.CooldownStatusCode
 	default:
 		return nil
 	}

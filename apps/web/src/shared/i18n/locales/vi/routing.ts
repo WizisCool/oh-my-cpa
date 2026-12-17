@@ -61,6 +61,7 @@ export default {
   'orch.change_weight': '{name}: trọng số {from} → {to}',
   'orch.change_setting': '{name}: {from} → {to}',
   'orch.value_default': 'mặc định',
+  'orch.value_default_code': '{code} (mặc định)',
   'orch.value_on': 'bật',
   'orch.value_off': 'tắt',
   'orch.confirm_title': 'Áp dụng định tuyến này?',

@@ -202,3 +202,61 @@ func TestRoutingReleaseSessionAffinityCapability(t *testing.T) {
 		t.Fatalf("nil handler preview: res=%+v err=%v", res, err)
 	}
 }
+
+func TestRoutingCooldownStatusCodeValidationAndPreview(t *testing.T) {
+	t.Parallel()
+
+	for _, valid := range []int64{0, 400, 429, 529, 599} {
+		code := valid
+		normalized, err := NormalizeRoutingPlan(RoutingPlan{
+			Revision: "rev-1",
+			Settings: RoutingSettingsEdit{CooldownStatusCode: &code},
+		})
+		if err != nil {
+			t.Fatalf("valid cooldown_status_code %d rejected: %v", valid, err)
+		}
+		if got := normalized.Settings["cooldown_status_code"]; got != valid {
+			t.Fatalf("normalized cooldown_status_code = %v, want %d", got, valid)
+		}
+	}
+
+	for _, invalid := range []int64{-1, 1, 200, 399, 600, 999} {
+		code := invalid
+		_, err := NormalizeRoutingPlan(RoutingPlan{
+			Revision: "rev-1",
+			Settings: RoutingSettingsEdit{CooldownStatusCode: &code},
+		})
+		if capability.ErrorCode(err) != "invalid_parameters" {
+			t.Fatalf("invalid cooldown_status_code %d: got err=%v, want invalid_parameters", invalid, err)
+		}
+	}
+
+	board := NewRoutingBoard(management.RoutingSettings{Strategy: "round-robin", CooldownStatusCode: 0}, nil, nil)
+	if got := RoutingSettingValue(board.Settings, "cooldown_status_code"); got != int64(0) {
+		t.Fatalf("RoutingSettingValue(0) = %v, want 0", got)
+	}
+
+	// Unchanged value produces no changes.
+	zero := int64(0)
+	samePlan, err := NormalizeRoutingPlan(RoutingPlan{Revision: board.Revision, Settings: RoutingSettingsEdit{CooldownStatusCode: &zero}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := previewRoutingPlan(board, samePlan); !errors.Is(err, ErrRoutingNoChanges) {
+		t.Fatalf("unchanged cooldown_status_code preview err = %v, want ErrRoutingNoChanges", err)
+	}
+
+	// Changing 0 -> 529 surfaces one settings preview entry.
+	overloaded := int64(529)
+	updatePlan, err := NormalizeRoutingPlan(RoutingPlan{Revision: board.Revision, Settings: RoutingSettingsEdit{CooldownStatusCode: &overloaded}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, err := previewRoutingPlan(board, updatePlan)
+	if err != nil {
+		t.Fatalf("preview 0->529 failed: %v", err)
+	}
+	if len(changes) != 1 || changes[0].Key != ROUTING_SETTINGS_KEY || changes[0].Field != "cooldown_status_code" || changes[0].From != int64(0) || changes[0].To != int64(529) {
+		t.Fatalf("preview changes = %+v", changes)
+	}
+}

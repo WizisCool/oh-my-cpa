@@ -25606,6 +25606,9 @@
     "api.routingSettingsDTO": {
       "type": "object",
       "properties": {
+        "cooldown_status_code": {
+          "type": "integer"
+        },
         "disable_cooling": {
           "type": "boolean"
         },
@@ -26533,6 +26536,9 @@
     "operations.RoutingSettingsEdit": {
       "type": "object",
       "properties": {
+        "cooldown_status_code": {
+          "type": "integer"
+        },
         "disable_cooling": {
           "type": "boolean"
         },

@@ -274,6 +274,8 @@ export function renderFieldControl(
           max={field.max}
           step={field.step}
           precision={field.precision}
+          controls={field.numberValidation !== 'cooldown_status_code'}
+          keyboard={field.numberValidation !== 'cooldown_status_code'}
           stringMode={usesValidatedNumberDraft}
           placeholder={field.placeholderKey ? t(field.placeholderKey) : field.placeholder}
           disabled={disabled}

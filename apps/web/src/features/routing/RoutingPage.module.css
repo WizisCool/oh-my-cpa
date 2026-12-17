@@ -11,6 +11,7 @@
 .policy-strategy { display: flex; flex-direction: column; gap: 8px; }
 .policy-label { color: var(--fg); font-size: var(--text-caption); font-weight: 600; }
 .policy-hint { color: var(--muted); font-size: var(--text-caption); }
+.policy-error { color: var(--danger); }
 .policy-inline { display: inline-flex; align-items: center; gap: 10px; }
 .policy-affinity-action { display: flex; justify-content: flex-start; margin-top: -4px; }
 .session-release-field { display: flex; flex-direction: column; gap: 6px; }
@@ -41,7 +42,7 @@
 }
 .policy :global(.settings-toggle-row + .settings-toggle-row::before) { inset-inline: 0; }
 .policy :global(.settings-toggle-info) { display: contents; }
-.policy :global(.settings-toggle-title) { grid-area: title; align-self: center; font-size: var(--text-caption); font-weight: 600; }
+.policy :global(.settings-toggle-title) { grid-area: title; align-self: center; min-width: 0; font-size: var(--text-caption); font-weight: 600; }
 .policy :global(.settings-toggle-desc) { grid-area: desc; margin-top: 0; font-size: var(--text-caption); }
 .policy :global(.settings-toggle-control) { grid-area: control; width: auto; }
 .policy :global(.settings-toggle-control [data-slot='number-input']) { width: 88px; }

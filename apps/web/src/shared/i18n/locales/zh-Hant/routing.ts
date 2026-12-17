@@ -61,6 +61,7 @@ export default {
   "orch.change_weight": "{name}：權重 {from} → {to}",
   "orch.change_setting": "{name}：{from} → {to}",
   "orch.value_default": "預設",
+  "orch.value_default_code": "{code}（預設）",
   "orch.value_on": "開",
   "orch.value_off": "關",
   "orch.confirm_title": "套用路由配置？",

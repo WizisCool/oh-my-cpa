@@ -8682,6 +8682,12 @@
                 "null",
                 "integer"
               ]
+            },
+            "cooldown_status_code": {
+              "type": [
+                "null",
+                "integer"
+              ]
             }
           },
           "additionalProperties": false
@@ -8808,6 +8814,9 @@
                 "transient_error_cooldown_seconds": {
                   "type": "integer"
                 },
+                "cooldown_status_code": {
+                  "type": "integer"
+                },
                 "force_model_prefix": {
                   "type": "boolean"
                 }
@@ -8821,6 +8830,7 @@
                 "max_retry_interval",
                 "disable_cooling",
                 "transient_error_cooldown_seconds",
+                "cooldown_status_code",
                 "force_model_prefix"
               ],
               "additionalProperties": false
@@ -8980,6 +8990,9 @@
             "transient_error_cooldown_seconds": {
               "type": "integer"
             },
+            "cooldown_status_code": {
+              "type": "integer"
+            },
             "force_model_prefix": {
               "type": "boolean"
             }
@@ -8993,6 +9006,7 @@
             "max_retry_interval",
             "disable_cooling",
             "transient_error_cooldown_seconds",
+            "cooldown_status_code",
             "force_model_prefix"
           ],
           "additionalProperties": false
