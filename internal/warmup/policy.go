@@ -751,6 +751,19 @@ func Upcoming(trigger Trigger, window *QuotaWindow, now time.Time, count int) []
 	return out
 }
 
+// IsPureTaskDisable reports whether an update strictly disables an existing
+// task without changing its target credential or trigger, allowing operators
+// and agents to turn off a Copilot or legacy display-only window task.
+func IsPureTaskDisable(existing *Task, input TaskInput) bool {
+	if existing == nil || input.Enabled {
+		return false
+	}
+	return existing.Provider == input.Provider &&
+		existing.AuthIndex == input.AuthIndex &&
+		existing.Account == input.Account &&
+		existing.Trigger == input.Trigger
+}
+
 // ValidateTask checks whether a TaskInput has valid provider, credential, and trigger settings.
 func ValidateTask(input TaskInput) error {
 	return validateTask(input, false)

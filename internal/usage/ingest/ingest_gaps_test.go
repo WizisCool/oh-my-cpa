@@ -123,9 +123,11 @@ func TestRunnerShutdownFlushPreservesBufferedItems(t *testing.T) {
 type blockingGapSink struct {
 	mu               sync.Mutex
 	failAppendFast   bool
+	gapDelay         time.Duration
 	gapCalls         int
 	gapHadDeadline   bool
 	gapCtxErr        error
+	gapPersisted     int
 	appendCtxBlocked bool
 }
 
@@ -142,6 +144,26 @@ func (b *blockingGapSink) AppendUsageInbox(ctx context.Context, instanceID, sour
 
 func (b *blockingGapSink) RecordIngestGap(ctx context.Context, gap repository.IngestGap) (int64, error) {
 	_, hasDeadline := ctx.Deadline()
+	if b.gapDelay > 0 {
+		timer := time.NewTimer(b.gapDelay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			b.mu.Lock()
+			b.gapCalls++
+			b.gapHadDeadline = hasDeadline
+			b.gapPersisted++
+			b.mu.Unlock()
+			return int64(b.gapPersisted), nil
+		case <-ctx.Done():
+			b.mu.Lock()
+			b.gapCalls++
+			b.gapHadDeadline = hasDeadline
+			b.gapCtxErr = ctx.Err()
+			b.mu.Unlock()
+			return 0, ctx.Err()
+		}
+	}
 	<-ctx.Done()
 	b.mu.Lock()
 	b.gapCalls++
@@ -196,17 +218,70 @@ func TestRunnerShutdownDrainBoundsBlockedGapRecording(t *testing.T) {
 			}
 			sink.mu.Lock()
 			gapCalls := sink.gapCalls
-			gapHadDeadline := sink.gapHadDeadline
 			gapCtxErr := sink.gapCtxErr
 			sink.mu.Unlock()
-			if gapCalls != 1 || !gapHadDeadline || !errors.Is(gapCtxErr, context.DeadlineExceeded) {
-				t.Fatalf("unexpected gap recording context behavior: calls=%d hasDeadline=%t err=%v", gapCalls, gapHadDeadline, gapCtxErr)
+			if gapCalls != 1 || (!errors.Is(gapCtxErr, context.DeadlineExceeded) && !errors.Is(gapCtxErr, context.Canceled)) {
+				t.Fatalf("unexpected gap recording context behavior: calls=%d err=%v", gapCalls, gapCtxErr)
 			}
 			if runner.Status().CoverageGaps != 1 {
 				t.Fatalf("expected coverage_gaps=1, got %d", runner.Status().CoverageGaps)
 			}
 		})
 	}
+
+	t.Run("normal runtime gap recording waits out transient lock longer than shutdownFlushTimeout", func(t *testing.T) {
+		t.Parallel()
+		sink := &blockingGapSink{
+			failAppendFast: true,
+			gapDelay:       150 * time.Millisecond,
+		}
+		runner, err := NewRunner("default", newFakeUpstream(), sink, nil, nil, fastConfig(ModeRESPPull))
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner.finalFlushTimeout = 50 * time.Millisecond
+
+		batch := []string{`{"request_id":"req-transient-lock"}`}
+		if err := runner.flush(context.Background(), ModeRESPPull, &batch); err == nil {
+			t.Fatal("expected simulated append error")
+		}
+		sink.mu.Lock()
+		gapCalls := sink.gapCalls
+		gapHadDeadline := sink.gapHadDeadline
+		gapPersisted := sink.gapPersisted
+		gapCtxErr := sink.gapCtxErr
+		sink.mu.Unlock()
+		if gapCalls != 1 || gapHadDeadline || gapPersisted != 1 || gapCtxErr != nil {
+			t.Fatalf("normal runtime gap write must not apply short shutdown timeout: calls=%d hasDeadline=%t persisted=%d err=%v", gapCalls, gapHadDeadline, gapPersisted, gapCtxErr)
+		}
+	})
+
+	t.Run("shutdown drain gap recording stays strictly bounded under write lock", func(t *testing.T) {
+		t.Parallel()
+		sink := &blockingGapSink{failAppendFast: true}
+		runner, err := NewRunner("default", newFakeUpstream(), sink, nil, nil, fastConfig(ModeSubscribe))
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner.finalFlushTimeout = 80 * time.Millisecond
+
+		finalCtx, cancel := context.WithTimeout(withShutdownGapTimeout(context.Background(), runner.finalFlushTimeout), runner.finalFlushTimeout)
+		defer cancel()
+		batch := []string{`{"request_id":"req-shutdown-bounded"}`}
+		start := time.Now()
+		_ = runner.flush(finalCtx, ModeSubscribe, &batch)
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("shutdown drain gap recording took %v, want bounded near %v", elapsed, runner.finalFlushTimeout)
+		}
+		sink.mu.Lock()
+		gapCalls := sink.gapCalls
+		gapHadDeadline := sink.gapHadDeadline
+		gapCtxErr := sink.gapCtxErr
+		sink.mu.Unlock()
+		if gapCalls != 1 || !gapHadDeadline || !errors.Is(gapCtxErr, context.DeadlineExceeded) {
+			t.Fatalf("shutdown drain gap recording must enforce deadline: calls=%d hasDeadline=%t err=%v", gapCalls, gapHadDeadline, gapCtxErr)
+		}
+	})
 
 	t.Run("canceled append context still persists durable gap when storage is responsive", func(t *testing.T) {
 		t.Parallel()

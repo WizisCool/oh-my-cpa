@@ -230,11 +230,12 @@ func (e sanitizedCauseError) Error() string { return e.message }
 func (e sanitizedCauseError) Unwrap() error { return e.cause }
 
 // SameLivePluginQuotaCredential reports whether live still refers to the same
-// plugin-hosted credential identity as expected (allowing runtime-only plugin
-// credentials while rejecting disabled, unavailable, replaced, or withdrawn
-// plugin entries).
+// active plugin-hosted credential identity as expected. Cooled-down credentials
+// report Unavailable == true in CPA's listing and remain valid for quota reads;
+// callers that must exclude cooled-down credentials (such as warmup dispatch)
+// check live.Unavailable explicitly.
 func SameLivePluginQuotaCredential(expected, live management.AuthFile) bool {
-	if live.Disabled || live.Unavailable || live.RuntimeOnly != expected.RuntimeOnly {
+	if live.Disabled || live.RuntimeOnly != expected.RuntimeOnly {
 		return false
 	}
 	if !IsPluginQuotaFile(live) {

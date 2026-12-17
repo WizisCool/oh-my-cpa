@@ -171,6 +171,41 @@ func (repository *Repository) UpdateWarmupMarks(
 	return updated, err
 }
 
+// UpdateWarmupMarksIfTask atomically reads both the live task policy and its
+// scheduling marks inside a single SQLite transaction so slot reservation and
+// rollback can verify task target ownership without TOCTOU races.
+func (repository *Repository) UpdateWarmupMarksIfTask(
+	ctx context.Context,
+	instance, taskID string,
+	nowMS int64,
+	mutate func(persisted *warmup.Task, current warmup.TaskMarks) (warmup.TaskMarks, bool, error),
+) (warmup.TaskMarks, error) {
+	tx, err := repository.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		return warmup.TaskMarks{}, fmt.Errorf("begin warmup marks transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	persisted, err := readWarmupTaskTx(ctx, tx, instance, taskID)
+	if err != nil {
+		return warmup.TaskMarks{}, err
+	}
+	current, err := readWarmupMarksTx(ctx, tx, instance, taskID)
+	if err != nil {
+		return warmup.TaskMarks{}, err
+	}
+	updated, shouldWrite, err := mutate(persisted, current)
+	if !shouldWrite {
+		return updated, err
+	}
+	if writeErr := writeWarmupMarksTx(ctx, tx, instance, taskID, updated, nowMS); writeErr != nil {
+		return warmup.TaskMarks{}, writeErr
+	}
+	if commitErr := tx.Commit(); commitErr != nil {
+		return warmup.TaskMarks{}, fmt.Errorf("commit warmup marks transaction: %w", commitErr)
+	}
+	return updated, err
+}
+
 func readWarmupTaskTx(ctx context.Context, tx *sql.Tx, instance, taskID string) (*warmup.Task, error) {
 	var raw string
 	err := tx.QueryRowContext(ctx,

@@ -165,12 +165,16 @@ func parseGroupedQuota(raw []byte, nowMS int64, serverOffsetMS int64, isKeepingD
 		poolGroup := gName
 		if groupNameCounts[norm] > 1 {
 			base := strings.TrimSpace(gName)
-			if !assignedPoolKeys[norm] {
+			if base != "" && !assignedPoolKeys[norm] {
 				poolGroup = base
 				assignedPoolKeys[norm] = true
 			} else {
-				for suffix := 2; ; suffix++ {
-					candidate := fmt.Sprintf("%s #%d", base, suffix)
+				startSuffix := 2
+				if base == "" {
+					startSuffix = 1
+				}
+				for suffix := startSuffix; ; suffix++ {
+					candidate := strings.TrimSpace(fmt.Sprintf("%s #%d", base, suffix))
 					candidateKey := strings.ToLower(candidate)
 					if !reservedPoolKeys[candidateKey] && !assignedPoolKeys[candidateKey] {
 						poolGroup = candidate

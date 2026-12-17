@@ -351,6 +351,64 @@ func TestPluginHostedCopilotUsesPluginQuotaWithoutDownload(t *testing.T) {
 		}
 	})
 
+	// Whitespace-only colliding groups beside a literal "#2" group must normalize
+	// candidate suffix keys before checking reservations so they never collide.
+	t.Run("whitespace colliding groups avoid literal reserved suffix #2", func(t *testing.T) {
+		pluginFile := management.AuthFile{
+			AuthIndex:     "copilot-ws-groups",
+			Name:          "copilot-plugin.json",
+			Type:          "copilot",
+			Provider:      "copilot",
+			SupportsQuota: true,
+			QuotaPluginID: "copilot-quota-plugin",
+		}
+		c := &storedQuotaClient{files: []management.AuthFile{pluginFile}}
+		c.pluginQuotaFn = func(context.Context, string, string) (json.RawMessage, error) {
+			return json.RawMessage(`{"groups":[
+				{"displayName":" ","buckets":[{"bucketId":"w1","displayName":"Monthly","window":"monthly","remainingFraction":0}]},
+				{"displayName":"  ","buckets":[{"bucketId":"w2","displayName":"Monthly","window":"monthly","remainingFraction":0.8}]},
+				{"displayName":"#2","buckets":[{"bucketId":"w3","displayName":"Monthly","window":"monthly","remainingFraction":0.6}]}
+			]}`), nil
+		}
+		live, err := NewService(c).RefreshCredentialQuota(t.Context(), pluginFile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eval := EvaluateWindowPools(live)
+		if len(eval.Pools) != 3 || eval.IsAllExhausted || !eval.IsPartiallyExhausted || len(eval.ExhaustedPools) != 1 || !eval.HasCapacity {
+			t.Fatalf("expected 3 distinct pools with only first exhausted, got eval=%+v windows=%+v", eval, live.Windows)
+		}
+		if live.Status != "warning" {
+			t.Fatalf("status=%q, want warning", live.Status)
+		}
+	})
+
+	// Cooled-down plugin credentials report Unavailable == true in CPA's listing
+	// and must still keep valid plugin quota readings instead of failing verify.
+	t.Run("cooled-down unavailable plugin credential preserves quota reading", func(t *testing.T) {
+		pluginFile := management.AuthFile{
+			AuthIndex:     "copilot-cooled-down",
+			Name:          "copilot-plugin.json",
+			Type:          "copilot",
+			Provider:      "copilot",
+			Label:         "octoalice",
+			Unavailable:   true,
+			SupportsQuota: true,
+			QuotaPluginID: "copilot-quota-plugin",
+		}
+		c := &storedQuotaClient{files: []management.AuthFile{pluginFile}}
+		c.pluginQuotaFn = func(context.Context, string, string) (json.RawMessage, error) {
+			return json.RawMessage(`{"groups":[{"displayName":"Copilot","buckets":[{"bucketId":"premium","displayName":"Premium","window":"monthly","remainingFraction":0.75}]}],"subscription":{"plan":"Pro","tierName":"pro"}}`), nil
+		}
+		got, err := NewService(c).RefreshCredentialQuota(t.Context(), pluginFile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != "healthy" || len(got.Windows) != 1 || got.Plan == nil || got.Plan.PlanLabel != "Pro" {
+			t.Fatalf("cooled-down plugin credential dropped valid reading: %+v", got)
+		}
+	})
+
 	// If CPA replaces or withdraws the plugin credential while fetchPluginQuota is
 	// in flight, RefreshCredentialQuota must reject and withhold the reading.
 	t.Run("plugin quota read rejects credential swapped during fetch", func(t *testing.T) {

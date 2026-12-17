@@ -273,16 +273,36 @@ func (r *Runner) shutdownFlushTimeout() time.Duration {
 	return finalFlushTimeout
 }
 
-// gapRecordContext grants durable gap persistence an independent bounded
-// timeout detached from parent cancellation. When a destructive pop succeeded
-// just before ctx canceled or append timed out, RecordIngestGap can still land
-// a durable gap if storage is responsive while never hanging shutdown behind
-// an exclusive maintenance lock (such as VACUUM).
-func gapRecordContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+type shutdownGapTimeoutKey struct{}
+type persistContextKey struct{}
+
+func withShutdownGapTimeout(ctx context.Context, timeout time.Duration) context.Context {
+	return context.WithValue(ctx, shutdownGapTimeoutKey{}, timeout)
+}
+
+// gapRecordContext chooses the persistence context for RecordIngestGap:
+//   - Shutdown drain contexts (marked with withShutdownGapTimeout) and already
+//     canceled contexts receive an independent bounded timeout so a blocked
+//     maintenance lock (such as VACUUM) cannot hang shutdown while responsive
+//     storage still records a durable gap after cancellation.
+//   - Active normal-runtime contexts keep no short deadline (via persistContext,
+//     avoiding double-wrapping an existing persistContext) so transient
+//     maintenance locks longer than shutdownFlushTimeout do not drop durable gap
+//     records, while still bounding the wait if shutdown starts.
+func gapRecordContext(ctx context.Context, shutdownTimeout time.Duration) (context.Context, context.CancelFunc) {
 	if ctx == nil {
-		return context.WithTimeout(context.Background(), timeout)
+		return context.Background(), func() {}
 	}
-	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	if bound, ok := ctx.Value(shutdownGapTimeoutKey{}).(time.Duration); ok && bound > 0 {
+		return context.WithTimeout(context.WithoutCancel(ctx), bound)
+	}
+	if ctx.Err() != nil {
+		return context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	}
+	if isPersist, _ := ctx.Value(persistContextKey{}).(bool); isPersist {
+		return ctx, func() {}
+	}
+	return persistContext(ctx, shutdownTimeout)
 }
 
 // persistContext is the context a write of pushed records runs under. A pushed
@@ -290,17 +310,23 @@ func gapRecordContext(ctx context.Context, timeout time.Duration) (context.Conte
 // runs, however long the database keeps it waiting; only once ctx ends does it get
 // grace to finish, so a shutdown is not held by a stuck write.
 func persistContext(ctx context.Context, grace time.Duration) (context.Context, context.CancelFunc) {
-	persist, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	base := context.WithValue(context.WithoutCancel(ctx), persistContextKey{}, true)
+	persist, cancel := context.WithCancel(base)
 	var timer *time.Timer
+	var done bool
 	var mu sync.Mutex
 	stop := context.AfterFunc(ctx, func() {
 		mu.Lock()
 		defer mu.Unlock()
+		if done {
+			return
+		}
 		timer = time.AfterFunc(grace, cancel)
 	})
 	return persist, func() {
 		stop()
 		mu.Lock()
+		done = true
 		if timer != nil {
 			timer.Stop()
 		}
@@ -610,7 +636,8 @@ func (r *Runner) runSubscribe(ctx context.Context) error {
 		if len(batch) == 0 {
 			return
 		}
-		finalCtx, cancel := context.WithTimeout(context.Background(), r.shutdownFlushTimeout())
+		timeout := r.shutdownFlushTimeout()
+		finalCtx, cancel := context.WithTimeout(withShutdownGapTimeout(context.Background(), timeout), timeout)
 		defer cancel()
 		_ = r.flush(finalCtx, ModeSubscribe, &batch)
 	}()
@@ -652,7 +679,8 @@ func (r *Runner) runSubscribe(ctx context.Context) error {
 			_ = captureErrors()
 			// Drain records already delivered into the subscription buffer before
 			// returning: CPA suppressed enqueue on delivery, so they exist nowhere else.
-			finalCtx, cancel := context.WithTimeout(context.Background(), r.shutdownFlushTimeout())
+			timeout := r.shutdownFlushTimeout()
+			finalCtx, cancel := context.WithTimeout(withShutdownGapTimeout(context.Background(), timeout), timeout)
 			for drained := 0; drained < captureStreamDrain; drained++ {
 				select {
 				case payload, ok := <-stream.Messages():

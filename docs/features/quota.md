@@ -8,8 +8,10 @@ Quota** (`omc_quota_auto_refresh`) controls automatic post-reset reads and sched
 sweeps, and automatically clears CPA cooldowns when recovery times have passed or a
 fresh reading confirms restored capacity: all-required providers require room across
 every window, while independent-pool providers such as Antigravity require at least one
-independent model pool to state complete positive capacity. That release is
-credential-wide, so it is withheld while any model on the credential is still resting.
+independent model pool to state complete positive capacity. That capacity-restored
+release skips Copilot (both built-in and plugin-hosted), is credential-wide, and is
+withheld while any model on the credential is still resting; cooldown-expiry sweeps
+still clear expired cooldowns on enabled credentials.
 Claude quota reads serialize and respect `Retry-After` backoff.
 Global automatic quota refreshes (scheduled sweeps and post-reset reads) skip
 Meta Muse and built-in GitHub Copilot; both download their stored credential token from
@@ -18,8 +20,10 @@ probe (`api.meta.ai` or `api.github.com`) through CPA's `api-call` endpoint.
 Copilot credentials advertised by a CPA quota plugin continue using CPA's plugin
 quota endpoint (including automatic refreshes) without downloading stored tokens,
 and grouped Copilot plugin windows evaluate as independent pools. Automatic
-credential-wide CPA cooldown clears skip Copilot (both built-in and plugin-hosted);
-operators and agents clear Copilot cooldowns through the explicit audited action.
+capacity-restored CPA cooldown clears skip Copilot (both built-in and plugin-hosted);
+cooldown-expiry sweeps still apply to enabled Copilot credentials with expired cooldown
+evidence, and operators and agents can clear Copilot cooldowns explicitly through the
+audited action.
 For labeled Copilot credentials, snapshot ownership binds the normalized GitHub
 label fail-closed (no legacy label-less fallback, and no auto-pause migration);
 one refresh after upgrading writes the label-bound fingerprint.
