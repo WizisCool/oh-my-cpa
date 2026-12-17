@@ -43,16 +43,22 @@ const (
 	// revision change so CPA's asynchronous post-save hot reload (which updates
 	// runtime-derived auth_index values) converges via v8 reads alone.
 	defaultStateReloadGrace = 30 * time.Second
+
+	// defaultStateIdentityRecheckInterval bounds how long a steady-state coordinator
+	// stays on pure config-version 304 checks after the 30s post-change reload grace
+	// closes, so an unusually slow CPA hot reload still converges automatically.
+	defaultStateIdentityRecheckInterval = 2 * time.Minute
 )
 
 // StateCoordinatorOptions allows tests to tune worker timing while production uses defaults.
 type StateCoordinatorOptions struct {
-	DebounceWindow            time.Duration
-	MaxBatchWait              time.Duration
-	RefreshInterval           time.Duration
-	ReloadGrace               time.Duration
-	Now                       func() time.Time
-	DisableConditionalRefresh bool
+	DebounceWindow                 time.Duration
+	MaxBatchWait                   time.Duration
+	RefreshInterval                time.Duration
+	ReloadGrace                    time.Duration
+	RuntimeIdentityRecheckInterval time.Duration
+	Now                            func() time.Time
+	DisableConditionalRefresh      bool
 }
 
 func isConditionalStateRefreshEnabled(opts StateCoordinatorOptions) bool {
@@ -455,6 +461,10 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 	if reloadGrace <= 0 {
 		reloadGrace = defaultStateReloadGrace
 	}
+	identityRecheckInterval := opts.RuntimeIdentityRecheckInterval
+	if identityRecheckInterval == 0 {
+		identityRecheckInterval = defaultStateIdentityRecheckInterval
+	}
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -467,34 +477,43 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 	var lastBaselineRevision string
 	var lastCommittedETag string
 	var reloadGraceUntil time.Time
+	var lastIdentityCheckAt time.Time
 	var identityCheckPending bool
 	checkRuntimeIdentity := func(ctx context.Context, client *management.Client, probe stateRefreshProbe, preparedBaselineGen uint64) (bool, error) {
+		checkStartedAt := nowFn()
 		reloadGraceMu.Lock()
 		pending := identityCheckPending
 		until := reloadGraceUntil
-		if !pending || lastBaselineGen != preparedBaselineGen || coord.BaselineGen() != preparedBaselineGen {
-			reloadGraceMu.Unlock()
+		lastCheck := lastIdentityCheckAt
+		genMatches := lastBaselineGen == preparedBaselineGen && coord.BaselineGen() == preparedBaselineGen
+		duePeriodic := !pending && identityRecheckInterval > 0 &&
+			(lastCheck.IsZero() || !checkStartedAt.Before(lastCheck.Add(identityRecheckInterval)))
+		shouldCheck := genMatches && (pending || duePeriodic)
+		reloadGraceMu.Unlock()
+		if !shouldCheck {
 			return false, nil
 		}
-		reloadGraceMu.Unlock()
-		checkStartedAt := nowFn()
 		changed, err := runtimeIdentityChanged(ctx, client, probe)
 		if err != nil {
 			return false, err
 		}
-		reloadGraceMu.Lock()
-		if lastBaselineGen == preparedBaselineGen && coord.BaselineGen() == preparedBaselineGen {
-			// Close the grace window only after a successful identity comparison
-			// started at or after reloadGraceUntil against the same baseline
-			// generation captured by PrepareHasChanged and still current in coord.
-			// OnCommit intentionally never closes grace by wall clock alone so an
-			// in-flight load started before the deadline cannot skip the closing check.
-			if !changed && (until.IsZero() || !checkStartedAt.Before(until)) {
-				reloadGraceUntil = time.Time{}
-				identityCheckPending = false
+		// Atomically guard grace-window and periodic-recheck timestamp updates
+		// against Coordinator's baseline generation (lock order: c.mu -> reloadGraceMu)
+		// so a concurrent baseline commit cannot have its grace closed by a stale check.
+		coord.DoIfBaselineGen(preparedBaselineGen, func() {
+			reloadGraceMu.Lock()
+			defer reloadGraceMu.Unlock()
+			if lastBaselineGen != preparedBaselineGen {
+				return
 			}
-		}
-		reloadGraceMu.Unlock()
+			if !changed {
+				lastIdentityCheckAt = checkStartedAt
+				if pending && (until.IsZero() || !checkStartedAt.Before(until)) {
+					reloadGraceUntil = time.Time{}
+					identityCheckPending = false
+				}
+			}
+		})
 		return changed, nil
 	}
 
@@ -583,7 +602,9 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 
 			reloadGraceMu.Lock()
 			if baselineGen >= lastBaselineGen {
+				now := nowFn()
 				lastBaselineGen = baselineGen
+				lastIdentityCheckAt = now
 				if !hasBaseline {
 					hasBaseline = true
 					lastBaselineETag = committed.StoredETag
@@ -591,7 +612,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 					lastCommittedETag = committed.CommittedETag
 					// Arm the bounded grace window on cold startup too, so OMC
 					// still converges if it boots while CPA is mid-hot-reload.
-					reloadGraceUntil = nowFn().Add(reloadGrace)
+					reloadGraceUntil = now.Add(reloadGrace)
 					identityCheckPending = true
 				} else {
 					configTransitioned := committed.StoredETag != lastBaselineETag ||
@@ -603,7 +624,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 						if committed.CommittedETag != "" {
 							lastCommittedETag = committed.CommittedETag
 						}
-						reloadGraceUntil = nowFn().Add(reloadGrace)
+						reloadGraceUntil = now.Add(reloadGrace)
 						identityCheckPending = true
 					}
 				}

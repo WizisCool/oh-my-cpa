@@ -596,7 +596,7 @@ func (h *Handler) readProviderItemsCore(ctx context.Context, client *management.
 							state.OpenAISliceFailed = false
 						}
 						state.ProviderSliceFailed = state.OpenAISliceFailed || len(state.FailedProviderFamilies) > 0
-					})
+					}, "management-providers", "management-providers-sanitized", "management-routing", stateScopeIdentityDirectory)
 					// Return the accepted generation, never a discarded recovery result.
 					stillAnyFailure = true
 					if latest, err := statecoord.ProjectTyped(ctx, h.stateCoord, projectInput); err == nil {

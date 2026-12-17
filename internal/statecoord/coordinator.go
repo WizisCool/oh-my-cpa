@@ -257,6 +257,21 @@ func (c *Coordinator[S]) BaselineGen() uint64 {
 	return c.baselineGen.Load()
 }
 
+// DoIfBaselineGen executes fn synchronously under mu.RLock when the coordinator
+// is open and its baseline generation still equals expected. Callers must keep
+// fn fast, I/O-free, and free of any Coordinator method that acquires mu.
+func (c *Coordinator[S]) DoIfBaselineGen(expected uint64, fn func()) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.isClosed || c.baselineGen.Load() != expected {
+		return false
+	}
+	if fn != nil {
+		fn()
+	}
+	return true
+}
+
 // RegisterDomain registers an exact DomainKey flusher. Call during initialization before Start.
 func (c *Coordinator[S]) RegisterDomain(key DomainKey, spec DomainSpec[S]) {
 	c.mu.Lock()
@@ -1137,16 +1152,34 @@ func (c *Coordinator[S]) UpdateBaseline(updateFn func(state *S, dirtyDomains []D
 
 // RefreshCleanBaseline commits recovered metadata only to the clean projection
 // generation that initiated the read. Newer refreshes and mutations own their state.
-func (c *Coordinator[S]) RefreshCleanBaseline(expectedVersion uint64, updateFn func(state *S)) bool {
+// When accepted and scopes are supplied, it broadcasts a scoped state_sync event
+// at the committed version so other connected consoles reconcile immediately.
+func (c *Coordinator[S]) RefreshCleanBaseline(expectedVersion uint64, updateFn func(state *S), scopes ...string) bool {
+	scopeSet := make(map[string]struct{}, len(scopes))
+	for _, scope := range scopes {
+		if scope != "" {
+			scopeSet[scope] = struct{}{}
+		}
+	}
+	sortedScopes := sortedScopeList(scopeSet)
+	shouldPublish := len(sortedScopes) > 0
+	if shouldPublish {
+		c.publishMu.Lock()
+	}
+
 	c.mu.Lock()
 	if c.isClosed || !c.isReady || c.version != expectedVersion || len(c.dirtyGen) > 0 {
 		c.mu.Unlock()
+		if shouldPublish {
+			c.publishMu.Unlock()
+		}
 		return false
 	}
 	candidate := c.opts.Clone(c.state)
 	updateFn(&candidate)
 	c.state = candidate
 	c.version++
+	version := c.version
 	baselineGen := c.baselineGen.Add(1)
 	var committed S
 	shouldNotifyCommit := c.opts.OnCommit != nil
@@ -1154,6 +1187,15 @@ func (c *Coordinator[S]) RefreshCleanBaseline(expectedVersion uint64, updateFn f
 		committed = c.opts.Clone(candidate)
 	}
 	c.mu.Unlock()
+
+	if shouldPublish {
+		c.opts.Broker.Publish(Event{
+			Type:    EventStateSync,
+			Version: version,
+			Scopes:  sortedScopes,
+		})
+		c.publishMu.Unlock()
+	}
 	if shouldNotifyCommit {
 		c.opts.OnCommit(committed, baselineGen)
 	}

@@ -14,7 +14,7 @@ to its v8 contract (minimum CPA **v8.1.29**):
 | Retired `/v0/management` read | v8 replacement | Notes |
 | --- | --- | --- |
 | `GET /v0/management/config.yaml` | `GET /v8/management/config.yaml?raw=true` | Added in CPA v8.1.29; returns untouched on-disk YAML bytes with strong `ETag` (`If-Match`-compatible), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `X-CPA-SERVER-ID` for legacy layout detection and encrypted pre-write backups. |
-| `GET /v0/management/config` | `GET /v8/management/config/config-version` (`If-None-Match`) / `GET /v8/management/config.yaml` | CPA saves the configuration file and triggers hot reload asynchronously without exposing a separate applied-config revision on `/v8/management`; `StateCoordinator` reconciles via v8 config ETag / YAML revision checks with a bounded 30-second post-change reload-catchup deadline and stays open until one successful post-deadline v8 credential/API-key identity check confirms no drift on `304`, and the credential model cache applies a 30-second post-write no-cache grace window (`configWriteReloadGrace`) after strong ETag transitions to reduce the risk of caching pre-reload `/credentials/models` responses under the new ETag (a pre-reload request completing after the 30-second window can still be cached for the regular 30–45 minute TTL). |
+| `GET /v0/management/config` | `GET /v8/management/config/config-version` (`If-None-Match`) / `GET /v8/management/config.yaml` | CPA saves the configuration file and triggers hot reload asynchronously without exposing a separate applied-config revision on `/v8/management`; `StateCoordinator` reconciles via v8 config ETag / YAML revision checks with a bounded 30-second post-change reload-catchup deadline (staying open until one successful post-deadline v8 credential/API-key identity check confirms no drift on `304`) plus a low-frequency 2-minute periodic steady-state runtime identity recheck, and the credential model cache applies a 30-second post-write no-cache grace window (`configWriteReloadGrace`) after strong ETag transitions to reduce the risk of caching pre-reload `/credentials/models` responses under the new ETag (a pre-reload request completing after the 30-second window can still be cached for the regular 30–45 minute TTL). |
 | `GET /v0/management/debug` | `GET /v8/management/config/config-version` | Probed directly with no `/v0/management` fallback: `404`/`405`/`501` reports `cpa_management_disabled`; `2xx` bodies other than integer `8` report `cpa_v8_required`; transient/401/5xx errors remain undecided. |
 | `GET /v0/management/<family>-api-key`, `GET /v0/management/openai-compatibility` | `GET /v8/management/config/api-keys/<family>` | Since CPA v8.1.7, v8 JSON reads inject `auth_index` directly on each key (and on keyless `openai-compatibility` groups); OMC strips `auth_index` before writing groups back. |
 | Plugin routes `/v0/management/<plugin>/*` & resources `/v0/resource/plugins/<id>/*` | Exempted by CPA | Preserved exclusively inside OMC's trusted Plugin Host boundary (`internal/cpa/management/client_plugin_host.go`, `internal/api/management_plugin_host.go`). |
@@ -93,10 +93,11 @@ or mismatched `ETag` with `ErrManagementV8Required` (`cpa_v8_required`) before s
 or sending a write. Whole-family provider writes likewise require a strong `ETag` on
 `GET /v8/management/config/api-keys/*` so the read snapshot binds to the exact `If-Match`
 revision; any reverse proxy or intermediary between OMC and CPA must preserve strong `ETag`
-headers across every `/v8/management/config/*` route (both `?raw=true` and family reads). If an
-intermediary strips or weakens the `ETag` on a family read, OMC fails closed with
-`ErrConfigRevisionProofMissing` (`provider_revision_proof_missing`) rather than misreporting
-`cpa_v8_required`.
+headers across both `/v8/management/config.yaml?raw=true` (and `/v8/management/config.yaml`)
+and `/v8/management/config/*` (including `/v8/management/config/config-version` and every
+`/v8/management/config/api-keys/*` family route). If an intermediary strips or weakens the
+`ETag` on a family read, OMC fails closed with `ErrConfigRevisionProofMissing`
+(`provider_revision_proof_missing`) rather than misreporting `cpa_v8_required`.
 
 ## Read and write boundaries
 
@@ -124,9 +125,10 @@ applied-config revision on `/v8/management`, `StateCoordinator` reconciles via v
 and YAML revision checks and keeps a bounded 30-second reload-catchup deadline after startup
 or any ETag or revision change during which unchanged `304` ticks still re-check v8 credential
 and API-key slices to adopt asynchronously updated `auth_index` values; grace closes only after
-one successful post-deadline identity check against the same coordinator snapshot version
+one successful post-deadline identity check against the same coordinator baseline generation
 confirms no further drift, after which steady-state ticks return to zero-overhead `304`
-short-circuiting. The credential model cache likewise defers caching
+short-circuiting with a low-frequency 2-minute periodic runtime identity recheck so hot reloads
+finishing beyond 30 seconds still converge automatically. The credential model cache likewise defers caching
 `/credentials/models` results for a 30-second grace window (`configWriteReloadGrace`) after a
 strong ETag write or transition to reduce the risk of pre-reload model membership sticking
 under the new ETag; a pre-reload request that finishes after the 30-second window expires can
