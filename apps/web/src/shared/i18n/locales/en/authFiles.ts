@@ -6,7 +6,7 @@ export default {
   'af.status_all': 'All statuses',
   'af.enabled': 'Enabled',
   'af.disabled': 'Disabled',
-  'af.unsupported': 'The installed CPA version does not support this action. Please upgrade CLIProxyAPI.',
+  'af.unsupported': 'The installed CPA version does not support this action. Upgrade CLIProxyAPI.',
   'af.request_failed': 'CPA management request failed',
   'af.error': 'Failed to load auth files',
   'af.deleted': 'Deleted {n} auth files',

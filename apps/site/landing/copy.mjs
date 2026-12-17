@@ -73,7 +73,7 @@ export const COPY = {
       nav: [
         ['Operate', [['gauge', 'Dashboard'], ['bot', 'Agent'], ['test-tube-diagonal', 'Playground'], ['blocks', 'Model Square']]],
         ['Gateway', [['cloud', 'API Connections'], ['log-in', 'OAuth Management'], ['key-round', 'Key Management'], ['layers', 'Routing']]],
-        ['Observe', [['chart-line', 'Insights'], ['list-clock', 'Request Events'], ['dollar-sign', 'Model Pricing'], ['file-text', 'Logs'], ['scroll-text', 'Audit Trail']]],
+        ['Observe', [['chart-line', 'Insights'], ['list-clock', 'Request Records'], ['dollar-sign', 'Model Pricing'], ['file-text', 'Logs'], ['scroll-text', 'Audit Trail']]],
         ['Plugins', [['puzzle', 'Plugin Management'], ['store', 'Plugin Store']]],
         ['Control', [['sliders-horizontal', 'Config Panel'], ['settings', 'OMC Settings'], ['info', 'System Info']]],
       ],

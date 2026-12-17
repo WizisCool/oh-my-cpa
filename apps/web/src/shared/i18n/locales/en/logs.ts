@@ -12,7 +12,7 @@ export default {
   'logs.clear': 'Clear logs',
   'logs.clear_hint': 'Truncate CPA\'s log file',
   'logs.clear_confirm': 'Confirm clear',
-  'logs.clear_success': 'Logs cleared successfully',
+  'logs.clear_success': 'Logs cleared',
   'logs.clear_failed': 'Failed to clear logs: {err}',
   'logs.auth_failed': 'CPA management authentication failed',
   'logs.hide_management': 'Hide management traffic',
