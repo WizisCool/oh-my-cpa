@@ -94,7 +94,7 @@ export default {
   'pro.field_priority': '优先级',
   'pro.section_keys': 'API 密钥条目',
   'pro.add_key_entry': '添加密钥条目',
-  'pro.section_headers': '请求头',
+  'pro.section_headers': '自定义请求头',
   'pro.add_header_entry': '添加请求头',
   'pro.section_models': '自定义模型',
   'pro.add_model_entry': '添加模型',

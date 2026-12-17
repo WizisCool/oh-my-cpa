@@ -25,6 +25,7 @@ import { SIWC_BADGE_LABEL_KEYS, type SIWCBadgeState } from './credentials/siwcBa
 import { CredentialWarmupBadge } from './credentials/CredentialWarmupBadge';
 import type { CredentialWarmup } from './credentials/warmupStatus';
 import { InlineNameEditor, RenameButton, inlineNameEditableClass } from '../../shared/components/common/InlineName';
+import { InfoHint } from '../../shared/components/common/InfoHint';
 import { PriorityBadge } from '../../shared/components/common/PriorityBadge';
 import { StatusLabel } from '../../shared/components/common/StatusLabel';
 import { Tooltip } from '../../shared/components/common/Tooltip';
@@ -76,7 +77,7 @@ import { credentialStatusOf, quotaLinesOf, type CredentialStatus, type QuotaLine
 import { maskedCredentialLabel, type OAuthWorkspaceRecord } from './oauthWorkspaceLogic';
 import styles from './CredentialParts.module.css';
 
-export type DetailSection = 'overview' | 'renewal' | 'configuration' | 'models';
+export type DetailSection = 'overview' | 'renewal' | 'configuration' | 'models' | 'excluded';
 
 /** Everything the workspace can do to one credential, wired once by the page for both views. */
 export interface CredentialActions {
@@ -104,8 +105,6 @@ export interface CredentialActions {
   onRedeemCredit: (record: OAuthWorkspaceRecord, creditId?: string) => unknown | Promise<unknown>;
   onReauthenticate: (record: OAuthWorkspaceRecord) => void;
   onOpenSIWC: (record: OAuthWorkspaceRecord) => void;
-  /** Opens the provider's model rules on the disabled-models tab, at this credential's provider. */
-  onOpenModelRules: (record: OAuthWorkspaceRecord) => void;
   /** The credential's warmup tasks and what they amount to; absent when it has none. */
   warmup?: (record: OAuthWorkspaceRecord) => CredentialWarmup | undefined;
   /** Opens the warmup settings at this credential's tasks. */
@@ -255,11 +254,11 @@ export function CredentialName({ record, facts, isRenaming, onRename, onRenamed,
           <span className={cn(styles.primary, 'glyph-label is-clipped')} data-tip={facts.displayName} data-tip-overflow="" data-credential-display-name="true">{facts.displayName}</span>
         ) : accountToggle ?? <span className={cn(styles.primary, 'glyph-label is-clipped')} data-tip={file.name} data-tip-overflow="">{facts.headline}</span>}
         {file.note && !isRenaming && (
-          <Tooltip title={<span className={styles['note-tip']}>{file.note}</span>}>
-            <span className={styles.note} tabIndex={0} role="img" aria-label={`${t('af.field_note')}: ${file.note}`} data-credential-note="true">
-              <NoteOutlined />
-            </span>
-          </Tooltip>
+          <InfoHint
+            label={t('af.field_note')}
+            icon={<NoteOutlined size={14} aria-hidden />}
+            content={<span className={styles['note-tip']}>{file.note}</span>}
+          />
         )}
         {(facts.warning || !record.hasUniqueFileName) && (
           <Tooltip title={facts.warning ? summarizeAuthFileStatusMessage(facts.warning) : t('omc.duplicate_file_identity', { name: record.fileName })}>
@@ -469,10 +468,10 @@ export function CredentialState({ record, facts, actions, nowMS, hasSIWC = true,
             event.stopPropagation();
             actions.onOpenSIWC(record);
           }}
-          aria-label={t('siwc.badge_aria', { name: file.name })}
         >
           {SIWC_STATE_GLYPHS[siwc]}
           <span>{t('siwc.status_line', { state: t(SIWC_BADGE_LABEL_KEYS[siwc]) })}</span>
+          <span className="sr-only"> {t('siwc.badge_aria', { name: file.name })}</span>
         </button>
       )}
     </div>
@@ -588,7 +587,7 @@ function actionList(record: OAuthWorkspaceRecord, facts: CredentialFacts, t: TFu
     { key: 'select' as const, icon: <CheckSquareOutlined />, label: t('omc.fleet_action_select'), disabled: facts.isBusy || !canFile },
     { key: 'edit' as const, icon: <EditOutlined />, label: t('omc.fleet_action_configure'), disabled: facts.isBusy || !canFile },
     { key: 'models' as const, icon: <AppstoreOutlined />, label: t('af.models_btn'), disabled: facts.isBusy || file.runtime_only },
-    { key: 'model-rules' as const, icon: <StopOutlined />, label: t('af.rules_disable_models'), disabled: facts.isBusy },
+    { key: 'model-rules' as const, icon: <StopOutlined />, label: t('af.rules_disable_models'), disabled: facts.isBusy || !record.canEditFile },
     { key: 'rename' as const, icon: <RenameOutlined />, label: t('af.rename'), disabled: facts.isBusy || !facts.canRename },
     { key: 'reauth' as const, icon: <LoginOutlined />, label: t('omc.reauthenticate'), disabled: facts.isBusy || !record.canEditFile, hidden: !record.authorizationProviderId },
     { key: 'clear-cooldown' as const, icon: <TimerResetOutlined />, label: t('quota.clear_cooldown'), disabled: facts.isBusy || !record.canClearCooldown, hidden: !record.canClearCooldown },
@@ -610,7 +609,7 @@ function useRunAction(record: OAuthWorkspaceRecord, actions: CredentialActions, 
       case 'select': actions.onSelect([record], true); break;
       case 'edit': actions.onOpen(record, 'configuration'); break;
       case 'models': actions.onOpen(record, 'models'); break;
-      case 'model-rules': actions.onOpenModelRules(record); break;
+      case 'model-rules': actions.onOpen(record, 'excluded'); break;
       case 'rename': onRename(); break;
       case 'reauth': actions.onReauthenticate(record); break;
       case 'clear-cooldown': actions.onClearCooldown(record); break;
@@ -664,7 +663,11 @@ export function CredentialMenu({ record, facts, actions, onRename, hasRefresh = 
             </Tooltip>
           }
         />
-        <DropdownMenuContent placement="bottomRight" onClick={(event) => event.stopPropagation()}>
+        <DropdownMenuContent
+          placement="bottomRight"
+          className="max-h-[min(420px,var(--available-height))] overscroll-contain"
+          onClick={(event) => event.stopPropagation()}
+        >
           {groups.map((group, groupIndex) => (
             <React.Fragment key={group[0]?.key ?? groupIndex}>
               {groupIndex > 0 && <DropdownMenuSeparator />}

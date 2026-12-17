@@ -3061,7 +3061,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Update editable credential fields (priority, weight, prefix, proxy, aliases, OpenAPI overrides) and verify readback.",
+        "description": "Update editable credential fields and verify readback. Send null to reset priority or weight. Custom headers merge by name, with empty values removing individual headers.",
         "consumes": [
           "application/json"
         ],
@@ -15715,7 +15715,7 @@
           "type": "string"
         },
         "headers": {
-          "description": "Headers sets custom HTTP headers keyed by header name; sending null clears the override.",
+          "description": "Headers merges custom request headers by name. Empty values remove individual headers and null clears all.",
           "type": "object",
           "additionalProperties": {
             "type": "string"
@@ -23432,6 +23432,13 @@
         },
         "expired": {
           "type": "string"
+        },
+        "header_names": {
+          "description": "Only names are sent to the editor. Values stay on the server for PATCH verification.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "http_to_websockets": {
           "type": "boolean"

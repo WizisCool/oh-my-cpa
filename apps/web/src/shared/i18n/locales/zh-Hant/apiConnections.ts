@@ -97,7 +97,7 @@ export default {
   "pro.field_priority": "優先順序",
   "pro.section_keys": "API 金鑰條目",
   "pro.add_key_entry": "新增金鑰條目",
-  "pro.section_headers": "請求頭",
+  "pro.section_headers": "自訂請求標頭",
   "pro.add_header_entry": "新增請求頭",
   "pro.section_models": "自定義模型",
   "pro.add_model_entry": "新增模型",

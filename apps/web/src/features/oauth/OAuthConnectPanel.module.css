@@ -12,31 +12,10 @@
   container: oauthconnect / inline-size;
 }
 
-.field-heading {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 20px;
-}
-
-.field-label {
-  display: block;
-  color: var(--fg-2);
-  font-size: var(--text-caption);
-  font-weight: 500;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .provider-grid-section {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  margin-top: 4px;
 }
 
 .provider-group {
@@ -93,6 +72,7 @@
 }
 
 .tile-title {
+  overflow-wrap: anywhere;
   font-size: var(--text-body);
   font-weight: 600;
   color: var(--fg);
@@ -139,10 +119,15 @@
 }
 
 .connect-desc {
-  margin: 4px 0 0;
+  margin: 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-caption);
   color: var(--fg-2);
   line-height: var(--leading-normal);
+}
+
+.connect-copy .connect-desc {
+  margin-top: 4px;
 }
 
 .scope-summary {
@@ -170,18 +155,16 @@
 
 .connect-actions {
   display: flex;
-  justify-content: flex-end;
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .session-panel {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  border-top: 1px solid var(--border-soft);
-  padding-top: 14px;
 }
 
 .step-card {
@@ -203,6 +186,7 @@
 
 .step-number {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: 20px;
@@ -234,64 +218,48 @@
   line-height: var(--leading-normal);
 }
 
-.auth-url-actions {
+.step-row {
   display: flex;
   gap: 8px;
+  align-items: flex-start;
+  justify-content: flex-end;
+}
+
+.step-row > button {
+  flex: none;
+}
+
+.copy-value {
+  display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
-  flex-wrap: wrap;
-}
-
-.auth-url-box {
-  border: 0;
-  display: flex;
-  flex-direction: column;
+  justify-content: space-between;
   gap: 8px;
-  box-shadow: var(--shadow-edge);
-  border-radius: var(--radius-lg);
-  padding: 10px;
-  background: var(--hover-inset);
+  padding: 2px 2px 2px 10px;
+  border-radius: var(--radius-md);
+  background: var(--thread-field);
+  box-shadow: var(--shadow-well);
 }
 
-.url-textarea {
+.copy-value code {
   font-family: var(--font-mono);
+  cursor: default;
+  user-select: all;
+}
+
+.auth-url {
   font-size: var(--text-caption);
-}
-
-.callback-actions {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-top: 4px;
-}
-
-.device-code-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin: 4px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .device-code {
-  border: 0;
-  max-width: 100%;
   overflow-wrap: anywhere;
-  font-family: var(--font-mono);
-  font-size: var(--text-heading);
+  font-size: var(--text-title);
   font-weight: 500;
   letter-spacing: var(--tracking-wide);
-  padding: 6px 12px;
-  box-shadow: var(--shadow-edge);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--fg);
-}
-
-.device-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 4px;
 }
 
 .session-status-card {
@@ -300,17 +268,20 @@
   border-radius: var(--radius-lg);
   background: var(--surface);
   padding: 12px 14px;
+  overflow-wrap: anywhere;
 }
 
-.status-waiting-box {
+.status-waiting-box,
+.status-success-box {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
 }
 
-.waiting-copy {
-  flex: 1;
+.waiting-copy,
+.success-copy {
+  flex: 1 1 180px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -323,11 +294,6 @@
   color: var(--fg);
 }
 
-.waiting-desc {
-  font-size: var(--text-caption);
-  color: var(--muted);
-}
-
 /* A status read that failed before CPA answered: the attempt is still waiting, so the
    note is attached to that state rather than replacing it. */
 .waiting-note {
@@ -335,25 +301,10 @@
   color: var(--warn);
 }
 
-.status-success-box {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
 .success-icon {
   font-size: var(--text-heading);
   color: var(--success);
   flex: none;
-}
-
-.success-copy {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .success-title {
@@ -367,62 +318,36 @@
   color: var(--fg-2);
 }
 
-.success-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-top: 4px;
-}
-
+.status-warning-box,
 .status-error-box {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.error-title-row {
-  display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.error-icon {
-  color: var(--danger);
-}
-
-.error-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.error-title {
   font-size: var(--text-body);
-  font-weight: 600;
   color: var(--danger);
 }
 
-.error-desc {
-  font-size: var(--text-caption);
-  color: var(--danger);
+.status-warning-box {
+  color: var(--warn);
 }
 
-@media (max-width: 640px) {
+@container oauthconnect (max-width: 560px) {
+  .step-row,
   .connect-actions {
-    /* The action that finishes the sign-in lands under the thumb, with the secondary
-       route above it, rather than wrapping into a ragged row. */
-    flex-direction: column-reverse;
+    flex-direction: column;
     flex-wrap: nowrap;
     align-items: stretch;
   }
 
-  .connect-actions > * {
+  .copy-value {
+    flex: none;
+  }
+
+  .connect-actions,
+  .status-waiting-box > button {
     width: 100%;
   }
-}
 
-@container oauthconnect (max-width: 560px) {
   .provider-grid {
     grid-template-columns: 1fr;
   }

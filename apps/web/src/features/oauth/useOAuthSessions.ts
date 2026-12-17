@@ -333,13 +333,10 @@ export function useOAuthSessions(
     delete statusReadFailuresRef.current[providerId];
     const generation = (generationRef.current[providerId] ?? 0) + 1;
     generationRef.current[providerId] = generation;
-    updateProviderState(providerId, {
-      ...emptySession(),
-      recoveryTarget: target,
-      status: 'starting',
-      starting: true,
-      requiresProxyReentry: false,
-    });
+    setStates((previous) => ({
+      ...previous,
+      [providerId]: { ...emptySession(), recoveryTarget: target, status: 'starting', starting: true },
+    }));
 
     try {
       const response = await api.startOAuthFlow(providerId, proxyUrl, target);
@@ -422,7 +419,7 @@ export function useOAuthSessions(
   }, [cancelAttempt, states, t, toast]);
 
   const setCallbackUrl = React.useCallback((providerId: string, value: string) => {
-    updateProviderState(providerId, { callbackUrl: value });
+    updateProviderState(providerId, { callbackUrl: value, callbackStatus: undefined, callbackError: undefined });
   }, [updateProviderState]);
 
   const submitCallback = React.useCallback(async (providerId: string) => {
@@ -432,7 +429,7 @@ export function useOAuthSessions(
     const current = states[providerId] ?? emptySession();
     const rawInput = current.callbackUrl.trim();
     if (!rawInput) {
-      toast.warning(t('oauth.callback_required'));
+      toast.warning(t(rules.errorKeys.hintKey ?? 'oauth.callback_required'));
       return;
     }
     const callbackError = rules.validate?.(rawInput, current.state);

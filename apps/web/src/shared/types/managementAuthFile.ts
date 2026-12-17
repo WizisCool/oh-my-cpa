@@ -104,6 +104,8 @@ export interface ManagementAuthFileSafeFields {
   weight?: number;
   prefix?: string;
   proxy_url?: string;
+  /** Existing request headers can be replaced or removed without reading their values. */
+  header_names?: string[];
   expired?: string;
   disable_cooling: boolean;
   websockets: boolean;

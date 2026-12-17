@@ -69,6 +69,7 @@ test('the order of rules is part of the policy', () => {
 
 test('a retry count outside the server bound and an unfinished rule are problems', () => {
   assert.equal(credentialPolicyProblem(EMPTY_CREDENTIAL_POLICY_DRAFT), null);
+  assert.deepEqual(credentialPolicyProblem({ ...EMPTY_CREDENTIAL_POLICY_DRAFT, requestRetry: undefined }), { kind: 'retry' });
   assert.equal(credentialPolicyProblem({ requestRetry: 100, errorRules: [], modelAliases: [] }), null);
   assert.deepEqual(credentialPolicyProblem({ requestRetry: 101, errorRules: [], modelAliases: [] }), { kind: 'retry' });
   assert.deepEqual(credentialPolicyProblem({ requestRetry: -1, errorRules: [], modelAliases: [] }), { kind: 'retry' });

@@ -15,7 +15,15 @@
 
 .search {
   grid-area: search;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
+}
+
+.search [data-slot='checkbox-label'] {
+  flex: none;
+  white-space: nowrap;
 }
 
 .health {
@@ -129,41 +137,21 @@
 .pip-stale { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
 .pip-disabled { background: color-mix(in srgb, var(--fg) 25%, transparent); }
 
-.sort-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-width: 160px;
-}
-
 .filters {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: 240px;
-  padding: 4px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 12px;
+  min-width: 0;
 }
 
-.filter-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.filter-field :global([data-slot='combobox-trigger']),
-.filter-field :global([data-slot='select-trigger']) {
+.filters [data-slot='select-trigger'] {
   width: 100%;
 }
 
-.filter-label {
-  color: var(--muted);
+.filters label {
+  color: var(--fg-2);
   font-size: var(--text-caption);
-}
-
-.filter-reset {
-  align-self: flex-start;
-  margin-left: -7px;
 }
 
 /* Narrow: the search shares its line with what narrows and orders the list; the verdicts share
@@ -207,6 +195,14 @@
   .health {
     flex: 1 1 0;
     min-width: 0;
+  }
+
+  .search [data-slot='checkbox-label'] {
+    max-width: 94px;
+    min-height: 32px;
+    font-size: var(--text-caption);
+    line-height: var(--leading-tight);
+    white-space: normal;
   }
 
   /* The break is a line of its own, so the second line takes its spacing as a margin, not a gap. */

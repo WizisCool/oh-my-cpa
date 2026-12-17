@@ -20,8 +20,8 @@ import {
  * keeps an empty retry count and empty lists as "inherit" rather than as values.
  */
 export interface CredentialPolicyDraft {
-  /** Null inherits the retry count. */
-  requestRetry: number | null;
+  /** Null inherits the retry count. Undefined is an unfinished custom entry. */
+  requestRetry: number | null | undefined;
   errorRules: ErrorRuleDraft[];
   /** The credential's own aliases, resolved before its provider's. */
   modelAliases: ManagementOAuthModelAliasDraft[];
@@ -53,7 +53,7 @@ export type CredentialPolicyProblem =
 
 export function credentialPolicyProblem(draft: CredentialPolicyDraft): CredentialPolicyProblem | null {
   const retry = draft.requestRetry;
-  if (retry !== null && (!Number.isSafeInteger(retry) || retry < 0 || retry > MAX_CREDENTIAL_REQUEST_RETRY)) {
+  if (retry !== null && (retry === undefined || !Number.isSafeInteger(retry) || retry < 0 || retry > MAX_CREDENTIAL_REQUEST_RETRY)) {
     return { kind: 'retry' };
   }
   const ruleProblem = firstErrorRuleProblem(draft.errorRules);

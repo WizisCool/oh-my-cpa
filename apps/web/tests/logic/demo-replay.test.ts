@@ -28,6 +28,8 @@ import {
 import { readDemoConversation, resetDemoConversation, writeDemoQuestion } from '../../src/features/demo/session.ts';
 import { applyEvent } from '../../src/features/playground/state.ts';
 import type { ChatRequest, StreamEvent, Turn } from '../../src/features/playground/state.ts';
+import { canonicalDisplayProviderKey } from '../../src/shared/types/credentialIdentity.ts';
+import type { ManagementAuthFilesResponse } from '../../src/shared/types/managementAuthFile.ts';
 
 const instant = async () => {};
 const QUESTION = agentRecording.turn.user;
@@ -477,6 +479,27 @@ test('demo sandbox isolates provider, api key, routing, and reset state', async 
   const authListRes = await interceptDemoRequest('/management/auth-files', { method: 'GET' }, fetchBaseline);
   const authListText = await authListRes!.text();
   assert.ok(!authListText.includes('demo-test-tok') && !authListText.includes('demo-test-pk-body'));
+  const { files } = JSON.parse(authListText) as ManagementAuthFilesResponse;
+  const connected = files.find((file) => file.name.startsWith('codex-sandbox-'));
+  assert.ok(connected);
+  assert.equal(canonicalDisplayProviderKey(connected), 'codex');
+
+  baselineFixtures['/management/auth-files/safe-fields'] = {
+    name: 'antigravity-studio.json', priority: 10, header_names: ['X-Keep', 'X-Remove'],
+  };
+  const headerRes = await interceptDemoRequest(
+    '/management/auth-files/fields',
+    { method: 'PATCH', body: JSON.stringify({
+      name: 'antigravity-studio.json', headers: { 'X-Remove': '', 'X-Route': 'private-route' },
+      proxy_url: 'socks5h://demo:private-pass@proxy.example.test:1080?token=private-query',
+    }) },
+    fetchBaseline,
+  );
+  const headerReadback = await headerRes!.json() as { fields: { priority: number; header_names: string[]; proxy_url: string } };
+  assert.deepEqual(headerReadback.fields.header_names, ['X-Keep', 'X-Route']);
+  assert.equal(headerReadback.fields.priority, 10);
+  assert.equal(headerReadback.fields.proxy_url, 'socks5h://%5Bredacted%5D@proxy.example.test:1080');
+  assert.ok(!JSON.stringify(headerReadback).includes('private-route'));
 
   // Database backup automation strips passphrases/options and export job has kind=export & state=ready
   const autoSaveRes = await interceptDemoRequest(

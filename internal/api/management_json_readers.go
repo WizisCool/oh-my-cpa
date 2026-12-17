@@ -28,15 +28,6 @@ func boolValue(value any) bool {
 	return flag
 }
 
-func firstBool(source map[string]any, keys ...string) bool {
-	for _, key := range keys {
-		if value, ok := source[key]; ok {
-			return boolValue(value)
-		}
-	}
-	return false
-}
-
 // parseCredentialBool matches CPA's ParseCredentialBool: native booleans and
 // trimmed strconv.ParseBool strings are accepted; other values report invalid.
 func parseCredentialBool(value any) (bool, bool) {
