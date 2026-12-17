@@ -420,9 +420,11 @@ func TestScopedPluginRouteValidationAndHeaderForwarding(t *testing.T) {
 		switch request.URL.Path {
 		case "/v8/management/config/config-version":
 			_, _ = writer.Write([]byte("8"))
-		case "/v8/management/config.yaml", "/v0/management/config.yaml":
+		case "/v8/management/config.yaml":
+			const rawYAML = "config-version: 8\n"
 			writer.Header().Set("Content-Type", "application/yaml")
-			_, _ = writer.Write([]byte("config-version: 8\n"))
+			writer.Header().Set("ETag", storedConfigVersion(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
 		default:
 			forwarded = append(forwarded, struct{ path, gen, sha string }{
 				path: request.URL.Path,
