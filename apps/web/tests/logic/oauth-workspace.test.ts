@@ -404,6 +404,10 @@ test('credential facts: one verdict with its cause, and everything else that nee
   const truncatedJsonProblem = factsOf({ status: 'error', status_message: '{ "error": { "code": 429, "messag' });
   assert.equal(truncatedJsonProblem.verdict.cause, 'Rate limited');
   assert.equal(truncatedJsonProblem.verdict.raw, '{ "error": { "code": 429, "messag');
+  // Inherited Object.prototype property names never resolve through the reason map.
+  const protoWord = factsOf({ status: 'error', status_message: 'constructor' });
+  assert.equal(protoWord.verdict.cause, 'constructor');
+  assert.equal(protoWord.verdict.raw, undefined);
   const switchedOff = factsOf({ disabled: true, status_message: 'disabled (invalid grant)' });
   assert.deepEqual(told(switchedOff), { state: 'Disabled', cause: 'Authorization invalid', fix: undefined, notices: [] });
   assert.equal(switchedOff.verdict.raw, 'disabled (invalid grant)');
@@ -433,33 +437,56 @@ test('credential facts: one verdict with its cause, and everything else that nee
   assert.deepEqual(told(spentGroup), { state: 'Normal', cause: null, fix: undefined, notices: ['pool-exhausted'] });
   assert.equal(spentGroup.notices[0].isPassing, true);
   assert.deepEqual(spentGroup.notices[0].facts?.map((fact) => fact.key), ['recover']);
-  // A credential that is off stays quiet: readings, SIWC rebinding, warmup issues and renewal retries do
-  // not clutter a disabled row (only structural filename collisions remain).
+  // When no remaining pool is known to serve, keep the partial-exhaustion warning on the verdict itself.
+  const spentUnknownPeer = factsOf({ type: 'antigravity', provider: 'antigravity' }, {
+    type: 'antigravity', provider: 'antigravity', status: 'warning', exhausted_pools: ['Claude and GPT models'],
+    windows: [
+      { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5, remaining_percent: 0, reset_at_ms: nowMS + 3_600_000 },
+      { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5 },
+    ],
+  });
+  assert.equal(spentUnknownPeer.verdict.status.tone, 'warn');
+  assert.equal(spentUnknownPeer.verdict.status.labelKey, 'quota.status_partial_exhausted');
+  assert.deepEqual(spentUnknownPeer.notices, []);
+  // A credential that is off stays quiet on list/card rows and filters, while its drawer retains full subsystem conditions.
   const disabledNoisySources: Partial<CredentialActions> = {
     siwcBadge: () => 'rebind',
     warmup: () => ({ state: 'failed', hasIssue: true, tasks: [{ task: { enabled: true }, latest: { outcome: 'failed', message: 'HTTP 401' } }] }) as unknown as CredentialWarmup,
   };
-  assert.deepEqual(
-    factsOf(
-      { disabled: true, status_message: 'disabled (invalid grant)', renewal_state: 'retry_scheduled' },
-      { status: 'cooldown', last_refresh: failedRefresh, plan: { subscription_active: false }, model_cooldowns: [{ is_active: true, model: 'gpt-5.4' }] } as Partial<QuotaItem>,
-      disabledNoisySources,
-    ).notices,
-    [],
+  const disabledWithSubsystems = factsOf(
+    { disabled: true, status_message: 'disabled (invalid grant)', renewal_state: 'retry_scheduled' },
+    { status: 'cooldown', last_refresh: failedRefresh, plan: { subscription_active: false }, reset_grants_error: 'rate_limited', model_cooldowns: [{ is_active: true, model: 'gpt-5.4' }] } as Partial<QuotaItem>,
+    disabledNoisySources,
   );
-  // Plan labels omit exact provider echoes and trim redundant leading provider prefixes.
+  assert.deepEqual(disabledWithSubsystems.notices, []);
+  assert.ok(disabledWithSubsystems.drawerNotices.some((notice) => notice.id === 'siwc-rebind'));
+  assert.ok(disabledWithSubsystems.drawerNotices.some((notice) => notice.id === 'reset-read-failed'));
+  // Plan labels omit exact provider echoes and trim redundant leading provider prefixes (including spaced separators).
   assert.equal(planLabelForProvider('Google AI Ultra', 'google-ultra', 'Google AI Ultra'), undefined);
   assert.equal(planLabelForProvider('Claude Pro', 'claude', 'Claude'), 'Pro');
+  assert.equal(planLabelForProvider('Claude - Pro', 'claude', 'Claude'), 'Pro');
+  assert.equal(planLabelForProvider('Claude: Pro', 'claude', 'Claude'), 'Pro');
   assert.equal(planLabelForProvider('Claude Max 20x', 'claude', 'Claude'), 'Max 20x');
   assert.equal(planLabelForProvider('Claude-3', 'claude', 'Claude'), 'Claude-3');
   assert.equal(planLabelForProvider('Ultra Lite', 'antigravity', 'Antigravity'), 'Ultra Lite');
-  // Display-only buckets never dictate quota recovery timing.
+  // Display-only buckets and unexhausted low-fraction pools never dictate quota recovery timing.
   assert.equal(
     quotaRecoveryAtMS({
       provider: 'workbuddy',
       windows: [
         { id: 'total', label: 'Total credits', scope: 'group', remaining_percent: 0, reset_at_ms: nowMS + 7_200_000 },
         { id: 'base', label: 'Credits', scope: 'group', remaining_percent: 0, reset_at_ms: nowMS + 14_400_000, is_display_only: true },
+      ],
+    }),
+    nowMS + 7_200_000,
+  );
+  assert.equal(
+    quotaRecoveryAtMS({
+      type: 'antigravity',
+      provider: 'antigravity',
+      windows: [
+        { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', scope: 'group', remaining_percent: 0, reset_at_ms: nowMS + 7_200_000 },
+        { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', scope: 'group', remaining_percent: 0.4, reset_at_ms: nowMS + 600_000 },
       ],
     }),
     nowMS + 7_200_000,

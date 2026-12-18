@@ -274,11 +274,11 @@ export function quotaExhaustedPoolsOf(
   return quotaPartialExhaustionOf(item, policies).exhaustedPools;
 }
 
-/** A gating window counts as spent at the share the console prints as 0%; display-only buckets never gate recovery. */
+/** A gating window counts as spent under the same `<= 0` threshold as `evaluateQuotaWindows`. */
 function isSpentWindow(window: QuotaWindow): boolean {
   if (window.is_display_only) return false;
   const remaining = windowRemainingShare(window);
-  return remaining != null && Math.round(remaining) <= 0;
+  return remaining != null && remaining <= 0;
 }
 
 /**
@@ -293,12 +293,14 @@ export function quotaRecoveryAtMS(
 ): number | undefined {
   const policy = resolveQuotaEvaluationPolicy(item);
   if (policy.mode === 'independent_pools' && (item.windows?.length ?? 0) > 0) {
+    const evaluation = evaluateQuotaWindows(item, [policy]);
+    if (evaluation.exhaustedPoolKeys.size === 0) return undefined;
     const resolver = policy.poolOf ?? groupScopeQuotaPool;
     const byPool = new Map<string, { resets: number[]; hasMissingReset: boolean }>();
     for (const window of item.windows) {
       if (!isSpentWindow(window)) continue;
       const poolKey = resolver(window).key;
-      if (!poolKey) continue;
+      if (!poolKey || !evaluation.exhaustedPoolKeys.has(poolKey)) continue;
       const entry = byPool.get(poolKey) ?? { resets: [], hasMissingReset: false };
       byPool.set(poolKey, entry);
       if (window.reset_at_ms) entry.resets.push(window.reset_at_ms);

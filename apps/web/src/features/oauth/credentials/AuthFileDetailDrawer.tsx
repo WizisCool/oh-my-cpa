@@ -662,7 +662,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const hasReason = Boolean(reason || verdict?.link || (verdict?.fix && verdict.fix !== 'refresh'));
   const conditions = facts ? [
     ...(verdict && hasReason ? [{ ...verdict, title: reason ?? verdict.title, details }] : []),
-    ...facts.notices,
+    ...facts.drawerNotices,
   ] : [];
   const handleFix = (fix: CredentialFix) => {
     if (fix === 'renewal') setActiveSection('renewal');

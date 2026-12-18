@@ -2,6 +2,7 @@ import { applyKeyOrder } from '../../shared/types/displayOrder';
 import type { MessageKey } from '../../shared/i18n/catalog';
 import { PRIMARY_CREDENTIAL_PROVIDERS } from '../../shared/types/credentialProviders';
 import type { QuotaWindow } from '../../shared/types/quota';
+import { quotaPartialExhaustionOf } from '../../shared/types/quotaPolicy';
 import {
   formatQuotaDuration,
   inferQuotaWindowKind,
@@ -262,8 +263,15 @@ export function credentialStatusOf(record: OAuthWorkspaceRecord, isDisabled: boo
     case 'error': return status('warn', 'omc.status_read_failed', { canRefreshFix: true });
     case 'stale': return status('neutral', 'quota.status_stale', { canRefreshFix: true });
     case 'loading': return status('accent', 'common.loading');
-    // A spent model group leaves the others serving, so it is a notice, not the credential's state.
-    default: return status('success', 'quota.status_normal');
+    default: {
+      // A spent model group stays a passing notice only while another pool is known to serve;
+      // when peer-pool capacity is unknown, preserve the uncertainty on the verdict itself.
+      const partial = quotaPartialExhaustionOf(record.quota);
+      if (partial.exhaustedPools.length > 0 && !partial.hasKnownAvailable) {
+        return status('warn', 'quota.status_partial_exhausted');
+      }
+      return status('success', 'quota.status_normal');
+    }
   }
 }
 

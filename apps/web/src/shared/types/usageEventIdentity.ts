@@ -121,9 +121,14 @@ function matchesArchivedFileName(archivedName: string, rawResourceName: string):
  * matching template filenames take the archived masked filename directly and any other
  * address-shaped token is masked in place.
  */
-export function maskCredentialIdentities(text: string, file: CredentialFile | null | undefined): string {
+export function maskCredentialIdentities(
+  text: string,
+  file: CredentialFile | null | undefined,
+  options?: { maskAllIdentities?: boolean },
+): string {
+  const maskAll = options?.maskAllIdentities === true;
   const maskedByLive = credentialIdentities(file).reduce(
-    (masked, identity) => (shouldMaskCredentialAccount(identity, file) ? maskAccountIn(masked, identity) : masked),
+    (masked, identity) => (maskAll || shouldMaskCredentialAccount(identity, file) ? maskAccountIn(masked, identity) : masked),
     text,
   );
   if (!file?.is_archived) return maskedByLive;

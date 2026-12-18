@@ -659,6 +659,7 @@ describe('credential list row', () => {
     const claudeItem = quota('claude-grants-row', [quotaWindow('five_hour', 50, 2)], {
       type: 'claude',
       provider: 'claude',
+      reset_grants_error: 'rate_limited',
       reset_grants: [
         { id: 'grant-later', label: 'Monthly', resets_total: 2, resets_left: 2, ends_at_ms: NOW_MS + 9 * 24 * HOUR_MS },
         { id: 'grant-soon', label: 'Weekly', resets_total: 2, resets_left: 1, ends_at_ms: NOW_MS + 2 * 24 * HOUR_MS },
@@ -730,8 +731,10 @@ describe('credential list row', () => {
     const claudeGrantRows = Array.from(cardView.container.querySelectorAll<HTMLElement>('[data-card-reset-grant]'));
     expect(claudeGrantRows.map((row) => row.getAttribute('data-card-reset-grant'))).toEqual(['grant-soon', 'grant-later']);
 
-    // Resets a card lists in full are not counted by a mark as well, and a failed read is a notice there too.
+    // Resets a card lists in full are not counted by a mark as well, a failed read beside retained
+    // grants stays visible on the card, and a failed read with no retained grants is a notice.
     expect(cardView.container.querySelector('[data-quota-credits]')).toBeNull();
+    expect(cardView.container.querySelector('[data-quota-reset-error]')?.textContent).toContain('rate limited');
     expect(within(cardView.container).getByRole('button', { name: /Reset info unavailable/i })).toBeTruthy();
     cardView.unmount();
   });
@@ -2460,8 +2463,10 @@ describe('dashboard model panels and heatmap alignment states', () => {
         />
       </MemoryRouter>,
     );
-    fireEvent.click(screen.getByTestId('oauth-credential-notice'));
-    const unknown = await screen.findByTestId('oauth-credential-notices');
+    expect(screen.queryByText('Normal')).toBeNull();
+    expect(screen.getByText('Partially exhausted')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('oauth-credential-verdict'));
+    const unknown = await screen.findByTestId('oauth-credential-verdict-detail');
     expect(unknown.textContent).toContain('remaining capacity for other model groups is unknown');
   });
 });

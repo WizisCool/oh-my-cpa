@@ -129,6 +129,8 @@ export interface CredentialFacts {
   isDisabled: boolean;
   verdict: CredentialVerdict;
   notices: readonly CredentialNotice[];
+  /** Full subsystem notices for the detail drawer, including operational entries suppressed on disabled rows. */
+  drawerNotices: readonly CredentialNotice[];
   /** Why there is no reading to draw, when the credential knows. */
   missingQuotaReason: string | null;
   /** The credential's limits, a family to a line, as the quota tracks draw them. */
@@ -163,24 +165,24 @@ interface NoticeContext {
   t: TFunc;
 }
 
-const STATUS_REASON_KEYS: Record<string, MessageKey> = {
-  invalid_grant: 'af.reason_invalid_grant',
-  token_revoked: 'af.reason_token_revoked',
-  token_expired: 'af.reason_token_expired',
-  refresh_token_expired: 'af.reason_token_expired',
-  refresh_token_invalidated: 'af.reason_invalid_grant',
-  refresh_token_reused: 'af.reason_invalid_grant',
-  invalid_refresh_token: 'af.reason_invalid_grant',
-  rate_limited: 'af.reason_rate_limited',
-  resource_exhausted: 'af.reason_rate_limited',
-  http_429: 'af.reason_rate_limited',
-  tos_violation: 'af.reason_tos_violation',
-  account_on_hold: 'af.reason_account_on_hold',
-};
+const STATUS_REASON_KEYS: ReadonlyMap<string, MessageKey> = new Map<string, MessageKey>([
+  ['invalid_grant', 'af.reason_invalid_grant'],
+  ['token_revoked', 'af.reason_token_revoked'],
+  ['token_expired', 'af.reason_token_expired'],
+  ['refresh_token_expired', 'af.reason_token_expired'],
+  ['refresh_token_invalidated', 'af.reason_invalid_grant'],
+  ['refresh_token_reused', 'af.reason_invalid_grant'],
+  ['invalid_refresh_token', 'af.reason_invalid_grant'],
+  ['rate_limited', 'af.reason_rate_limited'],
+  ['resource_exhausted', 'af.reason_rate_limited'],
+  ['http_429', 'af.reason_rate_limited'],
+  ['tos_violation', 'af.reason_tos_violation'],
+  ['account_on_hold', 'af.reason_account_on_hold'],
+]);
 
 function localizeStatusCause(cause: string, t: TFunc): string {
   const key = cause.trim().toLowerCase().replace(/[\s-]+/g, '_');
-  const messageKey = STATUS_REASON_KEYS[key];
+  const messageKey = STATUS_REASON_KEYS.get(key);
   return messageKey ? t(messageKey) : cause;
 }
 
@@ -337,7 +339,8 @@ const NOTICES: readonly NoticeEntry[] = [
     id: 'pool-exhausted',
     name: (t) => t('quota.status_partial_exhausted'),
     isPassing: true,
-    read: ({ record: { quota }, nowMS, t }) => {
+    read: ({ record: { quota }, status, nowMS, t }) => {
+      if (status.labelKey === 'quota.status_partial_exhausted') return null;
       const { exhaustedPools, hasKnownAvailable } = quotaPartialExhaustionOf(quota);
       if (!quota || exhaustedPools.length === 0) return null;
       const recoverAt = quotaRecoveryAtMS(quota);
@@ -425,6 +428,18 @@ function verdictReading(context: NoticeContext): VerdictReading {
         facts: cause && recoverAt ? [{ key: 'recover', label: t('quota.recover_at'), value: formatTimeWithCountdown(recoverAt, nowMS, t) }] : undefined,
       };
     },
+    'quota.status_partial_exhausted': () => {
+      const { exhaustedPools, hasKnownAvailable } = quotaPartialExhaustionOf(quota);
+      const recoverAt = quota ? quotaRecoveryAtMS(quota) : undefined;
+      const cause = recovers(recoverAt);
+      return {
+        cause,
+        details: exhaustedPools.length > 0
+          ? [t(hasKnownAvailable ? 'quota.partial_exhausted_desc' : 'quota.partial_exhausted_unknown_desc', { pools: exhaustedPools.join(', ') })]
+          : [],
+        facts: recoverAt ? [{ key: 'recover', label: t('quota.recover_at'), value: formatTimeWithCountdown(recoverAt, nowMS, t) }] : undefined,
+      };
+    },
     'omc.status_read_failed': () => ({
       cause: quota?.last_refresh ? formatObservedAgo(quota.last_refresh.attempted_at_ms, nowMS, t) : null,
       details: failure ? [failure] : [],
@@ -477,13 +492,18 @@ function noticeContext(record: OAuthWorkspaceRecord, actions: NoticeSources, now
   };
 }
 
-function noticesIn(context: NoticeContext): CredentialNotice[] {
+function collectNotices(context: NoticeContext): { notices: CredentialNotice[]; drawerNotices: CredentialNotice[] } {
   const isOff = isAuthFileDisabled(context.record.file);
-  return NOTICES.flatMap(({ id, name, isPassing = false, isWhileDisabled = false, read }) => {
-    if (isOff && !isWhileDisabled) return [];
+  const notices: CredentialNotice[] = [];
+  const drawerNotices: CredentialNotice[] = [];
+  for (const { id, name, isPassing = false, isWhileDisabled = false, read } of NOTICES) {
     const condition = read(context);
-    return condition ? [{ ...condition, id, isPassing, title: condition.title ?? name(context.t) }] : [];
-  });
+    if (!condition) continue;
+    const notice: CredentialNotice = { ...condition, id, isPassing, title: condition.title ?? name(context.t) };
+    drawerNotices.push(notice);
+    if (!isOff || isWhileDisabled) notices.push(notice);
+  }
+  return { notices, drawerNotices };
 }
 
 /** What the notices read beyond the record itself. */
@@ -497,7 +517,7 @@ function metricsBesideReadings(metrics: QuotaMetric[], lines: readonly QuotaLine
 
 /** The notices a credential carries, by id, for finding credentials by one. */
 export function credentialNoticeIds(record: OAuthWorkspaceRecord, sources: NoticeSources, nowMS: number, t: TFunc): CredentialNoticeId[] {
-  return noticesIn(noticeContext(record, sources, nowMS, t)).map((notice) => notice.id);
+  return collectNotices(noticeContext(record, sources, nowMS, t)).notices.map((notice) => notice.id);
 }
 
 /** Every notice there is under its name, in the order the rows rank them. */
@@ -521,6 +541,7 @@ export function credentialFacts(record: OAuthWorkspaceRecord, actions: Credentia
   const isRestricted = isAccountRestricted(file);
   const accountLabel = account ? formatCredentialAccount(account, file, record.displayProvider) : '';
   const quotaLines = quotaLinesOf(record);
+  const { notices, drawerNotices } = collectNotices(context);
   return {
     displayName,
     account,
@@ -529,7 +550,8 @@ export function credentialFacts(record: OAuthWorkspaceRecord, actions: Credentia
     headline: displayName || (!account ? identity.primary : accountLabel !== ACCOUNT_MASK ? accountLabel : maskAccountIn(file.name, account)),
     isDisabled,
     verdict,
-    notices: noticesIn(context),
+    notices,
+    drawerNotices,
     missingQuotaReason: failure ?? verdict.details[0] ?? null,
     quotaLines,
     quotaMetrics: metricsBesideReadings(record.quota?.plan?.metrics ?? [], quotaLines),

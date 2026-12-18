@@ -211,7 +211,7 @@ function CredentialVerdictLabel({ record, facts, actions, nowMS }: RecordSignalP
       </Tooltip>
     );
   }
-  if (fix || link || raw) {
+  if (fix || link || raw || status.labelKey === 'quota.status_partial_exhausted') {
     return (
       <ConditionPopover
         record={record}

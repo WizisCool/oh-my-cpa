@@ -261,5 +261,5 @@ export default {
   "af.reason_token_expired": "Token telah tamat tempoh",
   "af.reason_rate_limited": "Had kadar dicapai",
   "af.reason_tos_violation": "Pelanggaran terma perkhidmatan",
-  "af.reason_account_on_hold": "Akaun digantung sementara",
+  "af.reason_account_on_hold": "Akaun dihadkan",
 } satisfies Translation<typeof source>;

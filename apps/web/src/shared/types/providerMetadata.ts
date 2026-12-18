@@ -111,7 +111,7 @@ export function planLabelForProvider(
     .sort((a, b) => b.length - a.length);
   for (const candidate of candidates) {
     const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const stripped = trimmed.replace(new RegExp(`^${escaped}(?:\\s+|\\s*[:\\-–]\\s+)`, 'i'), '').trim();
+    const stripped = trimmed.replace(new RegExp(`^${escaped}(?:\\s*[:\\-–]\\s+|\\s+)`, 'i'), '').trim();
     if (stripped && stripped !== trimmed) return stripped;
   }
   return trimmed;

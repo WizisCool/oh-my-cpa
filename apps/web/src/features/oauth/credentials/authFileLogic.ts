@@ -155,9 +155,11 @@ function parseJsonErrorFields(raw: string): { sentence: string; code: string } |
  */
 export function summarizeAuthFileStatusMessage(message: string, depth = 0): string {
   const trimmed = message.trim();
-  const match = /(?:^|[:\-–\s])(\[\s*\{|\{)/.exec(trimmed);
-  if (!match) return trimmed;
-  const start = match.index + match[0].length - match[1].length;
+  const match = /(?:^|[:\-–=\s])(\[\s*\{|\{)/.exec(trimmed);
+  const start = match
+    ? match.index + match[0].length - match[1].length
+    : trimmed.indexOf('{');
+  if (start < 0) return trimmed;
   const fields = parseJsonErrorFields(trimmed.slice(start));
   if (!fields) return trimmed;
   let summary = fields.sentence || fields.code;
@@ -166,7 +168,7 @@ export function summarizeAuthFileStatusMessage(message: string, depth = 0): stri
     if (unwrapped) summary = unwrapped;
   }
   if (!summary) return trimmed;
-  const prefix = normalizeSingleLine(trimmed.slice(0, start)).replace(/[:\-–]\s*$/, '').trim();
+  const prefix = normalizeSingleLine(trimmed.slice(0, start)).replace(/[:\-–=]\s*$/, '').trim();
   return prefix ? `${prefix}: ${summary}` : summary;
 }
 

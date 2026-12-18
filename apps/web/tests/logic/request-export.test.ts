@@ -787,6 +787,30 @@ test('request sheet, JSON export, and record log handle file-backed API-key plug
   assert.equal(recordLog.routing.provider_title, 'Z.ai');
   assert.equal(recordLog.routing.credential, 'Work Plan');
 
+  // Diagnostic single-record exports enforce strict masking even for WorkBuddy non-email usernames.
+  const wbCreds = indexCredentialFiles([
+    { name: 'workbuddy-wb42.json', auth_index: 'idx-wb-1', type: 'workbuddy', provider: 'workbuddy', project_id: 'wb42' },
+  ]);
+  const wbEvent = {
+    ...event,
+    provider: 'workbuddy',
+    auth_index: 'idx-wb-1',
+    resource_name: 'workbuddy-wb42.json',
+    source: 'wb42',
+  } as UsageEvent;
+  const wbRecordLog = buildRequestRecordLog({
+    detail: { event: wbEvent },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: wbCreds,
+    pluginLogos,
+    pluginTitles,
+    multiPortalKeys,
+  });
+  assert.equal(wbRecordLog.routing.credential, '•••');
+  assert.equal(wbRecordLog.routing.resource_name, 'workbuddy-•••.json');
+  assert.equal(wbRecordLog.routing.source, '•••');
+
   // Unredacted exports must not leak a newly renamed file's email onto an older resource_name.
   const renamedCreds = indexCredentialFiles([
     { name: 'zai-new.json', auth_index: 'idx-zai-1', type: 'apikey', email: 'new-owner@example.com' },

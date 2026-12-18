@@ -30,7 +30,7 @@ import {
 } from './CredentialParts';
 import { CredentialFeatures, CredentialState } from './CredentialSignals';
 import { ActivitySpark, QuotaLines, QuotaMetrics } from './QuotaGauges';
-import { credentialFacts, type CredentialActions } from './credentialFacts';
+import { credentialFacts, resetReadErrorOf, type CredentialActions } from './credentialFacts';
 import { missingQuotaFallbackKey } from './credentialSections';
 import { activityOf } from './fleetPresentation';
 import { maskedCredentialLabel, type OAuthWorkspaceRecord } from './oauthWorkspaceLogic';
@@ -178,7 +178,9 @@ interface CardReset {
 }
 
 /** The credential's banked resets, soonest to expire first, whichever way its provider banks them. */
-function cardResets({ quota }: OAuthWorkspaceRecord, nowMS: number, t: TFunc): { title: string; rows: CardReset[] } {
+function cardResets(record: OAuthWorkspaceRecord, nowMS: number, t: TFunc): { title: string; rows: CardReset[]; error: string | null } {
+  const { quota } = record;
+  const error = resetReadErrorOf(record, t);
   const credits = quota?.reset_credits;
   if (credits && credits.available_count > 0) {
     return {
@@ -194,6 +196,7 @@ function cardResets({ quota }: OAuthWorkspaceRecord, nowMS: number, t: TFunc): {
           isExpired: expiry.isExpired,
         };
       }),
+      error,
     };
   }
   return {
@@ -205,11 +208,12 @@ function cardResets({ quota }: OAuthWorkspaceRecord, nowMS: number, t: TFunc): {
       value: t('quota.reset_grant_summary', { left: grant.resets_left, total: grant.resets_total }),
       date: grant.ends_at_ms ? formatCountdown(grant.ends_at_ms, nowMS, t) ?? formatShortDateTime(grant.ends_at_ms) : undefined,
     })),
+    error,
   };
 }
 
 /** Each banked reset and when it expires, as plain rows on the card's own ground. */
-function CardResets({ resets: { title, rows }, isMuted }: { resets: { title: string; rows: CardReset[] }; isMuted: boolean }) {
+function CardResets({ resets: { title, rows, error }, isMuted }: { resets: { title: string; rows: CardReset[]; error: string | null }; isMuted: boolean }) {
   const t = useT();
   if (rows.length === 0) return null;
   return (
@@ -232,6 +236,7 @@ function CardResets({ resets: { title, rows }, isMuted }: { resets: { title: str
       {rows.length > CARD_RESET_MAX_ROWS && (
         <span className={styles['resets-title']}>{t('quota.reset_more_count', { n: rows.length - CARD_RESET_MAX_ROWS })}</span>
       )}
+      {error && <span className={styles['resets-error']} data-quota-reset-error="">{error}</span>}
     </div>
   );
 }

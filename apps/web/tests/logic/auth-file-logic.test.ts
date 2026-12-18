@@ -216,6 +216,14 @@ test('Status message summary lifts the sentence out of an upstream JSON error bo
     '429: Quota exceeded',
   );
   assert.equal(
+    summarizeAuthFileStatusMessage('upstream={"message":"Quota exceeded"}'),
+    'upstream: Quota exceeded',
+  );
+  assert.equal(
+    summarizeAuthFileStatusMessage('status [429]: {"error":{"message":"Quota exceeded"}}'),
+    'status [429]: Quota exceeded',
+  );
+  assert.equal(
     summarizeAuthFileStatusMessage('{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}'),
     'RESOURCE_EXHAUSTED',
   );
