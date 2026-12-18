@@ -111,7 +111,7 @@ export default {
   'siwc.menu': 'Liên kết SIWC',
   'siwc.invalid_hint': 'Token đã hết hạn hoặc không hợp lệ; liên kết lại để tiếp tục dùng.',
   'siwc.callback_incomplete': 'URL callback thiếu code hoặc client_id. Đợi trình duyệt chuyển hướng tới 127.0.0.1:1455, rồi sao chép toàn bộ URL từ thanh địa chỉ.',
-  'siwc.badge_unbound': 'chưa liên kết',
+  'siwc.badge_unbound': 'Chưa liên kết',
   'siwc.conflict': 'Xung đột thao tác: có thể một lần liên kết đang chờ hoặc callback đã được gửi. Kiểm tra trạng thái hiện tại.',
   'oauth.providers_title': 'Nhà cung cấp OAuth được hỗ trợ',
   'oauth.group_builtin': 'Tích hợp sẵn',

@@ -485,10 +485,13 @@ one place on every view of the record:
 A condition is told once. What the verdict states is not a notice as well, and a feature in trouble
 keeps its neutral mark while the notice says what is wrong in words. The account's own message and
 its appeal link explain the verdict, whatever it is, so they are its cause and its way out rather
-than a notice beside it. A spent model group leaves the record serving, so it is a notice that
-passes when its window resets, not the verdict. A record that is switched off stays quiet: it drops
-operational notices (readings, cooldowns, warmup, SIWC, renewal retries) and keeps only its state,
-why it is off, and any structural file conflict; its drawer still shows every subsystem in full.
+than a notice beside it — except on runtime-only credentials, whose verdict carries no state and
+whose account message appears as an `account-message` notice. A spent model group leaves the record
+serving, so it is a notice that passes when its window resets, not the verdict (unless peer-pool
+capacity is unknown, in which case the verdict keeps the partial-exhaustion warning). A record that
+is switched off stays quiet: it drops operational notices (readings, cooldowns, warmup, SIWC,
+renewal retries) and keeps only its state, why it is off, and any structural file conflict; its
+drawer still shows every subsystem in full.
 
 The state is drawn on two edges, in the row and in every list of its conditions alike: each line's
 mark (the verdict's pip, each notice's glyph) stands centred in one lane at the edge, and each

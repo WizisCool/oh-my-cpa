@@ -111,7 +111,7 @@ export default {
   'siwc.menu': 'SIWC binding',
   'siwc.invalid_hint': 'Token is expired or invalid; rebind to resume use.',
   'siwc.callback_incomplete': 'The callback URL lacks code or client_id. Wait until the browser has redirected to 127.0.0.1:1455, then copy the complete URL from the address bar.',
-  'siwc.badge_unbound': 'not bound',
+  'siwc.badge_unbound': 'Not bound',
   'siwc.conflict': 'Operation conflict: a binding may be pending or the callback already submitted. Check the current status.',
   'oauth.providers_title': 'Supported OAuth providers',
   'oauth.group_builtin': 'Built-in',

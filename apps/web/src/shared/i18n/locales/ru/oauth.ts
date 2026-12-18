@@ -110,7 +110,7 @@ export default {
   'siwc.menu': 'Привязка SIWC',
   'siwc.invalid_hint': 'Токен истёк или недействителен; привяжите снова для продолжения.',
   'siwc.callback_incomplete': 'В callback URL отсутствуют code или client_id. Подождите, пока браузер перенаправит на 127.0.0.1:1455, затем скопируйте полный URL из адресной строки.',
-  'siwc.badge_unbound': 'не привязан',
+  'siwc.badge_unbound': 'Не привязан',
   'siwc.conflict': 'Конфликт операций: возможна ожидающая привязка или уже отправленный callback. Проверьте текущий статус.',
   'oauth.providers_title': 'Поддерживаемые OAuth провайдеры',
   'oauth.group_builtin': 'Встроенные',

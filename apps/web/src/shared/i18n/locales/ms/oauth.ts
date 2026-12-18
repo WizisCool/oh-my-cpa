@@ -111,7 +111,7 @@ export default {
   "siwc.menu": "Ikatan SIWC",
   "siwc.invalid_hint": "Token telah tamat tempoh atau tidak sah; ikat semula untuk menyambung semula penggunaan.",
   "siwc.callback_incomplete": "URL panggil balik tiada code atau client_id. Tunggu sehingga pelayar dialihkan ke 127.0.0.1:1455, kemudian salin URL penuh daripada bar alamat.",
-  "siwc.badge_unbound": "belum diikat",
+  "siwc.badge_unbound": "Belum diikat",
   "siwc.conflict": "Konflik operasi: pengikatan mungkin belum selesai atau panggil balik sudah dihantar. Semak status semasa.",
   "oauth.providers_title": "Penyedia OAuth yang disokong",
   "oauth.group_builtin": "Terbina dalam",

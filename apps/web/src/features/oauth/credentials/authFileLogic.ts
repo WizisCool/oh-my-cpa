@@ -129,7 +129,7 @@ function parseJsonErrorFields(raw: string): { sentence: string; code: string } |
   if (!/"(?:error|message|error_description|detail|status|type|code)"\s*:/i.test(raw)) return null;
   const readStringField = (names: readonly string[]): string => {
     for (const name of names) {
-      const match = new RegExp(`"${name}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)(?:"|$)`).exec(raw);
+      const match = new RegExp(`"${name}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)(?:"|\\\\?$)`).exec(raw);
       if (match) {
         const text = normalizeSingleLine(unescapeJsonFragment(match[1]));
         if (text) return text;
