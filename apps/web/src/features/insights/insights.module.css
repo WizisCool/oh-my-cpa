@@ -284,7 +284,8 @@
 .key-table :global(td) { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .profile-ttft { color: var(--fg-2); }
 .profile-row-selected { background: var(--select-surface); }
-.profile-row-dimmed { opacity: .5; }
+/* Dim the cells rather than the row itself so Motion's arrival opacity on `<m.tr>` never overrides it. */
+.profile-row-dimmed > :global(td) { opacity: .5; }
 .profile-search { width: 196px; flex: 0 1 196px; }
 .profile-phone-controls { display: flex; flex-direction: column; gap: 8px; }
 .profile-search-phone { width: 100%; }
@@ -324,7 +325,13 @@
   border-radius: 0;
   transition: var(--select-transition), opacity var(--motion-base) var(--ease-standard);
 }
-.profile-card:last-of-type { border-bottom: none; padding-bottom: 4px; }
+/* Match only the final phone card whether rendered directly or inside `MotionPhoneRow` (`[data-row-key]`),
+   without matching the sibling pager. */
+.profile-list :global([data-row-key]:not(:has(~ [data-row-key]))) > .profile-card,
+.profile-list :global(.responsive-list) > .profile-card:last-of-type {
+  border-bottom: none;
+  padding-bottom: 4px;
+}
 .profile-card-interactive { cursor: pointer; }
 .profile-card-interactive:active { background: var(--hover-inset); border-radius: var(--radius-md); }
 .profile-card[data-selected] {

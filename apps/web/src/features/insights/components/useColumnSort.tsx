@@ -20,6 +20,7 @@ export interface ColumnSortOptions {
 }
 
 type Sort = { key: React.Key; order: SortOrder } | null;
+type SortAnnouncement = { kind: 'sorted'; column: string; order: SortOrder } | { kind: 'reset' } | null;
 
 const TEXT_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -59,7 +60,7 @@ export function useColumnSort<T>(
   const t = useT();
   const defaultSort = options?.defaultSort ?? null;
   const [sort, setSort] = React.useState<Sort>(() => defaultSort);
-  const [announcement, setAnnouncement] = React.useState<{ column: string; order: SortOrder } | null>(null);
+  const [announcement, setAnnouncement] = React.useState<SortAnnouncement>(null);
   const active = sort ? columns.find((column) => column.key === sort.key && column.sortValue) : undefined;
 
   const sorted = React.useMemo(() => {
@@ -77,9 +78,9 @@ export function useColumnSort<T>(
   const applySort = React.useCallback((column: SortableColumn<T>, next: Sort) => {
     setSort(next);
     if (next) {
-      setAnnouncement({ column: columnLabel(column), order: next.order });
+      setAnnouncement({ kind: 'sorted', column: columnLabel(column), order: next.order });
     } else {
-      setAnnouncement(null);
+      setAnnouncement({ kind: 'reset' });
     }
   }, []);
 
@@ -129,13 +130,15 @@ export function useColumnSort<T>(
     const resolvedOrder = order ?? target?.defaultOrder ?? 'descending';
     setSort({ key, order: resolvedOrder });
     if (target) {
-      setAnnouncement({ column: columnLabel(target), order: resolvedOrder });
+      setAnnouncement({ kind: 'sorted', column: columnLabel(target), order: resolvedOrder });
     }
   }, [columns]);
 
-  const statusText = announcement
-    ? t(announcement.order === 'ascending' ? 'insights.sort_status_asc' : 'insights.sort_status_desc', { column: announcement.column })
-    : '';
+  const statusText = announcement === null
+    ? ''
+    : announcement.kind === 'reset'
+      ? t('insights.sort_status_reset')
+      : t(announcement.order === 'ascending' ? 'insights.sort_status_asc' : 'insights.sort_status_desc', { column: announcement.column });
 
   return {
     columns: headed,

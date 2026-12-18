@@ -132,6 +132,7 @@ export default {
   'insights.sort_sortable': 'Сортируемый',
   'insights.sort_status_asc': 'Отсортировано по «{column}», по возрастанию',
   'insights.sort_status_desc': 'Отсортировано по «{column}», по убыванию',
+  'insights.sort_status_reset': 'Восстановлена сортировка по умолчанию',
   'insights.profile.count': '{n, plural, one {# модель} few {# модели} many {# моделей} other {# модели}}',
   'insights.profile.search': 'Поиск моделей',
   'insights.profile.cache_hit_rate': 'Частота попадания в кэш',

@@ -132,6 +132,7 @@ export default {
   'insights.sort_sortable': 'Sortable',
   'insights.sort_status_asc': 'Sorted by {column}, ascending',
   'insights.sort_status_desc': 'Sorted by {column}, descending',
+  'insights.sort_status_reset': 'Default sort order restored',
   'insights.profile.count': '{n} models',
   'insights.profile.search': 'Search models',
   'insights.profile.cache_hit_rate': 'Cache hit rate',

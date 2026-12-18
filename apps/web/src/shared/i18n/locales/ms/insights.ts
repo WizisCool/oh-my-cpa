@@ -132,6 +132,7 @@ export default {
   "insights.sort_sortable": "Boleh diisih",
   "insights.sort_status_asc": "Diisih mengikut {column}, menaik",
   "insights.sort_status_desc": "Diisih mengikut {column}, menurun",
+  "insights.sort_status_reset": "Susunan isih lalai dipulihkan",
   "insights.profile.count": "{n} model",
   "insights.profile.search": "Cari model",
   "insights.profile.cache_hit_rate": "Kadar hit cache",

@@ -132,6 +132,7 @@ export default {
   "insights.sort_sortable": "可排序",
   "insights.sort_status_asc": "已按 {column} 升序排列",
   "insights.sort_status_desc": "已按 {column} 降序排列",
+  "insights.sort_status_reset": "已恢復預設排序",
   "insights.profile.count": "{n} 個模型",
   "insights.profile.search": "搜尋模型",
   "insights.profile.cache_hit_rate": "快取命中率",

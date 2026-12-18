@@ -375,6 +375,18 @@ describe('insights page', () => {
     fireEvent.click(within(desktopPanel).getByRole('button', { name: 'Call model' }));
     expect(desktopOrder()).toEqual(['sonnet', 'gpt-5']);
     expect(within(desktopPanel).getAllByRole('columnheader')[0]!.getAttribute('aria-sort')).toBe('descending');
+    expect(within(desktopPanel).getByRole('status').textContent).toBe('Sorted by Call model, descending');
+
+    // In KeyTable (without a pinned default sort), a third header click restores default order and announces it.
+    const keysPanel = screen.getByTestId('insights-keys');
+    expect(within(keysPanel).getByRole('status').textContent).toBe('');
+    const keyReqBtn = within(keysPanel).getByRole('button', { name: 'Requests' });
+    fireEvent.click(keyReqBtn);
+    expect(within(keysPanel).getByRole('status').textContent).toBe('Sorted by Requests, descending');
+    fireEvent.click(keyReqBtn);
+    expect(within(keysPanel).getByRole('status').textContent).toBe('Sorted by Requests, ascending');
+    fireEvent.click(keyReqBtn);
+    expect(within(keysPanel).getByRole('status').textContent).toBe('Default sort order restored');
 
     // Searching by model name narrows rows, shows filtered count and empty state, and clears cleanly.
     const searchInput = within(desktopPanel).getByRole('textbox', { name: 'Search models' });

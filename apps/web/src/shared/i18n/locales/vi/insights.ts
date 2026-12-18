@@ -132,6 +132,7 @@ export default {
   'insights.sort_sortable': 'Có thể sắp xếp',
   'insights.sort_status_asc': 'Đã sắp xếp theo {column}, tăng dần',
   'insights.sort_status_desc': 'Đã sắp xếp theo {column}, giảm dần',
+  'insights.sort_status_reset': 'Đã khôi phục thứ tự sắp xếp mặc định',
   'insights.profile.count': '{n} model',
   'insights.profile.search': 'Tìm model',
   'insights.profile.cache_hit_rate': 'Tỷ lệ trúng cache',
