@@ -1,12 +1,12 @@
 import { resolveCredentialMark, resolveProviderMark, resolveRecordedProviderMark, type BrandMark } from './brandMark';
-import { credentialBrandIdentity } from './credentialIdentity';
+import { credentialBrandIdentity, formatCredentialAccount, shouldMaskCredentialAccount } from './credentialIdentity';
 import type { ArchivedCredentialItem, ArchivedProviderItem } from './identityDirectory';
 import type { PluginOAuthLogos } from './pluginOAuthProviders';
 import { knownProviderDisplayName, providerDisplayName } from './providerMetadata';
 import type {
   UsageEvent,
 } from './usageEvents';
-import { ACCOUNT_MASK, maskAccount, maskAccountIn, maskEmailAddresses } from '../utils/maskAccount';
+import { ACCOUNT_MASK, maskAccountIn, maskEmailAddresses } from '../utils/maskAccount';
 
 export type CredentialFile = {
   name: string;
@@ -54,7 +54,7 @@ export function credentialAccount(file: CredentialFile | null | undefined): stri
   // Each candidate is trimmed before it is chosen, so a blank address cannot shadow the
   // project id beside it.
   const account = file?.email?.trim() || file?.project_id?.trim() || '';
-  if (account) return maskAccount(account);
+  if (account) return formatCredentialAccount(account, file);
   return file?.masked_account?.trim() || '';
 }
 
@@ -122,7 +122,10 @@ function matchesArchivedFileName(archivedName: string, rawResourceName: string):
  * address-shaped token is masked in place.
  */
 export function maskCredentialIdentities(text: string, file: CredentialFile | null | undefined): string {
-  const maskedByLive = credentialIdentities(file).reduce((masked, identity) => maskAccountIn(masked, identity), text);
+  const maskedByLive = credentialIdentities(file).reduce(
+    (masked, identity) => (shouldMaskCredentialAccount(identity, file) ? maskAccountIn(masked, identity) : masked),
+    text,
+  );
   if (!file?.is_archived) return maskedByLive;
   const archivedName = (file.archived_file_name || file.name).trim();
   if (archivedName.includes(ACCOUNT_MASK) && matchesArchivedFileName(archivedName, maskedByLive)) {

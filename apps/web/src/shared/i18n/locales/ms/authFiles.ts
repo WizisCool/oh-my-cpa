@@ -256,4 +256,10 @@ export default {
   "af.raw_facts": "Butiran mentah",
   "af.metric_priority": "Keutamaan",
   "af.metric_weight": "Pemberat",
+  "af.reason_invalid_grant": "Kebenaran tidak lagi sah",
+  "af.reason_token_revoked": "Kebenaran telah dibatalkan",
+  "af.reason_token_expired": "Token telah tamat tempoh",
+  "af.reason_rate_limited": "Had kadar dicapai",
+  "af.reason_tos_violation": "Pelanggaran terma perkhidmatan",
+  "af.reason_account_on_hold": "Akaun digantung sementara",
 } satisfies Translation<typeof source>;

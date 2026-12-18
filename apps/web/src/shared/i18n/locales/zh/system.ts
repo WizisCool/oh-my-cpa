@@ -61,6 +61,7 @@ export default {
   'warmup.badge_running': '预热中',
   'warmup.badge_failed': '预热失败',
   'warmup.badge_unknown': '预热结果未知',
+  'warmup.notice': '预热异常',
   'warmup.badge_aria': '预热任务：{name}（{state}）',
   'warmup.run_outcome_at': '{outcome}（{time}）',
   'warmup.attention_n': '{n} 个预热异常',

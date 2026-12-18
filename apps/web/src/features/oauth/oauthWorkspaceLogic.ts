@@ -1,6 +1,6 @@
 import { deriveAuthFileIdentity, matchesStatusFilter, type AuthFileSortKey, type AuthFileStatusFilter } from './credentials/authFileLogic';
-import { maskAccount } from '../../shared/utils/maskAccount';
-import { canonicalDisplayProviderKey, credentialProviderFamily } from '../../shared/types/credentialIdentity';
+import { ACCOUNT_MASK, maskAccountIn } from '../../shared/utils/maskAccount';
+import { canonicalDisplayProviderKey, credentialProviderFamily, formatCredentialAccount } from '../../shared/types/credentialIdentity';
 import { PRIMARY_CREDENTIAL_PROVIDERS } from '../../shared/types/credentialProviders';
 import { getCredentialProviderMetadata } from '../../shared/types/providerMetadata';
 import type { ManagementAuthFile } from '../../shared/types/managementAuthFile';
@@ -13,6 +13,7 @@ import {
   OAUTH_MANAGEMENT_VIEW_PREFERENCE,
   type OAuthWorkspaceLayout,
 } from '../../shared/types/oauth';
+import { parseNoticeId, type CredentialNoticeId } from './credentialFacts';
 import { parseHealthLens, type HealthLens } from './fleetPresentation';
 
 export { DEFAULT_OAUTH_WORKSPACE_LAYOUT, OAUTH_MANAGEMENT_VIEW_PREFERENCE, type OAuthWorkspaceLayout };
@@ -92,6 +93,8 @@ export interface OAuthWorkspaceQueryState {
   pageSize: 12 | 24 | 48;
   layout: OAuthWorkspaceLayout;
   health: HealthLens;
+  /** The notice the credentials are found by, or every credential. */
+  notice: CredentialNoticeId | 'all';
   density?: OAuthWorkspaceDensity;
   action?: 'connect';
   connectProvider?: string;
@@ -631,6 +634,7 @@ export function parseOAuthWorkspaceQuery(params: URLSearchParams): OAuthWorkspac
     pageSize: PAGE_SIZES.has(pageSizeRaw) ? pageSizeRaw as 12 | 24 | 48 : 12,
     layout: layoutRaw === 'cards' ? 'cards' : 'list',
     health: parseHealthLens(params.get('health')),
+    notice: parseNoticeId(params.get('notice')) ?? 'all',
     density: densityRaw === 'compact' || densityRaw === 'expanded' ? densityRaw : undefined,
     action,
     connectProvider,
@@ -700,5 +704,7 @@ export function maskedCredentialLabel(record: OAuthWorkspaceRecord): string {
   const displayName = record.file.display_name?.trim();
   if (displayName) return displayName;
   const identity = deriveAuthFileIdentity(record.file);
-  return identity.isAccountPrimary ? maskAccount(identity.primary) : identity.primary;
+  if (!identity.isAccountPrimary) return identity.primary;
+  const formatted = formatCredentialAccount(identity.primary, record.file, record.displayProvider);
+  return formatted !== ACCOUNT_MASK ? formatted : maskAccountIn(record.file.name, identity.primary);
 }

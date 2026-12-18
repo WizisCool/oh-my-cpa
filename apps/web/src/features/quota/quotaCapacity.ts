@@ -204,10 +204,13 @@ export function compactQuotaCapacity(
 ): string | null {
   const { capacity } = window;
   if (!capacity) return null;
-  const { cost } = capacityCostReading(capacity, t);
-  if (cost) return cost;
+  // A window worth nothing yet has no estimate to give: "$0.00" read as a price beside a full bar.
+  if ((capacity.cost_nanos ?? 0) > 0) {
+    const { cost } = capacityCostReading(capacity, t);
+    if (cost) return cost;
+  }
   const tokens = Math.max(0, Math.round(capacity.tokens));
-  return tokens === 0 ? t('quota.capacity_open_details') : `≈ ${formatTokens(tokens, tokenStyle)}`;
+  return tokens === 0 ? null : `≈ ${formatTokens(tokens, tokenStyle)}`;
 }
 
 /** Formats estimated full-window cost, requests, tokens, and cache rate for the capacity card. */

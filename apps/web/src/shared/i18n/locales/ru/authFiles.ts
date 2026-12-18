@@ -256,4 +256,10 @@ export default {
   'af.raw_facts': 'Подробные данные',
   'af.metric_priority': 'Приоритет',
   'af.metric_weight': 'Вес',
+  'af.reason_invalid_grant': 'Авторизация недействительна',
+  'af.reason_token_revoked': 'Авторизация отозвана',
+  'af.reason_token_expired': 'Токен истёк',
+  'af.reason_rate_limited': 'Превышен лимит запросов',
+  'af.reason_tos_violation': 'Нарушение условий использования',
+  'af.reason_account_on_hold': 'Аккаунт ограничен',
 } satisfies Translation<typeof source>;

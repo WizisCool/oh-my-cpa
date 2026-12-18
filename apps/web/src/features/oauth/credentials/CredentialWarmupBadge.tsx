@@ -8,35 +8,15 @@ import { Tooltip } from '../../../shared/components/common/Tooltip';
 import type { TipCard, TipRow, TipTone } from '../../../shared/components/common/tipCard';
 import {
   SettingOutlined,
-  SyncOutlined,
   TimerResetOutlined,
 } from '../../../shared/components/icons';
 import { useI18n, useT, type TFunc } from '../../../shared/i18n';
 import { languageLocale } from '../../../shared/i18n/language';
 import { hasCustomTaskName } from '../../../shared/types/warmup';
-import { useQuotaCapacityBlocked } from '../../quota/QuotaCapacityButton';
-import type { CredentialWarmup, CredentialWarmupState, CredentialWarmupTask } from './warmupStatus';
+import { useRecordPopover } from './useRecordPopover';
+import { warmupStateLabel, type CredentialWarmup, type CredentialWarmupTask } from './warmupStatus';
 import { OUTCOME_KEYS, OUTCOME_TONES, describeTrigger, formatInstant } from './warmupFormat';
 import styles from './CredentialWarmupBadge.module.css';
-
-const STATE_TAG_CLASSES: Record<CredentialWarmupState, string | undefined> = {
-  running: 'is-accent',
-  failed: 'is-danger',
-  unknown: 'is-warn',
-  enabled: 'is-success',
-  paused: undefined,
-};
-
-export function warmupBadgeLabel(warmup: CredentialWarmup, t: TFunc): string {
-  switch (warmup.state) {
-    case 'running': return t('warmup.badge_running');
-    case 'failed': return t('warmup.badge_failed');
-    case 'unknown': return t('warmup.badge_unknown');
-    case 'paused': return t('warmup.badge_paused');
-    case 'enabled':
-      return warmup.enabledCount > 1 ? t('warmup.badge_enabled_n', { n: warmup.enabledCount }) : t('warmup.badge_enabled');
-  }
-}
 
 function outcomeTipTone(item: CredentialWarmupTask): TipTone | undefined {
   if (!item.task.enabled) return 'muted';
@@ -84,12 +64,12 @@ function buildWarmupTipCard(warmup: CredentialWarmup, label: string, locale: str
 }
 
 /**
- * A credential's warmup as a compact icon-only tag in its traits strip: hovering reads its status
- * and tasks in a TipCard, and clicking opens every task with its trigger, latest run, next run and
- * a shortcut into warmup settings at this credential.
+ * A credential's warmup as one mark of its features strip: hovering reads its status and tasks in a
+ * TipCard, and clicking opens every task with its trigger, latest run, next run and a shortcut into
+ * warmup settings at this credential.
  *
- * It says nothing about whether the credential itself can serve: a warmup that failed is the
- * warmup's problem, and the credential keeps the state its own health gives it.
+ * The mark stays in the strip's neutral ink whatever the last run did: a warmup that failed is said
+ * in the credential's notices, and never touches the state its own health gives it.
  */
 export function CredentialWarmupBadge({ warmup, name, onManage }: {
   warmup: CredentialWarmup;
@@ -99,25 +79,20 @@ export function CredentialWarmupBadge({ warmup, name, onManage }: {
 }) {
   const t = useT();
   const locale = languageLocale(useI18n().lang);
-  const isBlocked = useQuotaCapacityBlocked();
-  const [isOpen, setIsOpen] = React.useState(false);
-  React.useEffect(() => {
-    if (isBlocked && isOpen) setIsOpen(false);
-  }, [isBlocked, isOpen]);
-  const label = warmupBadgeLabel(warmup, t);
+  const { isOpen, onOpenChange } = useRecordPopover();
+  const label = warmupStateLabel(warmup, t);
   const tipCard = React.useMemo(
     () => buildWarmupTipCard(warmup, label, locale, t),
     [label, locale, t, warmup],
   );
-  const toneClass = STATE_TAG_CLASSES[warmup.state];
   return (
-    <Popover open={isOpen && !isBlocked} onOpenChange={(next) => setIsOpen(next && !isBlocked)}>
+    <Popover open={isOpen} onOpenChange={onOpenChange}>
       <PopoverTrigger
         render={(
           <Tooltip card={tipCard} open={isOpen ? false : undefined}>
             <button
               type="button"
-              className={cn('tag is-small is-icon-only', toneClass, styles.badge, styles[`is-${warmup.state}`])}
+              className={cn('tag is-small is-icon-only', styles.badge, warmup.state === 'paused' && styles['is-paused'])}
               data-warmup-state={warmup.state}
               data-testid="oauth-credential-warmup"
               aria-label={t('warmup.badge_aria', { name, state: label })}
@@ -125,9 +100,8 @@ export function CredentialWarmupBadge({ warmup, name, onManage }: {
               onClick={(event) => event.stopPropagation()}
             >
               <span className="tag-icon" aria-hidden="true">
-                {warmup.state === 'running' ? <SyncOutlined spin aria-hidden /> : <TimerResetOutlined aria-hidden />}
+                <TimerResetOutlined spin={warmup.state === 'running'} aria-hidden />
               </span>
-              {warmup.hasIssue && warmup.state !== 'running' && <span className={styles.dot} aria-hidden="true" />}
             </button>
           </Tooltip>
         )}
@@ -151,7 +125,7 @@ export function CredentialWarmupBadge({ warmup, name, onManage }: {
               size="sm"
               icon={<SettingOutlined />}
               onClick={() => {
-                setIsOpen(false);
+                onOpenChange(false);
                 onManage();
               }}
               data-testid="oauth-credential-warmup-manage"

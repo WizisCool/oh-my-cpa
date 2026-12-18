@@ -64,6 +64,7 @@ export default {
   'warmup.badge_running': 'Идёт прогрев',
   'warmup.badge_failed': 'Прогрев не удался',
   'warmup.badge_unknown': 'Прогрев не подтверждён',
+  'warmup.notice': 'Проблема прогрева',
   'warmup.badge_aria': 'Задачи прогрева: {name} ({state})',
   'warmup.run_outcome_at': '{outcome} ({time})',
   'warmup.attention_n': '{n, plural, one {# сбой прогрева} few {# сбоя прогрева} many {# сбоев прогрева} other {# сбоя прогрева}}',

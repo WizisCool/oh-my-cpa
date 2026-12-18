@@ -1,5 +1,6 @@
 import { getCredentialProviderMetadata } from './providerMetadata';
 import type { QuotaItem } from './quota';
+import { maskAccount } from '../utils/maskAccount';
 
 /**
  * The fields a credential reports about who it is. Both shapes that carry a credential
@@ -102,4 +103,43 @@ export function canonicalDisplayProviderKey(
   const observed = family !== 'unknown' ? family : normalizedKey(quota?.provider) || 'unknown';
   const metadata = getCredentialProviderMetadata(observed);
   return metadata.id || observed || 'unknown';
+}
+
+function isWorkBuddyProviderKey(raw: string | undefined): boolean {
+  const key = (raw ?? '').trim().toLowerCase();
+  return key === 'workbuddy' || key.startsWith('workbuddy-') || key.startsWith('workbuddy_');
+}
+
+function isEmailShaped(value: string): boolean {
+  const at = value.lastIndexOf('@');
+  return at > 0 && at < value.length - 1;
+}
+
+/**
+ * Whether a credential account should be masked on display surfaces.
+ *
+ * Masking keeps email addresses and similar private identifiers out of screenshots and shared
+ * views. WorkBuddy plugins report usernames rather than emails, so non-email WorkBuddy accounts
+ * stay readable while email-shaped values remain masked everywhere.
+ */
+export function shouldMaskCredentialAccount(
+  account: string,
+  file: CredentialProviderSource | null | undefined,
+  displayProvider?: string,
+): boolean {
+  const trimmed = account.trim();
+  if (!trimmed) return false;
+  if (isEmailShaped(trimmed)) return true;
+  return ![file?.oauth_provider, file?.type, file?.provider, displayProvider].some(isWorkBuddyProviderKey);
+}
+
+/** Formats a credential account for display: unmasked for WorkBuddy usernames, masked otherwise. */
+export function formatCredentialAccount(
+  account: string,
+  file: CredentialProviderSource | null | undefined,
+  displayProvider?: string,
+): string {
+  const trimmed = account.trim();
+  if (!trimmed) return '';
+  return shouldMaskCredentialAccount(trimmed, file, displayProvider) ? maskAccount(trimmed) : trimmed;
 }

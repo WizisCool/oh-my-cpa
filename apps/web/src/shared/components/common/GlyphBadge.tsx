@@ -7,8 +7,8 @@ import styles from './GlyphBadge.module.css';
 
 export interface GlyphBadgeProps {
   glyph: ReactNode;
-  /** The figure, and anything after it, such as a `GlyphBadgeSecondary`. */
-  children: ReactNode;
+  /** The figure, and anything after it, such as a `GlyphBadgeSecondary`; none leaves a square mark. */
+  children?: ReactNode;
   /** The fact in words: the accessible name, and the tooltip's first line. */
   label: string;
   /** What the fact means or why it is flagged, under the label. */
@@ -23,6 +23,8 @@ export interface GlyphBadgeProps {
    */
   isCardInteractive?: boolean;
   tone?: 'warn' | 'danger';
+  /** The fact is set up but not at work, such as a paused feature. */
+  isFaint?: boolean;
   /** Optional click handler that turns the badge into a compact button. */
   onClick?: MouseEventHandler<HTMLButtonElement>;
   /** Marks an interactive badge as busy without locking its hover hint. */
@@ -43,13 +45,15 @@ const MAX_TIP_ITEMS = 8;
  * the fact out on hover and to assistive technology, so the glyph never has to be learnt; the
  * tooltip adds what the badge has no room for, a sentence on what it means or the names it counts.
  */
-export function GlyphBadge({ glyph, children, label, hint, items, card, isCardInteractive = false, tone, onClick, isBusy = false, isStatic = false, ...data }: GlyphBadgeProps) {
+export function GlyphBadge({ glyph, children, label, hint, items, card, isCardInteractive = false, tone, isFaint = false, onClick, isBusy = false, isStatic = false, ...data }: GlyphBadgeProps) {
   // Wrap bare text/numbers so `.badge > *` trims them even when a caller passes `{count}` directly.
-  const content = lineSlotChildren(children, 'glyph-label');
+  const hasFigure = children !== undefined && children !== null;
+  const content = hasFigure ? lineSlotChildren(children, 'glyph-label') : null;
+  const shape = cn(styles.badge, !hasFigure && styles['badge-mark'], tone && styles[`badge-${tone}`], isFaint && styles['badge-faint']);
   const badge = onClick && !isStatic ? (
     <button
       type="button"
-      className={cn(styles.badge, styles['badge-action'], tone && styles[`badge-${tone}`])}
+      className={cn(shape, styles['badge-action'])}
       aria-label={label}
       aria-busy={isBusy || undefined}
       onClick={onClick}
@@ -59,7 +63,7 @@ export function GlyphBadge({ glyph, children, label, hint, items, card, isCardIn
       {content}
     </button>
   ) : (
-    <span className={cn(styles.badge, tone && styles[`badge-${tone}`])} tabIndex={isStatic ? undefined : 0} role="img" aria-label={label} {...data}>
+    <span className={shape} tabIndex={isStatic ? undefined : 0} role="img" aria-label={label} {...data}>
       <span className={styles.glyph} aria-hidden="true">{glyph}</span>
       {content}
     </span>

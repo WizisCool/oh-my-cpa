@@ -17,41 +17,42 @@
   overflow-wrap: anywhere;
 }
 
-/* Two limits to a line on a Drawer, one on a phone: each is a card of its own, so where one
-   limit ends and the next begins is never a question. The track floor is half the row, so a wide
-   Drawer never opens an empty third track beside two cards. */
+/* Two limits to a line on a Drawer, one on a phone, told apart by the gap between their tracks: the
+   section they stand in is the only enclosure. The track floor is half the row, so a wide Drawer
+   never opens an empty third track beside two limits. */
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(220px, calc((100% - 8px) / 2))), 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(220px, calc((100% - 24px) / 2))), 1fr));
+  gap: 18px 24px;
 }
 
-.card {
-  border: 0;
+.limit {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-  padding: 10px 12px;
-  box-shadow: var(--shadow-edge);
-  border-radius: var(--radius-lg);
-  background: var(--bg);
+  border: 0;
+  background: none;
   color: inherit;
   font: inherit;
   text-align: start;
   font-variant-numeric: tabular-nums;
 }
 
-button.card {
+/* A limit with details is pressable as a whole; its wash reaches past the track it is drawn on. */
+button.limit {
+  margin: -8px -10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
   cursor: pointer;
-  transition: box-shadow var(--motion-fast) var(--ease-standard);
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
-button.card:hover {
-  box-shadow: var(--shadow-raised);
+button.limit:hover {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
 }
 
-button.card:focus-visible {
+button.limit:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -134,17 +135,6 @@ button.card:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* A provider's own sentence about a grant: quiet, two lines at most, the rest in its title. */
-.note {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--meta);
-  font-size: var(--text-caption);
-  line-height: var(--leading-normal);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
 /* A grant's name is the provider's sentence: it wraps to two lines rather than losing its end. */
 .grant-name {
   display: -webkit-box;
@@ -157,8 +147,8 @@ button.card:focus-visible {
   -webkit-line-clamp: 2;
 }
 
-/* Codex reset credits keep the quota windows' flat card rhythm: one quiet header line holding the
-   count and the action, then the credits as peer cards in the same grid. */
+/* Codex reset credits keep the limits' rhythm: one quiet header line holding the count and the
+   action, then the credits in the same grid. */
 .reset-bar {
   display: flex;
   align-items: center;
@@ -187,8 +177,8 @@ button.card:focus-visible {
   font-weight: 400;
 }
 
-/* A credit card only reads: the drawer is for looking, and spending waits for the dialog. */
-.credit-card {
+/* A credit only reads: the drawer is for looking, and spending waits for the dialog. */
+.credit {
   gap: 4px;
 }
 

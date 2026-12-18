@@ -72,7 +72,7 @@ import { FleetToolbar } from './FleetHeader';
 import { ProviderStrip } from './ProviderStrip';
 import { CredentialList, type CredentialGroup } from './CredentialList';
 import { CredentialCards } from './CredentialCards';
-import type { CredentialActions, DetailSection } from './CredentialParts';
+import { credentialFacts, credentialNoticeIds, noticeNames, type CredentialActions, type CredentialFix, type DetailSection } from './credentialFacts';
 import styles from './OAuthManagementPage.module.css';
 import { CredentialMark } from '../../shared/components/LobeIcon';
 import { PageHeader } from '../../shared/components/common/PageHeader';
@@ -196,6 +196,15 @@ export const OAuthManagementPage: React.FC = () => {
 
   const warmupByRecord = React.useMemo(() => credentialWarmupByRecord(records, warmupQuery.data), [records, warmupQuery.data]);
   const warmupIssues = React.useMemo(() => warmupIssueKeys(warmupByRecord), [warmupByRecord]);
+  const siwcBindings = useSIWCBindings();
+  // Recompute with the visible clock so expiring reset grants stay in sync with rendered notices.
+  const noticesByRecord = React.useMemo(() => {
+    const sources = {
+      siwcBadge: (record: OAuthWorkspaceRecord) => siwcBadgeState(record.file, siwcBindings.sessions[siwcTargetKey(record.file)]),
+      warmup: (record: OAuthWorkspaceRecord) => warmupByRecord.get(record.key),
+    };
+    return new Map(records.map((record) => [record.key, credentialNoticeIds(record, sources, visibleNow, t)]));
+  }, [records, siwcBindings.sessions, t, visibleNow, warmupByRecord]);
   const providerOptions = React.useMemo(() => workspaceProviderOptions(records, choices), [choices, records]);
   // The section arrangement is over every provider the workspace has, not just the page on screen, so
   // a drag moves the providers themselves and the pages are cut in that order.
@@ -210,10 +219,23 @@ export const OAuthManagementPage: React.FC = () => {
   const scopeProvider = queryState.provider;
   // The scope is everything the provider, the search and the filters let through; the health band
   // counts it, and its lens narrows it to one verdict.
-  const scopedRecords = React.useMemo(
+  const filteredRecords = React.useMemo(
     () => filterOAuthWorkspaceRecords(records, queryState.query, scopeProvider, queryState.status, queryState.quota),
     [scopeProvider, queryState.query, queryState.quota, queryState.status, records],
   );
+  const { notice } = queryState;
+  const scopedRecords = React.useMemo(
+    () => (notice === 'all' ? filteredRecords : filteredRecords.filter((record) => noticesByRecord.get(record.key)?.includes(notice))),
+    [filteredRecords, notice, noticesByRecord],
+  );
+  // Counted under every other filter in force, so each option says how many picking it would show. The
+  // one picked stays listed when it runs out.
+  const noticeOptions = React.useMemo(() => {
+    const carried = filteredRecords.filter((record) => matchesHealthLens(record, queryState.health)).flatMap((record) => noticesByRecord.get(record.key) ?? []);
+    return noticeNames(t)
+      .map((entry) => ({ ...entry, count: carried.filter((id) => id === entry.id).length }))
+      .filter((entry) => entry.count > 0 || entry.id === notice);
+  }, [filteredRecords, notice, noticesByRecord, queryState.health, t]);
   const scopeCounts = React.useMemo(() => healthCounts(scopedRecords), [scopedRecords]);
   const sortedRecords = React.useMemo(
     () => sortOAuthWorkspaceRecords(scopedRecords.filter((record) => matchesHealthLens(record, queryState.health)), queryState.sort),
@@ -357,7 +379,6 @@ export const OAuthManagementPage: React.FC = () => {
       [providerId]: { providerId, snapshot, startedAt: Date.now() },
     }));
   }, [t, toast]);
-  const siwcBindings = useSIWCBindings();
   const [siwcRecordKey, setSIWCRecordKey] = React.useState<string>();
   const sessions = useOAuthSessions(choices, handleAuthorizationCompleted, { shouldNotifyCompletion: false });
   const rememberPreStartSnapshot = React.useCallback((providerId: string) => {
@@ -604,6 +625,7 @@ export const OAuthManagementPage: React.FC = () => {
         status: null,
         quota: null,
         health: null,
+        notice: null,
         page: targetPage > 1 ? targetPage : null,
       });
       setPendingRevealKey(recordKey);
@@ -657,7 +679,6 @@ export const OAuthManagementPage: React.FC = () => {
           isDemo={false}
           isRefreshing={isRefreshing}
           onRefresh={() => void actions.refreshQuotaForRecord(record)}
-          onClearCooldown={() => void actions.clearCooldown(record)}
           onRedeemCredit={(_authIndex, creditId) => actions.redeemCredit(record, creditId)}
         />
       );
@@ -666,7 +687,7 @@ export const OAuthManagementPage: React.FC = () => {
       ? t('omc.quota_missing_index')
       : record.quotaMatch === 'ambiguous-file-index' || record.quotaMatch === 'ambiguous-quota-index'
         ? t('omc.quota_ambiguous')
-        : t('omc.quota_unobserved');
+        : t('omc.fleet_no_reading');
     return (
       <Notice
         tone={record.quotaMatch === 'missing-quota' ? 'info' : 'warning'}
@@ -684,6 +705,11 @@ export const OAuthManagementPage: React.FC = () => {
   const isPending = filesQuery.isPending && !filesQuery.data;
   const groups: CredentialGroup[] = buildCredentialSections(pagedRecords, visibleRecords, sectionOrder.ordered)
     .map((section) => ({ ...section, title: providerDisplayName(section.provider, pluginTitles) }));
+  const openWarmupForRecord = (record: OAuthWorkspaceRecord) => {
+    const matched = warmupByRecord.get(record.key)?.tasks.map((item) => item.task) ?? [];
+    setWarmupTarget({ ...warmupTargetOf(record, maskedCredentialLabel(record)), pinnedTasks: pinnedWarmupTasks(matched) });
+    setIsWarmupSettingsOpen(true);
+  };
   const credentialActions: CredentialActions = {
     isBusy: (record) => actions.isRecordBusy(record),
     isFileBusy: (record) => actions.isFileBusy(record),
@@ -721,11 +747,25 @@ export const OAuthManagementPage: React.FC = () => {
     },
     warmup: (record) => warmupByRecord.get(record.key),
     onManageWarmup: (record) => {
-      if (hasActiveOverlay) return;
-      const matched = warmupByRecord.get(record.key)?.tasks.map((item) => item.task) ?? [];
-      setWarmupTarget({ ...warmupTargetOf(record, maskedCredentialLabel(record)), pinnedTasks: pinnedWarmupTasks(matched) });
-      setIsWarmupSettingsOpen(true);
+      if (!hasActiveOverlay) openWarmupForRecord(record);
     },
+  };
+  /** A fix from the open drawer: what it can do in place it does there, the rest takes the drawer's place. */
+  const fixFromDrawer = (record: OAuthWorkspaceRecord, fix: CredentialFix) => {
+    switch (fix) {
+      case 'refresh': void actions.refreshQuotaForRecord(record); break;
+      case 'clear-cooldown': void actions.clearCooldown(record); break;
+      case 'renewal': setDrawerSection('renewal'); break;
+      case 'signin': openConnectForRecord(record); break;
+      case 'siwc':
+        setSelectedIdentity(undefined);
+        setSIWCRecordKey(record.key);
+        break;
+      case 'warmup':
+        setSelectedIdentity(undefined);
+        openWarmupForRecord(record);
+        break;
+    }
   };
 
   const selectablePage = pagedRecords.filter((record) => record.canSelectForFileBatch);
@@ -923,17 +963,20 @@ export const OAuthManagementPage: React.FC = () => {
           onLens={(lens) => setSearch({ health: lens === 'all' ? null : lens, page: null })}
           status={queryState.status}
           quota={queryState.quota}
+          notice={notice}
+          notices={noticeOptions}
           sort={queryState.sort}
           isViewLoaded={isViewLoaded}
           onFilters={(changes) => setSearch({
             ...('status' in changes ? { status: changes.status === 'all' ? null : changes.status } : {}),
             ...('quota' in changes ? { quota: changes.quota === 'all' ? null : changes.quota } : {}),
+            ...('notice' in changes ? { notice: changes.notice === 'all' ? null : changes.notice } : {}),
             page: null,
           })}
           onSort={(sort) => setSearch({ sort: sort === DEFAULT_OAUTH_SORT ? null : sort, page: null })}
           onReset={() => {
             setResetSearchToken((value) => value + 1);
-            setSearch({ q: null, status: null, quota: null, sort: null, health: null, page: null });
+            setSearch({ q: null, status: null, quota: null, sort: null, health: null, notice: null, page: null });
           }}
           layout={queryState.layout}
           onLayout={(layout) => setSearch({ layout })}
@@ -1080,6 +1123,8 @@ export const OAuthManagementPage: React.FC = () => {
           autoPauseSupported={selectedRecord?.quota?.capabilities?.auto_pause_supported}
           pluginLogos={pluginLogos}
           quotaContent={selectedRecord ? quotaBodyForRecord(selectedRecord) : undefined}
+          facts={selectedRecord ? credentialFacts(selectedRecord, credentialActions, visibleNow, t) : undefined}
+          onFix={selectedRecord ? (fix) => fixFromDrawer(selectedRecord, fix) : undefined}
         />
       </DeferredMount>
 

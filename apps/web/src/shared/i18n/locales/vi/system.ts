@@ -64,6 +64,7 @@ export default {
   'warmup.badge_running': 'Đang làm nóng',
   'warmup.badge_failed': 'Làm nóng thất bại',
   'warmup.badge_unknown': 'Làm nóng chưa xác nhận',
+  'warmup.notice': 'Sự cố làm nóng',
   'warmup.badge_aria': 'Tác vụ làm nóng: {name} ({state})',
   'warmup.run_outcome_at': '{outcome} ({time})',
   'warmup.attention_n': '{n} lỗi làm nóng',

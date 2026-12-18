@@ -64,6 +64,7 @@ export default {
   'warmup.badge_running': 'Warming up',
   'warmup.badge_failed': 'Warmup failed',
   'warmup.badge_unknown': 'Warmup unconfirmed',
+  'warmup.notice': 'Warmup issue',
   'warmup.badge_aria': 'Warmup tasks: {name} ({state})',
   'warmup.run_outcome_at': '{outcome} ({time})',
   'warmup.attention_n': '{n, plural, one {# warmup issue} other {# warmup issues}}',

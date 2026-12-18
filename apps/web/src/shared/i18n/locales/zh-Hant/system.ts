@@ -64,6 +64,7 @@ export default {
   "warmup.badge_running": "預熱中",
   "warmup.badge_failed": "預熱失敗",
   "warmup.badge_unknown": "預熱結果未知",
+  "warmup.notice": "預熱異常",
   "warmup.badge_aria": "預熱任務：{name}（{state}）",
   "warmup.run_outcome_at": "{outcome}（{time}）",
   "warmup.attention_n": "{n} 個預熱異常",

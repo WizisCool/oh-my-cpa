@@ -256,4 +256,10 @@ export default {
   'af.raw_facts': 'Chi tiết gốc',
   'af.metric_priority': 'Mức ưu tiên',
   'af.metric_weight': 'Trọng số',
+  'af.reason_invalid_grant': 'Ủy quyền không còn hiệu lực',
+  'af.reason_token_revoked': 'Ủy quyền đã bị thu hồi',
+  'af.reason_token_expired': 'Token đã hết hạn',
+  'af.reason_rate_limited': 'Bị giới hạn tần suất',
+  'af.reason_tos_violation': 'Vi phạm điều khoản dịch vụ',
+  'af.reason_account_on_hold': 'Tài khoản bị hạn chế',
 } satisfies Translation<typeof source>;

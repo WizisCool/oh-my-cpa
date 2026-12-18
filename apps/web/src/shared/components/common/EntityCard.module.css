@@ -60,6 +60,11 @@
   white-space: nowrap;
 }
 
+/* A name that brings its own controls cuts its own text, and their focus rings stay whole. */
+.name:has(button, input) {
+  overflow: visible;
+}
+
 /* One line: a long id or author is cut rather than folding the head taller than its neighbours. */
 .subline {
   min-width: 0;
@@ -115,7 +120,11 @@
   gap: 6px 8px;
 }
 
+/* The switch keeps the corner however many lines the state beside it runs to. */
 .foot-end {
+  min-height: 28px;
+  flex: none;
+  align-self: flex-end;
   justify-content: flex-end;
 }
 

@@ -31,6 +31,7 @@ import {
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { useT } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n/catalog';
+import type { CredentialNoticeId } from './credentialFacts';
 import type { AuthFileStatusFilter } from './credentials/authFileLogic';
 import { HEALTH_BUCKETS, type HealthBucket, type HealthLens } from './fleetPresentation';
 import type { OAuthWorkspaceLayout, OAuthWorkspaceQuotaFilter, OAuthWorkspaceSortKey } from './oauthWorkspaceLogic';
@@ -38,7 +39,7 @@ import styles from './FleetHeader.module.css';
 
 const BUCKET_LABELS: Record<HealthBucket, MessageKey> = {
   attention: 'omc.fleet_health_attention',
-  stale: 'omc.fleet_health_stale',
+  stale: 'quota.status_stale',
   healthy: 'omc.fleet_health_healthy',
   disabled: 'af.disabled',
 };
@@ -85,9 +86,12 @@ export interface FleetToolbarProps {
   onLens: (lens: HealthLens) => void;
   status: AuthFileStatusFilter;
   quota: OAuthWorkspaceQuotaFilter;
+  notice: CredentialNoticeId | 'all';
+  /** The notices the credentials in scope carry, by name, with how many carry each. */
+  notices: readonly { id: CredentialNoticeId; name: string; count: number }[];
   sort: OAuthWorkspaceSortKey;
   isViewLoaded: boolean;
-  onFilters: (changes: { status?: AuthFileStatusFilter; quota?: OAuthWorkspaceQuotaFilter }) => void;
+  onFilters: (changes: { status?: AuthFileStatusFilter; quota?: OAuthWorkspaceQuotaFilter; notice?: CredentialNoticeId | 'all' }) => void;
   onSort: (sort: OAuthWorkspaceSortKey) => void;
   onReset: () => void;
   layout: OAuthWorkspaceLayout;
@@ -125,11 +129,11 @@ const SORTS: { key: OAuthWorkspaceSortKey; label: MessageKey; icon?: React.React
  * the search on a line of its own over the verdicts and the tools on a narrow one.
  */
 export function FleetToolbar({
-  pageSelection, search, onSearch, counts, isPending, lens, onLens, status, quota, sort, isViewLoaded, onFilters, onSort, onReset, layout, onLayout, isSelecting, onSelecting, refresh,
+  pageSelection, search, onSearch, counts, isPending, lens, onLens, status, quota, notice, notices, sort, isViewLoaded, onFilters, onSort, onReset, layout, onLayout, isSelecting, onSelecting, refresh,
 }: FleetToolbarProps) {
   const t = useT();
   const isPhone = useIsPhoneViewport();
-  const filterCount = Number(status !== 'all') + Number(quota !== 'all');
+  const filterCount = Number(status !== 'all') + Number(quota !== 'all') + Number(notice !== 'all');
   const canReset = isViewLoaded && (filterCount > 0 || lens !== 'all' || sort !== 'custom' || search.trim() !== '');
   const sortLabel = t(SORTS.find((entry) => entry.key === sort)?.label ?? 'omc.sort_custom');
   return (
@@ -195,6 +199,23 @@ export function FleetToolbar({
                 ]}
                 popupMatchSelectWidth={false}
               />
+              {/* Only when there is one to find: a fleet without notices has nothing to narrow by. */}
+              {(notices.length > 0 || notice !== 'all') && (
+                <>
+                  <label htmlFor="oauth-notice-filter">{t('omc.notice_filter')}</label>
+                  <Select<CredentialNoticeId | 'all'>
+                    id="oauth-notice-filter"
+                    disabled={!isViewLoaded}
+                    value={notice}
+                    onChange={(next) => onFilters({ notice: next })}
+                    options={[
+                      { value: 'all', label: t('common.all') },
+                      ...notices.map(({ id, name, count }) => ({ value: id, label: t('omc.notice_filter_option', { name, n: count }) })),
+                    ]}
+                    popupMatchSelectWidth={false}
+                  />
+                </>
+              )}
             </div>
             <Button size="sm" variant="ghost" disabled={!canReset} onClick={onReset} className="justify-self-end">
               {t('omc.reset_filters')}

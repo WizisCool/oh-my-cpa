@@ -1,3 +1,4 @@
+import type { TFunc } from '../../../shared/i18n';
 import type { WarmupCatalogAccount, WarmupRun, WarmupStateView, WarmupTask } from '../../../shared/types/warmup';
 import type { OAuthWorkspaceRecord } from '../oauthWorkspaceLogic';
 import { findAccount } from './warmupFormat';
@@ -28,6 +29,18 @@ export interface CredentialWarmup {
    */
   hasIssue: boolean;
   timeZone: string;
+}
+
+/** The warmup in a few words: what it is doing, or that it failed. */
+export function warmupStateLabel(warmup: Pick<CredentialWarmup, 'state' | 'enabledCount'>, t: TFunc): string {
+  switch (warmup.state) {
+    case 'running': return t('warmup.badge_running');
+    case 'failed': return t('warmup.badge_failed');
+    case 'unknown': return t('warmup.badge_unknown');
+    case 'paused': return t('warmup.badge_paused');
+    case 'enabled':
+      return warmup.enabledCount > 1 ? t('warmup.badge_enabled_n', { n: warmup.enabledCount }) : t('warmup.badge_enabled');
+  }
 }
 
 /** Target selectors captured when a task is pinned to a credential's scoped drawer. */
