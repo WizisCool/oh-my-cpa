@@ -89,7 +89,6 @@
   gap: 6px 12px;
 }
 
-.quota-status-tags,
 .quota-tools {
   display: flex;
   align-items: center;
@@ -104,10 +103,6 @@
 
 .quota-tools .card-meta-time {
   margin-right: 6px;
-}
-
-.quota-diagnostic-alert {
-  font-size: var(--text-caption);
 }
 
 .quota-diagnostics {
@@ -151,48 +146,6 @@
 .capacity-trigger:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
-}
-
-/* A state that holds the credential back: a tinted wash with its reason and when it ends, and the
-   one action that lifts it at the far end. Several resting models share one callout. */
-.callout {
-  display: flex;
-  align-items: center;
-  gap: 8px 12px;
-  flex-wrap: wrap;
-  padding: 10px 12px;
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--danger) 9%, transparent);
-}
-
-.callout-text {
-  display: flex;
-  flex: 1 1 240px;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  font-size: var(--text-caption);
-  overflow-wrap: anywhere;
-}
-
-.callout-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 10px;
-}
-
-.callout-title {
-  color: var(--fg);
-}
-
-.callout-sub {
-  color: var(--danger);
-}
-
-.callout-action {
-  flex: none;
-  margin-left: auto;
 }
 
 /* A balance reads as the amount left, with what was spent and when it resets on a quiet line below. */

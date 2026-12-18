@@ -459,13 +459,54 @@ are, so the grid scans across as well as down.
 
 Places are fixed so the reader learns them once: the switch is always bottom right, the menu
 always top right, the state always bottom left. A card is not pressable as a whole, so it keeps
-its resting edge under the pointer and lifts only while it is in the hand. A
-featured section may draw its cards larger, never with a different anatomy.
+its resting edge under the pointer and lifts only while it is in the hand. The credential card is
+the exception: pressing it opens the credential, as pressing its row does, so it answers the
+pointer. A featured section may draw its cards larger, never with a different anatomy.
 
 The card is a summary, and its drawer is the next layer: the drawer's head states the record's
 identity once, and the sections below it hold only what the card does not. Managing a record
 opens its drawer where the reader stands, whichever grid the card is in, rather than sending the
 reader to another page to open it there.
+
+## Record signals
+
+A record that many subsystems report on, such as an OAuth credential, gathers conditions from all
+of them: its account, the gateway, its quota, its renewal, its bindings, its schedules. They are
+sorted by what they ask of the reader, not by where they came from, and each kind has one form and
+one place on every view of the record:
+
+| Kind | Answers | Form |
+| --- | --- | --- |
+| Verdict | Does it serve? | One `StatusLabel` with a few quiet words under it for why, or until when. There is exactly one, and a healthy record says so too. When something can be done about it, pressing it opens what explains it and the button that puts it right |
+| Notice | What else needs a look? | A glyph and words. One that waits for the operator takes the warning ink and comes first; one that passes by itself (a scheduled retry, a cooldown running out) takes a clock and the quiet ink. The first speaks for the record, `+n` counts the rest, and pressing it lists them all, each with its explanation and its fix |
+| Feature | What is set up on it? | A neutral glyph mark (`GlyphBadge`, `PriorityBadge`) in a fixed order; what is off, paused or not yet set up is fainter. A mark keeps its own glyph, and never takes a tone, appears or moves because something went wrong |
+| Reading | How much is left? | The meters. Numbers that cannot be trusted right now (stale, failed, switched off) step back as a whole |
+
+A condition is told once. What the verdict states is not a notice as well, and a feature in trouble
+keeps its neutral mark while the notice says what is wrong in words. The account's own message and
+its appeal link explain the verdict, whatever it is, so they are its cause and its way out rather
+than a notice beside it — except on runtime-only credentials, whose verdict carries no state and
+whose account message appears as an `account-message` notice. A spent model group leaves the record
+serving, so it is a notice that passes when its window resets, not the verdict (unless peer-pool
+capacity is unknown, in which case the verdict keeps the partial-exhaustion warning). A record that
+is switched off stays quiet: it drops operational notices (readings, cooldowns, warmup, SIWC,
+renewal retries) and keeps only its state, why it is off, and any structural file conflict; its
+drawer still shows every subsystem in full.
+
+The state is drawn on two edges, in the row and in every list of its conditions alike: each line's
+mark (the verdict's pip, each notice's glyph) stands centred in one lane at the edge, and each
+line's words, the cause's included, start after it. The marks read as one column under the pip,
+and the words as another.
+
+Notices do not move a record between the health verdicts, which count only whether records serve.
+They are found by name instead: the workspace's filter lists the ones in scope with their counts.
+
+For credentials this is decided in one pure module,
+[`credentialFacts.ts`](../../apps/web/src/features/oauth/credentialFacts.ts), and drawn by
+[`CredentialSignals.tsx`](../../apps/web/src/features/oauth/CredentialSignals.tsx) for the list, the
+cards, the phone and the drawer alike. Something new to report about a credential is one more
+entry among the notices, which also puts it in the filter, or one more mark; it never takes a new
+place on the row or a form of its own.
 
 ## Interface copy
 

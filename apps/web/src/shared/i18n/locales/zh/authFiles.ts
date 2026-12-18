@@ -253,4 +253,10 @@ export default {
   'af.raw_facts': '原始信息',
   'af.metric_priority': '优先级',
   'af.metric_weight': '权重',
+  'af.reason_invalid_grant': '授权已失效',
+  'af.reason_token_revoked': '授权已撤销',
+  'af.reason_token_expired': '令牌已过期',
+  'af.reason_rate_limited': '触发限流',
+  'af.reason_tos_violation': '违反服务条款',
+  'af.reason_account_on_hold': '账号受限',
 };

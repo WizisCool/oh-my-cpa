@@ -1,5 +1,4 @@
 import type { MessageKey } from '../../../shared/i18n/catalog';
-import type { TagTone } from '../../../shared/components/common/Tag';
 import type { ManagementAuthFile } from '../../../shared/types/managementAuthFile';
 import { isSIWCPending, type SIWCSession } from '../../../shared/hooks/useSIWCBindings';
 
@@ -20,10 +19,6 @@ export function siwcBadgeState(file: ManagementAuthFile, session?: SIWCSession):
   if (file.siwc_status === 'invalid') return 'rebind';
   return file.use_siwc ? 'active' : 'off';
 }
-
-export const SIWC_BADGE_TONES: Record<SIWCBadgeState, TagTone> = {
-  bind: 'neutral', off: 'neutral', active: 'success', rebind: 'warn', pending: 'accent',
-};
 
 export const SIWC_BADGE_LABEL_KEYS: Record<SIWCBadgeState, MessageKey> = {
   bind: 'siwc.badge_unbound', off: 'siwc.badge_off', active: 'siwc.badge_active', rebind: 'siwc.badge_rebind', pending: 'siwc.badge_pending',

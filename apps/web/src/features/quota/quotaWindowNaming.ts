@@ -1,5 +1,6 @@
 import type { MessageKey, TFunc } from '../../shared/i18n/catalog';
 import type { QuotaWindow } from '../../shared/types/quota';
+import { namesProvider } from '../../shared/types/providerMetadata';
 import { quotaWindowLabel } from './quotaFormat';
 import { orderQuotaWindows, quotaWindowGroupKey, quotaWindowKindOf, quotaWindowParts } from './quotaWindowSelection';
 
@@ -126,6 +127,11 @@ function localizeQuotaBucketName(raw: string, t: TFunc): string {
   const normalized = raw.trim().toUpperCase();
   if (normalized === 'TOKENS') return t('quota.bucket_tokens');
   if (normalized === 'REQUESTS') return t('quota.bucket_requests');
+  // WorkBuddy's buckets, which its plugin names in English whatever the console's language.
+  if (normalized === 'TOTAL CREDITS') return t('quota.bucket_total_credits');
+  if (normalized === 'CREDITS') return t('quota.bucket_credits');
+  if (normalized === 'EXTRA CREDITS') return t('quota.bucket_extra_credits');
+  if (normalized === 'PREPAID CREDITS') return t('quota.bucket_prepaid_credits');
   return raw;
 }
 
@@ -257,8 +263,11 @@ export function packQuotaLines(lines: QuotaLine[]): { line: QuotaLine; cell: Quo
   return placed;
 }
 
-/** The plan's limits are named by their period; any other by its period and name, or its name alone. */
-export function quotaReadingName(line: QuotaLine, cell: QuotaLineCell, t: TFunc): string {
+/**
+ * The plan's limits are named by their period; any other by its period and name, or its name alone.
+ * Read under its provider's heading, a group named after that provider is told by its allowance.
+ */
+export function quotaReadingName(line: QuotaLine, cell: QuotaLineCell, t: TFunc, provider?: { key: string; heading?: string }): string {
   if (cell.window.id === 'copilot_premium') return quotaDetailWindowName(cell.window, t);
   if (cell.window.id === 'xai_credit_usage' || quotaWindowKindOf(cell.window) === 'credit_usage') {
     return t('quota.window_credit_usage');
@@ -279,6 +288,7 @@ export function quotaReadingName(line: QuotaLine, cell: QuotaLineCell, t: TFunc)
     : (line.scope === 'model' || line.scope === 'code_review' ? cell.window.label : family);
   const rawAllowance = line.scope === 'group' ? cell.allowanceName ?? (!period ? columnLabel(cell.window) : undefined) : undefined;
   const allowance = rawAllowance ? localizeQuotaBucketName(rawAllowance, t) : undefined;
+  if (allowance && !periodText && provider && namesProvider(family, provider.key, provider.heading)) return allowance;
   return allowance && allowance !== family ? t('omc.quota_allowance_name', { name, allowance }) : name;
 }
 

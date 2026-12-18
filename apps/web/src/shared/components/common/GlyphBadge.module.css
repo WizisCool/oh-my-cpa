@@ -21,6 +21,17 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg-2) 10%, transparent);
 }
 
+/* A mark alone is as wide as it is tall. */
+.badge-mark {
+  justify-content: center;
+  width: 20px;
+  padding: 0;
+}
+
+.badge-faint .glyph {
+  color: var(--meta);
+}
+
 /* Only a badge with a tooltip of its own invites the pointer to ask. */
 .badge[tabindex] {
   cursor: help;

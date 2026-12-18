@@ -13,17 +13,16 @@ import type { PluginOAuthLogos } from '../../shared/types/pluginOAuthProviders';
 import type { QuotaCapacityOwner } from '../quota/QuotaCapacityButton';
 import { quotaSubscriptionPeriodKey } from '../quota/quotaCapacity';
 import {
+  CredentialAccount,
   CredentialMenu,
   CredentialName,
-  EditCredentialButton,
-  CredentialState,
   CredentialSwitch,
-  CredentialTraits,
+  EditCredentialButton,
   RefreshQuotaButton,
   SelectBox,
-  credentialFacts,
-  type CredentialActions,
 } from './CredentialParts';
+import { CredentialFeatures, CredentialState } from './CredentialSignals';
+import { credentialFacts, type CredentialActions } from './credentialFacts';
 import { rowClickIntent } from '../../shared/types/rowSelection';
 import { isRecordBodyClick } from '../../shared/components/common/recordClick';
 import { maskedCredentialLabel, type OAuthWorkspaceRecord } from './oauthWorkspaceLogic';
@@ -58,16 +57,17 @@ const recordKey = (record: OAuthWorkspaceRecord) => record.key;
 /**
  * The list view: the credentials of each provider as rows, built for reading and acting on many.
  *
- * A row reads left to right in the order an operator asks: which account, how much it has left,
- * and what can be done with it. The account's name leads, with its address and plan in quiet text;
- * its state - with SIWC under it - stands in a column of its own, so every row's state is found in
- * one place. Its limits follow in two tracks of
- * one zone that starts and ends at the same place on every row of every provider: the five-hour
- * limit in the first and the weekly one in the second, so those two are found without a header,
- * and further limits two to a line under them, or alone as one long bar across both. The
- * switch, refresh and menu close the row. A row opens the credential's details, and rows of one
- * provider can be dragged into the operator's own order; so can the providers' groups, by their
- * bands, which rearranges the same provider order the provider list keeps.
+ * A row is six zones that start at the same place on every row of every provider, in the order an
+ * operator asks: which account, what it is set up with, how it is doing, how much it has left, then
+ * the switch and the tools. Each zone takes one kind of fact and no other (`credentialFacts.ts`), so
+ * a column can be read down the page and a new condition never asks for room of its own. All of them
+ * start on one line of type: the name, the plan, the state and the first reading.
+ *
+ * The limits stand in two tracks: the five-hour limit in the first and the weekly one in the second,
+ * so those two are found without a header, and further limits two to a line under them, or alone as
+ * one long bar across both. A row opens the credential's details, and rows of one provider can be
+ * dragged into the operator's own order; so can the providers' groups, by their bands, which
+ * rearranges the same provider order the provider list keeps.
  *
  * Each provider is a surface of its own, so where one provider ends and the next begins reads at
  * a glance, while every surface keeps the one grid and the columns still run straight down the
@@ -158,6 +158,7 @@ const GroupRows = React.memo(function GroupRows({ group, pluginLogos, selectedKe
               nowMS={nowMS}
               actions={actions}
               pluginLogos={pluginLogos}
+              providerName={group.title}
             />
           ))}
         </FilterTransition>
@@ -238,8 +239,10 @@ function startsGroupDrag(event: React.PointerEvent<HTMLElement>): boolean {
   return isGrip || !target?.closest('button, a, input, label, [role="button"], [role="checkbox"]');
 }
 
-function CredentialRow({ record, isSelected, isSelecting, hasHandle, nowMS, actions, pluginLogos }: {
+function CredentialRow({ record, isSelected, isSelecting, hasHandle, nowMS, actions, pluginLogos, providerName }: {
   record: OAuthWorkspaceRecord;
+  /** The section's heading, which the row's plan and readings need not repeat. */
+  providerName: string;
   isSelected: boolean;
   /** Whether a choice is under way, which draws the checkbox and makes a plain click pick. */
   isSelecting: boolean;
@@ -255,7 +258,7 @@ function CredentialRow({ record, isSelected, isSelecting, hasHandle, nowMS, acti
   const filterMotion = useFilterItemMotion({ isHeld: reorder.isHeld });
   const isPhone = useIsPhoneViewport();
   const { file } = record;
-  const metrics = record.quota?.plan?.metrics ?? [];
+  const metrics = facts.quotaMetrics;
   const owner: QuotaCapacityOwner | undefined = file.auth_index
     ? {
       authIndex: file.auth_index,
@@ -265,11 +268,11 @@ function CredentialRow({ record, isSelected, isSelecting, hasHandle, nowMS, acti
     }
     : undefined;
   const hasLines = facts.quotaLines.length > 0;
-  const missingQuotaText = facts.explanation ?? t(missingQuotaFallbackKey(record, facts.isDisabled, 'list'));
+  const missingQuotaText = facts.missingQuotaReason ?? t(missingQuotaFallbackKey(record, facts.isDisabled));
   // Provider summary figures sit below the limit readings, or stand alone for a provider without any.
   const quota = hasLines || metrics.length > 0 ? (
     <>
-      {hasLines && <QuotaLines lines={facts.quotaLines} provider={record.displayProvider} observedAtMS={record.quota?.observed_at_ms} isMuted={facts.isQuotaMuted} isRefreshing={facts.isRefreshing} nowMS={nowMS} owner={owner} />}
+      {hasLines && <QuotaLines lines={facts.quotaLines} provider={record.displayProvider} providerName={providerName} observedAtMS={record.quota?.observed_at_ms} isMuted={facts.isQuotaMuted} isRefreshing={facts.isRefreshing} nowMS={nowMS} owner={owner} />}
       {metrics.length > 0 && <QuotaMetrics metrics={metrics} isMuted={facts.isQuotaMuted} isStandalone={!hasLines} />}
     </>
   ) : <span className={styles.missing} data-tip={missingQuotaText} data-tip-overflow="">{missingQuotaText}</span>;
@@ -277,7 +280,7 @@ function CredentialRow({ record, isSelected, isSelecting, hasHandle, nowMS, acti
     <m.div
       {...filterMotion}
       {...reorder.row}
-      className={cn(styles.row, isSelected && styles['row-selected'], facts.isDisabled && styles['row-disabled'])}
+      className={cn(styles.row, isSelected && styles['row-selected'])}
       data-testid="oauth-credential-record"
       data-identity={record.key}
       data-file-name={file.name}
@@ -303,12 +306,11 @@ function CredentialRow({ record, isSelected, isSelecting, hasHandle, nowMS, acti
         </div>
         <div className={styles.who}>
           <CredentialName record={record} facts={facts} isRenaming={isRenaming} onRename={() => setIsRenaming(true)} onRenamed={() => setIsRenaming(false)} actions={actions} />
-          {!isPhone && <CredentialTraits record={record} facts={facts} actions={actions} nowMS={nowMS} />}
+          <CredentialAccount facts={facts} />
         </div>
-        {/* A phone says what the credential is and how it is doing on one line under its name. */}
+        <CredentialFeatures record={record} facts={facts} actions={actions} nowMS={nowMS} providerName={providerName} className={styles.features} />
         <div className={styles.state}>
-          {isPhone && <CredentialTraits record={record} facts={facts} actions={actions} nowMS={nowMS} />}
-          <CredentialState record={record} facts={facts} actions={actions} nowMS={nowMS} isQuiet={isPhone} />
+          <CredentialState record={record} facts={facts} actions={actions} nowMS={nowMS} isQuiet={isPhone} isInline={isPhone} />
         </div>
         <div className={styles.quota} data-quota-missing={!hasLines && metrics.length === 0 ? 'true' : undefined}>
           {quota}

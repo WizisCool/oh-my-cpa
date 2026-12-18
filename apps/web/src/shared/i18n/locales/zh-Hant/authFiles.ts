@@ -256,4 +256,10 @@ export default {
   "af.raw_facts": "原始資訊",
   "af.metric_priority": "優先級",
   "af.metric_weight": "權重",
+  "af.reason_invalid_grant": "授權已失效",
+  "af.reason_token_revoked": "授權已撤銷",
+  "af.reason_token_expired": "權杖已過期",
+  "af.reason_rate_limited": "觸發限流",
+  "af.reason_tos_violation": "違反服務條款",
+  "af.reason_account_on_hold": "帳戶受限",
 } satisfies Translation<typeof source>;

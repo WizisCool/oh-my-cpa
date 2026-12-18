@@ -27,6 +27,7 @@ import {
   QUOTA_GROUP_LABEL_SEPARATOR,
   quotaExhaustedPoolsOf,
   quotaPartialExhaustionOf,
+  quotaRecoveryAtMS,
 } from '../../src/shared/types/quotaPolicy.ts';
 import {
   applyOAuthManagementViewChanges,
@@ -51,7 +52,7 @@ import { canonicalDisplayProviderKey } from '../../src/shared/types/credentialId
 import { PRIMARY_CREDENTIAL_PROVIDERS } from '../../src/shared/types/credentialProviders.ts';
 import { pluginOAuthProviderChoices, type OAuthProviderChoice } from '../../src/features/oauth/oauthProviderLogic.ts';
 import { pluginMultiPortalKeys, pluginOAuthProviderTitles } from '../../src/shared/types/pluginOAuthProviders.ts';
-import { providerDisplayName } from '../../src/shared/types/providerMetadata.ts';
+import { planLabelForProvider, providerDisplayName } from '../../src/shared/types/providerMetadata.ts';
 import { orderQuotaWindows, quotaWindowFullName, quotaWindowGroupKey, quotaWindowKindOf, quotaWindowParts } from '../../src/features/quota/quotaWindowSelection.ts';
 import { applyKeyOrder, moveKey, nearestSlot, parseGroupedOrder, parseRankOrder, rankedKeys, ranksOf } from '../../src/shared/types/displayOrder.ts';
 import { credentialStatusOf, missingQuotaFallbackKey, compareSections, quotaCellsOf, quotaDetailWindowFullName, quotaDetailWindowName, quotaLinesOf, quotaReadingLabels, quotaReadingName, packQuotaLines, sortByQuotaColumn, isListQuotaFamilyExcluded, buildCredentialSections, orderBySection, providersInSectionOrder } from '../../src/features/oauth/credentialSections.ts';
@@ -84,6 +85,8 @@ import {
 import { matchesStatusFilter } from '../../src/features/oauth/credentials/authFileLogic.ts';
 import { healthBucketOf, healthCounts, matchesHealthLens, parseHealthLens, providerSummaries } from '../../src/features/oauth/fleetPresentation.ts';
 import { siwcBadgeState } from '../../src/features/oauth/credentials/siwcBadge.ts';
+import type { CredentialWarmup } from '../../src/features/oauth/credentials/warmupStatus.ts';
+import { credentialFacts, credentialNoticeIds, noticeNames, parseNoticeId, type CredentialActions } from '../../src/features/oauth/credentialFacts.ts';
 import { makeT, type TFunc } from '../../src/shared/i18n/index.tsx';
 import { formatMessage } from '../../src/shared/i18n/format.ts';
 import { languageLocale } from '../../src/shared/i18n/language.ts';
@@ -316,18 +319,15 @@ test('quota conditions: an empty reading is unobserved without asking for anothe
   assert.equal(record.quotaCondition, 'unobserved');
   assert.equal(record.isQuotaAttention, false);
   assert.equal(matchesQuotaFilter(record, 'unobserved'), true);
-  assert.equal(missingQuotaFallbackKey(record, false, 'list'), 'quota.usage_not_published');
-  assert.equal(missingQuotaFallbackKey(record, false, 'card'), 'quota.usage_not_published');
-  assert.equal(missingQuotaFallbackKey(record, true, 'list'), 'omc.fleet_no_reading');
-  assert.equal(missingQuotaFallbackKey(record, true, 'card'), 'omc.quota_unobserved');
+  assert.equal(missingQuotaFallbackKey(record, false), 'quota.usage_not_published');
+  assert.equal(missingQuotaFallbackKey(record, true), 'omc.fleet_no_reading');
 
   const idleProjection = buildOAuthWorkspaceProjection(
     [file()],
     [quota({ status: 'idle', windows: [], recommendation: { status: 'idle', priority: 'low', action: 'refresh', reason: '' } })],
     choices,
   );
-  assert.equal(missingQuotaFallbackKey(idleProjection.records[0], false, 'list'), 'omc.fleet_no_reading');
-  assert.equal(missingQuotaFallbackKey(idleProjection.records[0], false, 'card'), 'omc.quota_unobserved');
+  assert.equal(missingQuotaFallbackKey(idleProjection.records[0], false), 'omc.fleet_no_reading');
 });
 
 test('attention: stale is independently filterable and is not attention by itself', () => {
@@ -336,6 +336,211 @@ test('attention: stale is independently filterable and is not attention by itsel
   assert.equal(record.isQuotaAttention, false);
   assert.equal(matchesQuotaFilter(record, 'stale'), true);
   assert.equal(matchesQuotaFilter(record, 'attention'), false);
+});
+
+test('credential facts: one verdict with its cause, and everything else that needs a look as ordered notices', () => {
+  const t = makeT('en');
+  const nowMS = Date.parse('2026-10-10T08:00:00Z');
+  const actions = {
+    isBusy: () => false, isRefreshingQuota: () => false, siwcBadge: () => undefined, onManageWarmup: () => {},
+  } as unknown as CredentialActions;
+  const factsOf = (fileOverrides: Partial<ManagementAuthFile>, quotaOverrides?: Partial<QuotaItem>, overrides: Partial<CredentialActions> = {}) => credentialFacts(
+    buildOAuthWorkspaceProjection([file(fileOverrides)], quotaOverrides ? [quota(quotaOverrides)] : [], choices).records[0],
+    { ...actions, ...overrides },
+    nowMS,
+    t,
+  );
+  const told = (facts: ReturnType<typeof factsOf>) => ({ state: facts.verdict.title, cause: facts.verdict.cause, fix: facts.verdict.fix, notices: facts.notices.map((notice) => notice.id) });
+  const failedRefresh = { attempted_at_ms: nowMS - 60_000, outcome: 'failed', error: 'HTTP 500: upstream' } as const;
+
+  assert.deepEqual(told(factsOf({}, { status: 'healthy' })), { state: 'Normal', cause: null, fix: undefined, notices: [] });
+
+  // A cooldown is the verdict, with when it ends and what lifts it; the models resting with it are a notice
+  // that does not offer the same action again.
+  const cooling = factsOf({}, {
+    status: 'cooldown',
+    active_cooldown: { is_active: true, recover_at_ms: nowMS + 42 * 60_000 },
+    model_cooldowns: [{ is_active: true, model: 'gpt-5.4', recover_at_ms: nowMS + 60_000 }],
+  });
+  assert.deepEqual(told(cooling), { state: 'CPA cooldown', cause: '42m left to recover', fix: 'clear-cooldown', notices: ['model-cooldown'] });
+  assert.equal(cooling.notices[0].fix, undefined);
+  assert.equal(factsOf({}, { status: 'healthy', model_cooldowns: [{ is_active: true, model: 'gpt-5.4' }] }).notices[0].fix, 'clear-cooldown');
+
+  // A signed-out or restricted credential says so, and the cooldown behind it keeps its end and its fix;
+  // a disabled credential is switched off and stays quiet.
+  const cooldown = { status: 'cooldown', active_cooldown: { is_active: true, recover_at_ms: nowMS + 42 * 60_000, backoff_level: 2 } } as const;
+  for (const reason of [{ requires_sign_in: true }, { refresh_error: { code: 'account_on_hold' } }]) {
+    const facts = factsOf(reason, cooldown);
+    assert.deepEqual(facts.notices.map(({ id, fix, isPassing }) => ({ id, fix, isPassing })), [{ id: 'cooldown', fix: 'clear-cooldown', isPassing: true }]);
+    assert.deepEqual(facts.notices[0].facts?.map((fact) => fact.label), ['Expected recovery', 'Backoff level']);
+  }
+  assert.deepEqual(factsOf({ disabled: true }, cooldown).notices, []);
+
+  // A failed read that left numbers standing is a notice beside a healthy verdict; a verdict that is
+  // itself about the failure carries it and repeats nothing.
+  const standing = factsOf({}, { status: 'healthy', last_refresh: failedRefresh });
+  assert.deepEqual(told(standing).notices, ['refresh-failed']);
+  assert.match(standing.notices[0].details[0], /HTTP 500: upstream/);
+  const unauthorised = factsOf({}, {
+    status: 'error', last_refresh: { ...failedRefresh, error: 'HTTP 401' },
+    recommendation: { status: 'needs_reauth', priority: 'critical', action: 'reauth', reason: '' },
+  });
+  assert.equal(unauthorised.verdict.fix, 'signin');
+  assert.match(unauthorised.verdict.details[0], /HTTP 401/);
+  assert.deepEqual(unauthorised.notices, []);
+  const signedOut = factsOf({ requires_sign_in: true }, { status: 'healthy', last_refresh: failedRefresh });
+  assert.match(signedOut.verdict.details.join(' '), /HTTP 500: upstream/);
+  // An older record holds only the reading's own error, with no attempt beside it.
+  assert.deepEqual(factsOf({}, { status: 'error', error: 'HTTP 502' }).verdict.details, ['HTTP 502']);
+
+  // The account's own message explains the verdict, whatever it is: under a credential that is off it
+  // drops the word the verdict already says, localises bare machine codes while keeping the raw text,
+  // and keeps an appeal link with it as the way out.
+  const message = { status: 'error', status_message: 'token revoked' };
+  const problem = factsOf(message);
+  assert.equal(problem.verdict.cause, 'Authorization revoked');
+  assert.equal(problem.verdict.raw, 'token revoked');
+  assert.deepEqual(problem.notices, []);
+  const truncatedJsonProblem = factsOf({ status: 'error', status_message: '{ "error": { "code": 429, "messag' });
+  assert.equal(truncatedJsonProblem.verdict.cause, 'Rate limited');
+  assert.equal(truncatedJsonProblem.verdict.raw, '{ "error": { "code": 429, "messag');
+  // Inherited Object.prototype property names never resolve through the reason map.
+  const protoWord = factsOf({ status: 'error', status_message: 'constructor' });
+  assert.equal(protoWord.verdict.cause, 'constructor');
+  assert.equal(protoWord.verdict.raw, undefined);
+  const switchedOff = factsOf({ disabled: true, status_message: 'disabled (invalid grant)' });
+  assert.deepEqual(told(switchedOff), { state: 'Disabled', cause: 'Authorization invalid', fix: undefined, notices: [] });
+  assert.equal(switchedOff.verdict.raw, 'disabled (invalid grant)');
+  assert.equal(
+    factsOf({ disabled: true, status_message: 'disabled: account suspended (contact support)' }).verdict.cause,
+    'account suspended (contact support)',
+  );
+  assert.equal(factsOf({ disabled: true, status_message: 'disabled' }).verdict.cause, null);
+  const suspended = factsOf({ disabled: true, status_message: 'tos_violation', tos_appeal_url: 'https://example.com/appeal' });
+  assert.deepEqual(told(suspended), { state: 'Disabled', cause: 'Terms-of-service violation', fix: undefined, notices: [] });
+  assert.equal(suspended.verdict.raw, 'tos_violation');
+  assert.equal(suspended.verdict.link?.url, 'https://example.com/appeal');
+  // Only a runtime credential, whose verdict is no state, carries the message as a notice.
+  const runtime = factsOf({ ...message, runtime_only: true });
+  assert.deepEqual(told(runtime).notices, ['account-message']);
+  assert.equal(runtime.notices[0].title, 'Authorization revoked');
+
+  // A spent model group leaves the others serving: the state stays Normal and the group is a notice that
+  // passes when its window resets.
+  const spentGroup = factsOf({ type: 'antigravity', provider: 'antigravity' }, {
+    type: 'antigravity', provider: 'antigravity', status: 'warning', exhausted_pools: ['Claude and GPT models'],
+    windows: [
+      { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5, remaining_percent: 0, reset_at_ms: nowMS + 3_600_000 },
+      { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5, remaining_percent: 60 },
+    ],
+  });
+  assert.deepEqual(told(spentGroup), { state: 'Normal', cause: null, fix: undefined, notices: ['pool-exhausted'] });
+  assert.equal(spentGroup.notices[0].isPassing, true);
+  assert.deepEqual(spentGroup.notices[0].facts?.map((fact) => fact.key), ['recover']);
+  // When no remaining pool is known to serve, keep the partial-exhaustion warning on the verdict itself.
+  const spentUnknownPeer = factsOf({ type: 'antigravity', provider: 'antigravity' }, {
+    type: 'antigravity', provider: 'antigravity', status: 'warning', exhausted_pools: ['Claude and GPT models'],
+    windows: [
+      { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5, remaining_percent: 0, reset_at_ms: nowMS + 3_600_000 },
+      { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', scope: 'group', period_hours: 5 },
+    ],
+  });
+  assert.equal(spentUnknownPeer.verdict.status.tone, 'warn');
+  assert.equal(spentUnknownPeer.verdict.status.labelKey, 'quota.status_partial_exhausted');
+  assert.deepEqual(spentUnknownPeer.notices, []);
+  // A credential that is off stays quiet on list/card rows and filters, while its drawer retains full subsystem conditions.
+  const disabledNoisySources: Partial<CredentialActions> = {
+    siwcBadge: () => 'rebind',
+    warmup: () => ({ state: 'failed', hasIssue: true, tasks: [{ task: { enabled: true }, latest: { outcome: 'failed', message: 'HTTP 401' } }] }) as unknown as CredentialWarmup,
+  };
+  const disabledWithSubsystems = factsOf(
+    { disabled: true, status_message: 'disabled (invalid grant)', renewal_state: 'retry_scheduled' },
+    { status: 'cooldown', last_refresh: failedRefresh, plan: { subscription_active: false }, reset_grants_error: 'rate_limited', model_cooldowns: [{ is_active: true, model: 'gpt-5.4' }] } as Partial<QuotaItem>,
+    disabledNoisySources,
+  );
+  assert.deepEqual(disabledWithSubsystems.notices, []);
+  assert.ok(disabledWithSubsystems.drawerNotices.some((notice) => notice.id === 'siwc-rebind'));
+  assert.ok(disabledWithSubsystems.drawerNotices.some((notice) => notice.id === 'reset-read-failed'));
+  // Plan labels omit exact provider echoes and trim redundant leading provider prefixes (including spaced separators).
+  assert.equal(planLabelForProvider('Google AI Ultra', 'google-ultra', 'Google AI Ultra'), undefined);
+  assert.equal(planLabelForProvider('Claude Pro', 'claude', 'Claude'), 'Pro');
+  assert.equal(planLabelForProvider('Claude - Pro', 'claude', 'Claude'), 'Pro');
+  assert.equal(planLabelForProvider('Claude: Pro', 'claude', 'Claude'), 'Pro');
+  assert.equal(planLabelForProvider('Claude Max 20x', 'claude', 'Claude'), 'Max 20x');
+  assert.equal(planLabelForProvider('Claude-3', 'claude', 'Claude'), 'Claude-3');
+  assert.equal(planLabelForProvider('Ultra Lite', 'antigravity', 'Antigravity'), 'Ultra Lite');
+  // Display-only buckets and unexhausted low-fraction pools never dictate quota recovery timing.
+  assert.equal(
+    quotaRecoveryAtMS({
+      provider: 'workbuddy',
+      windows: [
+        { id: 'total', label: 'Total credits', scope: 'group', remaining_percent: 0, reset_at_ms: nowMS + 7_200_000 },
+        { id: 'base', label: 'Credits', scope: 'group', remaining_percent: 0, reset_at_ms: nowMS + 14_400_000, is_display_only: true },
+      ],
+    }),
+    nowMS + 7_200_000,
+  );
+  assert.equal(
+    quotaRecoveryAtMS({
+      type: 'antigravity',
+      provider: 'antigravity',
+      windows: [
+        { id: 'ag_claude_5h', label: 'Claude and GPT models · 5小时限制 (5-Hour)', scope: 'group', remaining_percent: 0, reset_at_ms: nowMS + 7_200_000 },
+        { id: 'ag_gem_5h', label: 'Gemini Models · 5小时限制 (5-Hour)', scope: 'group', remaining_percent: 0.4, reset_at_ms: nowMS + 600_000 },
+      ],
+    }),
+    nowMS + 7_200_000,
+  );
+
+  // A short account masks to nothing at all, so the headline is its file, masked alike.
+  assert.equal(factsOf({ email: '', project_id: 'wb42', name: 'workbuddy-wb42.json' }).headline, 'workbuddy-•••.json');
+  // WorkBuddy returns usernames rather than emails, so non-email accounts stay unmasked; emails stay masked.
+  const wbFacts = factsOf({ type: 'codebuddy', oauth_provider: 'workbuddy', email: '', project_id: 'wb42', name: 'workbuddy-wb42.json' });
+  assert.equal(wbFacts.headline, 'wb42');
+  assert.equal(wbFacts.accountLabel, 'wb42');
+  const wbNamed = factsOf({ type: 'workbuddy', display_name: 'Main WB', email: '', project_id: 'wb42', name: 'workbuddy-wb42.json' });
+  assert.equal(wbNamed.headline, 'Main WB');
+  assert.equal(wbNamed.accountLabel, 'wb42');
+  assert.equal(factsOf({ type: 'workbuddy', email: 'alice@example.com', name: 'wb.json' }).headline, 'al•••e@example.com');
+  // A plugin's summary figure named like a bar's bucket only restates the bar.
+  const buckets = factsOf({}, {
+    status: 'healthy',
+    windows: [{ id: 'total', label: 'WorkBuddy · Total credits', scope: 'group', remaining_percent: 59 }],
+    plan: { metrics: [{ key: 'total', label: 'Total credits', value: 823 }, { key: 'gift', label: 'Gift tokens', value: 12 }] },
+  } as Partial<QuotaItem>);
+  assert.deepEqual(buckets.quotaMetrics.map((metric) => metric.key), ['gift']);
+
+  // What waits for the operator leads, whatever order it was read in; what passes by itself follows.
+  const failedTask = { task: { enabled: true }, latest: { outcome: 'failed', message: 'model_unavailable' } };
+  const sources: Partial<CredentialActions> = {
+    siwcBadge: () => 'rebind',
+    warmup: () => ({ state: 'running', hasIssue: true, tasks: [failedTask, failedTask] }) as unknown as CredentialWarmup,
+  };
+  const troubled = {
+    status: 'healthy', last_refresh: failedRefresh, plan: { subscription_active: false },
+    reset_credits: { available_count: 0, applicable_available_count: 0, error: 'HTTP 403' },
+    model_cooldowns: [{ is_active: true, model: 'gpt-5.4' }],
+  } as Partial<QuotaItem>;
+  const many = factsOf({ renewal_state: 'retry_scheduled' }, troubled, sources);
+  assert.deepEqual(many.notices.map((notice) => [notice.id, notice.fix, notice.isPassing]), [
+    ['siwc-rebind', 'siwc', false], ['refresh-failed', 'refresh', false], ['warmup-issue', 'warmup', false],
+    ['subscription-inactive', undefined, false], ['reset-read-failed', 'refresh', false],
+    ['model-cooldown', 'clear-cooldown', true], ['renewal-retry', 'renewal', true],
+  ]);
+  // A run under way does not hide that others failed, and one reason behind two of them reads once.
+  const warmup = many.notices.find((notice) => notice.id === 'warmup-issue')!;
+  assert.equal(warmup.title, 'Warmup failed');
+  assert.deepEqual(warmup.details, ['model_unavailable']);
+  // Resets still counted are worth more than the read that failed after them.
+  assert.deepEqual(factsOf({}, { status: 'healthy', reset_credits: { available_count: 2, applicable_available_count: 2, error: 'HTTP 403' } } as Partial<QuotaItem>).notices, []);
+
+  // The filter finds credentials by the same notices, under the same order and names.
+  const [record] = buildOAuthWorkspaceProjection([file({ renewal_state: 'retry_scheduled' })], [quota(troubled)], choices).records;
+  const ids = credentialNoticeIds(record, { ...actions, ...sources }, nowMS, t);
+  assert.deepEqual(ids, many.notices.map((notice) => notice.id));
+  assert.deepEqual(noticeNames(t).filter(({ id }) => ids.includes(id)).map(({ id }) => id), ids);
+  assert.equal(parseOAuthWorkspaceQuery(new URLSearchParams('notice=siwc-rebind')).notice, 'siwc-rebind');
+  assert.equal(parseNoticeId('gone'), undefined);
 });
 
 test('filters and sorting preserve the shared collection semantics', () => {
@@ -832,6 +1037,12 @@ test('group allowance names survive unknown periods and duplicate known periods 
       assert.equal(zhNames.partner, '每周 Standard（Partner allowance）');
     }
   }
+  // Under its provider's heading a group named after the provider is told by its allowance, in the
+  // console's words where the plugin's bucket is a known one.
+  const workbuddy = (bucket: string): QuotaWindow => ({ id: bucket, label: `WorkBuddy · ${bucket}`, scope: 'group' });
+  const buckets = packQuotaLines(quotaLinesOf(quotaRecord('wb', [workbuddy('Total credits'), workbuddy('Credits')], 'workbuddy')));
+  assert.deepEqual(buckets.map(({ line, cell }) => quotaReadingName(line, cell, makeT('zh'), { key: 'codebuddy', heading: 'WorkBuddy' })), ['总积分', '积分']);
+  assert.deepEqual(buckets.map(({ line, cell }) => quotaReadingName(line, cell, makeT('en'))), ['WorkBuddy (Total credits)', 'WorkBuddy (Credits)']);
 });
 
 test('a row pairs further single limits two to a line and draws a leftover one across both columns', () => {
@@ -1659,7 +1870,7 @@ test('independent pool policy prevents Antigravity partial exhaustion from block
   assert.equal(customAdded.isPartiallyExhausted, true);
   assert.deepEqual(customAdded.exhaustedPools, ['Claude and GPT models']);
 
-  // OAuth workspace projection & status: partial exhaustion shows warning status, stays out of attention/exhausted filters.
+  // OAuth workspace projection & status: partial exhaustion leaves the state Normal (its notice says it), outside attention/exhausted filters.
   const partialQuota = quota({
     auth_index: 'ag-partial',
     name: 'student-pro.json',
@@ -1678,8 +1889,8 @@ test('independent pool policy prevents Antigravity partial exhaustion from block
   assert.equal(healthBucketOf(record), 'healthy');
   assert.equal(matchesQuotaFilter(record, 'exhausted'), false);
   assert.deepEqual(credentialStatusOf(record, false, false), {
-    tone: 'warn',
-    labelKey: 'quota.status_partial_exhausted',
+    tone: 'success',
+    labelKey: 'quota.status_normal',
     canRefreshFix: false,
     needsReauth: false,
   });
@@ -1730,8 +1941,8 @@ test('independent pool policy prevents Antigravity partial exhaustion from block
   const staleProjection = buildOAuthWorkspaceProjection([file({ name: 'stale.json', auth_index: 'ag-stale-partial', type: 'antigravity', provider: 'antigravity' })], [staleExhaustedPartial], choices);
   assert.equal(staleProjection.records[0]!.quotaCondition, 'warning');
   assert.deepEqual(credentialStatusOf(staleProjection.records[0]!, false, false), {
-    tone: 'warn',
-    labelKey: 'quota.status_partial_exhausted',
+    tone: 'success',
+    labelKey: 'quota.status_normal',
     canRefreshFix: false,
     needsReauth: false,
   });

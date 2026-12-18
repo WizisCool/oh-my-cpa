@@ -64,6 +64,7 @@ export default {
   "warmup.badge_running": "Sedang memanaskan",
   "warmup.badge_failed": "Pemanasan gagal",
   "warmup.badge_unknown": "Pemanasan tidak disahkan",
+  "warmup.notice": "Isu pemanasan",
   "warmup.badge_aria": "Tugas pemanasan: {name} ({state})",
   "warmup.run_outcome_at": "{outcome} ({time})",
   "warmup.attention_n": "{n, plural, one {# isu pemanasan} other {# isu pemanasan}}",

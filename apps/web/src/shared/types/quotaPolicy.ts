@@ -273,3 +273,46 @@ export function quotaExhaustedPoolsOf(
 ): string[] {
   return quotaPartialExhaustionOf(item, policies).exhaustedPools;
 }
+
+/** A gating window counts as spent under the same `<= 0` threshold as `evaluateQuotaWindows`. */
+function isSpentWindow(window: QuotaWindow): boolean {
+  if (window.is_display_only) return false;
+  const remaining = windowRemainingShare(window);
+  return remaining != null && remaining <= 0;
+}
+
+/**
+ * When an exhausted credential serves again: once every spent gating window in a required group has
+ * reset, or, for independent pools, as soon as the earliest exhausted pool across `item.windows`
+ * finishes resetting (a single-pool view still resumes as soon as any pool recovers). `windows`
+ * narrows the required-group branch to the windows a view draws; undefined when no reset time is known.
+ */
+export function quotaRecoveryAtMS(
+  item: QuotaEvaluationInput,
+  windows: readonly QuotaWindow[] = item.windows ?? [],
+): number | undefined {
+  const policy = resolveQuotaEvaluationPolicy(item);
+  if (policy.mode === 'independent_pools' && (item.windows?.length ?? 0) > 0) {
+    const evaluation = evaluateQuotaWindows(item, [policy]);
+    if (evaluation.exhaustedPoolKeys.size === 0) return undefined;
+    const resolver = policy.poolOf ?? groupScopeQuotaPool;
+    const byPool = new Map<string, { resets: number[]; hasMissingReset: boolean }>();
+    for (const window of item.windows) {
+      if (!isSpentWindow(window)) continue;
+      const poolKey = resolver(window).key;
+      if (!poolKey || !evaluation.exhaustedPoolKeys.has(poolKey)) continue;
+      const entry = byPool.get(poolKey) ?? { resets: [], hasMissingReset: false };
+      byPool.set(poolKey, entry);
+      if (window.reset_at_ms) entry.resets.push(window.reset_at_ms);
+      else entry.hasMissingReset = true;
+    }
+    const pools = [...byPool.values()].filter((entry) => entry.resets.length > 0);
+    const complete = pools.filter((entry) => !entry.hasMissingReset);
+    const recoveries = (complete.length > 0 ? complete : pools).map((entry) => Math.max(...entry.resets));
+    return recoveries.length > 0 ? Math.min(...recoveries) : undefined;
+  }
+  const resets = windows
+    .filter((window) => isSpentWindow(window) && window.reset_at_ms)
+    .map((window) => window.reset_at_ms!);
+  return resets.length > 0 ? Math.max(...resets) : undefined;
+}

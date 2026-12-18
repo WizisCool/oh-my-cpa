@@ -492,6 +492,31 @@ test('usage event view', () => {
     displayName: 'ru•••r@acme-prod.iam.gserviceaccount.com',
     kind: 'current_file',
   });
+  const workbuddyFiles = indexCredentialFiles([
+    {
+      name: 'workbuddy-wb42.json',
+      auth_index: 'auth-wb',
+      provider: 'workbuddy',
+      type: 'codebuddy',
+      oauth_provider: 'workbuddy',
+      email: 'wb42',
+    },
+    {
+      name: 'workbuddy-mail.json',
+      auth_index: 'auth-wb-mail',
+      provider: 'workbuddy',
+      type: 'workbuddy',
+      email: 'alice@example.com',
+    },
+  ]);
+  assert.deepEqual(
+    resolveCredential({ ...unbound, auth_index: 'auth-wb', provider: 'workbuddy' } as UsageEvent, workbuddyFiles),
+    { name: 'workbuddy-wb42.json', displayName: 'wb42', kind: 'current_file' },
+  );
+  assert.deepEqual(
+    resolveCredential({ ...unbound, auth_index: 'auth-wb-mail', provider: 'workbuddy' } as UsageEvent, workbuddyFiles),
+    { name: 'workbuddy-mail.json', displayName: 'al•••e@example.com', kind: 'current_file' },
+  );
   assert.deepEqual(resolveCredential({ ...unbound, provider: 'claude' }, files), {
     name: 'auth-1',
     kind: 'index',

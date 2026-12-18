@@ -256,4 +256,10 @@ export default {
   'af.raw_facts': 'Raw details',
   'af.metric_priority': 'Priority',
   'af.metric_weight': 'Weight',
+  'af.reason_invalid_grant': 'Authorization invalid',
+  'af.reason_token_revoked': 'Authorization revoked',
+  'af.reason_token_expired': 'Token expired',
+  'af.reason_rate_limited': 'Rate limited',
+  'af.reason_tos_violation': 'Terms-of-service violation',
+  'af.reason_account_on_hold': 'Account on hold',
 } satisfies Translation<typeof source>;

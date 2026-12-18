@@ -2,7 +2,7 @@ import { applyKeyOrder } from '../../shared/types/displayOrder';
 import type { MessageKey } from '../../shared/i18n/catalog';
 import { PRIMARY_CREDENTIAL_PROVIDERS } from '../../shared/types/credentialProviders';
 import type { QuotaWindow } from '../../shared/types/quota';
-import { quotaExhaustedPoolsOf } from '../../shared/types/quotaPolicy';
+import { quotaPartialExhaustionOf } from '../../shared/types/quotaPolicy';
 import {
   formatQuotaDuration,
   inferQuotaWindowKind,
@@ -263,11 +263,15 @@ export function credentialStatusOf(record: OAuthWorkspaceRecord, isDisabled: boo
     case 'error': return status('warn', 'omc.status_read_failed', { canRefreshFix: true });
     case 'stale': return status('neutral', 'quota.status_stale', { canRefreshFix: true });
     case 'loading': return status('accent', 'common.loading');
-    default:
-      if (quotaExhaustedPoolsOf(record.quota).length > 0) {
+    default: {
+      // A spent model group stays a passing notice only while another pool is known to serve;
+      // when peer-pool capacity is unknown, preserve the uncertainty on the verdict itself.
+      const partial = quotaPartialExhaustionOf(record.quota);
+      if (partial.exhaustedPools.length > 0 && !partial.hasKnownAvailable) {
         return status('warn', 'quota.status_partial_exhausted');
       }
       return status('success', 'quota.status_normal');
+    }
   }
 }
 
@@ -279,10 +283,9 @@ export function credentialStatusOf(record: OAuthWorkspaceRecord, isDisabled: boo
 export function missingQuotaFallbackKey(
   record: Pick<OAuthWorkspaceRecord, 'quota'>,
   isDisabled: boolean,
-  view: 'list' | 'card',
 ): MessageKey {
   if (!isDisabled && record.quota?.status === 'unpublished') {
     return 'quota.usage_not_published';
   }
-  return view === 'list' ? 'omc.fleet_no_reading' : 'omc.quota_unobserved';
+  return 'omc.fleet_no_reading';
 }

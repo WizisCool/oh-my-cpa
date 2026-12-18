@@ -1,4 +1,5 @@
-import type { DetailSection } from '../CredentialParts';
+import { CredentialConditionList } from '../CredentialSignals';
+import type { CredentialFacts, CredentialFix, DetailSection } from '../credentialFacts';
 import { CredentialRecoveryPanel } from './CredentialRecoveryPanel';
 import { MetaLine } from '../../../shared/components/common/MetaLine';
 import { BrandTile } from '../../../shared/components/common/BrandTile';
@@ -35,7 +36,6 @@ import {
   SaveOutlined,
   DownloadOutlined,
   ExclamationCircleOutlined,
-  ExternalLinkOutlined,
   CopyOutlined,
   SyncOutlined,
 } from '../../../shared/components/icons';
@@ -53,13 +53,7 @@ import type {
 import {
   credentialNameProblem,
   deriveAuthFileIdentity,
-  deriveAuthFileTOSAppeal,
-  hasAuthFileStatusWarning,
-  isAccountRestricted,
-  isAuthFileDisabled,
-  isAuthFileProblem,
   MAX_CREDENTIAL_NAME_LENGTH,
-  summarizeAuthFileStatusMessage,
 } from './authFileLogic';
 import styles from './AuthFileDetailDrawer.module.css';
 import { copyText } from '../../../shared/utils/clipboard';
@@ -109,6 +103,10 @@ interface AuthFileDetailDrawerProps {
   onDownload: (file: ManagementAuthFile) => void;
   onRecover?: () => void;
   quotaContent?: React.ReactNode;
+  /** What the list says about this credential: its verdict and notices, in the same words. */
+  facts?: CredentialFacts;
+  /** Puts a condition right; a fix that leaves the drawer is only called once its draft is let go. */
+  onFix?: (fix: CredentialFix) => void;
   /** The provider the list files this credential under, which names and marks it here too. */
   provider?: string;
   pluginLogos?: PluginOAuthLogos;
@@ -218,6 +216,8 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   onDownload,
   onRecover,
   quotaContent,
+  facts,
+  onFix,
   initialSection = 'overview',
   canEdit = false,
   provider,
@@ -654,21 +654,21 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   const areFieldsDisabled = !safeFieldsReady || isReadOnly;
   const quotaSignals = file?.quota?.signals ? Object.entries(file.quota.signals) : [];
   const identity = file ? deriveAuthFileIdentity(file) : null;
-  const isProblem = file ? isAuthFileProblem(file) : false;
-  const isDisabled = file ? isAuthFileDisabled(file) : false;
-  const isRestricted = file ? isAccountRestricted(file) : false;
-  const hasWarning = file ? hasAuthFileStatusWarning(file) : false;
-  const statusBadge = file?.runtime_only ? (
-    <StatusLabel tone="neutral">{t('af.runtime_only_badge')}</StatusLabel>
-  ) : isRestricted ? (
-    <StatusLabel tone="danger">{t('recovery.account_restricted')}</StatusLabel>
-  ) : isDisabled ? (
-    <StatusLabel tone="danger">{t('af.disabled')}</StatusLabel>
-  ) : isProblem ? (
-    <StatusLabel tone="warn">{t('af.status_problem')}</StatusLabel>
-  ) : (
-    <StatusLabel tone="success">{t('af.enabled')}</StatusLabel>
-  );
+  const verdict = facts?.verdict;
+  // The head names the verdict, so the overview opens with the reason behind it, then the notices. A
+  // verdict with no reason to give has nothing to add, unless its fix is not in reach below: a
+  // refresh is, beside the readings.
+  const [reason, ...details] = verdict?.details ?? [];
+  const hasReason = Boolean(reason || verdict?.link || (verdict?.fix && verdict.fix !== 'refresh'));
+  const conditions = facts ? [
+    ...(verdict && hasReason ? [{ ...verdict, title: reason ?? verdict.title, details }] : []),
+    ...facts.drawerNotices,
+  ] : [];
+  const handleFix = (fix: CredentialFix) => {
+    if (fix === 'renewal') setActiveSection('renewal');
+    else if (fix === 'refresh' || fix === 'clear-cooldown') onFix?.(fix);
+    else confirmDiscardFor(() => onFix?.(fix));
+  };
 
   const providerKey = provider || file?.provider || file?.type || '';
   const totalRequests = file ? file.success + file.failed : 0;
@@ -677,46 +677,6 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   // The account under a renamed credential, else the file it lives in: the line that says which
   // credential this is when the title is the operator's own name for it.
   const heroSubtitle = file?.display_name ? identity?.primary : identity?.primary ? file?.name : undefined;
-  const appeal = deriveAuthFileTOSAppeal(file, t('af.tos_appeal_action'));
-  const appealAction = appeal ? (
-    <Button
-      size="sm"
-      icon={<ExternalLinkOutlined />}
-      href={appeal.url}
-      target="_blank"
-      rel="noreferrer noopener"
-      className={styles['appeal-link']}
-      data-testid="auth-file-tos-appeal"
-    >
-      <span className={`${styles['appeal-link-label']} glyph-label is-clipped`} data-tip={appeal.label} data-tip-overflow="">
-        {appeal.label}
-      </span>
-    </Button>
-  ) : undefined;
-  const warningMessage = file && hasWarning && file.status_message ? file.status_message : undefined;
-  const statusWarning = file && (warningMessage || appeal) ? (
-    <Notice
-      tone="warning"
-      title={t('af.warning_status')}
-      action={appealAction}
-      description={
-        warningMessage ? (
-          <>
-            <div>{summarizeAuthFileStatusMessage(warningMessage)}</div>
-            {/* The upstream body backs the summary; it stays folded so the warning reads as one line. */}
-            {summarizeAuthFileStatusMessage(warningMessage) !== warningMessage.trim() && (
-              <details className={styles['identity-alert-details']}>
-                <summary>{t('af.warning_raw')}</summary>
-                <pre className={styles['identity-alert-raw']}>{warningMessage}</pre>
-              </details>
-            )}
-          </>
-        ) : undefined
-      }
-      className={styles['identity-alert']}
-    />
-  ) : null;
-
   const renderSwitch = (
     field: 'disable_cooling' | 'websockets' | 'http_to_websockets' | 'using_api',
     label: string,
@@ -860,7 +820,12 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                   {heroSubtitle && <span className="terminal-mono">{heroSubtitle}</span>}
                 </MetaLine>
               </div>
-              <span className={styles['hero-status']}>{statusBadge}</span>
+              {verdict && (
+                <div className={styles['hero-status']} data-testid="auth-file-verdict">
+                  <StatusLabel tone={verdict.status.tone}>{verdict.title}</StatusLabel>
+                  {verdict.cause && verdict.cause !== reason && <span className={styles['hero-cause']} data-tip={verdict.cause} data-tip-overflow="">{verdict.cause}</span>}
+                </div>
+              )}
             </div>
             <dl className={styles['hero-metrics']}>
               <div>
@@ -898,7 +863,11 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                 disabled: saveMutation.isPending,
                 children: (
                   <div className={styles['overview']}>
-                    {statusWarning}
+                    {conditions.length > 0 && facts && (
+                      <section className={styles['drawer-section']} aria-label={t('omc.fleet_health_attention')} data-testid="auth-file-conditions">
+                        <CredentialConditionList conditions={conditions} isBusy={facts.isBusy} isQuiet={facts.isDisabled} onFix={handleFix} />
+                      </section>
+                    )}
                     {quotaContent && (
                       <section className={styles['drawer-section']}>
                         <SectionHeading level="label" className={styles['section-header']} title={t('omc.tab_quota')} />
@@ -917,7 +886,6 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                               { key: 'name', label: t('af.detail_file_name'), value: <span className="terminal-mono">{file.name}</span> },
                               { key: 'provider', label: t('af.detail_provider'), value: <Tag>{file.type || file.provider || 'unknown'}</Tag> },
                               { key: 'auth-index', label: t('af.detail_auth_index'), value: <span className="terminal-mono">{file.auth_index || '—'}</span> },
-                              { key: 'status', label: t('af.detail_status'), value: statusBadge },
                               { key: 'identity', label: t('af.detail_identity'), value: identity?.primary || t('af.identity_missing') },
                               {
                                 key: 'requests',

@@ -83,6 +83,41 @@ export function providerDisplayName(providerKey: string, pluginTitles?: Readonly
 }
 
 /**
+ * Whether a name only repeats its provider's ("Google AI Ultra" on a Google AI Ultra credential,
+ * "WorkBuddy" on WorkBuddy's) - its heading, its key or its brand - spacing and case aside: under
+ * the provider's own heading it says nothing.
+ */
+export function namesProvider(name: string | undefined, providerKey: string, heading?: string): boolean {
+  const bare = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const subject = bare(name ?? '');
+  return subject !== '' && [heading ?? '', providerKey, providerDisplayName(providerKey)].some((provider) => bare(provider) === subject);
+}
+
+/**
+ * A credential's plan under its provider's heading: omitted when it only repeats the provider
+ * ("Google AI Ultra" under Google AI Ultra), and trimmed when it opens with the provider's name
+ * ("Claude Pro" under Claude -> "Pro").
+ */
+export function planLabelForProvider(
+  plan: string | undefined,
+  providerKey: string,
+  heading?: string,
+): string | undefined {
+  const trimmed = (plan ?? '').trim();
+  if (!trimmed || namesProvider(trimmed, providerKey, heading)) return undefined;
+  const candidates = [heading ?? '', providerDisplayName(providerKey), providerKey]
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  for (const candidate of candidates) {
+    const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const stripped = trimmed.replace(new RegExp(`^${escaped}(?:\\s*[:\\-–]\\s+|\\s+)`, 'i'), '').trim();
+    if (stripped && stripped !== trimmed) return stripped;
+  }
+  return trimmed;
+}
+
+/**
  * knownProviderDisplayName is `providerDisplayName` for a key someone actually names - a plugin
  * or the brand table - and nothing otherwise, for a surface that must print an unknown key as
  * recorded rather than a capitalized guess.

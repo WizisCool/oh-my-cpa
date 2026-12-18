@@ -190,6 +190,47 @@ test('Status message summary lifts the sentence out of an upstream JSON error bo
   assert.equal(summarizeAuthFileStatusMessage('token expired'), 'token expired');
   assert.equal(summarizeAuthFileStatusMessage('{not json'), '{not json');
   assert.equal(summarizeAuthFileStatusMessage('{"unrelated":true}'), '{"unrelated":true}');
+  // Google/Antigravity multi-line, array-wrapped, nested, trailing-text, and truncated JSON error bodies.
+  assert.equal(
+    summarizeAuthFileStatusMessage('{\n  "error": {\n    "code": 429,\n    "message": "Resource has been exhausted.",\n    "status": "RESOURCE_EXHAUSTED"\n  }\n}'),
+    'Resource has been exhausted.',
+  );
+  assert.equal(
+    summarizeAuthFileStatusMessage('{ "error": { "code": 429, "messag'),
+    'HTTP 429',
+  );
+  assert.equal(
+    summarizeAuthFileStatusMessage('{ "error": { "code": 429, "message": "You have exhausted your capacity on this model'),
+    'You have exhausted your capacity on this model',
+  );
+  assert.equal(
+    summarizeAuthFileStatusMessage('{ "error": { "code": 429, "message": "Quota exceeded\\'),
+    'Quota exceeded',
+  );
+  assert.equal(
+    summarizeAuthFileStatusMessage('[{"error":{"code":429,"message":"Quota exceeded","status":"RESOURCE_EXHAUSTED"}}]'),
+    'Quota exceeded',
+  );
+  assert.equal(
+    summarizeAuthFileStatusMessage('{"error":{"code":429,"message":"{\\"error\\":{\\"code\\":429,\\"message\\":\\"Rate limit exceeded\\"}}"}}'),
+    'Rate limit exceeded',
+  );
+  assert.equal(
+    summarizeAuthFileStatusMessage('429: {"error":{"message":"Quota exceeded"}} (retry later)'),
+    '429: Quota exceeded',
+  );
+  assert.equal(
+    summarizeAuthFileStatusMessage('upstream={"message":"Quota exceeded"}'),
+    'upstream: Quota exceeded',
+  );
+  assert.equal(
+    summarizeAuthFileStatusMessage('status [429]: {"error":{"message":"Quota exceeded"}}'),
+    'status [429]: Quota exceeded',
+  );
+  assert.equal(
+    summarizeAuthFileStatusMessage('{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}'),
+    'RESOURCE_EXHAUSTED',
+  );
 });
 
 test('Credential name validation counts code points, not UTF-16 units', () => {

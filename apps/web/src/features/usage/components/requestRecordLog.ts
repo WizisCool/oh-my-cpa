@@ -194,7 +194,9 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
       ? providerInfo.credential || credentialLabel
       : providerKeyMask || credentialLabel,
   );
-  const maskText = (raw: string) => maskEmailAddresses(maskCredentialIdentities(raw, credentialFile));
+  // Diagnostic exports enforce strict masking for every known credential identity, even providers
+  // whose non-email usernames remain visible on screen.
+  const maskText = (raw: string) => maskEmailAddresses(maskCredentialIdentities(raw, credentialFile, { maskAllIdentities: true }));
   const safeCredential = answeringCredential ? maskText(answeringCredential) : undefined;
   const resourceName = nonEmpty(event.resource_name) ? maskText(event.resource_name!) : undefined;
   const source = nonEmpty(event.source) ? maskText(event.source!) : undefined;

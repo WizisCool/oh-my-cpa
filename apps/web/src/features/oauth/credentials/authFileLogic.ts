@@ -36,34 +36,139 @@ export function deriveAuthFileTOSAppeal(
   return { url, label };
 }
 
+function normalizeSingleLine(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function unescapeJsonFragment(raw: string): string {
+  return raw
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\(["\\/bfnrt])/g, (_, ch: string) => {
+      switch (ch) {
+        case 'n': return '\n';
+        case 'r': return '\r';
+        case 't': return '\t';
+        case 'b': return '\b';
+        case 'f': return '\f';
+        default: return ch;
+      }
+    })
+    .replace(/\\$/, '');
+}
+
+function extractBalancedJson(text: string): string | null {
+  const open = text[0];
+  const close = open === '{' ? '}' : open === '[' ? ']' : '';
+  if (!close) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === open) depth++;
+    else if (ch === close) {
+      depth--;
+      if (depth === 0) return text.slice(0, i + 1);
+    }
+  }
+  return null;
+}
+
+function parseJsonErrorFields(raw: string): { sentence: string; code: string } | null {
+  const tryParse = (candidate: string): unknown => {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      return undefined;
+    }
+  };
+  let body = tryParse(raw);
+  if (body === undefined) {
+    const balanced = extractBalancedJson(raw);
+    if (balanced) body = tryParse(balanced);
+  }
+  if (Array.isArray(body)) body = body[0];
+  const readText = (value: unknown): string => (typeof value === 'string' ? normalizeSingleLine(value) : '');
+  const readCode = (value: unknown): string =>
+    typeof value === 'string'
+      ? normalizeSingleLine(value)
+      : typeof value === 'number' && Number.isFinite(value)
+        ? `HTTP ${value}`
+        : '';
+  const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+    value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+
+  const root = asRecord(body);
+  if (root) {
+    const errorValue = root.error;
+    const error = asRecord(errorValue);
+    const sentence =
+      readText(error?.message)
+      || readText(typeof errorValue === 'string' ? errorValue : undefined)
+      || readText(root.message)
+      || readText(root.error_description)
+      || readText(root.detail);
+    const code =
+      readText(error?.type)
+      || readText(error?.status)
+      || readCode(error?.code)
+      || readText(root.type)
+      || readText(root.status)
+      || readCode(root.code);
+    return sentence || code ? { sentence, code } : null;
+  }
+
+  // Fallback for truncated upstream JSON error bodies (e.g. `{ "error": { "code": 429, "messag...`).
+  if (!/"(?:error|message|error_description|detail|status|type|code)"\s*:/i.test(raw)) return null;
+  const readStringField = (names: readonly string[]): string => {
+    for (const name of names) {
+      const match = new RegExp(`"${name}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)(?:"|\\\\?$)`).exec(raw);
+      if (match) {
+        const text = normalizeSingleLine(unescapeJsonFragment(match[1]));
+        if (text) return text;
+      }
+    }
+    return '';
+  };
+  const sentence = readStringField(['message', 'error_description', 'detail', 'error']);
+  let code = readStringField(['type', 'status', 'code']);
+  if (!code) {
+    const numCode = /"code"\s*:\s*(\d{3})\b/.exec(raw);
+    if (numCode) code = `HTTP ${numCode[1]}`;
+  }
+  return sentence || code ? { sentence, code } : null;
+}
+
 /**
- * CPA stores an upstream rejection verbatim, so a status message is often a whole JSON error body
- * (`{"error":{"type":"usage_limit_reached","message":"…",…}}`). A list row has room for one line: this
- * lifts the human sentence out of that body and leaves the raw text for the tooltip and the drawer.
+ * CPA stores an upstream rejection verbatim, so a status message is often a whole (or truncated)
+ * JSON error body (`{"error":{"code":429,"message":"…",…}}`). A list row has room for one line:
+ * this lifts the human sentence (or machine code) out of complete, array-wrapped, nested or
+ * truncated JSON bodies and leaves the raw text for the popover and the drawer.
  * Anything that is not a recognisable error body is returned as-is.
  */
-export function summarizeAuthFileStatusMessage(message: string): string {
+export function summarizeAuthFileStatusMessage(message: string, depth = 0): string {
   const trimmed = message.trim();
-  const start = trimmed.indexOf('{');
+  const match = /(?:^|[:\-–=\s])(\[\s*\{|\{)/.exec(trimmed);
+  const start = match
+    ? match.index + match[0].length - match[1].length
+    : trimmed.indexOf('{');
   if (start < 0) return trimmed;
-  let body: unknown;
-  try {
-    body = JSON.parse(trimmed.slice(start));
-  } catch {
-    return trimmed;
+  const fields = parseJsonErrorFields(trimmed.slice(start));
+  if (!fields) return trimmed;
+  let summary = fields.sentence || fields.code;
+  if (depth < 2 && fields.sentence && (fields.sentence.startsWith('{') || fields.sentence.startsWith('['))) {
+    const unwrapped = summarizeAuthFileStatusMessage(fields.sentence, depth + 1);
+    if (unwrapped) summary = unwrapped;
   }
-  const readText = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
-  const record = (value: unknown): Record<string, unknown> | undefined =>
-    value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-  const root = record(body);
-  if (!root) return trimmed;
-  const errorValue = root.error;
-  const error = record(errorValue);
-  const sentence = readText(error?.message) || readText(typeof errorValue === 'string' ? errorValue : undefined) || readText(root.message);
-  const code = readText(error?.type) || readText(error?.code) || readText(root.type) || readText(root.code);
-  const prefix = trimmed.slice(0, start).trim().replace(/[:\-–]\s*$/, '').trim();
-  const summary = sentence || code;
   if (!summary) return trimmed;
+  const prefix = normalizeSingleLine(trimmed.slice(0, start)).replace(/[:\-–=]\s*$/, '').trim();
   return prefix ? `${prefix}: ${summary}` : summary;
 }
 

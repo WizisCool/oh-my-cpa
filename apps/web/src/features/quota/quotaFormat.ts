@@ -182,11 +182,16 @@ export function quotaWindowLabel(kind: string | undefined, label: string | undef
   return label || '';
 }
 
-/** Localizes the backend's sentinel unknown-plan label (`\u672a\u77e5\u5957\u9910`) without altering custom/provider plan titles. */
+/**
+ * Localizes the backend's sentinel unknown-plan label (`\u672a\u77e5\u5957\u9910`) without altering
+ * custom/provider plan titles, beyond the trailing "plan" some providers add: it stands under
+ * the console's own "Plan", so "Free plan" reads "Free" like every other provider's.
+ */
 export function quotaPlanLabel(plan: Pick<QuotaPlan, 'plan_label'> | undefined, t: TFunc): string | undefined {
   const raw = plan?.plan_label?.trim();
   if (!raw) return undefined;
-  return raw === '\u672a\u77e5\u5957\u9910' ? t('quota.plan_unknown') : raw;
+  if (raw === '\u672a\u77e5\u5957\u9910') return t('quota.plan_unknown');
+  return raw.replace(/\s+plan$/i, '') || raw;
 }
 
 /**
@@ -213,6 +218,17 @@ export function formatQuotaMetric(metric: QuotaMetric): string {
   if (metric.format === 'percent') return `${Math.round(metric.value * 10) / 10}%`;
   const figure = metric.value.toLocaleString('en-US', { maximumFractionDigits: 2 });
   return metric.unit ? `${figure} ${metric.unit}` : figure;
+}
+
+/**
+ * A plugin's own words for a window's standing, in the console's language where their shape is
+ * known ("183 / 2,000 credits left") and as written otherwise.
+ */
+export function quotaWindowDescription(window: Pick<QuotaWindow, 'description'>, t: TFunc): string | undefined {
+  const text = window.description?.trim();
+  if (!text) return undefined;
+  const credits = /^([\d.,]+)\s*\/\s*([\d.,]+)\s+credits\s+left$/i.exec(text);
+  return credits ? t('quota.credits_left', { left: credits[1], total: credits[2] }) : text;
 }
 
 /**

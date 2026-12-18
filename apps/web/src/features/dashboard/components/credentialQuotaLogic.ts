@@ -3,7 +3,7 @@ import { credentialBrandIdentity, credentialProviderFamily, type CredentialBrand
 import { quotaWindowParts } from '../../quota/quotaWindowSelection';
 import type { ManagementAuthFile } from '../../../shared/types/managementAuthFile';
 import type { QuotaItem, QuotaWindow } from '../../../shared/types/quota';
-import { evaluateQuotaWindows, groupScopeQuotaPool, quotaPartialExhaustionOf, resolveQuotaEvaluationPolicy } from '../../../shared/types/quotaPolicy';
+import { evaluateQuotaWindows, groupScopeQuotaPool, quotaPartialExhaustionOf, quotaRecoveryAtMS, resolveQuotaEvaluationPolicy } from '../../../shared/types/quotaPolicy';
 import { credentialTitle } from '../../../shared/types/usageEventIdentity';
 
 /*
@@ -237,44 +237,9 @@ function resolveState(
   return remainingPercent < QUOTA_LOW_PERCENT ? 'low' : 'healthy';
 }
 
-/**
- * An exhausted credential serves again once every spent window in a required group has reset;
- * for independent-pool providers it resumes as soon as the earliest exhausted pool finishes resetting.
- */
 function resolveRecovery(state: CredentialQuotaState, item: QuotaItem | undefined, windows: QuotaWindow[]): number | undefined {
   if (state === 'cooldown') return item?.active_cooldown?.recover_at_ms ?? item?.next_recover_at_ms;
-  if (state !== 'exhausted') return undefined;
-  const policy = item ? resolveQuotaEvaluationPolicy(item) : undefined;
-  if (policy?.mode === 'independent_pools' && (item?.windows.length ?? 0) > 0) {
-    const resolver = policy.poolOf ?? groupScopeQuotaPool;
-    const byPool = new Map<string, { resets: number[]; hasMissingReset: boolean }>();
-    for (const window of item!.windows) {
-      if (quotaWindowRemaining(window) !== 0) continue;
-      const poolKey = resolver(window).key;
-      if (!poolKey) continue;
-      let entry = byPool.get(poolKey);
-      if (!entry) {
-        entry = { resets: [], hasMissingReset: false };
-        byPool.set(poolKey, entry);
-      }
-      if (window.reset_at_ms) entry.resets.push(window.reset_at_ms);
-      else entry.hasMissingReset = true;
-    }
-    const poolRecoveries: number[] = [];
-    for (const entry of byPool.values()) {
-      if (entry.hasMissingReset || entry.resets.length === 0) continue;
-      poolRecoveries.push(Math.max(...entry.resets));
-    }
-    if (poolRecoveries.length > 0) return Math.min(...poolRecoveries);
-    const fallbackRecoveries = [...byPool.values()]
-      .filter((entry) => entry.resets.length > 0)
-      .map((entry) => Math.max(...entry.resets));
-    return fallbackRecoveries.length > 0 ? Math.min(...fallbackRecoveries) : undefined;
-  }
-  const resets = windows
-    .filter((window) => quotaWindowRemaining(window) === 0 && window.reset_at_ms)
-    .map((window) => window.reset_at_ms!);
-  return resets.length > 0 ? Math.max(...resets) : undefined;
+  return state === 'exhausted' && item ? quotaRecoveryAtMS(item, windows) : undefined;
 }
 
 /**

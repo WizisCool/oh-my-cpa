@@ -47,7 +47,7 @@
   overflow: hidden;
   color: var(--fg-2);
   font-size: var(--text-caption);
-  line-height: 18px;
+  line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -65,7 +65,7 @@
 .value b {
   color: var(--fg);
   font-size: var(--text-caption);
-  font-weight: 400;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
@@ -133,15 +133,23 @@
   text-align: right;
 }
 
-/* A reading nobody can act on - out of date, failed, or of a credential turned off - stays legible
-   but steps back. */
-.muted > * {
-  opacity: 0.5;
+/* A reading nobody can act on - out of date, failed, or of a credential turned off - reads in one
+   quiet ink beside a faded bar: it steps back without becoming hard to read. */
+.muted {
+  --fg: var(--muted);
+  --fg-2: var(--muted);
+}
+
+.muted .value b {
+  font-weight: 400;
+}
+
+.muted .bar {
+  opacity: 0.45;
 }
 
 /* A stale reading that a refresh brings back up to date steps forward with its new figures. */
-:global(:root:not([data-reduced-motion='true'])) .cell > *,
-:global(:root:not([data-reduced-motion='true'])) .metrics > * {
+:global(:root:not([data-reduced-motion='true'])) .cell .bar {
   transition: opacity var(--motion-slow) var(--ease-out);
 }
 

@@ -45,6 +45,9 @@ test('capacity readings show estimated full-window cost, requests, tokens, and c
   assert.equal(compactQuotaCapacity({ capacity: { ...capacity, sample_priced_requests: 5 } }, 'en-compact', t), '≥ $20.00');
   assert.equal(compactQuotaCapacity({ capacity: { ...capacity, sample_priced_requests: 0, cost_nanos: undefined } }, 'en-compact', t), '≈ 1M');
   assert.equal(compactQuotaCapacity({ capacity: undefined }, 'en-compact', t), null);
+  // A window worth nothing yet gives no estimate beside its bar: tokens if it has any, else nothing.
+  assert.equal(compactQuotaCapacity({ capacity: { ...capacity, cost_nanos: 0 } }, 'en-compact', t), '≈ 1M');
+  assert.equal(compactQuotaCapacity({ capacity: { ...capacity, requests: 0, tokens: 0, cost_nanos: 0 } }, 'en-compact', t), null);
 
   const partial = describeCapacityCard({ ...capacity, sample_priced_requests: 5 }, 'en-compact', t);
   assert.equal(partial.cost, '≥ $20.00');

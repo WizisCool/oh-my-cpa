@@ -6,6 +6,8 @@ import { OAuthModelRulesDrawer } from '../src/features/oauth/credentials/OAuthMo
 import { QuotaAutoPauseDrawer } from '../src/features/oauth/credentials/QuotaAutoPauseDrawer';
 import { useOAuthWorkspaceActions, type OAuthWorkspaceActions } from '../src/features/oauth/useOAuthWorkspaceActions';
 import type { ManagementAuthFile } from '../src/shared/types/managementAuthFile';
+import { credentialFacts, type CredentialActions, type CredentialFix } from '../src/features/oauth/credentialFacts';
+import { makeT } from '../src/shared/i18n';
 import { buildOAuthWorkspaceProjection } from '../src/features/oauth/oauthWorkspaceLogic';
 import { installOmcApi, json } from './support/omcApi';
 import { renderWithOmc } from './support/render';
@@ -402,6 +404,36 @@ it('hides the auto-pause rule editor on a credential without whole-schedule wind
   } finally {
     view.unmount();
   }
+});
+
+it('opens with what the list says is wrong and keeps an unsaved draft until a fix may leave it', async () => {
+  const file: ManagementAuthFile = { ...FILE, provider: 'codex', type: 'codex', renewal_state: 'retry_scheduled', siwc_bound: true, siwc_status: 'invalid' };
+  installOmcApi({ authFiles: [{ file, fields: FIELDS }] });
+  const [record] = buildOAuthWorkspaceProjection([file], [], []).records;
+  const actions = { isBusy: () => false, isRefreshingQuota: () => false, siwcBadge: () => 'rebind' } as unknown as CredentialActions;
+  const onFix = vi.fn<(fix: CredentialFix) => void>();
+  renderWithOmc(
+    <AuthFileDetailDrawer file={file} facts={credentialFacts(record, actions, Date.now(), makeT('en'))} onFix={onFix} open canEdit onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />,
+  );
+  const conditions = await screen.findByTestId('auth-file-conditions');
+  expect([...conditions.querySelectorAll('[data-credential-condition]')].map((node) => node.getAttribute('data-credential-condition'))).toEqual(['siwc-rebind', 'renewal-retry']);
+  // The head names the state once; a healthy one needs no entry of its own.
+  expect(screen.getAllByText('Normal')).toHaveLength(1);
+
+  // A fix inside the drawer switches its section without leaving it.
+  fireEvent.click(within(conditions).getByRole('button', { name: 'View auto-renewal' }));
+  expect(screen.getByRole('tab', { name: 'Renewal' }).getAttribute('aria-selected')).toBe('true');
+  expect(onFix).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Configuration' }));
+  await waitFor(() => expect((screen.getByLabelText('Prefix') as HTMLInputElement).disabled).toBe(false));
+  fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Unsaved' } });
+  fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+  fireEvent.click(within(await screen.findByTestId('auth-file-conditions')).getByRole('button', { name: 'Rebind SIWC' }));
+  const confirm = await screen.findByRole('alertdialog');
+  expect(onFix).not.toHaveBeenCalled();
+  fireEvent.click(within(confirm).getByRole('button', { name: 'Confirm' }));
+  await waitFor(() => expect(onFix).toHaveBeenCalledExactlyOnceWith('siwc'));
 });
 
 it('holds the auto-pause rule inert until the credential confirms support', async () => {

@@ -44,6 +44,7 @@ import { saveBlob } from '../../../shared/utils/download';
 import { displayEffortName } from '../../../shared/theme/effortScale';
 import { durationScaleMix } from '../../../shared/theme/durationScale';
 import { useI18n } from '../../../shared/i18n';
+import { maskEmailAddresses } from '../../../shared/utils/maskAccount';
 import { maskKeyText } from '../../../shared/utils/maskKey';
 import { useTokenDisplayStyle } from '../../../shared/types/tokenDisplayContext';
 import { ModelMark } from '../../../shared/components/ModelMark';
@@ -175,7 +176,7 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
   // the file reports; it is a fact of its own here, not the credential label, so it is
   // masked independently rather than read from the resolved identity.
   const resourceNameLabel = event?.resource_name
-    ? maskCredentialIdentities(event.resource_name, event.auth_index ? credentials.get(event.auth_index) : undefined)
+    ? maskEmailAddresses(maskCredentialIdentities(event.resource_name, event.auth_index ? credentials.get(event.auth_index) : undefined))
     : undefined;
   // The upstream credential that answered, as the record's own response reported
   // it. Re-rendered from whatever arrived so this surface cannot print a value the
