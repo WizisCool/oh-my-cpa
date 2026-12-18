@@ -718,6 +718,25 @@ test('insights token anatomy, net scope, request drill-down and export', () => {
   assert.equal(profiles[1].id, 'slow');
   assert.equal(measuresPeakTps(profiles[1].measures), null);
 
+  // Default order ranks higher total token consumption ahead of higher request count.
+  const tokenFirstCube = decodeInsightsCube({
+    window: { preset: 'custom', from: 1_000, to: 9_999, open_end: false, bucket: 'hour', timezone: 'UTC', widened: false },
+    compare_window: null,
+    bucket_starts: [1_000],
+    dims: {
+      keys: [{ id: 'hmac:a', is_client_key: true }],
+      call_points: ['chatty', 'heavy'], models: ['chatty', 'heavy'], providers: ['codex'], credentials: [{ auth_index: 'c1', auth_type: 'oauth' }],
+    },
+    columns: PEAK_COLUMNS,
+    rows: [
+      [0, 0, 0, 0, 0, 0, 50, 0, 100, 50, 0, 0, 0, 0, 150, 1000, 0, 0, 0, 0, 0, 150, 0],
+      [0, 0, 1, 1, 0, 0, 5, 0, 1000, 500, 0, 0, 0, 0, 1500, 1000, 0, 0, 0, 0, 0, 1500, 0],
+    ],
+    previous_rows: [],
+    coverage: { fact_requests: 55, detail_requests: 0 },
+  });
+  assert.deepEqual(entityProfiles(tokenFirstCube, tokenFirstCube.rows, 'call_point').map((p) => p.id), ['heavy', 'chatty']);
+
   const COLUMNS = [
     'bucket', 'key', 'call_point', 'model', 'provider', 'credential', 'requests', 'failures', 'input_tokens',
     'output_tokens', 'reasoning_tokens', 'cached_tokens', 'cache_read_tokens', 'cache_creation_tokens', 'total_tokens',
