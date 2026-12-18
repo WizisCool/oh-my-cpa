@@ -1302,6 +1302,7 @@ h1, h2, h3, h4 { font-family: inherit; }
 .panel-title-main { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .panel-title-icon { display: inline-flex; color: var(--muted); }
 .panel-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel-title-meta { flex: none; color: var(--muted); font-size: var(--text-caption); font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .panel-title-extra { display: inline-flex; align-items: center; gap: 8px; font-weight: 400; }
 
 /* A state led by a 6px pip (`StatusLabel`). The default is text on the surface's own ground: a

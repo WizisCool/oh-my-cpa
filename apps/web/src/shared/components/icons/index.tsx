@@ -7,6 +7,7 @@ import {
   ArrowLeftRight,
   ArrowRight,
   ArrowUp,
+  ArrowUpDown,
   ArrowUpToLine,
   AudioLines,
   Ban,
@@ -178,6 +179,7 @@ export const AppstoreOutlined = /*#__PURE__*/ createIcon(LayoutGrid, 'omc-icon-a
 export const ArrowDownOutlined = /*#__PURE__*/ createIcon(ArrowDown, 'omc-icon-arrow-down');
 export const ArrowLeftOutlined = /*#__PURE__*/ createIcon(ArrowLeft, 'omc-icon-arrow-left');
 export const ArrowRightOutlined = /*#__PURE__*/ createIcon(ArrowRight, 'omc-icon-arrow-right');
+export const ArrowUpDownOutlined = /*#__PURE__*/ createIcon(ArrowUpDown, 'omc-icon-arrow-up-down');
 export const ArrowUpOutlined = /*#__PURE__*/ createIcon(ArrowUp, 'omc-icon-arrow-up');
 export const AudioOutlined = /*#__PURE__*/ createIcon(AudioLines, 'omc-icon-audio');
 export const AuditOutlined = /*#__PURE__*/ createIcon(ScrollText, 'omc-icon-audit');

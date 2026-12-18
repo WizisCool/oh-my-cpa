@@ -1,21 +1,43 @@
 import React from 'react';
 import type { ColumnDef, ColumnsType } from '@/shared/components/common/DataTable';
-import { ArrowDownOutlined, ArrowUpOutlined } from '../../../shared/components/icons';
+import { ArrowDownOutlined, ArrowUpDownOutlined, ArrowUpOutlined } from '../../../shared/components/icons';
+import { useT } from '../../../shared/i18n';
 import styles from '../insights.module.css';
+
+export type SortOrder = 'ascending' | 'descending';
+export type SortValue = number | string | null;
 
 export interface SortableColumn<T> extends ColumnDef<T> {
   /** A column with a value sorts by it; a missing value sorts last either way. */
-  sortValue?: (record: T) => number | null;
+  sortValue?: (record: T) => SortValue;
+  /** Direction on first click when this column is not active; defaults to descending. */
+  defaultOrder?: SortOrder;
 }
 
-export type SortOrder = 'ascending' | 'descending';
+export interface ColumnSortOptions {
+  /** Keeps the table anchored to an active sort column from initial render. */
+  defaultSort?: { key: React.Key; order: SortOrder };
+}
 
 type Sort = { key: React.Key; order: SortOrder } | null;
+type SortAnnouncement = { kind: 'sorted'; column: string; order: SortOrder } | { kind: 'reset' } | null;
+
+const TEXT_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+function compareSortValues(a: SortValue, b: SortValue): number {
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  return TEXT_COLLATOR.compare(String(a), String(b));
+}
+
+function columnLabel<T>(column: SortableColumn<T>): string {
+  const title = typeof column.title === 'function' ? column.title({}) : column.title;
+  return typeof title === 'string' || typeof title === 'number' ? String(title) : String(column.key ?? '');
+}
 
 /**
- * Sortable headers for an Insights table. The header text becomes a button that orders the rows
- * by the column - largest first, then smallest, then back to the page's ranking - and only the
- * column in force carries `aria-sort`.
+ * Sortable headers for an Insights table. Each sortable header renders a `<button type="button">`
+ * inside its `<th scope="col">`, sets `aria-sort` exclusively on the active `<th>`, compares text
+ * with `Intl.Collator` and numbers numerically, and exposes a screen-reader status announcement.
  */
 export interface ColumnSort<T> {
   columns: ColumnsType<T>;
@@ -24,13 +46,23 @@ export interface ColumnSort<T> {
   sortKey: React.Key | null;
   /** The direction in force; defaults to descending when no explicit column sort is active. */
   sortOrder: SortOrder;
-  /** Orders by a column, largest first by default, or in the requested direction. */
+  /** Orders by a column, using its default direction or the requested direction. */
   sortBy: (key: React.Key, order?: SortOrder) => void;
+  /** Screen-reader live announcement updated after user-triggered sort changes. */
+  statusText: string;
 }
 
-export function useColumnSort<T>(columns: readonly SortableColumn<T>[], data: readonly T[]): ColumnSort<T> {
-  const [sort, setSort] = React.useState<Sort>(null);
+export function useColumnSort<T>(
+  columns: readonly SortableColumn<T>[],
+  data: readonly T[],
+  options?: ColumnSortOptions,
+): ColumnSort<T> {
+  const t = useT();
+  const defaultSort = options?.defaultSort ?? null;
+  const [sort, setSort] = React.useState<Sort>(() => defaultSort);
+  const [announcement, setAnnouncement] = React.useState<SortAnnouncement>(null);
   const active = sort ? columns.find((column) => column.key === sort.key && column.sortValue) : undefined;
+
   const sorted = React.useMemo(() => {
     if (!sort || !active?.sortValue) return data;
     const pick = active.sortValue;
@@ -39,27 +71,81 @@ export function useColumnSort<T>(columns: readonly SortableColumn<T>[], data: re
       const a = pick(left);
       const b = pick(right);
       if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
-      return (a - b) * sign;
+      return compareSortValues(a, b) * sign;
     });
   }, [active, data, sort]);
-  const headed = columns.map(({ sortValue, ...column }): ColumnDef<T> => {
-    if (!sortValue || column.key === undefined) return column;
+
+  const applySort = React.useCallback((column: SortableColumn<T>, next: Sort) => {
+    setSort(next);
+    if (next) {
+      setAnnouncement({ kind: 'sorted', column: columnLabel(column), order: next.order });
+    } else {
+      setAnnouncement({ kind: 'reset' });
+    }
+  }, []);
+
+  const sortableLabel = t('insights.sort_sortable');
+  const headed = columns.map((column): ColumnDef<T> => {
+    const { sortValue, defaultOrder, ...base } = column;
+    if (!sortValue || column.key === undefined) return base;
+    const initialOrder: SortOrder = defaultOrder ?? 'descending';
+    const oppositeOrder: SortOrder = initialOrder === 'descending' ? 'ascending' : 'descending';
     const order = sort?.key === column.key ? sort.order : undefined;
-    const next = () => setSort(order === undefined
-      ? { key: column.key!, order: 'descending' }
-      : order === 'descending' ? { key: column.key!, order: 'ascending' } : null);
+    const next = () => {
+      if (order === undefined) {
+        applySort(column, { key: column.key!, order: initialOrder });
+      } else if (defaultSort) {
+        applySort(column, { key: column.key!, order: order === 'descending' ? 'ascending' : 'descending' });
+      } else if (order === initialOrder) {
+        applySort(column, { key: column.key!, order: oppositeOrder });
+      } else {
+        applySort(column, null);
+      }
+    };
     return {
-      ...column,
+      ...base,
       sortOrder: order,
       title: (
-        <button type="button" className={styles['sort-head']} onClick={next}>
-          <span className="glyph-label">{typeof column.title === 'function' ? column.title({}) : column.title}</span>
-          {order === 'descending' && <ArrowDownOutlined aria-hidden="true" />}
-          {order === 'ascending' && <ArrowUpOutlined aria-hidden="true" />}
+        <button
+          type="button"
+          className={styles['sort-head']}
+          aria-description={sortableLabel}
+          onClick={next}
+        >
+          <span className="glyph-label">{typeof base.title === 'function' ? base.title({}) : base.title}</span>
+          {order === 'descending' ? (
+            <ArrowDownOutlined aria-hidden="true" />
+          ) : order === 'ascending' ? (
+            <ArrowUpOutlined aria-hidden="true" />
+          ) : (
+            <ArrowUpDownOutlined className={styles['sort-idle']} aria-hidden="true" />
+          )}
         </button>
       ),
     };
   });
-  const sortBy = React.useCallback((key: React.Key, order: SortOrder = 'descending') => setSort({ key, order }), []);
-  return { columns: headed, data: sorted, sortKey: active ? sort!.key : null, sortOrder: active ? sort!.order : 'descending', sortBy };
+
+  const sortBy = React.useCallback((key: React.Key, order?: SortOrder) => {
+    const target = columns.find((column) => column.key === key && column.sortValue);
+    const resolvedOrder = order ?? target?.defaultOrder ?? 'descending';
+    setSort({ key, order: resolvedOrder });
+    if (target) {
+      setAnnouncement({ kind: 'sorted', column: columnLabel(target), order: resolvedOrder });
+    }
+  }, [columns]);
+
+  const statusText = announcement === null
+    ? ''
+    : announcement.kind === 'reset'
+      ? t('insights.sort_status_reset')
+      : t(announcement.order === 'ascending' ? 'insights.sort_status_asc' : 'insights.sort_status_desc', { column: announcement.column });
+
+  return {
+    columns: headed,
+    data: sorted,
+    sortKey: active ? sort!.key : null,
+    sortOrder: active ? sort!.order : (defaultSort?.order ?? 'descending'),
+    sortBy,
+    statusText,
+  };
 }

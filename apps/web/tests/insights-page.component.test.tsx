@@ -305,7 +305,7 @@ describe('insights page', () => {
     expect((screen.getByRole('button', { name: 'View requests ›' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('opens on the model load profile with the seven target metrics on desktop and phone, and switches views cleanly', async () => {
+  it('opens on the model summary sorted by tokens with multi-column header sort and model search on desktop and phone', async () => {
     const fastGpt = row(0, 0, 0, 30, 3000);
     fastGpt[9] = 1800; // 1800 output over 6000ms -> 300 t/s
     fastGpt[16] = 30 * 500; // 500ms avg TTFT
@@ -318,8 +318,8 @@ describe('insights page', () => {
     extraGpt[17] = 5;
     extraGpt[18] = 2_500_000_000; // $2.50 -> combined $15.00
     extraGpt[21] = 320_000; // lower than 450_000, so peak remains 450 t/s
-    const slowSonnet = row(1, 0, 1, 10, 1000);
-    slowSonnet[9] = 450; // 450 output over 9000ms -> 50.0 t/s
+    const slowSonnet = row(1, 0, 1, 10, 6000);
+    slowSonnet[9] = 450; // 450 output over 9000ms -> 50.0 t/s, total tokens 6450 > gpt-5's 5600
     slowSonnet[15] = 10 * 900;
     slowSonnet[16] = 10 * 1200; // 1.20s avg TTFT
     slowSonnet[17] = 10;
@@ -327,13 +327,23 @@ describe('insights page', () => {
     slowSonnet[21] = 85_400; // 85.4 t/s peak
     api.on('GET', '/management/insights/cube', () => ({ ...CUBE, rows: [fastGpt, slowSonnet, extraGpt] }));
 
-    // Desktop defaults to Model load profile with Requests, Tokens, Cache hit rate, Cost, Avg TTFT, Avg TPS, Peak TPS.
+    // Desktop defaults to Model summary with Tokens ahead of Requests and sorted by Tokens descending.
     const desktop = mount('/insights');
     const desktopPanel = await screen.findByTestId('insights-matrix');
-    expect(within(desktopPanel).getByText('Model load profile')).toBeTruthy();
-    for (const label of ['Requests', 'Tokens', 'Cache hit rate', 'Cost', 'Avg TTFT', 'Avg TPS', 'Peak TPS']) {
+    expect(within(desktopPanel).getByText('Model summary')).toBeTruthy();
+    const headers = within(desktopPanel).getAllByRole('columnheader');
+    expect(headers.map((th) => th.textContent)).toEqual([
+      'Call model', 'Tokens', 'Requests', 'Cache hit rate', 'Cost', 'Avg TTFT', 'Avg TPS', 'Peak TPS',
+    ]);
+    expect(headers[1]!.getAttribute('aria-sort')).toBe('descending');
+    expect(headers.filter((th) => th.hasAttribute('aria-sort'))).toHaveLength(1);
+    for (const label of ['Call model', 'Tokens', 'Requests', 'Cache hit rate', 'Cost', 'Avg TTFT', 'Avg TPS', 'Peak TPS']) {
       expect(within(desktopPanel).getByRole('button', { name: label })).toBeTruthy();
     }
+    const desktopOrder = () => within(desktopPanel).getAllByRole('row').slice(1)
+      .map((tr) => tr.getAttribute('data-row-key'));
+    // sonnet has more total tokens (6.45K vs 5.6K) despite fewer requests (10 vs 35).
+    expect(desktopOrder()).toEqual(['sonnet', 'gpt-5']);
     expect(within(desktopPanel).queryByText('Reasoning share')).toBeNull();
     expect(within(desktopPanel).queryByText('Avg latency')).toBeNull();
     expect(within(desktopPanel).getByText('300 t/s')).toBeTruthy();
@@ -346,7 +356,49 @@ describe('insights page', () => {
     expect(within(desktopPanel).getByText('$25.00')).toBeTruthy();
     expect(desktopPanel.querySelector('[data-slot="segmented-item"][data-tip="Chart"]')).toBeTruthy();
 
-    // Toggling the page's Net token scope leaves the Model load profile Tokens column on total tokens.
+    // Clicking column headers re-sorts across numeric and text dimensions and moves aria-sort cleanly.
+    fireEvent.click(within(desktopPanel).getByRole('button', { name: 'Tokens' }));
+    expect(desktopOrder()).toEqual(['gpt-5', 'sonnet']);
+    expect(within(desktopPanel).getAllByRole('columnheader')[1]!.getAttribute('aria-sort')).toBe('ascending');
+
+    fireEvent.click(within(desktopPanel).getByRole('button', { name: 'Requests' }));
+    expect(desktopOrder()).toEqual(['gpt-5', 'sonnet']);
+    expect(within(desktopPanel).getAllByRole('columnheader')[2]!.getAttribute('aria-sort')).toBe('descending');
+    expect(within(desktopPanel).getAllByRole('columnheader')[1]!.hasAttribute('aria-sort')).toBe(false);
+
+    fireEvent.click(within(desktopPanel).getByRole('button', { name: 'Cost' }));
+    expect(desktopOrder()).toEqual(['sonnet', 'gpt-5']);
+
+    fireEvent.click(within(desktopPanel).getByRole('button', { name: 'Call model' }));
+    expect(desktopOrder()).toEqual(['gpt-5', 'sonnet']);
+    expect(within(desktopPanel).getAllByRole('columnheader')[0]!.getAttribute('aria-sort')).toBe('ascending');
+    fireEvent.click(within(desktopPanel).getByRole('button', { name: 'Call model' }));
+    expect(desktopOrder()).toEqual(['sonnet', 'gpt-5']);
+    expect(within(desktopPanel).getAllByRole('columnheader')[0]!.getAttribute('aria-sort')).toBe('descending');
+    expect(within(desktopPanel).getByRole('status').textContent).toBe('Sorted by Call model, descending');
+
+    // In KeyTable (without a pinned default sort), a third header click restores default order and announces it.
+    const keysPanel = screen.getByTestId('insights-keys');
+    expect(within(keysPanel).getByRole('status').textContent).toBe('');
+    const keyReqBtn = within(keysPanel).getByRole('button', { name: 'Requests' });
+    fireEvent.click(keyReqBtn);
+    expect(within(keysPanel).getByRole('status').textContent).toBe('Sorted by Requests, descending');
+    fireEvent.click(keyReqBtn);
+    expect(within(keysPanel).getByRole('status').textContent).toBe('Sorted by Requests, ascending');
+    fireEvent.click(keyReqBtn);
+    expect(within(keysPanel).getByRole('status').textContent).toBe('Default sort order restored');
+
+    // Searching by model name narrows rows, shows filtered count and empty state, and clears cleanly.
+    const searchInput = within(desktopPanel).getByRole('textbox', { name: 'Search models' });
+    fireEvent.change(searchInput, { target: { value: 'gpt' } });
+    expect(desktopOrder()).toEqual(['gpt-5']);
+    expect(within(desktopPanel).getByText('1 / 2')).toBeTruthy();
+    fireEvent.change(searchInput, { target: { value: 'nonexistent' } });
+    expect(within(desktopPanel).getByText('No matching values')).toBeTruthy();
+    fireEvent.change(searchInput, { target: { value: '' } });
+    expect(desktopOrder()).toEqual(['sonnet', 'gpt-5']);
+
+    // Toggling the page's Net token scope leaves the Model summary Tokens column on total tokens.
     expect(within(desktopPanel).getByText('5.6K')).toBeTruthy();
     fireEvent.click(within(screen.getByTestId('insights-token-scope')).getByText('Net'));
     await waitFor(() => expect(within(desktopPanel).getByText('5.6K')).toBeTruthy());
@@ -363,8 +415,8 @@ describe('insights page', () => {
         const text = panel.textContent ?? '';
         return text.indexOf('sonnet') < text.indexOf('gpt-5') ? ['sonnet', 'gpt-5'] : ['gpt-5', 'sonnet'];
       };
-      await waitFor(() => expect(order()).toEqual(['gpt-5', 'sonnet']));
-      expect(within(panel).getByText('Model load profile')).toBeTruthy();
+      await waitFor(() => expect(order()).toEqual(['sonnet', 'gpt-5']));
+      expect(within(panel).getByText('Model summary')).toBeTruthy();
       expect(within(panel).getByText('300 t/s')).toBeTruthy();
       expect(within(panel).getByText('50.0 t/s')).toBeTruthy();
       expect(within(panel).getByText('450 t/s')).toBeTruthy();
@@ -373,6 +425,11 @@ describe('insights page', () => {
       expect(within(panel).queryByText('Avg latency')).toBeNull();
       const viewOption = (name: string) => panel.querySelector<HTMLElement>(`[data-slot="segmented-item"][data-tip="${name}"]`);
       expect(viewOption('Chart')).toBeNull();
+
+      // Sorting by Requests puts gpt-5 (35) ahead of sonnet (10).
+      await openSelect(within(panel).getByRole('combobox', { name: 'Sort by' }));
+      fireEvent.click(await screen.findByRole('option', { name: 'Requests' }));
+      await waitFor(() => expect(order()).toEqual(['gpt-5', 'sonnet']));
 
       // Sorting by Cost puts sonnet ($25.00) ahead of gpt-5 ($15.00).
       await openSelect(within(panel).getByRole('combobox', { name: 'Sort by' }));
@@ -387,13 +444,21 @@ describe('insights page', () => {
       await waitFor(() => expect(order()).toEqual(['sonnet', 'gpt-5']));
       expect(within(panel).getByRole('button', { name: 'Sort descending' })).toBeTruthy();
 
+      // Searching on phone narrows the cards and clears back to both models.
+      const phoneSearch = within(panel).getByRole('textbox', { name: 'Search models' });
+      fireEvent.change(phoneSearch, { target: { value: 'sonnet' } });
+      await waitFor(() => expect(within(panel).queryByRole('button', { name: 'gpt-5' })).toBeNull());
+      expect(within(panel).getByRole('button', { name: 'sonnet' })).toBeTruthy();
+      fireEvent.change(phoneSearch, { target: { value: '' } });
+      await waitFor(() => expect(within(panel).getByRole('button', { name: 'gpt-5' })).toBeTruthy());
+
       fireEvent.click(viewOption('Table')!);
       await waitFor(() => expect(within(panel).queryByRole('combobox', { name: 'Sort by' })).toBeNull());
       expect(within(panel).getByText('Key usage mix')).toBeTruthy();
       expect(within(panel).getByText('Tokens')).toBeTruthy();
-      fireEvent.click(viewOption('Model load profile')!);
+      fireEvent.click(viewOption('Model summary')!);
       await waitFor(() => expect(within(panel).getByRole('combobox', { name: 'Sort by' })).toBeTruthy());
-      expect(within(panel).getByText('Model load profile')).toBeTruthy();
+      expect(within(panel).getByText('Model summary')).toBeTruthy();
 
       // Tapping a model card opens its detail drawer.
       fireEvent.click(within(panel).getByRole('button', { name: 'sonnet' }));

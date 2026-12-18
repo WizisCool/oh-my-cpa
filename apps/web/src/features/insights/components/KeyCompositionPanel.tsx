@@ -7,6 +7,7 @@ import { PanelTitle } from '../../../shared/components/common/PanelTitle';
 import { EmptyState } from '../../../shared/components/common/EmptyState';
 import { ChartLegend } from '../../../shared/components/common/ChartLegend';
 import { ResponsiveList } from '../../../shared/components/common/ResponsiveList';
+import { SearchInput } from '../../../shared/components/common/SearchInput';
 import { ToolButton } from '../../../shared/components/common/ToolButton';
 import { isRecordBodyClick } from '../../../shared/components/common/recordClick';
 import {
@@ -74,6 +75,7 @@ export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = ({
   const t = useT();
   const { theme } = useTheme();
   const [chosenView, setView] = React.useState<CompositionView>('profile');
+  const [modelSearch, setModelSearch] = React.useState('');
   const view: CompositionView = isPhone && chosenView === 'chart' ? 'profile' : chosenView;
   const partMetric = rankingMetric(metric);
 
@@ -84,6 +86,14 @@ export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = ({
   const profiles = React.useMemo(
     () => (view === 'profile' ? entityProfiles(cube, filterRows(cube, cube.rows, filters, columnDimension), columnDimension) : []),
     [columnDimension, cube, filters, view],
+  );
+  const modelNeedle = modelSearch.trim().toLowerCase();
+  const filteredProfiles = React.useMemo(
+    () => (modelNeedle
+      ? profiles.filter((profile) =>
+        `${labels.label(columnDimension, profile.id)} ${labels.detail(columnDimension, profile.id) ?? ''} ${profile.id}`.toLowerCase().includes(modelNeedle))
+      : profiles),
+    [columnDimension, labels, modelNeedle, profiles],
   );
   const tableMatrix = React.useMemo(
     () => (view === 'table' ? buildMatrix(cube, rows, 'key', columnDimension, metric, 20, 10) : null),
@@ -119,9 +129,15 @@ export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = ({
     (selectedKeys.length > 0 && !selectedKeys.includes(keyId))
     || (selectedColumns.length > 0 && (columnId === null || !selectedColumns.includes(columnId))), [selectedColumns, selectedKeys]);
 
-  // The load profile is per-model telemetry independent of the page's active volume metric, so its
-  // title names the load profile and its header omits the unrelated metric unit (e.g. "Token").
+  // The model summary is per-model telemetry independent of the page's active volume metric, so its
+  // title names the summary and its header omits the unrelated metric unit (e.g. "Token").
   const panelTitle = view === 'profile' ? t('insights.view_profile') : t('insights.composition_title');
+  const profileCountLabel = modelNeedle && filteredProfiles.length !== profiles.length
+    ? `${filteredProfiles.length} / ${profiles.length}`
+    : t('insights.profile.count', { n: profiles.length });
+  const titleMeta = view === 'profile' && !isPhone && selectedColumns.length === 0 && profiles.length > 0
+    ? profileCountLabel
+    : null;
   const headStatus = view === 'profile'
     ? (selectedColumns.length > 0 ? (
       <PanelNarrowing
@@ -129,8 +145,6 @@ export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = ({
         unit={null}
         onClear={onClearColumns ?? onClear}
       />
-    ) : !isPhone && profiles.length > 0 ? (
-      <span className={styles['panel-meta']}>{t('insights.profile.count', { n: profiles.length })}</span>
     ) : null)
     : (
       <PanelNarrowing
@@ -139,15 +153,26 @@ export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = ({
         onClear={onClear}
       />
     );
+  const showDesktopProfileSearch = view === 'profile' && !isPhone && (profiles.length > 0 || modelSearch !== '');
 
   return (
     <Panel
       data-testid="insights-matrix"
       title={(
         <PanelTitle
+          meta={titleMeta}
           extra={(
             <>
               {headStatus}
+              {showDesktopProfileSearch && (
+                <SearchInput
+                  size="sm"
+                  value={modelSearch}
+                  onChange={setModelSearch}
+                  label={t('insights.profile.search')}
+                  className={styles['profile-search']}
+                />
+              )}
               <Segmented
                 size="sm"
                 value={view}
@@ -155,7 +180,7 @@ export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = ({
                 aria-label={t('insights.view_label')}
                 options={isPhone ? [
                   // Touchscreens have no hover tooltips, so the phone toggle uses readable short labels
-                  // with the default load profile on the leading side.
+                  // with the default model summary on the leading side.
                   { value: 'profile', label: t('insights.view_profile_short'), title: t('insights.view_profile') },
                   { value: 'table', label: t('insights.view_matrix_short'), title: t('insights.view_table') },
                 ] : [
@@ -173,7 +198,10 @@ export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = ({
     >
       {view === 'profile' ? (
         <ModelProfileTable
-          profiles={profiles}
+          profiles={filteredProfiles}
+          totalCount={profiles.length}
+          search={modelSearch}
+          onSearch={setModelSearch}
           dimension={columnDimension}
           labels={labels}
           isPhone={isPhone}
@@ -230,12 +258,17 @@ export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = ({
 const avgTps = (profile: EntityProfile) => anatomyAvgTps(profile.anatomy, profile.measures.latencySumMs);
 const peakTps = (profile: EntityProfile) => measuresPeakTps(profile.measures);
 
+const DEFAULT_PROFILE_SORT = { key: 'tokens', order: 'descending' } as const;
+
 /**
- * How each model performs across the selected slice: traffic volume (requests and total tokens),
+ * How each model performs across the selected slice: traffic volume (total tokens and requests),
  * cache efficiency, spend, responsiveness (average TTFT), and output throughput (average and peak TPS).
  */
-function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, onOpen }: {
+function ModelProfileTable({ profiles, totalCount, search, onSearch, dimension, labels, isPhone, selectedIds, onOpen }: {
   profiles: readonly EntityProfile[];
+  totalCount: number;
+  search: string;
+  onSearch: (value: string) => void;
   dimension: InsightsDimension;
   labels: InsightsLabels;
   isPhone: boolean;
@@ -249,6 +282,8 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
     {
       key: 'name',
       title: t(`insights.dim.${dimension}`),
+      defaultOrder: 'ascending',
+      sortValue: (profile) => labels.label(dimension, profile.id),
       render: (_, profile) => (onOpen ? (
         <button type="button" className={styles['key-name']} onClick={() => onOpen(profile.id)}>
           <InsightsValue dimension={dimension} id={profile.id} labels={labels} />
@@ -257,7 +292,6 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
         <InsightsValue dimension={dimension} id={profile.id} labels={labels} />
       )),
     },
-    { key: 'requests', title: t('insights.metric.requests'), align: 'right', sortValue: (profile) => profile.measures.requests, render: (_, profile) => formatMetric('requests', profile.measures.requests, style) },
     {
       key: 'tokens', title: t('insights.metric.tokens'), align: 'right', sortValue: (profile) => profile.measures.totalTokens,
       render: (_, profile) => (
@@ -266,6 +300,7 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
         </span>
       ),
     },
+    { key: 'requests', title: t('insights.metric.requests'), align: 'right', sortValue: (profile) => profile.measures.requests, render: (_, profile) => formatMetric('requests', profile.measures.requests, style) },
     { key: 'cache', title: t('insights.profile.cache_hit_rate'), align: 'right', sortValue: (profile) => anatomyCacheRate(profile.anatomy), render: (_, profile) => <CacheRateText rate={anatomyCacheRate(profile.anatomy)} /> },
     {
       key: 'cost', title: t('insights.profile.cost'), align: 'right', sortValue: (profile) => metricValue(profile.measures, 'cost'),
@@ -296,8 +331,8 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
       },
     },
   ], [dimension, formatMetric, formatMetricExact, labels, onOpen, style, t]);
-  const sorted = useColumnSort(columns, profiles);
-  const activeSortKey = sorted.sortKey === null ? 'requests' : String(sorted.sortKey);
+  const sorted = useColumnSort(columns, profiles, { defaultSort: DEFAULT_PROFILE_SORT });
+  const activeSortKey = sorted.sortKey === null ? DEFAULT_PROFILE_SORT.key : String(sorted.sortKey);
   const isAscending = sorted.sortOrder === 'ascending';
   const sortOptions = React.useMemo(
     () => columns.filter((column) => column.sortValue).map((column) => ({ value: String(column.key), label: column.title as string })),
@@ -307,8 +342,8 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
   // Matches the desktop column order 1:1 with zero orphan slots.
   const phoneMetrics = React.useMemo(
     () => [
-      { key: 'requests', label: t('insights.metric.requests') },
       { key: 'tokens', label: t('insights.metric.tokens') },
+      { key: 'requests', label: t('insights.metric.requests') },
       { key: 'cache', label: t('insights.profile.cache_hit_rate') },
       { key: 'cost', label: t('insights.profile.cost') },
       { key: 'ttft', label: t('insights.profile.avg_ttft') },
@@ -317,6 +352,10 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
     ] as const,
     [t],
   );
+  const hasSearch = search.trim() !== '';
+  const phoneCountLabel = hasSearch && profiles.length !== totalCount
+    ? `${profiles.length} / ${totalCount}`
+    : t('insights.profile.count', { n: totalCount });
 
   const renderPhoneCard = (profile: EntityProfile, cell: (columnKey: string) => React.ReactNode) => {
     const isSelected = selectedIds.includes(profile.id);
@@ -365,27 +404,37 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
 
   return (
     <>
-      {isPhone && profiles.length > 0 && (
-        // A phone card has no column headers to click, so the sort field and direction sit together
-        // above the cards with the model count anchoring the leading side.
-        <div className={styles['profile-toolbar']}>
-          <span className={styles['profile-count']}>{t('insights.profile.count', { n: profiles.length })}</span>
-          <div className={styles['profile-sort']}>
-            <Select
-              size="sm"
-              className={styles['profile-sort-select']}
-              popupMatchSelectWidth={false}
-              aria-label={t('insights.sort_label')}
-              value={activeSortKey}
-              options={sortOptions}
-              onChange={(key: string) => sorted.sortBy(key, 'descending')}
-            />
-            <ToolButton
-              size="sm"
-              icon={isAscending ? <ArrowUpOutlined /> : <ArrowDownOutlined />}
-              label={t(isAscending ? 'insights.sort_desc' : 'insights.sort_asc')}
-              onClick={() => sorted.sortBy(activeSortKey, isAscending ? 'descending' : 'ascending')}
-            />
+      <div role="status" className="sr-only">{sorted.statusText}</div>
+      {isPhone && (totalCount > 0 || search !== '') && (
+        // A phone card has no column headers to click, so the model search, count, sort field and
+        // direction sit together above the cards.
+        <div className={styles['profile-phone-controls']}>
+          <SearchInput
+            size="sm"
+            value={search}
+            onChange={onSearch}
+            label={t('insights.profile.search')}
+            className={styles['profile-search-phone']}
+          />
+          <div className={styles['profile-toolbar']}>
+            <span className={styles['profile-count']}>{phoneCountLabel}</span>
+            <div className={styles['profile-sort']}>
+              <Select
+                size="sm"
+                className={styles['profile-sort-select']}
+                popupMatchSelectWidth={false}
+                aria-label={t('insights.sort_label')}
+                value={activeSortKey}
+                options={sortOptions}
+                onChange={(key: string) => sorted.sortBy(key)}
+              />
+              <ToolButton
+                size="sm"
+                icon={isAscending ? <ArrowUpOutlined /> : <ArrowDownOutlined />}
+                label={t(isAscending ? 'insights.sort_desc' : 'insights.sort_asc')}
+                onClick={() => sorted.sortBy(activeSortKey, isAscending ? 'descending' : 'ascending')}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -395,8 +444,10 @@ function ModelProfileTable({ profiles, dimension, labels, isPhone, selectedIds, 
           dataSource={sorted.data}
           rowKey="id"
           isLoading={false}
-          emptyText={t('insights.no_usage')}
+          emptyText={totalCount > 0 ? t('insights.filter_no_values') : t('insights.no_usage')}
           pageSize={isPhone ? 8 : 20}
+          pageResetKey={`${search.trim().toLowerCase()}|${String(sorted.sortKey)}|${sorted.sortOrder}`}
+          isFilterAnimated
           phone={{ render: renderPhoneCard }}
           tableProps={{
             size: 'sm',

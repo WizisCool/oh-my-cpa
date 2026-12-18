@@ -718,7 +718,7 @@ export function scopeTokens(cube: InsightsCube, scope: TokenScope): InsightsCube
   return { ...cube, rows: rescope(cube.rows), previous: rescope(cube.previous) };
 }
 
-/** Each value's measures and token anatomy, busiest first: the model load profile. */
+/** Each value's measures and token anatomy, highest token volume first: the model summary. */
 export interface EntityProfile {
   id: string;
   measures: Measures;
@@ -728,7 +728,10 @@ export interface EntityProfile {
 export function entityProfiles(cube: InsightsCube, rows: readonly CubeRow[], dimension: InsightsDimension): EntityProfile[] {
   return [...groupTotals(cube, rows, dimension).entries()]
     .map(([id, measures]) => ({ id, measures, anatomy: tokenAnatomy(measures) }))
-    .sort((left, right) => right.measures.requests - left.measures.requests || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+    .sort((left, right) =>
+      right.measures.totalTokens - left.measures.totalTokens
+      || right.measures.requests - left.measures.requests
+      || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
 }
 
 /** The two-sided 95% normal quantile: how far a reading may wander by chance alone. */
