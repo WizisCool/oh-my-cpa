@@ -103,6 +103,9 @@ type Handler struct {
 	// updateSignals tells open consoles that the stored update observations moved, so the
 	// navigation's update indicators follow the sweep instead of its next poll.
 	updateSignals updateSignals
+	// eventStreams coordinates process-wide SSE shutdown draining and single-slot
+	// multiplexed usage fan-out across /api/events connections.
+	eventStreams eventStreamHub
 	// nowFn overrides the clock for the surfaces whose window is not the caller's to set:
 	// the token-activity grid, the dashboard's all-time and calendar windows, quota reads and the price book's
 	// recent traffic. Nil means the wall

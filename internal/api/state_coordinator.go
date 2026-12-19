@@ -818,6 +818,8 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 		CleanPending: func(state *projectedConfigState, _ statecoord.DomainKey, flushed projectedConfigState) {
 			for key, flushedEntry := range flushed.PendingScalars {
 				if cur, ok := state.PendingScalars[key]; ok && cur.Seq <= flushedEntry.Seq {
+					// Apply committed overlapping scalars only when no newer edit superseded them.
+					management.ApplyScalarToRoutingSettings(&state.RoutingSettings, key, flushedEntry.Value)
 					delete(state.PendingScalars, key)
 				}
 			}
@@ -1154,6 +1156,7 @@ func rebaseProjectedConfigState(fresh, pending projectedConfigState, dirty []sta
 			fresh.PendingScalars = maps.Clone(pending.PendingScalars)
 			for key, entry := range fresh.PendingScalars {
 				management.ApplyScalarToDTO(&fresh.Scalars, key, entry.Value)
+				management.ApplyScalarToRoutingSettings(&fresh.RoutingSettings, key, entry.Value)
 			}
 		case domain == stateDomainClientKeys:
 			fresh.ClientKeys = slices.Clone(pending.ClientKeys)
@@ -1413,7 +1416,11 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 
 // CloseStateCoordinator flushes pending write-behind mutations and terminates SSE streams.
 func (h *Handler) CloseStateCoordinator(ctx context.Context) {
-	if h == nil || h.stateCoord == nil {
+	if h == nil {
+		return
+	}
+	h.eventStreams.Close()
+	if h.stateCoord == nil {
 		return
 	}
 	if ctx == nil {

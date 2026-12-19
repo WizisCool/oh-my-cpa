@@ -3518,6 +3518,18 @@ func TestCloneAndRebaseProjectedConfigStatePreservesRoutingSettings(t *testing.T
 	if rebased.RoutingSettings != want {
 		t.Fatalf("rebaseProjectedConfigState dropped RoutingSettings: got %+v, want %+v", rebased.RoutingSettings, want)
 	}
+
+	pending := projectedConfigState{
+		PendingScalars: map[string]pendingScalarEntry{
+			"routing_strategy":   {Value: "round-robin", Seq: 1},
+			"force_model_prefix": {Value: false, Seq: 2},
+			"request_retry":      {Value: int64(5), Seq: 3},
+		},
+	}
+	rebasedDirty := rebaseProjectedConfigState(src, pending, []statecoord.DomainKey{stateDomainScalars})
+	if rebasedDirty.RoutingSettings.Strategy != "round-robin" || rebasedDirty.RoutingSettings.ForceModelPrefix || rebasedDirty.RoutingSettings.RequestRetry != 5 {
+		t.Fatalf("rebaseProjectedConfigState did not overlay pending overlapping scalars onto RoutingSettings: got %+v", rebasedDirty.RoutingSettings)
+	}
 }
 
 func TestShortReadCacheIgnoresAbandonedFlightResult(t *testing.T) {
@@ -3581,19 +3593,40 @@ func TestShortReadCacheIgnoresAbandonedFlightResult(t *testing.T) {
 
 func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 	var (
-		mu              sync.Mutex
-		curDisabled     = false
-		appHandler      *Handler
-		patchEntered    = make(chan struct{})
-		releasePatch    = make(chan struct{})
-		patchEnteredSet bool
+		mu                 sync.Mutex
+		curDisabled        = false
+		appHandler         *Handler
+		patchEntered       = make(chan struct{})
+		releasePatch       = make(chan struct{})
+		releasePatchOnce   sync.Once
+		unlockPatch        = func() { releasePatchOnce.Do(func() { close(releasePatch) }) }
+		refreshEntered     = make(chan struct{})
+		releaseRefresh     = make(chan struct{})
+		releaseRefreshOnce sync.Once
+		unlockRefresh      = func() { releaseRefreshOnce.Do(func() { close(releaseRefresh) }) }
+		blockPostPatch     = false
+		patchEnteredSet    bool
+		refreshEnteredSet  bool
 	)
+	t.Cleanup(unlockPatch)
+	t.Cleanup(unlockRefresh)
+
 	client, baseURL, _ := startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		switch {
 		case request.URL.Path == "/v8/management/config/config-version":
 			_, _ = writer.Write([]byte(`8`))
 		case request.URL.Path == "/v8/management/config.yaml":
+			mu.Lock()
+			shouldBlock := blockPostPatch
+			if shouldBlock && !refreshEnteredSet {
+				refreshEnteredSet = true
+				close(refreshEntered)
+			}
+			mu.Unlock()
+			if shouldBlock {
+				<-releaseRefresh
+			}
 			const rawYAML = "observability:\n  logs:\n    debug: false\n"
 			writer.Header().Set("Content-Type", "application/yaml")
 			writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
@@ -3619,6 +3652,7 @@ func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 			_ = json.NewDecoder(request.Body).Decode(&body)
 			mu.Lock()
 			curDisabled = body.Disabled
+			blockPostPatch = true
 			mu.Unlock()
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
 		default:
@@ -3644,7 +3678,12 @@ func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 
 	// Wait until the flush enters CPA PATCH (version already advanced, CPA still reports disabled=false),
 	// then warm the 1500ms auth-files read cache with the pre-PATCH CPA snapshot under that new version.
-	<-patchEntered
+	select {
+	case <-patchEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for write-behind flush to reach CPA PATCH")
+	}
+	versionBeforeRefresh := appHandler.stateCoord.Version()
 	cpaClient, err := appHandler.capabilityClient(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -3657,13 +3696,20 @@ func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 		t.Fatalf("expected pre-PATCH cached snapshot disabled=false, got %+v", prePatchFiles)
 	}
 
-	// Release CPA PATCH and wait for write-behind flush to finish.
-	close(releasePatch)
-	if err := appHandler.stateCoord.FlushNow(context.Background()); err != nil {
-		t.Fatalf("stateCoord.FlushNow failed: %v", err)
+	// Release CPA PATCH and pause the post-PATCH AfterFlush baseline refresh so the coordinator
+	// version has NOT advanced yet. Reading /auth-files now must still see disabled=true solely
+	// because Flush invalidated the read cache.
+	unlockPatch()
+	select {
+	case <-refreshEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for post-PATCH baseline refresh to start")
+	}
+	if gotVersion := appHandler.stateCoord.Version(); gotVersion != versionBeforeRefresh {
+		t.Fatalf("coordinator version changed before baseline refresh released: got %d, want %d", gotVersion, versionBeforeRefresh)
 	}
 
-	// Immediately read GET /auth-files (well inside the 1500ms TTL) and assert disabled=true.
+	// Read /auth-files while baseline refresh is blocked (well inside the 1500ms TTL).
 	resp, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("post-patch GET /auth-files status = %d body = %s", resp.StatusCode, raw)
@@ -3673,8 +3719,9 @@ func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 		t.Fatalf("decode updated auth-files: %v", err)
 	}
 	if len(updated.Files) != 1 || !updated.Files[0].Disabled {
-		t.Fatalf("GET /auth-files returned stale disabled=%v immediately after PATCH flush, want true", updated.Files)
+		t.Fatalf("GET /auth-files returned stale disabled=%v before baseline refresh, want true", updated.Files)
 	}
+	unlockRefresh()
 }
 
 func TestEventsLiveAdmitsUsageWhenStateBrokerFull(t *testing.T) {
@@ -3739,4 +3786,105 @@ func TestEventsLiveAdmitsUsageWhenStateBrokerFull(t *testing.T) {
 	if !ready.Channels.Usage {
 		t.Fatalf("expected channels.usage=true despite saturated state broker, got %+v", ready.Channels)
 	}
+}
+
+func TestEventsLiveTerminatesOnShutdownAndSharesSingleUsageSlot(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	if err := fixture.handler.EnableStateCoordinator(context.Background(), StateCoordinatorOptions{
+		RefreshInterval: time.Hour,
+	}); err != nil {
+		t.Fatalf("EnableStateCoordinator failed: %v", err)
+	}
+	t.Cleanup(func() { fixture.handler.CloseStateCoordinator(context.Background()) })
+
+	// Track upstream SubscribeChanges calls via a counting wrapper over ingest.Changes.
+	var upstreamSubs atomic.Int32
+	changes := ingest.NewChanges()
+	fixture.handler.usage = &countingUsageSource{
+		changes: changes,
+		onSub:   func() { upstreamSubs.Add(1) },
+	}
+
+	openStream := func() (*http.Response, *bufio.Scanner, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(context.Background())
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fixture.baseURL+"/omc/api/events", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := fixture.client.Do(req)
+		if err != nil {
+			t.Fatalf("GET /api/events failed: %v", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /api/events status = %d, want 200", resp.StatusCode)
+		}
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			if strings.HasPrefix(sc.Text(), "data: ") {
+				break
+			}
+		}
+		return resp, sc, cancel
+	}
+
+	resp1, sc1, cancel1 := openStream()
+	defer cancel1()
+	defer resp1.Body.Close()
+	resp2, sc2, cancel2 := openStream()
+	defer cancel2()
+	defer resp2.Body.Close()
+
+	// Both multiplexed tabs must share a single upstream usage broker slot.
+	if got := upstreamSubs.Load(); got != 1 {
+		t.Fatalf("expected 2 multiplexed streams to share 1 upstream usage slot, got %d", got)
+	}
+
+	// Publishing a usage change must fan out to both multiplexed tabs over the shared slot,
+	// and closing streams for shutdown must terminate both connections immediately.
+	usageSeen := make(chan struct{}, 2)
+	drained := make(chan struct{}, 2)
+	for _, sc := range []*bufio.Scanner{sc1, sc2} {
+		go func(scanner *bufio.Scanner) {
+			sawUsage := false
+			for scanner.Scan() {
+				if !sawUsage && strings.TrimSpace(scanner.Text()) == "event: usage" {
+					sawUsage = true
+					usageSeen <- struct{}{}
+				}
+			}
+			drained <- struct{}{}
+		}(sc)
+	}
+
+	changes.Publish()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-usageSeen:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("multiplexed SSE stream %d did not receive fanned-out usage event", i+1)
+		}
+	}
+
+	fixture.handler.CloseUpdateStreams()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-drained:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("multiplexed usage-enabled SSE stream %d did not terminate on shutdown", i+1)
+		}
+	}
+}
+
+type countingUsageSource struct {
+	usagePipeline
+	changes *ingest.Changes
+	onSub   func()
+}
+
+func (c *countingUsageSource) SubscribeChanges() (<-chan struct{}, func(), error) {
+	ch, unsub, err := c.changes.Subscribe()
+	if err == nil && c.onSub != nil {
+		c.onSub()
+	}
+	return ch, unsub, err
 }

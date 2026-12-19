@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
+	"sync"
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
@@ -24,6 +26,181 @@ const (
 	// stateEventsWriteDeadline bounds individual frame writes to slow readers.
 	stateEventsWriteDeadline = 10 * time.Second
 )
+
+var errEventStreamsClosed = errors.New("live event streams are closed")
+
+// eventStreamHub provides a process-wide shutdown signal for SSE handlers and a
+// ref-counted fan-out bridge so all multiplexed /api/events tabs share at most
+// one upstream usageChangeSource subscriber slot instead of competing with
+// dedicated /api/v1/usage/live readers. Zero value is usable.
+type eventStreamHub struct {
+	mu          sync.Mutex
+	done        chan struct{}
+	closed      bool
+	usageSubs   map[chan struct{}]struct{}
+	usageSource usageChangeSource
+	usageStopCh chan struct{}
+	usageUnsub  func()
+}
+
+func (hub *eventStreamHub) ensureDoneLocked() chan struct{} {
+	if hub.done == nil {
+		hub.done = make(chan struct{})
+	}
+	return hub.done
+}
+
+func (hub *eventStreamHub) Done() <-chan struct{} {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	return hub.ensureDoneLocked()
+}
+
+func (hub *eventStreamHub) IsClosed() bool {
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	return hub.closed
+}
+
+func (hub *eventStreamHub) Close() {
+	hub.mu.Lock()
+	if hub.closed {
+		hub.mu.Unlock()
+		return
+	}
+	hub.closed = true
+	done := hub.ensureDoneLocked()
+	close(done)
+	stopCh := hub.usageStopCh
+	unsub := hub.usageUnsub
+	hub.usageStopCh = nil
+	hub.usageUnsub = nil
+	hub.usageSource = nil
+	hub.mu.Unlock()
+	if stopCh != nil {
+		close(stopCh)
+	}
+	if unsub != nil {
+		unsub()
+	}
+}
+
+func sameUsageSource(a, b usageChangeSource) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
+	if ta != tb || !ta.Comparable() {
+		return false
+	}
+	return a == b
+}
+
+func (hub *eventStreamHub) SubscribeUsage(source usageChangeSource) (<-chan struct{}, func(), error) {
+	if source == nil {
+		return nil, nil, nil
+	}
+	hub.mu.Lock()
+	if hub.closed {
+		hub.mu.Unlock()
+		return nil, nil, errEventStreamsClosed
+	}
+	if len(hub.usageSubs) >= ingest.MAX_CHANGE_SUBSCRIBERS {
+		hub.mu.Unlock()
+		return nil, nil, ingest.ErrTooManySubscribers
+	}
+	if hub.usageSubs == nil {
+		hub.usageSubs = make(map[chan struct{}]struct{})
+	}
+	needBridge := hub.usageUnsub == nil || !sameUsageSource(hub.usageSource, source)
+	if needBridge {
+		prevStop := hub.usageStopCh
+		prevUnsub := hub.usageUnsub
+		hub.usageStopCh = nil
+		hub.usageUnsub = nil
+		hub.usageSource = nil
+		hub.mu.Unlock()
+		if prevStop != nil {
+			close(prevStop)
+		}
+		if prevUnsub != nil {
+			prevUnsub()
+		}
+		upstreamCh, upstreamUnsub, err := source.SubscribeChanges()
+		if err != nil {
+			return nil, nil, err
+		}
+		hub.mu.Lock()
+		if hub.closed {
+			hub.mu.Unlock()
+			upstreamUnsub()
+			return nil, nil, errEventStreamsClosed
+		}
+		if len(hub.usageSubs) >= ingest.MAX_CHANGE_SUBSCRIBERS {
+			hub.mu.Unlock()
+			upstreamUnsub()
+			return nil, nil, ingest.ErrTooManySubscribers
+		}
+		if hub.usageUnsub != nil && sameUsageSource(hub.usageSource, source) {
+			// Another concurrent subscriber established the bridge first.
+			upstreamUnsub()
+		} else {
+			stopCh := make(chan struct{})
+			hub.usageSource = source
+			hub.usageStopCh = stopCh
+			hub.usageUnsub = upstreamUnsub
+			go hub.pumpUsage(upstreamCh, stopCh)
+		}
+	}
+	sub := make(chan struct{}, 1)
+	hub.usageSubs[sub] = struct{}{}
+	hub.mu.Unlock()
+
+	var once sync.Once
+	return sub, func() {
+		once.Do(func() {
+			hub.mu.Lock()
+			delete(hub.usageSubs, sub)
+			var stopCh chan struct{}
+			var unsub func()
+			if len(hub.usageSubs) == 0 && hub.usageUnsub != nil {
+				stopCh = hub.usageStopCh
+				unsub = hub.usageUnsub
+				hub.usageStopCh = nil
+				hub.usageUnsub = nil
+				hub.usageSource = nil
+			}
+			hub.mu.Unlock()
+			if stopCh != nil {
+				close(stopCh)
+			}
+			if unsub != nil {
+				unsub()
+			}
+		})
+	}, nil
+}
+
+func (hub *eventStreamHub) pumpUsage(upstream <-chan struct{}, stopCh <-chan struct{}) {
+	for {
+		select {
+		case <-stopCh:
+			return
+		case _, ok := <-upstream:
+			if !ok {
+				return
+			}
+			hub.mu.Lock()
+			for sub := range hub.usageSubs {
+				select {
+				case sub <- struct{}{}:
+				default:
+				}
+			}
+			hub.mu.Unlock()
+		}
+	}
+}
 
 type readyChannelsDTO struct {
 	State   bool `json:"state"`
@@ -60,6 +237,11 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 		writer.WriteHeader(http.StatusNoContent)
 		return
 	}
+	streamShutdown := h.eventStreams.Done()
+	if h.eventStreams.IsClosed() {
+		writeError(writer, http.StatusServiceUnavailable, errEventStreamsClosed.Error())
+		return
+	}
 
 	var (
 		stateEvents       <-chan statecoord.Event
@@ -88,11 +270,11 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 		usageAdmissionErr error
 	)
 	if source, ok := h.usage.(usageChangeSource); ok && source != nil {
-		if ch, unsub, err := source.SubscribeChanges(); err == nil {
+		if ch, unsub, err := h.eventStreams.SubscribeUsage(source); err == nil && ch != nil {
 			defer unsub()
 			usageSignals = ch
 			hasUsage = true
-		} else {
+		} else if err != nil {
 			usageAdmissionErr = err
 		}
 	}
@@ -120,7 +302,8 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 				errors.Is(admissionErr, statecoord.ErrBrokerClosed) ||
 				errors.Is(admissionErr, ingest.ErrTooManySubscribers) ||
 				errors.Is(admissionErr, ErrTooManyUpdateSubscribers) ||
-				errors.Is(admissionErr, ErrUpdateSignalsClosed) {
+				errors.Is(admissionErr, ErrUpdateSignalsClosed) ||
+				errors.Is(admissionErr, errEventStreamsClosed) {
 				writeError(writer, http.StatusServiceUnavailable, admissionErr.Error())
 				return
 			}
@@ -181,6 +364,8 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 	for {
 		select {
 		case <-request.Context().Done():
+			return
+		case <-streamShutdown:
 			return
 		case <-stateShutdown:
 			stateEvents = nil

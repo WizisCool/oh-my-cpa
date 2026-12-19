@@ -289,7 +289,10 @@ export const CpaLogPanel: React.FC = () => {
   const isRouteActive = useIsRouteActive();
   const [isFullscreen, setIsFullscreen] = React.useState(false);
   React.useEffect(() => {
-    if (!isRouteActive) setIsFullscreen(false);
+    if (!isRouteActive) {
+      setIsFullscreen(false);
+      setViewerTarget(null);
+    }
   }, [isRouteActive]);
   const isFullscreenActive = isFullscreen && isRouteActive;
   const panelRef = React.useRef<HTMLElement>(null);
@@ -595,7 +598,9 @@ export const CpaLogPanel: React.FC = () => {
           />
         </section>
       ), panelHost)}
-      <LogFileViewer target={viewerTarget} onClose={() => setViewerTarget(null)} />
+      {isRouteActive && (
+        <LogFileViewer target={viewerTarget} onClose={() => setViewerTarget(null)} />
+      )}
     </div>
   );
 };

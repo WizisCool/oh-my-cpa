@@ -523,6 +523,7 @@ export const ModelSquarePage: React.FC = () => {
   }, []);
 
   React.useEffect(() => {
+    if (!isRouteActive) return undefined;
     const scroller = pageRef.current?.closest<HTMLElement>('[data-scroll-root]');
     if (!scroller) return undefined;
     let idleTimer: number | undefined;
@@ -556,7 +557,7 @@ export const ModelSquarePage: React.FC = () => {
       scroller.removeEventListener('scroll', markScrolling);
       clearScrolling();
     };
-  }, []);
+  }, [isRouteActive]);
 
   const isPollingActive = useIsRoutePollingActive();
   const directory = useQuery({

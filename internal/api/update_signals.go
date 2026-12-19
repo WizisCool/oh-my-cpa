@@ -113,5 +113,6 @@ func (h *Handler) CloseUpdateStreams() {
 	if h == nil {
 		return
 	}
+	h.eventStreams.Close()
 	h.updateSignals.Close()
 }

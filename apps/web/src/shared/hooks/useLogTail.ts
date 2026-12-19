@@ -59,6 +59,8 @@ export function useLogTail(enabled: boolean): LogTail {
   const generation = React.useRef(0);
   const inFlight = React.useRef(false);
   const stopped = React.useRef(false);
+  const pendingResumeRef = React.useRef(false);
+  const [settleTick, setSettleTick] = React.useState(0);
 
   const fetchPage = React.useCallback(async (reset: boolean, force = false) => {
     // The guard exists to stop overlapping *polls*. A reload must never be
@@ -109,6 +111,9 @@ export function useLogTail(enabled: boolean): LogTail {
     } finally {
       if (mine === generation.current) {
         inFlight.current = false;
+        if (pendingResumeRef.current) {
+          setSettleTick((value) => value + 1);
+        }
       }
     }
   }, []);
@@ -116,9 +121,12 @@ export function useLogTail(enabled: boolean): LogTail {
   // A ref keeps the interval from being rebuilt on every buffer change, which
   // would restart the countdown and quietly stretch the poll gap under load.
   const fetchRef = React.useRef(fetchPage);
-  fetchRef.current = fetchPage;
+  React.useEffect(() => {
+    fetchRef.current = fetchPage;
+  }, [fetchPage]);
 
   const reload = React.useCallback(() => {
+    pendingResumeRef.current = false;
     stopped.current = false;
     generation.current += 1;
     inFlight.current = false;
@@ -130,18 +138,30 @@ export function useLogTail(enabled: boolean): LogTail {
   React.useEffect(() => {
     if (!enabled) return;
     reload();
-  }, [enabled]);
+  }, [enabled, reload]);
 
   const wasPollingActiveRef = React.useRef(isPollingActive);
   React.useEffect(() => {
     const resumed = isPollingActive && !wasPollingActiveRef.current;
     wasPollingActiveRef.current = isPollingActive;
-    if (!resumed || !enabled || paused) return undefined;
-    // Recover stopped phases (e.g., file_logging_disabled after logging is re-enabled)
-    // and catch up live tails incrementally after the route switch settles.
+    if (!isPollingActive) {
+      pendingResumeRef.current = false;
+      return undefined;
+    }
+    if (resumed) {
+      pendingResumeRef.current = true;
+    }
+    if (!pendingResumeRef.current || !enabled || paused) return undefined;
+    // Wait until any in-flight request settles before choosing reload vs incremental catch-up
+    // so a late file_logging_disabled response cannot consume the activation edge.
+    if (inFlight.current) return undefined;
     const shouldReload = stopped.current || phase === 'disabled' || phase === 'unsupported' || phase === 'error';
-    if (!shouldReload && phase !== 'live') return undefined;
+    if (!shouldReload && phase !== 'live') {
+      pendingResumeRef.current = false;
+      return undefined;
+    }
     const timer = window.setTimeout(() => {
+      pendingResumeRef.current = false;
       if (shouldReload) {
         reload();
       } else {
@@ -149,7 +169,7 @@ export function useLogTail(enabled: boolean): LogTail {
       }
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [isPollingActive, enabled, paused, phase, reload]);
+  }, [isPollingActive, enabled, paused, phase, reload, settleTick]);
 
   React.useEffect(() => {
     if (!enabled || paused || !isPollingActive) return;

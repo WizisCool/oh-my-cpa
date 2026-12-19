@@ -1,5 +1,4 @@
 import React from 'react';
-import { flushSync } from 'react-dom';
 import { cn } from '@/shared/lib/utils';
 import { Sheet, SheetBody, SheetContent, SheetTitle } from '@/shared/components/ui/sheet';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@/shared/components/ui/collapsible';
@@ -655,17 +654,11 @@ export const AppLayout: React.FC = () => {
         return;
       }
       if (isHotMounted) {
-        // Already mounted in a cached HotRouteSlot: commit synchronously in the click event
-        // so the cached view flips immediately without waiting for a deferred React transition.
-        try {
-          flushSync(() => {
-            setIntendedKey(null);
-            void rawNavigate(key);
-          });
-        } catch {
-          setIntendedKey(null);
-          void rawNavigate(key);
-        }
+        // Already mounted in a cached HotRouteSlot: skip chunk/data prewarming while
+        // preserving `intendedKey` until React Router commits the location transition
+        // so the sidebar highlight stays on the chosen route with zero flicker.
+        setIntendedKey(key);
+        void rawNavigate(key);
         return;
       }
       warmRouteIntent(targetPath, { queryClient, pathname: targetPath, timeZone });

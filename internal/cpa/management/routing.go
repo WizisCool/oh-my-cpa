@@ -78,6 +78,30 @@ func RoutingSettingsFromView(view map[string]any) RoutingSettings {
 	return settings
 }
 
+// ApplyScalarToRoutingSettings applies one committed overlapping scalar setting
+// onto a projected RoutingSettings struct without touching routing-only fields.
+func ApplyScalarToRoutingSettings(settings *RoutingSettings, key string, value any) {
+	if settings == nil {
+		return
+	}
+	switch key {
+	case "routing_strategy":
+		strategy := stringValue(value)
+		if strategy == "" {
+			strategy = knownScalars["routing_strategy"].Default.(string)
+		}
+		settings.Strategy = strategy
+	case "request_retry":
+		settings.RequestRetry = int64Value(value)
+	case "max_retry_interval":
+		settings.MaxRetryInterval = int64Value(value)
+	case "max_retry_credentials":
+		settings.MaxRetryCredentials = int64Value(value)
+	case "force_model_prefix":
+		settings.ForceModelPrefix = boolValue(value)
+	}
+}
+
 // RoutingSettings reads the routing settings from the v8 configuration view.
 func (c *Client) RoutingSettings(ctx context.Context) (RoutingSettings, error) {
 	view, _, err := c.ConfigView(ctx)
