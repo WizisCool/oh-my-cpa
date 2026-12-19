@@ -208,7 +208,7 @@
         "parameters": [
           {
             "type": "string",
-            "description": "Set to 0 or false to omit usage invalidation subscription for state-only tabs",
+            "description": "Set to 1 or true to opt in to multiplexed usage invalidation signals on this stream",
             "name": "usage",
             "in": "query"
           }
@@ -1499,7 +1499,7 @@
         "parameters": [
           {
             "type": "string",
-            "description": "Set to 0 or false to omit usage invalidation subscription for state-only tabs",
+            "description": "Set to 1 or true to opt in to multiplexed usage invalidation signals on this stream",
             "name": "usage",
             "in": "query"
           }

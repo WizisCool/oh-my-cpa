@@ -323,6 +323,7 @@ async function prefetchAuditData(ctx: RoutePrefetchContext): Promise<void> {
       queryKey: ['audit-events', filters],
       queryFn: ({ pageParam }) => api.getAuditEvents(filters, pageParam),
       initialPageParam: undefined as string | undefined,
+      getNextPageParam: (page: Awaited<ReturnType<typeof api.getAuditEvents>>) => page.nextCursor,
       staleTime: DEFAULT_SWR_STALE_TIME_MS,
       meta: { silent: true },
     }),

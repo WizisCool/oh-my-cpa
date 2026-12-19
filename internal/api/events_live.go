@@ -117,7 +117,7 @@ func subscribeUpstreamUsage(source usageChangeSource) (<-chan struct{}, func(), 
 	return source.SubscribeChanges()
 }
 
-func (hub *eventStreamHub) SubscribeUsage(source usageChangeSource) (<-chan struct{}, func(), error) {
+func (hub *eventStreamHub) SubscribeUsage(source usageChangeSource, skipCap bool) (<-chan struct{}, func(), error) {
 	if source == nil {
 		return nil, nil, nil
 	}
@@ -126,7 +126,7 @@ func (hub *eventStreamHub) SubscribeUsage(source usageChangeSource) (<-chan stru
 		hub.mu.Unlock()
 		return nil, nil, errEventStreamsClosed
 	}
-	if len(hub.usageSubs) >= ingest.MAX_CHANGE_SUBSCRIBERS {
+	if !skipCap && len(hub.usageSubs) >= ingest.MAX_CHANGE_SUBSCRIBERS {
 		hub.mu.Unlock()
 		return nil, nil, ingest.ErrTooManySubscribers
 	}
@@ -150,7 +150,7 @@ func (hub *eventStreamHub) SubscribeUsage(source usageChangeSource) (<-chan stru
 			hub.usageBridgeMu.Unlock()
 			return nil, nil, errEventStreamsClosed
 		}
-		if len(hub.usageSubs) >= ingest.MAX_CHANGE_SUBSCRIBERS {
+		if !skipCap && len(hub.usageSubs) >= ingest.MAX_CHANGE_SUBSCRIBERS {
 			hub.mu.Unlock()
 			hub.usageBridgeMu.Unlock()
 			return nil, nil, ingest.ErrTooManySubscribers
@@ -188,7 +188,7 @@ func (hub *eventStreamHub) SubscribeUsage(source usageChangeSource) (<-chan stru
 				upstreamUnsub()
 				return nil, nil, errEventStreamsClosed
 			}
-			if len(hub.usageSubs) >= ingest.MAX_CHANGE_SUBSCRIBERS {
+			if !skipCap && len(hub.usageSubs) >= ingest.MAX_CHANGE_SUBSCRIBERS {
 				hub.mu.Unlock()
 				hub.usageBridgeMu.Unlock()
 				upstreamUnsub()
@@ -283,7 +283,7 @@ type multiplexedReadyEvent struct {
 // @Tags Events
 // @Produce text/event-stream
 // @Security CookieAuth
-// @Param usage query string false "Set to 0 or false to omit usage invalidation subscription for state-only tabs"
+// @Param usage query string false "Set to 1 or true to opt in to multiplexed usage invalidation signals on this stream"
 // @Success 200 {string} string "Server-Sent Events stream"
 // @Success 204 {string} string "No content when live coordination is disabled or in demo mode"
 // @Failure 401 {object} ErrorResponseDTO
@@ -323,8 +323,12 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 		}
 	}
 
+	// Usage multiplexing is strictly opt-in (?usage=1) so older or state-only clients
+	// opening /api/events never attach a usage listener or consume usage capacity.
+	// Connections already admitted on the state broker are bounded by its 64-tab cap
+	// and fan out from a single internal usage bridge without competing for standalone slots.
 	usageParam := strings.TrimSpace(request.URL.Query().Get("usage"))
-	wantUsage := !strings.EqualFold(usageParam, "0") && !strings.EqualFold(usageParam, "false")
+	wantUsage := strings.EqualFold(usageParam, "1") || strings.EqualFold(usageParam, "true")
 	var (
 		usageSignals      <-chan struct{}
 		hasUsage          bool
@@ -332,7 +336,7 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 	)
 	if wantUsage {
 		if source, ok := h.usage.(usageChangeSource); ok && source != nil {
-			if ch, unsub, err := h.eventStreams.SubscribeUsage(source); err == nil && ch != nil {
+			if ch, unsub, err := h.eventStreams.SubscribeUsage(source, hasState); err == nil && ch != nil {
 				defer unsub()
 				usageSignals = ch
 				hasUsage = true

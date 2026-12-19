@@ -249,7 +249,6 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   let state: LiveChannelState = 'connecting';
   let channelSupport: StateLiveChannelsInfo | null = null;
   let retryTimer: unknown = null;
-  let channelRetryTimer: unknown = null;
   let detachVisibility: (() => void) | null = null;
 
   const totalSubscribers = () =>
@@ -259,16 +258,9 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
 
   const buildEventSourceURL = (includeUsage: boolean): string => {
     const base = deps.url();
-    if (includeUsage) return base;
+    if (!includeUsage) return base;
     const sep = base.includes('?') ? '&' : '?';
-    return `${base}${sep}usage=0`;
-  };
-
-  const clearChannelRetryTimer = () => {
-    if (channelRetryTimer !== null) {
-      deps.clearTimer(channelRetryTimer);
-      channelRetryTimer = null;
-    }
+    return `${base}${sep}usage=1`;
   };
 
   const effectiveStateListenerState = (): LiveChannelState => {
@@ -304,7 +296,6 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   };
 
   const close = () => {
-    clearChannelRetryTimer();
     if (retryTimer !== null) {
       deps.clearTimer(retryTimer);
       retryTimer = null;
@@ -315,29 +306,6 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
       source = null;
     }
     openedWithUsage = null;
-  };
-
-  const scheduleRefusedChannelRetry = () => {
-    // When a multiplexed server explicitly refused a requested channel (e.g. due to
-    // transient subscriber cap) while admitting another channel on the same stream,
-    // reconnect periodically so the refused channel can recover once capacity frees.
-    const refusedActiveState =
-      listeners.size > 0 && channelSupport?.state === false;
-    const refusedActiveUsage =
-      signalListeners.usage.size > 0 && openedWithUsage === true && channelSupport?.usage === false;
-    const refusedActiveUpdates =
-      signalListeners.updates.size > 0 && channelSupport?.updates === false;
-    if (!refusedActiveState && !refusedActiveUsage && !refusedActiveUpdates) {
-      clearChannelRetryTimer();
-      return;
-    }
-    if (channelRetryTimer !== null || !deps.isVisible()) return;
-    channelRetryTimer = deps.setTimer(() => {
-      channelRetryTimer = null;
-      if (totalSubscribers() === 0 || !deps.isVisible()) return;
-      close();
-      open();
-    }, UNAVAILABLE_RETRY_MS);
   };
 
   const bindEventType = (opened: MinimalEventSource, gen: number, eventType: StateLiveEventType) => {
@@ -359,7 +327,6 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
             if (sigState === 'live') listener.onSignal('ready');
           }
         }
-        scheduleRefusedChannelRetry();
       }
       if (parsed) {
         emit(parsed);
@@ -399,7 +366,6 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
     bindSignalType(opened, gen, 'updates');
     opened.addEventListener('error', () => {
       if (source !== opened || openGeneration !== gen) return;
-      clearChannelRetryTimer();
       if (opened.readyState === EVENT_SOURCE_CLOSED) {
         source = null;
         openedWithUsage = null;
@@ -477,9 +443,6 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
         reconcileUsageChannel();
       } else {
         open();
-      }
-      if (state === 'live') {
-        scheduleRefusedChannelRetry();
       }
       return () => {
         if (!bucket.delete(wrapped)) return;

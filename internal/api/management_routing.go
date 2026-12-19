@@ -837,7 +837,7 @@ func (h *Handler) computeRoutingModels(ctx context.Context, client *management.C
 			files    []management.AuthFile
 		}
 		if env, coordErr := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) (coordSnapshot, error) {
-			if state.ProviderSliceFailed || state.OpenAISliceFailed || state.AuthFilesUnavailable {
+			if state.IsBaselineUnknown || state.ProviderSliceFailed || state.OpenAISliceFailed || state.AuthFilesUnavailable {
 				return coordSnapshot{}, errStateSliceUnavailable
 			}
 			fams := make([][]management.ConfigAPIKey, len(providerConfigFamilies))

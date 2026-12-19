@@ -775,8 +775,8 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
       received.push(evt);
     },
   });
-  // State-only tabs omit usage subscription until an active usage reader attaches.
-  assert.equal(openedUrls.at(-1), '/api/events?usage=0');
+  // State-only tabs keep bare /api/events (usage opt-in omitted until a usage reader attaches).
+  assert.equal(openedUrls.at(-1), '/api/events');
 
   const emitFrame = (type: string, data: unknown) => {
     for (const handler of listenersByType.get(type) ?? []) {
@@ -790,7 +790,7 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
     onSignal: (sig) => usageSignals.push(sig),
     onState: (s) => usageStates.push(s),
   });
-  assert.equal(openedUrls.at(-1), '/api/events', 'attaching a usage reader upgrades the stream to include usage');
+  assert.equal(openedUrls.at(-1), '/api/events?usage=1', 'attaching a usage reader opts in via ?usage=1');
 
   // A ready frame without an affirmative `channels` declaration (e.g. older server after rollback)
   // must keep multiplexed usage subscribers unavailable so fallback polling stays active.
@@ -802,15 +802,11 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   await reconcileStateSyncEvent(queryClient, received[0]!, tracker);
   assert.equal(tracker.lastVersion, 1);
 
-  // Explicit refusal of usage on an otherwise healthy stream schedules a recovery retry.
+  // Explicit refusal of usage on an otherwise healthy stream must NOT tear down the working
+  // EventSource or schedule a reconnect that surrenders admitted channels.
   emitFrame('ready', { type: 'ready', version: 1, channels: { state: true, usage: false, updates: true } });
   assert.equal(channel.getSignalState('usage'), 'unavailable');
-  assert.equal(scheduledTimers.size, 1, 'refused usage channel schedules recovery reconnect timer');
-  const [retryId, retryFn] = [...scheduledTimers.entries()][0]!;
-  scheduledTimers.delete(retryId);
-  const urlCountBeforeRetry = openedUrls.length;
-  retryFn();
-  assert.equal(openedUrls.length, urlCountBeforeRetry + 1, 'recovery timer reopens /api/events');
+  assert.equal(scheduledTimers.size, 0, 'working stream is never torn down when one multiplexed channel is refused');
 
   // Affirmative channel advertisement activates usage signals even when state broker is unavailable.
   const lateStateStatuses: string[] = [];
@@ -824,7 +820,7 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   assert.equal(lateStateStatuses.at(-1), 'unavailable');
   unsubStateProbe();
   unsubUsage();
-  assert.equal(openedUrls.at(-1), '/api/events?usage=0', 'detaching last usage reader releases usage subscription');
+  assert.equal(openedUrls.at(-1), '/api/events', 'detaching last usage reader drops ?usage=1 opt-in');
 
   // Seed optimistic provider state (disabled: false) that upstream will reject via sync_error.
   queryClient.setQueryData(QUERY_KEYS.providers(false), {

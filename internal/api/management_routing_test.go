@@ -18,6 +18,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/agent"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
 // routingFixtureCPA is a stand-in gateway holding one Claude key group, two OAuth
@@ -872,9 +873,10 @@ func TestRoutingCooldownStatusCodeRoundTripAndValidation(t *testing.T) {
 
 func TestRoutingFreshReadAndConflictInvalidationBypassesStaleCoordinator(t *testing.T) {
 	var (
-		mu       sync.Mutex
-		strategy = "round-robin"
-		rawYAML  = "routing:\n  strategy: round-robin\n"
+		mu               sync.Mutex
+		strategy         = "round-robin"
+		forceModelPrefix = false
+		rawYAML          = "routing:\n  strategy: round-robin\n"
 	)
 
 	var appHandler *Handler
@@ -882,6 +884,7 @@ func TestRoutingFreshReadAndConflictInvalidationBypassesStaleCoordinator(t *test
 		w.Header().Set("Content-Type", "application/json")
 		mu.Lock()
 		curStrategy := strategy
+		curForcePrefix := forceModelPrefix
 		curYAML := rawYAML
 		mu.Unlock()
 		switch {
@@ -892,9 +895,11 @@ func TestRoutingFreshReadAndConflictInvalidationBypassesStaleCoordinator(t *test
 			w.Header().Set("ETag", rawConfigYAMLTag(curYAML))
 			_, _ = w.Write([]byte(curYAML))
 		case r.URL.Path == "/v8/management/config":
-			_, _ = fmt.Fprintf(w, `{"routing":{"strategy":%q}}`, curStrategy)
+			_, _ = fmt.Fprintf(w, `{"routing":{"strategy":%q,"force-model-prefix":%t}}`, curStrategy, curForcePrefix)
 		case r.URL.Path == "/v8/management/credentials":
 			_, _ = w.Write([]byte(`{"files":[]}`))
+		case r.URL.Path == "/v8/management/config/api-keys/claude":
+			_, _ = w.Write([]byte(`[{"name":"team","keys":[{"api-key":"sk-ant-test","auth_index":"key-1","prefix":"team","models":[{"name":"claude-sonnet-4-5"}]}]}]`))
 		default:
 			if strings.HasPrefix(r.URL.Path, "/v8/management/config/api-keys/") {
 				_, _ = w.Write([]byte(`[]`))
@@ -949,5 +954,26 @@ func TestRoutingFreshReadAndConflictInvalidationBypassesStaleCoordinator(t *test
 	reconciled := readRoutingBoardReply(t, client, baseURL)
 	if reconciled.Settings.Strategy != "fill-first" || reconciled.Revision != freshBoard.Revision {
 		t.Fatalf("plain GET /routing after conflict returned stale board: %+v, want rev=%s strategy=fill-first", reconciled, freshBoard.Revision)
+	}
+
+	// 5. When the coordinator baseline is marked unknown, GET /routing/models must also
+	// fall back to a live CPA read so wire-level prefix selection reflects live force-model-prefix.
+	mu.Lock()
+	forceModelPrefix = true
+	mu.Unlock()
+	appHandler.stateCoord.UpdateBaseline(func(state *projectedConfigState, _ []statecoord.DomainKey) {
+		state.IsBaselineUnknown = true
+	})
+	resp, payload = getJSON(t, client, baseURL+"/omc/api/v1/management/routing/models")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /routing/models with unknown baseline = %d %s", resp.StatusCode, payload)
+	}
+	var modelsResp routingModelsDTO
+	if err := json.Unmarshal(payload, &modelsResp); err != nil {
+		t.Fatalf("decode routing models %s: %v", payload, err)
+	}
+	wantModels := []string{"team/claude-sonnet-4-5"}
+	if !slices.Equal(modelsResp.Models["provider:claude-0"], wantModels) {
+		t.Fatalf("GET /routing/models with unknown baseline = %+v, want %v from live CPA", modelsResp.Models, wantModels)
 	}
 }

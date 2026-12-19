@@ -3756,7 +3756,7 @@ func TestEventsLiveAdmitsUsageWhenStateBrokerFull(t *testing.T) {
 
 	sseCtx, cancelSSE := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancelSSE()
-	req, err := http.NewRequestWithContext(sseCtx, http.MethodGet, fixture.baseURL+"/omc/api/events", nil)
+	req, err := http.NewRequestWithContext(sseCtx, http.MethodGet, fixture.baseURL+"/omc/api/events?usage=1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3809,7 +3809,7 @@ func TestEventsLiveTerminatesOnShutdownAndSharesSingleUsageSlot(t *testing.T) {
 
 	openStream := func() (*http.Response, *bufio.Scanner, context.CancelFunc) {
 		ctx, cancel := context.WithCancel(context.Background())
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fixture.baseURL+"/omc/api/events", nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fixture.baseURL+"/omc/api/events?usage=1", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -3908,7 +3908,7 @@ func TestEventsLiveUsageIsolationCoalescingAndOptOut(t *testing.T) {
 	for range 4 {
 		go func() {
 			<-startCh
-			_, unsub, err := hub.SubscribeUsage(src)
+			_, unsub, err := hub.SubscribeUsage(src, false)
 			if err != nil {
 				errCh <- err
 				return
@@ -3935,7 +3935,7 @@ func TestEventsLiveUsageIsolationCoalescingAndOptOut(t *testing.T) {
 	isoChanges := ingest.NewChanges()
 	var isoHub eventStreamHub
 	isoSrc := &internalCountingUsageSource{changes: isoChanges}
-	isoSub, isoUnsub, err := isoHub.SubscribeUsage(isoSrc)
+	isoSub, isoUnsub, err := isoHub.SubscribeUsage(isoSrc, false)
 	if err != nil {
 		t.Fatalf("SubscribeUsage internal failed: %v", err)
 	}
@@ -3959,7 +3959,8 @@ func TestEventsLiveUsageIsolationCoalescingAndOptOut(t *testing.T) {
 		t.Fatal("internal bridge subscriber did not receive Publish notification")
 	}
 
-	// 3. State-only tab (?usage=0) does not subscribe to usage at all and advertises channels.usage=false.
+	// 3. State-only or legacy client omitting ?usage=1 does not subscribe to usage at all
+	// and advertises channels.usage=false, preserving full usage capacity for opted-in readers.
 	fixture := newProviderTestFixture(t)
 	if err := fixture.handler.EnableStateCoordinator(context.Background(), StateCoordinatorOptions{
 		RefreshInterval: time.Hour,
@@ -3975,17 +3976,17 @@ func TestEventsLiveUsageIsolationCoalescingAndOptOut(t *testing.T) {
 	}
 	sseCtx, cancelSSE := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancelSSE()
-	req, err := http.NewRequestWithContext(sseCtx, http.MethodGet, fixture.baseURL+"/omc/api/events?usage=0", nil)
+	req, err := http.NewRequestWithContext(sseCtx, http.MethodGet, fixture.baseURL+"/omc/api/events", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp, err := fixture.client.Do(req)
 	if err != nil {
-		t.Fatalf("GET /api/events?usage=0 failed: %v", err)
+		t.Fatalf("GET /api/events failed: %v", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /api/events?usage=0 status = %d, want 200", resp.StatusCode)
+		t.Fatalf("GET /api/events status = %d, want 200", resp.StatusCode)
 	}
 	sc := bufio.NewScanner(resp.Body)
 	var readyLine string
@@ -4000,10 +4001,10 @@ func TestEventsLiveUsageIsolationCoalescingAndOptOut(t *testing.T) {
 		t.Fatalf("decode ready frame %q: %v", readyLine, err)
 	}
 	if !ready.Channels.State || ready.Channels.Usage {
-		t.Fatalf("expected state=true usage=false for ?usage=0, got %+v", ready.Channels)
+		t.Fatalf("expected state=true usage=false when ?usage=1 is omitted, got %+v", ready.Channels)
 	}
 	if got := stateOnlyUsageSubs.Load(); got != 0 {
-		t.Fatalf("state-only ?usage=0 tab subscribed to usage %d times, want 0", got)
+		t.Fatalf("state-only GET /api/events subscribed to usage %d times, want 0", got)
 	}
 }
 

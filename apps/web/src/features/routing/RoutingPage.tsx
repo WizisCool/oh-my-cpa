@@ -115,14 +115,10 @@ export function RoutingPage() {
   const isPhone = useIsPhoneViewport();
   const isRouteActive = useIsRouteActive();
 
-  const freshNextRef = React.useRef(false);
+  const freshFetchCountRef = React.useRef(0);
   const boardQuery = useQuery({
     queryKey: ROUTING_QUERY_KEY,
-    queryFn: () => {
-      const fresh = freshNextRef.current;
-      freshNextRef.current = false;
-      return api.getRouting(fresh ? { fresh: true } : undefined);
-    },
+    queryFn: () => api.getRouting(freshFetchCountRef.current > 0 ? { fresh: true } : undefined),
     staleTime: DEFAULT_SWR_STALE_TIME_MS,
   });
   const [baseline, setBaseline] = React.useState<RoutingBoard | null>(() => boardQuery.data ?? null);
@@ -243,6 +239,17 @@ export function RoutingPage() {
     setAnnouncement(t('orch.moved', { name: displayName(key), n: tierIndexOf(tiers, key) + 1 }));
   };
 
+  const refetchFreshBoard = React.useCallback(async () => {
+    // Keep freshness enabled across every automatic retry attempt of this refetch
+    // so a transient failure on attempt 1 cannot retry against a cached projection.
+    freshFetchCountRef.current += 1;
+    try {
+      return await boardQuery.refetch();
+    } finally {
+      freshFetchCountRef.current -= 1;
+    }
+  }, [boardQuery]);
+
   const applyMutation = useMutation({
     mutationFn: (plan: RoutingPlanRequest) => api.patchRouting(plan),
     onMutate: () => queryClient.cancelQueries({ queryKey: ROUTING_QUERY_KEY }),
@@ -258,8 +265,7 @@ export function RoutingPage() {
         // A submitted plan is no longer a safe baseline. Keep editing and another apply blocked
         // until a successful read confirms what landed, even when that read initially fails.
         setIsAwaitingReadback(true);
-        freshNextRef.current = true;
-        const readback = await boardQuery.refetch();
+        const readback = await refetchFreshBoard();
         if (readback.isSuccess && readback.data) adopt(readback.data);
       }
       if (outcome.is_complete) {
@@ -365,8 +371,7 @@ export function RoutingPage() {
   }, [releaseAffinityMutation, releaseSessionId]);
 
   const reload = async () => {
-    freshNextRef.current = true;
-    const result = await boardQuery.refetch();
+    const result = await refetchFreshBoard();
     if (result.isSuccess && result.data) adopt(result.data);
   };
 
@@ -383,14 +388,13 @@ export function RoutingPage() {
     // When awaiting post-write readback, keep the readback guard active until a
     // replacement read succeeds, then adopt that board so returning does not stay stuck.
     if (isAwaitingReadback) {
-      freshNextRef.current = true;
-      void boardQuery.refetch().then((result) => {
+      void refetchFreshBoard().then((result) => {
         if (result.isSuccess && result.data) adopt(result.data);
       });
       return;
     }
     if (latest) adopt(latest);
-  }, [adopt, boardQuery, isAwaitingReadback, latest]);
+  }, [adopt, isAwaitingReadback, latest, refetchFreshBoard]);
   React.useEffect(() => {
     if (!shouldProtectDraft) return;
     const warn = (event: BeforeUnloadEvent) => {
