@@ -83,6 +83,14 @@ func (r *Repository) SQL() *sql.DB {
 	return r.db.SQL
 }
 
+// ReadSQL returns the concurrent WAL read-only pool when available, or SQL().
+func (r *Repository) ReadSQL() *sql.DB {
+	if r == nil || r.db == nil {
+		return nil
+	}
+	return r.db.ReadSQL()
+}
+
 // OptimizeQueryPlanner refreshes SQLite's planner statistics under the
 // repository's bounded analysis_limit. See (*DB).OptimizeQueryPlanner.
 func (r *Repository) OptimizeQueryPlanner(ctx context.Context, includeUnanalyzed bool) error {

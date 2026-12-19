@@ -107,7 +107,7 @@ const routingCooldownLookback = 24 * 60 * 60 * 1000
 // counts: a later success-after-error is followed by an error without a future
 // time, or by none, and an older cooldown must not outlive a newer verdict.
 func (r *Repository) activeRoutingCooldowns(ctx context.Context, instanceID string, nowMS int64) ([]UsageRoutingCooldown, error) {
-	rows, err := r.SQL().QueryContext(ctx, `
+	rows, err := r.ReadSQL().QueryContext(ctx, `
 		SELECT x.auth_index, x.provider, x.status_code, x.quota_exceeded,
 		       MAX(COALESCE(x.next_retry_after_ms, 0), COALESCE(x.next_recover_at_ms, 0))
 		FROM error_events x

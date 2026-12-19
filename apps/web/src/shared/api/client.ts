@@ -397,6 +397,33 @@ export function recordProviderLayoutRevision(keys: Iterable<string> | 'all', rev
   }
 }
 
+// Ambient low-priority flag for speculative background/hover/idle prefetches so they pass
+// Fetch API `priority: 'low'` without competing against user-initiated requests.
+let lowPriorityFetchDepth = 0;
+
+export function runWithLowFetchPriority<T>(fn: () => T): T {
+  lowPriorityFetchDepth += 1;
+  try {
+    return fn();
+  } finally {
+    lowPriorityFetchDepth -= 1;
+  }
+}
+
+export function registerBootstrapPreferences(
+  data: { preferences?: Record<string, unknown>; time_zone?: { server_timezone?: string } },
+  layoutRevision?: string,
+): Record<string, unknown> {
+  const rev = layoutRevision?.trim() || undefined;
+  const result: Record<string, unknown> = {
+    ...data.preferences,
+    omc_server_timezone: data.time_zone?.server_timezone ?? 'UTC',
+  };
+  responseProviderLayoutRevisions.set(result, rev);
+  recordProviderLayoutRevision('all', rev);
+  return result;
+}
+
 export async function requestResponse(
   path: string,
   options: RequestInit = {},
@@ -410,6 +437,7 @@ export async function requestResponse(
       ? candidatePath
       : `${apiBaseUrl}${candidatePath}`;
   const url = resolveUrl(cleanPath);
+  const effectivePriority = lowPriorityFetchDepth > 0 && !('priority' in options) ? 'low' : undefined;
 
   const rawFetch = async (targetPath: string, targetOptions: RequestInit = {}): Promise<Response> => {
     const normalized = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
@@ -421,7 +449,13 @@ export async function requestResponse(
     if (targetOptions.body && typeof targetOptions.body === 'string' && !targetHeaders['Content-Type']) {
       targetHeaders['Content-Type'] = 'application/json';
     }
-    return fetch(targetUrl, { ...targetOptions, credentials: 'same-origin', headers: targetHeaders });
+    const fetchInit: RequestInit & { priority?: 'high' | 'low' | 'auto' } = {
+      ...targetOptions,
+      credentials: 'same-origin',
+      headers: targetHeaders,
+      ...(effectivePriority ? { priority: effectivePriority } : {}),
+    };
+    return fetch(targetUrl, fetchInit);
   };
 
   let response: Response;

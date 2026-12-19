@@ -21,6 +21,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from '../../shared/utils/time';
 import { api, apiErrorCode, describeError } from '../../shared/api/client';
+import { useIsRoutePollingActive } from '../../shared/performance/routeContract';
 import { useT } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n/catalog';
 import type {
@@ -344,6 +345,7 @@ export const SystemPage: React.FC = () => {
     return action;
   };
 
+  const isPollingActive = useIsRoutePollingActive();
   const {
     data: sysInfo,
     isLoading,
@@ -353,8 +355,9 @@ export const SystemPage: React.FC = () => {
   } = useQuery<SystemInfoResponse>({
     queryKey: ['management-system-info'],
     queryFn: api.getSystemInfo,
-    staleTime: 15000,
-    refetchInterval: (query) => query.state.data?.omc_version.checking || query.state.data?.cpa_version.checking ? 2000 : false,
+    staleTime: 30_000,
+    subscribed: isPollingActive,
+    refetchInterval: (query) => (isPollingActive && (query.state.data?.omc_version.checking || query.state.data?.cpa_version.checking) ? 2000 : false),
   });
 
   // The newest check across both products: one reading, in the row that reports on updates.
@@ -418,7 +421,7 @@ export const SystemPage: React.FC = () => {
   const { data: maintenanceData } = useQuery<SystemMaintenanceResponse>({
     queryKey: ['management-system-maintenance'],
     queryFn: api.getSystemMaintenance,
-    refetchInterval: isPollingMaintenance ? 2000 : false,
+    refetchInterval: isPollingActive && isPollingMaintenance ? 2000 : false,
     enabled: isPollingMaintenance,
   });
 

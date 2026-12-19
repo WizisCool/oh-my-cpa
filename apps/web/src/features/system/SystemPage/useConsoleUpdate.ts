@@ -1,6 +1,7 @@
 import React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/client';
+import { useIsRoutePollingActive } from '../../../shared/performance/routeContract';
 import type { ReleaseProduct, SystemUpdateJob, SystemUpdaterResponse } from '../../../shared/types/system';
 
 export const UPDATER_QUERY_KEY = ['management-system-updater'] as const;
@@ -44,12 +45,14 @@ export function useConsoleUpdate({ onFinished }: ConsoleUpdateOptions) {
   const onFinishedRef = React.useRef(onFinished);
   onFinishedRef.current = onFinished;
 
+  const isPollingActive = useIsRoutePollingActive();
   const { data, dataUpdatedAt, errorUpdatedAt, isError } = useQuery({
     queryKey: UPDATER_QUERY_KEY,
     queryFn: api.getSystemUpdater,
     retry: false,
     meta: { silent: true },
-    refetchInterval: (query) => (watched || (query.state.data?.job && !query.state.data.job.finished) ? UPDATE_POLL_MS : false),
+    subscribed: isPollingActive,
+    refetchInterval: (query) => (isPollingActive && (watched || (query.state.data?.job && !query.state.data.job.finished)) ? UPDATE_POLL_MS : false),
   });
   if (data?.state === 'ready') lastReadyRef.current = data;
   const updater = watched && data?.state !== 'ready' ? lastReadyRef.current ?? data : data;

@@ -101,10 +101,12 @@ export const ApiConnectionsPage: React.FC = () => {
   const {
     apiConnections,
     isApiConnectionsLoading,
+    isPlaintextReady,
     hasApiConnectionsError,
     apiConnectionsErr,
     refetchApiConnections,
     settleApiConnectionRow,
+    ensurePlaintextProvider,
   } = useApiConnectionList();
   // Which credential each row's balance tag reports. Declared before the editor, whose save
   // carries the key list that moves a pin to the credential it names.
@@ -209,6 +211,25 @@ export const ApiConnectionsPage: React.FC = () => {
     settleApiConnectionRow,
   });
 
+  const pendingEditIntentRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
+  const drawerOpenRef = useRef<boolean>(isApiConnectionDrawerOpen);
+  const iconPickerOpenRef = useRef<boolean>(iconPickerOpen);
+  drawerOpenRef.current = isApiConnectionDrawerOpen;
+  iconPickerOpenRef.current = iconPickerOpen;
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      pendingEditIntentRef.current += 1;
+    };
+  }, []);
+
+  const handleOpenCreateOwned = React.useCallback(() => {
+    pendingEditIntentRef.current += 1;
+    handleOpenCreate();
+  }, [handleOpenCreate]);
+
   // A drill-down link names the connection it wants opened. The effect resolves it
   // against the loaded list rather than reopening on every render, so a closed
   // drawer stays closed while the same link is still in the address bar.
@@ -217,7 +238,7 @@ export const ApiConnectionsPage: React.FC = () => {
   const handledTargetRef = useRef<string | null>(null);
 
   React.useEffect(() => {
-    if (!targetApiConnectionParam || isApiConnectionsLoading || apiConnections.length === 0) return;
+    if (!targetApiConnectionParam || !isPlaintextReady || apiConnections.length === 0) return;
     if (handledTargetRef.current === targetApiConnectionParam) return;
     handledTargetRef.current = targetApiConnectionParam;
     const norm = targetApiConnectionParam.toLowerCase().trim();
@@ -232,7 +253,7 @@ export const ApiConnectionsPage: React.FC = () => {
     if (matched) {
       handleOpenEdit(matched);
     }
-  }, [targetApiConnectionParam, isApiConnectionsLoading, apiConnections]);
+  }, [targetApiConnectionParam, isPlaintextReady, apiConnections]);
 
   // Family labels and the picker's options both come from the family registry, so a
   // family the console manages cannot appear in one and not the other.
@@ -453,7 +474,7 @@ export const ApiConnectionsPage: React.FC = () => {
                 onRefresh={() => void handleRefreshAllBalances()}
               />
             )}
-            <Button variant="primary" icon={<PlusOutlined />} onClick={handleOpenCreate}>{t('pro.add_connection')}</Button>
+            <Button variant="primary" icon={<PlusOutlined />} onClick={handleOpenCreateOwned}>{t('pro.add_connection')}</Button>
           </>
         )}
         actions={(
@@ -467,7 +488,7 @@ export const ApiConnectionsPage: React.FC = () => {
             )}
             {/* Creating an API connection writes the gateway's configuration, which the demonstration
                 refuses; the drawer still opens so the form can be read. */}
-            <Button variant="primary" icon={<PlusOutlined />} onClick={handleOpenCreate}>
+            <Button variant="primary" icon={<PlusOutlined />} onClick={handleOpenCreateOwned}>
               {t('pro.add_connection')}
             </Button>
           </>
@@ -594,14 +615,39 @@ export const ApiConnectionsPage: React.FC = () => {
         deleteApiConnectionMutation={deleteApiConnectionMutation}
         handleOpenEdit={(apiConnection) => {
           if (isApiConnectionDrawerOpen || iconPickerOpen) return;
-          handleOpenEdit(apiConnection);
+          const intent = ++pendingEditIntentRef.current;
+          if (isPlaintextReady) {
+            handleOpenEdit(apiConnection);
+            return;
+          }
+          void ensurePlaintextProvider(apiConnection).then((result) => {
+            if (
+              !mountedRef.current
+              || pendingEditIntentRef.current !== intent
+              || drawerOpenRef.current
+              || iconPickerOpenRef.current
+            ) {
+              return;
+            }
+            if (!result.ok) {
+              toast.error(
+                result.reason === 'missing'
+                  ? t('pro.error_stale_identity')
+                  : describeError(result.error) || t('common.load_failed_title'),
+              );
+              return;
+            }
+            handleOpenEdit(result.provider);
+          });
         }}
         setIconPickerOpen={(open) => {
           if (open && (isApiConnectionDrawerOpen || iconPickerOpen)) return;
+          if (open) pendingEditIntentRef.current += 1;
           setIconPickerOpen(open);
         }}
         setTargetApiConnectionForIcon={(apiConnection) => {
           if (apiConnection && (isApiConnectionDrawerOpen || iconPickerOpen)) return;
+          if (apiConnection) pendingEditIntentRef.current += 1;
           setTargetApiConnectionForIcon(apiConnection);
         }}
         onRename={renameApiConnection}

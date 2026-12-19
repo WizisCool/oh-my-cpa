@@ -5,7 +5,7 @@ import type { QueryKey } from '@tanstack/react-query';
  * Route/tab switches within this window render cached snapshots in 0ms without
  * blocking the UI, while SSE state_sync / sync_error events trigger immediate invalidation.
  */
-export const DEFAULT_SWR_STALE_TIME_MS = 30_000;
+export const DEFAULT_SWR_STALE_TIME_MS = 60_000;
 
 /**
  * Canonical TanStack Query keys shared across pages, optimistic mutations, and

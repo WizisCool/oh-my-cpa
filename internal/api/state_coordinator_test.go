@@ -3497,3 +3497,83 @@ func TestStateCoordinatorMissingV8FamilyRouteMarksSliceFailedAndBlocksArchival(t
 		})
 	}
 }
+
+func TestCloneAndRebaseProjectedConfigStatePreservesRoutingSettings(t *testing.T) {
+	want := management.RoutingSettings{
+		Strategy:         "fill-first",
+		ForceModelPrefix: true,
+	}
+	src := projectedConfigState{
+		Revision:        "rev-1",
+		RoutingSettings: want,
+	}
+
+	cloned := cloneProjectedConfigState(src)
+	if cloned.RoutingSettings != want {
+		t.Fatalf("cloneProjectedConfigState dropped RoutingSettings: got %+v, want %+v", cloned.RoutingSettings, want)
+	}
+
+	rebased := rebaseProjectedConfigState(src, projectedConfigState{}, nil)
+	if rebased.RoutingSettings != want {
+		t.Fatalf("rebaseProjectedConfigState dropped RoutingSettings: got %+v, want %+v", rebased.RoutingSettings, want)
+	}
+}
+
+func TestShortReadCacheIgnoresAbandonedFlightResult(t *testing.T) {
+	var cache shortReadCache[string]
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	callErrCh := make(chan error, 1)
+	go func() {
+		_, err := cache.GetOrLoad(cancelCtx, "k", 5*time.Second, func(callCtx context.Context) (string, error) {
+			close(started)
+			<-callCtx.Done()
+			<-release
+			return "partial-stale", nil
+		})
+		callErrCh <- err
+	}()
+
+	<-started
+	cache.mu.Lock()
+	var abandonedFlight *cacheFlight[string]
+	for _, f := range cache.flights {
+		abandonedFlight = f
+	}
+	cache.mu.Unlock()
+	if abandonedFlight == nil {
+		t.Fatal("expected in-flight entry while loader is active")
+	}
+
+	cancel()
+	if err := <-callErrCh; !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from cancelled waiter, got %v", err)
+	}
+
+	// Populate the cache with a newer successful flight while the abandoned flight is still unwinding.
+	got, err := cache.GetOrLoad(context.Background(), "k", 5*time.Second, func(context.Context) (string, error) {
+		return "fresh-value", nil
+	})
+	if err != nil {
+		t.Fatalf("fresh GetOrLoad failed: %v", err)
+	}
+	if got != "fresh-value" {
+		t.Fatalf("expected fresh-value, got %q", got)
+	}
+
+	// Let the abandoned flight unwind and wait until its cache admission path finishes.
+	close(release)
+	<-abandonedFlight.done
+
+	got, err = cache.GetOrLoad(context.Background(), "k", 5*time.Second, func(context.Context) (string, error) {
+		return "should-not-run", nil
+	})
+	if err != nil {
+		t.Fatalf("cached GetOrLoad failed: %v", err)
+	}
+	if got != "fresh-value" {
+		t.Fatalf("abandoned flight overwrote cache entry: got %q, want %q", got, "fresh-value")
+	}
+}

@@ -1017,6 +1017,7 @@ func (h *Handler) persistNormalizedQuotaSnapshotForFile(ctx context.Context, fil
 	if err == nil {
 		h.quotaAutoPause.recordAcceptedEvidence(q.AuthIndex, q.ObservedAtMS)
 		h.quotaAutoPause.recordHeaderIdentity(file)
+		h.invalidateReadCachesForScopes("management-quota")
 	}
 	return err
 }
@@ -1398,15 +1399,30 @@ func quotaSnapshotPlugins(ctx context.Context, client *management.Client) func()
 }
 
 func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Client) (quotaOverviewData, error) {
+	loader := func(loadCtx context.Context) (quotaOverviewData, error) {
+		return h.computeQuotaOverview(loadCtx, client)
+	}
+	if h.readCaches != nil {
+		var analyticsRev uint64
+		if h.repo != nil {
+			analyticsRev = h.repo.AnalyticsRevision()
+		}
+		key := h.readCacheStateKey(analyticsRev, h.readCaches.quotaGen.Load())
+		return h.readCaches.quotaOverview.GetOrLoad(ctx, key, h.readCacheTTL(1500*time.Millisecond), loader)
+	}
+	return loader(ctx)
+}
+
+func (h *Handler) computeQuotaOverview(ctx context.Context, client *management.Client) (quotaOverviewData, error) {
 	snapshotMaxEventID, hasSnapshotWatermark := h.latestErrorEventID(ctx)
-	filesResp, err := client.AuthFiles(ctx)
+	rawFiles, err := h.readCachedAuthFiles(ctx, client)
 	if err != nil {
 		return quotaOverviewData{}, err
 	}
 
-	authIndexes := make([]string, 0, len(filesResp.Files))
+	authIndexes := make([]string, 0, len(rawFiles))
 	fileMap := make(map[string]management.AuthFile)
-	for _, file := range filesResp.Files {
+	for _, file := range rawFiles {
 		authIndex := strings.TrimSpace(file.AuthIndex)
 		if authIndex == "" {
 			continue
@@ -1420,6 +1436,8 @@ func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Cli
 	var activeCooldowns map[string]repository.ActiveCooldownRecord
 	var modelCooldowns map[string][]repository.ActiveCooldownRecord
 	var activeAutoPauses map[string]repository.QuotaAutoPauseRecord
+	var batchCycles map[string]map[string][]quota.CycleCalibration
+	var hasBatchCycles bool
 
 	if h.repo != nil && len(authIndexes) > 0 {
 		// One alias read serves the whole fleet: it is what a stored cooldown spelling resolves to.
@@ -1428,7 +1446,7 @@ func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Cli
 			latestSnapshots = snapshots
 		}
 		if cooldowns, err := h.repo.BatchCorrelatedCooldowns(ctx, authIndexes, nowMS); err == nil {
-			h.reconcileCPACredentialCooldowns(ctx, filesResp.Files, cooldowns, time.UnixMilli(nowMS), snapshotMaxEventID, hasSnapshotWatermark)
+			h.reconcileCPACredentialCooldowns(ctx, rawFiles, cooldowns, time.UnixMilli(nowMS), snapshotMaxEventID, hasSnapshotWatermark)
 			activeCooldowns = cooldowns
 		}
 		if cooldowns, err := h.repo.BatchModelCooldowns(ctx, authIndexes, nowMS, cooldownKeys); err == nil {
@@ -1436,6 +1454,10 @@ func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Cli
 		}
 		if pauses, err := h.repo.BatchActiveQuotaAutoPauses(ctx, authIndexes); err == nil {
 			activeAutoPauses = pauses
+		}
+		if loadedCycles, err := h.repo.LoadCapacityCyclesBatch(ctx, authIndexes); err == nil {
+			batchCycles = loadedCycles
+			hasBatchCycles = true
 		}
 	}
 	// Every row is read against the last attempt, because a reading alone cannot say whether the
@@ -1549,7 +1571,7 @@ func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Cli
 		quota.EvaluateStatusAndRecommendation(&normalized, nowMS)
 		attempt := quotaAttemptOf(lastAttempts[authIndex])
 		quota.ApplyReadingHealth(&normalized, attempt, hasStoredReading, nowMS)
-		h.attachQuotaCapacity(ctx, &normalized, nowMS)
+		h.attachQuotaCapacityWithCycles(ctx, &normalized, nowMS, batchCycles[authIndex], hasBatchCycles)
 
 		hasPartialCooldown := !normalized.Disabled && len(normalized.ModelCooldowns) > 0
 		switch normalized.Status {

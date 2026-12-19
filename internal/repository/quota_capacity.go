@@ -897,7 +897,7 @@ func (r *Repository) LoadCapacityCycles(ctx context.Context, authIndex string) (
 	if r == nil || r.SQL() == nil {
 		return nil, errors.New("repository is not initialized")
 	}
-	cycles, err := queryCapacityCycles(ctx, r.SQL(), strings.TrimSpace(authIndex), "", -1)
+	cycles, err := queryCapacityCycles(ctx, r.ReadSQL(), strings.TrimSpace(authIndex), "", -1)
 	if err != nil {
 		return nil, err
 	}
@@ -940,7 +940,7 @@ func (r *Repository) LoadCapacityCyclesBatch(ctx context.Context, authIndexes []
 		for i, authIndex := range chunk {
 			args[i] = authIndex
 		}
-		rows, err := r.SQL().QueryContext(ctx, fmt.Sprintf(`
+		rows, err := r.ReadSQL().QueryContext(ctx, fmt.Sprintf(`
 			SELECT auth_index, window_key, cycle_reset_at_ms, period_hours, plan_type, plan_tier, points_json
 			FROM quota_capacity_cycles
 			WHERE auth_index IN (%s)

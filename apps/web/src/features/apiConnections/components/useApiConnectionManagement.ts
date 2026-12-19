@@ -579,9 +579,13 @@ export function useApiConnectionManagement({
   });
 
   const toggleApiConnectionStatus = (id: string, isEnabled: boolean) => {
-    const row = queryClient
-      .getQueryData<ApiConnectionListData>(['management-providers', true])
-      ?.providers.find((apiConnection) => apiConnection.id === id);
+    const row =
+      queryClient
+        .getQueryData<ApiConnectionListData>(['management-providers', true])
+        ?.providers.find((apiConnection) => apiConnection.id === id)
+      ?? queryClient
+        .getQueryData<ApiConnectionListData>(['management-providers', false])
+        ?.providers.find((apiConnection) => apiConnection.id === id);
     const expectedAuthIndex = row?.auth_index;
     const expectedAuthIndexes = connectionExpectedAuthIndexes(row);
     const expectedName = row?.upstream_name || row?.name;

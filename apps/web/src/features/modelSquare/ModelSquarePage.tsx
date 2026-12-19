@@ -8,6 +8,7 @@ import { Link } from 'react-router-dom';
 import { useViewSearchParams, type ViewChangeOptions } from '../../shared/hooks/useViewSearchParams';
 import { api, ApiError } from '../../shared/api/client';
 import { useT } from '../../shared/i18n';
+import { useIsRoutePollingActive } from '../../shared/performance/routeContract';
 import { resolveProviderMark, type BrandMark, type ProviderBrandSources } from '../../shared/types/brandMark';
 import { useProviderBranding } from '../../shared/hooks/useProviderBranding';
 import { LobeIcon, ProviderBrandIcon } from '../../shared/components/LobeIcon';
@@ -551,12 +552,14 @@ export const ModelSquarePage: React.FC = () => {
     };
   }, []);
 
+  const isPollingActive = useIsRoutePollingActive();
   const directory = useQuery({
     queryKey: ['model-square'],
     queryFn: () => api.getModelSquare(),
     staleTime: 30_000,
+    subscribed: isPollingActive,
     // Pick up the first background sweep promptly, then follow periodic cache refreshes.
-    refetchInterval: query => query.state.data?.partial.includes('routes') ? 5_000 : 60_000,
+    refetchInterval: query => (isPollingActive ? (query.state.data?.partial.includes('routes') ? 5_000 : 60_000) : false),
   });
   const allEntries = React.useMemo(() => directory.data ? buildModelSquareEntries(directory.data, '') : [], [directory.data]);
   const allMakerCount = React.useMemo(() => countModelManufacturers(allEntries).length, [allEntries]);

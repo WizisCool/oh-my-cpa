@@ -24,11 +24,26 @@ const (
 	stateEventsWriteDeadline = 10 * time.Second
 )
 
+type readyChannelsDTO struct {
+	State   bool `json:"state"`
+	Usage   bool `json:"usage"`
+	Updates bool `json:"updates"`
+}
+
+type multiplexedReadyEvent struct {
+	Type        string           `json:"type"`
+	Version     uint64           `json:"version"`
+	TimestampMS int64            `json:"timestamp_ms"`
+	Channels    readyChannelsDTO `json:"channels"`
+}
+
 // stateEventsLive streams real-time state coordination events (`ready`, `state_sync`,
-// and `sync_error` with authoritative sanitized snapshot) over Server-Sent Events.
+// and `sync_error` with authoritative sanitized snapshot) and multiplexes lightweight
+// `usage` and `updates` invalidation signals over a single Server-Sent Events connection
+// so each browser tab consumes at most one HTTP/1.1 connection instead of three.
 //
 // @Summary Stream live state synchronization events
-// @Description Subscribe to Server-Sent Events carrying sanitized CPA configuration synchronization updates.
+// @Description Subscribe to Server-Sent Events carrying sanitized CPA configuration synchronization updates, plus multiplexed usage and release-update invalidation signals.
 // @Tags Events
 // @Produce text/event-stream
 // @Security CookieAuth
@@ -40,22 +55,65 @@ const (
 // @Router /v1/events [get]
 func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
-	if h.cfg.IsDemoMode || h.stateCoord == nil {
+	if h.cfg.IsDemoMode {
 		writer.WriteHeader(http.StatusNoContent)
 		return
 	}
 
-	broker := h.stateCoord.Broker()
-	events, unsubscribe, err := broker.Subscribe()
-	if errors.Is(err, statecoord.ErrTooManySubscribers) || errors.Is(err, statecoord.ErrBrokerClosed) {
-		writeError(writer, http.StatusServiceUnavailable, err.Error())
+	var (
+		stateEvents   <-chan statecoord.Event
+		stateShutdown <-chan struct{}
+		stateVersion  uint64
+		hasState      bool
+	)
+	if h.stateCoord != nil {
+		broker := h.stateCoord.Broker()
+		events, unsubscribe, err := broker.Subscribe()
+		if errors.Is(err, statecoord.ErrTooManySubscribers) || errors.Is(err, statecoord.ErrBrokerClosed) {
+			writeError(writer, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		if err != nil {
+			writeInternalError(writer, err)
+			return
+		}
+		defer unsubscribe()
+		stateEvents = events
+		stateShutdown = broker.Done()
+		stateVersion = h.stateCoord.Version()
+		hasState = true
+	}
+
+	var (
+		usageSignals <-chan struct{}
+		hasUsage     bool
+	)
+	if source, ok := h.usage.(usageChangeSource); ok && source != nil {
+		if ch, unsub, err := source.SubscribeChanges(); err == nil {
+			defer unsub()
+			usageSignals = ch
+			hasUsage = true
+		}
+	}
+
+	var (
+		updateCh       <-chan struct{}
+		updateShutdown <-chan struct{}
+		hasUpdates     bool
+	)
+	if h.release != nil {
+		if ch, unsub, err := h.updateSignals.Subscribe(); err == nil {
+			defer unsub()
+			updateCh = ch
+			updateShutdown = h.updateSignals.Done()
+			hasUpdates = true
+		}
+	}
+
+	if !hasState && !hasUsage && !hasUpdates {
+		writer.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if err != nil {
-		writeInternalError(writer, err)
-		return
-	}
-	defer unsubscribe()
 
 	controller := http.NewResponseController(writer)
 	writer.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -71,10 +129,15 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 		return controller.Flush() == nil
 	}
 
-	readyPayload, _ := json.Marshal(statecoord.Event{
+	readyPayload, _ := json.Marshal(multiplexedReadyEvent{
 		Type:        statecoord.EventReady,
-		Version:     h.stateCoord.Version(),
+		Version:     stateVersion,
 		TimestampMS: time.Now().UnixMilli(),
+		Channels: readyChannelsDTO{
+			State:   hasState,
+			Usage:   hasUsage,
+			Updates: hasUpdates,
+		},
 	})
 	if !writeFrame(fmt.Sprintf("retry: 2000\nevent: ready\ndata: %s\n\n", readyPayload)) {
 		return
@@ -84,21 +147,39 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 	defer heartbeat.Stop()
 	lifetime := time.NewTimer(STATE_EVENTS_LIFETIME)
 	defer lifetime.Stop()
-	shutdown := broker.Done()
+
+	// Coalesce burst usage signals without blocking state_sync or update delivery.
+	var (
+		usageCooldown  *time.Timer
+		usageCooldownC <-chan time.Time
+		usagePending   bool
+	)
+	defer func() {
+		if usageCooldown != nil {
+			usageCooldown.Stop()
+		}
+	}()
 
 	for {
 		select {
 		case <-request.Context().Done():
 			return
-		case <-shutdown:
+		case <-stateShutdown:
 			return
+		case <-updateShutdown:
+			// Updates channel closed on shutdown; keep draining only if state is live, otherwise exit.
+			updateCh = nil
+			updateShutdown = nil
+			if !hasState && !hasUsage {
+				return
+			}
 		case <-lifetime.C:
 			return
 		case <-heartbeat.C:
 			if !writeFrame(": keepalive\n\n") {
 				return
 			}
-		case evt, ok := <-events:
+		case evt, ok := <-stateEvents:
 			if !ok {
 				return
 			}
@@ -107,6 +188,39 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 				continue
 			}
 			if !writeFrame(fmt.Sprintf("event: %s\ndata: %s\n\n", evt.Type, encoded)) {
+				return
+			}
+		case _, ok := <-usageSignals:
+			if !ok {
+				usageSignals = nil
+				continue
+			}
+			if usageCooldownC != nil {
+				usagePending = true
+				continue
+			}
+			if !writeFrame("event: usage\ndata: {}\n\n") {
+				return
+			}
+			usageCooldown = time.NewTimer(USAGE_LIVE_MIN_GAP)
+			usageCooldownC = usageCooldown.C
+		case <-usageCooldownC:
+			usageCooldown = nil
+			usageCooldownC = nil
+			if usagePending {
+				usagePending = false
+				if !writeFrame("event: usage\ndata: {}\n\n") {
+					return
+				}
+				usageCooldown = time.NewTimer(USAGE_LIVE_MIN_GAP)
+				usageCooldownC = usageCooldown.C
+			}
+		case _, ok := <-updateCh:
+			if !ok {
+				updateCh = nil
+				continue
+			}
+			if !writeFrame("event: updates\ndata: {}\n\n") {
 				return
 			}
 		}

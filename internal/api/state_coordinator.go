@@ -219,6 +219,7 @@ type pendingScalarEntry struct {
 // Instances stored inside statecoord.Coordinator are never mutated in place outside Coordinator.Mutate.
 type projectedConfigState struct {
 	Scalars                    management.ConfigScalarsDTO                                     `json:"scalars"`
+	RoutingSettings            management.RoutingSettings                                      `json:"routing_settings"`
 	PendingScalars             map[string]pendingScalarEntry                                   `json:"pending_scalars,omitempty"`
 	ScalarSeq                  uint64                                                          `json:"scalar_seq"`
 	ViewYAML                   string                                                          `json:"view_yaml"`
@@ -349,6 +350,7 @@ func cloneProjectedConfigState(src projectedConfigState) projectedConfigState {
 	}
 	return projectedConfigState{
 		Scalars:                    src.Scalars,
+		RoutingSettings:            src.RoutingSettings,
 		PendingScalars:             maps.Clone(src.PendingScalars),
 		ScalarSeq:                  src.ScalarSeq,
 		ViewYAML:                   src.ViewYAML,
@@ -1227,6 +1229,7 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 		return projectedConfigState{}, err
 	}
 	scalars := management.ConfigScalarsFromView(configView)
+	routingSettings := management.RoutingSettingsFromView(configView)
 	clientKeys := management.ClientAPIKeysFromView(configView)
 
 	var (
@@ -1377,6 +1380,7 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 	}
 	return projectedConfigState{
 		Scalars:                    scalars,
+		RoutingSettings:            routingSettings,
 		PendingScalars:             make(map[string]pendingScalarEntry),
 		ViewYAML:                   viewYAML,
 		SafeYAML:                   safeYAML,

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
@@ -171,7 +172,11 @@ type IdentityDirectoryResponse struct {
 }
 
 func (h *Handler) publishStateSync(scopes ...string) {
-	if h == nil || h.stateCoord == nil || len(scopes) == 0 {
+	if h == nil {
+		return
+	}
+	h.invalidateReadCachesForScopes(scopes...)
+	if h.stateCoord == nil || len(scopes) == 0 {
 		return
 	}
 	h.stateCoord.Notify(scopes...)
@@ -716,7 +721,22 @@ func (h *Handler) snapshotPluginsBeforeDelete(ctx context.Context, client *manag
 func (h *Handler) getIdentityDirectory(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 	ctx := request.Context()
+	if h.readCaches != nil {
+		var metaRev uint64
+		if h.repo != nil {
+			metaRev = h.repo.AnalyticsMetaRevision()
+		}
+		key := h.readCacheStateKey(metaRev, h.readCaches.prefGen.Load(), h.readCaches.pluginGen.Load())
+		if resp, err := h.readCaches.identityDir.GetOrLoad(ctx, key, h.readCacheTTL(2*time.Second), h.computeIdentityDirectory); err == nil {
+			writeJSON(writer, http.StatusOK, resp)
+			return
+		}
+	}
+	resp, _ := h.computeIdentityDirectory(ctx)
+	writeJSON(writer, http.StatusOK, resp)
+}
 
+func (h *Handler) computeIdentityDirectory(ctx context.Context) (IdentityDirectoryResponse, error) {
 	resp := IdentityDirectoryResponse{
 		Providers:           []IdentityProviderDTO{},
 		Credentials:         []IdentityCredentialDTO{},
@@ -820,15 +840,12 @@ func (h *Handler) getIdentityDirectory(writer http.ResponseWriter, request *http
 		})
 
 		wg.Go(func() {
-			list, err := client.PluginList(ctx)
+			snap, err := h.loadPluginsSnapshotWithClient(ctx, client)
 			if err != nil {
 				return
 			}
 			pluginsKnown = true
-			h.pluginIdentities.fill(ctx, client, list.Plugins)
-			projected := projectPluginItems(list.Plugins, h.cfg.IsDemoMode)
-			_ = h.observePluginIdentities(ctx, projected)
-			plugins = projected
+			plugins = snap.Plugins
 		})
 	}
 	wg.Wait()
@@ -855,12 +872,11 @@ func (h *Handler) getIdentityDirectory(writer http.ResponseWriter, request *http
 		}
 	}
 
-	writeJSON(writer, http.StatusOK, resp)
+	return resp, nil
 }
 
 func (h *Handler) readRawAuthFilesForDirectory(ctx context.Context, client *management.Client) ([]management.AuthFile, bool) {
-	if files, err := client.AuthFiles(ctx); err == nil {
-		rawFiles := files.Files
+	if rawFiles, err := h.readCachedAuthFiles(ctx, client); err == nil {
 		if h.stateCoord != nil {
 			if envelope, coordErr := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) (map[string]pendingAuthFileStatus, error) {
 				if len(state.PendingAuthStatus) == 0 {

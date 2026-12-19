@@ -340,7 +340,7 @@ export const UsageEventsPage: React.FC = () => {
     },
     enabled: isQueryEnabled,
     placeholderData: keepPreviousData,
-    staleTime: 5_000,
+    staleTime: 60_000,
     meta: { silent: readCauseRef.current.isLiveRead },
   });
   const facetParams = usageEventParams(facetWindow);
@@ -356,9 +356,8 @@ export const UsageEventsPage: React.FC = () => {
       }
       return response;
     },
-    // The full-window facet scan must not queue ahead of the bounded page read
-    // on the server's shared SQLite connection, including when old rows are shown.
-    enabled: isQueryEnabled && !result.isPending && !result.isPlaceholderData && !result.isFetching,
+    // Runs concurrently with the bounded page read on the backend's WAL read pool.
+    enabled: isQueryEnabled,
     placeholderData: keepPreviousData,
     // Facets scan the window once to count its dimensions. They change
     // only when the window moves - not on every poll - and the cache keeps the

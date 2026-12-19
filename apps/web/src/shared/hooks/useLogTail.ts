@@ -1,5 +1,6 @@
 import React from 'react';
 import { api, ApiError, apiErrorCode, describeError } from '../api/client';
+import { useIsRoutePollingActive } from '../performance/routeContract';
 import { mergeLogLines, MAX_LOG_BUFFER_LINES } from '../types/logs';
 
 /**
@@ -46,6 +47,7 @@ interface Position {
  * request it was meant to replace.
  */
 export function useLogTail(enabled: boolean): LogTail {
+  const isPollingActive = useIsRoutePollingActive();
   const [lines, setLines] = React.useState<string[]>([]);
   const [dropped, setDropped] = React.useState(0);
   const [phase, setPhase] = React.useState<LogTailPhase>('pending');
@@ -130,8 +132,20 @@ export function useLogTail(enabled: boolean): LogTail {
     reload();
   }, [enabled]);
 
+  const wasPollingActiveRef = React.useRef(isPollingActive);
   React.useEffect(() => {
-    if (!enabled || paused) return;
+    const resumed = isPollingActive && !wasPollingActiveRef.current;
+    wasPollingActiveRef.current = isPollingActive;
+    if (!resumed || !enabled || paused || phase !== 'live') return undefined;
+    // Catch up incrementally right after the route switch settles without blocking activation.
+    const timer = window.setTimeout(() => {
+      void fetchRef.current(false);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [isPollingActive, enabled, paused, phase]);
+
+  React.useEffect(() => {
+    if (!enabled || paused || !isPollingActive) return;
     const tick = window.setInterval(() => {
       // A hidden tab has no one reading the tail; polling it burns CPA's log
       // reader for nothing. Coming back is covered by the cursor, or by
@@ -140,7 +154,7 @@ export function useLogTail(enabled: boolean): LogTail {
       void fetchRef.current(false);
     }, LOG_POLL_INTERVAL_MS);
     return () => window.clearInterval(tick);
-  }, [enabled, paused]);
+  }, [enabled, paused, isPollingActive]);
 
   const truncate = React.useCallback(async () => {
     await api.clearLogs();

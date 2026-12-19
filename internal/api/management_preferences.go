@@ -106,17 +106,26 @@ func (h *Handler) listPreferences(writer http.ResponseWriter, request *http.Requ
 	ctx, cancel := context.WithTimeout(request.Context(), h.queryTimeout())
 	defer cancel()
 
-	stored, err := h.repo.ListPreferences(ctx)
+	dto, layoutRevision, err := h.loadPreferencesSnapshot(ctx)
 	if err != nil {
 		writeInternalError(writer, fmt.Errorf("list preferences: %w", err))
 		return
 	}
+	setProviderLayoutRevisionHeader(writer, layoutRevision)
+	writeJSON(writer, http.StatusOK, dto)
+}
+
+// loadPreferencesSnapshot derives allowlisted preferences and the provider layout
+// revision from one ListPreferences snapshot so positional overlays and revision
+// headers cannot skew across concurrent provider reorders.
+func (h *Handler) loadPreferencesSnapshot(ctx context.Context) (PreferenceListResponseDTO, uint64, error) {
+	stored, err := h.repo.ListPreferences(ctx)
+	if err != nil {
+		return PreferenceListResponseDTO{}, 0, err
+	}
 	preferences := map[string]any{}
 	for key, raw := range stored {
 		if !knownPreferences[key] || !json.Valid([]byte(raw)) {
-			// A value written by an older build that no longer parses must not
-			// take the whole response down; the client falls back to its own
-			// default for that key.
 			continue
 		}
 		preferences[key] = json.RawMessage(raw)
@@ -124,11 +133,9 @@ func (h *Handler) listPreferences(writer http.ResponseWriter, request *http.Requ
 	layoutRevision := parseProviderLayoutRevision(stored[repository.PreferenceProviderLayoutRevision])
 	zone, err := h.repo.ReadTimezone(ctx)
 	if err != nil {
-		writeInternalError(writer, err)
-		return
+		return PreferenceListResponseDTO{}, 0, err
 	}
-	setProviderLayoutRevisionHeader(writer, layoutRevision)
-	writeJSON(writer, http.StatusOK, PreferenceListResponseDTO{Preferences: preferences, TimeZone: zone})
+	return PreferenceListResponseDTO{Preferences: preferences, TimeZone: zone}, layoutRevision, nil
 }
 
 // @Summary Update a console preference
@@ -350,6 +357,10 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 	}
 	if releaseProviderGate != nil {
 		releaseProviderGate()
+	}
+	if h.readCaches != nil {
+		h.readCaches.prefGen.Add(1)
+		h.readCaches.identityDir.Invalidate()
 	}
 	if key == repository.PreferenceProviderIcons || key == repository.PreferenceProviderNames {
 		h.identityArchive.reset()

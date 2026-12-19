@@ -119,7 +119,8 @@ func WithBackupConfig(backup BackupConfig) OpenOption {
 // DB wraps SQLite and retains the security services needed by repository
 // boundaries. SQL remains exposed for the existing analytics package API.
 type DB struct {
-	SQL *sql.DB
+	SQL     *sql.DB
+	readSQL *sql.DB
 
 	cipher    *appcrypto.Cipher
 	backup    BackupConfig
@@ -205,18 +206,37 @@ func Open(ctx context.Context, databasePath string, options ...OpenOption) (*DB,
 		database.Close()
 		return nil, err
 	}
+	if readPool, readErr := openConcurrentReadPool(databasePath, tuning); readErr == nil && readPool != nil {
+		wrapped.readSQL = readPool
+	}
 	return wrapped, nil
+}
+
+// ReadSQL returns the concurrent WAL read-only connection pool for file-backed
+// databases, falling back to the primary connection for in-memory databases.
+func (db *DB) ReadSQL() *sql.DB {
+	if db == nil {
+		return nil
+	}
+	if db.readSQL != nil {
+		return db.readSQL
+	}
+	return db.SQL
 }
 
 func (db *DB) Close() error {
 	if db == nil || db.SQL == nil {
 		return nil
 	}
+	var readSQLErr error
+	if db.readSQL != nil {
+		readSQLErr = db.readSQL.Close()
+	}
 	var readOnlyErr error
 	if db.readOnly != nil {
 		readOnlyErr = db.readOnly.Close()
 	}
-	return errors.Join(db.SQL.Close(), readOnlyErr)
+	return errors.Join(db.SQL.Close(), readSQLErr, readOnlyErr)
 }
 
 type migrationSpec struct {

@@ -29,7 +29,10 @@ const (
 	managementAuthFileFieldLimit   = 4096
 )
 
-var errManagementAuthFileNotFound = errors.New("auth file not found")
+var (
+	errManagementAuthFileNotFound = errors.New("auth file not found")
+	errReadCredentialNames        = errors.New("failed to read credential names")
+)
 
 // The auth-files facade deliberately projects CPA entries into a browser-safe
 // shape. Account, path, token, metadata, and other credential-bearing fields
@@ -212,19 +215,20 @@ type AuthFileModelsResponseDTO struct {
 // @Failure 500 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
 // @Router /v1/management/auth-files [get]
-func (h *Handler) listManagementAuthFiles(writer http.ResponseWriter, request *http.Request) {
-	client, ok := h.managementClientOrError(writer, request)
-	if !ok {
-		return
-	}
+func (h *Handler) loadManagementAuthFiles(
+	ctx context.Context,
+	client *management.Client,
+	nameFilter string,
+	authIndexFilter string,
+) (managementAuthFilesResponse, uint64, error) {
 	var (
 		rawFiles     []management.AuthFile
 		stateVersion uint64
 	)
-	if files, err := client.AuthFiles(request.Context()); err == nil {
-		rawFiles = files.Files
+	if files, err := h.readCachedAuthFiles(ctx, client); err == nil {
+		rawFiles = files
 		if h.stateCoord != nil {
-			if envelope, coordErr := statecoord.ProjectTyped(request.Context(), h.stateCoord, func(state projectedConfigState, _ uint64) (map[string]pendingAuthFileStatus, error) {
+			if envelope, coordErr := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) (map[string]pendingAuthFileStatus, error) {
 				if len(state.PendingAuthStatus) == 0 {
 					return nil, nil
 				}
@@ -252,7 +256,7 @@ func (h *Handler) listManagementAuthFiles(writer http.ResponseWriter, request *h
 			}
 		}
 	} else if h.stateCoord != nil {
-		if envelope, coordErr := statecoord.ProjectTyped(request.Context(), h.stateCoord, func(state projectedConfigState, _ uint64) ([]management.AuthFile, error) {
+		if envelope, coordErr := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) ([]management.AuthFile, error) {
 			if state.AuthFilesUnavailable {
 				return nil, errStateSliceUnavailable
 			}
@@ -261,16 +265,12 @@ func (h *Handler) listManagementAuthFiles(writer http.ResponseWriter, request *h
 			rawFiles = envelope.Data
 			stateVersion = envelope.Version
 		} else {
-			writeCPAFacadeError(writer, err)
-			return
+			return managementAuthFilesResponse{}, 0, err
 		}
 	} else {
-		writeCPAFacadeError(writer, err)
-		return
+		return managementAuthFilesResponse{}, 0, err
 	}
 
-	nameFilter := strings.TrimSpace(request.URL.Query().Get("name"))
-	authIndexFilter := strings.TrimSpace(request.URL.Query().Get("auth_index"))
 	projected := make([]managementAuthFileResponse, 0, len(rawFiles))
 	for _, file := range rawFiles {
 		if nameFilter != "" && file.Name != nameFilter && file.ID != nameFilter {
@@ -282,10 +282,9 @@ func (h *Handler) listManagementAuthFiles(writer http.ResponseWriter, request *h
 		projected = append(projected, projectManagementAuthFile(file))
 	}
 	if h.repo != nil {
-		names, namesErr := h.repo.ListCredentialDisplayNames(request.Context(), defaultInstanceID())
+		names, namesErr := h.repo.ListCredentialDisplayNames(ctx, defaultInstanceID())
 		if namesErr != nil {
-			writeError(writer, http.StatusInternalServerError, "failed to read credential names")
-			return
+			return managementAuthFilesResponse{}, 0, fmt.Errorf("%w: %w", errReadCredentialNames, namesErr)
 		}
 		for index := range projected {
 			if stored, isNamed := names[projected[index].Name]; isNamed {
@@ -295,7 +294,7 @@ func (h *Handler) listManagementAuthFiles(writer http.ResponseWriter, request *h
 		}
 	}
 	if nameFilter == "" && authIndexFilter == "" {
-		_ = h.observeAuthFileIdentities(request.Context(), projected)
+		_ = h.observeAuthFileIdentities(ctx, projected)
 	}
 	sort.Slice(projected, func(i, j int) bool {
 		return strings.ToLower(projected[i].Name) < strings.ToLower(projected[j].Name)
@@ -303,8 +302,27 @@ func (h *Handler) listManagementAuthFiles(writer http.ResponseWriter, request *h
 	if len(projected) > managementAuthFileListLimit {
 		projected = projected[:managementAuthFileListLimit]
 	}
+	return managementAuthFilesResponse{Files: projected, Total: len(projected)}, stateVersion, nil
+}
+
+func (h *Handler) listManagementAuthFiles(writer http.ResponseWriter, request *http.Request) {
+	client, ok := h.managementClientOrError(writer, request)
+	if !ok {
+		return
+	}
+	nameFilter := strings.TrimSpace(request.URL.Query().Get("name"))
+	authIndexFilter := strings.TrimSpace(request.URL.Query().Get("auth_index"))
+	resp, stateVersion, err := h.loadManagementAuthFiles(request.Context(), client, nameFilter, authIndexFilter)
+	if err != nil {
+		if errors.Is(err, errReadCredentialNames) {
+			writeError(writer, http.StatusInternalServerError, "failed to read credential names")
+			return
+		}
+		writeCPAFacadeError(writer, err)
+		return
+	}
 	setStateVersionHeader(writer, stateVersion)
-	writeJSON(writer, http.StatusOK, managementAuthFilesResponse{Files: projected, Total: len(projected)})
+	writeJSON(writer, http.StatusOK, resp)
 }
 
 // @Summary Enable or disable a credential auth file

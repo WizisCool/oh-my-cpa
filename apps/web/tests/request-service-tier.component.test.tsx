@@ -547,7 +547,7 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
     expect(bandsByGroup).toEqual([['odd', 'even', 'odd'], ['odd']]);
   });
 
-  it('loads records before facets and cancels obsolete reads when the window changes', async () => {
+  it('loads records and facets concurrently on the WAL read pool and cancels obsolete reads when the window changes', async () => {
     const api = installOmcApi({
       preferences: { usage_events_view: { preset: '24h', limit: 100, grouping: 'time' } },
     });
@@ -563,29 +563,33 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
     });
     const { container } = renderWithOmc(<ThemeProvider><TokenDisplayProvider><RouterProvider router={router} /></TokenDisplayProvider></ThemeProvider>);
 
+    // Both queries issue in parallel without serializing facets behind the first page read.
     await firstPage.arrived;
-    expect(api.requests.filter(request => request.path === '/usage/facets')).toHaveLength(0);
-    firstPage.release();
     const obsoleteFacets = await firstFacets.arrived;
-    expect(container.querySelector('.request-pagination')?.textContent).toContain('Page 1, 2 records');
+    expect(api.requests.filter(request => request.path === '/usage/facets')).toHaveLength(1);
+    firstPage.release();
+    await waitFor(() => expect(container.querySelector('.request-pagination')?.textContent).toContain('Page 1, 2 records'));
 
     const nextPage = api.hold('GET', '/usage/events');
     const nextFacets = api.hold('GET', '/usage/facets');
     await act(async () => { await router.navigate('/usage/events?preset=90d'); });
     const obsoletePage = await nextPage.arrived;
+    const obsoleteMidFacets = await nextFacets.arrived;
     expect(obsoleteFacets.init.signal?.aborted).toBe(true);
-    expect(api.requests.filter(request => request.path === '/usage/facets')).toHaveLength(1);
 
     const latestPage = api.hold('GET', '/usage/events');
+    const latestFacets = api.hold('GET', '/usage/facets');
     await act(async () => { await router.navigate('/usage/events?preset=7d'); });
     await latestPage.arrived;
+    const finalFacetsReq = await latestFacets.arrived;
     expect(obsoletePage.init.signal?.aborted).toBe(true);
-    expect(api.requests.filter(request => request.path === '/usage/facets')).toHaveLength(1);
+    expect(obsoleteMidFacets.init.signal?.aborted).toBe(true);
+    expect(finalFacetsReq.query.get('preset')).toBe('7d');
     firstFacets.release();
     nextPage.release();
-    latestPage.release();
-    expect((await nextFacets.arrived).query.get('preset')).toBe('7d');
     nextFacets.release();
+    latestPage.release();
+    latestFacets.release();
     await waitFor(() => expect(container.querySelector('.request-pagination')?.textContent).not.toContain('Updating'));
   });
 

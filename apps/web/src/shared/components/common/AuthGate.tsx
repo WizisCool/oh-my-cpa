@@ -5,6 +5,7 @@ import { Checkbox } from '@/shared/components/ui/checkbox';
 import { PasswordInput } from '@/shared/components/ui/input';
 import { ArrowRightOutlined, LockOutlined, ReloadOutlined } from '../icons';
 import { api, ApiError, setUnauthorizedHandler } from '../../api/client';
+import { hasAuthenticatedBootstrap } from '../../api/bootstrap';
 import { useQueryClient } from '@tanstack/react-query';
 import { useI18n, useT } from '../../i18n';
 import { BrandArtwork } from './BrandArtwork';
@@ -77,7 +78,10 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const toast = useToast();
   const queryClient = useQueryClient();
   const isDemo = isDemoMode();
-  const [status, setStatus] = React.useState<'loading' | 'authenticated' | 'reconnecting' | 'unauthenticated'>('loading');
+  const [bootstrappedAuth] = React.useState<boolean>(() => !isDemo && hasAuthenticatedBootstrap());
+  const [status, setStatus] = React.useState<'loading' | 'authenticated' | 'reconnecting' | 'unauthenticated'>(() => (
+    bootstrappedAuth ? 'authenticated' : 'loading'
+  ));
   const statusRef = React.useRef(status);
   statusRef.current = status;
   const [hasInitialShellHint] = React.useState<boolean>(readAuthShellHint);
@@ -226,13 +230,19 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       if (statusRef.current === 'unauthenticated') return;
       enterUnauthenticated(undefined);
     });
-    void checkSession({ allowAutoRetry: true });
+    if (bootstrappedAuth) {
+      // Server already verified the session cookie while rendering index.html and embedded
+      // preferences/health/plugins synchronously; start landing route prefetch immediately.
+      warmAuthenticatedBootstrap();
+    } else {
+      void checkSession({ allowAutoRetry: true });
+    }
     return () => {
       checkGenerationRef.current += 1;
       clearPendingRetry();
       setUnauthorizedHandler(undefined);
     };
-  }, [checkSession, clearPendingRetry, enterUnauthenticated]);
+  }, [bootstrappedAuth, checkSession, clearPendingRetry, enterUnauthenticated, warmAuthenticatedBootstrap]);
 
   React.useEffect(() => {
     if (status !== 'reconnecting') return undefined;
