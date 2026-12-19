@@ -73,9 +73,13 @@ export function SIWCBindingPanel({ file, canEdit, bindings }: { file: Management
     } else void bindings.start(file, false);
   }
   const localStatus = summary.siwc_status;
-  const callbackPlaceholderKey: MessageKey = siwcCallbackExpectsClientId(session)
+  const expectsClientId = siwcCallbackExpectsClientId(session);
+  const callbackPlaceholderKey: MessageKey = expectsClientId
     ? 'siwc.callback_placeholder'
     : 'siwc.callback_placeholder_rebind';
+  const errorKey: MessageKey | undefined = session?.error
+    ? (session.error === 'incomplete' && !expectsClientId ? 'siwc.callback_incomplete_code' : ERROR_KEYS[session.error])
+    : undefined;
   const statusTone: StatusTone = localStatus === 'valid' ? 'success' : localStatus === 'invalid' ? 'danger' : 'neutral';
   const statusKey = localStatus === 'off' ? 'siwc.status_off' : localStatus === 'valid' ? 'siwc.status_valid' : localStatus === 'invalid' ? 'siwc.status_invalid' : 'siwc.unknown';
   return <section className={styles['binding']} data-testid="siwc-binding">
@@ -113,7 +117,7 @@ export function SIWCBindingPanel({ file, canEdit, bindings }: { file: Management
       </div>
     )}
     {session?.wasCancelRefused && isPending && <Notice tone="info" description={t('siwc.cancel_refused')} />}
-    {session?.error && <Notice tone="warning" description={t(ERROR_KEYS[session.error])} />}
+    {errorKey && <Notice tone="warning" description={t(errorKey)} />}
     {session?.phase === 'waiting' && (
       <ol className={styles['steps']}>
         <li className={styles['step']}>

@@ -16,6 +16,7 @@ afterEach(() => { vi.useRealTimers(); });
 function mount(file = FILE, authUrl = 'https://auth.openai.com/api/accounts/authorize') {
   let status: object = { status: 'wait' };
   let callbackStatus = 200;
+  let callbackBody: object = { status: 'ok' };
   let readStatus = 200;
   let isCancelled = false;
   const omc = installOmcApi();
@@ -23,7 +24,7 @@ function mount(file = FILE, authUrl = 'https://auth.openai.com/api/accounts/auth
     url: authUrl, state: `state-${(request.body as { auth_index: string }).auth_index}`, flow: 'siwc_bind', expires_in: 300,
   }));
   omc.on('GET', '/management/oauth/siwc/status', () => json(status, readStatus));
-  omc.on('POST', '/management/oauth/siwc/callback', () => json({ status: 'ok' }, callbackStatus));
+  omc.on('POST', '/management/oauth/siwc/callback', () => json(callbackBody, callbackStatus));
   omc.on('DELETE', '/management/oauth/siwc/session', () => ({ cancelled: isCancelled }));
   const requests = () => omc.requests.map(request => ({
     path: request.path, method: request.method, body: (request.body ?? {}) as Record<string, unknown>, state: request.query.get('state'),
@@ -43,7 +44,7 @@ function mount(file = FILE, authUrl = 'https://auth.openai.com/api/accounts/auth
     ...surface, omc,
     get requests() { return requests(); },
     setStatus: (value: object) => { status = value; },
-    setCallbackStatus: (value: number) => { callbackStatus = value; },
+    setCallbackStatus: (value: number, body: object = { status: 'ok' }) => { callbackStatus = value; callbackBody = body; },
     setReadStatus: (value: number) => { readStatus = value; },
     allowCancel: () => { isCancelled = true; },
     dispose: () => { surface.unmount(); },
@@ -110,7 +111,7 @@ it('shows CPA local status and verifies the use switch without binding or losing
   } finally { fixture.dispose(); }
 });
 
-it('adapts callback placeholder for rebind flows that reuse a saved client_id and accepts callbacks without client_id', async () => {
+it('adapts callback placeholder and incomplete guidance to the authorization URL registration mode', async () => {
   const boundFile: ManagementAuthFile = { ...FILE, siwc_bound: true, use_siwc: true, siwc_status: 'valid' };
   const surface = mount(boundFile, 'https://auth.openai.com/api/accounts/authorize?client_id=oaiapp_saved');
   try {
@@ -120,10 +121,26 @@ it('adapts callback placeholder for rebind flows that reuse a saved client_id an
     expect(surface.requests[0].body).toEqual({ name: boundFile.name, auth_index: boundFile.auth_index, rebind: true });
     const textarea = screen.getByRole('textbox', { name: 'Complete callback URL' }) as HTMLTextAreaElement;
     expect(textarea.placeholder).toBe('http://127.0.0.1:1455/auth/callback?code=…&state=…');
+    surface.setCallbackStatus(400, { error: 'SIWC callback requires code', code: 'siwc_callback_incomplete' });
+    await submitCallback('http://127.0.0.1:1455/auth/callback?state=state-idx-1');
+    expect(screen.getByText(/The callback URL is missing code\./)).toBeTruthy();
+    surface.setCallbackStatus(200);
     const rebindCallback = 'http://127.0.0.1:1455/auth/callback?state=state-idx-1&code=SYNTHETIC-CODE';
     surface.setStatus({ status: 'ok', completed: true, file: boundFile });
     await submitCallback(rebindCallback);
-    expect(surface.requests.find((request) => request.path.endsWith('/callback'))?.body).toEqual({ redirect_url: rebindCallback });
+    expect(surface.requests.filter((request) => request.path.endsWith('/callback')).at(-1)?.body).toEqual({ redirect_url: rebindCallback });
     expect(screen.getByText('SIWC bound; credential summary confirmed')).toBeTruthy();
   } finally { surface.dispose(); }
+
+  const dynamicRebind = mount(boundFile, 'https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client');
+  try {
+    await click('Rebind SIWC');
+    const confirmButtons = screen.getAllByRole('button', { name: 'Rebind SIWC' });
+    await act(async () => { fireEvent.click(confirmButtons[confirmButtons.length - 1]); });
+    const textarea = screen.getByRole('textbox', { name: 'Complete callback URL' }) as HTMLTextAreaElement;
+    expect(textarea.placeholder).toBe('http://127.0.0.1:1455/auth/callback?code=…&state=…&client_id=…');
+    dynamicRebind.setCallbackStatus(400, { error: 'SIWC callback requires code and client_id', code: 'siwc_callback_incomplete' });
+    await submitCallback('http://127.0.0.1:1455/auth/callback?state=state-idx-1&code=SYNTHETIC-CODE');
+    expect(screen.getByText(/The callback URL is missing code or client_id\./)).toBeTruthy();
+  } finally { dynamicRebind.dispose(); }
 });
