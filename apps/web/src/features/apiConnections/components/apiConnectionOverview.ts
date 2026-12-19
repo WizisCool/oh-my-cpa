@@ -78,7 +78,12 @@ export function apiConnectionCallPoints(apiConnection: ProviderItem): ApiConnect
 }
 
 export function apiConnectionKeyCount(apiConnection: ProviderItem): number {
-  return apiConnection.key_entries?.length || (apiConnection.key_configured ? 1 : 0);
+  return (
+    apiConnection.key_entries?.length
+    || apiConnection.membership_tokens?.length
+    || apiConnection.auth_indexes?.length
+    || (apiConnection.key_configured ? 1 : 0)
+  );
 }
 
 export function apiConnectionHeaderCount(apiConnection: ProviderItem): number {

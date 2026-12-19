@@ -155,6 +155,9 @@ type Handler struct {
 	githubRateLimitURL string
 	// analyticsCache caches sealed and sliding analytics segments/responses; see analytics_cache.go.
 	analyticsCache *analyticsCache
+	// readCaches deduplicates concurrent upstream management reads and caches secret-free
+	// projections briefly while StateCoordinator is active; see read_cache.go.
+	readCaches *handlerReadCaches
 }
 
 // now is the handler's view of the clock.
@@ -192,6 +195,7 @@ func NewHandler(cfg config.Config, repo *repository.Repository, cipher *appcrypt
 		providerKeyMasks: newProviderKeyMaskCache(),
 		pluginIdentities: newPluginIdentityCache(),
 		analyticsCache:   newAnalyticsCache(),
+		readCaches:       &handlerReadCaches{},
 	}
 	if handler.logger == nil {
 		// A handler built without a logger - which several tests do - must still be able
@@ -809,7 +813,7 @@ func sameOrigin(request *http.Request) bool {
 // @Success 200 {object} HealthzResponseDTO
 // @Failure 503 {object} HealthzResponseDTO
 // @Router /healthz [get]
-func (h *Handler) healthz(writer http.ResponseWriter, request *http.Request) {
+func (h *Handler) computeHealthz(ctx context.Context) (HealthzResponseDTO, int) {
 	status := "ok"
 	httpStatus := http.StatusOK
 
@@ -818,7 +822,7 @@ func (h *Handler) healthz(writer http.ResponseWriter, request *http.Request) {
 		databaseStatus = "error"
 		status = "error"
 		httpStatus = http.StatusServiceUnavailable
-	} else if err := h.repo.SQL().PingContext(request.Context()); err != nil {
+	} else if err := h.repo.ReadSQL().PingContext(ctx); err != nil {
 		databaseStatus = "error"
 		status = "error"
 		httpStatus = http.StatusServiceUnavailable
@@ -830,11 +834,41 @@ func (h *Handler) healthz(writer http.ResponseWriter, request *http.Request) {
 	// CPA v8, or one without a management secret, is reachable but cannot serve
 	// any page.
 	cpaManagementAPI := management.ManagementAPIUnknown
-	if instance, err := h.repo.GetInstance(request.Context(), defaultInstanceID()); err == nil {
-		client, clientErr := h.clientForInstance(request.Context(), instance)
-		if clientErr == nil {
-			cpaManagementAPI = client.ManagementAPI(request.Context())
-			cpaConnected = client.Health(request.Context()) == nil
+	if h.repo != nil {
+		if instance, err := h.repo.GetInstance(ctx, defaultInstanceID()); err == nil {
+			client, clientErr := h.clientForInstance(ctx, instance)
+			if clientErr == nil {
+				probeKey := instance.BaseURL
+				loadProbe := func(probeCtx context.Context) (healthzCPAProbe, error) {
+					var (
+						wg     sync.WaitGroup
+						apiVer management.ManagementAPIStatus
+						health error
+					)
+					wg.Add(2)
+					go func() {
+						defer wg.Done()
+						apiVer = client.ManagementAPI(probeCtx)
+					}()
+					go func() {
+						defer wg.Done()
+						health = client.Health(probeCtx)
+					}()
+					wg.Wait()
+					return healthzCPAProbe{
+						connected:     health == nil,
+						managementAPI: apiVer,
+					}, nil
+				}
+				var probe healthzCPAProbe
+				if h.readCaches != nil {
+					probe, _ = h.readCaches.healthz.GetOrLoad(ctx, probeKey, h.readCacheTTL(2*time.Second), loadProbe)
+				} else {
+					probe, _ = loadProbe(ctx)
+				}
+				cpaManagementAPI = probe.managementAPI
+				cpaConnected = probe.connected
+			}
 		}
 	}
 
@@ -842,14 +876,19 @@ func (h *Handler) healthz(writer http.ResponseWriter, request *http.Request) {
 		status = "degraded"
 	}
 
-	writer.Header().Set("Cache-Control", "no-store")
-	writeJSON(writer, httpStatus, HealthzResponseDTO{
+	return HealthzResponseDTO{
 		Status:           status,
 		Version:          h.cfg.Version,
 		DatabaseStatus:   databaseStatus,
 		CPAConnected:     cpaConnected,
 		CPAManagementAPI: cpaManagementAPI,
-	})
+	}, httpStatus
+}
+
+func (h *Handler) healthz(writer http.ResponseWriter, request *http.Request) {
+	dto, httpStatus := h.computeHealthz(request.Context())
+	writer.Header().Set("Cache-Control", "no-store")
+	writeJSON(writer, httpStatus, dto)
 }
 
 // @Summary Discover CPA resources
@@ -1255,12 +1294,10 @@ func (h *Handler) spa(writer http.ResponseWriter, request *http.Request) {
 		writeInternalError(writer, err)
 		return
 	}
-	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
-	writer.Header().Set("Cache-Control", "no-store")
-	if request.Method == http.MethodHead {
-		return
+	if request.Method != http.MethodHead {
+		index = h.injectSPABootstrapAndPreloads(index, request)
 	}
-	_, _ = writer.Write([]byte(index))
+	writeMaybeGzipHTML(writer, request, index)
 }
 
 func injectRuntimeConfig(indexHTML string, cfg config.Config) (string, error) {

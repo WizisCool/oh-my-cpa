@@ -8,7 +8,17 @@ import { EVENT_AUTO_REFRESH_MS, EVENT_SYNC_NOTICE_MS } from '../../../shared/typ
 import { eventWindowQuery } from '../../../shared/types/usageEventQuery';
 import type { UsageEventQuery } from '../../../shared/types/usageEvents';
 import { useLiveRevision } from '../../../shared/hooks/useLiveRevision';
+import { useIsRoutePollingActive } from '../../../shared/performance/routeContract';
+import { registerTestResetter } from '../../../shared/utils/testReset';
 import { shouldAnnounceStuckSync, syncOutcomeMessage, syncShortfallReason } from './syncPresentation';
+
+// Persists across remounts so manual refreshes never collide with a prior
+// mount's 5-minute facet cache entry while normal revisits reuse the warm entry.
+let latestFacetWindowRevision = 0;
+
+registerTestResetter(() => {
+  latestFacetWindowRevision = 0;
+});
 import { useToast } from '../../../shared/components/feedback';
 
 interface IngestStatus {
@@ -48,6 +58,7 @@ export function useUsageEventSync({
 }) {
   const t = useT();
   const toast = useToast();
+  const isPollingActive = useIsRoutePollingActive();
   // The list's re-read counter for a manual sync; the live revision below is added
   // to it, so either writer re-reads the list.
   const [refresh, setRefresh] = React.useState(0);
@@ -69,18 +80,20 @@ export function useUsageEventSync({
    * dropdown of its previous visit, and a manual refresh moves the stamp so the
    * counts the operator just asked for are recomputed.
    */
-  const [facetWindowRevision, setFacetWindowRevision] = React.useState(0);
+  const [facetWindowRevision, setFacetWindowRevision] = React.useState(() => latestFacetWindowRevision);
   const { preset, from, to, replay } = query;
   const facetWindow = React.useMemo(
     () => ({ ...eventWindowQuery({ preset, from, to }), ...(replay ? { replay } : {}) }),
     [preset, from, to, replay],
   );
-  const facetRevision = React.useMemo(() => Date.now(), [facetWindow, facetWindowRevision]);
+  const facetRevision = facetWindowRevision;
 
   const ingest = useQuery({
     queryKey: ['usage-ingest-status'],
     queryFn: api.getUsageIngestStatus,
-    refetchInterval: 15_000,
+    refetchInterval: isPollingActive ? 15_000 : false,
+    subscribed: isPollingActive,
+    staleTime: 60_000,
   });
   const status = ingest.data as IngestStatus | undefined;
 
@@ -100,7 +113,8 @@ export function useUsageEventSync({
     mutationFn: () => api.refreshUsageIngest(),
     onSettled: () => {
       setRefresh((value) => value + 1);
-      setFacetWindowRevision((value) => value + 1);
+      latestFacetWindowRevision += 1;
+      setFacetWindowRevision(latestFacetWindowRevision);
       void ingest.refetch();
     },
   });
@@ -133,7 +147,7 @@ export function useUsageEventSync({
     [isFetchingRef],
   );
   const { revision: liveRevision, notifySettled } = useLiveRevision({
-    isEnabled: true,
+    isEnabled: isPollingActive,
     fallbackPollMs: EVENT_AUTO_REFRESH_MS,
     isBusyRef,
   });

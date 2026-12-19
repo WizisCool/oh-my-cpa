@@ -6,6 +6,8 @@ import { useBlocker } from 'react-router-dom';
 import { cn } from '@/shared/lib/utils';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, apiErrorCode, describeError } from '../../shared/api/client';
+import { DEFAULT_SWR_STALE_TIME_MS } from '../../shared/api/queryKeys';
+import { useIsRouteActive } from '../../shared/performance/routeContract';
 import { useT } from '../../shared/i18n';
 import type { MessageKey, TFunc } from '../../shared/i18n/catalog';
 import { AppModal } from '../../shared/components/common/AppModal';
@@ -111,10 +113,15 @@ export function RoutingPage() {
   const modal = useConfirmModal();
   const queryClient = useQueryClient();
   const isPhone = useIsPhoneViewport();
+  const isRouteActive = useIsRouteActive();
 
-  const boardQuery = useQuery({ queryKey: ROUTING_QUERY_KEY, queryFn: () => api.getRouting(), staleTime: 0, refetchOnMount: 'always' });
-  const [baseline, setBaseline] = React.useState<RoutingBoard | null>(null);
-  const [draft, setDraft] = React.useState<RoutingDraft | null>(null);
+  const boardQuery = useQuery({
+    queryKey: ROUTING_QUERY_KEY,
+    queryFn: () => api.getRouting(),
+    staleTime: DEFAULT_SWR_STALE_TIME_MS,
+  });
+  const [baseline, setBaseline] = React.useState<RoutingBoard | null>(() => boardQuery.data ?? null);
+  const [draft, setDraft] = React.useState<RoutingDraft | null>(() => (boardQuery.data ? draftFromBoard(boardQuery.data) : null));
   const [cooldownStatusDraft, setCooldownStatusDraft] = React.useState<string | null>(null);
   const [landedKey, setLandedKey] = React.useState<string | null>(null);
   const [announcement, setAnnouncement] = React.useState('');
@@ -141,13 +148,13 @@ export function RoutingPage() {
   const isAwaitingReadbackRef = React.useRef(isAwaitingReadback);
   isAwaitingReadbackRef.current = isAwaitingReadback;
   React.useEffect(() => {
-    if (latest && !isDirtyRef.current && !isAwaitingReadbackRef.current) {
+    if (latest && latest !== baseline && !isDirtyRef.current && !isAwaitingReadbackRef.current) {
       setBaseline(latest);
       setDraft(draftFromBoard(latest));
       setCooldownStatusDraft(null);
       setIsAwaitingReadback(false);
     }
-  }, [latest]);
+  }, [latest, baseline]);
 
   const modelsQuery = useQuery({
     queryKey: ROUTING_MODELS_QUERY_KEY,
@@ -357,22 +364,25 @@ export function RoutingPage() {
   };
 
   const isEditingDisabled = applyMutation.isPending || isAwaitingReadback;
-  const shouldProtectDraft = isDirty || isEditingDisabled;
-  const routeBlocker = useBlocker(({ currentLocation, nextLocation }) => (
-    shouldProtectDraft && currentLocation.pathname !== nextLocation.pathname
-  ));
+  const shouldProtectDraft = isRouteActive && (isDirty || isEditingDisabled);
+  const [isBlockingDeparture, setIsBlockingDeparture] = React.useState(false);
   React.useEffect(() => {
-    if (routeBlocker.state !== 'blocked') return;
-    const confirmation = modal.confirm({
-      title: t('orch.leave_title'),
-      content: t('orch.leave_desc'),
-      okText: t('orch.leave_confirm'),
-      cancelText: t('common.cancel'),
-      onOk: () => routeBlocker.proceed(),
-      onCancel: () => routeBlocker.reset(),
-    });
-    return () => confirmation.destroy();
-  }, [modal, routeBlocker, t]);
+    if (!isRouteActive) {
+      setIsBlockingDeparture(false);
+      setIsReleaseSessionOpen(false);
+    }
+  }, [isRouteActive]);
+  const handleConfirmLeave = React.useCallback(() => {
+    // When awaiting post-write readback, keep the readback guard active until a
+    // replacement read succeeds, then adopt that board so returning does not stay stuck.
+    if (isAwaitingReadback) {
+      void boardQuery.refetch().then((result) => {
+        if (result.isSuccess && result.data) adopt(result.data);
+      });
+      return;
+    }
+    if (latest) adopt(latest);
+  }, [adopt, boardQuery, isAwaitingReadback, latest]);
   React.useEffect(() => {
     if (!shouldProtectDraft) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -497,7 +507,7 @@ export function RoutingPage() {
         </aside>
       </div>
       <AppModal
-        open={isReleaseSessionOpen}
+        open={isRouteActive && isReleaseSessionOpen}
         size="small"
         title={t('orch.release_session_title')}
         description={t('orch.release_session_desc')}
@@ -543,8 +553,58 @@ export function RoutingPage() {
         onSave={() => applyMutation.mutate({ revision: baseline.revision, ...diff.request })}
         onDiscard={() => latest && adopt(latest)}
       />
+      {isRouteActive && (shouldProtectDraft || isBlockingDeparture) && (
+        <RoutingDepartureBlocker
+          when={shouldProtectDraft}
+          modal={modal}
+          t={t}
+          onConfirmLeave={handleConfirmLeave}
+          onBlockedChange={setIsBlockingDeparture}
+        />
+      )}
     </div>
   );
+}
+
+function RoutingDepartureBlocker({
+  when,
+  modal,
+  t,
+  onConfirmLeave,
+  onBlockedChange,
+}: {
+  when: boolean;
+  modal: ReturnType<typeof useConfirmModal>;
+  t: ReturnType<typeof useT>;
+  onConfirmLeave: () => void;
+  onBlockedChange: (blocked: boolean) => void;
+}) {
+  const dismissedRef = React.useRef(false);
+  const routeBlocker = useBlocker(({ currentLocation, nextLocation }) => (
+    when && !dismissedRef.current && currentLocation.pathname !== nextLocation.pathname
+  ));
+  const isBlocked = routeBlocker.state === 'blocked';
+  React.useEffect(() => {
+    onBlockedChange(isBlocked);
+    return () => onBlockedChange(false);
+  }, [isBlocked, onBlockedChange]);
+  React.useEffect(() => {
+    if (routeBlocker.state !== 'blocked') return;
+    const confirmation = modal.confirm({
+      title: t('orch.leave_title'),
+      content: t('orch.leave_desc'),
+      okText: t('orch.leave_confirm'),
+      cancelText: t('common.cancel'),
+      onOk: () => {
+        onConfirmLeave();
+        dismissedRef.current = true;
+        routeBlocker.proceed();
+      },
+      onCancel: () => routeBlocker.reset(),
+    });
+    return () => confirmation.destroy();
+  }, [modal, onConfirmLeave, routeBlocker, t]);
+  return null;
 }
 
 export default RoutingPage;

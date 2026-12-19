@@ -9,6 +9,10 @@ interface HighlightState {
   /** The layer that currently marks the selection; the other one is resting or fading out. */
   active: 0 | 1;
   key: string | null;
+  /** Selection key whose scroll-into-view reveal actually executed (tracks StrictMode cancels separately). */
+  revealedKey: string | null;
+  /** True once at least one reveal callback has executed so StrictMode cleanup keeps first reveal instant. */
+  hasCompletedReveal: boolean;
   group: string | null;
   layoutKey: string | null;
   placement: Placement | null;
@@ -109,6 +113,8 @@ export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, childr
   const stateRef = React.useRef<HighlightState>({
     active: 0,
     key: null,
+    revealedKey: null,
+    hasCompletedReveal: false,
     group: null,
     layoutKey: null,
     placement: null,
@@ -124,10 +130,27 @@ export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, childr
     if (!frame || !layers[0] || !layers[1]) return;
     const state = stateRef.current;
     // Only a new selection, or its row appearing (the rail's first frame, its group opening), brings
-    // the row into view. A layout change elsewhere - another group folding - re-measures the wash
-    // but leaves the scroll where the operator put it.
-    if (state.key !== selectedKey) {
-      revealRowIfClipped(frame, selectedKey, state.layoutKey === null);
+    // the row into view. Defer scrolling to post-paint rAF so reading viewport geometry never forces
+    // a synchronous full-document Blink layout while a newly activated route view is committing.
+    let revealFrameId: number | undefined;
+    const cancelPendingReveal = () => {
+      if (revealFrameId !== undefined && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(revealFrameId);
+      }
+    };
+    if (state.revealedKey !== selectedKey) {
+      const isFirstPlacement = !state.hasCompletedReveal;
+      if (typeof requestAnimationFrame === 'function') {
+        revealFrameId = requestAnimationFrame(() => {
+          revealRowIfClipped(frame, selectedKey, isFirstPlacement);
+          state.revealedKey = selectedKey;
+          state.hasCompletedReveal = true;
+        });
+      } else {
+        revealRowIfClipped(frame, selectedKey, isFirstPlacement);
+        state.revealedKey = selectedKey;
+        state.hasCompletedReveal = true;
+      }
     }
     const placement = measureRow(frame, selectedKey);
     const currentIndex = state.active;
@@ -142,10 +165,11 @@ export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, childr
       hideImmediate(other);
       state.placement = null;
       state.key = null;
+      state.revealedKey = null;
       state.group = null;
       state.layoutKey = layoutKey;
       state.layerPlacements = [null, null];
-      return;
+      return cancelPendingReveal;
     }
 
     if (state.placement === null) {
@@ -180,6 +204,7 @@ export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, childr
     state.key = selectedKey;
     state.group = groupKey;
     state.layoutKey = layoutKey;
+    return cancelPendingReveal;
   }, [selectedKey, groupKey, layoutKey]);
 
   React.useEffect(() => {

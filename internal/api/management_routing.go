@@ -13,6 +13,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
 // The routing board is a configuration surface: CPA's priority tiers, weights and
@@ -156,24 +157,25 @@ func weightValue(weight *int) *int64 {
 	return &value
 }
 
-// readRoutingBoard assembles every schedulable credential with its priority and
-// weights. A source CPA cannot answer for is named in Partial rather than failing
-// the board, so one unreadable family does not hide the others.
-func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Client) (operations.RoutingBoard, error) {
-	settings, err := client.RoutingSettings(ctx)
-	if err != nil {
-		return operations.RoutingBoard{}, err
-	}
+// assembleRoutingBoard builds the routing board from pre-loaded CPA slices and local display names.
+func (h *Handler) assembleRoutingBoard(
+	ctx context.Context,
+	settings management.RoutingSettings,
+	familyEntries [][]management.ConfigAPIKey,
+	familyPartial []string,
+	compat []management.OpenAICompatibility,
+	compatFailed bool,
+	authFiles []management.AuthFile,
+	authFilesFailed bool,
+) operations.RoutingBoard {
 	customNames := h.loadProviderNames(ctx)
-	members := make([]operations.RoutingMember, 0)
-	partial := make([]string, 0)
+	members := make([]operations.RoutingMember, 0, len(compat)+len(authFiles)+8)
+	partial := make([]string, 0, len(familyPartial)+2)
+	partial = append(partial, familyPartial...)
 
-	for _, spec := range providerConfigFamilies {
-		entries, err := client.EditableConfigAPIKeys(ctx, spec.Family)
-		if err != nil {
-			if !management.IsMissingCapability(err) {
-				partial = append(partial, string(spec.Family))
-			}
+	for idx, spec := range providerConfigFamilies {
+		entries := familyEntries[idx]
+		if len(entries) == 0 {
 			continue
 		}
 		// The rows are the provider list's rows, so a card carries the same id and
@@ -195,7 +197,7 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 		}
 	}
 
-	if compat, err := client.EditableOpenAICompatibility(ctx); err != nil {
+	if compatFailed {
 		partial = append(partial, openAICompatibilityFamily)
 	} else {
 		for index, entry := range compat {
@@ -218,7 +220,7 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 		}
 	}
 
-	if files, err := client.AuthFiles(ctx); err != nil {
+	if authFilesFailed {
 		partial = append(partial, "auth-files")
 	} else {
 		displayNames := map[string]string{}
@@ -229,7 +231,7 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 				}
 			}
 		}
-		for _, file := range files.Files {
+		for _, file := range authFiles {
 			if strings.TrimSpace(file.Name) == "" {
 				continue
 			}
@@ -249,7 +251,97 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 			})
 		}
 	}
-	return operations.NewRoutingBoard(settings, members, partial), nil
+	return operations.NewRoutingBoard(settings, members, partial)
+}
+
+// readRoutingBoard assembles every schedulable credential with its priority and
+// weights from live CPA endpoints in parallel. Used by write paths (patchRouting)
+// and when StateCoordinator is unavailable.
+func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Client) (operations.RoutingBoard, error) {
+	fetchCtx, cancelFetch := context.WithCancel(ctx)
+	defer cancelFetch()
+
+	familyEntries := make([][]management.ConfigAPIKey, len(providerConfigFamilies))
+	familyErrs := make([]error, len(providerConfigFamilies))
+	var (
+		settings  management.RoutingSettings
+		setErr    error
+		compat    []management.OpenAICompatibility
+		compatErr error
+		files     management.AuthFilesResponse
+		filesErr  error
+		wg        sync.WaitGroup
+	)
+	wg.Add(3 + len(providerConfigFamilies))
+	go func() {
+		defer wg.Done()
+		settings, setErr = client.RoutingSettings(fetchCtx)
+		if setErr != nil {
+			cancelFetch()
+		}
+	}()
+	for idx, spec := range providerConfigFamilies {
+		go func(i int, fam management.ConfigKeyFamily) {
+			defer wg.Done()
+			familyEntries[i], familyErrs[i] = client.EditableConfigAPIKeys(fetchCtx, fam)
+		}(idx, spec.Family)
+	}
+	go func() {
+		defer wg.Done()
+		compat, compatErr = client.EditableOpenAICompatibility(fetchCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		files, filesErr = client.AuthFiles(fetchCtx)
+	}()
+	wg.Wait()
+	if setErr != nil {
+		return operations.RoutingBoard{}, setErr
+	}
+
+	familyPartial := make([]string, 0)
+	for idx, spec := range providerConfigFamilies {
+		if familyErrs[idx] != nil {
+			if !management.IsMissingCapability(familyErrs[idx]) {
+				familyPartial = append(familyPartial, string(spec.Family))
+			}
+			familyEntries[idx] = nil
+		}
+	}
+	return h.assembleRoutingBoard(ctx, settings, familyEntries, familyPartial, compat, compatErr != nil, files.Files, filesErr != nil), nil
+}
+
+// readRoutingBoardProjected reads the routing board from StateCoordinator in <1ms
+// when all provider families loaded cleanly, avoiding 10 upstream CPA round trips
+// on every Routing page load. When any provider family failed in the projection,
+// it falls back to readRoutingBoard so GET and PATCH apply identical
+// IsMissingCapability classification and produce matching board revisions.
+func (h *Handler) readRoutingBoardProjected(ctx context.Context, client *management.Client) (operations.RoutingBoard, error) {
+	if h.stateCoord != nil {
+		envelope, err := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) (operations.RoutingBoard, error) {
+			if state.ProviderSliceFailed || len(state.FailedProviderFamilies) > 0 {
+				return operations.RoutingBoard{}, errStateSliceUnavailable
+			}
+			familyEntries := make([][]management.ConfigAPIKey, len(providerConfigFamilies))
+			for idx, spec := range providerConfigFamilies {
+				familyEntries[idx] = state.ConfigFamilies[spec.Family]
+			}
+			return h.assembleRoutingBoard(
+				ctx,
+				state.RoutingSettings,
+				familyEntries,
+				nil,
+				state.OpenAICompat,
+				state.OpenAISliceFailed,
+				state.AuthFiles,
+				state.AuthFilesUnavailable,
+			), nil
+		})
+		if err == nil {
+			return envelope.Data, nil
+		}
+	}
+	return h.readRoutingBoard(ctx, client)
 }
 
 // @Summary Get routing board
@@ -267,7 +359,7 @@ func (h *Handler) getRouting(writer http.ResponseWriter, request *http.Request) 
 	if !ok {
 		return
 	}
-	board, err := h.readRoutingBoard(request.Context(), client)
+	board, err := h.readRoutingBoardProjected(request.Context(), client)
 	if err != nil {
 		writeCPAFacadeError(writer, err)
 		return
@@ -509,6 +601,10 @@ func (h *Handler) applyRoutingPlan(ctx context.Context, client *management.Clien
 
 	outcomeDetail := map[string]any{"paths": paths, "credentials": credentialNames}
 	outcome := operations.RoutingOutcome{IsComplete: isComplete, Results: results}
+	h.invalidateReadCachesForScopes()
+	if h.stateCoord != nil {
+		_ = h.stateCoord.RefreshNow(ctx)
+	}
 	if fresh, err := h.readRoutingBoard(ctx, client); err == nil {
 		outcome.Board = &fresh
 		outcomeDetail["revision"] = fresh.Revision
@@ -685,13 +781,29 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(request.Context(), ROUTING_MODELS_BUDGET)
-	defer cancel()
-	// Read RoutingSettings, every config API-key family, OpenAI-compatibility,
-	// and AuthFiles concurrently; cancel sibling reads immediately if
-	// RoutingSettings fails so a stalled provider read cannot delay the error.
-	fetchCtx, cancelFetch := context.WithCancel(ctx)
-	defer cancelFetch()
+	loadModels := func(loadCtx context.Context) (routingModelsDTO, error) {
+		ctx, cancel := context.WithTimeout(loadCtx, ROUTING_MODELS_BUDGET)
+		defer cancel()
+		return h.computeRoutingModels(ctx, client)
+	}
+	var (
+		result routingModelsDTO
+		err    error
+	)
+	if h.readCaches != nil {
+		key := h.readCacheStateKey()
+		result, err = h.readCaches.routingModels.GetOrLoad(request.Context(), key, h.readCacheTTL(5*time.Second), loadModels)
+	} else {
+		result, err = loadModels(request.Context())
+	}
+	if err != nil {
+		writeCPAFacadeError(writer, err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, result)
+}
+
+func (h *Handler) computeRoutingModels(ctx context.Context, client *management.Client) (routingModelsDTO, error) {
 	familyEntries := make([][]management.ConfigAPIKey, len(providerConfigFamilies))
 	familyErrs := make([]error, len(providerConfigFamilies))
 	var (
@@ -701,34 +813,70 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 		compatErr error
 		files     management.AuthFilesResponse
 		filesErr  error
-		fetchWG   sync.WaitGroup
 	)
-	fetchWG.Add(3 + len(providerConfigFamilies))
-	go func() {
-		defer fetchWG.Done()
-		settings, setErr = client.RoutingSettings(fetchCtx)
-		if setErr != nil {
-			cancelFetch()
+	usedCoordinator := false
+	if h.stateCoord != nil {
+		type coordSnapshot struct {
+			settings management.RoutingSettings
+			families [][]management.ConfigAPIKey
+			compat   []management.OpenAICompatibility
+			files    []management.AuthFile
 		}
-	}()
-	for idx, spec := range providerConfigFamilies {
-		go func(i int, fam management.ConfigKeyFamily) {
-			defer fetchWG.Done()
-			familyEntries[i], familyErrs[i] = client.EditableConfigAPIKeys(fetchCtx, fam)
-		}(idx, spec.Family)
+		if env, coordErr := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) (coordSnapshot, error) {
+			if state.ProviderSliceFailed || state.OpenAISliceFailed || state.AuthFilesUnavailable {
+				return coordSnapshot{}, errStateSliceUnavailable
+			}
+			fams := make([][]management.ConfigAPIKey, len(providerConfigFamilies))
+			for idx, spec := range providerConfigFamilies {
+				fams[idx] = state.ConfigFamilies[spec.Family]
+			}
+			return coordSnapshot{
+				settings: state.RoutingSettings,
+				families: fams,
+				compat:   state.OpenAICompat,
+				files:    management.CloneAuthFiles(state.AuthFiles),
+			}, nil
+		}); coordErr == nil {
+			settings = env.Data.settings
+			familyEntries = env.Data.families
+			compat = env.Data.compat
+			files = management.AuthFilesResponse{Files: env.Data.files}
+			usedCoordinator = true
+		}
 	}
-	go func() {
-		defer fetchWG.Done()
-		compat, compatErr = client.EditableOpenAICompatibility(fetchCtx)
-	}()
-	go func() {
-		defer fetchWG.Done()
-		files, filesErr = client.AuthFiles(fetchCtx)
-	}()
-	fetchWG.Wait()
+	if !usedCoordinator {
+		// Read RoutingSettings, every config API-key family, OpenAI-compatibility,
+		// and AuthFiles concurrently; cancel sibling reads immediately if
+		// RoutingSettings fails so a stalled provider read cannot delay the error.
+		fetchCtx, cancelFetch := context.WithCancel(ctx)
+		defer cancelFetch()
+		var fetchWG sync.WaitGroup
+		fetchWG.Add(3 + len(providerConfigFamilies))
+		go func() {
+			defer fetchWG.Done()
+			settings, setErr = client.RoutingSettings(fetchCtx)
+			if setErr != nil {
+				cancelFetch()
+			}
+		}()
+		for idx, spec := range providerConfigFamilies {
+			go func(i int, fam management.ConfigKeyFamily) {
+				defer fetchWG.Done()
+				familyEntries[i], familyErrs[i] = client.EditableConfigAPIKeys(fetchCtx, fam)
+			}(idx, spec.Family)
+		}
+		go func() {
+			defer fetchWG.Done()
+			compat, compatErr = client.EditableOpenAICompatibility(fetchCtx)
+		}()
+		go func() {
+			defer fetchWG.Done()
+			files, filesErr = client.AuthFiles(fetchCtx)
+		}()
+		fetchWG.Wait()
+	}
 	if setErr != nil {
-		writeCPAFacadeError(writer, setErr)
-		return
+		return routingModelsDTO{}, setErr
 	}
 	result := routingModelsDTO{Models: map[string][]string{}, Unknown: []string{}}
 	callable := func(names []string, prefix string, excluded []string) []string {
@@ -751,15 +899,54 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 		sort.Strings(ids)
 		return compactStrings(ids)
 	}
-	builtIn := map[string][]string{}
+	// Pre-fetch static model definitions across all needed provider families in parallel
+	// instead of calling CPA sequentially per family.
+	neededFamilies := map[string]struct{}{}
 	for idx, spec := range providerConfigFamilies {
 		entries, err := familyEntries[idx], familyErrs[idx]
 		if err != nil {
 			if management.IsMissingCapability(err) {
 				continue
 			}
-			writeCPAFacadeError(writer, err)
-			return
+			return routingModelsDTO{}, err
+		}
+		for _, entry := range entries {
+			if management.IsExcludedAll(entry.ExcludedModels) || len(entry.Models) > 0 {
+				continue
+			}
+			neededFamilies[string(spec.Family)] = struct{}{}
+		}
+	}
+	builtIn := map[string][]string{}
+	if len(neededFamilies) > 0 {
+		var builtInMu sync.Mutex
+		var builtInWG sync.WaitGroup
+		for family := range neededFamilies {
+			builtInWG.Add(1)
+			go func(fam string) {
+				defer builtInWG.Done()
+				definitions, err := client.StaticModelDefinitions(ctx, fam)
+				var ids []string
+				if err == nil {
+					ids = make([]string, 0, len(definitions))
+					for _, definition := range definitions {
+						ids = append(ids, definition.ID)
+					}
+				}
+				builtInMu.Lock()
+				builtIn[fam] = ids
+				builtInMu.Unlock()
+			}(family)
+		}
+		builtInWG.Wait()
+	}
+	for idx, spec := range providerConfigFamilies {
+		entries, err := familyEntries[idx], familyErrs[idx]
+		if err != nil {
+			if management.IsMissingCapability(err) {
+				continue
+			}
+			return routingModelsDTO{}, err
 		}
 		for index, entry := range entries {
 			key := operations.RoutingKey(operations.ROUTING_MEMBER_PROVIDER, fmt.Sprintf("%s%d", spec.IDPrefix, index))
@@ -773,15 +960,6 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 			}
 			if len(names) == 0 {
 				family := string(spec.Family)
-				if _, isRead := builtIn[family]; !isRead {
-					definitions, err := client.StaticModelDefinitions(ctx, family)
-					builtIn[family] = nil
-					if err == nil {
-						for _, definition := range definitions {
-							builtIn[family] = append(builtIn[family], definition.ID)
-						}
-					}
-				}
 				if builtIn[family] == nil {
 					result.Unknown = append(result.Unknown, key)
 					continue
@@ -792,8 +970,7 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 		}
 	}
 	if compatErr != nil {
-		writeCPAFacadeError(writer, compatErr)
-		return
+		return routingModelsDTO{}, compatErr
 	}
 	for index, entry := range compat {
 		key := operations.RoutingKey(operations.ROUTING_MEMBER_PROVIDER, fmt.Sprintf("%s%d", openAICompatIDPrefix, index))
@@ -812,12 +989,11 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 		result.Models[key] = callable(names, entry.Prefix, nil)
 	}
 	if filesErr != nil {
-		writeCPAFacadeError(writer, filesErr)
-		return
+		return routingModelsDTO{}, filesErr
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	slots := make(chan struct{}, 4)
+	slots := make(chan struct{}, 12)
 	for _, file := range files.Files {
 		if strings.TrimSpace(file.Name) == "" {
 			continue
@@ -859,7 +1035,7 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 	}
 	wg.Wait()
 	sort.Strings(result.Unknown)
-	writeJSON(writer, http.StatusOK, result)
+	return result, nil
 }
 
 func authModelIDs(models []management.AuthModel) []string {

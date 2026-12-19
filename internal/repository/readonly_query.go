@@ -155,13 +155,17 @@ type QueryTable struct {
 }
 
 func formatReadOnlyDSN(absolutePath string) string {
+	return formatReadOnlyDSNWithTimeout(absolutePath, 2000)
+}
+
+func formatReadOnlyDSNWithTimeout(absolutePath string, busyTimeoutMS int) string {
 	// A Windows drive must be part of the URI path, never its authority; otherwise
 	// SQLite treats the drive letter as a remote host instead of opening the local file.
 	if !strings.HasPrefix(absolutePath, "/") {
 		absolutePath = "/" + absolutePath
 	}
 	location := (&url.URL{Scheme: "file", Path: absolutePath}).String()
-	return location + "?mode=ro&_pragma=busy_timeout(2000)&_pragma=query_only(1)"
+	return fmt.Sprintf("%s?mode=ro&_pragma=busy_timeout(%d)&_pragma=query_only(1)", location, busyTimeoutMS)
 }
 
 // readOnlyPool opens, once, the connection pool operator queries run on.

@@ -21,7 +21,7 @@ External MCP clients → MCP adapter → the same capability executor
 | --- | --- |
 | Composition | [`internal/app`](../../internal/app): startup, services and background lifetimes |
 | HTTP boundary | [`internal/api`](../../internal/api): authentication, DTOs, routes and audit admission |
-| Projected state & SSE | [`internal/statecoord`](../../internal/statecoord): in-memory hot projection, 250ms write-behind coalescing and `/api/events` reconciliation |
+| Projected state & SSE | [`internal/statecoord`](../../internal/statecoord): in-memory hot projection, 250ms write-behind coalescing and multiplexed `/api/events` live stream (`state_sync`, `sync_error`, `usage`, `updates`) |
 | Business operations | [`internal/operations`](../../internal/operations): shared console/Agent behavior |
 | CPA integration | [`internal/cpa`](../../internal/cpa): discovery, management and inference clients |
 | Persistence | [`internal/repository`](../../internal/repository), [`migrations`](../../migrations): transactions, retention and schema |
@@ -51,7 +51,12 @@ exactly one place - the entry a CPAMC-native plugin page reads (see
 [Trusted plugin pages](#trusted-plugin-pages)) - and withdraws it when the session ends.
 
 Facade responses are handwritten allowlists. Default credential reads return
-masks and keyed-HMAC identities. Dedicated editing/reveal/export paths can expose
+masks and keyed-HMAC identities. Authenticated non-demo console HTML responses
+(`Cache-Control: no-store`, skipped in demo mode) may embed a bounded initial
+bootstrap snapshot limited strictly to those same handwritten allowlisted `/api`
+DTOs (preferences, health, plugins, updates, repository metadata, pricing
+attention, identity directory, and landing-route auth-file/quota projections).
+Dedicated editing/reveal/export paths can expose
 only their intended credential material after the required audit succeeds; their
 caches must not answer ordinary masked reads. Never echo a submitted secret.
 Management keys, OAuth tokens and TLS private keys remain outside ordinary responses,
@@ -244,11 +249,14 @@ in [Updates](../operate/updates.md#console-updates), publication in [Releasing](
 
 ## State and request lifetimes
 
-One OMC replica owns each data directory. The normal SQLite pool serializes access;
-maintenance takes a write gate so ingestion waits instead of failing. Separate bounded
-read-only query and maintenance connections do not authorize a second application
-replica. Migrations run forward and back up the WAL-backed database consistently;
-audit events and price versions are append-only. See the [SQLite runbook](../ops/sqlite-operations.md).
+One OMC replica owns each data directory. The normal SQLite writer pool serializes writes;
+a bounded concurrent read-only SQLite WAL pool (`ReadSQL`, `mode=ro`, `query_only=1`) serves
+hot read-only queries (`usage_facts`, `usage_events`, `usage_trends`, `audit`, `quota`,
+`preferences`) in parallel without competing with ingestion writes, while maintenance takes
+the write gate so ingestion waits instead of failing. Separate bounded read-only query and
+maintenance connections do not authorize a second application replica. Migrations run forward
+and back up the WAL-backed database consistently; audit events and price versions are
+append-only. See the [SQLite runbook](../ops/sqlite-operations.md).
 
 Discovery binds resources by stable, family-scoped evidence, not list positions or
 key masks. Missing or rotated credentials must not rewrite historical attribution.
@@ -261,6 +269,19 @@ failed background flush attempts to reload CPA's authoritative state (marking th
 unready for lazy re-fetch if CPA is unreachable) and broadcasts a secret-scrubbed
 `sync_error` frame on `/api/events` while recording the deferred audit outcome.
 [CPA integration](../cpa-v8-compat.md) explains adoption and legacy-layout handling.
+
+High-frequency read endpoints (`healthz`, `plugins`, `overview`, `identity-directory`,
+`auth-files`, `quota`, `routing/models`) share generation-invalidated singleflight short-TTL
+read caches (`internal/api/read_cache.go`), while `routing` and `logs/status` project directly
+from `StateCoordinator` memory. For authenticated non-demo HTML navigations, the SPA handler
+(`internal/api/spa_bootstrap.go`) embeds a strictly secret-free bootstrap snapshot
+(`window.__OMCPA_BOOTSTRAP__`, consumed and deleted once before React mounts) alongside
+per-route `<link rel="modulepreload">` hints from `dist/assets/boot-manifest.json`; plaintext
+keys, OAuth tokens, and credential editors never enter bootstrap payloads, read caches, or the
+browser's `content-visibility: hidden` route slot pool (`HOT_ACTIVITY_ROUTES`), which freezes
+React Router's `UNSAFE_DataRouterStateContext`, `UNSAFE_LocationContext`, and
+`UNSAFE_RouteContext` on inactive slots so hidden views perform zero re-renders during
+intra-session navigation.
 
 [Quota auto-pause](../features/quota.md#auto-pause) evaluates account-level quota
 headers from committed usage events. Traffic without usable headers can trigger a

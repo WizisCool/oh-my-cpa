@@ -770,11 +770,35 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
     }
   };
 
+  const usageSignals: string[] = [];
+  const usageStates: string[] = [];
+  const unsubUsage = channel.subscribeSignal('usage', {
+    onSignal: (sig) => usageSignals.push(sig),
+    onState: (s) => usageStates.push(s),
+  });
+
+  // A ready frame without an affirmative `channels` declaration (e.g. older server after rollback)
+  // must keep multiplexed usage subscribers unavailable so fallback polling stays active.
   emitFrame('ready', { type: 'ready', version: 1 });
   assert.equal(channel.getState(), 'live');
+  assert.equal(channel.getSignalState('usage'), 'unavailable');
+  assert.deepEqual(usageSignals, []);
   assert.equal(received.length, 1);
   await reconcileStateSyncEvent(queryClient, received[0]!, tracker);
   assert.equal(tracker.lastVersion, 1);
+
+  // Affirmative channel advertisement activates usage signals even when state broker is unavailable.
+  const lateStateStatuses: string[] = [];
+  const unsubStateProbe = channel.subscribe({
+    onEvent: () => undefined,
+    onState: (s) => lateStateStatuses.push(s),
+  });
+  emitFrame('ready', { type: 'ready', version: 1, channels: { state: false, usage: true, updates: true } });
+  assert.equal(channel.getSignalState('usage'), 'live');
+  assert.deepEqual(usageSignals, ['ready']);
+  assert.equal(lateStateStatuses.at(-1), 'unavailable');
+  unsubStateProbe();
+  unsubUsage();
 
   // Seed optimistic provider state (disabled: false) that upstream will reject via sync_error.
   queryClient.setQueryData(QUERY_KEYS.providers(false), {

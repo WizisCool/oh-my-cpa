@@ -191,7 +191,7 @@ func (r *Repository) GetLatestQuotaSnapshots(ctx context.Context, authIndexes []
 		WHERE rn = 1
 	`, placeholders)
 
-	rows, err := r.SQL().QueryContext(ctx, query, args...)
+	rows, err := r.ReadSQL().QueryContext(ctx, query, args...)
 	if err != nil {
 		return result, fmt.Errorf("query latest snapshots: %w", err)
 	}

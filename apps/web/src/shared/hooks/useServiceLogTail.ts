@@ -1,5 +1,6 @@
 import React from 'react';
 import { api, describeError } from '../api/client';
+import { useIsRoutePollingActive } from '../performance/routeContract';
 import type { ServiceLogPage, ServiceLogRecord } from '../types/logs';
 import { LOG_POLL_INTERVAL_MS } from './useLogTail';
 
@@ -34,6 +35,7 @@ export interface ServiceLogTail {
  * discarded and replaced by a fresh read rather than merged.
  */
 export function useServiceLogTail(enabled: boolean): ServiceLogTail {
+  const isPollingActive = useIsRoutePollingActive();
   const [records, setRecords] = React.useState<ServiceLogRecord[]>([]);
   const [phase, setPhase] = React.useState<ServiceLogPhase>('pending');
   const [hasGap, setHasGap] = React.useState(false);
@@ -106,14 +108,25 @@ export function useServiceLogTail(enabled: boolean): ServiceLogTail {
     if (enabled) reload();
   }, [enabled, reload]);
 
+  const wasPollingActiveRef = React.useRef(isPollingActive);
   React.useEffect(() => {
-    if (!enabled || paused || phase === 'off') return;
+    const resumed = isPollingActive && !wasPollingActiveRef.current;
+    wasPollingActiveRef.current = isPollingActive;
+    if (!resumed || !enabled || paused || phase !== 'live') return undefined;
+    const timer = window.setTimeout(() => {
+      void fetchPage(false);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [isPollingActive, enabled, paused, phase, fetchPage]);
+
+  React.useEffect(() => {
+    if (!enabled || paused || phase === 'off' || !isPollingActive) return;
     const tick = window.setInterval(() => {
       if (document.hidden) return;
       void fetchPage(false);
     }, LOG_POLL_INTERVAL_MS);
     return () => window.clearInterval(tick);
-  }, [enabled, paused, phase, fetchPage]);
+  }, [enabled, paused, phase, isPollingActive, fetchPage]);
 
   return {
     records,

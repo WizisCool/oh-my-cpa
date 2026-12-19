@@ -51,6 +51,9 @@ import { useScrollSmoothing } from './shared/hooks/useScrollSmoothing';
 import { MotionPreferenceSync, MotionProvider } from './shared/hooks/useReducedMotionPreference';
 import { useConsoleFonts } from './shared/hooks/useFonts';
 import { DEFAULT_SWR_STALE_TIME_MS } from './shared/api/queryKeys';
+import { hydrateBootstrapCache } from './shared/api/bootstrap';
+import { currentConsolePathname, prefetchLandingRouteData, preloadBootChunks, warmRouteIntent } from './routePreload';
+import { getTimeZone } from './shared/utils/time';
 import { useEventSource } from './shared/hooks/useEventSource';
 import { consumeStandaloneRoute } from './shared/utils/reloadRecovery';
 
@@ -60,12 +63,23 @@ const queryClient = new QueryClient({
       // 30s SWR window delivers 0ms cached route/tab switches while background SSE
       // events (/api/events) push immediate invalidations on server-side mutations.
       staleTime: DEFAULT_SWR_STALE_TIME_MS,
-      gcTime: 5 * 60_000,
+      gcTime: 15 * 60_000,
       retry: 1,
       refetchOnWindowFocus: false,
     },
   },
 });
+
+// Synchronously seed preferences, timezone, health, plugins, updates, repository, pricing
+// attention, and identity directory from the server-embedded secret-free HTML bootstrap snapshot,
+// then kick off landing-route chunks and read-only telemetry before React mounts.
+if (hydrateBootstrapCache(queryClient)) {
+  const pathname = currentConsolePathname();
+  const search = typeof window !== 'undefined' ? window.location.search : '';
+  preloadBootChunks(pathname);
+  prefetchLandingRouteData(queryClient, pathname, search);
+  warmRouteIntent(pathname, { queryClient, pathname, search, timeZone: getTimeZone() });
+}
 
 export const App: React.FC = () => (
   <QueryClientProvider client={queryClient}>

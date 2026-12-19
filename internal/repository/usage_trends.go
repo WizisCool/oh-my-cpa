@@ -41,7 +41,7 @@ type UsageTelemetrySample struct {
 // ReadUsageTelemetry streams the retained request records on the same civil
 // grid and with the same dimension predicates as the permanent fact read.
 func (r *Repository) ReadUsageTelemetry(ctx context.Context, query UsageFactQuery, group UsageDimension, mode TpsCalculationMode, visit func(UsageTelemetrySample)) error {
-	return readUsageTelemetryWithQuerier(ctx, r.SQL(), query, group, mode, nil, visit)
+	return readUsageTelemetryWithQuerier(ctx, r.ReadSQL(), query, group, mode, nil, visit)
 }
 
 // ReadTrendsTelemetrySnapshot reads the retention horizon, any pre-horizon
@@ -61,7 +61,7 @@ func (r *Repository) ReadTrendsTelemetrySnapshot(
 	if r == nil || r.SQL() == nil {
 		return 0, facts, nil, fmt.Errorf("repository is not initialized")
 	}
-	tx, err := r.SQL().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := r.ReadSQL().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, facts, nil, fmt.Errorf("begin telemetry read snapshot: %w", err)
 	}
@@ -282,7 +282,7 @@ type QuotaTrendBatchFacts struct {
 // ReadQuotaTrendUsage attributes retained request records by completion time
 // and actual served model, matching the quota calibration's scope and clock.
 func (r *Repository) ReadQuotaTrendUsage(ctx context.Context, instanceID, authIndex string, fromMS, toMS, retentionStartMS int64, visit func(completedMS int64, model string, measures UsageMeasures)) error {
-	return readQuotaTrendUsageWithQuerier(ctx, r.SQL(), instanceID, authIndex, fromMS, toMS, retentionStartMS, func(_, completedMS int64, model string, measures UsageMeasures) {
+	return readQuotaTrendUsageWithQuerier(ctx, r.ReadSQL(), instanceID, authIndex, fromMS, toMS, retentionStartMS, func(_, completedMS int64, model string, measures UsageMeasures) {
 		visit(completedMS, model, measures)
 	})
 }
@@ -303,7 +303,7 @@ func (r *Repository) ReadQuotaTrendBatch(
 	if r == nil || r.SQL() == nil {
 		return result, fmt.Errorf("repository is not initialized")
 	}
-	tx, err := r.SQL().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := r.ReadSQL().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, fmt.Errorf("begin quota trend batch snapshot: %w", err)
 	}
@@ -397,7 +397,7 @@ func (r *Repository) ReadQuotaTrendPhysical(ctx context.Context, instanceID, aut
 		return 0, facts, nil, fmt.Errorf("repository is not initialized")
 	}
 	authIndex = strings.TrimSpace(authIndex)
-	tx, err := r.SQL().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := r.ReadSQL().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, facts, nil, fmt.Errorf("begin quota physical read snapshot: %w", err)
 	}

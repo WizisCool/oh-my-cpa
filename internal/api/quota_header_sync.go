@@ -300,7 +300,11 @@ func (h *Handler) applyHeaderQuotaSignal(
 // immediately; subsequent bursts coalesce into one trailing notification after
 // quotaHeaderStateSyncMinInterval.
 func (h *Handler) publishQuotaHeaderStateSync() {
-	if h == nil || h.stateCoord == nil {
+	if h == nil {
+		return
+	}
+	h.invalidateReadCachesForScopes("management-quota")
+	if h.stateCoord == nil {
 		return
 	}
 	now := time.Now()

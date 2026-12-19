@@ -91,9 +91,11 @@ export function useConfigDraft() {
     staleTime: 60000,
   });
 
-  const [rawYaml, setRawYaml] = React.useState<string>('');
-  const [serverYaml, setServerYaml] = React.useState<string>('');
-  const [serverRevision, setServerRevision] = React.useState<string>('');
+  const initialYaml = configQuery.data?.safe_yaml ?? '';
+  const initialRevision = configQuery.data?.revision || '';
+  const [rawYaml, setRawYaml] = React.useState<string>(() => initialYaml);
+  const [serverYaml, setServerYaml] = React.useState<string>(() => initialYaml);
+  const [serverRevision, setServerRevision] = React.useState<string>(() => initialRevision);
   const [saveReview, setSaveReview] = React.useState<ConfigSaveReview | null>(null);
   const [conflictState, setConflictState] = React.useState<{ currentRevision: string } | null>(null);
   const [stringMapDrafts, setStringMapDrafts] = React.useState<Record<string, StringMapDraftState>>({});
@@ -109,9 +111,17 @@ export function useConfigDraft() {
 
   const docRef = React.useRef<Document | null>(null);
   const serverDocRef = React.useRef<Document | null>(null);
-  const rawYamlRef = React.useRef('');
-  const serverYamlRef = React.useRef('');
-  const serverRevisionRef = React.useRef('');
+  const didInitDocsRef = React.useRef(false);
+  if (!didInitDocsRef.current) {
+    didInitDocsRef.current = true;
+    if (initialYaml) {
+      docRef.current = parseDraft(initialYaml);
+      serverDocRef.current = parseDraft(initialYaml);
+    }
+  }
+  const rawYamlRef = React.useRef(initialYaml);
+  const serverYamlRef = React.useRef(initialYaml);
+  const serverRevisionRef = React.useRef(initialRevision);
   const stringMapIssuesRef = React.useRef<Record<string, StringMapValidationIssue>>({});
   const patternRulesIssuesRef = React.useRef<Record<string, PatternRulesValidationIssue>>({});
   const serverIdIssuesRef = React.useRef<Record<string, ServerIdValidationIssue>>({});
@@ -389,12 +399,21 @@ export function useConfigDraft() {
 
   React.useEffect(() => {
     if (viewMode !== 'visual' || configQuery.data?.safe_yaml === undefined) return;
+    const nextRevision = configQuery.data.revision || '';
+    if (
+      configQuery.data.safe_yaml === serverYamlRef.current
+      && nextRevision === serverRevisionRef.current
+      && docRef.current !== null
+      && serverDocRef.current !== null
+    ) {
+      return;
+    }
     // A refetch or an invalidation must never overwrite a draft the operator is
     // still writing: the draft's own edits are carried over onto the document
     // that arrived, and only a draft without edits is replaced by it.
     adoptBaseline(
       configQuery.data.safe_yaml,
-      configQuery.data.revision || '',
+      nextRevision,
       serverDocRef.current,
       rawYamlRef.current !== serverYamlRef.current
         || Object.keys(stringMapIssuesRef.current).length > 0

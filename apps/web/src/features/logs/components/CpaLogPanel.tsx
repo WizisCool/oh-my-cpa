@@ -24,6 +24,7 @@ import type { ColumnsType } from '@/shared/components/common/DataTable';
 import { api, apiErrorCode, ApiError, describeError } from '../../../shared/api/client';
 import { useT } from '../../../shared/i18n';
 import { useLogTail } from '../../../shared/hooks/useLogTail';
+import { useIsRouteActive } from '../../../shared/performance/routeContract';
 import { usePreference } from '../../../shared/hooks/usePreference';
 import { useIsPhoneViewport } from '../../../shared/hooks/useIsPhoneViewport';
 import { PhoneRow } from '../../../shared/components/common/PhoneRow';
@@ -285,7 +286,12 @@ export const CpaLogPanel: React.FC = () => {
   // level - and a count on the button says when something out of sight is narrowing the list.
   const [isFiltersOpen, setIsFiltersOpen] = React.useState(false);
   const activeFilterCount = (filters.statusClass === 'all' ? 0 : 1) + (filters.methods.length > 0 ? 1 : 0) + (filters.paths.length > 0 ? 1 : 0);
+  const isRouteActive = useIsRouteActive();
   const [isFullscreen, setIsFullscreen] = React.useState(false);
+  React.useEffect(() => {
+    if (!isRouteActive) setIsFullscreen(false);
+  }, [isRouteActive]);
+  const isFullscreenActive = isFullscreen && isRouteActive;
   const panelRef = React.useRef<HTMLElement>(null);
   // The panel renders into a host element that is moved between its place in the page and
   // the document body. A routed page sits inside a transformed container, which would
@@ -294,11 +300,11 @@ export const CpaLogPanel: React.FC = () => {
   const [panelHost] = React.useState(() => document.createElement('div'));
   const slotRef = React.useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
-    (isFullscreen ? document.body : slotRef.current)?.appendChild(panelHost);
+    (isFullscreenActive ? document.body : slotRef.current)?.appendChild(panelHost);
     return () => panelHost.remove();
-  }, [isFullscreen, panelHost]);
+  }, [isFullscreenActive, panelHost]);
   React.useEffect(() => {
-    if (!isFullscreen) return undefined;
+    if (!isFullscreenActive) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
       const hasOpenOverlay = document.querySelector(OPEN_OVERLAY_SELECTOR) !== null;
       if (shouldExitLogFullscreen(event.key, event.defaultPrevented, hasOpenOverlay)) setIsFullscreen(false);
@@ -308,7 +314,7 @@ export const CpaLogPanel: React.FC = () => {
     // the reader is looking at rather than on the navigation underneath.
     if (!panelRef.current?.contains(document.activeElement)) panelRef.current?.focus();
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isFullscreen]);
+  }, [isFullscreenActive]);
 
   const truncate = useMutation({
     mutationFn: api.clearLogs,
@@ -384,7 +390,7 @@ export const CpaLogPanel: React.FC = () => {
         <section
           ref={panelRef}
           tabIndex={-1}
-          className={`${styles.panel}${isFullscreen ? ` ${styles['panel-fullscreen']}` : ''}`}
+          className={`${styles.panel}${isFullscreenActive ? ` ${styles['panel-fullscreen']}` : ''}`}
         >
           <Toolbar variant="ruled" className="logs-toolbar">
             {isTail && (
@@ -445,11 +451,11 @@ export const CpaLogPanel: React.FC = () => {
                 {isTail && (
                   <LogWrapButton isWrapped={isWrapped} onClick={() => patchFilters({ wrapLines: !isWrapped })} />
                 )}
-                <Tooltip title={isFullscreen ? t('logs.fullscreen_exit') : t('logs.fullscreen')}>
+                <Tooltip title={isFullscreenActive ? t('logs.fullscreen_exit') : t('logs.fullscreen')}>
                   <Button
-                    icon={isFullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
-                    aria-pressed={isFullscreen}
-                    aria-label={isFullscreen ? t('logs.fullscreen_exit') : t('logs.fullscreen')}
+                    icon={isFullscreenActive ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+                    aria-pressed={isFullscreenActive}
+                    aria-label={isFullscreenActive ? t('logs.fullscreen_exit') : t('logs.fullscreen')}
                     onClick={() => setIsFullscreen(!isFullscreen)}
                   />
                 </Tooltip>

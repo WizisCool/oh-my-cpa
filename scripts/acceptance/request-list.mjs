@@ -52,8 +52,9 @@ export async function runRequestListAcceptance({ appURL, page, check }) {
     await skewedPage.close();
   }
 
-  // Returning through SPA navigation reuses the catalog while a fresh real server
-  // read is held. Request identities must remain resolved throughout that read.
+  // Returning through SPA navigation reuses the cached view and identity catalog
+  // immediately; an explicit catalog refresh while held must also keep request
+  // identities resolved throughout that read.
   await page.waitForFunction(() => document.querySelectorAll('.request-row .req-badge-unresolved').length === 0);
   await page.locator('[data-route-path="/logs"]').first().click();
   await page.locator('.logs-page .logs-toolbar').waitFor({ state: 'visible', timeout: 15_000 });
@@ -67,10 +68,17 @@ export async function runRequestListAcceptance({ appURL, page, check }) {
   await page.route('**/api/v1/management/identity-directory', holdCatalog);
   try {
     await page.locator('[data-route-path="/usage/events"]').first().click();
-    await catalogRead;
     await page.locator('.request-row').first().waitFor({ state: 'visible', timeout: 15_000 });
+    const returnUnresolved = await page.locator('.request-row .req-badge-unresolved').count();
+    check('returning to request records keeps cached provider identities immediately', returnUnresolved === 0, `unconfirmed rows=${returnUnresolved}`);
+    const catalogResponse = page.waitForResponse('**/api/v1/management/identity-directory', { timeout: 15_000 });
+    await page.locator('header.app-header button[aria-label="刷新全部"], header.app-header button[aria-label="Refresh all"]').first().click();
+    await catalogRead;
     const unresolvedCount = await page.locator('.request-row .req-badge-unresolved').count();
     check('returning to request records keeps cached provider identities during a catalog refresh', unresolvedCount === 0, `unconfirmed rows=${unresolvedCount}`);
+    releaseCatalog();
+    await catalogResponse;
+    await page.mouse.move(4, 4);
   } finally {
     releaseCatalog();
     await page.unroute('**/api/v1/management/identity-directory', holdCatalog);

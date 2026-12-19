@@ -1,5 +1,7 @@
 import { getAppConfig } from '../types/config';
-import { createLiveChannel, createPageActivityMonitor, type ChannelDeps, type LiveChannelState } from './liveChannel';
+import { isDemoMode } from '../types/demoMode';
+import { createLiveChannel, type ChannelDeps, type LiveChannelState } from './liveChannel';
+import { stateLiveChannel } from './stateLive';
 import { registerTestResetter } from '../utils/testReset';
 
 /**
@@ -47,18 +49,22 @@ registerTestResetter(() => {
   sharedChannel = null;
 });
 
-/** The tab's one channel, created on first use. */
+/**
+ * The tab's one update-signal channel, multiplexed onto `/api/events` so the browser
+ * never opens a redundant persistent EventSource stream.
+ */
 export function systemLiveChannel() {
   if (!sharedChannel) {
-    const activity = createPageActivityMonitor();
-    sharedChannel = createUpdateLiveChannel({
-      createSource: (url) => new EventSource(url, { withCredentials: true }),
-      url: systemLiveURL,
-      isVisible: activity.isActive,
-      onVisibilityChange: activity.subscribe,
-      setTimer: (handler, ms) => window.setTimeout(handler, ms),
-      clearTimer: (timer) => window.clearTimeout(timer as number),
-    });
+    sharedChannel = {
+      subscribe(listener: Listener) {
+        if (isDemoMode()) {
+          listener.onState?.('unavailable');
+          return () => undefined;
+        }
+        return stateLiveChannel('/api/events').subscribeSignal('updates', listener);
+      },
+      getState: () => (isDemoMode() ? 'unavailable' : stateLiveChannel('/api/events').getSignalState('updates')),
+    };
   }
   return sharedChannel;
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/release"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
 // ReleaseManager is the release-observation surface the system page reads. It is an
@@ -315,8 +316,38 @@ func (h *Handler) getSystemInfo(writer http.ResponseWriter, request *http.Reques
 	})
 	run(func() { cpaServerID = gatewayServerID(ctx, gateway.client) })
 	run(func() { dto.CPA = gateway.healthDTO(ctx) })
-	run(func() { plugins = gatewayPluginCount(ctx, gateway.client) })
-	run(func() { providers = gatewayProviderCount(ctx, gateway.client) })
+	run(func() {
+		if gateway.client != nil {
+			if snap, err := h.loadPluginsSnapshotWithClient(ctx, gateway.client); err == nil {
+				count := snap.Total
+				plugins = &count
+				return
+			}
+		}
+		plugins = gatewayPluginCount(ctx, gateway.client)
+	})
+	run(func() {
+		if h.stateCoord != nil && gateway.client != nil {
+			if env, err := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) (*int, error) {
+				total, anyRead := 0, false
+				for _, spec := range providerConfigFamilies {
+					if state.FailedProviderFamilies[spec.Family] {
+						continue
+					}
+					total += len(state.ConfigFamilies[spec.Family])
+					anyRead = true
+				}
+				if !anyRead {
+					return nil, nil
+				}
+				return &total, nil
+			}); err == nil && env.Data != nil {
+				providers = env.Data
+				return
+			}
+		}
+		providers = gatewayProviderCount(ctx, gateway.client)
+	})
 	run(func() { dto.Database = h.databaseDTO(ctx) })
 	run(func() { dto.Collector = h.collectorDTO(ctx) })
 	run(func() { volumes = h.localDataVolumesDTO(ctx) })

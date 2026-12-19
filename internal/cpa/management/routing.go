@@ -54,12 +54,8 @@ func RoutingSettingKeys() []string {
 	return keys
 }
 
-// RoutingSettings reads the routing settings from the v8 configuration view.
-func (c *Client) RoutingSettings(ctx context.Context) (RoutingSettings, error) {
-	view, _, err := c.ConfigView(ctx)
-	if err != nil {
-		return RoutingSettings{}, err
-	}
+// RoutingSettingsFromView extracts routing settings from an already-fetched v8 config view.
+func RoutingSettingsFromView(view map[string]any) RoutingSettings {
 	read := func(path []string) any {
 		value, _ := ValueAt(view, path)
 		return value
@@ -79,7 +75,16 @@ func (c *Client) RoutingSettings(ctx context.Context) (RoutingSettings, error) {
 	if settings.Strategy == "" {
 		settings.Strategy = knownScalars["routing_strategy"].Default.(string)
 	}
-	return settings, nil
+	return settings
+}
+
+// RoutingSettings reads the routing settings from the v8 configuration view.
+func (c *Client) RoutingSettings(ctx context.Context) (RoutingSettings, error) {
+	view, _, err := c.ConfigView(ctx)
+	if err != nil {
+		return RoutingSettings{}, err
+	}
+	return RoutingSettingsFromView(view), nil
 }
 
 // ErrInvalidSessionAffinitySelector reports a missing or conflicting selector

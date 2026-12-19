@@ -211,7 +211,7 @@ func (r *Repository) GetPreference(ctx context.Context, key string) (string, boo
 		return "", false, errors.New("repository is not initialized")
 	}
 	var value string
-	err := r.SQL().QueryRowContext(ctx,
+	err := r.ReadSQL().QueryRowContext(ctx,
 		`SELECT pref_value FROM ui_preferences WHERE pref_key = ?`, key).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
@@ -227,7 +227,7 @@ func (r *Repository) ListPreferences(ctx context.Context) (map[string]string, er
 	if r == nil || r.SQL() == nil {
 		return nil, errors.New("repository is not initialized")
 	}
-	rows, err := r.SQL().QueryContext(ctx, `SELECT pref_key, pref_value FROM ui_preferences`)
+	rows, err := r.ReadSQL().QueryContext(ctx, `SELECT pref_key, pref_value FROM ui_preferences`)
 	if err != nil {
 		return nil, fmt.Errorf("list preferences: %w", err)
 	}

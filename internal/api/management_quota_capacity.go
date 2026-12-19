@@ -54,13 +54,23 @@ func (h *Handler) resolveCurrentCycleUsage(
 // Native quota readings stay authoritative; recorded usage and estimated full
 // window capacity are attached at read time without mutating shared window slices.
 func (h *Handler) attachQuotaCapacity(ctx context.Context, observation *quota.NormalizedQuota, nowMS int64) {
+	h.attachQuotaCapacityWithCycles(ctx, observation, nowMS, nil, false)
+}
+
+func (h *Handler) attachQuotaCapacityWithCycles(
+	ctx context.Context,
+	observation *quota.NormalizedQuota,
+	nowMS int64,
+	preloadedCycles map[string][]quota.CycleCalibration,
+	hasPreloaded bool,
+) {
 	if h.repo == nil || observation == nil {
 		return
 	}
 	observation.Windows = slices.Clone(observation.Windows)
-	var cycles map[string][]quota.CycleCalibration
+	cycles := preloadedCycles
 	var cyclesErr error
-	hasLoadedCycles := false
+	hasLoadedCycles := hasPreloaded
 	loadCycles := func() bool {
 		if !hasLoadedCycles {
 			cycles, cyclesErr = h.repo.LoadCapacityCycles(ctx, observation.AuthIndex)

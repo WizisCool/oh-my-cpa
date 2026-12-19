@@ -865,7 +865,7 @@ func (r *Repository) QueryUsageFacts(ctx context.Context, query UsageFactQuery) 
 	if r == nil || r.SQL() == nil {
 		return result, errors.New("repository is not initialized")
 	}
-	tx, err := r.SQL().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := r.ReadSQL().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, fmt.Errorf("begin usage facts read snapshot: %w", err)
 	}
@@ -880,7 +880,7 @@ func (r *Repository) QueryUsageFactsSnapshot(ctx context.Context, fn func(queryF
 	if r == nil || r.SQL() == nil {
 		return errors.New("repository is not initialized")
 	}
-	tx, err := r.SQL().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := r.ReadSQL().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return fmt.Errorf("begin usage facts read snapshot: %w", err)
 	}
