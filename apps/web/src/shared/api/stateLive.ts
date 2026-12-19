@@ -244,13 +244,32 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
     updates: new Set(),
   };
   let source: MinimalEventSource | null = null;
+  let openGeneration = 0;
+  let openedWithUsage: boolean | null = null;
   let state: LiveChannelState = 'connecting';
   let channelSupport: StateLiveChannelsInfo | null = null;
   let retryTimer: unknown = null;
+  let channelRetryTimer: unknown = null;
   let detachVisibility: (() => void) | null = null;
 
   const totalSubscribers = () =>
     listeners.size + signalListeners.usage.size + signalListeners.updates.size;
+
+  const wantsUsageChannel = () => signalListeners.usage.size > 0;
+
+  const buildEventSourceURL = (includeUsage: boolean): string => {
+    const base = deps.url();
+    if (includeUsage) return base;
+    const sep = base.includes('?') ? '&' : '?';
+    return `${base}${sep}usage=0`;
+  };
+
+  const clearChannelRetryTimer = () => {
+    if (channelRetryTimer !== null) {
+      deps.clearTimer(channelRetryTimer);
+      channelRetryTimer = null;
+    }
+  };
 
   const effectiveStateListenerState = (): LiveChannelState => {
     if (state === 'live' && channelSupport && channelSupport.state === false) {
@@ -285,19 +304,45 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   };
 
   const close = () => {
+    clearChannelRetryTimer();
     if (retryTimer !== null) {
       deps.clearTimer(retryTimer);
       retryTimer = null;
     }
     if (source) {
+      openGeneration += 1;
       source.close();
       source = null;
     }
+    openedWithUsage = null;
   };
 
-  const bindEventType = (opened: MinimalEventSource, eventType: StateLiveEventType) => {
+  const scheduleRefusedChannelRetry = () => {
+    // When a multiplexed server explicitly refused a requested channel (e.g. due to
+    // transient subscriber cap) while admitting another channel on the same stream,
+    // reconnect periodically so the refused channel can recover once capacity frees.
+    const refusedActiveState =
+      listeners.size > 0 && channelSupport?.state === false;
+    const refusedActiveUsage =
+      signalListeners.usage.size > 0 && openedWithUsage === true && channelSupport?.usage === false;
+    const refusedActiveUpdates =
+      signalListeners.updates.size > 0 && channelSupport?.updates === false;
+    if (!refusedActiveState && !refusedActiveUsage && !refusedActiveUpdates) {
+      clearChannelRetryTimer();
+      return;
+    }
+    if (channelRetryTimer !== null || !deps.isVisible()) return;
+    channelRetryTimer = deps.setTimer(() => {
+      channelRetryTimer = null;
+      if (totalSubscribers() === 0 || !deps.isVisible()) return;
+      close();
+      open();
+    }, UNAVAILABLE_RETRY_MS);
+  };
+
+  const bindEventType = (opened: MinimalEventSource, gen: number, eventType: StateLiveEventType) => {
     opened.addEventListener(eventType, (rawEvent) => {
-      if (source !== opened) return;
+      if (source !== opened || openGeneration !== gen) return;
       const dataField = rawEvent && typeof rawEvent === 'object' && 'data' in rawEvent
         ? (rawEvent as MessageEvent<string>).data
         : '{}';
@@ -314,6 +359,7 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
             if (sigState === 'live') listener.onSignal('ready');
           }
         }
+        scheduleRefusedChannelRetry();
       }
       if (parsed) {
         emit(parsed);
@@ -321,9 +367,9 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
     });
   };
 
-  const bindSignalType = (opened: MinimalEventSource, name: MultiplexedSignalName) => {
+  const bindSignalType = (opened: MinimalEventSource, gen: number, name: MultiplexedSignalName) => {
     opened.addEventListener(name, () => {
-      if (source !== opened) return;
+      if (source !== opened || openGeneration !== gen) return;
       for (const listener of signalListeners[name]) listener.onSignal(name);
     });
   };
@@ -331,9 +377,11 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   const open = () => {
     if (source || retryTimer !== null || totalSubscribers() === 0 || !deps.isVisible()) return;
     setState('connecting');
+    const includeUsage = wantsUsageChannel();
+    const gen = ++openGeneration;
     let opened: MinimalEventSource;
     try {
-      opened = deps.createSource(deps.url());
+      opened = deps.createSource(buildEventSourceURL(includeUsage));
     } catch {
       setState('unavailable');
       retryTimer = deps.setTimer(() => {
@@ -343,15 +391,18 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
       return;
     }
     source = opened;
-    bindEventType(opened, 'ready');
-    bindEventType(opened, 'state_sync');
-    bindEventType(opened, 'sync_error');
-    bindSignalType(opened, 'usage');
-    bindSignalType(opened, 'updates');
+    openedWithUsage = includeUsage;
+    bindEventType(opened, gen, 'ready');
+    bindEventType(opened, gen, 'state_sync');
+    bindEventType(opened, gen, 'sync_error');
+    bindSignalType(opened, gen, 'usage');
+    bindSignalType(opened, gen, 'updates');
     opened.addEventListener('error', () => {
-      if (source !== opened) return;
+      if (source !== opened || openGeneration !== gen) return;
+      clearChannelRetryTimer();
       if (opened.readyState === EVENT_SOURCE_CLOSED) {
         source = null;
+        openedWithUsage = null;
         setState('unavailable');
         retryTimer = deps.setTimer(() => {
           retryTimer = null;
@@ -361,6 +412,14 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
         setState('connecting');
       }
     });
+  };
+
+  const reconcileUsageChannel = () => {
+    if (!source || !deps.isVisible() || totalSubscribers() === 0) return;
+    const includeUsage = wantsUsageChannel();
+    if (openedWithUsage === includeUsage) return;
+    close();
+    open();
   };
 
   const handleVisibility = () => {
@@ -379,7 +438,10 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   };
 
   const cleanupIfEmpty = () => {
-    if (totalSubscribers() > 0) return;
+    if (totalSubscribers() > 0) {
+      reconcileUsageChannel();
+      return;
+    }
     close();
     detachVisibility?.();
     detachVisibility = null;
@@ -411,7 +473,14 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
         wrapped.onSignal('ready');
       }
       ensureVisibilityHook();
-      open();
+      if (source) {
+        reconcileUsageChannel();
+      } else {
+        open();
+      }
+      if (state === 'live') {
+        scheduleRefusedChannelRetry();
+      }
       return () => {
         if (!bucket.delete(wrapped)) return;
         cleanupIfEmpty();

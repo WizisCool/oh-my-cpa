@@ -1129,8 +1129,9 @@ export const api = {
     });
   },
 
-  async getRouting(): Promise<RoutingBoard> {
-    return request<RoutingBoard>('/management/routing', { method: 'GET' });
+  async getRouting(options?: { fresh?: boolean }): Promise<RoutingBoard> {
+    const query = options?.fresh ? '?fresh=1' : '';
+    return request<RoutingBoard>(`/management/routing${query}`, { method: 'GET' });
   },
 
   async getRoutingModels(): Promise<RoutingModels> {

@@ -727,6 +727,9 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   let visibilityHandler: (() => void) | undefined;
   const listenersByType = new Map<string, Array<(evt: MessageEvent<string> | Event) => void>>();
   let closedCount = 0;
+  const openedUrls: string[] = [];
+  const scheduledTimers = new Map<number, () => void>();
+  let nextTimerId = 1;
 
   const fakeSource: MinimalEventSource = {
     readyState: 1,
@@ -741,7 +744,10 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   };
 
   const channel = createStateLiveChannel({
-    createSource: () => fakeSource,
+    createSource: (url) => {
+      openedUrls.push(url);
+      return fakeSource;
+    },
     url: () => '/api/events',
     isVisible: () => isVisible,
     onVisibilityChange: (handler) => {
@@ -750,8 +756,14 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
         visibilityHandler = undefined;
       };
     },
-    setTimer: () => 1,
-    clearTimer: () => undefined,
+    setTimer: (handler) => {
+      const id = nextTimerId++;
+      scheduledTimers.set(id, handler);
+      return id;
+    },
+    clearTimer: (timer) => {
+      scheduledTimers.delete(timer as number);
+    },
   });
 
   const received: StateSyncEvent[] = [];
@@ -763,6 +775,8 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
       received.push(evt);
     },
   });
+  // State-only tabs omit usage subscription until an active usage reader attaches.
+  assert.equal(openedUrls.at(-1), '/api/events?usage=0');
 
   const emitFrame = (type: string, data: unknown) => {
     for (const handler of listenersByType.get(type) ?? []) {
@@ -776,6 +790,7 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
     onSignal: (sig) => usageSignals.push(sig),
     onState: (s) => usageStates.push(s),
   });
+  assert.equal(openedUrls.at(-1), '/api/events', 'attaching a usage reader upgrades the stream to include usage');
 
   // A ready frame without an affirmative `channels` declaration (e.g. older server after rollback)
   // must keep multiplexed usage subscribers unavailable so fallback polling stays active.
@@ -786,6 +801,16 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   assert.equal(received.length, 1);
   await reconcileStateSyncEvent(queryClient, received[0]!, tracker);
   assert.equal(tracker.lastVersion, 1);
+
+  // Explicit refusal of usage on an otherwise healthy stream schedules a recovery retry.
+  emitFrame('ready', { type: 'ready', version: 1, channels: { state: true, usage: false, updates: true } });
+  assert.equal(channel.getSignalState('usage'), 'unavailable');
+  assert.equal(scheduledTimers.size, 1, 'refused usage channel schedules recovery reconnect timer');
+  const [retryId, retryFn] = [...scheduledTimers.entries()][0]!;
+  scheduledTimers.delete(retryId);
+  const urlCountBeforeRetry = openedUrls.length;
+  retryFn();
+  assert.equal(openedUrls.length, urlCountBeforeRetry + 1, 'recovery timer reopens /api/events');
 
   // Affirmative channel advertisement activates usage signals even when state broker is unavailable.
   const lateStateStatuses: string[] = [];
@@ -799,6 +824,7 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   assert.equal(lateStateStatuses.at(-1), 'unavailable');
   unsubStateProbe();
   unsubUsage();
+  assert.equal(openedUrls.at(-1), '/api/events?usage=0', 'detaching last usage reader releases usage subscription');
 
   // Seed optimistic provider state (disabled: false) that upstream will reject via sync_error.
   queryClient.setQueryData(QUERY_KEYS.providers(false), {
@@ -986,10 +1012,11 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
     g.window = prevWindow;
   }
 
-  // Hiding the tab closes the EventSource slot immediately.
+  // Hiding the tab closes the active EventSource slot immediately.
+  const closedBeforeHide = closedCount;
   isVisible = false;
   visibilityHandler?.();
-  assert.equal(closedCount, 1);
+  assert.equal(closedCount, closedBeforeHide + 1);
 
   unsub();
   queryClient.clear();

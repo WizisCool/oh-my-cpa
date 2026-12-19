@@ -64,6 +64,12 @@ func (p *Pipeline) SubscribeChanges() (<-chan struct{}, func(), error) {
 	return p.changes.Subscribe()
 }
 
+// SubscribeChangesInternal attaches the multiplexed in-process event hub without
+// competing against standalone /api/v1/usage/live subscriber capacity.
+func (p *Pipeline) SubscribeChangesInternal() (<-chan struct{}, func()) {
+	return p.changes.SubscribeInternal()
+}
+
 // Runner exposes the collector for wiring and tests.
 func (p *Pipeline) Runner() *Runner { return p.runner }
 

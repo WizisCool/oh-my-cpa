@@ -24,13 +24,17 @@ var ErrTooManySubscribers = errors.New("too many live usage readers")
 // most one pending signal, and a slow reader can never stall the decoder that
 // publishes.
 type Changes struct {
-	mu          sync.Mutex
-	subscribers map[chan struct{}]struct{}
+	mu           sync.Mutex
+	subscribers  map[chan struct{}]struct{}
+	internalSubs map[chan struct{}]struct{}
 }
 
 // NewChanges returns an empty hub.
 func NewChanges() *Changes {
-	return &Changes{subscribers: make(map[chan struct{}]struct{})}
+	return &Changes{
+		subscribers:  make(map[chan struct{}]struct{}),
+		internalSubs: make(map[chan struct{}]struct{}),
+	}
 }
 
 // Subscribe attaches a reader. The returned function detaches it and is safe to
@@ -53,6 +57,26 @@ func (c *Changes) Subscribe() (<-chan struct{}, func(), error) {
 	}, nil
 }
 
+// SubscribeInternal attaches a single in-process fan-out bridge without consuming
+// any of the MAX_CHANGE_SUBSCRIBERS standalone /api/v1/usage/live client slots.
+func (c *Changes) SubscribeInternal() (<-chan struct{}, func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.internalSubs == nil {
+		c.internalSubs = make(map[chan struct{}]struct{})
+	}
+	signal := make(chan struct{}, 1)
+	c.internalSubs[signal] = struct{}{}
+	var once sync.Once
+	return signal, func() {
+		once.Do(func() {
+			c.mu.Lock()
+			delete(c.internalSubs, signal)
+			c.mu.Unlock()
+		})
+	}
+}
+
 // Publish signals every reader without blocking. A reader that has not consumed
 // its previous signal keeps that one: both mean "re-read", so merging them loses
 // nothing.
@@ -63,6 +87,12 @@ func (c *Changes) Publish() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for signal := range c.subscribers {
+		select {
+		case signal <- struct{}{}:
+		default:
+		}
+	}
+	for signal := range c.internalSubs {
 		select {
 		case signal <- struct{}{}:
 		default:

@@ -115,9 +115,14 @@ export function RoutingPage() {
   const isPhone = useIsPhoneViewport();
   const isRouteActive = useIsRouteActive();
 
+  const freshNextRef = React.useRef(false);
   const boardQuery = useQuery({
     queryKey: ROUTING_QUERY_KEY,
-    queryFn: () => api.getRouting(),
+    queryFn: () => {
+      const fresh = freshNextRef.current;
+      freshNextRef.current = false;
+      return api.getRouting(fresh ? { fresh: true } : undefined);
+    },
     staleTime: DEFAULT_SWR_STALE_TIME_MS,
   });
   const [baseline, setBaseline] = React.useState<RoutingBoard | null>(() => boardQuery.data ?? null);
@@ -253,6 +258,7 @@ export function RoutingPage() {
         // A submitted plan is no longer a safe baseline. Keep editing and another apply blocked
         // until a successful read confirms what landed, even when that read initially fails.
         setIsAwaitingReadback(true);
+        freshNextRef.current = true;
         const readback = await boardQuery.refetch();
         if (readback.isSuccess && readback.data) adopt(readback.data);
       }
@@ -359,6 +365,7 @@ export function RoutingPage() {
   }, [releaseAffinityMutation, releaseSessionId]);
 
   const reload = async () => {
+    freshNextRef.current = true;
     const result = await boardQuery.refetch();
     if (result.isSuccess && result.data) adopt(result.data);
   };
@@ -376,6 +383,7 @@ export function RoutingPage() {
     // When awaiting post-write readback, keep the readback guard active until a
     // replacement read succeeds, then adopt that board so returning does not stay stuck.
     if (isAwaitingReadback) {
+      freshNextRef.current = true;
       void boardQuery.refetch().then((result) => {
         if (result.isSuccess && result.data) adopt(result.data);
       });
@@ -405,7 +413,7 @@ export function RoutingPage() {
     return (
       <div className="terminal-page terminal-page-stack" data-testid="routing-page">
         <PageHeader title={t('orch.title')} />
-        <LoadFailure title={t('orch.load_failed')} error={boardQuery.error} onRetry={() => void boardQuery.refetch()} />
+        <LoadFailure title={t('orch.load_failed')} error={boardQuery.error} onRetry={() => void reload()} />
       </div>
     );
   }

@@ -309,7 +309,7 @@ async function prefetchOAuthManagementData(ctx: RoutePrefetchContext): Promise<v
 
 async function prefetchLogsData(ctx: RoutePrefetchContext): Promise<void> {
   await ctx.queryClient.prefetchQuery({
-    queryKey: ['logs-status'],
+    queryKey: QUERY_KEYS.logsStatus,
     queryFn: api.getLogsStatus,
     staleTime: DEFAULT_SWR_STALE_TIME_MS,
     meta: { silent: true },

@@ -161,6 +161,9 @@ export function useLogTail(enabled: boolean): LogTail {
       return undefined;
     }
     const timer = window.setTimeout(() => {
+      // If another poll or reload started during the debounce delay, keep pendingResumeRef
+      // armed so the effect re-runs once that in-flight request settles.
+      if (inFlight.current) return;
       pendingResumeRef.current = false;
       if (shouldReload) {
         reload();

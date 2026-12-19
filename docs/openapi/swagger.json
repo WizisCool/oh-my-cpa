@@ -205,6 +205,14 @@
           "Events"
         ],
         "summary": "Stream live state synchronization events",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "Set to 0 or false to omit usage invalidation subscription for state-only tabs",
+            "name": "usage",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Server-Sent Events stream",
@@ -1488,6 +1496,14 @@
           "Events"
         ],
         "summary": "Stream live state synchronization events",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "Set to 0 or false to omit usage invalidation subscription for state-only tabs",
+            "name": "usage",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Server-Sent Events stream",
@@ -10196,6 +10212,14 @@
           "Routing"
         ],
         "summary": "Get routing board",
+        "parameters": [
+          {
+            "type": "boolean",
+            "description": "Bypass projected state cache and read routing board directly from CPA",
+            "name": "fresh",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",

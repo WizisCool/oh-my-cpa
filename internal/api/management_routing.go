@@ -319,7 +319,7 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 func (h *Handler) readRoutingBoardProjected(ctx context.Context, client *management.Client) (operations.RoutingBoard, error) {
 	if h.stateCoord != nil {
 		envelope, err := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) (operations.RoutingBoard, error) {
-			if state.ProviderSliceFailed || len(state.FailedProviderFamilies) > 0 {
+			if state.IsBaselineUnknown || state.ProviderSliceFailed || len(state.FailedProviderFamilies) > 0 {
 				return operations.RoutingBoard{}, errStateSliceUnavailable
 			}
 			familyEntries := make([][]management.ConfigAPIKey, len(providerConfigFamilies))
@@ -349,6 +349,7 @@ func (h *Handler) readRoutingBoardProjected(ctx context.Context, client *managem
 // @Tags Routing
 // @Produce json
 // @Security CookieAuth
+// @Param fresh query bool false "Bypass projected state cache and read routing board directly from CPA"
 // @Success 200 {object} routingBoardDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
@@ -359,7 +360,17 @@ func (h *Handler) getRouting(writer http.ResponseWriter, request *http.Request) 
 	if !ok {
 		return
 	}
-	board, err := h.readRoutingBoardProjected(request.Context(), client)
+	freshParam := strings.TrimSpace(request.URL.Query().Get("fresh"))
+	wantFresh := strings.EqualFold(freshParam, "1") || strings.EqualFold(freshParam, "true")
+	var (
+		board operations.RoutingBoard
+		err   error
+	)
+	if wantFresh {
+		board, err = h.readRoutingBoard(request.Context(), client)
+	} else {
+		board, err = h.readRoutingBoardProjected(request.Context(), client)
+	}
 	if err != nil {
 		writeCPAFacadeError(writer, err)
 		return
@@ -457,6 +468,9 @@ func (h *Handler) applyRoutingPlan(ctx context.Context, client *management.Clien
 		return operations.RoutingOutcome{}, err
 	}
 	if !strings.EqualFold(board.Revision, plan.Revision) {
+		// Invalidate cached projections when CPA has moved ahead so subsequent
+		// routing GET reads reconcile immediately against live upstream state.
+		h.invalidateCoordinator(stateConfigScopes...)
 		return operations.RoutingOutcome{}, operations.ErrRoutingConflict
 	}
 

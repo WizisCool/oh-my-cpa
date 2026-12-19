@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useBlocker, useNavigate, useSearchParams } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
@@ -434,6 +434,78 @@ describe('hot route slot caching and security boundary', () => {
     // Verify frozen router context inside cached slot still navigates cleanly.
     fireEvent.click(screen.getByRole('button', { name: 'Drill down' }));
     await screen.findByTestId('fake-events');
+  });
+
+  it('clears sidebar intended selection when cancelling a blocked departure to a hot-mounted route', async () => {
+    vi.spyOn(consoleRouteRegistry, 'scheduleIdlePrewarm').mockReturnValue(() => undefined);
+    vi.spyOn(consoleRouteRegistry, 'preloadChunk').mockResolvedValue(undefined);
+    vi.spyOn(consoleRouteRegistry, 'warmIntent').mockImplementation(() => undefined);
+    api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
+    api.on('GET', '/management/system/updates', () => ({ omc_version: { state: 'unchecked' }, cpa_version: { state: 'unchecked' } }));
+
+    let blockerReady = false;
+    function FakeRoutingBlocker() {
+      const blocker = useBlocker(({ currentLocation, nextLocation }) => (
+        currentLocation.pathname !== nextLocation.pathname
+      ));
+      React.useEffect(() => {
+        blockerReady = true;
+      }, [blocker]);
+      return (
+        <div data-testid="fake-routing">
+          {blocker.state === 'blocked' && (
+            <button type="button" onClick={() => blocker.reset()}>Cancel Leave</button>
+          )}
+        </div>
+      );
+    }
+
+    const router = createMemoryRouter(
+      [
+        {
+          element: <AppLayout />,
+          children: [
+            { path: '/dashboard', element: <div data-testid="fake-dashboard-hot">Dashboard</div> },
+            { path: '/routing', element: <FakeRoutingBlocker /> },
+          ],
+        },
+      ],
+      { initialEntries: ['/dashboard'] },
+    );
+
+    const surface = renderWithOmc(
+      <ThemeProvider>
+        <RouterProvider router={router} />
+      </ThemeProvider>,
+    );
+
+    await screen.findByTestId('fake-dashboard-hot');
+    fireEvent.click(surface.container.querySelector<HTMLElement>('[data-route-path="/routing"]')!);
+    await screen.findByTestId('fake-routing');
+
+    const routingItem = surface.container.querySelector<HTMLElement>('[data-route-path="/routing"]')!;
+    const dashboardItem = surface.container.querySelector<HTMLElement>('[data-route-path="/dashboard"]')!;
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/routing');
+      expect(routingItem.getAttribute('aria-current')).toBe('page');
+      expect(blockerReady).toBe(true);
+    });
+    // Allow useBlocker's second effect (setBlockerKey -> router.getBlocker) to commit.
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
+
+    // Click hot-mounted /dashboard: useBlocker intercepts departure and keeps intended selection
+    // while confirmation is pending; cancelling resets the blocker and restores /routing selection.
+    fireEvent.click(dashboardItem);
+    const cancelBtn = await screen.findByRole('button', { name: 'Cancel Leave' });
+    expect(dashboardItem.getAttribute('aria-current')).toBe('page');
+    fireEvent.click(cancelBtn);
+
+    await waitFor(() => {
+      expect(routingItem.getAttribute('aria-current')).toBe('page');
+      expect(dashboardItem.getAttribute('aria-current')).toBeNull();
+    });
   });
 });
 

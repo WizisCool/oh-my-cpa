@@ -624,6 +624,14 @@ export const AppLayout: React.FC = () => {
   // for the target page to load. The rail answers the click at once instead: it marks the entry the
   // hand chose until the transition settles, whether it committed or was overtaken.
   const [intendedKey, setIntendedKey] = React.useState<string | null>(null);
+  const dataRouterState = React.useContext(UNSAFE_DataRouterStateContext);
+  const hasBlockedNavigation = React.useMemo(() => {
+    if (!dataRouterState?.blockers) return false;
+    for (const blocker of dataRouterState.blockers.values()) {
+      if (blocker.state === 'blocked' || blocker.state === 'proceeding') return true;
+    }
+    return false;
+  }, [dataRouterState]);
   const pendingNavRef = React.useRef<{ raf: number | null; timer: number | null } | null>(null);
   const cancelPendingNav = React.useCallback(() => {
     const pending = pendingNavRef.current;
@@ -634,8 +642,10 @@ export const AppLayout: React.FC = () => {
   }, []);
   React.useEffect(() => cancelPendingNav, [cancelPendingNav]);
   React.useEffect(() => {
-    if (!isNavigationPending && !pendingNavRef.current) setIntendedKey(null);
-  }, [isNavigationPending, location.pathname, location.search]);
+    if (!isNavigationPending && !pendingNavRef.current && !hasBlockedNavigation) {
+      setIntendedKey(null);
+    }
+  }, [intendedKey, isNavigationPending, hasBlockedNavigation, location.pathname, location.search]);
   const menuSelectedKey = intendedKey ?? selectedKey;
 
   const hotSlotKeysRef = React.useRef<ReadonlySet<string>>(new Set());
@@ -654,11 +664,11 @@ export const AppLayout: React.FC = () => {
         return;
       }
       if (isHotMounted) {
-        // Already mounted in a cached HotRouteSlot: skip chunk/data prewarming while
-        // preserving `intendedKey` until React Router commits the location transition
-        // so the sidebar highlight stays on the chosen route with zero flicker.
+        // Already mounted in a cached HotRouteSlot: skip chunk/data prewarming and
+        // commit through `navigateTo` so `isNavigationPending` holds `intendedKey`
+        // until React Router commits either the destination or a departure blocker.
         setIntendedKey(key);
-        void rawNavigate(key);
+        navigateTo(key);
         return;
       }
       warmRouteIntent(targetPath, { queryClient, pathname: targetPath, timeZone });

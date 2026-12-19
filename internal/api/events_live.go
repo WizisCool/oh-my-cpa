@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,18 +30,26 @@ const (
 
 var errEventStreamsClosed = errors.New("live event streams are closed")
 
+// usageInternalChangeSource is implemented by *ingest.Pipeline so the multiplexed
+// /api/events fan-out bridge receives usage change notifications without consuming
+// any of the MAX_CHANGE_SUBSCRIBERS standalone /api/v1/usage/live client slots.
+type usageInternalChangeSource interface {
+	SubscribeChangesInternal() (<-chan struct{}, func())
+}
+
 // eventStreamHub provides a process-wide shutdown signal for SSE handlers and a
-// ref-counted fan-out bridge so all multiplexed /api/events tabs share at most
-// one upstream usageChangeSource subscriber slot instead of competing with
-// dedicated /api/v1/usage/live readers. Zero value is usable.
+// ref-counted fan-out bridge so multiplexed /api/events tabs share one upstream
+// usage subscription without competing against standalone /api/v1/usage/live
+// readers. Lock order: usageBridgeMu before mu. Zero value is usable.
 type eventStreamHub struct {
-	mu          sync.Mutex
-	done        chan struct{}
-	closed      bool
-	usageSubs   map[chan struct{}]struct{}
-	usageSource usageChangeSource
-	usageStopCh chan struct{}
-	usageUnsub  func()
+	usageBridgeMu sync.Mutex
+	mu            sync.Mutex
+	done          chan struct{}
+	closed        bool
+	usageSubs     map[chan struct{}]struct{}
+	usageSource   usageChangeSource
+	usageStopCh   chan struct{}
+	usageUnsub    func()
 }
 
 func (hub *eventStreamHub) ensureDoneLocked() chan struct{} {
@@ -64,19 +73,23 @@ func (hub *eventStreamHub) IsClosed() bool {
 
 func (hub *eventStreamHub) Close() {
 	hub.mu.Lock()
-	if hub.closed {
-		hub.mu.Unlock()
-		return
+	if !hub.closed {
+		hub.closed = true
+		done := hub.ensureDoneLocked()
+		close(done)
 	}
-	hub.closed = true
-	done := hub.ensureDoneLocked()
-	close(done)
+	hub.mu.Unlock()
+
+	hub.usageBridgeMu.Lock()
+	hub.mu.Lock()
 	stopCh := hub.usageStopCh
 	unsub := hub.usageUnsub
 	hub.usageStopCh = nil
 	hub.usageUnsub = nil
 	hub.usageSource = nil
 	hub.mu.Unlock()
+	hub.usageBridgeMu.Unlock()
+
 	if stopCh != nil {
 		close(stopCh)
 	}
@@ -96,6 +109,14 @@ func sameUsageSource(a, b usageChangeSource) bool {
 	return a == b
 }
 
+func subscribeUpstreamUsage(source usageChangeSource) (<-chan struct{}, func(), error) {
+	if internalSrc, ok := source.(usageInternalChangeSource); ok {
+		ch, unsub := internalSrc.SubscribeChangesInternal()
+		return ch, unsub, nil
+	}
+	return source.SubscribeChanges()
+}
+
 func (hub *eventStreamHub) SubscribeUsage(source usageChangeSource) (<-chan struct{}, func(), error) {
 	if source == nil {
 		return nil, nil, nil
@@ -112,55 +133,91 @@ func (hub *eventStreamHub) SubscribeUsage(source usageChangeSource) (<-chan stru
 	if hub.usageSubs == nil {
 		hub.usageSubs = make(map[chan struct{}]struct{})
 	}
-	needBridge := hub.usageUnsub == nil || !sameUsageSource(hub.usageSource, source)
-	if needBridge {
-		prevStop := hub.usageStopCh
-		prevUnsub := hub.usageUnsub
-		hub.usageStopCh = nil
-		hub.usageUnsub = nil
-		hub.usageSource = nil
+	var sub chan struct{}
+	if hub.usageUnsub != nil && sameUsageSource(hub.usageSource, source) {
+		sub = make(chan struct{}, 1)
+		hub.usageSubs[sub] = struct{}{}
 		hub.mu.Unlock()
-		if prevStop != nil {
-			close(prevStop)
-		}
-		if prevUnsub != nil {
-			prevUnsub()
-		}
-		upstreamCh, upstreamUnsub, err := source.SubscribeChanges()
-		if err != nil {
-			return nil, nil, err
-		}
+	} else {
+		hub.mu.Unlock()
+
+		// Serialize concurrent first-time bridge creation so simultaneous
+		// multiplexed connections attach to the same upstream subscription.
+		hub.usageBridgeMu.Lock()
 		hub.mu.Lock()
 		if hub.closed {
 			hub.mu.Unlock()
-			upstreamUnsub()
+			hub.usageBridgeMu.Unlock()
 			return nil, nil, errEventStreamsClosed
 		}
 		if len(hub.usageSubs) >= ingest.MAX_CHANGE_SUBSCRIBERS {
 			hub.mu.Unlock()
-			upstreamUnsub()
+			hub.usageBridgeMu.Unlock()
 			return nil, nil, ingest.ErrTooManySubscribers
 		}
+		if hub.usageSubs == nil {
+			hub.usageSubs = make(map[chan struct{}]struct{})
+		}
 		if hub.usageUnsub != nil && sameUsageSource(hub.usageSource, source) {
-			// Another concurrent subscriber established the bridge first.
-			upstreamUnsub()
+			sub = make(chan struct{}, 1)
+			hub.usageSubs[sub] = struct{}{}
+			hub.mu.Unlock()
+			hub.usageBridgeMu.Unlock()
 		} else {
+			prevStop := hub.usageStopCh
+			prevUnsub := hub.usageUnsub
+			hub.usageStopCh = nil
+			hub.usageUnsub = nil
+			hub.usageSource = nil
+			hub.mu.Unlock()
+			if prevStop != nil {
+				close(prevStop)
+			}
+			if prevUnsub != nil {
+				prevUnsub()
+			}
+			upstreamCh, upstreamUnsub, err := subscribeUpstreamUsage(source)
+			if err != nil {
+				hub.usageBridgeMu.Unlock()
+				return nil, nil, err
+			}
+			hub.mu.Lock()
+			if hub.closed {
+				hub.mu.Unlock()
+				hub.usageBridgeMu.Unlock()
+				upstreamUnsub()
+				return nil, nil, errEventStreamsClosed
+			}
+			if len(hub.usageSubs) >= ingest.MAX_CHANGE_SUBSCRIBERS {
+				hub.mu.Unlock()
+				hub.usageBridgeMu.Unlock()
+				upstreamUnsub()
+				return nil, nil, ingest.ErrTooManySubscribers
+			}
 			stopCh := make(chan struct{})
 			hub.usageSource = source
 			hub.usageStopCh = stopCh
 			hub.usageUnsub = upstreamUnsub
+			sub = make(chan struct{}, 1)
+			hub.usageSubs[sub] = struct{}{}
+			hub.mu.Unlock()
 			go hub.pumpUsage(upstreamCh, stopCh)
+			hub.usageBridgeMu.Unlock()
 		}
 	}
-	sub := make(chan struct{}, 1)
-	hub.usageSubs[sub] = struct{}{}
-	hub.mu.Unlock()
 
 	var once sync.Once
 	return sub, func() {
 		once.Do(func() {
 			hub.mu.Lock()
 			delete(hub.usageSubs, sub)
+			needTeardown := len(hub.usageSubs) == 0 && hub.usageUnsub != nil
+			hub.mu.Unlock()
+			if !needTeardown {
+				return
+			}
+			hub.usageBridgeMu.Lock()
+			hub.mu.Lock()
 			var stopCh chan struct{}
 			var unsub func()
 			if len(hub.usageSubs) == 0 && hub.usageUnsub != nil {
@@ -171,6 +228,7 @@ func (hub *eventStreamHub) SubscribeUsage(source usageChangeSource) (<-chan stru
 				hub.usageSource = nil
 			}
 			hub.mu.Unlock()
+			hub.usageBridgeMu.Unlock()
 			if stopCh != nil {
 				close(stopCh)
 			}
@@ -225,6 +283,7 @@ type multiplexedReadyEvent struct {
 // @Tags Events
 // @Produce text/event-stream
 // @Security CookieAuth
+// @Param usage query string false "Set to 0 or false to omit usage invalidation subscription for state-only tabs"
 // @Success 200 {string} string "Server-Sent Events stream"
 // @Success 204 {string} string "No content when live coordination is disabled or in demo mode"
 // @Failure 401 {object} ErrorResponseDTO
@@ -264,18 +323,22 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 		}
 	}
 
+	usageParam := strings.TrimSpace(request.URL.Query().Get("usage"))
+	wantUsage := !strings.EqualFold(usageParam, "0") && !strings.EqualFold(usageParam, "false")
 	var (
 		usageSignals      <-chan struct{}
 		hasUsage          bool
 		usageAdmissionErr error
 	)
-	if source, ok := h.usage.(usageChangeSource); ok && source != nil {
-		if ch, unsub, err := h.eventStreams.SubscribeUsage(source); err == nil && ch != nil {
-			defer unsub()
-			usageSignals = ch
-			hasUsage = true
-		} else if err != nil {
-			usageAdmissionErr = err
+	if wantUsage {
+		if source, ok := h.usage.(usageChangeSource); ok && source != nil {
+			if ch, unsub, err := h.eventStreams.SubscribeUsage(source); err == nil && ch != nil {
+				defer unsub()
+				usageSignals = ch
+				hasUsage = true
+			} else if err != nil {
+				usageAdmissionErr = err
+			}
 		}
 	}
 

@@ -462,7 +462,6 @@ func TestSPABootstrapDeadlineAndNormalCompletion(t *testing.T) {
 	blockCh := make(chan struct{})
 	var releaseOnce sync.Once
 	releaseWorker := func() { releaseOnce.Do(func() { close(blockCh) }) }
-	t.Cleanup(releaseWorker)
 
 	stub := &bootstrapTestRelease{
 		blockCh: blockCh,
@@ -472,14 +471,23 @@ func TestSPABootstrapDeadlineAndNormalCompletion(t *testing.T) {
 	timeoutHandler := testHandler(t, "/omc")
 	timeoutHandler.release = stub
 	timeoutServer := httptest.NewServer(timeoutHandler.Router())
+	// Release the blocked worker BEFORE timeoutServer.Close() runs in LIFO defer order
+	// so server shutdown cannot hang on an in-flight handler if a timeout assertion fails.
 	defer timeoutServer.Close()
+	defer releaseWorker()
 	timeoutClient := signedInClient(t, timeoutServer.URL+"/omc/api/auth/login", "management-secret")
 
-	start := time.Now()
-	resp, err = timeoutClient.Get(timeoutServer.URL + "/omc/dashboard")
-	elapsed := time.Since(start)
+	reqCtx, cancelReq := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelReq()
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, timeoutServer.URL+"/omc/dashboard", nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	start := time.Now()
+	resp, err = timeoutClient.Do(httpReq)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("GET /omc/dashboard failed or exceeded independent 3s timeout: %v", err)
 	}
 	body, err = io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -503,12 +511,22 @@ func TestSPABootstrapDeadlineAndNormalCompletion(t *testing.T) {
 		t.Fatalf("blocked worker should not have populated stargazers_count before release")
 	}
 
-	// Also verify buildSPABootstrap directly returns an immutable snapshot when the late worker completes.
+	// Also verify buildSPABootstrap directly returns an immutable snapshot within an
+	// independent deadline when the late worker is blocked.
 	req := httptest.NewRequest(http.MethodGet, "/omc/dashboard", nil)
 	for _, c := range timeoutClient.Jar.Cookies(resp.Request.URL) {
 		req.AddCookie(c)
 	}
-	snap := timeoutHandler.buildSPABootstrap(req, "/dashboard")
+	snapCh := make(chan *spaBootstrapPayload, 1)
+	go func() {
+		snapCh <- timeoutHandler.buildSPABootstrap(req, "/dashboard")
+	}()
+	var snap *spaBootstrapPayload
+	select {
+	case snap = <-snapCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("buildSPABootstrap waited past independent 3s deadline on blocked worker")
+	}
 	if snap == nil || snap.Preferences == nil || snap.Repository != nil {
 		t.Fatalf("expected frozen snapshot with preferences and nil repository, got %+v", snap)
 	}

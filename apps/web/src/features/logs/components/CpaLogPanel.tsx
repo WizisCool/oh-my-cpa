@@ -22,6 +22,7 @@ import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import dayjs from '../../../shared/utils/time';
 import type { ColumnsType } from '@/shared/components/common/DataTable';
 import { api, apiErrorCode, ApiError, describeError } from '../../../shared/api/client';
+import { QUERY_KEYS } from '../../../shared/api/queryKeys';
 import { useT } from '../../../shared/i18n';
 import { useLogTail } from '../../../shared/hooks/useLogTail';
 import { useIsRouteActive } from '../../../shared/performance/routeContract';
@@ -254,7 +255,7 @@ export const CpaLogPanel: React.FC = () => {
   );
 
   const status = useQuery({
-    queryKey: ['logs-status'],
+    queryKey: QUERY_KEYS.logsStatus,
     queryFn: api.getLogsStatus,
     meta: { silent: true },
     staleTime: 30000,

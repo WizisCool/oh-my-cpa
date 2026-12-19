@@ -3608,8 +3608,6 @@ func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 		patchEnteredSet    bool
 		refreshEnteredSet  bool
 	)
-	t.Cleanup(unlockPatch)
-	t.Cleanup(unlockRefresh)
 
 	client, baseURL, _ := startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
@@ -3669,6 +3667,10 @@ func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 		t.Fatalf("EnableStateCoordinator failed: %v", err)
 	}
 	t.Cleanup(func() { appHandler.CloseStateCoordinator(context.Background()) })
+	// Register releases last so LIFO cleanup unblocks fake CPA handlers BEFORE
+	// CloseStateCoordinator and httptest.Server.Close run if any assertion fails.
+	t.Cleanup(unlockPatch)
+	t.Cleanup(unlockRefresh)
 
 	// Enqueue the toggle via async write-behind PATCH so state version advances before CPA completes PATCH.
 	patchResp, patchRaw := doJSON(t, client, http.MethodPatch, baseURL+"/omc/api/v1/management/auth-files/status", `{"name":"codex-a.json","auth_index":"idx-a","disabled":true}`)
@@ -3875,6 +3877,136 @@ func TestEventsLiveTerminatesOnShutdownAndSharesSingleUsageSlot(t *testing.T) {
 	}
 }
 
+func TestEventsLiveUsageIsolationCoalescingAndOptOut(t *testing.T) {
+	// 1. Coalescing concurrent first-time bridge creation: even with 63 standalone
+	// slots already occupied on ingest.Changes, two concurrent callers to SubscribeUsage
+	// share the single remaining slot instead of racing and failing with ErrTooManySubscribers.
+	changes := ingest.NewChanges()
+	var standaloneUnsubs []func()
+	for i := 0; i < ingest.MAX_CHANGE_SUBSCRIBERS-1; i++ {
+		_, unsub, err := changes.Subscribe()
+		if err != nil {
+			t.Fatalf("pre-fill standalone slot %d: %v", i, err)
+		}
+		standaloneUnsubs = append(standaloneUnsubs, unsub)
+	}
+	defer func() {
+		for _, unsub := range standaloneUnsubs {
+			unsub()
+		}
+	}()
+
+	var hub eventStreamHub
+	var subCalls atomic.Int32
+	src := &countingUsageSource{
+		changes: changes,
+		onSub:   func() { subCalls.Add(1) },
+	}
+	startCh := make(chan struct{})
+	errCh := make(chan error, 4)
+	unsubCh := make(chan func(), 4)
+	for range 4 {
+		go func() {
+			<-startCh
+			_, unsub, err := hub.SubscribeUsage(src)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			unsubCh <- unsub
+			errCh <- nil
+		}()
+	}
+	close(startCh)
+	for range 4 {
+		if err := <-errCh; err != nil {
+			t.Fatalf("concurrent SubscribeUsage failed when 1 slot remained: %v", err)
+		}
+	}
+	if got := subCalls.Load(); got != 1 {
+		t.Fatalf("concurrent SubscribeUsage called upstream SubscribeChanges %d times, want 1", got)
+	}
+	for range 4 {
+		(<-unsubCh)()
+	}
+
+	// 2. Internal bridge isolation: sources implementing SubscribeChangesInternal (like *ingest.Pipeline)
+	// leave all MAX_CHANGE_SUBSCRIBERS standalone slots free even while multiplexed tabs are connected.
+	isoChanges := ingest.NewChanges()
+	var isoHub eventStreamHub
+	isoSrc := &internalCountingUsageSource{changes: isoChanges}
+	isoSub, isoUnsub, err := isoHub.SubscribeUsage(isoSrc)
+	if err != nil {
+		t.Fatalf("SubscribeUsage internal failed: %v", err)
+	}
+	defer isoUnsub()
+
+	var allStandalone []func()
+	for i := 0; i < ingest.MAX_CHANGE_SUBSCRIBERS; i++ {
+		_, unsub, subErr := isoChanges.Subscribe()
+		if subErr != nil {
+			t.Fatalf("standalone slot %d refused despite internal bridge isolation: %v", i, subErr)
+		}
+		allStandalone = append(allStandalone, unsub)
+	}
+	for _, unsub := range allStandalone {
+		unsub()
+	}
+	isoChanges.Publish()
+	select {
+	case <-isoSub:
+	case <-time.After(time.Second):
+		t.Fatal("internal bridge subscriber did not receive Publish notification")
+	}
+
+	// 3. State-only tab (?usage=0) does not subscribe to usage at all and advertises channels.usage=false.
+	fixture := newProviderTestFixture(t)
+	if err := fixture.handler.EnableStateCoordinator(context.Background(), StateCoordinatorOptions{
+		RefreshInterval: time.Hour,
+	}); err != nil {
+		t.Fatalf("EnableStateCoordinator failed: %v", err)
+	}
+	t.Cleanup(func() { fixture.handler.CloseStateCoordinator(context.Background()) })
+
+	var stateOnlyUsageSubs atomic.Int32
+	fixture.handler.usage = &countingUsageSource{
+		changes: ingest.NewChanges(),
+		onSub:   func() { stateOnlyUsageSubs.Add(1) },
+	}
+	sseCtx, cancelSSE := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelSSE()
+	req, err := http.NewRequestWithContext(sseCtx, http.MethodGet, fixture.baseURL+"/omc/api/events?usage=0", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := fixture.client.Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/events?usage=0 failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/events?usage=0 status = %d, want 200", resp.StatusCode)
+	}
+	sc := bufio.NewScanner(resp.Body)
+	var readyLine string
+	for sc.Scan() {
+		if strings.HasPrefix(sc.Text(), "data: ") {
+			readyLine = strings.TrimPrefix(sc.Text(), "data: ")
+			break
+		}
+	}
+	var ready multiplexedReadyEvent
+	if err := json.Unmarshal([]byte(readyLine), &ready); err != nil {
+		t.Fatalf("decode ready frame %q: %v", readyLine, err)
+	}
+	if !ready.Channels.State || ready.Channels.Usage {
+		t.Fatalf("expected state=true usage=false for ?usage=0, got %+v", ready.Channels)
+	}
+	if got := stateOnlyUsageSubs.Load(); got != 0 {
+		t.Fatalf("state-only ?usage=0 tab subscribed to usage %d times, want 0", got)
+	}
+}
+
 type countingUsageSource struct {
 	usagePipeline
 	changes *ingest.Changes
@@ -3887,4 +4019,17 @@ func (c *countingUsageSource) SubscribeChanges() (<-chan struct{}, func(), error
 		c.onSub()
 	}
 	return ch, unsub, err
+}
+
+type internalCountingUsageSource struct {
+	usagePipeline
+	changes *ingest.Changes
+}
+
+func (c *internalCountingUsageSource) SubscribeChanges() (<-chan struct{}, func(), error) {
+	return c.changes.Subscribe()
+}
+
+func (c *internalCountingUsageSource) SubscribeChangesInternal() (<-chan struct{}, func()) {
+	return c.changes.SubscribeInternal()
 }
