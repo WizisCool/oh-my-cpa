@@ -215,8 +215,12 @@ export const ApiConnectionsPage: React.FC = () => {
   const mountedRef = useRef<boolean>(true);
   const drawerOpenRef = useRef<boolean>(isApiConnectionDrawerOpen);
   const iconPickerOpenRef = useRef<boolean>(iconPickerOpen);
-  drawerOpenRef.current = isApiConnectionDrawerOpen;
-  iconPickerOpenRef.current = iconPickerOpen;
+  React.useEffect(() => {
+    drawerOpenRef.current = isApiConnectionDrawerOpen;
+  }, [isApiConnectionDrawerOpen]);
+  React.useEffect(() => {
+    iconPickerOpenRef.current = iconPickerOpen;
+  }, [iconPickerOpen]);
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {

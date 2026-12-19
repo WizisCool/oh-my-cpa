@@ -58,6 +58,27 @@ function sanitizeApiConnectionList(data: ApiConnectionListData): ApiConnectionLi
   };
 }
 
+function sameStringList(left: readonly string[] | undefined, right: readonly string[] | undefined): boolean {
+  if (!left?.length && !right?.length) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  return left.every((value, index) => value === right[index]);
+}
+
+function sameApiConnectionIdentity(target: ProviderItem, candidate: ProviderItem): boolean {
+  if (candidate.id !== target.id || candidate.family !== target.family) return false;
+  if (target.membership_tokens?.length) {
+    if (!sameStringList(target.membership_tokens, candidate.membership_tokens)) return false;
+  } else if (target.auth_indexes?.length) {
+    if (!sameStringList(target.auth_indexes, candidate.auth_indexes)) return false;
+  } else if (target.auth_index && candidate.auth_index !== target.auth_index) {
+    return false;
+  }
+  const targetName = target.upstream_name || target.name;
+  const candidateName = candidate.upstream_name || candidate.name;
+  if (targetName && candidateName && targetName !== candidateName) return false;
+  return true;
+}
+
 /**
  * Loads the API Connections list with the credentials the editor needs.
  *
@@ -129,11 +150,11 @@ export function useApiConnectionList() {
   const ensurePlaintextProvider = React.useCallback(
     async (target: ProviderItem): Promise<PlaintextProviderResult> => {
       const cached = queryClient.getQueryData<ApiConnectionListData>(QUERY_KEYS.providers(true));
-      const existing = cached?.providers.find((item) => item.id === target.id);
+      const existing = cached?.providers.find((item) => sameApiConnectionIdentity(target, item));
       if (existing) return { ok: true, provider: existing };
       const fresh = await refetchApiConnections();
       if (fresh.isError) return { ok: false, reason: 'error', error: fresh.error };
-      const match = fresh.data?.providers.find((item) => item.id === target.id);
+      const match = fresh.data?.providers.find((item) => sameApiConnectionIdentity(target, item));
       if (!match) return { ok: false, reason: 'missing' };
       return { ok: true, provider: match };
     },

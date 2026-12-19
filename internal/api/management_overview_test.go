@@ -420,3 +420,77 @@ func TestBuildCredentialHealthUsesExclusiveStates(t *testing.T) {
 		})
 	}
 }
+
+func TestManagementOverviewPreservesPartialResultsOnUsageTimeout(t *testing.T) {
+	t.Parallel()
+	const managementKey = "management-secret"
+	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/v8/management/config":
+			_, _ = writer.Write([]byte(`{"access":{"api-keys":["k1"]},"api-keys":{"codex":[{"name":"codex-1","keys":[{"api-key":"sk-1"}]}]}}`))
+		case "/v8/management/credentials":
+			_, _ = writer.Write([]byte(`{"files":[{"id":"auth-1","auth_index":"a1","type":"codex","provider":"codex","status":"ok","account_type":"oauth"}]}`))
+		case "/v8/management/observability/usage/api-keys":
+			select {
+			case <-request.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
+		default:
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer cpaServer.Close()
+
+	db, err := repository.Open(context.Background(), apiMemoryDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	repo := repository.New(db)
+	cipher, err := crypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ciphertext, nonce, err := cipher.Encrypt([]byte(managementKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := repo.UpsertInstance(context.Background(), domain.CPAInstance{
+		ID: "default", Name: "Test CPA", BaseURL: cpaServer.URL,
+		ManagementKeyCiphertext: ciphertext, ManagementKeyNonce: nonce,
+		Status: "unknown", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	authManager, err := auth.New(managementKey, "/omc", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(config.Config{BasePath: "/omc", Version: "test-version", RequestTimeout: 80 * time.Millisecond}, repo, cipher, nil, authManager)
+	server := httptest.NewServer(handler.Router())
+	defer server.Close()
+	client := signedInClient(t, server.URL+"/omc/api/auth/login", managementKey)
+	response, err := client.Get(server.URL + "/omc/api/v1/management/overview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("overview status = %d, want 200", response.StatusCode)
+	}
+	var payload managementOverviewResponse
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Status != "degraded" || !payload.CPAConnected {
+		t.Fatalf("expected degraded connected overview on usage timeout, got status=%q connected=%v errors=%v", payload.Status, payload.CPAConnected, payload.PartialErrors)
+	}
+	if payload.Counts.Credentials == nil || *payload.Counts.Credentials != 1 {
+		t.Fatalf("expected preserved credential count 1, got %#v", payload.Counts.Credentials)
+	}
+	if len(payload.PartialErrors) != 1 || !strings.HasPrefix(payload.PartialErrors[0], "api-key-usage:") {
+		t.Fatalf("expected single api-key-usage partial error, got %#v", payload.PartialErrors)
+	}
+}

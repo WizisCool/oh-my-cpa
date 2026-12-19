@@ -367,17 +367,22 @@ export function RoutingPage() {
   const shouldProtectDraft = isRouteActive && (isDirty || isEditingDisabled);
   const [isBlockingDeparture, setIsBlockingDeparture] = React.useState(false);
   React.useEffect(() => {
-    if (!isRouteActive) setIsBlockingDeparture(false);
+    if (!isRouteActive) {
+      setIsBlockingDeparture(false);
+      setIsReleaseSessionOpen(false);
+    }
   }, [isRouteActive]);
   const handleConfirmLeave = React.useCallback(() => {
-    // When awaiting post-write readback, preserve the readback guard and
-    // invalidate the cached board rather than adopting pre-write state.
+    // When awaiting post-write readback, keep the readback guard active until a
+    // replacement read succeeds, then adopt that board so returning does not stay stuck.
     if (isAwaitingReadback) {
-      void queryClient.invalidateQueries({ queryKey: ROUTING_QUERY_KEY });
+      void boardQuery.refetch().then((result) => {
+        if (result.isSuccess && result.data) adopt(result.data);
+      });
       return;
     }
     if (latest) adopt(latest);
-  }, [adopt, isAwaitingReadback, latest, queryClient]);
+  }, [adopt, boardQuery, isAwaitingReadback, latest]);
   React.useEffect(() => {
     if (!shouldProtectDraft) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -502,7 +507,7 @@ export function RoutingPage() {
         </aside>
       </div>
       <AppModal
-        open={isReleaseSessionOpen}
+        open={isRouteActive && isReleaseSessionOpen}
         size="small"
         title={t('orch.release_session_title')}
         description={t('orch.release_session_desc')}

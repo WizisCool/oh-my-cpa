@@ -199,7 +199,7 @@ func (h *Handler) readCacheStateKey(parts ...uint64) string {
 	return string(b)
 }
 
-func (h *Handler) readCachedAuthFiles(ctx context.Context, client *management.Client) ([]management.AuthFile, error) {
+func (h *Handler) readCachedAuthFiles(ctx context.Context, client *management.Client, extraKeys ...uint64) ([]management.AuthFile, error) {
 	loader := func(loadCtx context.Context) ([]management.AuthFile, error) {
 		resp, err := client.AuthFiles(loadCtx)
 		if err != nil {
@@ -208,7 +208,10 @@ func (h *Handler) readCachedAuthFiles(ctx context.Context, client *management.Cl
 		return resp.Files, nil
 	}
 	if h.readCaches != nil {
-		key := h.readCacheStateKey(h.readCaches.quotaGen.Load())
+		parts := make([]uint64, 0, 1+len(extraKeys))
+		parts = append(parts, h.readCaches.quotaGen.Load())
+		parts = append(parts, extraKeys...)
+		key := h.readCacheStateKey(parts...)
 		files, err := h.readCaches.authFiles.GetOrLoad(ctx, key, h.readCacheTTL(1500*time.Millisecond), loader)
 		if err != nil {
 			return nil, err

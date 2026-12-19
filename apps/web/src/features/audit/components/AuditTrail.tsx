@@ -6,7 +6,8 @@ import { Select } from '@/shared/components/ui/select';
 import { Button } from '@/shared/components/ui/button';
 import { Segmented } from '@/shared/components/ui/segmented';
 import type { ColumnsType } from '@/shared/components/common/DataTable';
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsRouteActive } from '../../../shared/performance/routeContract';
 import dayjs from '../../../shared/utils/time';
 import { cn } from '@/shared/lib/utils';
 import {
@@ -164,12 +165,29 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
   const timeZone = useTimeZone();
   const t = useT();
   const toast = useToast();
+  const queryClient = useQueryClient();
+  const isRouteActive = useIsRouteActive();
   const isPhone = useIsPhoneViewport();
   const [searchDraft, setSearchDraft] = React.useState(filters.search);
   const [isExporting, setIsExporting] = React.useState(false);
   const [openId, setOpenId] = React.useState<number>();
   const filtersRef = React.useRef(filters);
-  filtersRef.current = filters;
+  const wasRouteActiveRef = React.useRef(isRouteActive);
+  React.useEffect(() => {
+    filtersRef.current = filters;
+  }, [filters]);
+  React.useEffect(() => {
+    const didReactivate = isRouteActive && !wasRouteActiveRef.current;
+    wasRouteActiveRef.current = isRouteActive;
+    if (!isRouteActive) {
+      setOpenId(undefined);
+      return;
+    }
+    if (didReactivate) {
+      void queryClient.invalidateQueries({ queryKey: ['audit-events'] });
+      void queryClient.invalidateQueries({ queryKey: ['audit-summary'] });
+    }
+  }, [isRouteActive, queryClient]);
 
   // A search set from outside the box (an entry's "only this target", Back) replaces the draft.
   React.useEffect(() => {
@@ -491,7 +509,7 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
       )}
 
       <AuditEventDrawer
-        event={openEvent}
+        event={isRouteActive ? openEvent : undefined}
         newer={openIndex > 0 ? events[openIndex - 1] : undefined}
         older={openIndex >= 0 && openIndex < events.length - 1 ? events[openIndex + 1] : undefined}
         onNavigate={navigateDetail}

@@ -1076,8 +1076,14 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 			h.stateCoord.UpdateBaseline(func(state *projectedConfigState, _ []statecoord.DomainKey) {
 				state.CommittedETag = ""
 			})
-			return h.operationsService().SetManualCredentialStatusUnderGate(ctx, client,
-				operations.CredentialTarget{Name: pending.Name, AuthIndex: pending.AuthIndex}, pending.Disabled, "")
+			if err := h.operationsService().SetManualCredentialStatusUnderGate(ctx, client,
+				operations.CredentialTarget{Name: pending.Name, AuthIndex: pending.AuthIndex}, pending.Disabled, ""); err != nil {
+				return err
+			}
+			// Advance read-cache generations after the upstream PATCH lands so a GET
+			// between flush and AfterFlush baseline refresh never serves a pre-PATCH list.
+			h.invalidateReadCachesForScopes("management-auth-files", "management-quota")
+			return nil
 		},
 		CleanPending: func(state *projectedConfigState, key statecoord.DomainKey, flushed projectedConfigState) {
 			selector := strings.TrimPrefix(string(key), stateDomainAuthFileStatusPrefix)

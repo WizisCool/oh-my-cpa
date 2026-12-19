@@ -312,24 +312,25 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 }
 
 // readRoutingBoardProjected reads the routing board from StateCoordinator in <1ms
-// when available, avoiding 10 upstream CPA round trips on every Routing page load.
+// when all provider families loaded cleanly, avoiding 10 upstream CPA round trips
+// on every Routing page load. When any provider family failed in the projection,
+// it falls back to readRoutingBoard so GET and PATCH apply identical
+// IsMissingCapability classification and produce matching board revisions.
 func (h *Handler) readRoutingBoardProjected(ctx context.Context, client *management.Client) (operations.RoutingBoard, error) {
 	if h.stateCoord != nil {
 		envelope, err := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) (operations.RoutingBoard, error) {
+			if state.ProviderSliceFailed || len(state.FailedProviderFamilies) > 0 {
+				return operations.RoutingBoard{}, errStateSliceUnavailable
+			}
 			familyEntries := make([][]management.ConfigAPIKey, len(providerConfigFamilies))
-			familyPartial := make([]string, 0)
 			for idx, spec := range providerConfigFamilies {
-				if state.FailedProviderFamilies[spec.Family] {
-					familyPartial = append(familyPartial, string(spec.Family))
-					continue
-				}
 				familyEntries[idx] = state.ConfigFamilies[spec.Family]
 			}
 			return h.assembleRoutingBoard(
 				ctx,
 				state.RoutingSettings,
 				familyEntries,
-				familyPartial,
+				nil,
 				state.OpenAICompat,
 				state.OpenAISliceFailed,
 				state.AuthFiles,

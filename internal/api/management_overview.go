@@ -98,7 +98,8 @@ type managementOverviewTypeCount struct {
 // managementOverview returns a safe, read-only aggregation of the CPA
 // management endpoints used by the dashboard. It is registered below the
 // existing /api/v1 authentication middleware.
-//
+var errOverviewPartialTimeout = errors.New("overview partial timeout")
+
 // @Summary Get management overview
 // @Description Return a sanitized aggregation of CPA configuration counts, traffic, and credential health.
 // @Tags Dashboard
@@ -146,10 +147,10 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(request.Context(), timeout)
-	defer cancel()
 
 	loadOverview := func(loadCtx context.Context) (managementOverviewResponse, error) {
+		opCtx, opCancel := context.WithTimeout(loadCtx, timeout)
+		defer opCancel()
 		res := response
 		var (
 			rawConfig  map[string]any
@@ -166,15 +167,15 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 		group.Add(3)
 		go func() {
 			defer group.Done()
-			rawConfig, configMeta, configErr = client.ConfigView(loadCtx)
+			rawConfig, configMeta, configErr = client.ConfigView(opCtx)
 		}()
 		go func() {
 			defer group.Done()
-			authFiles, authMeta, authErr = client.AuthFilesWithMeta(loadCtx)
+			authFiles, authMeta, authErr = client.AuthFilesWithMeta(opCtx)
 		}()
 		go func() {
 			defer group.Done()
-			usage, usageMeta, usageErr = client.APIKeyUsage(loadCtx)
+			usage, usageMeta, usageErr = client.APIKeyUsage(opCtx)
 		}()
 		group.Wait()
 
@@ -236,17 +237,25 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 		if authOK || usageOK {
 			res.Traffic, res.Providers = buildTrafficOverview(authOK, authFiles.Files, usageOK, usage)
 		}
+		if opCtx.Err() != nil {
+			// Return partial timeout results directly without caching them.
+			return res, errOverviewPartialTimeout
+		}
 		return res, nil
 	}
 
 	if h.readCaches != nil {
 		key := h.readCacheStateKey() + "|" + instance.BaseURL
-		if cached, cacheErr := h.readCaches.overview.GetOrLoad(ctx, key, h.readCacheTTL(2*time.Second), loadOverview); cacheErr == nil {
+		cached, cacheErr := h.readCaches.overview.GetOrLoad(request.Context(), key, h.readCacheTTL(2*time.Second), loadOverview)
+		if cacheErr == nil || errors.Is(cacheErr, errOverviewPartialTimeout) {
 			writeJSON(writer, http.StatusOK, cached)
 			return
 		}
+		if request.Context().Err() != nil {
+			return
+		}
 	}
-	computed, _ := loadOverview(ctx)
+	computed, _ := loadOverview(request.Context())
 	writeJSON(writer, http.StatusOK, computed)
 }
 

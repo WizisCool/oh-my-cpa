@@ -104,9 +104,17 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 
 	payload := &spaBootstrapPayload{Authenticated: true}
 	var (
-		mu sync.Mutex
-		wg sync.WaitGroup
+		mu     sync.Mutex
+		wg     sync.WaitGroup
+		closed bool
 	)
+	commit := func(apply func()) {
+		mu.Lock()
+		if !closed {
+			apply()
+		}
+		mu.Unlock()
+	}
 
 	// 1. Preferences + TimeZone (local SQLite, <1ms)
 	if h.repo != nil {
@@ -115,10 +123,10 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 			defer wg.Done()
 			dto, layoutRev, err := h.loadPreferencesSnapshot(ctx)
 			if err == nil {
-				mu.Lock()
-				payload.Preferences = &dto
-				payload.LayoutRevision = layoutRev
-				mu.Unlock()
+				commit(func() {
+					payload.Preferences = &dto
+					payload.LayoutRevision = layoutRev
+				})
 			}
 		}()
 	}
@@ -132,17 +140,26 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 			OMCVersion:            h.productVersionDTO(ctx, release.ProductOMC, h.omcVersion()),
 			CPAVersion:            h.productVersionDTO(ctx, release.ProductCPA, h.observedCPAVersion(ctx)),
 		}
-		repoDTO := SystemRepositoryDTO{}
+		commit(func() {
+			payload.Updates = &updates
+		})
 		if h.release != nil {
 			// Never spend an external network request while rendering HTML; only read cached count.
+			// Commit updates first so an overlapping background stargazer refresh cannot withhold
+			// updates or stall HTML delivery past spaBootstrapTimeout.
+			repoDTO := SystemRepositoryDTO{}
 			if count, isKnown := h.release.Stargazers(ctx, false); isKnown {
 				repoDTO.StargazersCount = &count
 			}
+			commit(func() {
+				payload.Repository = &repoDTO
+			})
+		} else {
+			repoDTO := SystemRepositoryDTO{}
+			commit(func() {
+				payload.Repository = &repoDTO
+			})
 		}
-		mu.Lock()
-		payload.Updates = &updates
-		payload.Repository = &repoDTO
-		mu.Unlock()
 	}()
 
 	// 3. Pricing attention (local SQLite, <1ms)
@@ -151,9 +168,9 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 		go func() {
 			defer wg.Done()
 			if unpriced, err := h.pricing.UsedUnpricedModels(ctx, 0); err == nil {
-				mu.Lock()
-				payload.PricingAttention = &PricingAttentionResponseDTO{Unpriced: unpriced}
-				mu.Unlock()
+				commit(func() {
+					payload.PricingAttention = &PricingAttentionResponseDTO{Unpriced: unpriced}
+				})
 			}
 		}()
 	}
@@ -172,17 +189,17 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 		if ctx.Err() != nil {
 			return
 		}
-		mu.Lock()
-		healthResult = healthDTO
-		payload.Health = &healthDTO
-		mu.Unlock()
+		commit(func() {
+			healthResult = healthDTO
+			payload.Health = &healthDTO
+		})
 	}()
 	go func() {
 		defer wg.Done()
 		if pluginsDTO, err := h.loadPluginsSnapshot(ctx); err == nil {
-			mu.Lock()
-			pluginsResult = &pluginsDTO
-			mu.Unlock()
+			commit(func() {
+				pluginsResult = &pluginsDTO
+			})
 		}
 	}()
 
@@ -203,9 +220,9 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 				resp, err = h.computeIdentityDirectory(ctx)
 			}
 			if err == nil {
-				mu.Lock()
-				payload.IdentityDirectory = &resp
-				mu.Unlock()
+				commit(func() {
+					payload.IdentityDirectory = &resp
+				})
 			}
 		}()
 	}
@@ -217,27 +234,42 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 			go func() {
 				defer wg.Done()
 				if filesDTO, _, err := h.loadManagementAuthFiles(ctx, client, "", ""); err == nil {
-					mu.Lock()
-					payload.AuthFiles = &filesDTO
-					mu.Unlock()
+					commit(func() {
+						payload.AuthFiles = &filesDTO
+					})
 				}
 			}()
 			go func() {
 				defer wg.Done()
 				if quotaDTO, err := h.buildQuotaOverview(ctx, client); err == nil {
-					mu.Lock()
-					payload.Quota = &quotaDTO
-					mu.Unlock()
+					commit(func() {
+						payload.Quota = &quotaDTO
+					})
 				}
 			}()
 		}
 	}
 
-	wg.Wait()
+	// Honor spaBootstrapTimeout strictly even if an un-cancellable worker (such as a mutex-held
+	// stargazer read) runs past the budget; freeze writes before snapshotting the response.
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+
+	mu.Lock()
+	closed = true
 	if pluginsResult != nil && healthResult.CPAManagementAPI != "unsupported" && healthResult.CPAManagementAPI != "disabled" {
 		payload.Plugins = pluginsResult
 	}
-	return payload
+	snapshot := *payload
+	mu.Unlock()
+	return &snapshot
 }
 
 // marshalSafeInlineJSON serializes v to JSON escaped for safe embedding inside a

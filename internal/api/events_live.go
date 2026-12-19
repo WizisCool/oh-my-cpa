@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/usage/ingest"
 )
 
 const (
@@ -61,45 +62,46 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 	}
 
 	var (
-		stateEvents   <-chan statecoord.Event
-		stateShutdown <-chan struct{}
-		stateVersion  uint64
-		hasState      bool
+		stateEvents       <-chan statecoord.Event
+		stateShutdown     <-chan struct{}
+		stateVersion      uint64
+		hasState          bool
+		stateAdmissionErr error
 	)
 	if h.stateCoord != nil {
 		broker := h.stateCoord.Broker()
 		events, unsubscribe, err := broker.Subscribe()
-		if errors.Is(err, statecoord.ErrTooManySubscribers) || errors.Is(err, statecoord.ErrBrokerClosed) {
-			writeError(writer, http.StatusServiceUnavailable, err.Error())
-			return
-		}
 		if err != nil {
-			writeInternalError(writer, err)
-			return
+			stateAdmissionErr = err
+		} else {
+			defer unsubscribe()
+			stateEvents = events
+			stateShutdown = broker.Done()
+			stateVersion = h.stateCoord.Version()
+			hasState = true
 		}
-		defer unsubscribe()
-		stateEvents = events
-		stateShutdown = broker.Done()
-		stateVersion = h.stateCoord.Version()
-		hasState = true
 	}
 
 	var (
-		usageSignals <-chan struct{}
-		hasUsage     bool
+		usageSignals      <-chan struct{}
+		hasUsage          bool
+		usageAdmissionErr error
 	)
 	if source, ok := h.usage.(usageChangeSource); ok && source != nil {
 		if ch, unsub, err := source.SubscribeChanges(); err == nil {
 			defer unsub()
 			usageSignals = ch
 			hasUsage = true
+		} else {
+			usageAdmissionErr = err
 		}
 	}
 
 	var (
-		updateCh       <-chan struct{}
-		updateShutdown <-chan struct{}
-		hasUpdates     bool
+		updateCh           <-chan struct{}
+		updateShutdown     <-chan struct{}
+		hasUpdates         bool
+		updateAdmissionErr error
 	)
 	if h.release != nil {
 		if ch, unsub, err := h.updateSignals.Subscribe(); err == nil {
@@ -107,10 +109,26 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 			updateCh = ch
 			updateShutdown = h.updateSignals.Done()
 			hasUpdates = true
+		} else {
+			updateAdmissionErr = err
 		}
 	}
 
 	if !hasState && !hasUsage && !hasUpdates {
+		for _, admissionErr := range []error{stateAdmissionErr, usageAdmissionErr, updateAdmissionErr} {
+			if errors.Is(admissionErr, statecoord.ErrTooManySubscribers) ||
+				errors.Is(admissionErr, statecoord.ErrBrokerClosed) ||
+				errors.Is(admissionErr, ingest.ErrTooManySubscribers) ||
+				errors.Is(admissionErr, ErrTooManyUpdateSubscribers) ||
+				errors.Is(admissionErr, ErrUpdateSignalsClosed) {
+				writeError(writer, http.StatusServiceUnavailable, admissionErr.Error())
+				return
+			}
+		}
+		if stateAdmissionErr != nil {
+			writeInternalError(writer, stateAdmissionErr)
+			return
+		}
 		writer.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -165,11 +183,17 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 		case <-request.Context().Done():
 			return
 		case <-stateShutdown:
-			return
+			stateEvents = nil
+			stateShutdown = nil
+			hasState = false
+			if !hasUsage && !hasUpdates {
+				return
+			}
 		case <-updateShutdown:
-			// Updates channel closed on shutdown; keep draining only if state is live, otherwise exit.
+			// Updates channel closed on shutdown; keep draining only if state or usage is live.
 			updateCh = nil
 			updateShutdown = nil
+			hasUpdates = false
 			if !hasState && !hasUsage {
 				return
 			}

@@ -177,7 +177,7 @@ export function useOAuthSessions(
       callbackStatus: undefined,
       callbackError: undefined,
     });
-    void queryClient.invalidateQueries({ queryKey: ['management-auth-files'] });
+    void queryClient.invalidateQueries({ queryKey: ['management-auth-files'], refetchType: 'all' });
     void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.quota });
     void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.trendsQuota });
     void queryClient.invalidateQueries({ queryKey: ['management-overview'] });

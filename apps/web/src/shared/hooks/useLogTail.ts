@@ -136,13 +136,20 @@ export function useLogTail(enabled: boolean): LogTail {
   React.useEffect(() => {
     const resumed = isPollingActive && !wasPollingActiveRef.current;
     wasPollingActiveRef.current = isPollingActive;
-    if (!resumed || !enabled || paused || phase !== 'live') return undefined;
-    // Catch up incrementally right after the route switch settles without blocking activation.
+    if (!resumed || !enabled || paused) return undefined;
+    // Recover stopped phases (e.g., file_logging_disabled after logging is re-enabled)
+    // and catch up live tails incrementally after the route switch settles.
+    const shouldReload = stopped.current || phase === 'disabled' || phase === 'unsupported' || phase === 'error';
+    if (!shouldReload && phase !== 'live') return undefined;
     const timer = window.setTimeout(() => {
-      void fetchRef.current(false);
+      if (shouldReload) {
+        reload();
+      } else {
+        void fetchRef.current(false);
+      }
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [isPollingActive, enabled, paused, phase]);
+  }, [isPollingActive, enabled, paused, phase, reload]);
 
   React.useEffect(() => {
     if (!enabled || paused || !isPollingActive) return;

@@ -252,8 +252,17 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   const totalSubscribers = () =>
     listeners.size + signalListeners.usage.size + signalListeners.updates.size;
 
+  const effectiveStateListenerState = (): LiveChannelState => {
+    if (state === 'live' && channelSupport && channelSupport.state === false) {
+      return 'unavailable';
+    }
+    return state;
+  };
+
   const effectiveSignalState = (name: MultiplexedSignalName): LiveChannelState => {
-    if (state === 'live' && channelSupport && channelSupport[name] === false) {
+    // Require affirmative server declaration before suppressing fallback polling
+    // so reconnecting to an older server after rollback never stalls live reads.
+    if (state === 'live' && channelSupport?.[name] !== true) {
       return 'unavailable';
     }
     return state;
@@ -263,7 +272,8 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
     if (next === state) return;
     state = next;
     if (next !== 'live') channelSupport = null;
-    for (const listener of listeners) listener.onState?.(next);
+    const stateListenerState = effectiveStateListenerState();
+    for (const listener of listeners) listener.onState?.(stateListenerState);
     for (const name of ['usage', 'updates'] as const) {
       const sigState = effectiveSignalState(name);
       for (const listener of signalListeners[name]) listener.onState?.(sigState);
@@ -295,7 +305,8 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
       if (eventType === 'ready') {
         channelSupport = parsed?.channels ?? null;
         state = 'live';
-        for (const listener of listeners) listener.onState?.('live');
+        const stateListenerState = effectiveStateListenerState();
+        for (const listener of listeners) listener.onState?.(stateListenerState);
         for (const name of ['usage', 'updates'] as const) {
           const sigState = effectiveSignalState(name);
           for (const listener of signalListeners[name]) {
@@ -379,7 +390,7 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   return {
     subscribe(listener: StateLiveListener): () => void {
       listeners.add(listener);
-      listener.onState?.(state);
+      listener.onState?.(effectiveStateListenerState());
       ensureVisibilityHook();
       open();
       return () => {

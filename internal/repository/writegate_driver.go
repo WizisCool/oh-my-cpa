@@ -159,7 +159,7 @@ func (c readOnlyConnector) Driver() driver.Driver { return c.inner }
 // databases so concurrent dashboard/analytics/quota reads execute in parallel
 // without queueing behind the single writer connection.
 func openConcurrentReadPool(databasePath string, tuning SQLiteTuning) (*sql.DB, error) {
-	if !isFileDatabase(databasePath) {
+	if !isFileDatabase(databasePath) || strings.Contains(databasePath, "?") {
 		return nil, nil
 	}
 	resolved, err := tuning.normalize()
@@ -179,6 +179,10 @@ func openConcurrentReadPool(databasePath string, tuning SQLiteTuning) (*sql.DB, 
 	pool.SetMaxOpenConns(4)
 	pool.SetMaxIdleConns(2)
 	pool.SetConnMaxIdleTime(30 * time.Second)
+	if err := pool.PingContext(context.Background()); err != nil {
+		_ = pool.Close()
+		return nil, err
+	}
 	return pool, nil
 }
 

@@ -11,6 +11,8 @@ interface HighlightState {
   key: string | null;
   /** Selection key whose scroll-into-view reveal actually executed (tracks StrictMode cancels separately). */
   revealedKey: string | null;
+  /** True once at least one reveal callback has executed so StrictMode cleanup keeps first reveal instant. */
+  hasCompletedReveal: boolean;
   group: string | null;
   layoutKey: string | null;
   placement: Placement | null;
@@ -112,6 +114,7 @@ export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, childr
     active: 0,
     key: null,
     revealedKey: null,
+    hasCompletedReveal: false,
     group: null,
     layoutKey: null,
     placement: null,
@@ -136,15 +139,17 @@ export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, childr
       }
     };
     if (state.revealedKey !== selectedKey) {
-      const isFirstPlacement = state.layoutKey === null;
+      const isFirstPlacement = !state.hasCompletedReveal;
       if (typeof requestAnimationFrame === 'function') {
         revealFrameId = requestAnimationFrame(() => {
           revealRowIfClipped(frame, selectedKey, isFirstPlacement);
           state.revealedKey = selectedKey;
+          state.hasCompletedReveal = true;
         });
       } else {
         revealRowIfClipped(frame, selectedKey, isFirstPlacement);
         state.revealedKey = selectedKey;
+        state.hasCompletedReveal = true;
       }
     }
     const placement = measureRow(frame, selectedKey);

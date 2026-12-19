@@ -915,16 +915,16 @@ export const AppLayout: React.FC = () => {
         isActiveHotRoute
           ? { key: activeRouteKey, outlet, locationContext: { locationContext, routeContext } }
           : null,
-        // Desktop preserves up to 10 visited secret-free routes in a bounded LRU pool with
-        // Dashboard pinned; mobile preserves 4 slots so Dashboard and frequent tabs switch
+        // Desktop preserves all visited secret-free routes in a bounded LRU pool with
+        // Dashboard pinned; mobile preserves 5 slots so Dashboard and frequent tabs switch
         // instantaneously without inflating WebContent memory.
         isMobile
           ? { maxSlots: MOBILE_MAX_HOT_SLOTS, pinnedKeys: PINNED_HOT_ROUTES, dropWhenInactive: false }
           : { maxSlots: DESKTOP_MAX_HOT_SLOTS, pinnedKeys: PINNED_HOT_ROUTES },
       );
-  hotSlotKeysRef.current = new Set(effectiveHotSlots.map((slot) => slot.key));
 
   React.useEffect(() => {
+    hotSlotKeysRef.current = new Set(effectiveHotSlots.map((slot) => slot.key));
     if (effectiveHotSlots !== hotSlots) {
       if (effectiveHotSlots.length === 0 && hotSlots.length === 0) return;
       setHotSlots(effectiveHotSlots);

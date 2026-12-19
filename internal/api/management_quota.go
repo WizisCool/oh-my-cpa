@@ -1415,7 +1415,11 @@ func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Cli
 
 func (h *Handler) computeQuotaOverview(ctx context.Context, client *management.Client) (quotaOverviewData, error) {
 	snapshotMaxEventID, hasSnapshotWatermark := h.latestErrorEventID(ctx)
-	rawFiles, err := h.readCachedAuthFiles(ctx, client)
+	var watermarkFlag uint64
+	if hasSnapshotWatermark {
+		watermarkFlag = 1
+	}
+	rawFiles, err := h.readCachedAuthFiles(ctx, client, watermarkFlag, uint64(snapshotMaxEventID))
 	if err != nil {
 		return quotaOverviewData{}, err
 	}

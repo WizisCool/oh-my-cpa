@@ -22,6 +22,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/usage/ingest"
 )
 
 func TestStateCoordinatorHTTPProviderAndKeyWriteBehindCoalescing(t *testing.T) {
@@ -3575,5 +3576,167 @@ func TestShortReadCacheIgnoresAbandonedFlightResult(t *testing.T) {
 	}
 	if got != "fresh-value" {
 		t.Fatalf("abandoned flight overwrote cache entry: got %q, want %q", got, "fresh-value")
+	}
+}
+
+func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
+	var (
+		mu              sync.Mutex
+		curDisabled     = false
+		appHandler      *Handler
+		patchEntered    = make(chan struct{})
+		releasePatch    = make(chan struct{})
+		patchEnteredSet bool
+	)
+	client, baseURL, _ := startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case request.URL.Path == "/v8/management/config/config-version":
+			_, _ = writer.Write([]byte(`8`))
+		case request.URL.Path == "/v8/management/config.yaml":
+			const rawYAML = "observability:\n  logs:\n    debug: false\n"
+			writer.Header().Set("Content-Type", "application/yaml")
+			writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
+		case request.URL.Path == "/v8/management/config":
+			_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
+		case request.URL.Path == "/v8/management/credentials" && request.Method == http.MethodGet:
+			mu.Lock()
+			disabled := curDisabled
+			mu.Unlock()
+			_, _ = fmt.Fprintf(writer, `{"files":[{"name":"codex-a.json","auth_index":"idx-a","provider":"codex","disabled":%t}]}`, disabled)
+		case request.URL.Path == "/v8/management/credentials/status" && request.Method == http.MethodPatch:
+			mu.Lock()
+			if !patchEnteredSet {
+				patchEnteredSet = true
+				close(patchEntered)
+			}
+			mu.Unlock()
+			<-releasePatch
+			var body struct {
+				Disabled bool `json:"disabled"`
+			}
+			_ = json.NewDecoder(request.Body).Decode(&body)
+			mu.Lock()
+			curDisabled = body.Disabled
+			mu.Unlock()
+			_, _ = writer.Write([]byte(`{"status":"ok"}`))
+		default:
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}, func(h *Handler) {
+		appHandler = h
+	})
+	if err := appHandler.EnableStateCoordinator(context.Background(), StateCoordinatorOptions{
+		DebounceWindow:  20 * time.Millisecond,
+		MaxBatchWait:    100 * time.Millisecond,
+		RefreshInterval: time.Hour,
+	}); err != nil {
+		t.Fatalf("EnableStateCoordinator failed: %v", err)
+	}
+	t.Cleanup(func() { appHandler.CloseStateCoordinator(context.Background()) })
+
+	// Enqueue the toggle via async write-behind PATCH so state version advances before CPA completes PATCH.
+	patchResp, patchRaw := doJSON(t, client, http.MethodPatch, baseURL+"/omc/api/v1/management/auth-files/status", `{"name":"codex-a.json","auth_index":"idx-a","disabled":true}`)
+	if patchResp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH /auth-files/status status = %d body = %s", patchResp.StatusCode, patchRaw)
+	}
+
+	// Wait until the flush enters CPA PATCH (version already advanced, CPA still reports disabled=false),
+	// then warm the 1500ms auth-files read cache with the pre-PATCH CPA snapshot under that new version.
+	<-patchEntered
+	cpaClient, err := appHandler.capabilityClient(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prePatchFiles, err := appHandler.readCachedAuthFiles(context.Background(), cpaClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prePatchFiles) != 1 || prePatchFiles[0].Disabled {
+		t.Fatalf("expected pre-PATCH cached snapshot disabled=false, got %+v", prePatchFiles)
+	}
+
+	// Release CPA PATCH and wait for write-behind flush to finish.
+	close(releasePatch)
+	if err := appHandler.stateCoord.FlushNow(context.Background()); err != nil {
+		t.Fatalf("stateCoord.FlushNow failed: %v", err)
+	}
+
+	// Immediately read GET /auth-files (well inside the 1500ms TTL) and assert disabled=true.
+	resp, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("post-patch GET /auth-files status = %d body = %s", resp.StatusCode, raw)
+	}
+	var updated managementAuthFilesResponse
+	if err := json.Unmarshal(raw, &updated); err != nil {
+		t.Fatalf("decode updated auth-files: %v", err)
+	}
+	if len(updated.Files) != 1 || !updated.Files[0].Disabled {
+		t.Fatalf("GET /auth-files returned stale disabled=%v immediately after PATCH flush, want true", updated.Files)
+	}
+}
+
+func TestEventsLiveAdmitsUsageWhenStateBrokerFull(t *testing.T) {
+	fixture := newProviderTestFixture(t)
+	if err := fixture.handler.EnableStateCoordinator(context.Background(), StateCoordinatorOptions{
+		RefreshInterval: time.Hour,
+	}); err != nil {
+		t.Fatalf("EnableStateCoordinator failed: %v", err)
+	}
+	t.Cleanup(func() { fixture.handler.CloseStateCoordinator(context.Background()) })
+
+	// Attach a live usage change hub so usage admission can succeed independently.
+	fixture.handler.usage = liveTestPipeline{changes: ingest.NewChanges()}
+
+	// Saturate the state broker to MAX_SUBSCRIBERS.
+	broker := fixture.handler.stateCoord.Broker()
+	unsubs := make([]func(), 0, statecoord.MAX_SUBSCRIBERS)
+	t.Cleanup(func() {
+		for _, fn := range unsubs {
+			fn()
+		}
+	})
+	for i := 0; i < statecoord.MAX_SUBSCRIBERS; i++ {
+		_, unsub, err := broker.Subscribe()
+		if err != nil {
+			t.Fatalf("saturate broker subscriber %d: %v", i, err)
+		}
+		unsubs = append(unsubs, unsub)
+	}
+
+	sseCtx, cancelSSE := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelSSE()
+	req, err := http.NewRequestWithContext(sseCtx, http.MethodGet, fixture.baseURL+"/omc/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := fixture.client.Do(req)
+	if err != nil {
+		t.Fatalf("GET /api/events failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/events status = %d, want 200 when usage channel can be admitted", resp.StatusCode)
+	}
+
+	scanner := bufio.NewScanner(resp.Body)
+	var readyData string
+	for scanner.Scan() {
+		line := scanner.Text()
+		if strings.HasPrefix(line, "data: ") {
+			readyData = strings.TrimPrefix(line, "data: ")
+			break
+		}
+	}
+	var ready multiplexedReadyEvent
+	if err := json.Unmarshal([]byte(readyData), &ready); err != nil {
+		t.Fatalf("decode ready frame %q: %v", readyData, err)
+	}
+	if ready.Channels.State {
+		t.Fatalf("expected channels.state=false when state broker is saturated, got %+v", ready.Channels)
+	}
+	if !ready.Channels.Usage {
+		t.Fatalf("expected channels.usage=true despite saturated state broker, got %+v", ready.Channels)
 	}
 }
