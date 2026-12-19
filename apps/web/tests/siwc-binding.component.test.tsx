@@ -13,14 +13,14 @@ const CALLBACK = 'http://127.0.0.1:1455/auth/callback?state=state-idx-1&code=SYN
 
 afterEach(() => { vi.useRealTimers(); });
 
-function mount(file = FILE) {
+function mount(file = FILE, authUrl = 'https://auth.openai.com/api/accounts/authorize') {
   let status: object = { status: 'wait' };
   let callbackStatus = 200;
   let readStatus = 200;
   let isCancelled = false;
   const omc = installOmcApi();
   omc.on('POST', '/management/oauth/siwc/bind', request => ({
-    url: 'https://auth.openai.com/api/accounts/authorize', state: `state-${(request.body as { auth_index: string }).auth_index}`, flow: 'siwc_bind', expires_in: 300,
+    url: authUrl, state: `state-${(request.body as { auth_index: string }).auth_index}`, flow: 'siwc_bind', expires_in: 300,
   }));
   omc.on('GET', '/management/oauth/siwc/status', () => json(status, readStatus));
   omc.on('POST', '/management/oauth/siwc/callback', () => json({ status: 'ok' }, callbackStatus));
@@ -108,4 +108,22 @@ it('shows CPA local status and verifies the use switch without binding or losing
     await screen.findByText('Off', { exact: true });
     expect(control.getAttribute('aria-checked')).toBe('false');
   } finally { fixture.dispose(); }
+});
+
+it('adapts callback placeholder for rebind flows that reuse a saved client_id and accepts callbacks without client_id', async () => {
+  const boundFile: ManagementAuthFile = { ...FILE, siwc_bound: true, use_siwc: true, siwc_status: 'valid' };
+  const surface = mount(boundFile, 'https://auth.openai.com/api/accounts/authorize?client_id=oaiapp_saved');
+  try {
+    await click('Rebind SIWC');
+    const confirmButtons = screen.getAllByRole('button', { name: 'Rebind SIWC' });
+    await act(async () => { fireEvent.click(confirmButtons[confirmButtons.length - 1]); });
+    expect(surface.requests[0].body).toEqual({ name: boundFile.name, auth_index: boundFile.auth_index, rebind: true });
+    const textarea = screen.getByRole('textbox', { name: 'Complete callback URL' }) as HTMLTextAreaElement;
+    expect(textarea.placeholder).toBe('http://127.0.0.1:1455/auth/callback?code=…&state=…');
+    const rebindCallback = 'http://127.0.0.1:1455/auth/callback?state=state-idx-1&code=SYNTHETIC-CODE';
+    surface.setStatus({ status: 'ok', completed: true, file: boundFile });
+    await submitCallback(rebindCallback);
+    expect(surface.requests.find((request) => request.path.endsWith('/callback'))?.body).toEqual({ redirect_url: rebindCallback });
+    expect(screen.getByText('SIWC bound; credential summary confirmed')).toBeTruthy();
+  } finally { surface.dispose(); }
 });
