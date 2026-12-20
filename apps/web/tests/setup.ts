@@ -154,6 +154,7 @@ afterEach(async () => {
       document.documentElement.className = '';
       document.documentElement.style.cssText = '';
       document.documentElement.lang = '';
+      document.documentElement.removeAttribute('dir');
       delete document.documentElement.dataset.reducedMotion;
       delete window.__OMCPA_CONFIG__;
     }

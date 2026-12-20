@@ -1,4 +1,5 @@
 import React from 'react';
+import { DirectionProvider } from '../src/shared/components/ui/direction';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -531,7 +532,7 @@ describe('request column visibility and ordering preferences', () => {
     expect(api.state.preferences.usage_events_columns).toEqual({ hidden: ['latency', 'tokens', 'cost'] });
   });
 
-  it('puts each grip on the edge facing the model and stops widening where the row has no room left', async () => {
+  it.each(['ltr', 'rtl'] as const)('puts each %s grip on the edge facing the model and stops widening where the row has no room left', async (direction) => {
     let observe: ResizeObserverCallback | undefined;
     vi.stubGlobal('ResizeObserver', class {
       constructor(cb: ResizeObserverCallback) { observe = cb; }
@@ -539,7 +540,7 @@ describe('request column visibility and ordering preferences', () => {
       unobserve() {}
       disconnect() {}
     });
-    mount(<RequestColumnsHarness />);
+    mount(<DirectionProvider direction={direction}><RequestColumnsHarness /></DirectionProvider>);
     const trigger = screen.getByTestId('request-columns-trigger') as HTMLButtonElement;
     await waitFor(() => expect(trigger.disabled).toBe(false));
     const stream = screen.getByTestId('request-stream');
@@ -558,9 +559,10 @@ describe('request column visibility and ordering preferences', () => {
     expect(grip('provider')!.getAttribute('aria-valuemin')).toBe('120');
     expect(grip('provider')!.getAttribute('aria-valuemax')).toBe('214');
 
-    // The arrows move the boundary: right widens a column before the model, left one after it.
-    for (let press = 0; press < 12; press += 1) fireEvent.keyDown(grip('provider')!, { key: 'ArrowRight' });
-    fireEvent.keyDown(grip('tps')!, { key: 'ArrowRight' });
+    // The arrows move the physical boundary; inline-end reverses in RTL.
+    const forwardKey = direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
+    for (let press = 0; press < 12; press += 1) fireEvent.keyDown(grip('provider')!, { key: forwardKey });
+    fireEvent.keyDown(grip('tps')!, { key: forwardKey });
     // A 1600px list sits 46px above the grid floor, so the provider stops 46px wider and nothing folds.
     await waitFor(() => expect(api.state.preferences.usage_events_columns).toEqual({ provider: 214, tps: 88 }));
     expect(stream.getAttribute('data-hidden-columns')).toBe('');

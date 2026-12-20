@@ -60,7 +60,7 @@ capabilities; other families are not, so adding the sentence is part of the serv
 
 ## Adding a language
 
-1. Add a row to `apps/web/src/shared/i18n/language.ts`. The registry is the only place a language is listed;
+1. Add a row to `apps/web/src/shared/i18n/language.ts`, including its `dir: 'ltr' | 'rtl'`. The registry is the only place a language is listed;
    the compiler then names what else must learn about it, and Go tests in `internal/config` and
    `internal/agent` fail until `OMCPA_DEFAULT_LANGUAGE` (`ConsoleLanguages`) and Agent prompt
    language names (`LANGUAGES`) accept the new id. `matchBrowserLanguage` in the same file decides
@@ -73,13 +73,44 @@ capabilities; other families are not, so adding the sentence is part of the serv
    it. Counting numbers in tables and charts do not — `apps/web/src/shared/types/tokenDisplay.ts` groups them
    the same way in every language, for the reason `GLOSSARY.md` gives.
 
+## Direction and bidirectional content
+
+`LanguageOption.dir` is the source of layout direction; never infer it from a language id.
+`I18nProvider` writes the rendered language's `lang` and `dir` together before paint.
+While a deferred switch loads, the previous language and direction remain active; an initial
+load failure renders the bundled fallback without replacing the reader's saved choice.
+`ConsoleDirectionProvider` supplies that same effective direction to Base UI, including portals
+and directional keyboard navigation. Keep new overlays under this provider.
+
+Use logical spacing, alignment, borders and insets for reading-order layout. Keep physical
+coordinates for SVG/canvas drawings, pointer geometry, selection-thumb offsets and chronological
+chart axes. Sheets accept `start`/`end`; panel resize handles resolve these logical edges before
+passing physical coordinates to the drag engine. Mirror only semantic navigation glyphs with
+`rtl-mirror`, never brands or status marks.
+
+Keep exact technical values LTR and isolated on the value element (`<bdi dir="ltr">`,
+`<code>`, `.terminal-mono`, or `font-mono`), not on the surrounding translated row.
+Code, Monaco, secret/URL fields and machine tokens retain their original values: never insert
+Unicode directional controls into data to repair presentation. Free-form conversation prose uses
+`dir="auto"`; numerical formatting and chart time ordering are independent of layout direction.
+
+The i18n component tests temporarily override a registered language's direction and restore it
+after each test. This exercises the real registry, document synchronization, direction provider,
+portals and keyboard interactions without a fake production locale or a runtime test setting.
+Built-artifact acceptance uses the same approach through a browser-only response fixture that
+changes the English registry row's direction in the compiled bundle, verifying the document,
+shell and representative routes in desktop/phone viewports and both themes. Its replacement
+assertion fails if the bundle no longer contains the expected registry shape; no test hook ships.
+Future RTL catalogs opt in by setting `dir: 'rtl'` on their registry row, then follow the normal
+catalog-loading and locale-verification workflow above.
+
 ## Files
 
 | File | What it holds |
 | --- | --- |
 | `catalog.ts` | `MessageKey`, `Catalog`, `Translation`, `TFunc`, and the helpers that answer a key or `undefined` |
 | `format.ts` | Placeholder filling and ICU plural selection, in the reading language's rules |
-| `language.ts` | The registry: id, endonym, trigger code, `Intl` locale, exonym/search helpers, and the rule that picks the language a visit starts in |
+| `language.ts` | The registry: id, endonym, trigger code, `Intl` locale, direction, exonym/search helpers, and the rule that picks the language a visit starts in |
 | `resources.ts` | Which catalog each language loads, and whether it is deferred |
 | `index.tsx` | The provider that resolves and stores a reading language, the translator, and the `hasMessage`/`messageKey`/`translateOr` helpers |
 | `GLOSSARY.md` | The word for each concept, and the variants the gate refuses |

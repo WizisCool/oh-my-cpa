@@ -12,10 +12,21 @@ import {
   DEFAULT_LANG,
   LANGUAGES,
   languageExonym,
+  languageDirection,
+  type Lang,
   matchBrowserLanguage,
   matchesLanguageQuery,
   resolveInitialLang,
 } from '../../src/shared/i18n/language.ts';
+
+test('every existing language explicitly retains LTR, including the resolved fallback', () => {
+  for (const language of LANGUAGES) {
+    assert.equal(language.dir, 'ltr');
+    assert.equal(languageDirection(language.id), language.dir);
+  }
+  assert.equal(languageDirection(resolveInitialLang(null, undefined, ['und'])), 'ltr');
+  assert.equal(languageDirection('unknown' as Lang), 'ltr');
+});
 
 test('a saved choice outranks the deployment pin and the browser', () => {
   assert.equal(resolveInitialLang('ms', 'en', ['zh-CN']), 'ms');

@@ -1887,7 +1887,7 @@ test('refactored ui/ and common/ controls standardize size props onto sm, defaul
   const numberInputSrc = readStrippedSource('shared/components/ui/number-input.tsx');
   assert.match(numberInputSrc, /size\?:\s*'sm'\s*\|\s*'default'\s*\|\s*'lg'/);
   assert.match(numberInputSrc, /isLarge\s*=\s*size === 'lg'/);
-  assert.match(numberInputSrc, /h-9 pl-3 pr-2/);
+  assert.match(numberInputSrc, /h-9 ps-3 pe-2/);
 
   const segmentedSrc = readStrippedSource('shared/components/ui/segmented.tsx');
   assert.match(segmentedSrc, /size\?:\s*'sm'\s*\|\s*'default'\s*\|\s*'lg'/);
@@ -2032,11 +2032,11 @@ test('ButtonGroup tolerates Base UI focus-guard and portal-owner siblings when a
   assert.doesNotMatch(buttonGroupSrc, /\[data-slot=button\]\+\[data-slot=button\]/);
 
   const requiredClasses = [
-    '[&>[data-slot=button]~[data-slot=button]]:rounded-l-none',
-    '[&>[data-slot=button]:has(~[data-slot=button])]:rounded-r-none',
-    '[&>[data-slot=button]~[data-slot=button]]:border-l-[length:var(--hairline)]',
-    '[&>[data-slot=button]~[data-slot=button]]:border-l-border',
-    '[&>[data-slot=button][data-variant=primary]~[data-slot=button][data-variant=primary]]:border-l-[color-mix(in_srgb,var(--primary-on)_22%,transparent)]',
+    '[&>[data-slot=button]~[data-slot=button]]:rounded-s-none',
+    '[&>[data-slot=button]:has(~[data-slot=button])]:rounded-e-none',
+    '[&>[data-slot=button]~[data-slot=button]]:border-s-[length:var(--hairline)]',
+    '[&>[data-slot=button]~[data-slot=button]]:border-s-border',
+    '[&>[data-slot=button][data-variant=primary]~[data-slot=button][data-variant=primary]]:border-s-[color-mix(in_srgb,var(--primary-on)_22%,transparent)]',
     '[&>[data-slot=button][data-split-caret]]:w-[26px]',
     '[&>[data-slot=button][data-split-caret]]:min-w-[26px]',
     '[&>[data-slot=button][data-split-caret]]:px-0',

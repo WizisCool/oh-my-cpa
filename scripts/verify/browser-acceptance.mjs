@@ -28,6 +28,7 @@ import {
 import { createChecker, measureStable } from '../acceptance/harness.mjs';
 import { runRequestListAcceptance } from '../acceptance/request-list.mjs';
 import { runApiConnectionsAcceptance } from '../acceptance/api-connections.mjs';
+import { runDirectionAcceptance } from '../acceptance/direction.mjs';
 import { runMcpAcceptance } from '../acceptance/mcp.mjs';
 import { runTooltipHoverAcceptance } from '../acceptance/tooltip-hover.mjs';
 import { auditGlyphAlignment } from '../acceptance/glyph-alignment.mjs';
@@ -576,6 +577,11 @@ try {
 
   await runRequestListAcceptance({ appURL, page, check });
   await runTooltipHoverAcceptance({ appURL, page, check });
+  await runDirectionAcceptance({
+    browser, appURL, storageState: await context.storageState(), check,
+    artifactDirectory: path.join(root, 'tmp/browser-direction'),
+    allowedOrigins, registerLogoRoutes,
+  });
 
   // Controlled optional-chunk fault injection (Three.js / WebGL software render in headless Chromium)
   // runs in full acceptance on main/release/full-ci; smoke verifies the route sweep and core flows.

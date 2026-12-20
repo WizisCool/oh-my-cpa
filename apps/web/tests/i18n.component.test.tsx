@@ -6,10 +6,19 @@
  * the language a visit arrived in would pin this browser to what happened to be in force at the
  * time, so neither a changed default nor the reader's own browser could reach it again.
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { I18nProvider, LANGUAGES, useI18n, type Lang } from '../src/shared/i18n';
 import { LanguageSelect } from '../src/shared/components/common/LanguageSelect';
+import { ConsoleDirectionProvider } from '../src/shared/i18n/ConsoleDirectionProvider';
+import type { LanguageOption } from '../src/shared/i18n/language';
+import type { Catalog } from '../src/shared/i18n/catalog';
+import { Tabs, TabsList, TabsTrigger } from '../src/shared/components/ui/tabs';
+import { Popover, PopoverContent, PopoverTrigger } from '../src/shared/components/ui/popover';
+import { Sheet, SheetContent, SheetTitle } from '../src/shared/components/ui/sheet';
+import { MaskedText } from '../src/shared/components/common/MaskedText';
+import { PasswordInput } from '../src/shared/components/ui/input';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, MenuPrimitive } from '../src/shared/components/ui/dropdown-menu';
 
 /** The language the console is reading, and the switch a reader would use to leave it. */
 function Probe() {
@@ -52,6 +61,169 @@ describe('the reading language a visit starts in', () => {
 
     expect(screen.getByRole('button').textContent).toBe('zh');
     expect(window.localStorage.getItem('omc-lang')).toBe('zh');
+  });
+});
+
+/** Exercise production resolution without registering a fake locale or shipping a debug switch. */
+function rtlLanguageForTest(id: Lang, registry: readonly LanguageOption[] = LANGUAGES) {
+  const row = registry.find(language => language.id === id)!;
+  const original = Object.getOwnPropertyDescriptor(row, 'dir')!;
+  Object.defineProperty(row, 'dir', { ...original, value: 'rtl' satisfies LanguageOption['dir'] });
+  onTestFinished(() => { Object.defineProperty(row, 'dir', original); });
+}
+
+describe('effective reading direction', () => {
+  it('opens an RTL submenu toward inline-end with ArrowLeft and returns with ArrowRight', async () => {
+    rtlLanguageForTest('en');
+    window.localStorage.setItem('omc-lang', 'en');
+    render(<I18nProvider><ConsoleDirectionProvider>
+      <DropdownMenu><DropdownMenuTrigger>Actions</DropdownMenuTrigger><DropdownMenuContent>
+        <DropdownMenuItem>First action</DropdownMenuItem>
+        <MenuPrimitive.SubmenuRoot>
+          <MenuPrimitive.SubmenuTrigger>More actions</MenuPrimitive.SubmenuTrigger>
+          <DropdownMenuContent side="left"><DropdownMenuItem>Nested action</DropdownMenuItem></DropdownMenuContent>
+        </MenuPrimitive.SubmenuRoot>
+      </DropdownMenuContent></DropdownMenu>
+    </ConsoleDirectionProvider></I18nProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    const more = await screen.findByRole('menuitem', { name: 'More actions' });
+    act(() => more.focus());
+    fireEvent.keyDown(more, { key: 'ArrowLeft' });
+    const nested = await screen.findByRole('menuitem', { name: 'Nested action' });
+    await waitFor(() => expect(document.activeElement).toBe(nested));
+    fireEvent.keyDown(nested, { key: 'ArrowRight' });
+    await waitFor(() => expect(document.activeElement).toBe(more));
+    expect(screen.queryByRole('menuitem', { name: 'Nested action' })).toBeNull();
+  });
+
+  it('switches document and Base UI keyboard direction together without remounting the controls', async () => {
+    rtlLanguageForTest('zh');
+    window.localStorage.setItem('omc-lang', 'en');
+    function Controls() {
+      const { lang, setLang } = useI18n();
+      return <>
+        <button onClick={() => setLang(lang === 'en' ? 'zh' : 'en')}>Switch direction</button>
+        <Tabs defaultValue="a"><TabsList>
+          <TabsTrigger value="a">First</TabsTrigger><TabsTrigger value="b">Second</TabsTrigger>
+        </TabsList></Tabs>
+        <Popover><PopoverTrigger>Open popover</PopoverTrigger><PopoverContent>Popup body</PopoverContent></Popover>
+      </>;
+    }
+    render(<I18nProvider><ConsoleDirectionProvider><Controls /></ConsoleDirectionProvider></I18nProvider>);
+    const first = screen.getByRole('tab', { name: 'First' });
+    const second = screen.getByRole('tab', { name: 'Second' });
+    expect(document.documentElement.dir).toBe('ltr');
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: 'ArrowRight' });
+    await waitFor(() => expect(document.activeElement).toBe(second));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch direction' }));
+    expect(document.documentElement.lang).toBe('zh-CN');
+    expect(document.documentElement.dir).toBe('rtl');
+    expect(screen.getByRole('tab', { name: 'First' })).toBe(first);
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: 'ArrowLeft' });
+    await waitFor(() => expect(document.activeElement).toBe(second));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open popover' }));
+    const popup = await screen.findByText('Popup body');
+    expect(popup.closest('body')).toBe(document.body);
+    expect(document.documentElement.dir).toBe('rtl');
+    fireEvent.keyDown(popup, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText('Popup body')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Switch direction' }));
+    expect(document.documentElement.dir).toBe('ltr');
+    expect(window.localStorage.getItem('omc-lang')).toBe('en');
+  });
+
+  it('keeps the rendered direction during a deferred switch and changes it only when the catalog arrives', async () => {
+    // Other suites legitimately load catalogs in the shared worker. A fresh module gives this
+    // loader test its own cache without adding a reset hook to the production provider.
+    vi.resetModules();
+    const { I18nProvider, useI18n, LANGUAGES } = await import('../src/shared/i18n');
+    const { CATALOGS } = await import('../src/shared/i18n/resources');
+    rtlLanguageForTest('ms', LANGUAGES);
+    const original = CATALOGS.ms;
+    let resolve!: (catalog: Catalog) => void;
+    CATALOGS.ms = () => new Promise<Catalog>(done => { resolve = done; });
+    onTestFinished(() => { CATALOGS.ms = original; });
+    window.localStorage.setItem('omc-lang', 'en');
+    function DeferredSwitch() {
+      const { lang, setLang } = useI18n();
+      return <button onClick={() => setLang('ms')}>{lang}</button>;
+    }
+    render(<I18nProvider><DeferredSwitch /></I18nProvider>);
+    fireEvent.click(screen.getByRole('button'));
+    expect(document.documentElement.lang).toBe('en');
+    expect(document.documentElement.dir).toBe('ltr');
+    const catalog = typeof original === 'function' ? await original() : original;
+    await act(async () => resolve(catalog));
+    expect(document.documentElement.lang).toBe('ms-MY');
+    expect(document.documentElement.dir).toBe('rtl');
+  });
+
+  it('uses the bundled fallback direction after an initial catalog failure without replacing the preference', async () => {
+    vi.resetModules();
+    const { I18nProvider, useI18n, LANGUAGES } = await import('../src/shared/i18n');
+    const { CATALOGS } = await import('../src/shared/i18n/resources');
+    rtlLanguageForTest('ru', LANGUAGES);
+    const original = CATALOGS.ru;
+    CATALOGS.ru = () => Promise.reject(new Error('fixture catalog unavailable'));
+    onTestFinished(() => { CATALOGS.ru = original; });
+    window.localStorage.setItem('omc-lang', 'ru');
+    function FallbackProbe() {
+      return <button>{useI18n().lang}</button>;
+    }
+    render(<I18nProvider><FallbackProbe /></I18nProvider>);
+    await screen.findByRole('button');
+    expect(document.documentElement.lang).toBe('zh-CN');
+    expect(document.documentElement.dir).toBe('ltr');
+    expect(window.localStorage.getItem('omc-lang')).toBe('ru');
+  });
+
+  it('retains the current reading and saved choice when switching to an unavailable RTL catalog', async () => {
+    vi.resetModules();
+    const { I18nProvider, useI18n, LANGUAGES } = await import('../src/shared/i18n');
+    const { CATALOGS } = await import('../src/shared/i18n/resources');
+    rtlLanguageForTest('ru', LANGUAGES);
+    const original = CATALOGS.ru;
+    let reject!: (reason: Error) => void;
+    CATALOGS.ru = () => new Promise<Catalog>((_resolve, fail) => { reject = fail; });
+    onTestFinished(() => { CATALOGS.ru = original; });
+    window.localStorage.setItem('omc-lang', 'en');
+    function FailingSwitch() {
+      const { lang, setLang } = useI18n();
+      return <button onClick={() => setLang('ru')}>{lang}</button>;
+    }
+    render(<I18nProvider><FailingSwitch /></I18nProvider>);
+    fireEvent.click(screen.getByRole('button'));
+    await act(async () => reject(new Error('fixture catalog unavailable')));
+    expect(document.documentElement.lang).toBe('en');
+    expect(document.documentElement.dir).toBe('ltr');
+    expect(window.localStorage.getItem('omc-lang')).toBe('en');
+  });
+
+  it('opens logical sheets on the opposite physical side and preserves exact secret text on reveal', async () => {
+    rtlLanguageForTest('en');
+    window.localStorage.setItem('omc-lang', 'en');
+    render(<I18nProvider><ConsoleDirectionProvider>
+      <Sheet open><SheetContent side="end"><SheetTitle>Credential</SheetTitle>
+        <PasswordInput defaultValue="fixture/key-42" aria-label="Key" />
+        <MaskedText masked="fixture/**42" value="fixture/key-42" revealLabel="Reveal" hideLabel="Hide" />
+      </SheetContent></Sheet>
+    </ConsoleDirectionProvider></I18nProvider>);
+    const dialog = await screen.findByRole('dialog', { name: 'Credential' });
+    expect(dialog.getAttribute('data-side')).toBe('left');
+    expect(document.documentElement.dir).toBe('rtl');
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    const field = screen.getByRole('textbox', { name: 'Key' }) as HTMLInputElement;
+    expect(field.dir).toBe('ltr');
+    expect(field.value).toBe('fixture/key-42');
+    fireEvent.click(screen.getByRole('button', { name: 'fixture/**42' }));
+    const token = screen.getByText('fixture/key-42');
+    expect(token.tagName).toBe('BDI');
+    expect(token.getAttribute('dir')).toBe('ltr');
+    expect(token.textContent).toBe('fixture/key-42');
   });
 });
 
