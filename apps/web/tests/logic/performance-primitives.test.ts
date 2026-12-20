@@ -775,8 +775,7 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
       received.push(evt);
     },
   });
-  // State-only tabs keep bare /api/events (usage opt-in omitted until a usage reader attaches).
-  assert.equal(openedUrls.at(-1), '/api/events');
+  assert.deepEqual(openedUrls, ['/api/events']);
 
   const emitFrame = (type: string, data: unknown) => {
     for (const handler of listenersByType.get(type) ?? []) {
@@ -790,7 +789,9 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
     onSignal: (sig) => usageSignals.push(sig),
     onState: (s) => usageStates.push(s),
   });
-  assert.equal(openedUrls.at(-1), '/api/events?usage=1', 'attaching a usage reader opts in via ?usage=1');
+  // Adding a usage reader must keep the already-admitted /api/events socket untouched.
+  assert.equal(openedUrls.length, 1, 'attaching a usage reader must not replace /api/events');
+  assert.equal(closedCount, 0, 'attaching a usage reader must not close /api/events');
 
   // A ready frame without an affirmative `channels` declaration (e.g. older server after rollback)
   // must keep multiplexed usage subscribers unavailable so fallback polling stays active.
@@ -808,7 +809,7 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   assert.equal(channel.getSignalState('usage'), 'unavailable');
   assert.equal(scheduledTimers.size, 0, 'working stream is never torn down when one multiplexed channel is refused');
 
-  // Affirmative channel advertisement activates usage signals even when state broker is unavailable.
+  // Affirmative channel advertisement activates usage signals cleanly.
   const lateStateStatuses: string[] = [];
   const unsubStateProbe = channel.subscribe({
     onEvent: () => undefined,
@@ -820,7 +821,8 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   assert.equal(lateStateStatuses.at(-1), 'unavailable');
   unsubStateProbe();
   unsubUsage();
-  assert.equal(openedUrls.at(-1), '/api/events', 'detaching last usage reader drops ?usage=1 opt-in');
+  assert.equal(openedUrls.length, 1, 'detaching a usage reader must not replace /api/events');
+  assert.equal(closedCount, 0, 'detaching a usage reader must not close /api/events');
 
   // Seed optimistic provider state (disabled: false) that upstream will reject via sync_error.
   queryClient.setQueryData(QUERY_KEYS.providers(false), {

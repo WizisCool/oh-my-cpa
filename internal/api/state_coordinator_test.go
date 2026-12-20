@@ -3726,7 +3726,7 @@ func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 	unlockRefresh()
 }
 
-func TestEventsLiveAdmitsUsageWhenStateBrokerFull(t *testing.T) {
+func TestEventsLiveReturns503WhenStateBrokerFullWithoutStarvingStandalone(t *testing.T) {
 	fixture := newProviderTestFixture(t)
 	if err := fixture.handler.EnableStateCoordinator(context.Background(), StateCoordinatorOptions{
 		RefreshInterval: time.Hour,
@@ -3735,8 +3735,11 @@ func TestEventsLiveAdmitsUsageWhenStateBrokerFull(t *testing.T) {
 	}
 	t.Cleanup(func() { fixture.handler.CloseStateCoordinator(context.Background()) })
 
-	// Attach a live usage change hub so usage admission can succeed independently.
-	fixture.handler.usage = liveTestPipeline{changes: ingest.NewChanges()}
+	// Attach a live usage change hub so we confirm /api/events fails closed with 503
+	// when state admission is saturated (preserving independent 30s state retry) while
+	// standalone /api/v1/usage/live remains independently admissible.
+	changes := ingest.NewChanges()
+	fixture.handler.usage = &internalCountingUsageSource{changes: changes}
 
 	// Saturate the state broker to MAX_SUBSCRIBERS.
 	broker := fixture.handler.stateCoord.Broker()
@@ -3756,7 +3759,7 @@ func TestEventsLiveAdmitsUsageWhenStateBrokerFull(t *testing.T) {
 
 	sseCtx, cancelSSE := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancelSSE()
-	req, err := http.NewRequestWithContext(sseCtx, http.MethodGet, fixture.baseURL+"/omc/api/events?usage=1", nil)
+	req, err := http.NewRequestWithContext(sseCtx, http.MethodGet, fixture.baseURL+"/omc/api/events", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3764,29 +3767,23 @@ func TestEventsLiveAdmitsUsageWhenStateBrokerFull(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /api/events failed: %v", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /api/events status = %d, want 200 when usage channel can be admitted", resp.StatusCode)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("GET /api/events status = %d, want 503 when state broker is saturated", resp.StatusCode)
 	}
 
-	scanner := bufio.NewScanner(resp.Body)
-	var readyData string
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "data: ") {
-			readyData = strings.TrimPrefix(line, "data: ")
-			break
-		}
+	// Standalone /api/v1/usage/live must still connect with HTTP 200 independently.
+	usageReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, fixture.baseURL+"/omc/api/v1/usage/live", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var ready multiplexedReadyEvent
-	if err := json.Unmarshal([]byte(readyData), &ready); err != nil {
-		t.Fatalf("decode ready frame %q: %v", readyData, err)
+	usageResp, err := fixture.client.Do(usageReq)
+	if err != nil {
+		t.Fatalf("GET /api/v1/usage/live failed: %v", err)
 	}
-	if ready.Channels.State {
-		t.Fatalf("expected channels.state=false when state broker is saturated, got %+v", ready.Channels)
-	}
-	if !ready.Channels.Usage {
-		t.Fatalf("expected channels.usage=true despite saturated state broker, got %+v", ready.Channels)
+	defer usageResp.Body.Close()
+	if usageResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/usage/live status = %d, want 200 despite saturated state broker", usageResp.StatusCode)
 	}
 }
 
@@ -3809,7 +3806,7 @@ func TestEventsLiveTerminatesOnShutdownAndSharesSingleUsageSlot(t *testing.T) {
 
 	openStream := func() (*http.Response, *bufio.Scanner, context.CancelFunc) {
 		ctx, cancel := context.WithCancel(context.Background())
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fixture.baseURL+"/omc/api/events?usage=1", nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fixture.baseURL+"/omc/api/events", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -3959,8 +3956,8 @@ func TestEventsLiveUsageIsolationCoalescingAndOptOut(t *testing.T) {
 		t.Fatal("internal bridge subscriber did not receive Publish notification")
 	}
 
-	// 3. State-only or legacy client omitting ?usage=1 does not subscribe to usage at all
-	// and advertises channels.usage=false, preserving full usage capacity for opted-in readers.
+	// 3. Multiplexed /api/events stream uses internal update and usage bridges so standalone
+	// /api/v1/usage/live and /api/v1/management/system/live keep all 64 of their own client slots.
 	fixture := newProviderTestFixture(t)
 	if err := fixture.handler.EnableStateCoordinator(context.Background(), StateCoordinatorOptions{
 		RefreshInterval: time.Hour,
@@ -3969,11 +3966,10 @@ func TestEventsLiveUsageIsolationCoalescingAndOptOut(t *testing.T) {
 	}
 	t.Cleanup(func() { fixture.handler.CloseStateCoordinator(context.Background()) })
 
-	var stateOnlyUsageSubs atomic.Int32
-	fixture.handler.usage = &countingUsageSource{
-		changes: ingest.NewChanges(),
-		onSub:   func() { stateOnlyUsageSubs.Add(1) },
-	}
+	liveUsageChanges := ingest.NewChanges()
+	fixture.handler.usage = &internalCountingUsageSource{changes: liveUsageChanges}
+	fixture.handler.release = &bootstrapTestRelease{}
+
 	sseCtx, cancelSSE := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancelSSE()
 	req, err := http.NewRequestWithContext(sseCtx, http.MethodGet, fixture.baseURL+"/omc/api/events", nil)
@@ -4000,11 +3996,32 @@ func TestEventsLiveUsageIsolationCoalescingAndOptOut(t *testing.T) {
 	if err := json.Unmarshal([]byte(readyLine), &ready); err != nil {
 		t.Fatalf("decode ready frame %q: %v", readyLine, err)
 	}
-	if !ready.Channels.State || ready.Channels.Usage {
-		t.Fatalf("expected state=true usage=false when ?usage=1 is omitted, got %+v", ready.Channels)
+	if !ready.Channels.State || !ready.Channels.Usage || !ready.Channels.Updates {
+		t.Fatalf("expected all multiplexed channels true on state-admitted /api/events, got %+v", ready.Channels)
 	}
-	if got := stateOnlyUsageSubs.Load(); got != 0 {
-		t.Fatalf("state-only GET /api/events subscribed to usage %d times, want 0", got)
+	// All MAX_UPDATE_SUBSCRIBERS standalone update slots must remain available while /api/events is open.
+	var standaloneUpdateUnsubs []func()
+	for i := 0; i < MAX_UPDATE_SUBSCRIBERS; i++ {
+		_, unsub, subErr := fixture.handler.updateSignals.Subscribe()
+		if subErr != nil {
+			t.Fatalf("standalone update slot %d refused while /api/events open: %v", i, subErr)
+		}
+		standaloneUpdateUnsubs = append(standaloneUpdateUnsubs, unsub)
+	}
+	for _, unsub := range standaloneUpdateUnsubs {
+		unsub()
+	}
+	// All MAX_CHANGE_SUBSCRIBERS standalone usage slots must remain available while /api/events is open.
+	var standaloneUsageUnsubs []func()
+	for i := 0; i < ingest.MAX_CHANGE_SUBSCRIBERS; i++ {
+		_, unsub, subErr := liveUsageChanges.Subscribe()
+		if subErr != nil {
+			t.Fatalf("standalone usage slot %d refused while /api/events open: %v", i, subErr)
+		}
+		standaloneUsageUnsubs = append(standaloneUsageUnsubs, unsub)
+	}
+	for _, unsub := range standaloneUsageUnsubs {
+		unsub()
 	}
 }
 

@@ -245,7 +245,6 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   };
   let source: MinimalEventSource | null = null;
   let openGeneration = 0;
-  let openedWithUsage: boolean | null = null;
   let state: LiveChannelState = 'connecting';
   let channelSupport: StateLiveChannelsInfo | null = null;
   let retryTimer: unknown = null;
@@ -253,15 +252,6 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
 
   const totalSubscribers = () =>
     listeners.size + signalListeners.usage.size + signalListeners.updates.size;
-
-  const wantsUsageChannel = () => signalListeners.usage.size > 0;
-
-  const buildEventSourceURL = (includeUsage: boolean): string => {
-    const base = deps.url();
-    if (!includeUsage) return base;
-    const sep = base.includes('?') ? '&' : '?';
-    return `${base}${sep}usage=1`;
-  };
 
   const effectiveStateListenerState = (): LiveChannelState => {
     if (state === 'live' && channelSupport && channelSupport.state === false) {
@@ -305,7 +295,6 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
       source.close();
       source = null;
     }
-    openedWithUsage = null;
   };
 
   const bindEventType = (opened: MinimalEventSource, gen: number, eventType: StateLiveEventType) => {
@@ -344,11 +333,10 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   const open = () => {
     if (source || retryTimer !== null || totalSubscribers() === 0 || !deps.isVisible()) return;
     setState('connecting');
-    const includeUsage = wantsUsageChannel();
     const gen = ++openGeneration;
     let opened: MinimalEventSource;
     try {
-      opened = deps.createSource(buildEventSourceURL(includeUsage));
+      opened = deps.createSource(deps.url());
     } catch {
       setState('unavailable');
       retryTimer = deps.setTimer(() => {
@@ -358,7 +346,6 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
       return;
     }
     source = opened;
-    openedWithUsage = includeUsage;
     bindEventType(opened, gen, 'ready');
     bindEventType(opened, gen, 'state_sync');
     bindEventType(opened, gen, 'sync_error');
@@ -368,7 +355,6 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
       if (source !== opened || openGeneration !== gen) return;
       if (opened.readyState === EVENT_SOURCE_CLOSED) {
         source = null;
-        openedWithUsage = null;
         setState('unavailable');
         retryTimer = deps.setTimer(() => {
           retryTimer = null;
@@ -378,14 +364,6 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
         setState('connecting');
       }
     });
-  };
-
-  const reconcileUsageChannel = () => {
-    if (!source || !deps.isVisible() || totalSubscribers() === 0) return;
-    const includeUsage = wantsUsageChannel();
-    if (openedWithUsage === includeUsage) return;
-    close();
-    open();
   };
 
   const handleVisibility = () => {
@@ -404,10 +382,7 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   };
 
   const cleanupIfEmpty = () => {
-    if (totalSubscribers() > 0) {
-      reconcileUsageChannel();
-      return;
-    }
+    if (totalSubscribers() > 0) return;
     close();
     detachVisibility?.();
     detachVisibility = null;
@@ -439,11 +414,7 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
         wrapped.onSignal('ready');
       }
       ensureVisibilityHook();
-      if (source) {
-        reconcileUsageChannel();
-      } else {
-        open();
-      }
+      open();
       return () => {
         if (!bucket.delete(wrapped)) return;
         cleanupIfEmpty();

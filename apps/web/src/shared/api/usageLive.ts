@@ -1,6 +1,13 @@
 import { getAppConfig } from '../types/config';
 import { isDemoMode } from '../types/demoMode';
-import { createLiveChannel, createPageActivityMonitor, type ChannelDeps, type LiveChannelState } from './liveChannel';
+import {
+  createFallbackSignalChannel,
+  createLiveChannel,
+  createPageActivityMonitor,
+  type ChannelDeps,
+  type LiveChannelState,
+  type SignalChannel,
+} from './liveChannel';
 import { stateLiveChannel } from './stateLive';
 import { registerTestResetter } from '../utils/testReset';
 
@@ -81,130 +88,23 @@ export function createLiveReadPolicy() {
   };
 }
 
-interface UsageSignalChannel {
-  subscribe(listener: Listener): () => void;
-  getState(): UsageLiveState;
-}
+export const createFallbackUsageLiveChannel = createFallbackSignalChannel<UsageLiveSignal>;
 
-/**
- * Wraps the multiplexed `/api/events?usage=1` signal with an independent
- * standalone `/api/v1/usage/live` fallback that activates ONLY when multiplexed
- * usage is unavailable (e.g. during a server rollback or cap contention), without
- * ever tearing down or interrupting the shared `/api/events` connection.
- */
-export function createFallbackUsageLiveChannel(
-  primary: UsageSignalChannel,
-  fallback: UsageSignalChannel,
-): UsageSignalChannel {
-  const listeners = new Set<Listener>();
-  let primaryUnsub: (() => void) | null = null;
-  let fallbackUnsub: (() => void) | null = null;
-  let primaryState: UsageLiveState = 'connecting';
-  let fallbackState: UsageLiveState = 'connecting';
-
-  const effectiveState = (): UsageLiveState => {
-    if (primaryState === 'live') return 'live';
-    if (fallbackUnsub) return fallbackState;
-    return primaryState;
-  };
-
-  const notifyState = () => {
-    const next = effectiveState();
-    for (const listener of listeners) listener.onState?.(next);
-  };
-
-  const notifySignal = (signal: UsageLiveSignal) => {
-    for (const listener of listeners) listener.onSignal(signal);
-  };
-
-  const detachFallback = () => {
-    if (!fallbackUnsub) return;
-    fallbackUnsub();
-    fallbackUnsub = null;
-    fallbackState = 'connecting';
-  };
-
-  const attachFallback = () => {
-    if (fallbackUnsub || listeners.size === 0) return;
-    fallbackState = 'connecting';
-    fallbackUnsub = fallback.subscribe({
-      onSignal: (signal) => {
-        if (primaryState !== 'live') notifySignal(signal);
-      },
-      onState: (next) => {
-        fallbackState = next;
-        if (primaryState !== 'live') notifyState();
-      },
-    });
-  };
-
-  const ensurePrimary = () => {
-    if (primaryUnsub) return;
-    primaryState = primary.getState();
-    primaryUnsub = primary.subscribe({
-      onSignal: (signal) => {
-        notifySignal(signal);
-      },
-      onState: (next) => {
-        primaryState = next;
-        if (next === 'live') {
-          detachFallback();
-          notifyState();
-        } else if (next === 'unavailable') {
-          attachFallback();
-          notifyState();
-        } else {
-          detachFallback();
-          notifyState();
-        }
-      },
-    });
-    if (primaryState === 'unavailable') {
-      attachFallback();
-    }
-  };
-
-  const cleanupIfEmpty = () => {
-    if (listeners.size > 0) return;
-    detachFallback();
-    primaryUnsub?.();
-    primaryUnsub = null;
-    primaryState = 'connecting';
-  };
-
-  return {
-    subscribe(listener: Listener) {
-      listeners.add(listener);
-      ensurePrimary();
-      const current = effectiveState();
-      listener.onState?.(current);
-      if (current === 'live') {
-        listener.onSignal('ready');
-      }
-      return () => {
-        if (!listeners.delete(listener)) return;
-        cleanupIfEmpty();
-      };
-    },
-    getState: () => (listeners.size > 0 ? effectiveState() : primary.getState()),
-  };
-}
-
-let sharedChannel: UsageSignalChannel | null = null;
+let sharedChannel: SignalChannel<UsageLiveSignal> | null = null;
 
 registerTestResetter(() => {
   sharedChannel = null;
 });
 
 /**
- * The tab's one live usage signal channel: prefers multiplexing onto `/api/events?usage=1`
+ * The tab's one live usage signal channel: prefers multiplexing onto `/api/events`
  * so normal tabs use a single SSE socket, and falls back independently to
- * `/api/v1/usage/live` only if multiplexed usage is unavailable, without surrendering
- * an already-admitted state/updates stream.
+ * `/api/v1/usage/live` only if multiplexed usage is unavailable (keeping the
+ * standalone slot alive across primary reconnects until multiplexed usage is live).
  */
 export function usageLiveChannel() {
   if (!sharedChannel) {
-    const primary: UsageSignalChannel = {
+    const primary: SignalChannel<UsageLiveSignal> = {
       subscribe: (listener) => stateLiveChannel('/api/events').subscribeSignal('usage', listener),
       getState: () => stateLiveChannel('/api/events').getSignalState('usage'),
     };

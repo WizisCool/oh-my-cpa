@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"reflect"
-	"strings"
 	"sync"
 	"time"
 
@@ -283,7 +282,6 @@ type multiplexedReadyEvent struct {
 // @Tags Events
 // @Produce text/event-stream
 // @Security CookieAuth
-// @Param usage query string false "Set to 1 or true to opt in to multiplexed usage invalidation signals on this stream"
 // @Success 200 {string} string "Server-Sent Events stream"
 // @Success 204 {string} string "No content when live coordination is disabled or in demo mode"
 // @Failure 401 {object} ErrorResponseDTO
@@ -303,46 +301,47 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 	}
 
 	var (
-		stateEvents       <-chan statecoord.Event
-		stateShutdown     <-chan struct{}
-		stateVersion      uint64
-		hasState          bool
-		stateAdmissionErr error
+		stateEvents   <-chan statecoord.Event
+		stateShutdown <-chan struct{}
+		stateVersion  uint64
+		hasState      bool
 	)
 	if h.stateCoord != nil {
+		// When state coordination is enabled, /api/events must admit the state channel
+		// or fail closed with 503 so clients retry state admission independently on the
+		// standard 30s cadence while usage/update readers fall back to their own endpoints.
 		broker := h.stateCoord.Broker()
 		events, unsubscribe, err := broker.Subscribe()
 		if err != nil {
-			stateAdmissionErr = err
-		} else {
-			defer unsubscribe()
-			stateEvents = events
-			stateShutdown = broker.Done()
-			stateVersion = h.stateCoord.Version()
-			hasState = true
+			if errors.Is(err, statecoord.ErrTooManySubscribers) || errors.Is(err, statecoord.ErrBrokerClosed) {
+				writeError(writer, http.StatusServiceUnavailable, err.Error())
+				return
+			}
+			writeInternalError(writer, err)
+			return
 		}
+		defer unsubscribe()
+		stateEvents = events
+		stateShutdown = broker.Done()
+		stateVersion = h.stateCoord.Version()
+		hasState = true
 	}
 
-	// Usage multiplexing is strictly opt-in (?usage=1) so older or state-only clients
-	// opening /api/events never attach a usage listener or consume usage capacity.
-	// Connections already admitted on the state broker are bounded by its 64-tab cap
-	// and fan out from a single internal usage bridge without competing for standalone slots.
-	usageParam := strings.TrimSpace(request.URL.Query().Get("usage"))
-	wantUsage := strings.EqualFold(usageParam, "1") || strings.EqualFold(usageParam, "true")
+	// State-admitted streams are already bounded by statecoord.MAX_SUBSCRIBERS and attach
+	// through internal fan-out subscriptions that never consume standalone /api/v1/usage/live
+	// or /api/v1/management/system/live client capacity.
 	var (
 		usageSignals      <-chan struct{}
 		hasUsage          bool
 		usageAdmissionErr error
 	)
-	if wantUsage {
-		if source, ok := h.usage.(usageChangeSource); ok && source != nil {
-			if ch, unsub, err := h.eventStreams.SubscribeUsage(source, hasState); err == nil && ch != nil {
-				defer unsub()
-				usageSignals = ch
-				hasUsage = true
-			} else if err != nil {
-				usageAdmissionErr = err
-			}
+	if source, ok := h.usage.(usageChangeSource); ok && source != nil {
+		if ch, unsub, err := h.eventStreams.SubscribeUsage(source, hasState); err == nil && ch != nil {
+			defer unsub()
+			usageSignals = ch
+			hasUsage = true
+		} else if err != nil {
+			usageAdmissionErr = err
 		}
 	}
 
@@ -353,7 +352,17 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 		updateAdmissionErr error
 	)
 	if h.release != nil {
-		if ch, unsub, err := h.updateSignals.Subscribe(); err == nil {
+		var (
+			ch    <-chan struct{}
+			unsub func()
+			err   error
+		)
+		if hasState {
+			ch, unsub, err = h.updateSignals.SubscribeInternal()
+		} else {
+			ch, unsub, err = h.updateSignals.Subscribe()
+		}
+		if err == nil {
 			defer unsub()
 			updateCh = ch
 			updateShutdown = h.updateSignals.Done()
@@ -364,20 +373,14 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 	}
 
 	if !hasState && !hasUsage && !hasUpdates {
-		for _, admissionErr := range []error{stateAdmissionErr, usageAdmissionErr, updateAdmissionErr} {
-			if errors.Is(admissionErr, statecoord.ErrTooManySubscribers) ||
-				errors.Is(admissionErr, statecoord.ErrBrokerClosed) ||
-				errors.Is(admissionErr, ingest.ErrTooManySubscribers) ||
+		for _, admissionErr := range []error{usageAdmissionErr, updateAdmissionErr} {
+			if errors.Is(admissionErr, ingest.ErrTooManySubscribers) ||
 				errors.Is(admissionErr, ErrTooManyUpdateSubscribers) ||
 				errors.Is(admissionErr, ErrUpdateSignalsClosed) ||
 				errors.Is(admissionErr, errEventStreamsClosed) {
 				writeError(writer, http.StatusServiceUnavailable, admissionErr.Error())
 				return
 			}
-		}
-		if stateAdmissionErr != nil {
-			writeInternalError(writer, stateAdmissionErr)
-			return
 		}
 		writer.WriteHeader(http.StatusNoContent)
 		return

@@ -303,7 +303,7 @@ test('fallback usage channel activates standalone stream independently only when
   assert.equal(fallbackSubscribes, 0);
   assert.equal(combined.getState(), 'live');
 
-  // When primary reports usage unavailable (e.g. rollback or contention), standalone fallback
+  // When primary reports usage unavailable (e.g. rollback or state 503), standalone fallback
   // activates independently WITHOUT tearing down primary.
   primaryState = 'unavailable';
   primaryListener!.onState?.('unavailable');
@@ -315,7 +315,16 @@ test('fallback usage channel activates standalone stream independently only when
   assert.equal(combined.getState(), 'live');
   assert.deepEqual(signals, ['ready', 'usage']);
 
-  // Once primary recovers to live, standalone fallback detaches cleanly.
+  // Primary rotating/reconnecting (`connecting`) must keep the admitted standalone fallback alive
+  // so the standalone slot is never surrendered before multiplexed usage is confirmed live.
+  primaryState = 'connecting';
+  primaryListener!.onState?.('connecting');
+  assert.equal(fallbackUnsubs, 0, 'admitted fallback stays live across primary connecting');
+  assert.equal(combined.getState(), 'live');
+  fallbackListener!.onSignal('usage');
+  assert.deepEqual(signals, ['ready', 'usage', 'usage']);
+
+  // Once primary confirms live again, standalone fallback detaches cleanly.
   primaryState = 'live';
   primaryListener!.onState?.('live');
   assert.equal(fallbackUnsubs, 1);

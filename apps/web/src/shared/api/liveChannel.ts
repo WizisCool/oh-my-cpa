@@ -206,3 +206,120 @@ export function createLiveChannel(deps: LiveChannelDeps) {
     getState: () => state,
   };
 }
+
+export interface SignalChannel<TSignal extends string = string> {
+  subscribe(listener: {
+    onSignal: (signal: TSignal) => void;
+    onState?: (state: LiveChannelState) => void;
+  }): () => void;
+  getState(): LiveChannelState;
+}
+
+/**
+ * Combines a multiplexed primary signal channel with an independent standalone
+ * fallback channel. The fallback activates ONLY when the primary reports
+ * `unavailable` and stays admitted across transient primary `connecting` rotations
+ * until multiplexed delivery is confirmed `live` again or the last reader leaves.
+ */
+export function createFallbackSignalChannel<TSignal extends string>(
+  primary: SignalChannel<TSignal>,
+  fallback: SignalChannel<TSignal>,
+): SignalChannel<TSignal> {
+  type TypedListener = {
+    onSignal: (signal: TSignal) => void;
+    onState?: (state: LiveChannelState) => void;
+  };
+  const listeners = new Set<TypedListener>();
+  let primaryUnsub: (() => void) | null = null;
+  let fallbackUnsub: (() => void) | null = null;
+  let primaryState: LiveChannelState = 'connecting';
+  let fallbackState: LiveChannelState = 'connecting';
+
+  const effectiveState = (): LiveChannelState => {
+    if (primaryState === 'live') return 'live';
+    if (fallbackUnsub) return fallbackState;
+    return primaryState;
+  };
+
+  const notifyState = () => {
+    const next = effectiveState();
+    for (const listener of listeners) listener.onState?.(next);
+  };
+
+  const notifySignal = (signal: TSignal) => {
+    for (const listener of listeners) listener.onSignal(signal);
+  };
+
+  const detachFallback = () => {
+    if (!fallbackUnsub) return;
+    fallbackUnsub();
+    fallbackUnsub = null;
+    fallbackState = 'connecting';
+  };
+
+  const attachFallback = () => {
+    if (fallbackUnsub || listeners.size === 0) return;
+    fallbackState = 'connecting';
+    fallbackUnsub = fallback.subscribe({
+      onSignal: (signal) => {
+        if (primaryState !== 'live') notifySignal(signal);
+      },
+      onState: (next) => {
+        fallbackState = next;
+        if (primaryState !== 'live') notifyState();
+      },
+    });
+  };
+
+  const ensurePrimary = () => {
+    if (primaryUnsub) return;
+    primaryState = primary.getState();
+    primaryUnsub = primary.subscribe({
+      onSignal: (signal) => {
+        notifySignal(signal);
+      },
+      onState: (next) => {
+        primaryState = next;
+        if (next === 'live') {
+          detachFallback();
+          notifyState();
+        } else if (next === 'unavailable') {
+          attachFallback();
+          notifyState();
+        } else {
+          // Keep an already-admitted standalone fallback alive across transient
+          // primary reconnects (`connecting`) until primary confirms `live`.
+          notifyState();
+        }
+      },
+    });
+    if (primaryState === 'unavailable') {
+      attachFallback();
+    }
+  };
+
+  const cleanupIfEmpty = () => {
+    if (listeners.size > 0) return;
+    detachFallback();
+    primaryUnsub?.();
+    primaryUnsub = null;
+    primaryState = 'connecting';
+  };
+
+  return {
+    subscribe(listener: TypedListener) {
+      listeners.add(listener);
+      ensurePrimary();
+      const current = effectiveState();
+      listener.onState?.(current);
+      if (current === 'live') {
+        listener.onSignal('ready' as TSignal);
+      }
+      return () => {
+        if (!listeners.delete(listener)) return;
+        cleanupIfEmpty();
+      };
+    },
+    getState: () => (listeners.size > 0 ? effectiveState() : primary.getState()),
+  };
+}
