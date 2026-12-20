@@ -197,7 +197,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Subscribe to Server-Sent Events carrying sanitized CPA configuration synchronization updates, plus multiplexed usage and release-update invalidation signals.",
+        "description": "Subscribe to Server-Sent Events carrying sanitized CPA configuration synchronization updates.",
         "produces": [
           "text/event-stream"
         ],
@@ -1480,7 +1480,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Subscribe to Server-Sent Events carrying sanitized CPA configuration synchronization updates, plus multiplexed usage and release-update invalidation signals.",
+        "description": "Subscribe to Server-Sent Events carrying sanitized CPA configuration synchronization updates.",
         "produces": [
           "text/event-stream"
         ],

@@ -1416,11 +1416,7 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 
 // CloseStateCoordinator flushes pending write-behind mutations and terminates SSE streams.
 func (h *Handler) CloseStateCoordinator(ctx context.Context) {
-	if h == nil {
-		return
-	}
-	h.eventStreams.Close()
-	if h.stateCoord == nil {
+	if h == nil || h.stateCoord == nil {
 		return
 	}
 	if ctx == nil {

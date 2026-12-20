@@ -783,46 +783,11 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
     }
   };
 
-  const usageSignals: string[] = [];
-  const usageStates: string[] = [];
-  const unsubUsage = channel.subscribeSignal('usage', {
-    onSignal: (sig) => usageSignals.push(sig),
-    onState: (s) => usageStates.push(s),
-  });
-  // Adding a usage reader must keep the already-admitted /api/events socket untouched.
-  assert.equal(openedUrls.length, 1, 'attaching a usage reader must not replace /api/events');
-  assert.equal(closedCount, 0, 'attaching a usage reader must not close /api/events');
-
-  // A ready frame without an affirmative `channels` declaration (e.g. older server after rollback)
-  // must keep multiplexed usage subscribers unavailable so fallback polling stays active.
   emitFrame('ready', { type: 'ready', version: 1 });
   assert.equal(channel.getState(), 'live');
-  assert.equal(channel.getSignalState('usage'), 'unavailable');
-  assert.deepEqual(usageSignals, []);
   assert.equal(received.length, 1);
   await reconcileStateSyncEvent(queryClient, received[0]!, tracker);
   assert.equal(tracker.lastVersion, 1);
-
-  // Explicit refusal of usage on an otherwise healthy stream must NOT tear down the working
-  // EventSource or schedule a reconnect that surrenders admitted channels.
-  emitFrame('ready', { type: 'ready', version: 1, channels: { state: true, usage: false, updates: true } });
-  assert.equal(channel.getSignalState('usage'), 'unavailable');
-  assert.equal(scheduledTimers.size, 0, 'working stream is never torn down when one multiplexed channel is refused');
-
-  // Affirmative channel advertisement activates usage signals cleanly.
-  const lateStateStatuses: string[] = [];
-  const unsubStateProbe = channel.subscribe({
-    onEvent: () => undefined,
-    onState: (s) => lateStateStatuses.push(s),
-  });
-  emitFrame('ready', { type: 'ready', version: 1, channels: { state: false, usage: true, updates: true } });
-  assert.equal(channel.getSignalState('usage'), 'live');
-  assert.deepEqual(usageSignals, ['ready']);
-  assert.equal(lateStateStatuses.at(-1), 'unavailable');
-  unsubStateProbe();
-  unsubUsage();
-  assert.equal(openedUrls.length, 1, 'detaching a usage reader must not replace /api/events');
-  assert.equal(closedCount, 0, 'detaching a usage reader must not close /api/events');
 
   // Seed optimistic provider state (disabled: false) that upstream will reject via sync_error.
   queryClient.setQueryData(QUERY_KEYS.providers(false), {

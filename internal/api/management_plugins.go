@@ -163,8 +163,13 @@ func (h *Handler) loadPluginsSnapshotWithClient(ctx context.Context, client *man
 			return PluginListResponseDTO{}, err
 		}
 		// An installed plugin the host has not loaded reports no name or logo of its own;
-		// the store's listing of it supplies them.
+		// the store's listing of it supplies them. Notify update listeners if the identity
+		// refresh changed whether a plugin update is pending.
+		hadPendingUpdate := h.pluginIdentities.hasPendingUpdates()
 		h.pluginIdentities.fill(loadCtx, client, list.Plugins)
+		if h.pluginIdentities.hasPendingUpdates() != hadPendingUpdate {
+			h.NotifyUpdateObservations()
+		}
 		projected := projectPluginItems(list.Plugins, h.cfg.IsDemoMode)
 		_ = h.observePluginIdentities(loadCtx, projected)
 		return PluginListResponseDTO{

@@ -21,7 +21,7 @@ External MCP clients → MCP adapter → the same capability executor
 | --- | --- |
 | Composition | [`internal/app`](../../internal/app): startup, services and background lifetimes |
 | HTTP boundary | [`internal/api`](../../internal/api): authentication, DTOs, routes and audit admission |
-| Projected state & SSE | [`internal/statecoord`](../../internal/statecoord): in-memory hot projection, 250ms write-behind coalescing and multiplexed `/api/events` live stream (`state_sync`, `sync_error`, `usage`, `updates`) |
+| Projected state & SSE | [`internal/statecoord`](../../internal/statecoord): in-memory hot projection, 250ms write-behind coalescing and `/api/events` reconciliation |
 | Business operations | [`internal/operations`](../../internal/operations): shared console/Agent behavior |
 | CPA integration | [`internal/cpa`](../../internal/cpa): discovery, management and inference clients |
 | Persistence | [`internal/repository`](../../internal/repository), [`migrations`](../../migrations): transactions, retention and schema |

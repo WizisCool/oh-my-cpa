@@ -298,12 +298,6 @@ async function prefetchOAuthManagementData(ctx: RoutePrefetchContext): Promise<v
       staleTime: DEFAULT_SWR_STALE_TIME_MS,
       meta: { silent: true },
     }),
-    ctx.queryClient.prefetchQuery({
-      queryKey: QUERY_KEYS.plugins,
-      queryFn: api.getPlugins,
-      staleTime: 60_000,
-      meta: { silent: true },
-    }),
   ]);
 }
 
@@ -392,18 +386,6 @@ async function prefetchOmcSettingsData(ctx: RoutePrefetchContext): Promise<void>
       meta: { silent: true },
     }),
   ]);
-}
-
-async function prefetchPluginsData(ctx: RoutePrefetchContext): Promise<void> {
-  // Prefetch only the read-only installed plugins list; defer plugin store reads
-  // to PluginsPage so hover never triggers config-repair/audit side effects and the
-  // page's own queryFn refreshes `['system-updates']` on open.
-  await ctx.queryClient.prefetchQuery({
-    queryKey: QUERY_KEYS.plugins,
-    queryFn: api.getPlugins,
-    staleTime: 60_000,
-    meta: { silent: true },
-  });
 }
 
 async function prefetchSystemData(ctx: RoutePrefetchContext): Promise<void> {
@@ -548,7 +530,6 @@ export const ROUTE_DESCRIPTORS: readonly RouteDescriptor[] = [
     priority: 'high',
     loadingBody: 'plugins',
     preloadChunk: loadPluginsPage,
-    prefetchData: prefetchPluginsData,
   },
   {
     path: '/system',

@@ -60,11 +60,6 @@ func (h *Handler) usageLive(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusNoContent)
 		return
 	}
-	streamShutdown := h.eventStreams.Done()
-	if h.eventStreams.IsClosed() {
-		writeError(writer, http.StatusServiceUnavailable, errEventStreamsClosed.Error())
-		return
-	}
 	signals, unsubscribe, err := source.SubscribeChanges()
 	if errors.Is(err, ingest.ErrTooManySubscribers) {
 		writeError(writer, http.StatusServiceUnavailable, err.Error())
@@ -101,8 +96,6 @@ func (h *Handler) usageLive(writer http.ResponseWriter, request *http.Request) {
 	for {
 		select {
 		case <-request.Context().Done():
-			return
-		case <-streamShutdown:
 			return
 		case <-lifetime.C:
 			return

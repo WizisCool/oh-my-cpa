@@ -10,7 +10,6 @@ import { test } from 'vitest';
 
 import { createPageActivityMonitor, UNAVAILABLE_RETRY_MS } from '../../src/shared/api/liveChannel.ts';
 import {
-  createFallbackUsageLiveChannel,
   createLiveReadPolicy,
   createUsageLiveChannel,
   type UsageLiveSignal,
@@ -250,86 +249,4 @@ test('page activity monitor closes SSE streams on pagehide/freeze and reopens on
   assert.equal(sources.length, 4, 'resubscribing on a visible page opens a fresh stream');
   resub();
   assert.equal(sources[3].isClosed, true);
-});
-
-test('fallback usage channel activates standalone stream independently only when multiplexed usage is unavailable', () => {
-  let primaryState: UsageLiveState = 'connecting';
-  let primaryListener: { onSignal: (s: UsageLiveSignal) => void; onState?: (s: UsageLiveState) => void } | null = null;
-  let primaryUnsubs = 0;
-
-  let fallbackState: UsageLiveState = 'connecting';
-  let fallbackListener: { onSignal: (s: UsageLiveSignal) => void; onState?: (s: UsageLiveState) => void } | null = null;
-  let fallbackSubscribes = 0;
-  let fallbackUnsubs = 0;
-
-  const combined = createFallbackUsageLiveChannel(
-    {
-      subscribe(listener) {
-        primaryListener = listener;
-        listener.onState?.(primaryState);
-        return () => {
-          primaryListener = null;
-          primaryUnsubs += 1;
-        };
-      },
-      getState: () => primaryState,
-    },
-    {
-      subscribe(listener) {
-        fallbackSubscribes += 1;
-        fallbackListener = listener;
-        listener.onState?.(fallbackState);
-        return () => {
-          fallbackListener = null;
-          fallbackUnsubs += 1;
-        };
-      },
-      getState: () => fallbackState,
-    },
-  );
-
-  const signals: UsageLiveSignal[] = [];
-  const states: UsageLiveState[] = [];
-  const unsub = combined.subscribe({
-    onSignal: (s) => signals.push(s),
-    onState: (s) => states.push(s),
-  });
-
-  // While primary is connecting or live, standalone fallback stays completely dormant.
-  assert.equal(fallbackSubscribes, 0);
-  primaryState = 'live';
-  primaryListener!.onState?.('live');
-  primaryListener!.onSignal('ready');
-  assert.equal(fallbackSubscribes, 0);
-  assert.equal(combined.getState(), 'live');
-
-  // When primary reports usage unavailable (e.g. rollback or state 503), standalone fallback
-  // activates independently WITHOUT tearing down primary.
-  primaryState = 'unavailable';
-  primaryListener!.onState?.('unavailable');
-  assert.equal(primaryUnsubs, 0, 'primary stream is never torn down');
-  assert.equal(fallbackSubscribes, 1, 'standalone fallback activates on primary unavailable');
-  fallbackState = 'live';
-  fallbackListener!.onState?.('live');
-  fallbackListener!.onSignal('usage');
-  assert.equal(combined.getState(), 'live');
-  assert.deepEqual(signals, ['ready', 'usage']);
-
-  // Primary rotating/reconnecting (`connecting`) must keep the admitted standalone fallback alive
-  // so the standalone slot is never surrendered before multiplexed usage is confirmed live.
-  primaryState = 'connecting';
-  primaryListener!.onState?.('connecting');
-  assert.equal(fallbackUnsubs, 0, 'admitted fallback stays live across primary connecting');
-  assert.equal(combined.getState(), 'live');
-  fallbackListener!.onSignal('usage');
-  assert.deepEqual(signals, ['ready', 'usage', 'usage']);
-
-  // Once primary confirms live again, standalone fallback detaches cleanly.
-  primaryState = 'live';
-  primaryListener!.onState?.('live');
-  assert.equal(fallbackUnsubs, 1);
-  assert.equal(combined.getState(), 'live');
-
-  unsub();
-  assert.equal(primaryUnsubs, 1);
 });

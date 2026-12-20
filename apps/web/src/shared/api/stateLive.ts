@@ -38,12 +38,6 @@ export interface StateEnvelope<T> {
   data: T;
 }
 
-export interface StateLiveChannelsInfo {
-  state?: boolean;
-  usage?: boolean;
-  updates?: boolean;
-}
-
 export interface StateSyncEvent {
   type: StateLiveEventType;
   version: number;
@@ -51,15 +45,7 @@ export interface StateSyncEvent {
   code?: string;
   error?: string;
   data?: SafeProjectedStateSnapshot;
-  channels?: StateLiveChannelsInfo;
   timestamp_ms?: number;
-}
-
-export type MultiplexedSignalName = 'usage' | 'updates';
-
-export interface MultiplexedSignalListener<TName extends MultiplexedSignalName = MultiplexedSignalName> {
-  onSignal: (signal: 'ready' | TName) => void;
-  onState?: (state: LiveChannelState) => void;
 }
 
 export interface StateLiveListener {
@@ -196,14 +182,6 @@ export function parseStateSyncEvent(fallbackType: StateLiveEventType, rawData: u
     const error = typeof parsed.error === 'string' ? parsed.error : undefined;
     const timestampMs = typeof parsed.timestamp_ms === 'number' ? parsed.timestamp_ms : undefined;
     const data = parsed.data !== undefined ? parseSafeSnapshot(parsed.data) : undefined;
-    let channels: StateLiveChannelsInfo | undefined;
-    if (isRecord(parsed.channels)) {
-      channels = {
-        ...(typeof parsed.channels.state === 'boolean' ? { state: parsed.channels.state } : {}),
-        ...(typeof parsed.channels.usage === 'boolean' ? { usage: parsed.channels.usage } : {}),
-        ...(typeof parsed.channels.updates === 'boolean' ? { updates: parsed.channels.updates } : {}),
-      };
-    }
     return {
       type,
       version,
@@ -211,7 +189,6 @@ export function parseStateSyncEvent(fallbackType: StateLiveEventType, rawData: u
       ...(code ? { code } : {}),
       ...(error ? { error } : {}),
       ...(data ? { data } : {}),
-      ...(channels ? { channels } : {}),
       ...(timestampMs !== undefined ? { timestamp_ms: timestampMs } : {}),
     };
   } catch {
@@ -239,46 +216,15 @@ export function resolveStateEventsURL(endpoint = '/api/events'): string {
  */
 export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   const listeners = new Set<StateLiveListener>();
-  const signalListeners: Record<MultiplexedSignalName, Set<MultiplexedSignalListener>> = {
-    usage: new Set(),
-    updates: new Set(),
-  };
   let source: MinimalEventSource | null = null;
-  let openGeneration = 0;
   let state: LiveChannelState = 'connecting';
-  let channelSupport: StateLiveChannelsInfo | null = null;
   let retryTimer: unknown = null;
   let detachVisibility: (() => void) | null = null;
-
-  const totalSubscribers = () =>
-    listeners.size + signalListeners.usage.size + signalListeners.updates.size;
-
-  const effectiveStateListenerState = (): LiveChannelState => {
-    if (state === 'live' && channelSupport && channelSupport.state === false) {
-      return 'unavailable';
-    }
-    return state;
-  };
-
-  const effectiveSignalState = (name: MultiplexedSignalName): LiveChannelState => {
-    // Require affirmative server declaration before suppressing fallback polling
-    // so reconnecting to an older server after rollback never stalls live reads.
-    if (state === 'live' && channelSupport?.[name] !== true) {
-      return 'unavailable';
-    }
-    return state;
-  };
 
   const setState = (next: LiveChannelState) => {
     if (next === state) return;
     state = next;
-    if (next !== 'live') channelSupport = null;
-    const stateListenerState = effectiveStateListenerState();
-    for (const listener of listeners) listener.onState?.(stateListenerState);
-    for (const name of ['usage', 'updates'] as const) {
-      const sigState = effectiveSignalState(name);
-      for (const listener of signalListeners[name]) listener.onState?.(sigState);
-    }
+    for (const listener of listeners) listener.onState?.(next);
   };
 
   const emit = (event: StateSyncEvent) => {
@@ -291,49 +237,28 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
       retryTimer = null;
     }
     if (source) {
-      openGeneration += 1;
       source.close();
       source = null;
     }
   };
 
-  const bindEventType = (opened: MinimalEventSource, gen: number, eventType: StateLiveEventType) => {
+  const bindEventType = (opened: MinimalEventSource, eventType: StateLiveEventType) => {
     opened.addEventListener(eventType, (rawEvent) => {
-      if (source !== opened || openGeneration !== gen) return;
-      const dataField = rawEvent && typeof rawEvent === 'object' && 'data' in rawEvent
-        ? (rawEvent as MessageEvent<string>).data
-        : '{}';
-      const parsed = parseStateSyncEvent(eventType, dataField);
+      if (source !== opened) return;
       if (eventType === 'ready') {
-        channelSupport = parsed?.channels ?? null;
-        state = 'live';
-        const stateListenerState = effectiveStateListenerState();
-        for (const listener of listeners) listener.onState?.(stateListenerState);
-        for (const name of ['usage', 'updates'] as const) {
-          const sigState = effectiveSignalState(name);
-          for (const listener of signalListeners[name]) {
-            listener.onState?.(sigState);
-            if (sigState === 'live') listener.onSignal('ready');
-          }
-        }
+        setState('live');
       }
+      const dataField = 'data' in rawEvent ? (rawEvent as MessageEvent<string>).data : '{}';
+      const parsed = parseStateSyncEvent(eventType, dataField);
       if (parsed) {
         emit(parsed);
       }
     });
   };
 
-  const bindSignalType = (opened: MinimalEventSource, gen: number, name: MultiplexedSignalName) => {
-    opened.addEventListener(name, () => {
-      if (source !== opened || openGeneration !== gen) return;
-      for (const listener of signalListeners[name]) listener.onSignal(name);
-    });
-  };
-
   const open = () => {
-    if (source || retryTimer !== null || totalSubscribers() === 0 || !deps.isVisible()) return;
+    if (source || retryTimer !== null || listeners.size === 0 || !deps.isVisible()) return;
     setState('connecting');
-    const gen = ++openGeneration;
     let opened: MinimalEventSource;
     try {
       opened = deps.createSource(deps.url());
@@ -346,13 +271,11 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
       return;
     }
     source = opened;
-    bindEventType(opened, gen, 'ready');
-    bindEventType(opened, gen, 'state_sync');
-    bindEventType(opened, gen, 'sync_error');
-    bindSignalType(opened, gen, 'usage');
-    bindSignalType(opened, gen, 'updates');
+    bindEventType(opened, 'ready');
+    bindEventType(opened, 'state_sync');
+    bindEventType(opened, 'sync_error');
     opened.addEventListener('error', () => {
-      if (source !== opened || openGeneration !== gen) return;
+      if (source !== opened) return;
       if (opened.readyState === EVENT_SOURCE_CLOSED) {
         source = null;
         setState('unavailable');
@@ -375,52 +298,23 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
     }
   };
 
-  const ensureVisibilityHook = () => {
-    if (!detachVisibility) {
-      detachVisibility = deps.onVisibilityChange(handleVisibility);
-    }
-  };
-
-  const cleanupIfEmpty = () => {
-    if (totalSubscribers() > 0) return;
-    close();
-    detachVisibility?.();
-    detachVisibility = null;
-    channelSupport = null;
-    state = 'connecting';
-  };
-
   return {
     subscribe(listener: StateLiveListener): () => void {
       listeners.add(listener);
-      listener.onState?.(effectiveStateListenerState());
-      ensureVisibilityHook();
+      listener.onState?.(state);
+      if (!detachVisibility) {
+        detachVisibility = deps.onVisibilityChange(handleVisibility);
+      }
       open();
       return () => {
         if (!listeners.delete(listener)) return;
-        cleanupIfEmpty();
+        if (listeners.size > 0) return;
+        close();
+        detachVisibility?.();
+        detachVisibility = null;
+        state = 'connecting';
       };
     },
-    subscribeSignal<TName extends MultiplexedSignalName>(
-      name: TName,
-      listener: MultiplexedSignalListener<TName>,
-    ): () => void {
-      const bucket = signalListeners[name];
-      const wrapped = listener as MultiplexedSignalListener;
-      bucket.add(wrapped);
-      const signalState = effectiveSignalState(name);
-      wrapped.onState?.(signalState);
-      if (signalState === 'live') {
-        wrapped.onSignal('ready');
-      }
-      ensureVisibilityHook();
-      open();
-      return () => {
-        if (!bucket.delete(wrapped)) return;
-        cleanupIfEmpty();
-      };
-    },
-    getSignalState: (name: MultiplexedSignalName) => effectiveSignalState(name),
     getState: () => state,
   };
 }

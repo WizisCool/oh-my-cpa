@@ -23,9 +23,8 @@ var ErrUpdateSignalsClosed = errors.New("update streams are closed")
 // coalescing and non-blocking, so a slow reader holds at most one pending signal and can never
 // stall the sweep that publishes. The zero value is usable.
 type updateSignals struct {
-	mutex        sync.Mutex
-	subscribers  map[chan struct{}]struct{}
-	internalSubs map[chan struct{}]struct{}
+	mutex       sync.Mutex
+	subscribers map[chan struct{}]struct{}
 	// done closes when the streams are closed for shutdown; nil until the first subscriber.
 	done     chan struct{}
 	isClosed bool
@@ -59,44 +58,12 @@ func (s *updateSignals) Subscribe() (<-chan struct{}, func(), error) {
 	}, nil
 }
 
-// SubscribeInternal attaches a multiplexed /api/events stream without consuming any of
-// the MAX_UPDATE_SUBSCRIBERS standalone /api/v1/management/system/live client slots.
-func (s *updateSignals) SubscribeInternal() (<-chan struct{}, func(), error) {
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	if s.isClosed {
-		return nil, nil, ErrUpdateSignalsClosed
-	}
-	if s.internalSubs == nil {
-		s.internalSubs = make(map[chan struct{}]struct{})
-	}
-	if s.done == nil {
-		s.done = make(chan struct{})
-	}
-	signal := make(chan struct{}, 1)
-	s.internalSubs[signal] = struct{}{}
-	var once sync.Once
-	return signal, func() {
-		once.Do(func() {
-			s.mutex.Lock()
-			delete(s.internalSubs, signal)
-			s.mutex.Unlock()
-		})
-	}, nil
-}
-
 // Publish signals every reader without blocking. A reader that has not consumed its previous
 // signal keeps that one: both mean "re-read", so merging them loses nothing.
 func (s *updateSignals) Publish() {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	for signal := range s.subscribers {
-		select {
-		case signal <- struct{}{}:
-		default:
-		}
-	}
-	for signal := range s.internalSubs {
 		select {
 		case signal <- struct{}{}:
 		default:
@@ -146,6 +113,5 @@ func (h *Handler) CloseUpdateStreams() {
 	if h == nil {
 		return
 	}
-	h.eventStreams.Close()
 	h.updateSignals.Close()
 }

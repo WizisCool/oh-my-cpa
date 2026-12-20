@@ -1,14 +1,5 @@
 import { getAppConfig } from '../types/config';
-import { isDemoMode } from '../types/demoMode';
-import {
-  createFallbackSignalChannel,
-  createLiveChannel,
-  createPageActivityMonitor,
-  type ChannelDeps,
-  type LiveChannelState,
-  type SignalChannel,
-} from './liveChannel';
-import { stateLiveChannel } from './stateLive';
+import { createLiveChannel, createPageActivityMonitor, type ChannelDeps, type LiveChannelState } from './liveChannel';
 import { registerTestResetter } from '../utils/testReset';
 
 /**
@@ -88,28 +79,17 @@ export function createLiveReadPolicy() {
   };
 }
 
-export const createFallbackUsageLiveChannel = createFallbackSignalChannel<UsageLiveSignal>;
-
-let sharedChannel: SignalChannel<UsageLiveSignal> | null = null;
+let sharedChannel: ReturnType<typeof createUsageLiveChannel> | null = null;
 
 registerTestResetter(() => {
   sharedChannel = null;
 });
 
-/**
- * The tab's one live usage signal channel: prefers multiplexing onto `/api/events`
- * so normal tabs use a single SSE socket, and falls back independently to
- * `/api/v1/usage/live` only if multiplexed usage is unavailable (keeping the
- * standalone slot alive across primary reconnects until multiplexed usage is live).
- */
+/** The tab's one channel, created on first use. */
 export function usageLiveChannel() {
   if (!sharedChannel) {
-    const primary: SignalChannel<UsageLiveSignal> = {
-      subscribe: (listener) => stateLiveChannel('/api/events').subscribeSignal('usage', listener),
-      getState: () => stateLiveChannel('/api/events').getSignalState('usage'),
-    };
     const activity = createPageActivityMonitor();
-    const standalone = createUsageLiveChannel({
+    sharedChannel = createUsageLiveChannel({
       createSource: (url) => new EventSource(url, { withCredentials: true }),
       url: () => `${getAppConfig().apiBaseUrl}/usage/live`,
       isVisible: activity.isActive,
@@ -117,17 +97,6 @@ export function usageLiveChannel() {
       setTimer: (handler, ms) => window.setTimeout(handler, ms),
       clearTimer: (timer) => window.clearTimeout(timer as number),
     });
-    const combined = createFallbackUsageLiveChannel(primary, standalone);
-    sharedChannel = {
-      subscribe(listener: Listener) {
-        if (isDemoMode()) {
-          listener.onState?.('unavailable');
-          return () => undefined;
-        }
-        return combined.subscribe(listener);
-      },
-      getState: () => (isDemoMode() ? 'unavailable' : combined.getState()),
-    };
   }
   return sharedChannel;
 }

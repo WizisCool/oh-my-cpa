@@ -1,14 +1,5 @@
 import { getAppConfig } from '../types/config';
-import { isDemoMode } from '../types/demoMode';
-import {
-  createFallbackSignalChannel,
-  createLiveChannel,
-  createPageActivityMonitor,
-  type ChannelDeps,
-  type LiveChannelState,
-  type SignalChannel,
-} from './liveChannel';
-import { stateLiveChannel } from './stateLive';
+import { createLiveChannel, createPageActivityMonitor, type ChannelDeps, type LiveChannelState } from './liveChannel';
 import { registerTestResetter } from '../utils/testReset';
 
 /**
@@ -50,25 +41,17 @@ export function systemLiveURL(): string {
   return `${getAppConfig().apiBaseUrl}/management/system/live`;
 }
 
-let sharedChannel: SignalChannel<UpdateLiveSignal> | null = null;
+let sharedChannel: ReturnType<typeof createUpdateLiveChannel> | null = null;
 
 registerTestResetter(() => {
   sharedChannel = null;
 });
 
-/**
- * The tab's one update-signal channel: prefers multiplexing onto `/api/events` so normal
- * tabs avoid a redundant EventSource, and falls back independently to `/api/v1/management/system/live`
- * only if multiplexed updates are unavailable (preserving standalone updates across primary reconnects).
- */
+/** The tab's one channel, created on first use. */
 export function systemLiveChannel() {
   if (!sharedChannel) {
-    const primary: SignalChannel<UpdateLiveSignal> = {
-      subscribe: (listener) => stateLiveChannel('/api/events').subscribeSignal('updates', listener),
-      getState: () => stateLiveChannel('/api/events').getSignalState('updates'),
-    };
     const activity = createPageActivityMonitor();
-    const standalone = createUpdateLiveChannel({
+    sharedChannel = createUpdateLiveChannel({
       createSource: (url) => new EventSource(url, { withCredentials: true }),
       url: systemLiveURL,
       isVisible: activity.isActive,
@@ -76,17 +59,6 @@ export function systemLiveChannel() {
       setTimer: (handler, ms) => window.setTimeout(handler, ms),
       clearTimer: (timer) => window.clearTimeout(timer as number),
     });
-    const combined = createFallbackSignalChannel(primary, standalone);
-    sharedChannel = {
-      subscribe(listener: Listener) {
-        if (isDemoMode()) {
-          listener.onState?.('unavailable');
-          return () => undefined;
-        }
-        return combined.subscribe(listener);
-      },
-      getState: () => (isDemoMode() ? 'unavailable' : combined.getState()),
-    };
   }
   return sharedChannel;
 }
