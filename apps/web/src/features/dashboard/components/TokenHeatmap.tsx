@@ -184,7 +184,7 @@ export const HeatmapTooltipContent: React.FC<{
         isRecorded && showLink ? (
           <Link className="heatmap-tip-link inline-flex items-center gap-1" to={href}>
             {t('dash.heatmap.open_requests')}
-            <RightOutlined className="heatmap-tip-link-icon" />
+            <RightOutlined className="rtl-mirror heatmap-tip-link-icon" />
           </Link>
         ) : undefined
       }
@@ -1116,7 +1116,7 @@ export const TokenHeatmap: React.FC = React.memo(function TokenHeatmap() {
 
           {/* Shared locked-geometry stage: 2D grid and 3D canvas occupy the exact same rectangle so
               switching views causes zero width/height shift and can cross-morph cleanly in place. */}
-          <div className="heatmap-stage" ref={stageRef}>
+          <div className="heatmap-stage" ref={stageRef} dir="ltr">
             {showGrid && (
               /* The week count travels as a custom property on the scroll container, so the grid, the
                  weekday gutter and the month axis all build the same tracks from one value. */

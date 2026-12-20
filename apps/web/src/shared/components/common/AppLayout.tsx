@@ -31,6 +31,7 @@ import { BrandArtwork } from './BrandArtwork';
 import { AttentionDot, FlaggedMark } from './AttentionDot';
 import { OverlayScrollArea } from './OverlayScrollArea';
 import { useT } from '../../i18n';
+import { useDirection } from '../ui/direction';
 import { PricingEditorProvider } from '../../../features/pricing/components/PricingEditorContext';
 import { useToast } from '../feedback';
 import { consoleRouteRegistry, warmRouteIntent } from '../../../routePreload';
@@ -315,6 +316,7 @@ function RouteView({ isWorkspace, children }: { readonly isWorkspace: boolean; r
 
 export const AppLayout: React.FC = () => {
   const t = useT();
+  const direction = useDirection();
   const toast = useToast();
   const rawNavigate = useNavigate();
   const { navigateTo, isPending: isNavigationPending } = useTransitionNavigate(rawNavigate, consoleRouteRegistry);
@@ -791,7 +793,7 @@ export const AppLayout: React.FC = () => {
     );
     if (!isCollapsedRail) return button;
     return (
-      <Tooltip key={entry.key} placement="right" title={accessibleLabel}>
+      <Tooltip key={entry.key} placement={direction === 'rtl' ? 'left' : 'right'} title={accessibleLabel}>
         {button}
       </Tooltip>
     );
@@ -964,7 +966,7 @@ export const AppLayout: React.FC = () => {
           and the handle both read. */}
       {!isMobile && !isCollapsed && siderWidthPreference.loaded && (
         <PanelResizeHandle
-          edge="right"
+          edge="end"
           liveProperty="--sider-live"
           panel={() => siderRef.current}
           label={t('header.resize_sidebar')}
@@ -980,10 +982,10 @@ export const AppLayout: React.FC = () => {
           <div className="app-header-frame">
             <div className="app-header-left">
               {isMobile ? (
-                <Button variant="ghost" icon={<MenuUnfoldOutlined />} onClick={() => setIsMobileNavOpen(true)} aria-label={t('header.open_nav')} />
+                <Button variant="ghost" icon={<MenuUnfoldOutlined className="rtl-mirror" />} onClick={() => setIsMobileNavOpen(true)} aria-label={t('header.open_nav')} />
               ) : (
                 <Tooltip title={isCollapsed ? t('header.expand_sidebar') : t('header.collapse_sidebar')}>
-                  <Button variant="ghost" icon={isCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={() => setIsCollapsed(!isCollapsed)} disabled={!sidebarPreference.loaded} aria-label={t(isCollapsed ? 'header.expand_sidebar' : 'header.collapse_sidebar')} />
+                  <Button variant="ghost" icon={isCollapsed ? <MenuUnfoldOutlined className="rtl-mirror" /> : <MenuFoldOutlined className="rtl-mirror" />} onClick={() => setIsCollapsed(!isCollapsed)} disabled={!sidebarPreference.loaded} aria-label={t(isCollapsed ? 'header.expand_sidebar' : 'header.collapse_sidebar')} />
                 </Tooltip>
               )}
               <nav aria-label="Breadcrumb" className="app-breadcrumb">
@@ -991,7 +993,7 @@ export const AppLayout: React.FC = () => {
                   {currentGroup && (
                     <>
                       <li className="app-breadcrumb-group">{t(currentGroup.labelKey)}</li>
-                      <li className="app-breadcrumb-sep" aria-hidden="true"><RightOutlined /></li>
+                      <li className="app-breadcrumb-sep" aria-hidden="true"><RightOutlined className="rtl-mirror" /></li>
                     </>
                   )}
                   <li className="app-breadcrumb-item" aria-current="page">
@@ -1077,7 +1079,7 @@ export const AppLayout: React.FC = () => {
           }}
         >
           <SheetContent
-            side="left"
+            side="start"
             surface="ground"
             style={{ width: 'min(320px, 86vw)' }}
             className="mobile-nav-drawer"

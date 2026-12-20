@@ -91,6 +91,8 @@
   color: var(--fg);
 }
 .request-served-model {
+  direction: ltr;
+  unicode-bidi: isolate;
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;

@@ -206,7 +206,7 @@ function CredentialVerdictLabel({ record, facts, actions, nowMS }: RecordSignalP
           aria-label={`${t('omc.reauthenticate')}: ${title}`}
           data-status-explained={isExplained}
         >
-          <StatusLabel tone={status.tone} trailing={<RightOutlined />}>{title}</StatusLabel>
+          <StatusLabel tone={status.tone} trailing={<RightOutlined className="rtl-mirror" />}>{title}</StatusLabel>
         </button>
       </Tooltip>
     );

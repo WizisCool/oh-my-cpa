@@ -93,6 +93,7 @@ export function Input({
       <input
         ref={attachRef}
         type={type}
+        dir={monospace || ['password', 'url', 'email'].includes(type) ? 'ltr' : undefined}
         data-slot="input"
         data-status={status}
         disabled={disabled}
@@ -167,7 +168,6 @@ export function Input({
               disabled && !isInvalid && !isWarning && 'hover:shadow-well',
             ],
         SIZE_CLASSES[size],
-        monospace && 'font-mono',
         className,
       )}
     >
@@ -179,6 +179,7 @@ export function Input({
       <input
         ref={attachRef}
         type={type}
+        dir={monospace || ['password', 'url', 'email'].includes(type) ? 'ltr' : undefined}
         disabled={disabled}
         readOnly={readOnly}
         value={value}
@@ -186,7 +187,7 @@ export function Input({
         aria-invalid={isInvalid || ariaInvalid}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
-        className="flex-1 min-w-0 h-full border-0 bg-transparent p-0 text-inherit placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed"
+        className={cn('flex-1 min-w-0 h-full border-0 bg-transparent p-0 text-inherit placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed', monospace && 'font-mono')}
         {...props}
       />
       {canClear && (
@@ -238,6 +239,7 @@ export function PasswordInput({
   const label = isVisible ? hideLabel : revealLabel;
   return (
     <Input
+      dir="ltr"
       {...props}
       type={isVisible ? 'text' : 'password'}
       suffix={

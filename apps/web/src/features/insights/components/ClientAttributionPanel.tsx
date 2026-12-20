@@ -134,7 +134,7 @@ export const ClientAttributionPanel: React.FC<ClientAttributionPanelProps> = ({
                     variant="ghost"
                     size="sm"
                     className={cn(styles['ranking-open'], styles['ranking-open-tool'])}
-                    icon={<RightOutlined />}
+                    icon={<RightOutlined className="rtl-mirror" />}
                     label={t('insights.view_requests')}
                     disabled={isPlaceholder || !canViewRequests}
                     onClick={() => onNavigate(hrefFor(group.id))}

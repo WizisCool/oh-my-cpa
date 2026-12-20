@@ -1,11 +1,12 @@
 import * as React from 'react';
+import { useDirection } from '@base-ui/react/direction-provider';
 import { Dialog as SheetPrimitive } from '@base-ui/react/dialog';
 import { X } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
 import { effectiveOverlayZIndex, hasHigherOpenOverlay } from '@/shared/components/ui/dialog';
 import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
 
-export type SheetSide = 'right' | 'left' | 'top' | 'bottom';
+export type SheetSide = 'right' | 'left' | 'top' | 'bottom' | 'start' | 'end';
 
 export interface SheetProps extends Omit<SheetPrimitive.Root.Props, 'onOpenChange'> {
   onOpenChange?: (open: boolean, details: SheetPrimitive.Root.ChangeEventDetails) => void;
@@ -64,7 +65,7 @@ export interface SheetContentProps extends Omit<SheetPrimitive.Popup.Props, 'cla
 }
 
 export function SheetContent({
-  side = 'right',
+  side = 'end',
   floatingDesktop = false,
   surface = 'elevated',
   destroyOnHidden = false,
@@ -77,6 +78,9 @@ export function SheetContent({
   ref,
   ...props
 }: SheetContentProps) {
+  const direction = useDirection();
+  const physicalSide = side === 'start' ? (direction === 'rtl' ? 'right' : 'left')
+    : side === 'end' ? (direction === 'rtl' ? 'left' : 'right') : side;
   const contextPopupRef = React.useContext(SheetPopupRefContext);
   const setPopupRef = React.useCallback((node: HTMLDivElement | null) => {
     if (contextPopupRef) contextPopupRef.current = node;
@@ -109,17 +113,20 @@ export function SheetContent({
       <SheetPrimitive.Popup
         ref={setPopupRef}
         data-slot="sheet-content"
-        data-side={side}
+        data-side={physicalSide}
         data-floating-desktop={floatingDesktop ? '' : undefined}
         style={{ zIndex: zIndex + 1, ...style }}
         className={cn(
           'omc-sheet-surface fixed flex flex-col outline-none',
           surface === 'ground' ? 'bg-background text-foreground' : 'bg-elevated text-foreground',
-          side === 'right' && [
+          physicalSide === 'right' && [
             'inset-y-0 right-0 max-w-full border-l border-border',
             floatingDesktop && 'min-[901px]:top-2 min-[901px]:bottom-2 min-[901px]:right-2 min-[901px]:rounded-xl min-[901px]:border-l-0 min-[901px]:shadow-overlay',
           ],
-          side === 'left' && 'inset-y-0 left-0 max-w-full border-r border-border',
+          physicalSide === 'left' && [
+            'inset-y-0 left-0 max-w-full border-r border-border',
+            floatingDesktop && 'min-[901px]:top-2 min-[901px]:bottom-2 min-[901px]:left-2 min-[901px]:rounded-xl min-[901px]:border-r-0 min-[901px]:shadow-overlay',
+          ],
           side === 'bottom' && 'inset-x-0 bottom-0 max-h-[92dvh] rounded-t-xl border-t border-border shadow-overlay',
           side === 'top' && 'inset-x-0 top-0 max-h-[92dvh] rounded-b-xl border-b border-border shadow-overlay',
           className,

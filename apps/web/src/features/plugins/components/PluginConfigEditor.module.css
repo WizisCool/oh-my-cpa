@@ -71,6 +71,8 @@
 }
 
 .summary-key {
+  direction: ltr;
+  unicode-bidi: isolate;
   overflow: hidden;
   color: var(--fg);
   text-overflow: ellipsis;
@@ -79,6 +81,8 @@
 }
 
 .summary-type {
+  direction: ltr;
+  unicode-bidi: isolate;
   flex: 0 0 auto;
   color: var(--meta);
   font-family: var(--font-mono);

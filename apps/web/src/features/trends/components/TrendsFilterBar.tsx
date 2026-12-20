@@ -148,7 +148,7 @@ export const TrendsFilterBar: React.FC<TrendsFilterBarProps> = ({
   ) : (
     <div className={styles['filter-values']}>
       <div className={styles['filter-values-head']}>
-        <Button variant="ghost" size="sm" icon={<LeftOutlined />} aria-label={t('trends.filter_back')} onClick={() => { setDimension(null); setSearch(''); }} />
+        <Button variant="ghost" size="sm" icon={<LeftOutlined className="rtl-mirror" />} aria-label={t('trends.filter_back')} onClick={() => { setDimension(null); setSearch(''); }} />
         <span>{t(`trends.filter.${dimension}`)}</span>
       </div>
       <SearchInput value={search} onChange={setSearch} label={t('trends.filter_search')} autoFocus />

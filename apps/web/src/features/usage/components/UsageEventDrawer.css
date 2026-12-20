@@ -4,7 +4,7 @@
   justify-content: space-between;
   gap: 16px;
   width: 100%;
-  padding-right: 12px;
+  padding-inline-end: 12px;
 }
 .req-drawer-title-text {
   font-size: var(--text-title);
@@ -19,7 +19,7 @@
   font-size: var(--text-caption);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  margin-right: 4px;
+  margin-inline-end: 4px;
 }
 .request-detail [data-slot='sheet-body'] {
   padding: 24px;
@@ -448,6 +448,11 @@
 .request-header-group dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+.request-header-group :is(dt, dd), .request-detail-id, .req-model-step strong,
+.req-settings-mono, .req-failure-evidence {
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 .request-raw-log-notice {
   margin: 0 0 12px;

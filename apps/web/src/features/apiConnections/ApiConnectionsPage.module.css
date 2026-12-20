@@ -48,7 +48,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 12px;
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--fg-2);
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
@@ -69,6 +69,6 @@
     flex: 1 1 0;
     min-width: 0;
     column-gap: 8px;
-    margin-left: 0;
+    margin-inline-start: 0;
   }
 }

@@ -129,7 +129,7 @@ export function AppDrawer({
     >
       <SheetContent
         id={sectionId}
-        side="right"
+        side="end"
         floatingDesktop
         surface="ground"
         hasOpened={hasOpened}
@@ -156,7 +156,7 @@ export function AppDrawer({
         )}
         {isResizable && (
           <PanelResizeHandle
-            edge="left"
+            edge="start"
             liveProperty="--app-drawer-live"
             controls={sectionId}
             label={t('common.drawer_resize')}

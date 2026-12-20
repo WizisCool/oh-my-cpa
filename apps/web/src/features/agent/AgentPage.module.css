@@ -160,8 +160,7 @@
 
   .hero,
   .examples {
-    padding-left: 12px;
-    padding-right: 12px;
+    padding-inline: 12px;
   }
 }
 
@@ -380,7 +379,7 @@
   content: '';
   position: absolute;
   inset-block: 0 10px;
-  left: 6.5px;
+  inset-inline-start: 6.5px;
   width: 1px;
   background: var(--thread-hairline);
 }
@@ -433,7 +432,7 @@
   color: var(--fg-2);
   font: inherit;
   font-size: var(--text-caption);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: color var(--motion-fast);
 }
@@ -492,6 +491,8 @@
 }
 
 .call-args {
+  direction: ltr;
+  unicode-bidi: isolate;
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -631,6 +632,8 @@
 }
 
 .sent-file-name {
+  direction: ltr;
+  unicode-bidi: isolate;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -782,7 +785,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-left: 22px;
+  margin-inline-start: 22px;
   padding: 16px;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-xl);
@@ -972,7 +975,7 @@
   background: none;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -1008,8 +1011,8 @@
   flex-direction: column;
   gap: 2px;
   margin-top: 6px;
-  padding-left: 10px;
-  border-left: 2px solid var(--border-soft);
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--border-soft);
   color: var(--muted);
   font-size: var(--text-caption);
   line-height: var(--leading-normal);
@@ -1105,7 +1108,7 @@
   color: var(--fg);
   font: inherit;
   font-size: var(--text-caption);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: var(--select-transition);
 }
@@ -1153,7 +1156,7 @@
   flex-direction: column;
   gap: 6px;
   margin: 0;
-  padding-left: 16px;
+  padding-inline-start: 16px;
   color: var(--muted);
   font-size: var(--text-caption);
   line-height: var(--leading-relaxed);
@@ -1163,7 +1166,7 @@
    frame, title and permission: it keeps the preview and the decision, and the two answers share
    the row equally so neither is the smaller target. */
 .approval[data-variant='consent'] {
-  margin-left: 0;
+  margin-inline-start: 0;
   padding: 0;
   border: 0;
   background: none;
@@ -1343,7 +1346,7 @@
 }
 
 .question-progress {
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--meta);
   font-variant-numeric: tabular-nums;
 }
@@ -1457,7 +1460,7 @@
   background: var(--bg);
   color: var(--fg);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: var(--select-transition);
 }
@@ -1586,7 +1589,7 @@
   color: var(--fg);
   font: inherit;
   font-size: var(--text-body);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   overflow-wrap: anywhere;
 }

@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDirection } from '@/shared/components/ui/direction';
 import {
   Dialog,
   DialogClose,
@@ -78,7 +79,7 @@ export function AgentUserMessage() {
       )}
       {!!images?.length && <SentImageGallery images={images} />}
       {hasText && (
-        <div className={cn(workspace['user-bubble'], workspace['user-text'])} data-aui-quote-selectable>
+        <div dir="auto" className={cn(workspace['user-bubble'], workspace['user-text'])} data-aui-quote-selectable>
           <MessagePrimitive.Parts components={USER_PART_COMPONENTS} />
         </div>
       )}
@@ -87,6 +88,7 @@ export function AgentUserMessage() {
 }
 
 function SentImageGallery({ images }: { images: readonly string[] }) {
+  const direction = useDirection();
   const { t } = useI18n();
   const [activeIndex, setActiveIndex] = React.useState<number | null>(null);
   const count = images.length;
@@ -125,8 +127,8 @@ function SentImageGallery({ images }: { images: readonly string[] }) {
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => {
             if (!isOpen || count < 2) return;
-            if (event.key === 'ArrowLeft') setActiveIndex((activeIndex - 1 + count) % count);
-            else if (event.key === 'ArrowRight') setActiveIndex((activeIndex + 1) % count);
+            if (event.key === (direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft')) setActiveIndex((activeIndex - 1 + count) % count);
+            else if (event.key === (direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight')) setActiveIndex((activeIndex + 1) % count);
           }}
         >
           <DialogTitle className="sr-only">
@@ -145,23 +147,23 @@ function SentImageGallery({ images }: { images: readonly string[] }) {
                 type="button"
                 aria-label={t('events.prev_item')}
                 onClick={() => setActiveIndex((activeIndex - 1 + count) % count)}
-                className="absolute left-3 inline-flex size-9 items-center justify-center rounded-md border-0 bg-elevated/90 text-foreground shadow-float hover:bg-elevated focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
+                className="absolute start-3 inline-flex size-9 items-center justify-center rounded-md border-0 bg-elevated/90 text-foreground shadow-float hover:bg-elevated focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
               >
-                <ChevronLeft className="size-4" aria-hidden="true" />
+                <ChevronLeft className="rtl-mirror size-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 aria-label={t('events.next_item')}
                 onClick={() => setActiveIndex((activeIndex + 1) % count)}
-                className="absolute right-3 inline-flex size-9 items-center justify-center rounded-md border-0 bg-elevated/90 text-foreground shadow-float hover:bg-elevated focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
+                className="absolute end-3 inline-flex size-9 items-center justify-center rounded-md border-0 bg-elevated/90 text-foreground shadow-float hover:bg-elevated focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
               >
-                <ChevronRight className="size-4" aria-hidden="true" />
+                <ChevronRight className="rtl-mirror size-4" aria-hidden="true" />
               </button>
             </>
           )}
           <DialogClose
             aria-label={t('common.close')}
-            className="absolute -top-3 -right-3 inline-flex size-8 items-center justify-center rounded-md border-0 bg-elevated text-foreground shadow-float hover:bg-secondary focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
+            className="absolute -top-3 -end-3 inline-flex size-8 items-center justify-center rounded-md border-0 bg-elevated text-foreground shadow-float hover:bg-secondary focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
           >
             <X className="size-4" aria-hidden="true" />
           </DialogClose>

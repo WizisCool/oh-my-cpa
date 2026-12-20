@@ -47,7 +47,7 @@
 .req-back-to-top-btn {
   border: 0;
   position: absolute;
-  right: 24px;
+  inset-inline-end: 24px;
   bottom: 60px;
   z-index: 50;
   display: inline-flex;
@@ -127,7 +127,7 @@
   }
   .req-back-to-top-btn {
     border: 0;
-    right: 12px;
+    inset-inline-end: 12px;
     bottom: 52px;
     height: 28px;
     padding: 0 8px;

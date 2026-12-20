@@ -128,6 +128,7 @@ export const ModelMarkdown = React.memo(function ModelMarkdown({ content, isStre
   return (
     <StreamStateContext.Provider value={streamState}>
       <div
+        dir="auto"
         className={cn(styles['markdown'], className)}
         data-streaming={isStreaming ? '' : undefined}
       >

@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDirection } from '@/shared/components/ui/direction';
 import { MetaLine } from '../../shared/components/common/MetaLine';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/components/ui/popover';
 import { NumberInput } from '../../shared/components/common/NumberInput';
@@ -548,6 +549,7 @@ const NO_WEIGHTS: (number | null)[] = [];
 const RoutingCard: React.FC<RoutingCardProps> = ({
   actions, member, branding, labels, tierIndex, tierCount, isAlone, isFirstInTier, isLastInTier, isServingTier, canDrag, disabled = false, strategy, weights, preview, isLens, landedKey, onReleaseAffinity, isReleasingAffinity = false,
 }) => {
+  const direction = useDirection();
   const label = labels.get(member.key);
   const shownName = label?.masked ?? member.name;
   const state = preview.states.get(member.key);
@@ -571,12 +573,12 @@ const RoutingCard: React.FC<RoutingCardProps> = ({
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLLIElement>) => {
     if (!event.altKey || event.target !== event.currentTarget) return;
-    if (event.key === 'ArrowLeft' && canShiftBefore) {
+    if (event.key === (direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft') && canShiftBefore) {
       event.preventDefault();
       actions.shift(member.key, -1);
       return;
     }
-    if (event.key === 'ArrowRight' && canShiftAfter) {
+    if (event.key === (direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight') && canShiftAfter) {
       event.preventDefault();
       actions.shift(member.key, 1);
       return;
@@ -704,8 +706,8 @@ const CardBody = React.memo(function CardBody({
               <>
                 <ToolButton icon={<ArrowUpOutlined />} label={t('orch.move_up')} disabled={!canMoveUp} onClick={() => actions.step(member.key, 'up')} />
                 <ToolButton icon={<ArrowDownOutlined />} label={t('orch.move_down')} disabled={!canMoveDown} onClick={() => actions.step(member.key, 'down')} />
-                <ToolButton icon={<ArrowLeftOutlined />} label={t('orch.move_before')} disabled={!canShiftBefore} onClick={() => actions.shift(member.key, -1)} />
-                <ToolButton icon={<ArrowRightOutlined />} label={t('orch.move_after')} disabled={!canShiftAfter} onClick={() => actions.shift(member.key, 1)} />
+                <ToolButton icon={<ArrowLeftOutlined className="rtl-mirror" />} label={t('orch.move_before')} disabled={!canShiftBefore} onClick={() => actions.shift(member.key, -1)} />
+                <ToolButton icon={<ArrowRightOutlined className="rtl-mirror" />} label={t('orch.move_after')} disabled={!canShiftAfter} onClick={() => actions.shift(member.key, 1)} />
                 <ToolButton icon={<VerticalAlignTopOutlined />} label={t('orch.split_above')} disabled={!canSplit} onClick={() => actions.split(member.key, 'above')} />
                 <ToolButton icon={<VerticalAlignTopOutlined rotate={180} />} label={t('orch.split_below')} disabled={!canSplit} onClick={() => actions.split(member.key, 'below')} />
               </>

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useDirection } from './direction';
 import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip';
 import {
   CORRIDOR_BACKTRACK_PX,
@@ -405,11 +406,12 @@ const VALUE_TONES: Record<TipTone, string> = {
 
 /**
  * The one layout for a tooltip that carries more than a single phrase: a heading, label/value rows
- * with the labels muted and the values tabular on the right, then quiet notes. Charts, heatmap cells,
+ * with the labels muted and the values tabular at the trailing edge, then quiet notes. Charts, heatmap cells,
  * rhythm and matrix grids, comparison badges and delegated `data-tip-card` hints all draw through it,
  * so facts are never strung together on one line with separators.
  */
 function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, className }: TooltipReadoutProps) {
+  const direction = useDirection();
   const hasActive = activeKey !== undefined && rows.some((row) => row.key === activeKey);
   const hasNames = rows.some((row) => row.name !== undefined && row.name !== '');
   const hasSwatches = rows.some((row) => Boolean(row.color));
@@ -417,7 +419,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
   const shownNotes = (notes ?? []).filter((note) => note !== undefined && note !== null && note !== false && note !== '');
 
   return (
-    <div data-slot="tooltip-readout" className={cn('flex flex-col gap-1.5 min-w-[120px]', className)}>
+    <div dir={direction} data-slot="tooltip-readout" className={cn('flex flex-col gap-1.5 min-w-[120px]', className)}>
       {heading !== undefined && heading !== '' && (
         <div
           className={cn(
@@ -452,7 +454,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
                 // A row a finger can choose is an item in an open menu: it grows to a control's
                 // height, 4px inside the readout's edge with the concentric corner, and is lit when chosen.
                 pickKey !== undefined && [
-                  '-mx-2 min-h-7 cursor-pointer appearance-none rounded-md border-0 bg-transparent px-2 text-left outline-none',
+                  '-mx-2 min-h-7 cursor-pointer appearance-none rounded-md border-0 bg-transparent px-2 text-start outline-none',
                   'transition-[background-color,box-shadow] duration-[var(--motion-fast)]',
                   'hover:bg-hover focus-visible:shadow-focus',
                   'aria-pressed:bg-[var(--select-surface)] aria-pressed:shadow-selected',
@@ -497,14 +499,15 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
                   )}
                 </span>
               )}
-              <span className={cn('inline-flex items-baseline gap-1.5', row.isText ? 'min-w-0 shrink' : 'shrink-0', hasNames && 'ml-auto')}>
+              <span className={cn('inline-flex items-baseline gap-1.5', row.isText ? 'min-w-0 shrink' : 'shrink-0', hasNames && 'ms-auto')}>
                 <span
+                  dir={row.isMono || !row.isText ? 'ltr' : undefined}
                   className={cn(
                     isReceded ? 'text-muted-foreground' : 'text-foreground',
                     row.isMono
-                      ? 'font-mono text-right [overflow-wrap:anywhere]'
+                      ? 'font-mono text-end [overflow-wrap:anywhere]'
                       : row.isText
-                        ? 'font-medium text-right [overflow-wrap:anywhere]'
+                        ? 'font-medium text-end [overflow-wrap:anywhere]'
                         : 'tabular-nums whitespace-nowrap',
                     row.tone && VALUE_TONES[row.tone],
                   )}
@@ -512,7 +515,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
                   {row.value}
                 </span>
                 {hasMeta && (row.share !== undefined || row.note !== undefined) && (
-                  <span className="min-w-[4ch] text-right tabular-nums text-fg-2 whitespace-nowrap">
+                  <span className="min-w-[4ch] text-end tabular-nums text-fg-2 whitespace-nowrap">
                     {row.share ?? row.note}
                   </span>
                 )}

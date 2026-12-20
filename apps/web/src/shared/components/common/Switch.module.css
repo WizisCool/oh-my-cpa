@@ -6,6 +6,7 @@
   --switch-height: 20px;
   --switch-thumb: 16px;
   --switch-travel: calc(var(--switch-width) - 4px - var(--switch-thumb));
+  --switch-sign: 1;
 
   position: relative;
   display: inline-block;
@@ -32,11 +33,11 @@
 
 /* The knob is the page's lightest ink: the page itself on a light palette, the text colour on a
    dark one, read from the shared `--knob-bg` token so it reads as the same object on either track.
-   It moves by transform: a slide on `left` would be a layout transition. */
+   It moves by transform: a slide on the inline inset would be a layout transition. */
 .thumb {
   position: absolute;
   top: 2px;
-  left: 2px;
+  inset-inline-start: 2px;
   box-sizing: border-box;
   width: var(--switch-thumb);
   height: var(--switch-thumb);
@@ -64,18 +65,20 @@
 
 .is-checked .thumb,
 .switch[data-checked] .thumb {
-  transform: translateX(var(--switch-travel));
+  transform: translateX(calc(var(--switch-travel) * var(--switch-sign)));
 }
 
 /* A press leans the knob toward the side it is about to take. */
 .switch:active:where(:not(:disabled):not([data-disabled])) .thumb {
-  transform: translateX(2px);
+  transform: translateX(calc(2px * var(--switch-sign)));
 }
 
 .is-checked:active:where(:not(:disabled):not([data-disabled])) .thumb,
 .switch[data-checked]:active:where(:not(:disabled):not([data-disabled])) .thumb {
-  transform: translateX(calc(var(--switch-travel) - 2px));
+  transform: translateX(calc((var(--switch-travel) - 2px) * var(--switch-sign)));
 }
+
+.switch:dir(rtl) { --switch-sign: -1; }
 
 .switch:where(:disabled, [data-disabled]) {
   cursor: not-allowed;

@@ -46,6 +46,7 @@ export function SecretInput({ isVisible, onVisibleChange, size, className, ...in
 
   return (
     <Input
+      dir="ltr"
       {...MANAGER_OPT_OUT}
       {...inputProps}
       size={size}

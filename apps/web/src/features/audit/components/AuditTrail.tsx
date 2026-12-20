@@ -130,7 +130,7 @@ const AuditPhoneEntry: React.FC<AuditPhoneEntryProps> = ({ event, isOpen, onOpen
             {!target && eventCategory && <span className={styles['audit-meta']}>{translateOr(t, `audit.cat.${eventCategory}`, eventCategory)}</span>}
           </span>
         </span>
-        <RightOutlined className={styles['phone-entry-chevron']} aria-hidden="true" />
+        <RightOutlined className={`rtl-mirror ${styles['phone-entry-chevron']}`} aria-hidden="true" />
       </button>
     </li>
   );

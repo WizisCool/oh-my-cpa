@@ -134,7 +134,7 @@ export const RankingPanel: React.FC<RankingPanelProps> = ({
                       aria-label={t('insights.open_detail')}
                       data-tip={t('insights.open_detail')}
                     >
-                      <RightOutlined />
+                      <RightOutlined className="rtl-mirror" />
                     </button>
                   )}
                 </FilterItem>

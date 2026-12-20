@@ -59,13 +59,13 @@ export function Pager({
         className={cn('pager inline-flex items-center gap-2 text-caption text-muted-foreground tabular-nums', className)}
       >
         <button type="button" aria-label="Previous page" disabled={safePage <= 1} onClick={() => go(safePage - 1)} className={navBtnClass}>
-          <ChevronLeft className="size-3.5" />
+          <ChevronLeft className="rtl-mirror size-3.5" />
         </button>
         <span className="px-1 text-caption text-foreground">
           {safePage} / {totalPages}
         </span>
         <button type="button" aria-label="Next page" disabled={safePage >= totalPages} onClick={() => go(safePage + 1)} className={navBtnClass}>
-          <ChevronRight className="size-3.5" />
+          <ChevronRight className="rtl-mirror size-3.5" />
         </button>
       </nav>
     );
@@ -84,7 +84,7 @@ export function Pager({
       )}
     >
       <button type="button" aria-label="Previous page" disabled={safePage <= 1} onClick={() => go(safePage - 1)} className={navBtnClass}>
-        <ChevronLeft className="size-3.5" />
+        <ChevronLeft className="rtl-mirror size-3.5" />
       </button>
       {pages.map((entry) =>
         typeof entry === 'string' ? (
@@ -110,7 +110,7 @@ export function Pager({
         ),
       )}
       <button type="button" aria-label="Next page" disabled={safePage >= totalPages} onClick={() => go(safePage + 1)} className={navBtnClass}>
-        <ChevronRight className="size-3.5" />
+        <ChevronRight className="rtl-mirror size-3.5" />
       </button>
       {hasQuickJumper ? (
         <input
@@ -126,7 +126,7 @@ export function Pager({
               setJumpDraft('');
             }
           }}
-          className="ml-1 h-7 w-12 rounded-sm border-0 bg-field px-2 text-center text-body text-foreground shadow-well outline-none focus-visible:shadow-field-focus"
+          className="ms-1 h-7 w-12 rounded-sm border-0 bg-field px-2 text-center text-body text-foreground shadow-well outline-none focus-visible:shadow-field-focus"
         />
       ) : null}
     </nav>

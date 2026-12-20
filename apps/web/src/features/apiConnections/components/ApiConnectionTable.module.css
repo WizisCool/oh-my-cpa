@@ -141,6 +141,8 @@
 /* One line, cut at its end: an address broken mid-host reads as two addresses, and the tooltip
    carries the whole of it. */
 .endpoint {
+  direction: ltr;
+  unicode-bidi: isolate;
   overflow: hidden;
   color: var(--fg-2);
   font-size: var(--text-caption);
@@ -204,6 +206,8 @@
 }
 
 .key-browser-mask {
+  direction: ltr;
+  unicode-bidi: isolate;
   min-width: 0;
   overflow: hidden;
   color: var(--fg-2);
@@ -320,7 +324,7 @@
   background: none;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }

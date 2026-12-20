@@ -693,7 +693,7 @@ export const RequestRowView = React.memo<RequestRowViewProps>(
         {columnOrder.map((colId) => cells[colId])}
 
         {/* Row Action Chevron */}
-        <RightOutlined className="request-chevron" />
+        <RightOutlined className="rtl-mirror request-chevron" />
       </div>
     );
   },

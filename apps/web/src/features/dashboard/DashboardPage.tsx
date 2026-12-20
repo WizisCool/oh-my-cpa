@@ -584,7 +584,7 @@ export const DashboardPage: React.FC = () => {
                 variant="link"
                 size="sm"
                 className="tile-link"
-                icon={<RightOutlined />}
+                icon={<RightOutlined className="rtl-mirror" />}
                 iconPlacement="end"
                 onMouseEnter={() => preloadRegisteredRoute('/usage/events')}
                 onClick={handleDrillDown}

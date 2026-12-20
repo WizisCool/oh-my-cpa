@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useDirection } from '../components/ui/direction';
 import { cn } from '@/shared/lib/utils';
 import { TooltipReadout, type TooltipReadoutRow } from '../components/common/Tooltip';
 import { SPRINGS, animate, useMotionValue } from '../motion';
@@ -442,6 +443,7 @@ export function StackedColumns({
     read({ at: next, id: null });
   };
 
+  const direction = useDirection();
   const current = at === null ? null : readout(at, pickedId);
   const isEased = count * Math.max(1, series.length) <= EASED_SEGMENT_LIMIT;
   const seriesIds = React.useMemo(() => new Set(series.map((item) => item.id)), [series]);
@@ -451,6 +453,7 @@ export function StackedColumns({
 
   return (
     <div
+      dir="ltr"
       ref={rootRef}
       className={cn(styles['chart'], hasAxis && styles['has-axis'], className)}
       style={{ ...style, height, '--n': Math.max(1, count) } as React.CSSProperties}
@@ -525,6 +528,7 @@ export function StackedColumns({
         <Columns ref={columnsRef} layouts={shownLayouts} series={series} focusedId={focusedId} restColumns={restColumns} />
         {onBrush && <span ref={brushRef} className={styles['brush']} style={{ '--from': 0, '--to': 0 } as React.CSSProperties} aria-hidden="true" />}
         <div
+          dir={direction}
           ref={readoutRef}
           className={styles['readout']}
           data-shown={current ? '' : undefined}

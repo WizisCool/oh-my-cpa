@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDirection } from '../ui/direction';
 import { cn } from '@/shared/lib/utils';
 import { Popover, PopoverContent } from '@/shared/components/ui/popover';
 import { useT } from '../../i18n';
@@ -43,10 +44,13 @@ function focusRow(container: HTMLElement | null, from: Element | null, step: 1 |
  * The scrolling groups on the collapsed rail. It follows the folds the operator chose on the open
  * rail: an open group keeps an icon per page, and a folded one is a single mark whose pages show in
  * a flyout beside it - on resting there, a click, or a keyboard arrival - one click from any of them
- * without expanding the sidebar. Arrow right moves into the flyout, arrow left or Escape returns.
+ * without expanding the sidebar. The forward arrow enters the flyout, the back arrow or Escape returns.
  */
 export function CollapsedNavGroups({ groups, folded, currentGroupKey, flaggedGroups, renderIcon, renderEntries }: CollapsedNavGroupsProps) {
   const t = useT();
+  const direction = useDirection();
+  const enterKey = direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
+  const leaveKey = direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft';
   const popupRef = React.useRef<HTMLDivElement | null>(null);
   const openTimer = React.useRef<number | null>(null);
   const closeTimer = React.useRef<number | null>(null);
@@ -137,7 +141,7 @@ export function CollapsedNavGroups({ groups, folded, currentGroupKey, flaggedGro
               if (flyout && !isInside(event.relatedTarget)) closeFlyout();
             }}
             onKeyDown={(event) => {
-              if (event.key === 'ArrowRight' && isOpen) {
+              if (event.key === enterKey && isOpen) {
                 event.preventDefault();
                 focusRow(popupRef.current, null, 'first');
               } else if (event.key === 'Escape' && isOpen) {
@@ -161,7 +165,7 @@ export function CollapsedNavGroups({ groups, folded, currentGroupKey, flaggedGro
           <PopoverContent
             ref={popupRef}
             anchor={flyout.anchor}
-            side="right"
+            side={direction === 'rtl' ? 'left' : 'right'}
             align="start"
             sideOffset={6}
             initialFocus={false}
@@ -181,7 +185,7 @@ export function CollapsedNavGroups({ groups, folded, currentGroupKey, flaggedGro
               if (event.key in steps) {
                 event.preventDefault();
                 focusRow(popupRef.current, event.target as Element, steps[event.key]!);
-              } else if (event.key === 'ArrowLeft' || event.key === 'Escape') {
+              } else if (event.key === leaveKey || event.key === 'Escape') {
                 event.preventDefault();
                 const anchor = flyout.anchor;
                 closeFlyout();

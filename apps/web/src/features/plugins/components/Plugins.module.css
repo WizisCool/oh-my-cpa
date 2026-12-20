@@ -73,6 +73,8 @@
 }
 
 .plugin-id {
+  direction: ltr;
+  unicode-bidi: isolate;
   color: var(--meta);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -108,13 +110,15 @@
 }
 
 .status-strip-value {
-  margin-left: 6px;
+  margin-inline-start: 6px;
   color: var(--fg);
   font-variant-numeric: tabular-nums;
 }
 
 .status-strip-path {
-  margin-left: 6px;
+  direction: ltr;
+  unicode-bidi: isolate;
+  margin-inline-start: 6px;
   color: var(--fg-2);
   font-family: var(--font-mono);
 }
@@ -324,6 +328,8 @@
 }
 
 .source-url {
+  direction: ltr;
+  unicode-bidi: isolate;
   color: var(--meta);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -878,8 +884,7 @@
 /* A changed field reads as a washed row, never an edge stripe. */
 .config-field-changed {
   margin: 0 -8px;
-  padding-right: 8px;
-  padding-left: 8px;
+  padding-inline: 8px;
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
@@ -928,7 +933,7 @@
   flex: 0 0 auto;
   align-self: flex-start;
   margin-top: 4px;
-  margin-right: auto;
+  margin-inline-end: auto;
 }
 
 .config-json {

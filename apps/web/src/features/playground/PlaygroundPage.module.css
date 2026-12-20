@@ -58,7 +58,7 @@
 
 .edit-frame {
   width: min(100%, 560px);
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 /* ── parameters ────────────────────────────────────────────────────────────── */
@@ -114,6 +114,8 @@
 }
 
 .inspect-model {
+  direction: ltr;
+  unicode-bidi: isolate;
   color: var(--fg);
   font-size: var(--text-body);
   overflow-wrap: anywhere;
@@ -144,7 +146,7 @@
 }
 
 .metric-cell:nth-child(odd) {
-  border-right: 1px solid var(--border-soft);
+  border-inline-end: 1px solid var(--border-soft);
 }
 
 .metric-cell:nth-last-child(-n + 2) {

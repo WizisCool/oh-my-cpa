@@ -1,10 +1,11 @@
 import React from 'react';
+import { useDirection } from '../ui/direction';
 import { isMotionReduced } from '../../utils/motionPreference';
 import { ElasticEdge, type ElasticEdgeBounds, type ElasticEdgeHost } from './elasticEdge';
 
 export interface PanelResizeHandleProps {
-  /** The panel side the handle sits on and drags. */
-  edge: ElasticEdgeHost['edge'];
+  /** The logical panel side the handle sits on and drags. */
+  edge: 'start' | 'end';
   /** The custom property the live width is written to, on the handle's parent element. */
   liveProperty: string;
   /** The panel being resized; its parent element when omitted. */
@@ -27,6 +28,8 @@ export interface PanelResizeHandleProps {
  * which also carries `data-resizing` so the panel can drop any width transition of its own.
  */
 export function PanelResizeHandle({ edge, liveProperty, panel, controls, label, ...callbacks }: PanelResizeHandleProps) {
+  const direction = useDirection();
+  const physicalEdge: ElasticEdgeHost['edge'] = (edge === 'start') === (direction === 'ltr') ? 'left' : 'right';
   const handleRef = React.useRef<HTMLDivElement>(null);
   const glyphRef = React.useRef<SVGSVGElement>(null);
   const inkRef = React.useRef<SVGPathElement>(null);
@@ -48,9 +51,9 @@ export function PanelResizeHandle({ edge, liveProperty, panel, controls, label, 
       glyph: glyphRef.current,
       ink: inkRef.current,
       gradient: gradientRef.current,
-      edge,
+      edge: physicalEdge,
       readWidth: () => measure().width,
-      readAnchor: () => (edge === 'left' ? measure().right : measure().left),
+      readAnchor: () => (physicalEdge === 'left' ? measure().right : measure().left),
       bounds: () => latest.current.bounds(),
       defaultWidth: () => latest.current.defaultWidth(),
       setLiveWidth: (width) => {
@@ -69,7 +72,7 @@ export function PanelResizeHandle({ edge, liveProperty, panel, controls, label, 
       isReducedMotion: isMotionReduced,
     });
     return () => engine.destroy();
-  }, [edge, liveProperty]);
+  }, [physicalEdge, liveProperty]);
 
   return (
     <>

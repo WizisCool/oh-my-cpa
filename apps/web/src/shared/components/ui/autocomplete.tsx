@@ -96,7 +96,7 @@ function AutocompleteTrigger({
     <AutocompletePrimitive.Trigger
       data-slot="autocomplete-trigger"
       className={mergeClassName(
-        'inline-flex h-full cursor-pointer items-center border-0 bg-transparent pr-2.5 pl-1 text-muted-foreground disabled:cursor-not-allowed',
+        'inline-flex h-full cursor-pointer items-center border-0 bg-transparent pe-2.5 ps-1 text-muted-foreground disabled:cursor-not-allowed',
         className,
       )}
       {...props}
@@ -181,7 +181,7 @@ function AutocompleteItem({
     <AutocompletePrimitive.Item
       data-slot="combobox-item"
       className={cn(
-        'flex min-h-8 w-full cursor-pointer items-center truncate rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-body text-foreground outline-none transition-colors select-none [@media(pointer:coarse)]:min-h-10',
+        'flex min-h-8 w-full cursor-pointer items-center truncate rounded-md border-0 bg-transparent px-2.5 py-1.5 text-start text-body text-foreground outline-none transition-colors select-none [@media(pointer:coarse)]:min-h-10',
         'data-[highlighted]:bg-hover-inset data-[selected]:bg-selected data-[selected]:font-medium',
         'data-[disabled]:pointer-events-none data-[disabled]:opacity-45',
         className,
@@ -415,7 +415,7 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
         )}
       >
         {prefix ? (
-          <span className="inline-flex shrink-0 items-center pl-2.5 text-muted-foreground" aria-hidden="true">
+          <span className="inline-flex shrink-0 items-center ps-2.5 text-muted-foreground" aria-hidden="true">
             {prefix}
           </span>
         ) : null}
@@ -463,13 +463,13 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
             }
           }}
           className={cn(
-            prefix && 'pl-1.5',
-            (showCaret || hasTrailingAddon) && 'pr-1',
+            prefix && 'ps-1.5',
+            (showCaret || hasTrailingAddon) && 'pe-1',
             inputClassName,
           )}
         />
         {hasTrailingAddon ? (
-          <span className={cn('inline-flex shrink-0 items-center gap-1', !showCaret && 'pr-2')}>
+          <span className={cn('inline-flex shrink-0 items-center gap-1', !showCaret && 'pe-2')}>
             {allowClear && currentValue !== '' && !disabled ? (
               <AutocompleteClear aria-label={clearLabel}>
                 <X className="size-3" />

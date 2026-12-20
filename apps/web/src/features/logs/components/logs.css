@@ -63,7 +63,7 @@
   color: var(--muted);
   font: inherit;
   font-size: var(--text-caption);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .log-more:hover { color: var(--fg); }
@@ -76,6 +76,8 @@
 .log-header { display: inline-flex; flex: none; align-items: baseline; gap: var(--log-gap); word-spacing: normal; }
 .log-header:empty { display: none; }
 .log-line {
+  direction: ltr;
+  unicode-bidi: isolate;
   --log-gap: 8px;
   display: flex;
   align-items: baseline;

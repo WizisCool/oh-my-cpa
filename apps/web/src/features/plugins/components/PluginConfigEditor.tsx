@@ -56,6 +56,7 @@ export const PluginConfigEditor: React.FC<PluginConfigEditorProps> = ({ value, o
 
       <div className={styles.workspace}>
         <Textarea
+          monospace
           data-plugin-config-source
           value={value}
           onChange={(event) => onChange(event.target.value)}

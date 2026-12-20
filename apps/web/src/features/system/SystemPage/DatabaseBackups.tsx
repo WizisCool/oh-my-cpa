@@ -154,7 +154,7 @@ export function DatabaseBackups() {
               <ToolButton
                 variant="ghost"
                 size="sm"
-                icon={<LeftOutlined />}
+                icon={<LeftOutlined className="rtl-mirror" />}
                 label={t('common.back')}
                 onClick={() => go('plan')}
               />

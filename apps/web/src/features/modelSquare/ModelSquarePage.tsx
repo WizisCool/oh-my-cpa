@@ -198,7 +198,7 @@ const ModelRow: React.FC<ModelRowProps> = React.memo(({ entry, ledger, described
       <span className={styles['model-price']} data-tip={t('models.price_head')}>
         {price.status === 'priced' && <>{formatRatePer1M(price.price.prompt_price_per_1m)} / {formatRatePer1M(price.price.completion_price_per_1m)}</>}
         {price.status === 'unpriced' && (onSetPrice && ledger.pricingTargets.length > 0
-          ? <button type="button" className={styles['set-price']} onClick={() => onSetPrice(entry.identity)}><StatusLabel tone="warn" trailing={<RightOutlined />}>{t('pricing.set_price')}</StatusLabel></button>
+          ? <button type="button" className={styles['set-price']} onClick={() => onSetPrice(entry.identity)}><StatusLabel tone="warn" trailing={<RightOutlined className="rtl-mirror" />}>{t('pricing.set_price')}</StatusLabel></button>
           : <StatusLabel tone="warn">{t('models.unpriced')}</StatusLabel>)}
       </span>
       <span className={styles['model-sources']}>
@@ -216,7 +216,7 @@ const ModelRow: React.FC<ModelRowProps> = React.memo(({ entry, ledger, described
     </span>
     {/* Last in the card and stretched over it: everything that is not its own control opens the details. */}
     <button type="button" className={styles['model-details']} data-focus-ring="outer" data-model-identity={entry.identity} onClick={() => onOpen(entry.identity)} aria-label={t('models.details_for', { model: entry.identity })}>
-      <RightOutlined />
+      <RightOutlined className="rtl-mirror" />
     </button>
   </FilterItem>;
 });
@@ -358,7 +358,7 @@ const ModelConnections: React.FC<ModelConnectionsProps> = ({ identity, ledger, r
   const unknown = <span className={styles['is-absent']}>{t('models.unknown')}</span>;
   const noPrice = price.status === 'unpriced' ? <span className={styles['is-absent']}>{t('models.unpriced')}</span> : unknown;
   const requestCount = recentRequests === undefined ? unknown : recentRequests.toLocaleString();
-  const requestsLink = <Link className={styles['reference-link']} to={modelRequestsLink(identity)}>{t('models.view_requests')}<RightOutlined /></Link>;
+  const requestsLink = <Link className={styles['reference-link']} to={modelRequestsLink(identity)}>{t('models.view_requests')}<RightOutlined className="rtl-mirror" /></Link>;
   const rows = routes.map(route => ({ route, target: isPricedApart ? routePricingTarget(route, pricing, pricingTargets) : undefined }));
   const onRows = new Set(rows.flatMap(row => row.target ? [targetKey(row.target)] : []));
   // A target no listed connection carries still needs a way to be priced.

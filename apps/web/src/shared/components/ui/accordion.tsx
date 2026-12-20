@@ -43,7 +43,7 @@ function AccordionTrigger({ className, extra, children, ...props }: AccordionTri
       <AccordionPrimitive.Trigger
         data-slot="accordion-trigger"
         className={cn(
-          'group/trigger flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 border-0 bg-transparent px-4 py-3 text-left text-body font-medium text-foreground outline-none transition-colors select-none hover:text-foreground focus-visible:shadow-focus disabled:pointer-events-none disabled:opacity-50 [@media(pointer:coarse)]:min-h-10',
+          'group/trigger flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 border-0 bg-transparent px-4 py-3 text-start text-body font-medium text-foreground outline-none transition-colors select-none hover:text-foreground focus-visible:shadow-focus disabled:pointer-events-none disabled:opacity-50 [@media(pointer:coarse)]:min-h-10',
           className,
         )}
         {...props}
@@ -64,7 +64,7 @@ function AccordionTrigger({ className, extra, children, ...props }: AccordionTri
   return (
     <div className="flex items-center justify-between gap-2">
       {header}
-      <div className="shrink-0 pr-3">{extra}</div>
+      <div className="shrink-0 pe-3">{extra}</div>
     </div>
   );
 }

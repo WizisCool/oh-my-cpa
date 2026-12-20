@@ -208,7 +208,7 @@ export const ShellLoading: React.FC = () => {
                     <Placeholder width={30} className="placeholder-line is-meta" />
                   </li>
                   <li className="app-breadcrumb-sep" aria-hidden="true">
-                    <RightOutlined />
+                    <RightOutlined className="rtl-mirror" />
                   </li>
                   <li className="app-breadcrumb-item">
                     <Placeholder width={64} className="placeholder-line" />

@@ -17,7 +17,7 @@
   color: var(--fg);
 }
 .library-header h3 span {
-  margin-left: 12px;
+  margin-inline-start: 12px;
   color: var(--fg-2);
   font-size: var(--text-caption);
   font-weight: 400;
@@ -71,7 +71,7 @@
   border: 0;
   background: transparent;
   color: var(--fg);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   font: inherit;
 }
@@ -96,7 +96,7 @@
 .selected-mark {
   position: absolute;
   top: 6px;
-  right: 6px;
+  inset-inline-end: 6px;
   color: var(--accent);
   font-size: var(--text-caption);
 }
@@ -164,7 +164,7 @@
   gap: 12px;
 }
 .view-header > button {
-  margin-left: -8px;
+  margin-inline-start: -8px;
 }
 .editor-body {
   min-height: 0;
@@ -224,7 +224,7 @@
   font-size: var(--text-caption);
 }
 .validated > span:last-child {
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--fg-2);
 }
 .preview-panel {
@@ -241,7 +241,7 @@
   margin: 0 0 16px;
   font-size: var(--text-caption);
   font-weight: 500;
-  text-align: left;
+  text-align: start;
 }
 .preview-large {
   border: 0;
@@ -283,7 +283,7 @@
   font-size: var(--text-caption);
   color: var(--fg-2);
   line-height: var(--leading-relaxed);
-  text-align: left;
+  text-align: start;
 }
 .view-footer {
   flex-shrink: 0;
@@ -318,7 +318,7 @@
   border: 0;
   position: absolute;
   bottom: -8px;
-  right: -8px;
+  inset-inline-end: -8px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -362,7 +362,7 @@
 }
 .deletion > :global(.omc-notice) {
   width: 100%;
-  text-align: left;
+  text-align: start;
 }
 @media (max-width: 640px) {
   .library-header {
@@ -392,7 +392,7 @@
     grid-template-columns: 88px minmax(0, 1fr);
     gap: 8px 16px;
     padding: 12px;
-    text-align: left;
+    text-align: start;
   }
   .preview-panel h4 {
     grid-column: 1 / -1;

@@ -150,7 +150,7 @@ const RankingRow = React.memo<RankingRowProps>(function RankingRow({
           <span style={{ transform: `scaleX(${ratio})` }} />
         </span>
         <span className={`${styles['metric-value']} glyph-label`} data-tip={reading.tip}>{reading.shown}</span>
-        {onOpenSeat && <RightOutlined className={styles['row-cue']} aria-hidden="true" />}
+        {onOpenSeat && <RightOutlined className={`rtl-mirror ${styles['row-cue']}`} aria-hidden="true" />}
       </span>
     </div>
   );

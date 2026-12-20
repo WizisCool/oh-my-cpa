@@ -18,7 +18,7 @@
 .ttl-input { width: 72px; font-variant-numeric: tabular-nums; }
 /* The option is a glyph beside a label rather than a line of text, so it is centred in the item as
    a box: on the text's baseline it sat at the item's foot. */
-.strategy-control :global([data-slot='segmented-item']) { justify-content: flex-start; min-height: 34px; text-align: left; }
+.strategy-control :global([data-slot='segmented-item']) { justify-content: flex-start; min-height: 34px; text-align: start; }
 .strategy-option { display: inline-flex; align-items: center; gap: 10px; }
 /* Three requests over two peers: the option shows its own distribution before it is read. */
 .strategy-glyph { display: inline-flex; flex-direction: column; gap: 2px; }
@@ -28,7 +28,7 @@
 .strategy-dot-idle { background: color-mix(in srgb, currentColor 22%, transparent); }
 .failover-toggle {
   display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; align-self: flex-start; padding: 4px 0;
-  border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: var(--text-caption); text-align: left; cursor: pointer;
+  border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: var(--text-caption); text-align: start; cursor: pointer;
 }
 .failover-toggle:hover { color: var(--fg); }
 .failover-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-md); box-shadow: none !important; }
@@ -49,7 +49,7 @@
 
 /* ── Route ──────────────────────────────────────────────────────────────── */
 .board { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.lens { flex: 0 1 280px; min-width: 180px; margin-left: auto; }
+.lens { flex: 0 1 280px; min-width: 180px; margin-inline-start: auto; }
 .lens-note { margin: 0; color: var(--muted); font-size: var(--text-caption); }
 
 /* Entry, tiers and exit hang on one rail: the step circles, the link lines and the end nodes all
@@ -66,9 +66,9 @@
 
 /* A link is the line a request falls down at rest and a landing strip while a card is in flight. It
    keeps one height either way: the page must not move under a card the hand has just lifted. */
-.link { position: relative; display: flex; align-items: center; padding-left: 44px; }
+.link { position: relative; display: flex; align-items: center; padding-inline-start: 44px; }
 .link::before {
-  content: ''; position: absolute; left: 24px; top: 0; bottom: 0; width: 2px;
+  content: ''; position: absolute; inset-inline-start: 24px; top: 0; bottom: 0; width: 2px;
   background: color-mix(in srgb, var(--fg) 14%, transparent);
 }
 .link-label { position: relative; color: var(--muted); font-size: var(--text-caption); }
@@ -156,7 +156,7 @@
 .card-name { overflow: hidden; color: var(--fg); font-size: var(--text-caption); white-space: nowrap; text-overflow: ellipsis; max-width: 240px; }
 .card-sub { flex-wrap: nowrap; column-gap: 8px; color: var(--muted); font-size: var(--text-caption); white-space: nowrap; }
 .card-sub code { font-family: var(--font-mono); }
-.card-end { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding-left: 4px; }
+.card-end { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; padding-inline-start: 4px; }
 .card-share { color: var(--accent); font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
 /* A standby tier's split is what it would take, not traffic it carries now. */
 .card-share-idle { color: var(--muted); }
@@ -277,11 +277,11 @@
 
 /* ── Phone: tiers stack as plain grouped lists; arranging is through each card's menu. ── */
 @media (max-width: 640px) {
-  .lens { flex: 1 1 100%; margin-left: 0; }
+  .lens { flex: 1 1 100%; margin-inline-start: 0; }
   .tier { border: 0; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; }
   /* The tier's inset is narrower here, so the rail moves with its step circles. */
   .flow-entry, .flow-exit { padding: 0 11px; }
-  .link::before { left: 22px; }
+  .link::before { inset-inline-start: 22px; }
   .tier-gutter { padding-top: 0; }
   .tier-cards { flex-direction: column; flex-wrap: nowrap; margin: 0; }
   .card { margin: 0 0 8px 0; max-width: none; }

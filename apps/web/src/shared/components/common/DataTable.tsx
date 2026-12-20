@@ -17,6 +17,7 @@ export interface ColumnDef<T> {
   title?: React.ReactNode | ((props: Record<string, never>) => React.ReactNode);
   width?: number | string;
   minWidth?: number | string;
+  /** Legacy left/right names denote logical start/end, matching the column order. */
   align?: 'left' | 'center' | 'right';
   ellipsis?: boolean | { showTitle?: boolean };
   fixed?: 'left' | 'right' | 'start' | 'end' | boolean;
@@ -148,13 +149,13 @@ export function DataTable<T extends object>({
                       style={{
                         width: col.width,
                         minWidth: col.minWidth,
-                        textAlign: col.align ?? 'left',
+                        textAlign: col.align === 'right' ? 'end' : col.align === 'center' ? 'center' : 'start',
                       }}
                       className={cn(
                         isCompact ? 'h-8 px-3 py-1.5' : 'h-9 px-4 py-2',
                         scroll?.y !== undefined && 'sticky top-0 z-[2] bg-surface',
-                        pinnedEnd && 'sticky right-0 z-[1] bg-surface',
-                        pinnedStart && 'sticky left-0 z-[1] bg-surface',
+                        pinnedEnd && 'sticky end-0 z-[1] bg-surface',
+                        pinnedStart && 'sticky start-0 z-[1] bg-surface',
                         col.className,
                       )}
                     >
@@ -212,14 +213,14 @@ export function DataTable<T extends object>({
                       style={{
                         width: col.width,
                         minWidth: col.minWidth,
-                        textAlign: col.align ?? 'left',
+                        textAlign: col.align === 'right' ? 'end' : col.align === 'center' ? 'center' : 'start',
                         ...cellExtraProps.style,
                       }}
                       className={cn(
                         isCompact ? 'px-3 py-2' : 'px-4 py-3',
                         isEllipsis && 'max-w-0 truncate',
-                        pinnedEnd && 'sticky right-0 z-[1] bg-background',
-                        pinnedStart && 'sticky left-0 z-[1] bg-background',
+                        pinnedEnd && 'sticky end-0 z-[1] bg-background',
+                        pinnedStart && 'sticky start-0 z-[1] bg-background',
                         col.className,
                         cellExtraProps.className,
                       )}

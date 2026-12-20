@@ -296,7 +296,7 @@ function FieldError({
     if (uniqueMessages.length === 0) return null;
     if (uniqueMessages.length === 1) return uniqueMessages[0];
     return (
-      <ul className="m-0 ml-4 flex list-disc flex-col gap-1 p-0">
+      <ul className="m-0 ms-4 flex list-disc flex-col gap-1 p-0">
         {uniqueMessages.map((message) => (
           <li key={message}>{message}</li>
         ))}

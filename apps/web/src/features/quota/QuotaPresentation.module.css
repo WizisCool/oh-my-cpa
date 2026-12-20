@@ -97,12 +97,12 @@
 }
 
 .quota-tools {
-  margin-left: auto;
+  margin-inline-start: auto;
   gap: 2px;
 }
 
 .quota-tools .card-meta-time {
-  margin-right: 6px;
+  margin-inline-end: 6px;
 }
 
 .quota-diagnostics {
@@ -168,5 +168,5 @@
   flex-direction: column;
   align-items: flex-end;
   white-space: pre-line;
-  text-align: right;
+  text-align: end;
 }
