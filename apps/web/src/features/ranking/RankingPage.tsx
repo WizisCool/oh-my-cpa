@@ -86,6 +86,7 @@ import styles from './RankingPage.module.css';
 const DEFAULT_BOARD: RankingPrimaryBoard = 'usage';
 
 const EMPTY_FAILED_BOARDS: ReadonlySet<RankingBoard> = new Set();
+const EMPTY_ENTRIES: readonly RankingLeaderboardEntry[] = [];
 
 const PERIOD_LABEL_KEYS: Record<RankingPeriod, MessageKey> = {
   today: 'ranking.periods.today',
@@ -481,7 +482,26 @@ export const RankingPage: React.FC = () => {
   const isReadOnly = isDemo || Boolean(status?.is_demo);
   const myClientId = leaderboard?.my_client_id || status?.client_id;
   const myEntry = leaderboard?.my_entry ?? null;
+  const myNeighbor = leaderboard?.my_neighbor ?? null;
   const allEntries = React.useMemo(() => leaderboard?.entries ?? [], [leaderboard?.entries]);
+  // Stabilize the top-3 podium reference across infinite-scroll page appends so loading ranks 51+
+  // never re-renders `RankingPodium`.
+  const podiumEntriesRef = React.useRef<readonly RankingLeaderboardEntry[]>(EMPTY_ENTRIES);
+  const podiumEntries = React.useMemo(() => {
+    const next = allEntries.slice(0, 3);
+    const prev = podiumEntriesRef.current;
+    if (
+      prev.length === next.length
+      && prev.every((item, idx) => item === next[idx])
+    ) {
+      return prev;
+    }
+    podiumEntriesRef.current = next;
+    return next;
+  }, [allEntries]);
+  // When the server already provides `my_neighbor`, keep `RankingMyStanding`'s `entries` prop
+  // stably empty so appending pages 2..N never triggers redundant gap scans or banner re-renders.
+  const myStandingEntries = myNeighbor ? EMPTY_ENTRIES : allEntries;
   const trimmedSearch = deferredSearch.trim();
   const isSearching = trimmedSearch !== '';
   const filteredEntries = React.useMemo(
@@ -919,15 +939,15 @@ export const RankingPage: React.FC = () => {
                 podium and the list on a narrow one, so they never push the list below its fold. */}
             <div className={styles['board-main']}>
               {!isSearching && (
-                <RankingPodium board={board} entries={allEntries} myClientId={myClientId} onOpenSeat={openHeadlineSeat} />
+                <RankingPodium board={board} entries={podiumEntries} myClientId={myClientId} onOpenSeat={openHeadlineSeat} />
               )}
               {!isSearching && myEntry && (
                 <RankingMyStanding
                   board={board}
-                  entries={allEntries}
+                  entries={myStandingEntries}
                   totalEntries={leaderboard.total_entries}
                   entry={myEntry}
-                  neighbor={leaderboard.my_neighbor}
+                  neighbor={myNeighbor}
                   onLocate={locateMyRow}
                 />
               )}

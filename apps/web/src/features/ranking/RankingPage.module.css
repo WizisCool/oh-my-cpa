@@ -1102,19 +1102,21 @@
   overflow-anchor: none;
 }
 
-/* Virtualized rows position themselves absolutely on the GPU transform layer within the sized
-   rowgroup, keeping DOM count O(viewport) even after expanding thousands of standings. */
+/* Virtualized rows position themselves absolutely within the sized rowgroup, keeping DOM count
+   O(viewport) even after expanding thousands of standings. Per-row `will-change: transform` is
+   deliberately omitted: the scroll container (`.app-content` / modal `.scroll`) already owns the
+   composited scroll layer, so promoting every row would multiply GPU layers and Layerize cost. */
 .rows-virtual {
   position: relative;
   width: 100%;
   overflow-anchor: none;
+  contain: layout style size;
 }
 
 .rows-virtual > .row {
   position: absolute;
   inset-block-start: 0;
   inset-inline: 0;
-  will-change: transform;
 }
 
 /* A standing that opens its seat answers the pointer along its whole length: a faint wash rather
@@ -1135,7 +1137,8 @@
 
 .is-scrolling .row[data-opens],
 .is-scrolling .row-cue,
-.is-scrolling .bar > span {
+.is-scrolling .bar > span,
+.is-scrolling .rank {
   transition: none;
 }
 

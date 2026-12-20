@@ -240,6 +240,7 @@ export function AppModal({
             <div className={styles['body']}>
               <div
                 className={cn(styles['scroll'], hasOwnScroll && styles['is-fixed'])}
+                data-modal-scroll={!hasOwnScroll ? '' : undefined}
                 onScroll={(event) => {
                   const next = event.currentTarget.scrollTop > 0;
                   if (next !== isScrolled) setIsScrolled(next);

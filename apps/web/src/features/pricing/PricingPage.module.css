@@ -406,7 +406,8 @@ button.usage-unpriced:hover {
     background: var(--bg);
   }
 
-  .book-list :global(.responsive-list) > * + * {
+  .book-list :global(.responsive-list) > :global([data-row-key]) + :global([data-row-key]),
+  .book-list :global(.responsive-list) > :global([data-row-key]) + :global([data-slot='pager']) {
     border-top: var(--hairline) solid var(--border-soft);
   }
 

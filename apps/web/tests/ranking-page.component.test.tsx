@@ -1210,16 +1210,62 @@ describe('RankingPage workflows', () => {
       expect(lbCalls().some((r) => r.query.get('board') === 'ttft' && r.query.get('limit') === '3')).toBe(true);
       expect(lbCalls().some((r) => r.query.get('board') === 'usage' && !r.query.get('limit'))).toBe(false);
 
-      // Verify virtualization never resets scrollTop back to 0 on the app's scroll root during pagination.
+      // Verify virtualization never resets scrollTop back to 0 on the app's scroll root during pagination,
+      // keeps `.is-scrolling` active across page appends without listener teardown, recycles row DOM
+      // nodes in place while scrolling across stride boundaries, and restores visual DOM order after settling.
       const originalScrollTop = scrollRoot.scrollTop;
       scrollRoot.scrollTop = 1800;
+      fireEvent.scroll(scrollRoot);
+      expect(rowgroup?.className).toContain('is-scrolling');
       try {
         // Infinite scroll lazily fetches page 2 (offset=50, limit=50) without requesting the full board.
         triggerSentinel(screen.getByTestId('ranking-scroll-sentinel'));
         await waitFor(() => expect(screen.getByTestId('ranking-visible-status').textContent).toBe('Showing top 100 of 120'));
         expect(scrollRoot.scrollTop).toBe(1800);
+        expect(rowgroup?.className).toContain('is-scrolling');
         expect(lbCalls().some((r) => r.query.get('board') === 'usage' && r.query.get('offset') === '50' && r.query.get('limit') === '50')).toBe(true);
         expect(lbCalls().some((r) => r.query.get('board') === 'usage' && !r.query.get('limit'))).toBe(false);
+
+        // Wait for rAF-coalesced window advance to mount the scrolled range around rank 33..75.
+        await waitFor(() => {
+          expect(page.querySelector('[role="row"][data-ranking-client="cli_60"]')).not.toBeNull();
+        });
+        expect(page.querySelector('[role="row"][data-ranking-client="cli_1"]')).toBeNull();
+
+        // Advance one stride while steady-state window count holds (43 rows -> 43 rows): the departed
+        // top row's DOM element must stay connected in rowgroup and be recycled to a newly entering seat.
+        const departedRowNode = page.querySelector<HTMLElement>('[role="row"][data-ranking-client="cli_33"]');
+        expect(departedRowNode).not.toBeNull();
+        scrollRoot.scrollTop = 2200;
+        fireEvent.scroll(scrollRoot);
+        await waitFor(() => {
+          expect(page.querySelector('[role="row"][data-ranking-client="cli_80"]')).not.toBeNull();
+        });
+        expect(page.querySelector('[role="row"][data-ranking-client="cli_33"]')).toBeNull();
+        expect(rowgroup?.contains(departedRowNode)).toBe(true);
+        expect(departedRowNode?.getAttribute('data-ranking-client')).not.toBe('cli_33');
+
+        // Once scroll goes idle (>250ms), `.is-scrolling` clears and DOM order matches visual rank order.
+        await waitFor(() => {
+          expect(rowgroup?.className).not.toContain('is-scrolling');
+        }, { timeout: 1000 });
+        const readDomRanks = () => Array.from(rowgroup?.querySelectorAll<HTMLElement>('[role="row"][data-ranking-client]') ?? [])
+          .map((row) => Number(row.querySelector('[role="cell"]')?.textContent));
+        const isMonotonicRanks = (ranks: number[]) => ranks.length > 10 && ranks.every((r, idx) => idx === 0 || r > ranks[idx - 1]!);
+        expect(isMonotonicRanks(readDomRanks())).toBe(true);
+
+        // Scrolling another stride recycles slots in place, and pressing Tab before the idle timer
+        // synchronously restores visual DOM order so sequential keyboard focus never jumps ranks.
+        scrollRoot.scrollTop = 2600;
+        fireEvent.scroll(scrollRoot);
+        expect(rowgroup?.className).toContain('is-scrolling');
+        await waitFor(() => {
+          expect(page.querySelector('[role="row"][data-ranking-client="cli_90"]')).not.toBeNull();
+        });
+        expect(rowgroup?.className).toContain('is-scrolling');
+        expect(isMonotonicRanks(readDomRanks())).toBe(false);
+        fireEvent.keyDown(document, { key: 'Tab' });
+        expect(isMonotonicRanks(readDomRanks())).toBe(true);
       } finally {
         scrollRoot.scrollTop = originalScrollTop;
       }
