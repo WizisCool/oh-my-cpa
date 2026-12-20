@@ -1,5 +1,6 @@
 import React from 'react';
 import { api, ApiError, apiErrorCode, describeError } from '../api/client';
+import { useIsRoutePollingActive } from '../performance/routeContract';
 import { mergeLogLines, MAX_LOG_BUFFER_LINES } from '../types/logs';
 
 /**
@@ -46,6 +47,7 @@ interface Position {
  * request it was meant to replace.
  */
 export function useLogTail(enabled: boolean): LogTail {
+  const isPollingActive = useIsRoutePollingActive();
   const [lines, setLines] = React.useState<string[]>([]);
   const [dropped, setDropped] = React.useState(0);
   const [phase, setPhase] = React.useState<LogTailPhase>('pending');
@@ -57,6 +59,8 @@ export function useLogTail(enabled: boolean): LogTail {
   const generation = React.useRef(0);
   const inFlight = React.useRef(false);
   const stopped = React.useRef(false);
+  const pendingResumeRef = React.useRef(false);
+  const [settleTick, setSettleTick] = React.useState(0);
 
   const fetchPage = React.useCallback(async (reset: boolean, force = false) => {
     // The guard exists to stop overlapping *polls*. A reload must never be
@@ -107,6 +111,9 @@ export function useLogTail(enabled: boolean): LogTail {
     } finally {
       if (mine === generation.current) {
         inFlight.current = false;
+        if (pendingResumeRef.current) {
+          setSettleTick((value) => value + 1);
+        }
       }
     }
   }, []);
@@ -114,9 +121,12 @@ export function useLogTail(enabled: boolean): LogTail {
   // A ref keeps the interval from being rebuilt on every buffer change, which
   // would restart the countdown and quietly stretch the poll gap under load.
   const fetchRef = React.useRef(fetchPage);
-  fetchRef.current = fetchPage;
+  React.useEffect(() => {
+    fetchRef.current = fetchPage;
+  }, [fetchPage]);
 
   const reload = React.useCallback(() => {
+    pendingResumeRef.current = false;
     stopped.current = false;
     generation.current += 1;
     inFlight.current = false;
@@ -128,10 +138,44 @@ export function useLogTail(enabled: boolean): LogTail {
   React.useEffect(() => {
     if (!enabled) return;
     reload();
-  }, [enabled]);
+  }, [enabled, reload]);
+
+  const wasPollingActiveRef = React.useRef(isPollingActive);
+  React.useEffect(() => {
+    const resumed = isPollingActive && !wasPollingActiveRef.current;
+    wasPollingActiveRef.current = isPollingActive;
+    if (!isPollingActive) {
+      pendingResumeRef.current = false;
+      return undefined;
+    }
+    if (resumed) {
+      pendingResumeRef.current = true;
+    }
+    if (!pendingResumeRef.current || !enabled || paused) return undefined;
+    // Wait until any in-flight request settles before choosing reload vs incremental catch-up
+    // so a late file_logging_disabled response cannot consume the activation edge.
+    if (inFlight.current) return undefined;
+    const shouldReload = stopped.current || phase === 'disabled' || phase === 'unsupported' || phase === 'error';
+    if (!shouldReload && phase !== 'live') {
+      pendingResumeRef.current = false;
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      // If another poll or reload started during the debounce delay, keep pendingResumeRef
+      // armed so the effect re-runs once that in-flight request settles.
+      if (inFlight.current) return;
+      pendingResumeRef.current = false;
+      if (shouldReload) {
+        reload();
+      } else {
+        void fetchRef.current(false);
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [isPollingActive, enabled, paused, phase, reload, settleTick]);
 
   React.useEffect(() => {
-    if (!enabled || paused) return;
+    if (!enabled || paused || !isPollingActive) return;
     const tick = window.setInterval(() => {
       // A hidden tab has no one reading the tail; polling it burns CPA's log
       // reader for nothing. Coming back is covered by the cursor, or by
@@ -140,7 +184,7 @@ export function useLogTail(enabled: boolean): LogTail {
       void fetchRef.current(false);
     }, LOG_POLL_INTERVAL_MS);
     return () => window.clearInterval(tick);
-  }, [enabled, paused]);
+  }, [enabled, paused, isPollingActive]);
 
   const truncate = React.useCallback(async () => {
     await api.clearLogs();

@@ -6,8 +6,10 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	sqlitedriver "modernc.org/sqlite"
 )
@@ -113,6 +115,76 @@ func (c gatedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 }
 
 func (c gatedConnector) Driver() driver.Driver { return c.inner }
+
+// readOnlyConnector hands out concurrent read-only WAL connections with the
+// registered SQLite driver (preserving custom functions such as REGEXP) and
+// read-safe performance pragmas.
+type readOnlyConnector struct {
+	inner  driver.Driver
+	dsn    string
+	tuning SQLiteTuning
+}
+
+func (c readOnlyConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.inner.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	cacheMB := c.tuning.CacheSizeMB
+	if cacheMB <= 0 {
+		cacheMB = DefaultSQLiteCacheSizeMB
+	}
+	if cacheMB > 16 {
+		cacheMB = 16
+	}
+	statements := []string{
+		fmt.Sprintf("PRAGMA cache_size = -%d", cacheMB*1024),
+		"PRAGMA temp_store = MEMORY",
+	}
+	if c.tuning.MmapSizeMB > 0 {
+		statements = append(statements, fmt.Sprintf("PRAGMA mmap_size = %d", int64(c.tuning.MmapSizeMB)<<20))
+	}
+	for _, stmt := range statements {
+		if err := execDriverPragma(ctx, conn, stmt); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("apply read-only SQLite pragma %q: %w", stmt, err)
+		}
+	}
+	return conn, nil
+}
+
+func (c readOnlyConnector) Driver() driver.Driver { return c.inner }
+
+// openConcurrentReadPool opens a bounded WAL read-only pool for file-backed
+// databases so concurrent dashboard/analytics/quota reads execute in parallel
+// without queueing behind the single writer connection.
+func openConcurrentReadPool(databasePath string, tuning SQLiteTuning) (*sql.DB, error) {
+	if !isFileDatabase(databasePath) || strings.Contains(databasePath, "?") {
+		return nil, nil
+	}
+	resolved, err := tuning.normalize()
+	if err != nil {
+		resolved = SQLiteTuning{CacheSizeMB: DefaultSQLiteCacheSizeMB, MmapSizeMB: DefaultSQLiteMmapSizeMB}
+	}
+	absPath, err := filepath.Abs(databasePath)
+	if err != nil {
+		return nil, err
+	}
+	dsn := formatReadOnlyDSNWithTimeout(filepath.ToSlash(absPath), 5000)
+	pool := sql.OpenDB(readOnlyConnector{
+		inner:  registeredSQLiteDriver(),
+		dsn:    dsn,
+		tuning: resolved,
+	})
+	pool.SetMaxOpenConns(4)
+	pool.SetMaxIdleConns(2)
+	pool.SetConnMaxIdleTime(30 * time.Second)
+	if err := pool.PingContext(context.Background()); err != nil {
+		_ = pool.Close()
+		return nil, err
+	}
+	return pool, nil
+}
 
 // openGatedPool opens a pool over databasePath, sharing one gate with every other pool
 // opened with the same gate and applying deterministic connection pragmas below the gate.

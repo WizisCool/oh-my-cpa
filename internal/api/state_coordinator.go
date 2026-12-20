@@ -219,6 +219,7 @@ type pendingScalarEntry struct {
 // Instances stored inside statecoord.Coordinator are never mutated in place outside Coordinator.Mutate.
 type projectedConfigState struct {
 	Scalars                    management.ConfigScalarsDTO                                     `json:"scalars"`
+	RoutingSettings            management.RoutingSettings                                      `json:"routing_settings"`
 	PendingScalars             map[string]pendingScalarEntry                                   `json:"pending_scalars,omitempty"`
 	ScalarSeq                  uint64                                                          `json:"scalar_seq"`
 	ViewYAML                   string                                                          `json:"view_yaml"`
@@ -349,6 +350,7 @@ func cloneProjectedConfigState(src projectedConfigState) projectedConfigState {
 	}
 	return projectedConfigState{
 		Scalars:                    src.Scalars,
+		RoutingSettings:            src.RoutingSettings,
 		PendingScalars:             maps.Clone(src.PendingScalars),
 		ScalarSeq:                  src.ScalarSeq,
 		ViewYAML:                   src.ViewYAML,
@@ -816,6 +818,8 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 		CleanPending: func(state *projectedConfigState, _ statecoord.DomainKey, flushed projectedConfigState) {
 			for key, flushedEntry := range flushed.PendingScalars {
 				if cur, ok := state.PendingScalars[key]; ok && cur.Seq <= flushedEntry.Seq {
+					// Apply committed overlapping scalars only when no newer edit superseded them.
+					management.ApplyScalarToRoutingSettings(&state.RoutingSettings, key, flushedEntry.Value)
 					delete(state.PendingScalars, key)
 				}
 			}
@@ -1074,8 +1078,12 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 			h.stateCoord.UpdateBaseline(func(state *projectedConfigState, _ []statecoord.DomainKey) {
 				state.CommittedETag = ""
 			})
-			return h.operationsService().SetManualCredentialStatusUnderGate(ctx, client,
+			patchErr := h.operationsService().SetManualCredentialStatusUnderGate(ctx, client,
 				operations.CredentialTarget{Name: pending.Name, AuthIndex: pending.AuthIndex}, pending.Disabled, "")
+			// Advance read-cache generations on both outcomes: a failed PATCH response can
+			// still follow an applied upstream change, and invalidating on rejection is harmless.
+			h.invalidateReadCachesForScopes("management-auth-files", "management-quota")
+			return patchErr
 		},
 		CleanPending: func(state *projectedConfigState, key statecoord.DomainKey, flushed projectedConfigState) {
 			selector := strings.TrimPrefix(string(key), stateDomainAuthFileStatusPrefix)
@@ -1146,6 +1154,7 @@ func rebaseProjectedConfigState(fresh, pending projectedConfigState, dirty []sta
 			fresh.PendingScalars = maps.Clone(pending.PendingScalars)
 			for key, entry := range fresh.PendingScalars {
 				management.ApplyScalarToDTO(&fresh.Scalars, key, entry.Value)
+				management.ApplyScalarToRoutingSettings(&fresh.RoutingSettings, key, entry.Value)
 			}
 		case domain == stateDomainClientKeys:
 			fresh.ClientKeys = slices.Clone(pending.ClientKeys)
@@ -1227,6 +1236,7 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 		return projectedConfigState{}, err
 	}
 	scalars := management.ConfigScalarsFromView(configView)
+	routingSettings := management.RoutingSettingsFromView(configView)
 	clientKeys := management.ClientAPIKeysFromView(configView)
 
 	var (
@@ -1377,6 +1387,7 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 	}
 	return projectedConfigState{
 		Scalars:                    scalars,
+		RoutingSettings:            routingSettings,
 		PendingScalars:             make(map[string]pendingScalarEntry),
 		ViewYAML:                   viewYAML,
 		SafeYAML:                   safeYAML,
@@ -1437,7 +1448,11 @@ func (h *Handler) flushCoordinatorUnderProviderGate(ctx context.Context) error {
 }
 
 func (h *Handler) invalidateCoordinator(scopes ...string) {
-	if h == nil || h.stateCoord == nil {
+	if h == nil {
+		return
+	}
+	h.invalidateReadCachesForScopes(scopes...)
+	if h.stateCoord == nil {
 		return
 	}
 	h.stateCoord.Invalidate(scopes...)

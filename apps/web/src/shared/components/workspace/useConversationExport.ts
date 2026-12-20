@@ -7,7 +7,6 @@ import { useToast } from '../feedback';
 import { getTimeZone } from '../../utils/time';
 import { useTokenDisplayStyle } from '../../types/tokenDisplayContext';
 import { useTheme } from '../../theme/ThemeContext';
-import { openUITheme } from '../../../features/agent/conversation/openui/theme';
 import { callStatusKey, failureKey, formatDuration, isKnownTurnStatus, playgroundErrorKey } from './conversationLabels';
 import { formatTokens } from '../../types/tokenDisplay';
 import type { ConversationSnapshot } from '../../../features/agent/conversation/conversationSnapshot';
@@ -69,7 +68,10 @@ export function useConversationExport(kind: 'agent' | 'playground') {
       date: milliseconds => new Intl.DateTimeFormat(locale, { timeZone: getTimeZone(), dateStyle: 'medium', timeStyle: 'short' }).format(milliseconds),
     };
     try {
-      const { downloadConversation } = await import('../../../features/agent/conversation/conversationDownload');
+      const [{ downloadConversation }, { openUITheme }] = await Promise.all([
+        import('../../../features/agent/conversation/conversationDownload'),
+        import('../../../features/agent/conversation/openui/theme'),
+      ]);
       // Interfaces are drawn in the theme the conversation shows them in.
       const openui = { theme: openUITheme(resolved.palette.series), mode: themeMode };
       await downloadConversation({ snapshot, labels, appearance: { variables, isDark: themeMode === 'dark' }, exportedAt, language: lang }, format, `omc-${kind}`, openui);

@@ -463,7 +463,7 @@ func (r *Repository) queryUsageEventRows(ctx context.Context, query string, args
 }
 
 func (r *Repository) queryUsageEventRowsCap(ctx context.Context, initCap int, query string, args ...any) ([]UsageEventRow, error) {
-	rows, err := r.SQL().QueryContext(ctx, query, args...)
+	rows, err := r.ReadSQL().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list usage events: %w", err)
 	}
@@ -813,7 +813,7 @@ func (r *Repository) ClientKeyUsage(ctx context.Context, instanceID string, from
 	if instanceID == "" {
 		return result, nil
 	}
-	rows, err := r.SQL().QueryContext(ctx, `
+	rows, err := r.ReadSQL().QueryContext(ctx, `
 		SELECT api_group_key,
 		       COUNT(1),
 		       COALESCE(SUM(failed), 0),
@@ -861,7 +861,7 @@ func (r *Repository) ClientKeyUsageWithBuckets(ctx context.Context, instanceID s
 	if instanceID == "" {
 		return result, nil
 	}
-	rows, err := r.SQL().QueryContext(ctx, `
+	rows, err := r.ReadSQL().QueryContext(ctx, `
 		SELECT api_group_key,
 		       (timestamp_ms / ?) * ? AS start_ms,
 		       COUNT(1),

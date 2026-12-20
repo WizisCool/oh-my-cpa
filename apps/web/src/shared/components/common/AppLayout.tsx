@@ -9,7 +9,15 @@ import {
   MenuUnfoldOutlined,
   RightOutlined,
 } from '../icons';
-import { UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation, useMatches, useNavigate, useOutlet } from 'react-router-dom';
+import {
+  UNSAFE_DataRouterStateContext,
+  UNSAFE_LocationContext,
+  UNSAFE_RouteContext,
+  useLocation,
+  useMatches,
+  useNavigate,
+  useOutlet,
+} from 'react-router-dom';
 import { HeaderNav } from './HeaderNav';
 import { NARROW_VIEWPORT_QUERY } from '../../hooks/useIsNarrowViewport';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
@@ -28,7 +36,9 @@ import { useToast } from '../feedback';
 import { consoleRouteRegistry, warmRouteIntent } from '../../../routePreload';
 import {
   HOT_ACTIVITY_ROUTES,
+  PINNED_HOT_ROUTES,
   RouteActivityContext,
+  RouteCommittedActiveContext,
   RoutePollingContext,
   reconcileHotRouteSlots,
   useTransitionNavigate,
@@ -73,7 +83,11 @@ import {
  * content area's height instead of growing it.
  */
 const WORKSPACE_ROUTES = new Set(['/playground', '/agent']);
-const MOBILE_HOT_ROUTE_PINNED: ReadonlySet<string> = new Set();
+// Desktop preserves all secret-free console routes so every revisit is an instant DOM flip;
+// mobile preserves Dashboard plus 4 recent workspaces within a bounded memory envelope.
+const DESKTOP_MAX_HOT_SLOTS = HOT_ACTIVITY_ROUTES.size;
+const MOBILE_MAX_HOT_SLOTS = 5;
+const MOBILE_DRAWER_PRELOAD_ROUTES = ['/usage/events', '/oauth-management', '/insights', '/routing'] as const;
 
 /** A plugin page is a frame that fills the content area and scrolls inside itself. */
 function isWorkspaceRoute(pathname: string): boolean {
@@ -139,6 +153,7 @@ interface HotRouteContextSnapshot {
 interface HotRouteSlotProps {
   readonly routeKey: string;
   readonly isActive: boolean;
+  readonly isWorkspace: boolean;
   readonly outlet: React.ReactElement;
   readonly routerSnapshot: HotRouteContextSnapshot;
 }
@@ -165,6 +180,14 @@ const HotRoutePollingBoundary = React.memo<HotRoutePollingBoundaryProps>(functio
 }) {
   const [isVisibleActive, setIsVisibleActive] = React.useState(isActive);
   const [isPollingActive, setIsPollingActive] = React.useState(isActive);
+  // Freeze React Router's DataRouterStateContext for inactive slots so hooks like `useBlocker`
+  // (RoutingPage, OAuthManagementPage) and `useMatches` never re-render hidden views on every navigation.
+  const liveDataRouterState = React.useContext(UNSAFE_DataRouterStateContext);
+  const frozenDataRouterStateRef = React.useRef(liveDataRouterState);
+  if (isActive) {
+    frozenDataRouterStateRef.current = liveDataRouterState;
+  }
+  const effectiveDataRouterState = isActive ? liveDataRouterState : frozenDataRouterStateRef.current;
 
   // Actual route visibility transitions right after the paint frame with zero debounce so leaving
   // and rapidly returning always produces a true `false -> true` edge for draft cleanup and
@@ -220,23 +243,27 @@ const HotRoutePollingBoundary = React.memo<HotRoutePollingBoundaryProps>(functio
 
   const body = React.useMemo(
     () => (
-      <UNSAFE_RouteContext.Provider value={routerSnapshot.routeContext}>
-        <UNSAFE_LocationContext.Provider value={routerSnapshot.locationContext}>
-          <React.Suspense fallback={<RouteLoading />}>
-            {outlet}
-          </React.Suspense>
-        </UNSAFE_LocationContext.Provider>
-      </UNSAFE_RouteContext.Provider>
+      <UNSAFE_DataRouterStateContext.Provider value={effectiveDataRouterState}>
+        <UNSAFE_RouteContext.Provider value={routerSnapshot.routeContext}>
+          <UNSAFE_LocationContext.Provider value={routerSnapshot.locationContext}>
+            <React.Suspense fallback={<RouteLoading />}>
+              {outlet}
+            </React.Suspense>
+          </UNSAFE_LocationContext.Provider>
+        </UNSAFE_RouteContext.Provider>
+      </UNSAFE_DataRouterStateContext.Provider>
     ),
-    [outlet, routerSnapshot],
+    [outlet, routerSnapshot, effectiveDataRouterState],
   );
 
   return (
-    <RouteActivityContext.Provider value={isVisibleActive}>
-      <RoutePollingContext.Provider value={isPollingActive}>
-        {body}
-      </RoutePollingContext.Provider>
-    </RouteActivityContext.Provider>
+    <RouteCommittedActiveContext.Provider value={isActive}>
+      <RouteActivityContext.Provider value={isVisibleActive}>
+        <RoutePollingContext.Provider value={isPollingActive}>
+          {body}
+        </RoutePollingContext.Provider>
+      </RouteActivityContext.Provider>
+    </RouteCommittedActiveContext.Provider>
   );
 });
 
@@ -254,6 +281,7 @@ const HotRoutePollingBoundary = React.memo<HotRoutePollingBoundaryProps>(functio
 const HotRouteSlot = React.memo<HotRouteSlotProps>(function HotRouteSlot({
   routeKey,
   isActive,
+  isWorkspace,
   outlet,
   routerSnapshot,
 }) {
@@ -262,7 +290,7 @@ const HotRouteSlot = React.memo<HotRouteSlotProps>(function HotRouteSlot({
       data-hot-route={routeKey}
       aria-hidden={!isActive || undefined}
       inert={!SUPPORTS_CONTENT_VISIBILITY_HIDDEN && !isActive ? true : undefined}
-      className={cn('route-transition', 'route-cached-view', !isActive && 'is-inactive')}
+      className={cn('route-transition', 'route-cached-view', isWorkspace && 'workspace-route', !isActive && 'is-inactive')}
     >
       <HotRoutePollingBoundary
         isActive={isActive}
@@ -599,6 +627,14 @@ export const AppLayout: React.FC = () => {
   // for the target page to load. The rail answers the click at once instead: it marks the entry the
   // hand chose until the transition settles, whether it committed or was overtaken.
   const [intendedKey, setIntendedKey] = React.useState<string | null>(null);
+  const dataRouterState = React.useContext(UNSAFE_DataRouterStateContext);
+  const hasBlockedNavigation = React.useMemo(() => {
+    if (!dataRouterState?.blockers) return false;
+    for (const blocker of dataRouterState.blockers.values()) {
+      if (blocker.state === 'blocked' || blocker.state === 'proceeding') return true;
+    }
+    return false;
+  }, [dataRouterState]);
   const pendingNavRef = React.useRef<{ raf: number | null; timer: number | null } | null>(null);
   const cancelPendingNav = React.useCallback(() => {
     const pending = pendingNavRef.current;
@@ -609,9 +645,13 @@ export const AppLayout: React.FC = () => {
   }, []);
   React.useEffect(() => cancelPendingNav, [cancelPendingNav]);
   React.useEffect(() => {
-    if (!isNavigationPending && !pendingNavRef.current) setIntendedKey(null);
-  }, [isNavigationPending, location.pathname, location.search]);
+    if (!isNavigationPending && !pendingNavRef.current && !hasBlockedNavigation) {
+      setIntendedKey(null);
+    }
+  }, [intendedKey, isNavigationPending, hasBlockedNavigation, location.pathname, location.search]);
   const menuSelectedKey = intendedKey ?? selectedKey;
+
+  const hotSlotKeysRef = React.useRef<ReadonlySet<string>>(new Set());
 
   const navigateToKey = (key: string) => {
     setIsMobileNavOpen(false);
@@ -619,10 +659,31 @@ export const AppLayout: React.FC = () => {
     if (key !== currentAddress || intendedKey !== null) {
       cancelPendingNav();
       const targetPath = key.split('?')[0] || key;
+      const targetViewKey = routeViewKey(targetPath);
+      const isHotMounted = hotSlotKeysRef.current.has(targetViewKey);
+      const isChunkReady = isHotMounted || consoleRouteRegistry.isChunkLoaded(targetPath);
+      if (key === currentAddress) {
+        setIntendedKey(null);
+        return;
+      }
+      if (isHotMounted) {
+        // Already mounted in a cached HotRouteSlot: skip chunk/data prewarming and
+        // commit through `navigateTo` so `isNavigationPending` holds `intendedKey`
+        // until React Router commits either the destination or a departure blocker.
+        setIntendedKey(key);
+        navigateTo(key);
+        return;
+      }
       warmRouteIntent(targetPath, { queryClient, pathname: targetPath, timeZone });
-      setIntendedKey(key === currentAddress ? null : key);
+      if (isChunkReady) {
+        // Preloaded route chunk commits immediately with zero artificial frame delay.
+        setIntendedKey(key);
+        navigateTo(key);
+        return;
+      }
+      setIntendedKey(key);
       // Let the rail's urgent click frame paint and hand `.app-menu-highlight`'s transform/opacity
-      // transition to the GPU compositor before React starts mounting a heavy destination route.
+      // transition to the GPU compositor before React starts downloading a cold destination chunk.
       const pending: { raf: number | null; timer: number | null } = { raf: null, timer: null };
       pendingNavRef.current = pending;
       pending.raf = window.requestAnimationFrame(() => {
@@ -659,14 +720,32 @@ export const AppLayout: React.FC = () => {
   }, [foldPreference.loaded, selectedKey, visibleNavGroups, foldedGroups, setFoldedGroups]);
 
   React.useEffect(() => {
+    consoleRouteRegistry.markChunkLoaded(location.pathname);
+  }, [location.pathname]);
+
+  React.useEffect(() => {
     if (isMobile) return undefined;
-    return consoleRouteRegistry.scheduleIdlePrewarm(location.pathname);
-  }, [isMobile, location.pathname]);
+    return consoleRouteRegistry.scheduleIdlePrewarm(location.pathname, { queryClient, timeZone });
+  }, [isMobile, location.pathname, queryClient, timeZone]);
+
+  // On mobile, opening the navigation sheet signals imminent route choice; warm top route chunks
+  // opportunistically unless the user is on Save-Data or 2G.
+  React.useEffect(() => {
+    if (!isMobile || !isMobileNavOpen) return;
+    const nav = typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } })
+      : undefined;
+    if (nav?.connection?.saveData) return;
+    if (nav?.connection?.effectiveType === '2g' || nav?.connection?.effectiveType === 'slow-2g') return;
+    for (const route of MOBILE_DRAWER_PRELOAD_ROUTES) {
+      if (route !== location.pathname) void consoleRouteRegistry.preloadChunk(route);
+    }
+  }, [isMobile, isMobileNavOpen, location.pathname]);
 
   const preloadMenuTarget = (event: React.SyntheticEvent) => {
     const target = event.target;
     const path = target instanceof Element ? target.closest('[data-route-path]')?.getAttribute('data-route-path') : null;
-    if (path) warmRouteIntent(path, { queryClient, pathname: path, timeZone });
+    if (path) warmRouteIntent(path, { queryClient, pathname: path, timeZone, isSpeculative: true });
   };
 
   const selectedGroupKey = visibleNavGroups.find((group) => group.items.some((entry) => entry.key === menuSelectedKey))?.key ?? null;
@@ -774,6 +853,7 @@ export const AppLayout: React.FC = () => {
 
   const navTargets = {
     onMouseOver: preloadMenuTarget,
+    onPointerDown: preloadMenuTarget,
     onFocus: preloadMenuTarget,
     onTouchStart: preloadMenuTarget,
   };
@@ -841,15 +921,16 @@ export const AppLayout: React.FC = () => {
         isActiveHotRoute
           ? { key: activeRouteKey, outlet, locationContext: { locationContext, routeContext } }
           : null,
-        // Desktop keeps every hot observability route mounted so tab switches stay instant.
-        // Mobile keeps only the single active hot route and drops it when leaving so hidden
-        // Recharts/SVG subtrees do not inflate memory and trigger OS background tab eviction.
+        // Desktop preserves all visited secret-free routes in a bounded LRU pool with
+        // Dashboard pinned; mobile preserves 5 slots so Dashboard and frequent tabs switch
+        // instantaneously without inflating WebContent memory.
         isMobile
-          ? { maxSlots: 1, pinnedKeys: MOBILE_HOT_ROUTE_PINNED, dropWhenInactive: true }
-          : { maxSlots: HOT_ACTIVITY_ROUTES.size },
+          ? { maxSlots: MOBILE_MAX_HOT_SLOTS, pinnedKeys: PINNED_HOT_ROUTES, dropWhenInactive: false }
+          : { maxSlots: DESKTOP_MAX_HOT_SLOTS, pinnedKeys: PINNED_HOT_ROUTES },
       );
 
-  React.useLayoutEffect(() => {
+  React.useEffect(() => {
+    hotSlotKeysRef.current = new Set(effectiveHotSlots.map((slot) => slot.key));
     if (effectiveHotSlots !== hotSlots) {
       if (effectiveHotSlots.length === 0 && hotSlots.length === 0) return;
       setHotSlots(effectiveHotSlots);
@@ -967,6 +1048,7 @@ export const AppLayout: React.FC = () => {
                   key={slot.key}
                   routeKey={slot.key}
                   isActive={isActiveHotRoute && slot.key === activeRouteKey}
+                  isWorkspace={isWorkspaceRoute(slot.key)}
                   outlet={slot.outlet}
                   routerSnapshot={slot.locationContext}
                 />

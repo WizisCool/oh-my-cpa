@@ -22,10 +22,10 @@ import { TargetChip } from '../../shared/components/workspace/TargetChip';
 import { WorkspaceLayout } from '../../shared/components/workspace/WorkspaceLayout';
 import workspace from '../../shared/components/workspace/Workspace.module.css';
 import { exportFileName } from '../agent/conversation/export';
-import { playgroundSnapshot } from '../agent/conversation/conversationSnapshot';
 import { useConversationExport } from '../../shared/components/workspace/useConversationExport';
 import { saveBlob } from '../../shared/utils/download';
 import { usePreference } from '../../shared/hooks/usePreference';
+import { useIsRouteActive } from '../../shared/performance/routeContract';
 import { NARROW_VIEWPORT_QUERY } from '../../shared/hooks/useIsNarrowViewport';
 import { useI18n } from '../../shared/i18n';
 import { getAppConfig } from '../../shared/types/config';
@@ -79,9 +79,16 @@ export const PlaygroundPage: React.FC = () => {
   // cURL; the server resolves the value that actually leaves the process.
   const defaultUserAgent = playgroundUserAgent(getAppConfig().version);
 
+  const isRouteActive = useIsRouteActive();
   const sessionPref = usePreference<PlaygroundSession>(PLAYGROUND_SESSION_PREFERENCE, DEFAULT_PLAYGROUND_SESSION, parsePlaygroundSession);
-  const [target, setTarget] = React.useState<PlaygroundTarget>(NO_TARGET);
-  const [parameters, setParameters] = React.useState<PlaygroundParameters>(DEFAULT_PLAYGROUND_PARAMETERS);
+  const [target, setTarget] = React.useState<PlaygroundTarget>(() => (
+    sessionPref.ready && sessionPref.value.endpoint
+      ? { ...NO_TARGET, endpoint: sessionPref.value.endpoint }
+      : NO_TARGET
+  ));
+  const [parameters, setParameters] = React.useState<PlaygroundParameters>(() => (
+    sessionPref.ready ? parametersFromSession(sessionPref.value) : DEFAULT_PLAYGROUND_PARAMETERS
+  ));
   const [selectedID, setSelectedID] = React.useState('');
   const [panelTab, setPanelTab] = React.useState<PanelTab>('parameters');
   const [isPanelOpen, setIsPanelOpen] = React.useState(() => !window.matchMedia(NARROW_VIEWPORT_QUERY).matches);
@@ -217,6 +224,9 @@ export const PlaygroundPage: React.FC = () => {
   const flushRef = React.useRef(flushSession);
   flushRef.current = flushSession;
   React.useEffect(() => {
+    if (!isRouteActive) flushRef.current();
+  }, [isRouteActive]);
+  React.useEffect(() => {
     const flush = () => flushRef.current();
     window.addEventListener('pagehide', flush);
     return () => {
@@ -325,7 +335,11 @@ export const PlaygroundPage: React.FC = () => {
       saveBlob(new Blob([`${JSON.stringify(sessionDocument(target, parameters, turns, lastRunID), null, 2)}\n`], { type: 'application/json' }), exportFileName('omc-playground', 'json', now));
       return;
     }
-    void exportSnapshot(playgroundSnapshot(turns), format);
+    void import('../agent/conversation/conversationSnapshot')
+      .then(({ playgroundSnapshot }) => exportSnapshot(playgroundSnapshot(turns), format))
+      .catch(() => {
+        toast.error(t('agent.export.failed'));
+      });
   };
 
   const onParametersChange = React.useCallback((patch: Partial<PlaygroundParameters>) => {

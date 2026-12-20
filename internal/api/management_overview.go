@@ -98,7 +98,8 @@ type managementOverviewTypeCount struct {
 // managementOverview returns a safe, read-only aggregation of the CPA
 // management endpoints used by the dashboard. It is registered below the
 // existing /api/v1 authentication middleware.
-//
+var errOverviewPartialTimeout = errors.New("overview partial timeout")
+
 // @Summary Get management overview
 // @Description Return a sanitized aggregation of CPA configuration counts, traffic, and credential health.
 // @Tags Dashboard
@@ -146,95 +147,116 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(request.Context(), timeout)
-	defer cancel()
 
-	var (
-		rawConfig  map[string]any
-		configMeta management.ResponseMeta
-		configErr  error
-		authFiles  management.AuthFilesResponse
-		authMeta   management.ResponseMeta
-		authErr    error
-		usage      management.APIKeyUsageResponse
-		usageMeta  management.ResponseMeta
-		usageErr   error
-	)
-	var group sync.WaitGroup
-	group.Add(3)
-	go func() {
-		defer group.Done()
-		rawConfig, configMeta, configErr = client.ConfigView(ctx)
-	}()
-	go func() {
-		defer group.Done()
-		authFiles, authMeta, authErr = client.AuthFilesWithMeta(ctx)
-	}()
-	go func() {
-		defer group.Done()
-		usage, usageMeta, usageErr = client.APIKeyUsage(ctx)
-	}()
-	group.Wait()
+	loadOverview := func(loadCtx context.Context) (managementOverviewResponse, error) {
+		opCtx, opCancel := context.WithTimeout(loadCtx, timeout)
+		defer opCancel()
+		res := response
+		var (
+			rawConfig  map[string]any
+			configMeta management.ResponseMeta
+			configErr  error
+			authFiles  management.AuthFilesResponse
+			authMeta   management.ResponseMeta
+			authErr    error
+			usage      management.APIKeyUsageResponse
+			usageMeta  management.ResponseMeta
+			usageErr   error
+		)
+		var group sync.WaitGroup
+		group.Add(3)
+		go func() {
+			defer group.Done()
+			rawConfig, configMeta, configErr = client.ConfigView(opCtx)
+		}()
+		go func() {
+			defer group.Done()
+			authFiles, authMeta, authErr = client.AuthFilesWithMeta(opCtx)
+		}()
+		go func() {
+			defer group.Done()
+			usage, usageMeta, usageErr = client.APIKeyUsage(opCtx)
+		}()
+		group.Wait()
 
-	configOK := configErr == nil
-	authOK := authErr == nil
-	usageOK := usageErr == nil
-	successfulEndpoints := 0
-	if configOK {
-		successfulEndpoints++
-		managementKeys, providerKeys := countConfiguredKeys(rawConfig)
-		response.Counts.ManagementKeys = intPointer(managementKeys)
-		response.Counts.ProviderKeys = intPointer(providerKeys)
-		// The management API does not provide a reliable global model count.
-		// Keep this null instead of inferring one from aliases or credentials.
-	}
-	if authOK {
-		successfulEndpoints++
-		response.Counts.Credentials = intPointer(len(authFiles.Files))
-		response.Credentials = buildCredentialHealth(authFiles.Files)
-	}
-	if usageOK {
-		successfulEndpoints++
+		configOK := configErr == nil
+		authOK := authErr == nil
+		usageOK := usageErr == nil
+		successfulEndpoints := 0
+		if configOK {
+			successfulEndpoints++
+			managementKeys, providerKeys := countConfiguredKeys(rawConfig)
+			res.Counts.ManagementKeys = intPointer(managementKeys)
+			res.Counts.ProviderKeys = intPointer(providerKeys)
+			// The management API does not provide a reliable global model count.
+			// Keep this null instead of inferring one from aliases or credentials.
+		}
+		if authOK {
+			successfulEndpoints++
+			res.Counts.Credentials = intPointer(len(authFiles.Files))
+			res.Credentials = buildCredentialHealth(authFiles.Files)
+		}
+		if usageOK {
+			successfulEndpoints++
+		}
+
+		if !configOK {
+			res.PartialErrors = append(res.PartialErrors, overviewError("config", configErr))
+		}
+		if !authOK {
+			res.PartialErrors = append(res.PartialErrors, overviewError("auth-files", authErr))
+		}
+		if !usageOK {
+			res.PartialErrors = append(res.PartialErrors, overviewError("api-key-usage", usageErr))
+		}
+
+		if metaValue := safeVersionHeader(configMeta.Header); metaValue != "" {
+			res.CPAVersion = metaValue
+		} else if metaValue := safeVersionHeader(authMeta.Header); metaValue != "" {
+			res.CPAVersion = metaValue
+		} else if metaValue := safeVersionHeader(usageMeta.Header); metaValue != "" {
+			res.CPAVersion = metaValue
+		}
+		if metaValue := safeBuildDateHeader(configMeta.Header); metaValue != "" {
+			res.CPABuildDate = metaValue
+		} else if metaValue := safeBuildDateHeader(authMeta.Header); metaValue != "" {
+			res.CPABuildDate = metaValue
+		} else if metaValue := safeBuildDateHeader(usageMeta.Header); metaValue != "" {
+			res.CPABuildDate = metaValue
+		}
+
+		if successfulEndpoints == 0 {
+			res.Status = "disconnected"
+		} else if successfulEndpoints == 3 {
+			res.Status = "connected"
+		} else {
+			res.Status = "degraded"
+		}
+		res.CPAConnected = successfulEndpoints > 0
+
+		if authOK || usageOK {
+			res.Traffic, res.Providers = buildTrafficOverview(authOK, authFiles.Files, usageOK, usage)
+		}
+		if opCtx.Err() != nil {
+			// Return partial timeout results directly without caching them.
+			return res, errOverviewPartialTimeout
+		}
+		return res, nil
 	}
 
-	if !configOK {
-		response.PartialErrors = append(response.PartialErrors, overviewError("config", configErr))
+	if h.readCaches != nil {
+		key := h.readCacheStateKey() + "|" + instance.BaseURL
+		cached, cacheErr := h.readCaches.overview.GetOrLoad(request.Context(), key, h.readCacheTTL(2*time.Second), loadOverview)
+		if cacheErr == nil || errors.Is(cacheErr, errOverviewPartialTimeout) {
+			writeJSON(writer, http.StatusOK, cached)
+			return
+		}
+		if request.Context().Err() != nil {
+			return
+		}
 	}
-	if !authOK {
-		response.PartialErrors = append(response.PartialErrors, overviewError("auth-files", authErr))
-	}
-	if !usageOK {
-		response.PartialErrors = append(response.PartialErrors, overviewError("api-key-usage", usageErr))
-	}
-
-	if metaValue := safeVersionHeader(configMeta.Header); metaValue != "" {
-		response.CPAVersion = metaValue
-	} else if metaValue := safeVersionHeader(authMeta.Header); metaValue != "" {
-		response.CPAVersion = metaValue
-	} else if metaValue := safeVersionHeader(usageMeta.Header); metaValue != "" {
-		response.CPAVersion = metaValue
-	}
-	if metaValue := safeBuildDateHeader(configMeta.Header); metaValue != "" {
-		response.CPABuildDate = metaValue
-	} else if metaValue := safeBuildDateHeader(authMeta.Header); metaValue != "" {
-		response.CPABuildDate = metaValue
-	} else if metaValue := safeBuildDateHeader(usageMeta.Header); metaValue != "" {
-		response.CPABuildDate = metaValue
-	}
-
-	if successfulEndpoints == 0 {
-		response.Status = "disconnected"
-	} else if successfulEndpoints == 3 {
-		response.Status = "connected"
-	} else {
-		response.Status = "degraded"
-	}
-	response.CPAConnected = successfulEndpoints > 0
-
-	if authOK || usageOK {
-		response.Traffic, response.Providers = buildTrafficOverview(authOK, authFiles.Files, usageOK, usage)
-	}
-	writeJSON(writer, http.StatusOK, response)
+	computed, _ := loadOverview(request.Context())
+	writeJSON(writer, http.StatusOK, computed)
 }
 
 func intPointer(value int) *int { return &value }

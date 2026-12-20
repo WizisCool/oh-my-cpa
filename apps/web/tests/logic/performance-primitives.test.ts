@@ -727,6 +727,9 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   let visibilityHandler: (() => void) | undefined;
   const listenersByType = new Map<string, Array<(evt: MessageEvent<string> | Event) => void>>();
   let closedCount = 0;
+  const openedUrls: string[] = [];
+  const scheduledTimers = new Map<number, () => void>();
+  let nextTimerId = 1;
 
   const fakeSource: MinimalEventSource = {
     readyState: 1,
@@ -741,7 +744,10 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   };
 
   const channel = createStateLiveChannel({
-    createSource: () => fakeSource,
+    createSource: (url) => {
+      openedUrls.push(url);
+      return fakeSource;
+    },
     url: () => '/api/events',
     isVisible: () => isVisible,
     onVisibilityChange: (handler) => {
@@ -750,8 +756,14 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
         visibilityHandler = undefined;
       };
     },
-    setTimer: () => 1,
-    clearTimer: () => undefined,
+    setTimer: (handler) => {
+      const id = nextTimerId++;
+      scheduledTimers.set(id, handler);
+      return id;
+    },
+    clearTimer: (timer) => {
+      scheduledTimers.delete(timer as number);
+    },
   });
 
   const received: StateSyncEvent[] = [];
@@ -763,6 +775,7 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
       received.push(evt);
     },
   });
+  assert.deepEqual(openedUrls, ['/api/events']);
 
   const emitFrame = (type: string, data: unknown) => {
     for (const handler of listenersByType.get(type) ?? []) {
@@ -962,10 +975,11 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
     g.window = prevWindow;
   }
 
-  // Hiding the tab closes the EventSource slot immediately.
+  // Hiding the tab closes the active EventSource slot immediately.
+  const closedBeforeHide = closedCount;
   isVisible = false;
   visibilityHandler?.();
-  assert.equal(closedCount, 1);
+  assert.equal(closedCount, closedBeforeHide + 1);
 
   unsub();
   queryClient.clear();

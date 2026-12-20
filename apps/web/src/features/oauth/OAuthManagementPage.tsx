@@ -30,6 +30,7 @@ import { useT } from '../../shared/i18n';
 import { useDebouncedSearch } from '../usage/components/useDebouncedSearch';
 import { useOAuthManagementViewState } from './useOAuthManagementViewState';
 import { useVisibleNow } from '../../shared/hooks/useVisibleNow';
+import { useIsRouteCommittedActive, useIsRoutePollingActive } from '../../shared/performance/routeContract';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { pluginMultiPortalKeys, pluginOAuthProviderLogos, pluginOAuthProviderTitles } from '../../shared/types/pluginOAuthProviders';
 import { storeListingsByPluginId } from '../plugins/components/pluginStoreLogic';
@@ -124,14 +125,17 @@ export const OAuthManagementPage: React.FC = () => {
   const toast = useToast();
   const queryClient = useQueryClient();
   const visibleNow = useVisibleNow();
+  const isRouteActive = useIsRouteCommittedActive();
+  const isPollingActive = useIsRoutePollingActive();
   const [isConnectOpen, setIsConnectOpen] = React.useState(false);
   const isPhone = useIsPhoneViewport();
 
   const filesQuery = useQuery({
     queryKey: ['management-auth-files'],
     queryFn: () => api.getManagementAuthFiles(),
-    refetchInterval: 60_000,
-    staleTime: 10_000,
+    refetchInterval: isPollingActive ? 60_000 : false,
+    subscribed: isPollingActive,
+    staleTime: 30_000,
     placeholderData: keepPreviousData,
   });
   // The overview reads stored observations and CPA's credential list, never a provider, so polling
@@ -139,8 +143,9 @@ export const OAuthManagementPage: React.FC = () => {
   const quotaQuery = useQuery({
     queryKey: ['management-quota'],
     queryFn: api.getQuotaOverview,
-    refetchInterval: 60_000,
-    staleTime: 15_000,
+    refetchInterval: isPollingActive ? 60_000 : false,
+    subscribed: isPollingActive,
+    staleTime: 30_000,
     placeholderData: keepPreviousData,
   });
   // What each credential's warmup tasks are doing. The summary reads stored state only, never CPA,
@@ -148,8 +153,9 @@ export const OAuthManagementPage: React.FC = () => {
   const warmupQuery = useQuery({
     queryKey: QUERY_KEYS.warmupSummary,
     queryFn: api.getWarmupSummary,
-    refetchInterval: 60_000,
-    staleTime: 15_000,
+    refetchInterval: isPollingActive ? 60_000 : false,
+    subscribed: isPollingActive,
+    staleTime: 30_000,
     placeholderData: keepPreviousData,
   });
   const pluginsQuery = useQuery({
@@ -406,22 +412,14 @@ export const OAuthManagementPage: React.FC = () => {
 
   // Sessions outlive the drawer, so an ordinary route departure must be an
   // explicit operator decision. The browser handles hard unloads; the router
-  // blocker covers in-app navigation without a history monkey patch.
+  // blocker mounts only while this route is active with pending auth (or an
+  // already-blocked transition awaiting resolution) so hidden hot slots never
+  // leave stale blockers registered with React Router.
   const hasPendingAuthorization = sessions.activeProviders.length > 0 || Object.values(siwcBindings.sessions).some(isSIWCPending);
-  const routeBlocker = useBlocker(({ currentLocation, nextLocation }) => (
-    hasPendingAuthorization && currentLocation.pathname !== nextLocation.pathname
-  ));
-  React.useEffect(() => {
-    if (routeBlocker.state !== 'blocked') return;
-    modal.confirm({
-      title: t('omc.leave_active_auth_title'),
-      content: t('omc.leave_active_auth_desc'),
-      okText: t('omc.leave_anyway'),
-      cancelText: t('common.cancel'),
-      onOk: () => routeBlocker.proceed(),
-      onCancel: () => routeBlocker.reset(),
-    });
-  }, [modal, routeBlocker, t]);
+  const [isBlockingDeparture, setIsBlockingDeparture] = React.useState(false);
+  React.useLayoutEffect(() => {
+    if (!isRouteActive) setIsBlockingDeparture(false);
+  }, [isRouteActive]);
   React.useEffect(() => {
     if (!hasPendingAuthorization) return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -595,10 +593,25 @@ export const OAuthManagementPage: React.FC = () => {
     setIsConnectOpen(true);
   };
 
-  const closeConnect = () => {
+  const closeConnect = React.useCallback(() => {
     setIsConnectOpen(false);
     setPanelResult(undefined);
-  };
+  }, []);
+
+  // Leaving the workspace must immediately close every portalled overlay and clear
+  // sensitive upload/import drafts on the committed departure so even a rapid round trip
+  // before the next animation frame cannot preserve unfinished credential dialogs.
+  React.useLayoutEffect(() => {
+    if (isRouteActive) return;
+    closeConnect();
+    setIsUploadOpen(false);
+    setIsVertexImportOpen(false);
+    setSelectedIdentity(undefined);
+    setSIWCRecordKey(undefined);
+    setIsWarmupSettingsOpen(false);
+    setIsAutoPauseOpen(false);
+    setIsModelRulesOpen(false);
+  }, [closeConnect, isRouteActive]);
 
   const revealCompletedCredential = (providerId: string, recordKey?: string) => {
     const completedRecord = recordKey
@@ -1065,102 +1078,153 @@ export const OAuthManagementPage: React.FC = () => {
         </div>
       )}
 
-      <DeferredMount isActive={isConnectOpen}>
-        <OAuthConnectPanel
-          open={isConnectOpen}
-          choices={choices}
-          selectedProviderId={connectProviderId || undefined}
-          recoveryTarget={connectRecoveryTarget}
-          isRecoverySupported={isRecoverySupported}
-          onSelectProvider={(providerId) => { setConnectRecoveryTarget(undefined); setConnectProviderId(providerId); }}
-          onClose={closeConnect}
-          completionWarning={completionWarning(displayedResult)}
-          onViewCredentials={(providerId) => revealCompletedCredential(providerId, displayedResult?.recordKey)}
-          sessions={sessionController}
+      {isRouteActive && (hasPendingAuthorization || isBlockingDeparture) && (
+        <OAuthDepartureBlocker
+          when={hasPendingAuthorization}
+          modal={modal}
+          t={t}
+          onBlockedChange={setIsBlockingDeparture}
         />
-      </DeferredMount>
+      )}
 
-      <DeferredMount isActive={isUploadOpen}>
-        <AuthJsonUploadModal
-          open={isUploadOpen}
-          existingNames={fileNames}
-          onClose={() => setIsUploadOpen(false)}
-          onChooseFiles={(files) => {
-            setIsUploadOpen(false);
-            actions.upload(files);
-          }}
-          onUploaded={actions.reloadWorkspace}
-        />
-      </DeferredMount>
+      {isRouteActive && (
+        <>
+          <DeferredMount isActive={isConnectOpen}>
+            <OAuthConnectPanel
+              open={isConnectOpen}
+              choices={choices}
+              selectedProviderId={connectProviderId || undefined}
+              recoveryTarget={connectRecoveryTarget}
+              isRecoverySupported={isRecoverySupported}
+              onSelectProvider={(providerId) => { setConnectRecoveryTarget(undefined); setConnectProviderId(providerId); }}
+              onClose={closeConnect}
+              completionWarning={completionWarning(displayedResult)}
+              onViewCredentials={(providerId) => revealCompletedCredential(providerId, displayedResult?.recordKey)}
+              sessions={sessionController}
+            />
+          </DeferredMount>
 
-      <DeferredMount isActive={isVertexImportOpen}>
-        <VertexImportModal open={isVertexImportOpen} onClose={() => setIsVertexImportOpen(false)} onImported={actions.reloadWorkspace} />
-      </DeferredMount>
+          <DeferredMount isActive={isUploadOpen}>
+            <AuthJsonUploadModal
+              open={isUploadOpen}
+              existingNames={fileNames}
+              onClose={() => setIsUploadOpen(false)}
+              onChooseFiles={(files) => {
+                setIsUploadOpen(false);
+                actions.upload(files);
+              }}
+              onUploaded={actions.reloadWorkspace}
+            />
+          </DeferredMount>
 
-      <DeferredMount isActive={Boolean(selectedRecord)}>
-        <AuthFileDetailDrawer
-          file={selectedRecord?.file ?? null}
-          open={Boolean(selectedRecord)}
-          onClose={() => setSelectedIdentity(undefined)}
-          onSaved={() => {
-            void Promise.all([
-              queryClient.invalidateQueries({ queryKey: ['management-auth-files'] }),
-              queryClient.invalidateQueries({ queryKey: QUERY_KEYS.quota }),
-              queryClient.invalidateQueries({ queryKey: QUERY_KEYS.trendsQuota }),
-              queryClient.invalidateQueries({ queryKey: ['management-overview'] }),
-            ]);
-          }}
-          onDownload={() => {
-            const latest = selectedRecord
-              ? recordsRef.current.find((record) => record.key === selectedRecord.key)
-              : undefined;
-            if (latest) actions.download(latest);
-          }}
-          onRecover={selectedRecord ? () => openConnectForRecord(selectedRecord) : undefined}
-          initialSection={drawerSection}
-          canEdit={Boolean(selectedRecord?.canEditFile)}
-          provider={selectedRecord?.displayProvider}
-          autoPauseSupported={selectedRecord?.quota?.capabilities?.auto_pause_supported}
-          pluginLogos={pluginLogos}
-          quotaContent={selectedRecord ? quotaBodyForRecord(selectedRecord) : undefined}
-          facts={selectedRecord ? credentialFacts(selectedRecord, credentialActions, visibleNow, t) : undefined}
-          onFix={selectedRecord ? (fix) => fixFromDrawer(selectedRecord, fix) : undefined}
-        />
-      </DeferredMount>
+          <DeferredMount isActive={isVertexImportOpen}>
+            <VertexImportModal open={isVertexImportOpen} onClose={() => setIsVertexImportOpen(false)} onImported={actions.reloadWorkspace} />
+          </DeferredMount>
 
-      <DeferredMount isActive={Boolean(siwcRecord)}>
-        <SIWCDialog file={siwcRecord?.file} canEdit={Boolean(siwcRecord?.canEditFile)} bindings={siwcBindings} onClose={() => setSIWCRecordKey(undefined)} />
-      </DeferredMount>
-      <DeferredMount isActive={isWarmupSettingsOpen}>
-        <WarmupSettingsDrawer open={isWarmupSettingsOpen} target={warmupTarget} onClose={() => setIsWarmupSettingsOpen(false)} />
-      </DeferredMount>
-      <DeferredMount isActive={isAutoPauseOpen}>
-        <QuotaAutoPauseDrawer
-          open={isAutoPauseOpen}
-          onClose={() => setIsAutoPauseOpen(false)}
-          records={records}
-          nowMS={visibleNow}
-          pluginLogos={pluginLogos}
-          onResumeCredential={actions.resumeOne}
-        />
-      </DeferredMount>
-      <DeferredMount isActive={isModelRulesOpen}>
-        <OAuthModelRulesDrawer
-          open={isModelRulesOpen}
-          onClose={() => setIsModelRulesOpen(false)}
-          initialProvider={scopeProvider === 'all' ? undefined : scopeProvider}
-          onSaved={() => {
-            void Promise.all([
-              invalidateQueriesSilently(queryClient, { queryKey: ['auth-file-models'] }),
-              invalidateQueriesSilently(queryClient, { queryKey: ['model-square'] }),
-              invalidateQueriesSilently(queryClient, { queryKey: ['management-overview'] }),
-            ]);
-          }}
-          providerOptions={providerOptions.filter((provider) => provider !== 'all')}
-          pluginLogos={pluginLogos}
-          pluginTitles={pluginTitles}
-        />
-      </DeferredMount>
+          <DeferredMount isActive={Boolean(selectedRecord)}>
+            <AuthFileDetailDrawer
+              file={selectedRecord?.file ?? null}
+              open={Boolean(selectedRecord)}
+              onClose={() => setSelectedIdentity(undefined)}
+              onSaved={() => {
+                void Promise.all([
+                  queryClient.invalidateQueries({ queryKey: ['management-auth-files'] }),
+                  queryClient.invalidateQueries({ queryKey: QUERY_KEYS.quota }),
+                  queryClient.invalidateQueries({ queryKey: QUERY_KEYS.trendsQuota }),
+                  queryClient.invalidateQueries({ queryKey: ['management-overview'] }),
+                ]);
+              }}
+              onDownload={() => {
+                const latest = selectedRecord
+                  ? recordsRef.current.find((record) => record.key === selectedRecord.key)
+                  : undefined;
+                if (latest) actions.download(latest);
+              }}
+              onRecover={selectedRecord ? () => openConnectForRecord(selectedRecord) : undefined}
+              initialSection={drawerSection}
+              canEdit={Boolean(selectedRecord?.canEditFile)}
+              provider={selectedRecord?.displayProvider}
+              autoPauseSupported={selectedRecord?.quota?.capabilities?.auto_pause_supported}
+              pluginLogos={pluginLogos}
+              quotaContent={selectedRecord ? quotaBodyForRecord(selectedRecord) : undefined}
+              facts={selectedRecord ? credentialFacts(selectedRecord, credentialActions, visibleNow, t) : undefined}
+              onFix={selectedRecord ? (fix) => fixFromDrawer(selectedRecord, fix) : undefined}
+            />
+          </DeferredMount>
+
+          <DeferredMount isActive={Boolean(siwcRecord)}>
+            <SIWCDialog file={siwcRecord?.file} canEdit={Boolean(siwcRecord?.canEditFile)} bindings={siwcBindings} onClose={() => setSIWCRecordKey(undefined)} />
+          </DeferredMount>
+          <DeferredMount isActive={isWarmupSettingsOpen}>
+            <WarmupSettingsDrawer open={isWarmupSettingsOpen} target={warmupTarget} onClose={() => setIsWarmupSettingsOpen(false)} />
+          </DeferredMount>
+          <DeferredMount isActive={isAutoPauseOpen}>
+            <QuotaAutoPauseDrawer
+              open={isAutoPauseOpen}
+              onClose={() => setIsAutoPauseOpen(false)}
+              records={records}
+              nowMS={visibleNow}
+              pluginLogos={pluginLogos}
+              onResumeCredential={actions.resumeOne}
+            />
+          </DeferredMount>
+          <DeferredMount isActive={isModelRulesOpen}>
+            <OAuthModelRulesDrawer
+              open={isModelRulesOpen}
+              onClose={() => setIsModelRulesOpen(false)}
+              initialProvider={scopeProvider === 'all' ? undefined : scopeProvider}
+              onSaved={() => {
+                void Promise.all([
+                  invalidateQueriesSilently(queryClient, { queryKey: ['auth-file-models'] }),
+                  invalidateQueriesSilently(queryClient, { queryKey: ['model-square'] }),
+                  invalidateQueriesSilently(queryClient, { queryKey: ['management-overview'] }),
+                ]);
+              }}
+              providerOptions={providerOptions.filter((provider) => provider !== 'all')}
+              pluginLogos={pluginLogos}
+              pluginTitles={pluginTitles}
+            />
+          </DeferredMount>
+        </>
+      )}
     </div>
   );
 };
+
+function OAuthDepartureBlocker({
+  when,
+  modal,
+  t,
+  onBlockedChange,
+}: {
+  when: boolean;
+  modal: ReturnType<typeof useConfirmModal>;
+  t: ReturnType<typeof useT>;
+  onBlockedChange: (blocked: boolean) => void;
+}) {
+  const dismissedRef = React.useRef(false);
+  const routeBlocker = useBlocker(({ currentLocation, nextLocation }) => (
+    when && !dismissedRef.current && currentLocation.pathname !== nextLocation.pathname
+  ));
+  const isBlocked = routeBlocker.state === 'blocked';
+  React.useEffect(() => {
+    onBlockedChange(isBlocked);
+    return () => onBlockedChange(false);
+  }, [isBlocked, onBlockedChange]);
+  React.useEffect(() => {
+    if (routeBlocker.state !== 'blocked') return;
+    const confirmation = modal.confirm({
+      title: t('omc.leave_active_auth_title'),
+      content: t('omc.leave_active_auth_desc'),
+      okText: t('omc.leave_anyway'),
+      cancelText: t('common.cancel'),
+      onOk: () => {
+        dismissedRef.current = true;
+        routeBlocker.proceed();
+      },
+      onCancel: () => routeBlocker.reset(),
+    });
+    return () => confirmation.destroy();
+  }, [modal, routeBlocker, t]);
+  return null;
+}

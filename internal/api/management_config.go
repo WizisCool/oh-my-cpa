@@ -418,6 +418,7 @@ func (h *Handler) managementConfigPutScalar(writer http.ResponseWriter, request 
 				return changeErr
 			}
 			management.ApplyScalarToDTO(&state.Scalars, key, validatedVal)
+			management.ApplyScalarToRoutingSettings(&state.RoutingSettings, key, validatedVal)
 			if state.PendingScalars == nil {
 				state.PendingScalars = make(map[string]pendingScalarEntry)
 			}

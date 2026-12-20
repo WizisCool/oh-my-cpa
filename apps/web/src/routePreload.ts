@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { api, apiErrorCode } from './shared/api/client';
-import { QUERY_KEYS } from './shared/api/queryKeys';
+import { DEFAULT_SWR_STALE_TIME_MS, QUERY_KEYS } from './shared/api/queryKeys';
 import { preloadDashboardCharts, preloadInsightsCharts, preloadTrendsCharts } from './shared/charts/lazyCharts';
 import {
   dashboardHeatmapSwr,
@@ -9,6 +9,10 @@ import {
   managementOverviewSwr,
 } from './features/dashboard/components/dashboardQueries';
 import { PRICING_QUERY_KEYS } from './features/pricing/components/pricingQueries';
+import { readAuditFilters } from './shared/types/audit';
+import { EXCHANGE_RATES_QUERY_KEY } from './shared/types/currencyDisplay';
+import { FONTS_QUERY_KEY } from './shared/types/fonts';
+import { GITHUB_TOKEN_QUERY_KEY } from './shared/types/githubToken';
 import {
   bindActiveRouteRegistry,
   createRouteRegistry,
@@ -78,32 +82,87 @@ async function prefetchDashboardData(ctx: RoutePrefetchContext): Promise<void> {
   const range = parseDashboardRange(prefs[DASHBOARD_RANGE_PREFERENCE]) ?? DEFAULT_DASHBOARD_RANGE;
   const modelView = parseModelChartView(prefs[MODEL_VIEW_PREFERENCE]) ?? DEFAULT_MODEL_CHART_VIEW;
   const query = dashboardRangeParams(range);
-  await Promise.allSettled([
+  const tasks: Promise<unknown>[] = [
     dashboardWindowSwr.prefetch(ctx.queryClient, query),
     dashboardModelsSwr.prefetch(ctx.queryClient, withGroupBy(query, modelView)),
     dashboardHeatmapSwr.prefetch(ctx.queryClient, ctx.timeZone),
     managementOverviewSwr.prefetch(ctx.queryClient),
-  ]);
+  ];
+  // On direct landing-route boot (non-speculative), start secondary Dashboard widgets in parallel
+  // instead of waiting for deferred widget mounts.
+  if (!ctx.isSpeculative) {
+    tasks.push(
+      ctx.queryClient.prefetchQuery({
+        queryKey: ['dashboard-providers', query],
+        queryFn: () => api.getDashboardProviders(query),
+        staleTime: DEFAULT_SWR_STALE_TIME_MS,
+        meta: { silent: true },
+      }),
+      ctx.queryClient.prefetchQuery({
+        queryKey: ['management-client-keys'],
+        queryFn: () => api.getClientAPIKeys(),
+        staleTime: 60_000,
+        meta: { silent: true },
+      }),
+      ctx.queryClient.prefetchQuery({
+        queryKey: QUERY_KEYS.authFiles,
+        queryFn: () => api.getManagementAuthFiles(),
+        staleTime: DEFAULT_SWR_STALE_TIME_MS,
+        meta: { silent: true },
+      }),
+      ctx.queryClient.prefetchQuery({
+        queryKey: QUERY_KEYS.quota,
+        queryFn: api.getQuotaOverview,
+        staleTime: DEFAULT_SWR_STALE_TIME_MS,
+        meta: { silent: true },
+      }),
+      ctx.queryClient.prefetchQuery({
+        queryKey: ['usage-routing'],
+        queryFn: async () => {
+          const response = await api.getUsageRouting();
+          return { response, after: undefined, skewMs: response.as_of_ms - Date.now() };
+        },
+        staleTime: 15_000,
+        meta: { silent: true },
+      }),
+    );
+  }
+  await Promise.allSettled(tasks);
 }
 
 async function prefetchInsightsData(ctx: RoutePrefetchContext): Promise<void> {
   const prefs = readCachedPreferences(ctx);
   if (!prefs) return;
   const range = parseInsightsRange(prefs[INSIGHTS_RANGE_PREFERENCE]) ?? DEFAULT_INSIGHTS_RANGE;
-  const params = insightsRangeParams(range, 'auto');
-  await ctx.queryClient.prefetchQuery({
-    queryKey: ['insights-cube', params],
-    queryFn: () => api.getInsightsCube(params),
-    staleTime: 15_000,
-    meta: { silent: true },
-  });
+  const cubeParams = insightsRangeParams(range, 'auto');
+  const rhythmParams = insightsRangeParams(range);
+  await Promise.allSettled([
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['insights-cube', cubeParams],
+      queryFn: () => api.getInsightsCube(cubeParams),
+      staleTime: 60_000,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['insights-rhythm', rhythmParams],
+      queryFn: () => api.getInsightsRhythm(rhythmParams),
+      staleTime: 60_000,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['insights-clients', rhythmParams],
+      queryFn: () => api.getInsightsClients(rhythmParams),
+      staleTime: 60_000,
+      meta: { silent: true },
+    }),
+  ]);
 }
 
 async function prefetchPricingData(ctx: RoutePrefetchContext): Promise<void> {
   await ctx.queryClient.prefetchQuery({
     queryKey: PRICING_QUERY_KEYS.book,
     queryFn: api.getPricing,
-    staleTime: 15_000,
+    staleTime: 60_000,
     meta: { silent: true },
   });
 }
@@ -123,10 +182,240 @@ async function prefetchUsageEventsData(ctx: RoutePrefetchContext): Promise<void>
     ...eventWindowQuery(query),
     ...(query.replay ? { replay: query.replay } : {}),
   });
+  await Promise.allSettled([
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['usage-events', queryString],
+      queryFn: ({ signal }) => api.getUsageEvents(queryString, signal),
+      staleTime: 60_000,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['usage-ingest-status'],
+      queryFn: api.getUsageIngestStatus,
+      staleTime: 60_000,
+      meta: { silent: true },
+    }),
+  ]);
+}
+
+async function prefetchModelSquareData(ctx: RoutePrefetchContext): Promise<void> {
+  await Promise.allSettled([
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['model-square'],
+      queryFn: () => api.getModelSquare(),
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: PRICING_QUERY_KEYS.book,
+      queryFn: () => api.getPricing(),
+      staleTime: 60_000,
+      meta: { silent: true },
+    }),
+  ]);
+}
+
+async function prefetchApiConnectionsData(ctx: RoutePrefetchContext): Promise<void> {
+  const tasks: Promise<unknown>[] = [
+    ctx.queryClient.prefetchQuery({
+      queryKey: QUERY_KEYS.providerBalances,
+      queryFn: ({ signal }) => api.getProviderBalances({ signal, connection: true }),
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['dashboard-providers', 'preset=24h'],
+      queryFn: () => api.getDashboardProviders('preset=24h'),
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+  ];
+  // Only warm the sanitized projection on speculative hover/idle; clicking directly into
+  // /api-connections mounts `useApiConnectionList`, which fetches plaintext + mirrors sanitized.
+  if (ctx.isSpeculative) {
+    tasks.unshift(
+      ctx.queryClient.prefetchQuery({
+        queryKey: QUERY_KEYS.providers(false),
+        queryFn: ({ signal }) => api.getManagementProviders(false, { signal, connection: true }),
+        staleTime: DEFAULT_SWR_STALE_TIME_MS,
+        meta: { silent: true },
+      }),
+    );
+  }
+  await Promise.allSettled(tasks);
+}
+
+async function prefetchApiKeysData(ctx: RoutePrefetchContext): Promise<void> {
+  // Never prefetch plaintext client keys; warm only secret-free 24h key usage counts.
   await ctx.queryClient.prefetchQuery({
-    queryKey: ['usage-events', queryString],
-    queryFn: ({ signal }) => api.getUsageEvents(queryString, signal),
-    staleTime: 5_000,
+    queryKey: QUERY_KEYS.clientKeyUsage,
+    queryFn: () => api.getClientKeyUsage('preset=24h'),
+    staleTime: 60_000,
+    meta: { silent: true },
+  });
+}
+
+async function prefetchRoutingData(ctx: RoutePrefetchContext): Promise<void> {
+  await Promise.allSettled([
+    ctx.queryClient.prefetchQuery({
+      queryKey: QUERY_KEYS.routing,
+      queryFn: () => api.getRouting(),
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['management-routing-models'],
+      queryFn: () => api.getRoutingModels(),
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: QUERY_KEYS.authFiles,
+      queryFn: () => api.getManagementAuthFiles(),
+      staleTime: 60_000,
+      meta: { silent: true },
+    }),
+  ]);
+}
+
+async function prefetchOAuthManagementData(ctx: RoutePrefetchContext): Promise<void> {
+  await Promise.allSettled([
+    ctx.queryClient.prefetchQuery({
+      queryKey: QUERY_KEYS.authFiles,
+      queryFn: () => api.getManagementAuthFiles(),
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: QUERY_KEYS.quota,
+      queryFn: api.getQuotaOverview,
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: QUERY_KEYS.warmupSummary,
+      queryFn: api.getWarmupSummary,
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+  ]);
+}
+
+async function prefetchLogsData(ctx: RoutePrefetchContext): Promise<void> {
+  await ctx.queryClient.prefetchQuery({
+    queryKey: QUERY_KEYS.logsStatus,
+    queryFn: api.getLogsStatus,
+    staleTime: DEFAULT_SWR_STALE_TIME_MS,
+    meta: { silent: true },
+  });
+}
+
+async function prefetchAuditData(ctx: RoutePrefetchContext): Promise<void> {
+  const filters = readAuditFilters(new URLSearchParams(ctx.search ?? ''));
+  await Promise.allSettled([
+    ctx.queryClient.prefetchInfiniteQuery({
+      queryKey: ['audit-events', filters],
+      queryFn: ({ pageParam }) => api.getAuditEvents(filters, pageParam),
+      initialPageParam: undefined as string | undefined,
+      getNextPageParam: (page: Awaited<ReturnType<typeof api.getAuditEvents>>) => page.nextCursor,
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['audit-summary', filters.range, filters.search],
+      queryFn: () => api.getAuditSummary(filters),
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+  ]);
+}
+
+async function prefetchConfigData(ctx: RoutePrefetchContext): Promise<void> {
+  await Promise.allSettled([
+    ctx.queryClient.prefetchQuery({
+      queryKey: QUERY_KEYS.config,
+      queryFn: () => api.getConfigScalars(),
+      staleTime: 60_000,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['management-config-backups'],
+      queryFn: () => api.listConfigBackups(),
+      staleTime: 60_000,
+      meta: { silent: true },
+    }),
+  ]);
+}
+
+async function prefetchOmcSettingsData(ctx: RoutePrefetchContext): Promise<void> {
+  await Promise.allSettled([
+    ctx.queryClient.prefetchQuery({
+      queryKey: EXCHANGE_RATES_QUERY_KEY,
+      queryFn: api.getExchangeRates,
+      staleTime: 60_000,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: PRICING_QUERY_KEYS.syncSchedule,
+      queryFn: api.getPricingSyncSchedule,
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: GITHUB_TOKEN_QUERY_KEY,
+      queryFn: api.getGitHubToken,
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['outbound-proxy'],
+      queryFn: api.getOutboundProxy,
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['management-system-data-retention'],
+      queryFn: api.getDataRetention,
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: FONTS_QUERY_KEY,
+      queryFn: api.getFonts,
+      staleTime: 60_000,
+      meta: { silent: true },
+    }),
+  ]);
+}
+
+async function prefetchSystemData(ctx: RoutePrefetchContext): Promise<void> {
+  await Promise.allSettled([
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['management-system-info'],
+      queryFn: api.getSystemInfo,
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['management-system-updater'],
+      queryFn: api.getSystemUpdater,
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+    ctx.queryClient.prefetchQuery({
+      queryKey: ['database-backup-automation'],
+      queryFn: () => api.getDatabaseBackupAutomation(),
+      staleTime: DEFAULT_SWR_STALE_TIME_MS,
+      meta: { silent: true },
+    }),
+  ]);
+}
+
+async function prefetchPlaygroundData(ctx: RoutePrefetchContext): Promise<void> {
+  await ctx.queryClient.prefetchQuery({
+    queryKey: ['management-client-keys'],
+    queryFn: () => api.getClientAPIKeys(),
+    staleTime: 60_000,
     meta: { silent: true },
   });
 }
@@ -134,8 +423,9 @@ async function prefetchUsageEventsData(ctx: RoutePrefetchContext): Promise<void>
 /**
  * Declarative route registry for the console's views.
  *
- * `prefetchData` is intentionally restricted to read-only, secret-free, non-audited local SQLite
- * telemetry queries so navigation hover intent never touches upstream CPA endpoints or audit logs.
+ * `prefetchData` is restricted strictly to idempotent, secret-free, non-audited read endpoints
+ * (using `fetch(..., { priority: 'low' })` when speculative) so hover/idle warming never exposes
+ * plaintext credentials, never touches audit trails, and yields immediately to user clicks.
  */
 export const ROUTE_DESCRIPTORS: readonly RouteDescriptor[] = [
   {
@@ -166,10 +456,39 @@ export const ROUTE_DESCRIPTORS: readonly RouteDescriptor[] = [
     preloadChunk: () => Promise.all([loadTrendsPage(), preloadTrendsCharts()]),
   },
   {
-    path: '/ranking',
-    priority: 'normal',
-    loadingBody: 'ranking',
-    preloadChunk: loadRankingPage,
+    path: '/oauth-management',
+    priority: 'high',
+    loadingBody: 'fleet',
+    preloadChunk: loadOAuthManagementPage,
+    prefetchData: prefetchOAuthManagementData,
+  },
+  {
+    path: '/routing',
+    priority: 'high',
+    loadingBody: 'routing',
+    preloadChunk: loadRoutingPage,
+    prefetchData: prefetchRoutingData,
+  },
+  {
+    path: '/api-connections',
+    priority: 'high',
+    loadingBody: 'directory',
+    preloadChunk: loadApiConnectionsPage,
+    prefetchData: prefetchApiConnectionsData,
+  },
+  {
+    path: '/api-keys',
+    priority: 'high',
+    loadingBody: 'directory',
+    preloadChunk: loadApiKeysPage,
+    prefetchData: prefetchApiKeysData,
+  },
+  {
+    path: '/model-square',
+    priority: 'high',
+    loadingBody: 'catalog',
+    preloadChunk: loadModelSquarePage,
+    prefetchData: prefetchModelSquareData,
   },
   {
     path: '/pricing',
@@ -183,24 +502,61 @@ export const ROUTE_DESCRIPTORS: readonly RouteDescriptor[] = [
     priority: 'high',
     loadingBody: 'logs',
     preloadChunk: loadLogsPage,
+    prefetchData: prefetchLogsData,
   },
-  { path: '/api-connections', priority: 'normal', loadingBody: 'directory', preloadChunk: loadApiConnectionsPage },
+  {
+    path: '/audit',
+    priority: 'high',
+    loadingBody: 'directory',
+    preloadChunk: loadAuditPage,
+    prefetchData: prefetchAuditData,
+  },
+  {
+    path: '/config',
+    priority: 'high',
+    loadingBody: 'workbench',
+    preloadChunk: loadConfigPage,
+    prefetchData: prefetchConfigData,
+  },
+  {
+    path: '/omc-settings',
+    priority: 'high',
+    loadingBody: 'settings',
+    preloadChunk: loadOmcSettingsPage,
+    prefetchData: prefetchOmcSettingsData,
+  },
+  {
+    path: '/plugins',
+    priority: 'high',
+    loadingBody: 'plugins',
+    preloadChunk: loadPluginsPage,
+  },
+  {
+    path: '/system',
+    priority: 'high',
+    loadingBody: 'system',
+    preloadChunk: loadSystemPage,
+    prefetchData: prefetchSystemData,
+  },
+  {
+    path: '/playground',
+    priority: 'high',
+    loadingBody: 'workspace',
+    preloadChunk: loadPlaygroundPage,
+    prefetchData: prefetchPlaygroundData,
+  },
+  {
+    path: '/ranking',
+    priority: 'high',
+    loadingBody: 'ranking',
+    preloadChunk: loadRankingPage,
+  },
   // Old bookmarks still need the destination chunk during the authenticated cold boot.
   { path: '/ai-providers', priority: 'normal', loadingBody: 'directory', preloadChunk: loadApiConnectionsPage },
-  { path: '/api-keys', priority: 'normal', loadingBody: 'directory', preloadChunk: loadApiKeysPage },
-  { path: '/routing', priority: 'normal', loadingBody: 'routing', preloadChunk: loadRoutingPage },
-  { path: '/oauth-management', priority: 'normal', loadingBody: 'fleet', preloadChunk: loadOAuthManagementPage },
   { path: '/auth-files', priority: 'normal', loadingBody: 'fleet', preloadChunk: loadLegacyOAuthManagementRedirect },
   { path: '/oauth', priority: 'normal', loadingBody: 'fleet', preloadChunk: loadLegacyOAuthManagementRedirect },
   { path: '/quota', priority: 'normal', loadingBody: 'fleet', preloadChunk: loadLegacyOAuthManagementRedirect },
-  { path: '/model-square', priority: 'normal', loadingBody: 'catalog', preloadChunk: loadModelSquarePage },
   { path: '/agent', priority: 'normal', loadingBody: 'workspace', preloadChunk: loadAgentPage },
-  { path: '/playground', priority: 'normal', loadingBody: 'workspace', preloadChunk: loadPlaygroundPage },
-  { path: '/audit', priority: 'normal', loadingBody: 'directory', preloadChunk: loadAuditPage },
-  { path: '/config', priority: 'normal', loadingBody: 'workbench', preloadChunk: loadConfigPage },
-  { path: '/omc-settings', priority: 'normal', loadingBody: 'settings', preloadChunk: loadOmcSettingsPage },
-  { path: '/system', priority: 'normal', loadingBody: 'system', preloadChunk: loadSystemPage },
-  { path: '/plugins', priority: 'normal', loadingBody: 'plugins', preloadChunk: loadPluginsPage },
   { path: '/plugins/store', priority: 'normal', loadingBody: 'plugins-store', preloadChunk: loadPluginsPage },
   { path: '/plugins/settings', priority: 'normal', loadingBody: 'plugins-settings', preloadChunk: loadPluginsPage },
   { path: '/plugin-pages/', matchPrefix: true, priority: 'normal', loadingBody: 'frame', preloadChunk: loadPluginPageHost },

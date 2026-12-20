@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
@@ -155,31 +156,56 @@ type InstallPluginResponseDTO struct {
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
 // @Router /v1/management/plugins [get]
+func (h *Handler) loadPluginsSnapshotWithClient(ctx context.Context, client *management.Client) (PluginListResponseDTO, error) {
+	loader := func(loadCtx context.Context) (PluginListResponseDTO, error) {
+		list, err := client.PluginList(loadCtx)
+		if err != nil {
+			return PluginListResponseDTO{}, err
+		}
+		// An installed plugin the host has not loaded reports no name or logo of its own;
+		// the store's listing of it supplies them. Notify update listeners if the identity
+		// refresh changed whether a plugin update is pending.
+		hadPendingUpdate := h.pluginIdentities.hasPendingUpdates()
+		h.pluginIdentities.fill(loadCtx, client, list.Plugins)
+		if h.pluginIdentities.hasPendingUpdates() != hadPendingUpdate {
+			h.NotifyUpdateObservations()
+		}
+		projected := projectPluginItems(list.Plugins, h.cfg.IsDemoMode)
+		_ = h.observePluginIdentities(loadCtx, projected)
+		return PluginListResponseDTO{
+			PluginsEnabled: list.PluginsEnabled,
+			PluginsDir:     boundedText(list.PluginsDir, pluginTextLimit),
+			Plugins:        projected,
+			Total:          len(projected),
+		}, nil
+	}
+	if h.readCaches != nil {
+		key := h.readCacheStateKey(h.readCaches.pluginGen.Load())
+		return h.readCaches.plugins.GetOrLoad(ctx, key, h.readCacheTTL(2*time.Second), loader)
+	}
+	return loader(ctx)
+}
+
+func (h *Handler) loadPluginsSnapshot(ctx context.Context) (PluginListResponseDTO, error) {
+	client, err := h.capabilityClient(ctx)
+	if err != nil {
+		return PluginListResponseDTO{}, err
+	}
+	return h.loadPluginsSnapshotWithClient(ctx, client)
+}
+
 func (h *Handler) listPlugins(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 	client, ok := h.managementClientOrError(writer, request)
 	if !ok {
 		return
 	}
-
-	list, err := client.PluginList(request.Context())
+	dto, err := h.loadPluginsSnapshotWithClient(request.Context(), client)
 	if err != nil {
 		writePluginFacadeError(writer, err)
 		return
 	}
-
-	// An installed plugin the host has not loaded reports no name or logo of its own;
-	// the store's listing of it supplies them.
-	h.pluginIdentities.fill(request.Context(), client, list.Plugins)
-
-	projected := projectPluginItems(list.Plugins, h.cfg.IsDemoMode)
-	_ = h.observePluginIdentities(request.Context(), projected)
-	writeJSON(writer, http.StatusOK, PluginListResponseDTO{
-		PluginsEnabled: list.PluginsEnabled,
-		PluginsDir:     boundedText(list.PluginsDir, pluginTextLimit),
-		Plugins:        projected,
-		Total:          len(projected),
-	})
+	writeJSON(writer, http.StatusOK, dto)
 }
 
 // enterConfigWrite takes the gate and mutex a configuration save holds. A
@@ -269,6 +295,7 @@ func (h *Handler) setPluginEnabled(writer http.ResponseWriter, request *http.Req
 	}
 
 	_ = h.recordAudit(request, action, "plugin", target, "success", nil)
+	h.invalidateReadCachesForScopes("management-plugins")
 
 	writeJSON(writer, http.StatusOK, SetPluginEnabledResponseDTO{
 		Status:  "ok",

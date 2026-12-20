@@ -205,7 +205,7 @@ func (r *Repository) QueryAuditEvents(ctx context.Context, query AuditQuery) (Au
 	// One extra row answers "is there another page" without a count query.
 	args = append(args, limit+1)
 
-	rows, err := r.SQL().QueryContext(ctx, statement, args...)
+	rows, err := r.ReadSQL().QueryContext(ctx, statement, args...)
 	if err != nil {
 		return AuditPage{}, fmt.Errorf("query audit events: %w", err)
 	}
@@ -346,7 +346,7 @@ func (r *Repository) SummarizeAuditEvents(ctx context.Context, query AuditQuery)
 		statement += "\n\t\tWHERE " + strings.Join(where, "\n\t\t  AND ")
 	}
 	statement += "\n\t\tGROUP BY 1, 2"
-	rows, err := r.SQL().QueryContext(ctx, statement, args...)
+	rows, err := r.ReadSQL().QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, fmt.Errorf("summarize audit events: %w", err)
 	}

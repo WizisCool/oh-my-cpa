@@ -5,6 +5,7 @@ import path from 'path';
 import { resolveApiTarget, resolveBasePath } from '../../scripts/dev/api-target.mjs';
 import { syncLobeIcons } from '../../scripts/build/sync-lobe-icons.mjs';
 import { bundleGraphPlugin } from '../../scripts/build/bundle-graph.mjs';
+import { bootManifestPlugin } from '../../scripts/build/boot-manifest.mjs';
 import { bareBaseRedirectPlugin, devHmrResiliencePlugin, devRuntimeConfigPlugin } from '../../scripts/dev/dev-base-redirect.mjs';
 import { compactLocaleCatalogsPlugin } from '../../scripts/build/compact-locales.mjs';
 
@@ -31,6 +32,7 @@ export default defineConfig(({ command }) => ({
     tailwindcss(),
     react(),
     bundleGraphPlugin(repoRoot),
+    bootManifestPlugin(repoRoot),
     bareBaseRedirectPlugin(),
     devHmrResiliencePlugin(),
     devRuntimeConfigPlugin(devBasePath),
@@ -113,6 +115,10 @@ export default defineConfig(({ command }) => ({
     rollupOptions: {
       maxParallelFileOps: MAX_PARALLEL_FILE_OPS,
       output: {
+        // Merge tiny shared micro-chunks (<20 KiB) while pinning heavy lazy runtimes to
+        // dedicated chunks so cold boots collapse from 88 JS requests down to ~15 without
+        // bloating startup JS or violating loading boundaries.
+        experimentalMinChunkSize: 20_000,
         manualChunks: (id, { getModuleInfo }) => {
           // Vite's shared preload helper is called by every `React.lazy` route, so
           // wherever it lands becomes an eager dependency of the entry. Left to
@@ -140,17 +146,31 @@ export default defineConfig(({ command }) => ({
           )) {
             return 'workspace-icons';
           }
+          // Keep react-dom/server (used only by lazy conversation HTML export) out of eager startup vendor-react.
           if (
             id.includes('commonjsHelpers') ||
-            /^\/node_modules\/(?:react|react-dom|react-is|react-router|react-router-dom|scheduler|use-sync-external-store|clsx|tailwind-merge)\//.test(resolvedPkgPath)
+            (/^\/node_modules\/(?:react|react-dom|react-is|react-router|react-router-dom|scheduler|use-sync-external-store|clsx|tailwind-merge)\//.test(resolvedPkgPath) &&
+              !resolvedPkgPath.includes('react-dom-server') &&
+              !resolvedPkgPath.includes('/server.'))
           ) {
             return 'vendor-react';
           }
           if (
             /^\/node_modules\/(?:@base-ui\/utils|@floating-ui\/[^/]+|tabbable)\//.test(resolvedPkgPath) ||
-            /^\/node_modules\/@base-ui\/react\/(?:internals|utils|merge-props|floating-ui-react|use-render|toast|tooltip|alert-dialog|dialog|popover|menu|checkbox|direction-provider|csp-provider)\//.test(resolvedPkgPath)
+            (/^\/node_modules\/@base-ui\/react\//.test(resolvedPkgPath) && !resolvedPkgPath.includes('/combobox/'))
           ) {
             return 'vendor-ui';
+          }
+          // Consolidate lazy runtime libraries (motion, drag-and-drop, syntax highlighting) so
+          // route transitions avoid micro-chunk waterfalls while keeping startup JS lean.
+          if (/^\/node_modules\/(?:framer-motion|motion-dom|motion-utils)\//.test(resolvedPkgPath)) {
+            return 'vendor-motion';
+          }
+          if (/^\/node_modules\/@dnd-kit\//.test(resolvedPkgPath)) {
+            return 'vendor-dnd';
+          }
+          if (/^\/node_modules\/(?:highlight\.js|lowlight)\//.test(resolvedPkgPath)) {
+            return 'vendor-highlight';
           }
           // Let shared UI and icon modules follow their consumers. A package-wide chunk
           // promotes route-only controls and the Agent's icon catalog into every startup.

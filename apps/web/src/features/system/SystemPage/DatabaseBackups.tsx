@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, apiErrorCode } from '../../../shared/api/client';
+import { useIsRoutePollingActive } from '../../../shared/performance/routeContract';
 import { AppDrawer } from '../../../shared/components/common/AppDrawer';
 import { AppModal } from '../../../shared/components/common/AppModal';
 import { ToolButton } from '../../../shared/components/common/ToolButton';
@@ -43,17 +44,20 @@ export function DatabaseBackups() {
   // Which way the last move went, so a sub-page arrives from the side its back arrow points away
   // from. Unset until the first move: the drawer's own entrance is the panel's arrival.
   const [direction, setDirection] = useState<'forward' | 'back' | undefined>();
+  const isPollingActive = useIsRoutePollingActive();
   const automation = useQuery({
     queryKey: AUTOMATION_KEY,
     queryFn: () => api.getDatabaseBackupAutomation(),
-    refetchInterval: isOpen ? 5000 : false,
+    subscribed: isPollingActive,
+    refetchInterval: isPollingActive && isOpen ? 5000 : false,
   });
   const jobsQuery = useQuery({
     queryKey: JOBS_KEY,
     queryFn: () => api.getDatabaseBackups(),
     enabled: isOpen,
+    subscribed: isPollingActive,
     refetchInterval: (current) =>
-      current.state.data?.items.some((job) => RUNNING_STATES.has(job.state)) ? 1000 : false,
+      isPollingActive && current.state.data?.items.some((job) => RUNNING_STATES.has(job.state)) ? 1000 : false,
   });
   const value = automation.data;
   const jobs = jobsQuery.data?.items ?? [];

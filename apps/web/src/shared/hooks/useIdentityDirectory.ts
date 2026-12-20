@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { DEFAULT_SWR_STALE_TIME_MS, QUERY_KEYS } from '../api/queryKeys';
@@ -235,17 +235,15 @@ function shouldRevalidateIdentityOnReturn(
 export function useIdentityDirectoryQuery(isEnabled = true) {
   const isRouteActive = useIsRouteActive();
   const isPollingActive = useIsRoutePollingActive();
-  const hasMountedRef = useRef(false);
-  useEffect(() => {
-    hasMountedRef.current = true;
-  }, []);
   return useQuery({
     queryKey: QUERY_KEYS.identityDirectory,
     queryFn: ({ signal }) => api.getIdentityDirectory({ signal }),
     enabled: isEnabled,
-    staleTime: 0,
+    // Keep identity directory warm across staggered panel mounts and route switches;
+    // SSE `state_sync` invalidates immediately on any provider, credential, or plugin change.
+    staleTime: DEFAULT_SWR_STALE_TIME_MS,
     subscribed: isPollingActive,
-    refetchOnMount: hasMountedRef.current ? shouldRevalidateIdentityOnReturn : true,
+    refetchOnMount: shouldRevalidateIdentityOnReturn,
     refetchOnWindowFocus: isRouteActive && isPollingActive,
     refetchOnReconnect: isPollingActive,
     meta: { silent: true },

@@ -162,7 +162,9 @@ func (cache *assetGzipCache) compressAsset(name string, data []byte) []byte {
 	}
 	return cache.getOrCompressAsset(name, func() []byte {
 		var output bytes.Buffer
-		writer, _ := gzip.NewWriterLevel(&output, gzip.BestSpeed)
+		// Embedded assets are compressed at most once per process lifetime and cached in RAM,
+		// so DefaultCompression (~15-25% smaller wire size than BestSpeed) pays off on every boot.
+		writer, _ := gzip.NewWriterLevel(&output, gzip.DefaultCompression)
 		_, _ = writer.Write(data)
 		_ = writer.Close()
 		compressed := output.Bytes()
@@ -171,6 +173,26 @@ func (cache *assetGzipCache) compressAsset(name string, data []byte) []byte {
 		}
 		return compressed
 	})
+}
+
+func writeMaybeGzipHTML(writer http.ResponseWriter, request *http.Request, html string) {
+	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+	writer.Header().Set("Cache-Control", "no-store")
+	varyAcceptEncoding(writer.Header())
+	if request.Method == http.MethodHead {
+		return
+	}
+	if len(html) >= 1024 && acceptsGzip(request.Header) {
+		gz := jsonGzipWriters.Get().(*gzip.Writer)
+		gz.Reset(writer)
+		writer.Header().Set("Content-Encoding", "gzip")
+		_, _ = io.WriteString(gz, html)
+		_ = gz.Close()
+		gz.Reset(io.Discard)
+		jsonGzipWriters.Put(gz)
+		return
+	}
+	_, _ = io.WriteString(writer, html)
 }
 
 func (cache *assetGzipCache) getOrCompressAsset(name string, compress func() []byte) []byte {

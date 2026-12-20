@@ -897,7 +897,7 @@ func (r *Repository) LoadCapacityCycles(ctx context.Context, authIndex string) (
 	if r == nil || r.SQL() == nil {
 		return nil, errors.New("repository is not initialized")
 	}
-	cycles, err := queryCapacityCycles(ctx, r.SQL(), strings.TrimSpace(authIndex), "", -1)
+	cycles, err := queryCapacityCycles(ctx, r.ReadSQL(), strings.TrimSpace(authIndex), "", -1)
 	if err != nil {
 		return nil, err
 	}
@@ -935,16 +935,15 @@ func (r *Repository) LoadCapacityCyclesBatch(ctx context.Context, authIndexes []
 	const chunkSize = 500
 	for start := 0; start < len(validIndexes); start += chunkSize {
 		chunk := validIndexes[start:min(start+chunkSize, len(validIndexes))]
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
-		args := make([]any, len(chunk))
-		for i, authIndex := range chunk {
-			args[i] = authIndex
+		chunkJSON, err := json.Marshal(chunk)
+		if err != nil {
+			return nil, fmt.Errorf("marshal batch capacity auth indexes: %w", err)
 		}
-		rows, err := r.SQL().QueryContext(ctx, fmt.Sprintf(`
+		rows, err := r.ReadSQL().QueryContext(ctx, `
 			SELECT auth_index, window_key, cycle_reset_at_ms, period_hours, plan_type, plan_tier, points_json
 			FROM quota_capacity_cycles
-			WHERE auth_index IN (%s)
-			ORDER BY auth_index, window_key, cycle_reset_at_ms DESC`, placeholders), args...)
+			WHERE auth_index IN (SELECT value FROM json_each(?))
+			ORDER BY auth_index, window_key, cycle_reset_at_ms DESC`, string(chunkJSON))
 		if err != nil {
 			return nil, fmt.Errorf("query batch capacity cycles: %w", err)
 		}

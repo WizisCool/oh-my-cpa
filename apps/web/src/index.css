@@ -2199,7 +2199,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.app-menu-frame { position: relative; }
+.app-menu-frame { position: relative; contain: layout style; }
 .app-menu-frame > .app-menu { position: relative; }
 .app-menu-highlight {
   position: absolute;
@@ -2311,8 +2311,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
     content-visibility: hidden;
     position: absolute;
     inset: 0 0 auto 0;
-    height: 0;
-    overflow: hidden;
+    width: 100%;
     pointer-events: none;
   }
 }
@@ -2521,8 +2520,18 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .route-transition {
   animation: route-enter var(--motion-slow) var(--ease-out) backwards;
 }
+/* Cached hot views flip instantaneously without replaying a transform animation that forces
+   full-layer re-rasterization across complex dashboards and tables. */
+.route-cached-view {
+  animation: none;
+}
 .route-cached-view.is-inactive {
   animation: none;
+}
+/* Defer layout and paint of below-the-fold OMC settings groups until scrolled near the viewport. */
+.omc-settings-group:nth-of-type(n + 3) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 260px;
 }
 .data-table,
 .responsive-list {

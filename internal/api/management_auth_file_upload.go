@@ -109,6 +109,9 @@ func (h *Handler) uploadManagementAuthFiles(writer http.ResponseWriter, request 
 		return
 	}
 	if _, err := client.UploadAuthFile(request.Context(), name, data); err != nil {
+		// An ambiguous upstream error can still follow a stored upload, so invalidate
+		// both short-lived read caches and the coordinator projection.
+		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 		writeCPAFacadeError(writer, err)
 		return
 	}
@@ -179,6 +182,8 @@ func (h *Handler) handleUploadResults(writer http.ResponseWriter, ctx context.Co
 			h.pricing.NotifyModelsChanged()
 		}
 		h.requestModelSquareProvenanceRefresh()
+		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
+	} else if len(prepared) > 0 {
 		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 	}
 	if len(failed) > 0 {

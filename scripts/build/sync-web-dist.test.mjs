@@ -160,7 +160,7 @@ for (const base of ['/', '/omc/']) {
       write('apps/web/index.html', '<!doctype html><title>Asset fixture</title>');
       write('apps/web/src/generated/lobeIconCatalog.json', '[{"id":"Codex","hasColor":true}]');
       fs.copyFileSync(path.join(root, 'apps/web/vite.config.ts'), path.join(sandbox, 'apps/web/vite.config.ts'));
-      for (const file of ['dev/api-target.mjs', 'build/sync-lobe-icons.mjs', 'build/bundle-graph.mjs', 'dev/dev-base-redirect.mjs', 'build/compact-locales.mjs']) {
+      for (const file of ['dev/api-target.mjs', 'build/sync-lobe-icons.mjs', 'build/bundle-graph.mjs', 'build/boot-manifest.mjs', 'dev/dev-base-redirect.mjs', 'build/compact-locales.mjs']) {
         const dest = path.join(sandbox, 'scripts', file);
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         fs.copyFileSync(path.join(root, 'scripts', file), dest);

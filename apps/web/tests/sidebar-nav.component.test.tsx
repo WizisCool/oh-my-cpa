@@ -1,12 +1,12 @@
 import React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useBlocker, useNavigate, useSearchParams } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { installOmcApi, json, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 import { AppLayout } from '../src/shared/components/common/AppLayout';
 import { HeaderNav } from '../src/shared/components/common/HeaderNav';
-import { useIsRouteActive } from '../src/shared/performance/routeContract';
+import { useIsRouteActive, useIsRouteCommittedActive } from '../src/shared/performance/routeContract';
 import { consoleRouteRegistry } from '../src/routePreload';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import { SidebarNavSettings } from '../src/features/settings/components/SidebarNavSettings';
@@ -434,6 +434,140 @@ describe('hot route slot caching and security boundary', () => {
     // Verify frozen router context inside cached slot still navigates cleanly.
     fireEvent.click(screen.getByRole('button', { name: 'Drill down' }));
     await screen.findByTestId('fake-events');
+  });
+
+  it('clears sidebar intended selection when cancelling a blocked departure to a hot-mounted route', async () => {
+    vi.spyOn(consoleRouteRegistry, 'scheduleIdlePrewarm').mockReturnValue(() => undefined);
+    vi.spyOn(consoleRouteRegistry, 'preloadChunk').mockResolvedValue(undefined);
+    vi.spyOn(consoleRouteRegistry, 'warmIntent').mockImplementation(() => undefined);
+    api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
+    api.on('GET', '/management/system/updates', () => ({ omc_version: { state: 'unchecked' }, cpa_version: { state: 'unchecked' } }));
+
+    let blockerReady = false;
+    function FakeRoutingBlocker() {
+      const blocker = useBlocker(({ currentLocation, nextLocation }) => (
+        currentLocation.pathname !== nextLocation.pathname
+      ));
+      React.useEffect(() => {
+        blockerReady = true;
+      }, [blocker]);
+      return (
+        <div data-testid="fake-routing">
+          {blocker.state === 'blocked' && (
+            <button type="button" onClick={() => blocker.reset()}>Cancel Leave</button>
+          )}
+        </div>
+      );
+    }
+
+    const router = createMemoryRouter(
+      [
+        {
+          element: <AppLayout />,
+          children: [
+            { path: '/dashboard', element: <div data-testid="fake-dashboard-hot">Dashboard</div> },
+            { path: '/routing', element: <FakeRoutingBlocker /> },
+          ],
+        },
+      ],
+      { initialEntries: ['/dashboard'] },
+    );
+
+    const surface = renderWithOmc(
+      <ThemeProvider>
+        <RouterProvider router={router} />
+      </ThemeProvider>,
+    );
+
+    await screen.findByTestId('fake-dashboard-hot');
+    fireEvent.click(surface.container.querySelector<HTMLElement>('[data-route-path="/routing"]')!);
+    await screen.findByTestId('fake-routing');
+
+    const routingItem = surface.container.querySelector<HTMLElement>('[data-route-path="/routing"]')!;
+    const dashboardItem = surface.container.querySelector<HTMLElement>('[data-route-path="/dashboard"]')!;
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/routing');
+      expect(routingItem.getAttribute('aria-current')).toBe('page');
+      expect(blockerReady).toBe(true);
+    });
+    // Allow useBlocker's second effect (setBlockerKey -> router.getBlocker) to commit.
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    });
+
+    // Click hot-mounted /dashboard: useBlocker intercepts departure and keeps intended selection
+    // while confirmation is pending; cancelling resets the blocker and restores /routing selection.
+    fireEvent.click(dashboardItem);
+    const cancelBtn = await screen.findByRole('button', { name: 'Cancel Leave' });
+    expect(dashboardItem.getAttribute('aria-current')).toBe('page');
+    fireEvent.click(cancelBtn);
+
+    await waitFor(() => {
+      expect(routingItem.getAttribute('aria-current')).toBe('page');
+      expect(dashboardItem.getAttribute('aria-current')).toBeNull();
+    });
+  });
+
+  it('disposes credential-dialog state synchronously on committed departure even across a rapid round trip before rAF', async () => {
+    vi.spyOn(consoleRouteRegistry, 'scheduleIdlePrewarm').mockReturnValue(() => undefined);
+    vi.spyOn(consoleRouteRegistry, 'preloadChunk').mockResolvedValue(undefined);
+    vi.spyOn(consoleRouteRegistry, 'warmIntent').mockImplementation(() => undefined);
+    api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
+    api.on('GET', '/management/system/updates', () => ({ omc_version: { state: 'unchecked' }, cpa_version: { state: 'unchecked' } }));
+
+    function FakeOAuthDialogs() {
+      const isCommittedActive = useIsRouteCommittedActive();
+      const [isUploadOpen, setIsUploadOpen] = React.useState(false);
+      React.useLayoutEffect(() => {
+        if (!isCommittedActive) setIsUploadOpen(false);
+      }, [isCommittedActive]);
+      return (
+        <div data-testid="fake-oauth" data-upload-open={String(isUploadOpen)}>
+          <button type="button" onClick={() => setIsUploadOpen(true)}>Open Upload</button>
+          {isCommittedActive && isUploadOpen && <div data-testid="oauth-upload-dialog">Upload Draft</div>}
+        </div>
+      );
+    }
+
+    const router = createMemoryRouter(
+      [
+        {
+          element: <AppLayout />,
+          children: [
+            { path: '/oauth-management', element: <FakeOAuthDialogs /> },
+            { path: '/dashboard', element: <div data-testid="fake-dash">Dash</div> },
+          ],
+        },
+      ],
+      { initialEntries: ['/oauth-management'] },
+    );
+
+    renderWithOmc(
+      <ThemeProvider>
+        <RouterProvider router={router} />
+      </ThemeProvider>,
+    );
+
+    await screen.findByTestId('fake-oauth');
+    fireEvent.click(screen.getByRole('button', { name: 'Open Upload' }));
+    expect(screen.getByTestId('oauth-upload-dialog')).toBeTruthy();
+
+    // Freeze requestAnimationFrame so deferred RouteActivityContext transitions cannot fire,
+    // then leave /oauth-management and immediately return in the same tick.
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+    try {
+      await act(async () => {
+        await router.navigate('/dashboard');
+      });
+      expect(screen.queryByTestId('oauth-upload-dialog')).toBeNull();
+      await act(async () => {
+        await router.navigate('/oauth-management');
+      });
+      expect(screen.queryByTestId('oauth-upload-dialog')).toBeNull();
+      expect(screen.getByTestId('fake-oauth').getAttribute('data-upload-open')).toBe('false');
+    } finally {
+      rafSpy.mockRestore();
+    }
   });
 });
 

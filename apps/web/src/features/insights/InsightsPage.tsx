@@ -195,7 +195,7 @@ export const InsightsPage: React.FC = () => {
     queryFn: () => api.getInsightsCube(cubeQueryString),
     enabled: isRangeReady,
     placeholderData: keepPreviousData,
-    staleTime: 15_000,
+    staleTime: 60_000,
     refetchOnWindowFocus: isPollingActive,
     refetchInterval: (query) => (isPollingActive ? insightsPollInterval(query.state.data?.window) : false),
   });
@@ -247,7 +247,7 @@ export const InsightsPage: React.FC = () => {
     queryKey: ['insights-cube', allClientsCubeString],
     queryFn: () => api.getInsightsCube(allClientsCubeString),
     enabled: isRangeReady && needsAllClientsCube,
-    staleTime: 15_000,
+    staleTime: 60_000,
     refetchOnWindowFocus: isPollingActive,
     refetchInterval: (query) => (isPollingActive ? insightsPollInterval(query.state.data?.window) : false),
   });

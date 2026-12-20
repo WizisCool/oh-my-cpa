@@ -10196,6 +10196,14 @@
           "Routing"
         ],
         "summary": "Get routing board",
+        "parameters": [
+          {
+            "type": "boolean",
+            "description": "Bypass projected state cache and read routing board directly from CPA",
+            "name": "fresh",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",

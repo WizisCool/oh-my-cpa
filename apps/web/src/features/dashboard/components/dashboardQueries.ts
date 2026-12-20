@@ -14,7 +14,7 @@ export const TOKEN_HEATMAP_QUERY_KEY = 'dashboard-token-heatmap';
 export const dashboardWindowSwr = defineSwrQuery<string, DashboardResponse>({
   scope: 'dashboard',
   tags: ['usage', 'dashboard'],
-  staleTime: 15_000,
+  staleTime: 60_000,
   key: (query) => ['dashboard', query] as const,
   fetcher: (query) => api.getDashboard(query),
 });
@@ -27,7 +27,7 @@ export const dashboardWindowSwr = defineSwrQuery<string, DashboardResponse>({
 export const dashboardTailSwr = defineSwrQuery<string, DashboardTailResponse>({
   scope: 'dashboard-tail',
   tags: ['usage', 'dashboard'],
-  staleTime: 5_000,
+  staleTime: 30_000,
   placeholderStrategy: 'sameScope',
   silent: true,
   key: (query) => ['dashboard-tail', query] as const,
@@ -58,7 +58,7 @@ export const dashboardHeatmapSwr = defineSwrQuery<string, DashboardTokenHeatmap>
 export const managementOverviewSwr = defineSwrQuery<void, ManagementOverview>({
   scope: 'management-overview',
   tags: ['dashboard'],
-  staleTime: 15_000,
+  staleTime: 60_000,
   silent: true,
   key: () => ['management-overview'] as const,
   fetcher: () => api.getManagementOverview(),

@@ -10,6 +10,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/discovery"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/release"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
@@ -388,5 +390,165 @@ func TestInjectRuntimeConfigMarksTheDemo(t *testing.T) {
 	}
 	if !strings.Contains(output, `"basePath":""`) {
 		t.Fatalf("the demo serves at the site root: %s", output)
+	}
+}
+
+type bootstrapTestRelease struct {
+	ReleaseManager
+	blockCh chan struct{}
+	entered chan struct{}
+	done    chan struct{}
+	wg      sync.WaitGroup
+	count   int64
+}
+
+func (r *bootstrapTestRelease) Status(context.Context, string, string) (release.ProductStatus, error) {
+	return release.ProductStatus{}, nil
+}
+
+func (r *bootstrapTestRelease) Stargazers(context.Context, bool) (int64, bool) {
+	r.wg.Add(1)
+	defer r.wg.Done()
+	if r.entered != nil {
+		select {
+		case r.entered <- struct{}{}:
+		default:
+		}
+	}
+	if r.blockCh != nil {
+		<-r.blockCh
+	}
+	if r.done != nil {
+		select {
+		case r.done <- struct{}{}:
+		default:
+		}
+	}
+	return r.count, true
+}
+
+func TestSPABootstrapDeadlineAndNormalCompletion(t *testing.T) {
+	t.Parallel()
+
+	// 1. Normal completion control: authenticated HTML embeds completed preferences + repository stars.
+	normalHandler := testHandler(t, "/omc")
+	normalHandler.release = &bootstrapTestRelease{count: 42}
+	normalServer := httptest.NewServer(normalHandler.Router())
+	defer normalServer.Close()
+	normalClient := signedInClient(t, normalServer.URL+"/omc/api/auth/login", "management-secret")
+
+	resp, err := normalClient.Get(normalServer.URL + "/omc/dashboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("normal bootstrap status = %d, want 200", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("normal bootstrap Cache-Control = %q, want no-store", got)
+	}
+	html := string(body)
+	if !strings.Contains(html, "window.__OMCPA_BOOTSTRAP__") || !strings.Contains(html, `"stargazers_count":42`) || !strings.Contains(html, `"preferences"`) {
+		t.Fatalf("normal bootstrap missing expected embedded DTO fields: %.1024s", html)
+	}
+
+	// 2. Blocked Stargazers worker: HTML returns within spaBootstrapTimeout before release,
+	// includes completed fields, and late worker exit cannot mutate the returned snapshot.
+	blockCh := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseWorker := func() { releaseOnce.Do(func() { close(blockCh) }) }
+
+	stub := &bootstrapTestRelease{
+		blockCh: blockCh,
+		entered: make(chan struct{}, 4),
+		count:   999,
+	}
+	timeoutHandler := testHandler(t, "/omc")
+	timeoutHandler.release = stub
+	timeoutServer := httptest.NewServer(timeoutHandler.Router())
+	// Release the blocked worker BEFORE timeoutServer.Close() runs in LIFO defer order
+	// so server shutdown cannot hang on an in-flight handler if a timeout assertion fails.
+	defer timeoutServer.Close()
+	defer releaseWorker()
+	timeoutClient := signedInClient(t, timeoutServer.URL+"/omc/api/auth/login", "management-secret")
+
+	reqCtx, cancelReq := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelReq()
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, timeoutServer.URL+"/omc/dashboard", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	resp, err = timeoutClient.Do(httpReq)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("GET /omc/dashboard failed or exceeded independent 3s timeout: %v", err)
+	}
+	body, err = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("timeout bootstrap status = %d, want 200", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("timeout bootstrap Cache-Control = %q, want no-store", got)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("authenticated HTML waited past bootstrap deadline: %v", elapsed)
+	}
+	timeoutHTML := string(body)
+	if !strings.Contains(timeoutHTML, "window.__OMCPA_BOOTSTRAP__") || !strings.Contains(timeoutHTML, `"preferences"`) || !strings.Contains(timeoutHTML, `"updates"`) {
+		t.Fatalf("timeout bootstrap missing completed fields: %.1024s", timeoutHTML)
+	}
+	if strings.Contains(timeoutHTML, `"stargazers_count":999`) {
+		t.Fatalf("blocked worker should not have populated stargazers_count before release")
+	}
+
+	// Also verify buildSPABootstrap directly returns an immutable snapshot within an
+	// independent deadline when the late worker is blocked.
+	req := httptest.NewRequest(http.MethodGet, "/omc/dashboard", nil)
+	for _, c := range timeoutClient.Jar.Cookies(resp.Request.URL) {
+		req.AddCookie(c)
+	}
+	snapCh := make(chan *spaBootstrapPayload, 1)
+	go func() {
+		snapCh <- timeoutHandler.buildSPABootstrap(req, "/dashboard")
+	}()
+	var snap *spaBootstrapPayload
+	select {
+	case snap = <-snapCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("buildSPABootstrap waited past independent 3s deadline on blocked worker")
+	}
+	if snap == nil || snap.Preferences == nil || snap.Repository != nil {
+		t.Fatalf("expected frozen snapshot with preferences and nil repository, got %+v", snap)
+	}
+	for range 2 {
+		select {
+		case <-stub.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("blocked stargazer worker did not enter")
+		}
+	}
+	releaseWorker()
+	workersDone := make(chan struct{})
+	go func() {
+		stub.wg.Wait()
+		close(workersDone)
+	}()
+	select {
+	case <-workersDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("blocked stargazer workers did not exit after release")
+	}
+	if snap.Repository != nil {
+		t.Fatalf("late worker mutated returned bootstrap snapshot: %+v", snap.Repository)
 	}
 }

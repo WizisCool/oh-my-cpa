@@ -260,9 +260,11 @@ export const RoutingPanel = React.memo(function RoutingPanel() {
   }, [routing.isFetching, notifySettled]);
 
   const [arrivals, setArrivals] = React.useState<RoutingArrivals>(NO_ARRIVALS);
-  // Ignore any prior mount's incremental `RoutingRead` when no matching folded window survived in cache.
+  // Ignore any prior mount's incremental `RoutingRead` when no matching folded window survived in cache,
+  // while immediately adopting a prefetched full window (`after === undefined`).
+  const initialRead = queryClient.getQueryData<RoutingRead>(ROUTING_FETCH_QUERY_KEY);
   const foldedRef = React.useRef<RoutingRead | undefined>(
-    cachedWindow ? undefined : queryClient.getQueryData<RoutingRead>(ROUTING_FETCH_QUERY_KEY),
+    !cachedWindow && initialRead?.after !== undefined ? initialRead : undefined,
   );
   const read = routing.data;
 

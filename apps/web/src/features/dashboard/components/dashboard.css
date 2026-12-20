@@ -438,7 +438,8 @@
 /* ── dashboard activity & credential health ───────────────────────────────── */
 /* Both panels stretch to the row's height and lay their content out as a column, so whichever
    is shorter spends the difference above its footer instead of ending early. */
-.heatmap-panel, .credential-quota-panel { margin-bottom: 0; min-width: 0; }
+.heatmap-panel, .credential-quota-panel { margin-bottom: 0; min-width: 0; content-visibility: auto; contain-intrinsic-size: auto none auto 290px; }
+.dashboard-providers-section { content-visibility: auto; contain-intrinsic-size: auto none auto 320px; }
 .heatmap-inner, .quota-inner {
   min-width: 0;
   display: flex;

@@ -4,6 +4,7 @@ import type { NavigateOptions, To } from 'react-router-dom';
 import type { RouteLoadingBody } from '../components/common/PageLoading';
 import { bindSchedulerTransitionReader, sharedFrameScheduler } from './frameScheduler';
 import { bindResizeHubTransitionSource } from './resizeObserverHub';
+import { runWithLowFetchPriority } from '../api/client';
 
 export type RoutePriority = 'critical' | 'high' | 'normal';
 export type RouteTransitionMode = 'concurrent' | 'immediate';
@@ -13,6 +14,8 @@ export interface RoutePrefetchContext {
   readonly pathname: string;
   readonly search?: string;
   readonly timeZone: string;
+  /** True when triggered speculatively (hover/focus/idle) rather than for the active landing route. */
+  readonly isSpeculative?: boolean;
 }
 
 export interface RouteDescriptor {
@@ -37,6 +40,8 @@ export interface RouteDescriptor {
 export interface RouteRegistryOptions {
   /** Cooldown window in ms preventing repeated intent prefetches on pointer sweep. Defaults to `2500`. */
   readonly intentCooldownMs?: number;
+  /** Quiet delay in ms before starting speculative idle prewarming so cold boot settles first. */
+  readonly idleInitialDelayMs?: number;
   readonly now?: () => number;
   readonly scheduleIdle?: (callback: () => void) => () => void;
   readonly isVisible?: () => boolean;
@@ -52,9 +57,19 @@ export interface RouteRegistry {
   readonly descriptors: readonly RouteDescriptor[];
   resolve: (pathname: string) => RouteDescriptor | undefined;
   preloadChunk: (pathname: string) => Promise<void>;
+  /** Synchronously reports whether the resolved route's JS chunk has already finished loading. */
+  isChunkLoaded: (pathname: string) => boolean;
+  /** Marks a route's chunk as loaded (e.g. once it has mounted through the router). */
+  markChunkLoaded: (pathname: string) => void;
   warmIntent: (pathname: string, context?: RoutePrefetchContext) => void;
-  /** Progressively prewarms `critical` and `high` route chunks during browser idle periods. */
-  scheduleIdlePrewarm: (excludePath?: string) => () => void;
+  /**
+   * Progressively prewarms `critical` and `high` route chunks during browser idle periods,
+   * and when `prefetchContext` is supplied, follows with low-priority read-only data warming.
+   */
+  scheduleIdlePrewarm: (
+    excludePath?: string,
+    prefetchContext?: Omit<RoutePrefetchContext, 'pathname' | 'isSpeculative'>,
+  ) => () => void;
   resetCooldowns: () => void;
 }
 
@@ -92,7 +107,7 @@ function defaultCanIdlePrewarm(): boolean {
     };
     if (nav.connection?.saveData) return false;
     if (nav.connection?.effectiveType === '2g' || nav.connection?.effectiveType === 'slow-2g') return false;
-    if (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 4) return false;
+    if (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 2) return false;
   }
   return true;
 }
@@ -106,6 +121,9 @@ export function createRouteRegistry(
   options: RouteRegistryOptions = {},
 ): RouteRegistry {
   const intentCooldownMs = options.intentCooldownMs ?? 2500;
+  // Delay speculative idle warming in real browsers so cold boot and landing-route fetches
+  // never compete with background chunk downloads; unit tests supplying custom `scheduleIdle` run immediately.
+  const idleInitialDelayMs = options.idleInitialDelayMs ?? (options.scheduleIdle ? 0 : 2500);
   const now = options.now ?? (() => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
   const scheduleIdle = options.scheduleIdle ?? defaultScheduleIdle;
   const isVisible = options.isVisible ?? (() => typeof document === 'undefined' || document.visibilityState === 'visible');
@@ -120,6 +138,7 @@ export function createRouteRegistry(
   prefixList.sort((left, right) => right.path.length - left.path.length);
 
   const lastIntentAt = new Map<string, number>();
+  const loadedChunks = new Set<string>();
 
   const resolve = (rawPath: string): RouteDescriptor | undefined => {
     const pathname = normalizePathname(rawPath);
@@ -128,53 +147,100 @@ export function createRouteRegistry(
     return prefixList.find((entry) => pathname === entry.path || pathname.startsWith(entry.path));
   };
 
+  const loadDescriptorChunk = async (descriptor: RouteDescriptor): Promise<void> => {
+    try {
+      await descriptor.preloadChunk();
+      loadedChunks.add(descriptor.path);
+    } catch {
+      // Chunk preloads are advisory; navigation error boundaries handle real load failures.
+    }
+  };
+
   const preloadChunk = async (rawPath: string): Promise<void> => {
     const descriptor = resolve(rawPath);
     if (!descriptor) return;
-    await descriptor.preloadChunk().catch(() => undefined);
+    await loadDescriptorChunk(descriptor);
+  };
+
+  const isChunkLoaded = (rawPath: string): boolean => {
+    const descriptor = resolve(rawPath);
+    return descriptor ? loadedChunks.has(descriptor.path) : false;
+  };
+
+  const markChunkLoaded = (rawPath: string): void => {
+    const descriptor = resolve(rawPath);
+    if (descriptor) loadedChunks.add(descriptor.path);
+  };
+
+  const runPrefetchData = (descriptor: RouteDescriptor, rawPath: string, context: RoutePrefetchContext): Promise<void> => {
+    if (!descriptor.prefetchData) return Promise.resolve();
+    const key = `${descriptor.path}:${normalizePathname(rawPath)}`;
+    const current = now();
+    const previous = lastIntentAt.get(key);
+    if (previous !== undefined && current - previous < intentCooldownMs) return Promise.resolve();
+    lastIntentAt.set(key, current);
+    const invoke = () => descriptor.prefetchData!(context);
+    try {
+      const result = context.isSpeculative ? runWithLowFetchPriority(invoke) : invoke();
+      return Promise.resolve(result).then(() => undefined, () => undefined);
+    } catch {
+      // Prefetch hints are strictly advisory and must never disrupt navigation.
+      return Promise.resolve();
+    }
   };
 
   return {
     descriptors,
     resolve,
     preloadChunk,
+    isChunkLoaded,
+    markChunkLoaded,
     warmIntent(rawPath, context) {
       const descriptor = resolve(rawPath);
       if (!descriptor) return;
-      void descriptor.preloadChunk().catch(() => undefined);
+      void loadDescriptorChunk(descriptor);
       if (!context || !descriptor.prefetchData) return;
-      const key = `${descriptor.path}:${normalizePathname(rawPath)}`;
-      const current = now();
-      const previous = lastIntentAt.get(key);
-      if (previous !== undefined && current - previous < intentCooldownMs) return;
-      lastIntentAt.set(key, current);
-      try {
-        void Promise.resolve(descriptor.prefetchData(context)).catch(() => undefined);
-      } catch {
-        // Prefetch hints are strictly advisory and must never disrupt navigation.
-      }
+      void runPrefetchData(descriptor, rawPath, context);
     },
-    scheduleIdlePrewarm(excludePath) {
+    scheduleIdlePrewarm(excludePath, prefetchContext) {
       if (!canIdlePrewarm()) return () => undefined;
       const skipped = excludePath ? normalizePathname(excludePath) : undefined;
       const ordered = [
-        ...descriptors.filter((d) => d.priority === 'critical' && d.path !== skipped),
-        ...descriptors.filter((d) => d.priority === 'high' && d.path !== skipped),
+        ...descriptors.filter((d) => d.priority === 'critical' && d.path !== skipped && !loadedChunks.has(d.path)),
+        ...descriptors.filter((d) => d.priority === 'high' && d.path !== skipped && !loadedChunks.has(d.path)),
       ];
-      if (ordered.length === 0) return () => undefined;
+      // Restrict idle background data warming to the top 3 adjacent read-only workspaces;
+      // all remaining routes warm data on pointer hover/down/focus so we never flood the network.
+      const IDLE_DATA_ROUTES = new Set(['/usage/events', '/oauth-management', '/insights']);
+      const dataQueue = prefetchContext
+        ? descriptors.filter((d) => d.path !== skipped && IDLE_DATA_ROUTES.has(d.path) && typeof d.prefetchData === 'function')
+        : [];
+      if (ordered.length === 0 && dataQueue.length === 0) return () => undefined;
 
-      let index = 0;
+      let chunkIndex = 0;
+      let dataIndex = 0;
       let cancelled = false;
+      let delayTimer: ReturnType<typeof setTimeout> | undefined;
       let cancelCurrent: (() => void) | undefined;
 
       const cancelPending = () => {
         cancelled = true;
+        if (delayTimer !== undefined) {
+          clearTimeout(delayTimer);
+          delayTimer = undefined;
+        }
         cancelCurrent?.();
         cancelCurrent = undefined;
       };
 
       const onVisibilityOrHide = () => {
         if (!isVisible()) cancelPending();
+      };
+
+      const scheduleNext = () => {
+        if (!cancelled && isVisible() && (chunkIndex < ordered.length || dataIndex < dataQueue.length)) {
+          cancelCurrent = scheduleIdle(step);
+        }
       };
 
       const step = () => {
@@ -184,13 +250,22 @@ export function createRouteRegistry(
           cancelPending();
           return;
         }
-        const next = ordered[index++];
-        if (!next) return;
-        void next.preloadChunk().catch(() => undefined).finally(() => {
-          if (!cancelled && isVisible() && index < ordered.length) {
-            cancelCurrent = scheduleIdle(step);
-          }
-        });
+        while (chunkIndex < ordered.length && loadedChunks.has(ordered[chunkIndex]!.path)) {
+          chunkIndex += 1;
+        }
+        if (chunkIndex < ordered.length) {
+          const next = ordered[chunkIndex++]!;
+          void loadDescriptorChunk(next).finally(scheduleNext);
+          return;
+        }
+        if (prefetchContext && dataIndex < dataQueue.length) {
+          const next = dataQueue[dataIndex++]!;
+          void runPrefetchData(next, next.path, {
+            ...prefetchContext,
+            pathname: next.path,
+            isSpeculative: true,
+          }).finally(scheduleNext);
+        }
       };
 
       if (typeof document !== 'undefined') {
@@ -199,7 +274,14 @@ export function createRouteRegistry(
       if (typeof window !== 'undefined') {
         window.addEventListener('pagehide', cancelPending);
       }
-      cancelCurrent = scheduleIdle(step);
+      if (idleInitialDelayMs > 0) {
+        delayTimer = setTimeout(() => {
+          delayTimer = undefined;
+          if (!cancelled && isVisible()) cancelCurrent = scheduleIdle(step);
+        }, idleInitialDelayMs);
+      } else {
+        cancelCurrent = scheduleIdle(step);
+      }
       return () => {
         cancelPending();
         if (typeof document !== 'undefined') {
@@ -341,20 +423,47 @@ export function useTransitionNavigate(
 }
 
 /**
- * Secret-free, read-only observability routes whose DOM and chart subtrees are preserved across
- * intra-session navigations inside bounded `<React.Activity>` boundaries.
+ * Secret-free console routes whose DOM and chart subtrees are preserved across intra-session
+ * navigations inside bounded `content-visibility: hidden` route slots.
  *
- * Configuration, credential-bearing, and mount-hydrated views are intentionally excluded so
- * plaintext keys never remain in hidden DOM and form drafts always reset cleanly on exit.
+ * Routes that host secret-bearing credential editors or passphrase/token forms (`/api-keys`,
+ * `/api-connections`, `/config`, `/omc-settings`, `/plugins`, `/system`) are excluded so
+ * sensitive drafts unmount immediately on departure. Retained workspaces with credential modals
+ * (`/oauth-management`) explicitly close and unmount their overlays on route departure.
  */
-export const HOT_ACTIVITY_ROUTES: ReadonlySet<string> = new Set(['/dashboard', '/insights', '/trends']);
+export const HOT_ACTIVITY_ROUTES: ReadonlySet<string> = new Set([
+  '/dashboard',
+  '/usage/events',
+  '/insights',
+  '/trends',
+  '/ranking',
+  '/model-square',
+  '/routing',
+  '/oauth-management',
+  '/logs',
+  '/audit',
+  '/pricing',
+  '/playground',
+  '/agent',
+]);
 export const PINNED_HOT_ROUTES: ReadonlySet<string> = new Set(['/dashboard']);
+
+/**
+ * Publishes whether the enclosing route slot is currently active on the committed React Router
+ * tree (`true`) or hidden (`false`) synchronously on every route commit without waiting for the
+ * post-paint deferred visibility pass.
+ *
+ * Reserve this context for security/overlay cleanup (such as immediately unmounting portalled
+ * credential upload/import dialogs and clearing drafts on route departure) so ordinary cached
+ * observability views still avoid re-renders on the navigation paint frame.
+ */
+export const RouteCommittedActiveContext = React.createContext<boolean>(true);
 
 /**
  * Publishes whether the enclosing route container is currently visible (`true`) or cached
  * off-screen via `content-visibility: hidden` (`false`). Transitions post-paint on every route
  * switch without a debounce so rapid exit-and-return bounces still observe a clean activation
- * edge for transient draft cleanup and stale-query revalidation.
+ * edge for stale-query revalidation.
  */
 export const RouteActivityContext = React.createContext<boolean>(true);
 
@@ -364,6 +473,10 @@ export const RouteActivityContext = React.createContext<boolean>(true);
  * and re-establishing polling intervals and live streams.
  */
 export const RoutePollingContext = React.createContext<boolean>(true);
+
+export function useIsRouteCommittedActive(): boolean {
+  return React.useContext(RouteCommittedActiveContext);
+}
 
 export function useIsRouteActive(): boolean {
   return React.useContext(RouteActivityContext);
