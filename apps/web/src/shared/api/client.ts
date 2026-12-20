@@ -907,8 +907,8 @@ export const api = {
    * model to reason with, but both read the same gateway directory, so the declaration lives
    * here rather than in either page's module.
    */
-  async getModelSquare(): Promise<ModelSquareDirectory> {
-    return request<ModelSquareDirectory>('/management/model-square', { method: 'GET' });
+  async getModelSquare(signal?: AbortSignal): Promise<ModelSquareDirectory> {
+    return request<ModelSquareDirectory>('/management/model-square', { method: 'GET', signal });
   },
 
   /**
@@ -983,18 +983,18 @@ export const api = {
    * bucket, plus the comparison period's totals. The page pivots it in the browser, so its filters and
    * groupings never read again (`shared/types/insightsCube.ts`).
    */
-  async getInsightsCube(query: string): Promise<InsightsCubeResponse> {
-    return request<InsightsCubeResponse>(`/management/insights/cube?${query}`, { method: 'GET' });
+  async getInsightsCube(query: string, signal?: AbortSignal): Promise<InsightsCubeResponse> {
+    return request<InsightsCubeResponse>(`/management/insights/cube?${query}`, { method: 'GET', signal });
   },
 
   /** getInsightsRhythm reads a window's usage by local weekday and hour, narrowed by the page's filters. */
-  async getInsightsRhythm(query: string): Promise<InsightsRhythmResponse> {
-    return request<InsightsRhythmResponse>(`/management/insights/rhythm?${query}`, { method: 'GET' });
+  async getInsightsRhythm(query: string, signal?: AbortSignal): Promise<InsightsRhythmResponse> {
+    return request<InsightsRhythmResponse>(`/management/insights/rhythm?${query}`, { method: 'GET', signal });
   },
 
   /** getInsightsClients reads a window's usage by client program, narrowed like the rhythm read. */
-  async getInsightsClients(query: string): Promise<InsightsClientsResponse> {
-    return request<InsightsClientsResponse>(`/management/insights/clients?${query}`, { method: 'GET' });
+  async getInsightsClients(query: string, signal?: AbortSignal): Promise<InsightsClientsResponse> {
+    return request<InsightsClientsResponse>(`/management/insights/clients?${query}`, { method: 'GET', signal });
   },
 
   /** getTrendsQuota reads every active OAuth window's cycle burn, forecast and cycle history. */
@@ -1129,13 +1129,13 @@ export const api = {
     });
   },
 
-  async getRouting(options?: { fresh?: boolean }): Promise<RoutingBoard> {
+  async getRouting(options?: { fresh?: boolean; signal?: AbortSignal }): Promise<RoutingBoard> {
     const query = options?.fresh ? '?fresh=1' : '';
-    return request<RoutingBoard>(`/management/routing${query}`, { method: 'GET' });
+    return request<RoutingBoard>(`/management/routing${query}`, { method: 'GET', signal: options?.signal });
   },
 
-  async getRoutingModels(): Promise<RoutingModels> {
-    return request<RoutingModels>('/management/routing/models', { method: 'GET' });
+  async getRoutingModels(signal?: AbortSignal): Promise<RoutingModels> {
+    return request<RoutingModels>('/management/routing/models', { method: 'GET', signal });
   },
 
   /** Applies a routing plan prepared against `revision`; every target reports its own outcome. */
@@ -1228,13 +1228,13 @@ export const api = {
     return request<ServiceLogPage>(`/management/service-logs${query ? `?${query}` : ''}`, { method: 'GET' });
   },
 
-  async getAuditEvents(filters: AuditFilters, before?: string): Promise<AuditPage> {
+  async getAuditEvents(filters: AuditFilters, before?: string, signal?: AbortSignal): Promise<AuditPage> {
     const search = auditSearchParams(filters);
     if (before) search.set('before', before);
     search.set('limit', String(AUDIT_PAGE_SIZE));
     const data = await request<{ events?: AuditEvent[]; next_cursor?: string }>(
       `/management/audit/events?${search.toString()}`,
-      { method: 'GET' },
+      { method: 'GET', signal },
     );
     return { events: data.events ?? [], nextCursor: data.next_cursor || undefined };
   },
@@ -1243,12 +1243,12 @@ export const api = {
    * getAuditSummary counts the trail by action prefix and outcome for the filters' window and
    * search. Category and outcome are not sent: both facets are derived from the one matrix.
    */
-  async getAuditSummary(filters: AuditFilters): Promise<AuditBucket[]> {
+  async getAuditSummary(filters: AuditFilters, signal?: AbortSignal): Promise<AuditBucket[]> {
     const search = auditSearchParams({ ...filters, categories: [], outcome: 'all' });
     const query = search.toString();
     const data = await request<{ buckets?: AuditBucket[] }>(
       `/management/audit/summary${query ? `?${query}` : ''}`,
-      { method: 'GET' },
+      { method: 'GET', signal },
     );
     return data.buckets ?? [];
   },
@@ -2055,8 +2055,8 @@ export const api = {
     });
   },
 
-  async getRankingStatus(): Promise<RankingStatus> {
-    return request<RankingStatus>('/management/ranking/status', { method: 'GET' });
+  async getRankingStatus(signal?: AbortSignal): Promise<RankingStatus> {
+    return request<RankingStatus>('/management/ranking/status', { method: 'GET', signal });
   },
 
   async getRankingLeaderboard(
@@ -2065,6 +2065,7 @@ export const api = {
     refresh = false,
     limit?: number,
     offset?: number,
+    signal?: AbortSignal,
   ): Promise<RankingLeaderboardResponse> {
     const params = new URLSearchParams({ board, period });
     if (limit !== undefined && limit > 0) params.set('limit', String(limit));
@@ -2072,6 +2073,7 @@ export const api = {
     if (refresh) params.set('refresh', 'true');
     return request<RankingLeaderboardResponse>(`/management/ranking/leaderboard?${params.toString()}`, {
       method: 'GET',
+      signal,
     });
   },
 

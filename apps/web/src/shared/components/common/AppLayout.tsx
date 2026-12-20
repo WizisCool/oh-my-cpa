@@ -25,7 +25,8 @@ import { DataProgress } from './DataProgress';
 import { RouteSkeleton, SuspenseFallback, type RouteLoadingHandle } from './PageLoading';
 import { CpaUpgradeRequired } from './CpaUpgradeRequired';
 import { CpaManagementDisabled } from './CpaManagementDisabled';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { QueryClientContext, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { createRouteScopedQueryClient } from '../../utils/progressSources';
 import { api } from '../../api/client';
 import { BrandArtwork } from './BrandArtwork';
 import { AttentionDot, FlaggedMark } from './AttentionDot';
@@ -88,6 +89,7 @@ const WORKSPACE_ROUTES = new Set(['/playground', '/agent']);
 const DESKTOP_MAX_HOT_SLOTS = HOT_ACTIVITY_ROUTES.size;
 const MOBILE_MAX_HOT_SLOTS = 5;
 const MOBILE_DRAWER_PRELOAD_ROUTES = ['/usage/events', '/oauth-management', '/insights', '/routing'] as const;
+const NAV_HOVER_INTENT_MS = 100;
 
 /** A plugin page is a frame that fills the content area and scrolls inside itself. */
 function isWorkspaceRoute(pathname: string): boolean {
@@ -285,6 +287,13 @@ const HotRouteSlot = React.memo<HotRouteSlotProps>(function HotRouteSlot({
   outlet,
   routerSnapshot,
 }) {
+  const parentQueryClient = useQueryClient();
+  // Scope every query observer mounted inside this cached slot to `routeKey` with zero child
+  // re-renders so `DataProgress` immediately ignores parked off-screen routes on route switch.
+  const routeQueryClient = React.useMemo(
+    () => createRouteScopedQueryClient(parentQueryClient, routeKey),
+    [parentQueryClient, routeKey],
+  );
   return (
     <div
       data-hot-route={routeKey}
@@ -292,11 +301,13 @@ const HotRouteSlot = React.memo<HotRouteSlotProps>(function HotRouteSlot({
       inert={!SUPPORTS_CONTENT_VISIBILITY_HIDDEN && !isActive ? true : undefined}
       className={cn('route-transition', 'route-cached-view', isWorkspace && 'workspace-route', !isActive && 'is-inactive')}
     >
-      <HotRoutePollingBoundary
-        isActive={isActive}
-        outlet={outlet}
-        routerSnapshot={routerSnapshot}
-      />
+      <QueryClientContext.Provider value={routeQueryClient}>
+        <HotRoutePollingBoundary
+          isActive={isActive}
+          outlet={outlet}
+          routerSnapshot={routerSnapshot}
+        />
+      </QueryClientContext.Provider>
     </div>
   );
 });
@@ -598,6 +609,7 @@ export const AppLayout: React.FC = () => {
     queryFn: api.getPlugins,
     enabled: isCpaManageable,
     staleTime: 60_000,
+    meta: { silent: true },
   });
   const navGroups = React.useMemo(() => buildNavGroups(collectPluginPages(pluginList?.plugins)), [pluginList]);
   const navEntries = React.useMemo(() => navGroups.flatMap((group) => group.items), [navGroups]);
@@ -742,10 +754,45 @@ export const AppLayout: React.FC = () => {
     }
   }, [isMobile, isMobileNavOpen, location.pathname]);
 
-  const preloadMenuTarget = (event: React.SyntheticEvent) => {
+  const hoverPreloadTimerRef = React.useRef<number | null>(null);
+  const hoverPreloadPathRef = React.useRef<string | null>(null);
+  const cancelHoverPreload = React.useCallback(() => {
+    if (hoverPreloadTimerRef.current !== null) {
+      window.clearTimeout(hoverPreloadTimerRef.current);
+      hoverPreloadTimerRef.current = null;
+    }
+    hoverPreloadPathRef.current = null;
+  }, []);
+  React.useEffect(() => cancelHoverPreload, [cancelHoverPreload]);
+
+  const warmMenuPath = React.useCallback((path: string) => {
+    if (path === location.pathname) return;
+    warmRouteIntent(path, { queryClient, pathname: path, timeZone, isSpeculative: true });
+  }, [location.pathname, queryClient, timeZone]);
+
+  const preloadMenuTargetImmediate = (event: React.SyntheticEvent) => {
+    cancelHoverPreload();
     const target = event.target;
     const path = target instanceof Element ? target.closest('[data-route-path]')?.getAttribute('data-route-path') : null;
-    if (path) warmRouteIntent(path, { queryClient, pathname: path, timeZone, isSpeculative: true });
+    if (path) warmMenuPath(path);
+  };
+
+  const preloadMenuTargetOnHover = (event: React.MouseEvent) => {
+    const target = event.target;
+    const path = target instanceof Element ? target.closest('[data-route-path]')?.getAttribute('data-route-path') : null;
+    if (!path || path === location.pathname) {
+      cancelHoverPreload();
+      return;
+    }
+    if (hoverPreloadPathRef.current === path && hoverPreloadTimerRef.current !== null) return;
+    cancelHoverPreload();
+    hoverPreloadPathRef.current = path;
+    hoverPreloadTimerRef.current = window.setTimeout(() => {
+      hoverPreloadTimerRef.current = null;
+      const targetPath = hoverPreloadPathRef.current;
+      hoverPreloadPathRef.current = null;
+      if (targetPath) warmMenuPath(targetPath);
+    }, NAV_HOVER_INTENT_MS);
   };
 
   const selectedGroupKey = visibleNavGroups.find((group) => group.items.some((entry) => entry.key === menuSelectedKey))?.key ?? null;
@@ -852,10 +899,11 @@ export const AppLayout: React.FC = () => {
   };
 
   const navTargets = {
-    onMouseOver: preloadMenuTarget,
-    onPointerDown: preloadMenuTarget,
-    onFocus: preloadMenuTarget,
-    onTouchStart: preloadMenuTarget,
+    onMouseOver: preloadMenuTargetOnHover,
+    onMouseLeave: cancelHoverPreload,
+    onPointerDown: preloadMenuTargetImmediate,
+    onFocus: preloadMenuTargetImmediate,
+    onTouchStart: preloadMenuTargetImmediate,
   };
 
   const menu = (
@@ -1032,7 +1080,7 @@ export const AppLayout: React.FC = () => {
           }}
         >
           {/* App-wide in-flight indicator, so no page needs its own spinner swap. */}
-          <DataProgress />
+          <DataProgress activeRouteKey={activeRouteKey} />
           {isCpaUnsupported ? (
             <RouteView key={activeRouteKey} isWorkspace={isWorkspaceView}>
               <CpaUpgradeRequired />

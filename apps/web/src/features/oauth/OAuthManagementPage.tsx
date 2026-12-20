@@ -161,6 +161,7 @@ export const OAuthManagementPage: React.FC = () => {
   const pluginsQuery = useQuery({
     queryKey: ['management-plugins'],
     queryFn: api.getPlugins,
+    subscribed: isPollingActive,
     staleTime: 30_000,
   });
   // Which plugin published a sign-in is a store fact, so the login cards read the same

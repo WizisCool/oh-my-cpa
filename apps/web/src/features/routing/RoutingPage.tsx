@@ -7,7 +7,7 @@ import { cn } from '@/shared/lib/utils';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, apiErrorCode, describeError } from '../../shared/api/client';
 import { DEFAULT_SWR_STALE_TIME_MS } from '../../shared/api/queryKeys';
-import { useIsRouteActive } from '../../shared/performance/routeContract';
+import { useIsRouteActive, useIsRoutePollingActive } from '../../shared/performance/routeContract';
 import { useT } from '../../shared/i18n';
 import type { MessageKey, TFunc } from '../../shared/i18n/catalog';
 import { AppModal } from '../../shared/components/common/AppModal';
@@ -114,12 +114,21 @@ export function RoutingPage() {
   const queryClient = useQueryClient();
   const isPhone = useIsPhoneViewport();
   const isRouteActive = useIsRouteActive();
+  const isPollingActive = useIsRoutePollingActive();
 
   const freshFetchCountRef = React.useRef(0);
+  const [isAwaitingReadback, setIsAwaitingReadback] = React.useState(false);
   const boardQuery = useQuery({
     queryKey: ROUTING_QUERY_KEY,
-    queryFn: () => api.getRouting(freshFetchCountRef.current > 0 ? { fresh: true } : undefined),
+    queryFn: (context) => (
+      // Explicit post-write/manual fresh readbacks must never consume AbortSignal so leaving
+      // the route mid-readback cannot cancel and revert to cached pre-write data.
+      freshFetchCountRef.current > 0
+        ? api.getRouting({ fresh: true })
+        : api.getRouting({ signal: context.signal })
+    ),
     staleTime: DEFAULT_SWR_STALE_TIME_MS,
+    subscribed: isPollingActive || isAwaitingReadback,
   });
   const [baseline, setBaseline] = React.useState<RoutingBoard | null>(() => boardQuery.data ?? null);
   const [draft, setDraft] = React.useState<RoutingDraft | null>(() => (boardQuery.data ? draftFromBoard(boardQuery.data) : null));
@@ -127,7 +136,6 @@ export function RoutingPage() {
   const [landedKey, setLandedKey] = React.useState<string | null>(null);
   const [announcement, setAnnouncement] = React.useState('');
   const [lensModel, setLensModel] = React.useState<string | undefined>(undefined);
-  const [isAwaitingReadback, setIsAwaitingReadback] = React.useState(false);
   const [isReleaseSessionOpen, setIsReleaseSessionOpen] = React.useState(false);
   const [releaseSessionId, setReleaseSessionId] = React.useState('');
   const pageRef = React.useRef<HTMLDivElement>(null);
@@ -159,8 +167,9 @@ export function RoutingPage() {
 
   const modelsQuery = useQuery({
     queryKey: ROUTING_MODELS_QUERY_KEY,
-    queryFn: () => api.getRoutingModels(),
+    queryFn: ({ signal }) => api.getRoutingModels(signal),
     staleTime: 30_000,
+    subscribed: isPollingActive,
   });
   // A credential's board name is the gateway's label for it, which may be the account itself. The
   // auth-file read supplies the identities to mask out of that name, as every other surface that
@@ -169,6 +178,7 @@ export function RoutingPage() {
     queryKey: ['management-auth-files'],
     queryFn: () => api.getManagementAuthFiles(),
     staleTime: 60_000,
+    subscribed: isPollingActive,
   });
   const credentialFiles = React.useMemo(() => {
     const byName = new Map<string, ManagementAuthFile>();
@@ -244,7 +254,7 @@ export function RoutingPage() {
     // so a transient failure on attempt 1 cannot retry against a cached projection.
     freshFetchCountRef.current += 1;
     try {
-      return await boardQuery.refetch();
+      return await boardQuery.refetch({ cancelRefetch: true });
     } finally {
       freshFetchCountRef.current -= 1;
     }

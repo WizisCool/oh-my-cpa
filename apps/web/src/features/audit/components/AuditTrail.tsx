@@ -7,7 +7,7 @@ import { Button } from '@/shared/components/ui/button';
 import { Segmented } from '@/shared/components/ui/segmented';
 import type { ColumnsType } from '@/shared/components/common/DataTable';
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useIsRouteActive } from '../../../shared/performance/routeContract';
+import { useIsRouteActive, useIsRoutePollingActive } from '../../../shared/performance/routeContract';
 import dayjs from '../../../shared/utils/time';
 import { cn } from '@/shared/lib/utils';
 import {
@@ -202,24 +202,27 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
     return () => window.clearTimeout(timer);
   }, [searchDraft, onFiltersChange]);
 
+  const isPollingActive = useIsRoutePollingActive();
   const query = useInfiniteQuery({
     queryKey: ['audit-events', filters],
-    queryFn: ({ pageParam }) => api.getAuditEvents(filters, pageParam),
+    queryFn: ({ pageParam, signal }) => api.getAuditEvents(filters, pageParam, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.nextCursor,
     placeholderData: keepPreviousData,
     meta: { silent: true },
     staleTime: 10_000,
+    subscribed: isPollingActive,
   });
 
   // Keyed on what the summary actually reads, so switching a facet reuses the matrix it
   // already has instead of asking the server to count the same rows again.
   const summary = useQuery({
     queryKey: ['audit-summary', filters.range, filters.search],
-    queryFn: () => api.getAuditSummary(filters),
+    queryFn: ({ signal }) => api.getAuditSummary(filters, signal),
     placeholderData: keepPreviousData,
     meta: { silent: true },
     staleTime: 10_000,
+    subscribed: isPollingActive,
   });
 
   const facets = React.useMemo(() => auditFacets(summary.data ?? [], filters), [summary.data, filters]);

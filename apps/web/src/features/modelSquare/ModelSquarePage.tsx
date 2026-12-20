@@ -562,7 +562,7 @@ export const ModelSquarePage: React.FC = () => {
   const isPollingActive = useIsRoutePollingActive();
   const directory = useQuery({
     queryKey: ['model-square'],
-    queryFn: () => api.getModelSquare(),
+    queryFn: ({ signal }) => api.getModelSquare(signal),
     staleTime: 30_000,
     subscribed: isPollingActive,
     // Pick up the first background sweep promptly, then follow periodic cache refreshes.
@@ -584,16 +584,17 @@ export const ModelSquarePage: React.FC = () => {
   // Both neighbours are optional: a price book or request count that cannot be read leaves its
   // cells unstated and the directory itself untouched. The price book shares the pricing page's
   // cache, so a price saved in the editor reaches these rows without a read of their own.
-  const pricing = useQuery({ queryKey: PRICING_QUERY_KEYS.book, queryFn: () => api.getPricing(), staleTime: 30_000, retry: false });
+  const pricing = useQuery({ queryKey: PRICING_QUERY_KEYS.book, queryFn: () => api.getPricing(), staleTime: 30_000, retry: false, subscribed: isPollingActive });
   const requests = useQuery({
     queryKey: ['model-square', 'recent-requests'],
-    queryFn: async () => {
-      const response = await api.getUsageFacets(MODEL_REQUEST_FACET_QUERY);
+    queryFn: async ({ signal }) => {
+      const response = await api.getUsageFacets(MODEL_REQUEST_FACET_QUERY, signal);
       if (!isUsageFacetsResponse(response)) throw new Error('usage facets response is incomplete');
       return response;
     },
     staleTime: 30_000,
     retry: false,
+    subscribed: isPollingActive,
   });
   const ledger = React.useMemo(() => buildModelLedger(allEntries.map(entry => entry.identity), pricing.data, requests.data, directory.data?.routes), [allEntries, pricing.data, requests.data, directory.data?.routes]);
   const ledgerRef = React.useRef(ledger);

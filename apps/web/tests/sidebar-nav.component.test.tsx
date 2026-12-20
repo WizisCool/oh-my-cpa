@@ -569,6 +569,40 @@ describe('hot route slot caching and security boundary', () => {
       rafSpy.mockRestore();
     }
   });
+
+  it('requires hover dwell before speculative sidebar prefetch while pointerdown warms immediately', async () => {
+    vi.spyOn(consoleRouteRegistry, 'scheduleIdlePrewarm').mockReturnValue(() => undefined);
+    vi.spyOn(consoleRouteRegistry, 'preloadChunk').mockResolvedValue(undefined);
+    const warmSpy = vi.spyOn(consoleRouteRegistry, 'warmIntent').mockImplementation(() => undefined);
+    api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
+    api.on('GET', '/management/system/updates', () => ({ omc_version: { state: 'unchecked' }, cpa_version: { state: 'unchecked' } }));
+
+    const surface = renderWithOmc(<ThemeProvider><AppLayout /></ThemeProvider>, { route: '/dashboard', isStrict: true });
+    await waitFor(() => expect(surface.container.querySelector('[data-route-path="/usage/events"]')).not.toBeNull());
+
+    const nav = surface.container.querySelector<HTMLElement>('.app-menu-nav')!;
+    const eventsItem = surface.container.querySelector<HTMLElement>('[data-route-path="/usage/events"]')!;
+    const insightsItem = surface.container.querySelector<HTMLElement>('[data-route-path="/insights"]')!;
+    const trendsItem = surface.container.querySelector<HTMLElement>('[data-route-path="/trends"]')!;
+
+    // Sweeping the pointer rapidly across menu rows must not flood warmIntent.
+    fireEvent.mouseOver(eventsItem);
+    fireEvent.mouseOver(insightsItem);
+    fireEvent.mouseOver(trendsItem);
+    fireEvent.mouseLeave(nav);
+    await new Promise((resolve) => window.setTimeout(resolve, 140));
+    expect(warmSpy).not.toHaveBeenCalled();
+
+    // Dwelling on a single item warms it after the hover-intent threshold.
+    fireEvent.mouseOver(insightsItem);
+    expect(warmSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(warmSpy).toHaveBeenCalledWith('/insights', expect.objectContaining({ pathname: '/insights' })));
+
+    // PointerDown warms immediately with zero delay.
+    warmSpy.mockClear();
+    fireEvent.pointerDown(eventsItem);
+    expect(warmSpy).toHaveBeenCalledWith('/usage/events', expect.objectContaining({ pathname: '/usage/events' }));
+  });
 });
 
 describe('HeaderNav demo sandbox lazy loading', () => {

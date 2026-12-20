@@ -2520,11 +2520,6 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .route-transition {
   animation: route-enter var(--motion-slow) var(--ease-out) backwards;
 }
-/* Cached hot views flip instantaneously without replaying a transform animation that forces
-   full-layer re-rasterization across complex dashboards and tables. */
-.route-cached-view {
-  animation: none;
-}
 .route-cached-view.is-inactive {
   animation: none;
 }

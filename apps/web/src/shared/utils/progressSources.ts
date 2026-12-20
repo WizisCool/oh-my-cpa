@@ -1,8 +1,11 @@
-import type { QueryCache } from '@tanstack/react-query';
+import type { QueryCache, QueryClient } from '@tanstack/react-query';
 import type { ProgressSource } from './progressTasks';
 
 /** Several sources read as one: the union of their ids, which must not collide across sources. */
 export function mergeProgressSources(...sources: ProgressSource[]): ProgressSource {
+  const routeSubscribers = sources
+    .map((source) => source.subscribeRouteChange)
+    .filter((fn): fn is NonNullable<ProgressSource['subscribeRouteChange']> => typeof fn === 'function');
   return {
     read() {
       const ids = new Set<string>();
@@ -13,10 +16,19 @@ export function mergeProgressSources(...sources: ProgressSource[]): ProgressSour
       const unsubscribers = sources.map((source) => source.subscribe(listener));
       return () => { for (const unsubscribe of unsubscribers) unsubscribe(); };
     },
+    ...(routeSubscribers.length > 0
+      ? {
+          subscribeRouteChange(listener) {
+            const unsubscribers = routeSubscribers.map((subscribe) => subscribe(listener));
+            return () => { for (const unsubscribe of unsubscribers) unsubscribe(); };
+          },
+        }
+      : {}),
   };
 }
 
 type RefetchInterval = number | false | undefined | ((query: never) => number | false | undefined);
+type EnabledOption = boolean | ((query: never) => boolean) | undefined;
 
 const silentBackgroundQueries = new Set<string>();
 
@@ -79,17 +91,79 @@ export async function invalidateQueriesSilently(
   }
 }
 
+export interface ProgressQueryMeta {
+  silent?: boolean;
+  routeKey?: string;
+}
+
+export interface ProgressQueryObserver {
+  options: {
+    enabled?: EnabledOption;
+    refetchInterval?: RefetchInterval;
+    meta?: ProgressQueryMeta;
+  };
+}
+
 /** The slice of a query the bar reads; structural so the policy is tested without a client. */
 export interface ProgressQuery {
   queryHash: string;
-  meta?: { silent?: boolean };
+  meta?: ProgressQueryMeta;
   state: { status: string; fetchStatus: string; data: unknown; isInvalidated: boolean };
-  observers: ReadonlyArray<{ options: { refetchInterval?: RefetchInterval } }>;
+  observers: ReadonlyArray<ProgressQueryObserver>;
 }
 
-/** Whether any mounted reader re-reads this query on a timer right now. */
-function isPolled(query: ProgressQuery): boolean {
-  return query.observers.some(({ options: { refetchInterval } }) => {
+/**
+ * Wraps a `QueryClient` so every query observer mounted under a cached `HotRouteSlot` carries
+ * `meta.routeKey` automatically, without altering cache storage or requiring per-query annotations.
+ * Methods are bound lazily to the real client so private class fields (`#queryCache`) remain valid.
+ */
+export function createRouteScopedQueryClient(client: QueryClient, routeKey: string): QueryClient {
+  const defaultMeta = Object.freeze({ routeKey });
+  const silentMeta = Object.freeze({ silent: true, routeKey });
+  const loudMeta = Object.freeze({ silent: false, routeKey });
+  const boundMethods = new Map<PropertyKey, unknown>();
+
+  const defaultQueryOptions: QueryClient['defaultQueryOptions'] = (options) => {
+    const defaulted = client.defaultQueryOptions(options);
+    const existingMeta = defaulted.meta as Record<string, unknown> | undefined;
+    if (existingMeta && existingMeta.routeKey === routeKey) {
+      return defaulted;
+    }
+    let nextMeta: Record<string, unknown>;
+    if (!existingMeta) {
+      nextMeta = defaultMeta;
+    } else if (Object.keys(existingMeta).length === 1 && 'silent' in existingMeta) {
+      nextMeta = existingMeta.silent ? silentMeta : loudMeta;
+    } else {
+      nextMeta = { ...existingMeta, routeKey };
+    }
+    return { ...defaulted, meta: nextMeta };
+  };
+
+  return new Proxy(client, {
+    get(target, prop) {
+      if (prop === 'defaultQueryOptions') return defaultQueryOptions;
+      if (boundMethods.has(prop)) return boundMethods.get(prop);
+      const value = Reflect.get(target, prop, target);
+      if (typeof value === 'function') {
+        const bound = value.bind(target);
+        boundMethods.set(prop, bound);
+        return bound;
+      }
+      return value;
+    },
+  });
+}
+
+function isObserverEnabled(query: ProgressQuery, observer: ProgressQueryObserver): boolean {
+  const { enabled } = observer.options;
+  if (typeof enabled === 'function') return enabled(query as never) !== false;
+  return enabled !== false;
+}
+
+/** Whether any visible reader re-reads this query on a timer right now. */
+function isPolledBy(query: ProgressQuery, observers: readonly ProgressQueryObserver[]): boolean {
+  return observers.some(({ options: { refetchInterval } }) => {
     const interval = typeof refetchInterval === 'function' ? refetchInterval(query as never) : refetchInterval;
     return typeof interval === 'number' && interval > 0;
   });
@@ -98,42 +172,57 @@ function isPolled(query: ProgressQuery): boolean {
 /**
  * Whether a fetch is work the reader is waiting on.
  *
- * A read counts when nothing is on screen for it yet (a first load, a new key, a retry after a
- * failure), when an action invalidated data that last read successfully, or when a query nobody
- * polls is re-read (a refresh button). A polled query re-reading the data it already shows is
- * background refresh and stays invisible - including the poll after a failed
- * one, since a failed fetch also marks its query invalidated.
+ * Only queries observed by an enabled reader on the currently active route (or unscoped shell
+ * readers) count: speculative prefetches, unsubscribed parked routes (`observers.length === 0`),
+ * and observers belonging exclusively to hidden `HotRouteSlot`s never raise the global bar.
  *
- * This is decided from the query rather than by each poll opting in: an opt-in that one poll forgot
- * raised the bar on every page whenever that poll outlasted the show delay, which on a slow link was
- * every tick. The query state cannot say what started a fetch - an interval tick and a manual
- * `refetch()` look the same - so a refresh that must report waiting on a polled query invalidates it.
- *
- * `meta.silent` still silences what the query cannot tell apart: a live read that moves to a new
- * key on every signal, and background reads that are silent even on their first load.
+ * `meta.silent` is evaluated per visible observer rather than via TanStack Query's last-writer-wins
+ * `query.meta`, so a shared key (such as `management-auth-files` or `management-plugins`) remains
+ * silent on a route whose observer marks it silent even after another route mounted a non-silent
+ * observer on the same key.
  */
-export function isQueryProgressWork(query: ProgressQuery): boolean {
+export function isQueryProgressWork(query: ProgressQuery, activeRouteKey?: string): boolean {
   if (query.state.fetchStatus !== 'fetching') {
     return false;
   }
-  if (query.meta?.silent === true) return false;
   if (silentBackgroundQueries.has(query.queryHash) && query.state.data !== undefined) {
     return false;
   }
+  const visibleObservers = query.observers.filter((observer) => {
+    if (!isObserverEnabled(query, observer)) return false;
+    const ownerRoute = observer.options.meta?.routeKey;
+    return !activeRouteKey || !ownerRoute || ownerRoute === activeRouteKey;
+  });
+  if (visibleObservers.length === 0) {
+    return false;
+  }
+  if (visibleObservers.every((observer) => observer.options.meta?.silent === true)) {
+    return false;
+  }
   const { data, isInvalidated, status } = query.state;
-  return data === undefined || (isInvalidated && status === 'success') || !isPolled(query);
+  return data === undefined || (isInvalidated && status === 'success') || !isPolledBy(query, visibleObservers);
+}
+
+export interface QueryProgressSourceOptions {
+  getActiveRouteKey?: () => string | undefined;
+  subscribeRouteChange?: (listener: () => void) => () => void;
 }
 
 /** The queries the bar counts, by hash. */
-export function queryProgressSource(cache: Pick<QueryCache, 'subscribe'> & { getAll(): ProgressQuery[] }): ProgressSource {
+export function queryProgressSource(
+  cache: Pick<QueryCache, 'subscribe'> & { getAll(): ProgressQuery[] },
+  options?: QueryProgressSourceOptions,
+): ProgressSource {
   return {
     read() {
+      const activeRouteKey = options?.getActiveRouteKey?.();
       const ids = new Set<string>();
       for (const query of cache.getAll()) {
-        if (isQueryProgressWork(query)) ids.add(`query:${query.queryHash}`);
+        if (isQueryProgressWork(query, activeRouteKey)) ids.add(`query:${query.queryHash}`);
       }
       return ids;
     },
     subscribe: (listener) => cache.subscribe(listener),
+    ...(options?.subscribeRouteChange ? { subscribeRouteChange: options.subscribeRouteChange } : {}),
   };
 }

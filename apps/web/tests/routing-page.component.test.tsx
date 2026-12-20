@@ -1,8 +1,10 @@
+import React from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import { RoutingPage } from '../src/features/routing/RoutingPage';
+import { RouteActivityContext, RoutePollingContext } from '../src/shared/performance/routeContract';
 import type { RoutingBoard, RoutingMember } from '../src/shared/types/routing';
 import type { ManagementAuthFile } from '../src/shared/types/managementAuthFile';
 import { installOmcApi, json } from './support/omcApi';
@@ -314,4 +316,69 @@ it('edits and validates cooldown status code in the failover fold with 429 defau
   });
   expect(input.value).toBe('');
   expect(input.placeholder).toBe('429');
+});
+
+it('keeps post-write fresh readback subscribed and unaborted when route polling tears down mid-readback', async () => {
+  const api = installOmcApi();
+  let getCount = 0;
+  api.on('GET', '/management/routing', () => {
+    getCount += 1;
+    return board;
+  });
+  const pendingPatch = api.hold('PATCH', '/management/routing');
+
+  let setSlotFlags!: (flags: { active: boolean; polling: boolean }) => void;
+  function HostedRouting() {
+    const [flags, setFlags] = React.useState({ active: true, polling: true });
+    setSlotFlags = setFlags;
+    return (
+      <RouteActivityContext.Provider value={flags.active}>
+        <RoutePollingContext.Provider value={flags.polling}>
+          <RoutingPage />
+        </RoutePollingContext.Provider>
+      </RouteActivityContext.Provider>
+    );
+  }
+
+  const router = createMemoryRouter([{ path: '/routing', element: <HostedRouting /> }], { initialEntries: ['/routing'] });
+  renderWithOmc(<RouterProvider router={router} />);
+
+  const failoverToggle = await screen.findByRole('button', { name: /Failover/ });
+  fireEvent.click(failoverToggle);
+  const input = (await screen.findByLabelText('Cooldown status code')) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: '529' } });
+  fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  await pendingPatch.arrived;
+
+  // Hold the post-write fresh readback before resolving PATCH without an inline `board`.
+  const freshReadback = api.hold('GET', '/management/routing');
+  await act(async () => {
+    pendingPatch.release({
+      is_complete: true,
+      results: [{ key: 'settings', status: 'applied' }],
+    });
+  });
+  const readbackReq = await freshReadback.arrived;
+  expect(readbackReq.query.get('fresh')).toBe('1');
+
+  // Simulate parking the HotRouteSlot (route inactive + polling torn down) while readback is in flight.
+  act(() => {
+    setSlotFlags({ active: false, polling: false });
+  });
+
+  // Pre-write board (`rev-1`, code 0 -> '') must NOT be adopted as confirmed; readback resolves `rev-2`.
+  await act(async () => {
+    freshReadback.release({
+      ...board,
+      revision: 'rev-2',
+      settings: { ...board.settings, cooldown_status_code: 529 },
+    });
+  });
+
+  act(() => {
+    setSlotFlags({ active: true, polling: true });
+  });
+  await waitFor(() => expect(input.value).toBe('529'));
+  expect(getCount).toBe(1);
 });
