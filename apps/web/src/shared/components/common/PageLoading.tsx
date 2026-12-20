@@ -2,6 +2,7 @@ import React, { type ReactNode } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
 import { cn } from '@/shared/lib/utils';
 import { useProgressTask } from '../../hooks/useProgressTask';
+import { useIsRouteCommittedActive } from '../../performance/routeContract';
 import { resolveOAuthSkeletonLayout, type OAuthWorkspaceLayout } from '../../types/oauth';
 import {
   CodeLinesPlaceholder,
@@ -1178,7 +1179,8 @@ export function ListLoading({
  * download is happening.
  */
 export function SuspenseFallback({ children }: { children: ReactNode }) {
-  useProgressTask();
+  const isCommittedActive = useIsRouteCommittedActive();
+  useProgressTask(isCommittedActive);
   return <>{children}</>;
 }
 

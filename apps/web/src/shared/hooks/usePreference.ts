@@ -1,6 +1,6 @@
 import { useT } from '../i18n';
 import React from 'react';
-import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryCache, type QueryClient } from '@tanstack/react-query';
 import {
   api,
   apiErrorCode,
@@ -45,10 +45,10 @@ const writeSeq = new Map<string, number>();
  * queue starts and advanced by each saved write; boxed so a key absent on the server is a known value.
  */
 const confirmedValues = new Map<string, { value: unknown }>();
-const deferredReconcileKeys = new WeakMap<QueryClient, Set<string>>();
-const pendingReconcileKeys = new WeakMap<QueryClient, Set<string>>();
-const reconcileGeneration = new WeakMap<QueryClient, number>();
-const activeReconcilePromise = new WeakMap<QueryClient, Promise<boolean>>();
+const deferredReconcileKeys = new WeakMap<QueryCache, Set<string>>();
+const pendingReconcileKeys = new WeakMap<QueryCache, Set<string>>();
+const reconcileGeneration = new WeakMap<QueryCache, number>();
+const activeReconcilePromise = new WeakMap<QueryCache, Promise<boolean>>();
 
 /**
  * Sentinel `dataUpdatedAt` value stored on `['preferences']` when the cache entry was created
@@ -88,10 +88,11 @@ function useIsPreferencesLoaded(queryClient: QueryClient): boolean {
 }
 
 function queueDeferredReconcile(queryClient: QueryClient, key: string): void {
-  let keys = deferredReconcileKeys.get(queryClient);
+  const cache = queryClient.getQueryCache();
+  let keys = deferredReconcileKeys.get(cache);
   if (!keys) {
     keys = new Set<string>();
-    deferredReconcileKeys.set(queryClient, keys);
+    deferredReconcileKeys.set(cache, keys);
   }
   keys.add(key);
 }
@@ -145,10 +146,11 @@ export async function reconcilePreferenceKeys(
   const canPopulateMissing = Boolean(options.loadIfMissing);
   if (!initialCached && !canPopulateMissing) return false;
 
-  let activeSet = pendingReconcileKeys.get(queryClient);
+  const cache = queryClient.getQueryCache();
+  let activeSet = pendingReconcileKeys.get(cache);
   if (!activeSet) {
     activeSet = new Set<string>();
-    pendingReconcileKeys.set(queryClient, activeSet);
+    pendingReconcileKeys.set(cache, activeSet);
   }
   for (const key of requestedKeys) activeSet.add(key);
 
@@ -169,8 +171,8 @@ export async function reconcilePreferenceKeys(
     return !hasDeferredRequiredKey && requiredKeys.length === 0;
   }
 
-  const generation = (reconcileGeneration.get(queryClient) ?? 0) + 1;
-  reconcileGeneration.set(queryClient, generation);
+  const generation = (reconcileGeneration.get(cache) ?? 0) + 1;
+  reconcileGeneration.set(cache, generation);
 
   const seqBefore = new Map<string, number>();
   const snapshotBefore = new Map<string, unknown>();
@@ -185,17 +187,17 @@ export async function reconcilePreferenceKeys(
     try {
       fresh = await api.getPreferences(PARTIAL_PREFERENCE_RECONCILE_OPT);
     } catch {
-      if (reconcileGeneration.get(queryClient) === generation) {
+      if (reconcileGeneration.get(cache) === generation) {
         activeSet.clear();
       }
       return false;
     }
 
-    if (reconcileGeneration.get(queryClient) !== generation) {
+    if (reconcileGeneration.get(cache) !== generation) {
       // A newer reconcile superseded this fetch and inherited our pending keys in
       // activeSet. Wait for that newer reconcile so callers never read stale cache
       // before the newer response lands.
-      const newer = activeReconcilePromise.get(queryClient);
+      const newer = activeReconcilePromise.get(cache);
       if (newer && newer !== runPromise) {
         const newerApplied = await newer;
         return newerApplied && !hasDeferredRequiredKey;
@@ -279,12 +281,12 @@ export async function reconcilePreferenceKeys(
     return requiredKeys.every((key) => appliedKeys.has(key) || requiredRetries.includes(key));
   })();
 
-  activeReconcilePromise.set(queryClient, runPromise);
+  activeReconcilePromise.set(cache, runPromise);
   try {
     return await runPromise;
   } finally {
-    if (activeReconcilePromise.get(queryClient) === runPromise) {
-      activeReconcilePromise.delete(queryClient);
+    if (activeReconcilePromise.get(cache) === runPromise) {
+      activeReconcilePromise.delete(cache);
     }
   }
 }
@@ -376,12 +378,7 @@ export function usePreference<T>(
                   : iconErrorKey ?? fontErrorKey;
         toast.error(settingErrorKey ? t(settingErrorKey) : describeError(err));
         if (code === 'provider_stale_identity') {
-          let deferred = deferredReconcileKeys.get(queryClient);
-          if (!deferred) {
-            deferred = new Set();
-            deferredReconcileKeys.set(queryClient, deferred);
-          }
-          deferred.add(key);
+          queueDeferredReconcile(queryClient, key);
         }
         // Put the control back to the last saved value. Without this the optimistic value
         // stays in the cache while the server still holds the old one, and
@@ -421,7 +418,7 @@ export function usePreference<T>(
         if (writeQueues.get(key) === nextPromise) {
           writeQueues.delete(key);
           confirmedValues.delete(key);
-          const deferred = deferredReconcileKeys.get(queryClient);
+          const deferred = deferredReconcileKeys.get(queryClient.getQueryCache());
           if (deferred?.delete(key)) {
             void reconcilePreferenceKeys(queryClient, [key]);
           }

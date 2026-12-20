@@ -139,19 +139,19 @@ async function prefetchInsightsData(ctx: RoutePrefetchContext): Promise<void> {
   await Promise.allSettled([
     ctx.queryClient.prefetchQuery({
       queryKey: ['insights-cube', cubeParams],
-      queryFn: () => api.getInsightsCube(cubeParams),
+      queryFn: ({ signal }) => api.getInsightsCube(cubeParams, signal),
       staleTime: 60_000,
       meta: { silent: true },
     }),
     ctx.queryClient.prefetchQuery({
       queryKey: ['insights-rhythm', rhythmParams],
-      queryFn: () => api.getInsightsRhythm(rhythmParams),
+      queryFn: ({ signal }) => api.getInsightsRhythm(rhythmParams, signal),
       staleTime: 60_000,
       meta: { silent: true },
     }),
     ctx.queryClient.prefetchQuery({
       queryKey: ['insights-clients', rhythmParams],
-      queryFn: () => api.getInsightsClients(rhythmParams),
+      queryFn: ({ signal }) => api.getInsightsClients(rhythmParams, signal),
       staleTime: 60_000,
       meta: { silent: true },
     }),
@@ -202,7 +202,7 @@ async function prefetchModelSquareData(ctx: RoutePrefetchContext): Promise<void>
   await Promise.allSettled([
     ctx.queryClient.prefetchQuery({
       queryKey: ['model-square'],
-      queryFn: () => api.getModelSquare(),
+      queryFn: ({ signal }) => api.getModelSquare(signal),
       staleTime: DEFAULT_SWR_STALE_TIME_MS,
       meta: { silent: true },
     }),
@@ -259,13 +259,13 @@ async function prefetchRoutingData(ctx: RoutePrefetchContext): Promise<void> {
   await Promise.allSettled([
     ctx.queryClient.prefetchQuery({
       queryKey: QUERY_KEYS.routing,
-      queryFn: () => api.getRouting(),
+      queryFn: ({ signal }) => api.getRouting({ signal }),
       staleTime: DEFAULT_SWR_STALE_TIME_MS,
       meta: { silent: true },
     }),
     ctx.queryClient.prefetchQuery({
       queryKey: ['management-routing-models'],
-      queryFn: () => api.getRoutingModels(),
+      queryFn: ({ signal }) => api.getRoutingModels(signal),
       staleTime: DEFAULT_SWR_STALE_TIME_MS,
       meta: { silent: true },
     }),
@@ -315,7 +315,7 @@ async function prefetchAuditData(ctx: RoutePrefetchContext): Promise<void> {
   await Promise.allSettled([
     ctx.queryClient.prefetchInfiniteQuery({
       queryKey: ['audit-events', filters],
-      queryFn: ({ pageParam }) => api.getAuditEvents(filters, pageParam),
+      queryFn: ({ pageParam, signal }) => api.getAuditEvents(filters, pageParam, signal),
       initialPageParam: undefined as string | undefined,
       getNextPageParam: (page: Awaited<ReturnType<typeof api.getAuditEvents>>) => page.nextCursor,
       staleTime: DEFAULT_SWR_STALE_TIME_MS,
@@ -323,7 +323,7 @@ async function prefetchAuditData(ctx: RoutePrefetchContext): Promise<void> {
     }),
     ctx.queryClient.prefetchQuery({
       queryKey: ['audit-summary', filters.range, filters.search],
-      queryFn: () => api.getAuditSummary(filters),
+      queryFn: ({ signal }) => api.getAuditSummary(filters, signal),
       staleTime: DEFAULT_SWR_STALE_TIME_MS,
       meta: { silent: true },
     }),

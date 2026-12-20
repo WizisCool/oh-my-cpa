@@ -1,5 +1,5 @@
 import React from 'react';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryCache, type QueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { useViewSearchParams, type ViewChangeOptions } from '../../shared/hooks/useViewSearchParams';
 import { usePreference } from '../../shared/hooks/usePreference';
@@ -17,9 +17,9 @@ import {
 } from './oauthWorkspaceLogic';
 
 const MAX_HISTORY_PROVIDER_ENTRIES = 200;
-// Scoped to the app's QueryClient so snapshots survive OAuth route unmounts and remounts
-// during browser Back/Forward without leaking across isolated test renders.
-const historyProvidersByClient = new WeakMap<QueryClient, Map<string, string>>();
+// Scoped to the app's shared QueryCache so snapshots survive OAuth route unmounts and remounts
+// (including across route-scoped QueryClient proxies) without leaking across isolated test renders.
+const historyProvidersByClient = new WeakMap<QueryCache, Map<string, string>>();
 
 type ViewParamSnapshot = Record<(typeof OAUTH_VIEW_PREFERENCE_QUERY_KEYS)[number], string | null>;
 
@@ -42,10 +42,11 @@ function restoreViewParams(current: URLSearchParams, confirmed: ViewParamSnapsho
 }
 
 function getHistoryProviders(queryClient: QueryClient): Map<string, string> {
-  let entries = historyProvidersByClient.get(queryClient);
+  const cache = queryClient.getQueryCache();
+  let entries = historyProvidersByClient.get(cache);
   if (!entries) {
     entries = new Map();
-    historyProvidersByClient.set(queryClient, entries);
+    historyProvidersByClient.set(cache, entries);
   }
   return entries;
 }

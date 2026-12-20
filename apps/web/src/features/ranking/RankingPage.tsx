@@ -28,6 +28,7 @@ import {
 import { useDocumentTitle } from '../../shared/hooks/useDocumentTitle';
 import { useVisibleNow } from '../../shared/hooks/useVisibleNow';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
+import { useIsRoutePollingActive } from '../../shared/performance/routeContract';
 import { useI18n } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n/catalog';
 import { isDemoMode } from '../../shared/types/demoMode';
@@ -254,10 +255,12 @@ export const RankingPage: React.FC = () => {
   }, [board, openSpecialty, period, setParam]);
   const handleCloseSpecialty = React.useCallback(() => setParam('specialty', null, null), [setParam]);
 
+  const isPollingActive = useIsRoutePollingActive();
   const statusQuery = useQuery({
     queryKey: QUERY_KEYS.rankingStatus,
-    queryFn: () => api.getRankingStatus(),
+    queryFn: ({ signal }) => api.getRankingStatus(signal),
     staleTime: STATUS_STALE_TIME,
+    subscribed: isPollingActive,
   });
 
   const isSeatOpen = openSeat !== null;
@@ -269,10 +272,11 @@ export const RankingPage: React.FC = () => {
   const primaryPagesQuery = useInfiniteQuery({
     queryKey: QUERY_KEYS.rankingLeaderboardPages(board, period),
     initialPageParam: 0,
-    queryFn: ({ pageParam }) => api.getRankingLeaderboard(board, period, false, RANKING_PAGE_SIZE, pageParam),
+    queryFn: ({ pageParam, signal }) => api.getRankingLeaderboard(board, period, false, RANKING_PAGE_SIZE, pageParam, signal),
     getNextPageParam: (lastPage, allPages, lastPageParam) =>
       nextRankingPageOffset(lastPage, allPages, lastPageParam, RANKING_PAGE_SIZE),
     staleTime: LEADERBOARD_STALE_TIME,
+    subscribed: isPollingActive,
   });
   const {
     hasNextPage: hasMorePrimaryPages,
@@ -291,10 +295,11 @@ export const RankingPage: React.FC = () => {
   const boardQueries = useQueries({
     queries: RANKING_BOARDS.map((item) => ({
       queryKey: QUERY_KEYS.rankingLeaderboard(item, period),
-      queryFn: () => api.getRankingLeaderboard(item, period, false),
+      queryFn: ({ signal }) => api.getRankingLeaderboard(item, period, false, undefined, undefined, signal),
       staleTime: LEADERBOARD_STALE_TIME,
       enabled: isSeatOpen || (item === board && isFullBoardNeeded),
     })),
+    subscribed: isPollingActive,
   });
   const [usageQuery, costQuery, cacheQuery, successQuery, ttftQuery] = boardQueries;
   const fullLeaderboardQuery = board === 'cost' ? costQuery : usageQuery;
@@ -304,9 +309,10 @@ export const RankingPage: React.FC = () => {
   const specialtySummaryQueries = useQueries({
     queries: RANKING_SPECIALTY_BOARDS.map((item) => ({
       queryKey: QUERY_KEYS.rankingLeaderboardSummary(item, period),
-      queryFn: () => api.getRankingLeaderboard(item, period, false, SPECIALTY_CARD_LIMIT),
+      queryFn: ({ signal }) => api.getRankingLeaderboard(item, period, false, SPECIALTY_CARD_LIMIT, undefined, signal),
       staleTime: LEADERBOARD_STALE_TIME,
     })),
+    subscribed: isPollingActive,
   });
   const [cacheSummaryQuery, successSummaryQuery, ttftSummaryQuery] = specialtySummaryQueries;
 

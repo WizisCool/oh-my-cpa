@@ -31,13 +31,15 @@ export function ProgressBar({ source, label, className }: ProgressBarProps) {
     const activity = activityRef.current;
     if (!root || !fill || !activity) return;
     const duration = getComputedStyle(root).getPropertyValue('--motion-base').trim();
+    const parsedDuration = Number.parseFloat(duration) * (duration.endsWith('ms') ? 1 : 1000);
+    const completionDuration = Number.isFinite(parsedDuration) && parsedDuration >= 0 ? parsedDuration : 180;
     let renderedState: string | undefined;
     let renderedValue = -1;
     const controller = createProgressController(source, {
       now: () => performance.now(),
       isHidden: () => document.hidden,
       isReducedMotion: () => motionRef.current,
-      completionDuration: Number.parseFloat(duration) * (duration.endsWith('ms') ? 1 : 1000),
+      completionDuration,
       requestFrame: (callback) => requestAnimationFrame(callback),
       cancelFrame: (handle) => cancelAnimationFrame(handle),
       setTimer: (callback, delay) => window.setTimeout(callback, delay),

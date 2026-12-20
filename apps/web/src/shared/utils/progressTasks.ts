@@ -11,6 +11,8 @@
 export interface ProgressSource {
   read(): ReadonlySet<string>;
   subscribe(listener: () => void): () => void;
+  /** Optional hook notified synchronously when the active route changes so a new route opens a fresh batch. */
+  subscribeRouteChange?(listener: () => void): () => void;
 }
 
 let nextTaskId = 0;
