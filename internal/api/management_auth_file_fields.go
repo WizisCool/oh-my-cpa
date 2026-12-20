@@ -50,7 +50,7 @@ func (h *Handler) applyManagementAuthFileFields(ctx context.Context, client *man
 		}
 	}
 	if _, err := client.PatchAuthFileFields(ctx, name, fields); err != nil {
-		h.invalidateReadCachesForScopes("management-auth-files", "management-quota")
+		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 		return nil, err
 	}
 	if h.pricing != nil {

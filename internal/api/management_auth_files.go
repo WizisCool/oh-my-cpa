@@ -494,7 +494,7 @@ func (h *Handler) patchManagementAuthFileStatus(writer http.ResponseWriter, requ
 		}
 	}
 	if err := h.operationsService().SetCredentialStatus(request.Context(), operations.CredentialTarget{Name: name, AuthIndex: trimmedAuthIndex}, *payload.Disabled, ""); err != nil {
-		h.invalidateReadCachesForScopes("management-auth-files", "management-quota")
+		h.invalidateCoordinator("management-auth-files", "management-quota")
 		_ = h.recordAudit(request, "auth_file.status_update", "auth_file", name, "failure", map[string]any{"error": publicCPAErrorMessage(err)})
 		if err.Error() == "resource_conflict" {
 			writeJSON(writer, http.StatusConflict, map[string]string{"code": "resource_conflict", "error": "credential identity not found or ambiguous"})
@@ -550,7 +550,7 @@ func (h *Handler) refreshManagementAuthFile(writer http.ResponseWriter, request 
 		return
 	}
 	if err := h.operationsService().RefreshCredential(request.Context(), operations.CredentialTarget{Name: name, AuthIndex: authIndex}, ""); err != nil {
-		h.invalidateReadCachesForScopes("management-auth-files", "management-quota")
+		h.invalidateCoordinator("management-auth-files", "management-quota")
 		// CPA's reason quotes the provider's token endpoint, so the audit entry
 		// keeps the status alone.
 		detail := map[string]any{"error": "refresh failed"}

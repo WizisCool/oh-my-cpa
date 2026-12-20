@@ -1448,7 +1448,11 @@ func (h *Handler) flushCoordinatorUnderProviderGate(ctx context.Context) error {
 }
 
 func (h *Handler) invalidateCoordinator(scopes ...string) {
-	if h == nil || h.stateCoord == nil {
+	if h == nil {
+		return
+	}
+	h.invalidateReadCachesForScopes(scopes...)
+	if h.stateCoord == nil {
 		return
 	}
 	h.stateCoord.Invalidate(scopes...)

@@ -3832,19 +3832,31 @@ func TestAuthFileTargetedLookupBypassesCacheAndUploadErrorInvalidatesCache(t *te
 	}
 
 	// 3. Targeted lookup must fail closed when CPA is unavailable instead of returning stale coordinator state.
+	assertCPAUnavailable := func(label string, r *http.Response, body []byte) {
+		t.Helper()
+		if r.StatusCode != http.StatusBadGateway {
+			t.Fatalf("%s status = %d, want 502; body = %s", label, r.StatusCode, body)
+		}
+		var errPayload struct {
+			Code  string `json:"code"`
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(body, &errPayload); err != nil {
+			t.Fatalf("%s decode error JSON: %v (body=%s)", label, err, body)
+		}
+		if errPayload.Code != "cpa_unavailable" || strings.TrimSpace(errPayload.Error) == "" {
+			t.Fatalf("%s error payload = %+v, want code=cpa_unavailable and non-empty error", label, errPayload)
+		}
+	}
 	mu.Lock()
 	failNextList = true
 	mu.Unlock()
 	resp, raw = getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files?name=out-of-band.json")
-	if resp.StatusCode == http.StatusOK {
-		t.Fatalf("targeted lookup fell back to stale coordinator state on CPA error: %s", raw)
-	}
+	assertCPAUnavailable("targeted lookup on CPA error", resp, raw)
 
-	// 4. An errored upload that still wrote at CPA must invalidate the unfiltered read cache immediately.
+	// 4. An errored upload that still wrote at CPA must invalidate both read caches and coordinator state.
 	resp, raw = doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/auth-files?name=ambiguous.json", `{"type":"codex","email":"a@example.com"}`)
-	if resp.StatusCode == http.StatusOK {
-		t.Fatalf("expected errored upload status, got 200: %s", raw)
-	}
+	assertCPAUnavailable("errored upload", resp, raw)
 	resp, raw = getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("post-error-upload GET /auth-files status = %d body = %s", resp.StatusCode, raw)
