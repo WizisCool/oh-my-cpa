@@ -267,6 +267,13 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 	if pluginsResult != nil && healthResult.CPAManagementAPI != "unsupported" && healthResult.CPAManagementAPI != "disabled" {
 		payload.Plugins = pluginsResult
 	}
+	// Re-read plugin update availability after parallel workers (including plugin identity
+	// hydration) finish so the embedded bootstrap status never trails a concurrent fill.
+	if payload.Updates != nil {
+		updates := *payload.Updates
+		updates.PluginUpdateAvailable = h.pluginIdentities.hasPendingUpdates()
+		payload.Updates = &updates
+	}
 	snapshot := *payload
 	mu.Unlock()
 	return &snapshot

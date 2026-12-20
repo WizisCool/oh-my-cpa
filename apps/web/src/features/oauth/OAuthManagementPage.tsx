@@ -30,7 +30,7 @@ import { useT } from '../../shared/i18n';
 import { useDebouncedSearch } from '../usage/components/useDebouncedSearch';
 import { useOAuthManagementViewState } from './useOAuthManagementViewState';
 import { useVisibleNow } from '../../shared/hooks/useVisibleNow';
-import { useIsRouteActive, useIsRoutePollingActive } from '../../shared/performance/routeContract';
+import { useIsRouteCommittedActive, useIsRoutePollingActive } from '../../shared/performance/routeContract';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { pluginMultiPortalKeys, pluginOAuthProviderLogos, pluginOAuthProviderTitles } from '../../shared/types/pluginOAuthProviders';
 import { storeListingsByPluginId } from '../plugins/components/pluginStoreLogic';
@@ -125,7 +125,7 @@ export const OAuthManagementPage: React.FC = () => {
   const toast = useToast();
   const queryClient = useQueryClient();
   const visibleNow = useVisibleNow();
-  const isRouteActive = useIsRouteActive();
+  const isRouteActive = useIsRouteCommittedActive();
   const isPollingActive = useIsRoutePollingActive();
   const [isConnectOpen, setIsConnectOpen] = React.useState(false);
   const isPhone = useIsPhoneViewport();
@@ -417,7 +417,7 @@ export const OAuthManagementPage: React.FC = () => {
   // leave stale blockers registered with React Router.
   const hasPendingAuthorization = sessions.activeProviders.length > 0 || Object.values(siwcBindings.sessions).some(isSIWCPending);
   const [isBlockingDeparture, setIsBlockingDeparture] = React.useState(false);
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (!isRouteActive) setIsBlockingDeparture(false);
   }, [isRouteActive]);
   React.useEffect(() => {
@@ -598,9 +598,10 @@ export const OAuthManagementPage: React.FC = () => {
     setPanelResult(undefined);
   }, []);
 
-  // Leaving the workspace must close every portalled overlay and clear sensitive
-  // upload/import drafts even though the credential grid remains warm in a hot slot.
-  React.useEffect(() => {
+  // Leaving the workspace must immediately close every portalled overlay and clear
+  // sensitive upload/import drafts on the committed departure so even a rapid round trip
+  // before the next animation frame cannot preserve unfinished credential dialogs.
+  React.useLayoutEffect(() => {
     if (isRouteActive) return;
     closeConnect();
     setIsUploadOpen(false);

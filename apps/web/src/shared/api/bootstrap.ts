@@ -90,7 +90,16 @@ export function hydrateBootstrapCache(queryClient: QueryClient): boolean {
     queryClient.setQueryData(QUERY_KEYS.plugins, bootstrap.plugins, { updatedAt: seededAt });
   }
   if (bootstrap.updates) {
-    queryClient.setQueryData(['system-updates'], bootstrap.updates, { updatedAt: seededAt });
+    // When plugin hydration did not finish before the HTML bootstrap deadline on a
+    // management-capable deployment, age the seeded update timestamp past the 60s
+    // SSE-ready throttle (still well inside the 1h staleTime) so the initial `ready`
+    // frame revalidates plugin_update_available immediately without an extra mount fetch.
+    const pluginsHydrationPending =
+      !bootstrap.plugins
+      && bootstrap.health?.cpa_management_api !== 'unsupported'
+      && bootstrap.health?.cpa_management_api !== 'disabled';
+    const updatesUpdatedAt = pluginsHydrationPending ? Math.max(1, seededAt - 60_000) : seededAt;
+    queryClient.setQueryData(['system-updates'], bootstrap.updates, { updatedAt: updatesUpdatedAt });
   }
   if (bootstrap.repository) {
     queryClient.setQueryData(['system-repository'], bootstrap.repository, { updatedAt: seededAt });

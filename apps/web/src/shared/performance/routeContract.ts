@@ -449,10 +449,21 @@ export const HOT_ACTIVITY_ROUTES: ReadonlySet<string> = new Set([
 export const PINNED_HOT_ROUTES: ReadonlySet<string> = new Set(['/dashboard']);
 
 /**
+ * Publishes whether the enclosing route slot is currently active on the committed React Router
+ * tree (`true`) or hidden (`false`) synchronously on every route commit without waiting for the
+ * post-paint deferred visibility pass.
+ *
+ * Reserve this context for security/overlay cleanup (such as immediately unmounting portalled
+ * credential upload/import dialogs and clearing drafts on route departure) so ordinary cached
+ * observability views still avoid re-renders on the navigation paint frame.
+ */
+export const RouteCommittedActiveContext = React.createContext<boolean>(true);
+
+/**
  * Publishes whether the enclosing route container is currently visible (`true`) or cached
  * off-screen via `content-visibility: hidden` (`false`). Transitions post-paint on every route
  * switch without a debounce so rapid exit-and-return bounces still observe a clean activation
- * edge for transient draft cleanup and stale-query revalidation.
+ * edge for stale-query revalidation.
  */
 export const RouteActivityContext = React.createContext<boolean>(true);
 
@@ -462,6 +473,10 @@ export const RouteActivityContext = React.createContext<boolean>(true);
  * and re-establishing polling intervals and live streams.
  */
 export const RoutePollingContext = React.createContext<boolean>(true);
+
+export function useIsRouteCommittedActive(): boolean {
+  return React.useContext(RouteCommittedActiveContext);
+}
 
 export function useIsRouteActive(): boolean {
   return React.useContext(RouteActivityContext);

@@ -3591,136 +3591,151 @@ func TestShortReadCacheIgnoresAbandonedFlightResult(t *testing.T) {
 }
 
 func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
-	var (
-		mu                 sync.Mutex
-		curDisabled        = false
-		appHandler         *Handler
-		patchEntered       = make(chan struct{})
-		releasePatch       = make(chan struct{})
-		releasePatchOnce   sync.Once
-		unlockPatch        = func() { releasePatchOnce.Do(func() { close(releasePatch) }) }
-		refreshEntered     = make(chan struct{})
-		releaseRefresh     = make(chan struct{})
-		releaseRefreshOnce sync.Once
-		unlockRefresh      = func() { releaseRefreshOnce.Do(func() { close(releaseRefresh) }) }
-		blockPostPatch     = false
-		patchEnteredSet    bool
-		refreshEnteredSet  bool
-	)
+	for _, tc := range []struct {
+		name        string
+		patchStatus int
+	}{
+		{name: "ok", patchStatus: http.StatusOK},
+		{name: "error_after_apply", patchStatus: http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				mu                 sync.Mutex
+				curDisabled        = false
+				appHandler         *Handler
+				patchEntered       = make(chan struct{})
+				releasePatch       = make(chan struct{})
+				releasePatchOnce   sync.Once
+				unlockPatch        = func() { releasePatchOnce.Do(func() { close(releasePatch) }) }
+				refreshEntered     = make(chan struct{})
+				releaseRefresh     = make(chan struct{})
+				releaseRefreshOnce sync.Once
+				unlockRefresh      = func() { releaseRefreshOnce.Do(func() { close(releaseRefresh) }) }
+				blockPostPatch     = false
+				patchEnteredSet    bool
+				refreshEnteredSet  bool
+			)
 
-	client, baseURL, _ := startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {
-		writer.Header().Set("Content-Type", "application/json")
-		switch {
-		case request.URL.Path == "/v8/management/config/config-version":
-			_, _ = writer.Write([]byte(`8`))
-		case request.URL.Path == "/v8/management/config.yaml":
-			mu.Lock()
-			shouldBlock := blockPostPatch
-			if shouldBlock && !refreshEnteredSet {
-				refreshEnteredSet = true
-				close(refreshEntered)
+			client, baseURL, _ := startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {
+				writer.Header().Set("Content-Type", "application/json")
+				switch {
+				case request.URL.Path == "/v8/management/config/config-version":
+					_, _ = writer.Write([]byte(`8`))
+				case request.URL.Path == "/v8/management/config.yaml":
+					mu.Lock()
+					shouldBlock := blockPostPatch
+					if shouldBlock && !refreshEnteredSet {
+						refreshEnteredSet = true
+						close(refreshEntered)
+					}
+					mu.Unlock()
+					if shouldBlock {
+						<-releaseRefresh
+					}
+					const rawYAML = "observability:\n  logs:\n    debug: false\n"
+					writer.Header().Set("Content-Type", "application/yaml")
+					writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+					_, _ = writer.Write([]byte(rawYAML))
+				case request.URL.Path == "/v8/management/config":
+					_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
+				case request.URL.Path == "/v8/management/credentials" && request.Method == http.MethodGet:
+					mu.Lock()
+					disabled := curDisabled
+					mu.Unlock()
+					_, _ = fmt.Fprintf(writer, `{"files":[{"name":"codex-a.json","auth_index":"idx-a","provider":"codex","disabled":%t}]}`, disabled)
+				case request.URL.Path == "/v8/management/credentials/status" && request.Method == http.MethodPatch:
+					mu.Lock()
+					if !patchEnteredSet {
+						patchEnteredSet = true
+						close(patchEntered)
+					}
+					mu.Unlock()
+					<-releasePatch
+					var body struct {
+						Disabled bool `json:"disabled"`
+					}
+					_ = json.NewDecoder(request.Body).Decode(&body)
+					mu.Lock()
+					curDisabled = body.Disabled
+					blockPostPatch = true
+					mu.Unlock()
+					if tc.patchStatus != http.StatusOK {
+						writer.WriteHeader(tc.patchStatus)
+						_, _ = writer.Write([]byte(`{"error":"upstream failed after apply"}`))
+						return
+					}
+					_, _ = writer.Write([]byte(`{"status":"ok"}`))
+				default:
+					_, _ = writer.Write([]byte(`{}`))
+				}
+			}, func(h *Handler) {
+				appHandler = h
+			})
+			if err := appHandler.EnableStateCoordinator(context.Background(), StateCoordinatorOptions{
+				DebounceWindow:  20 * time.Millisecond,
+				MaxBatchWait:    100 * time.Millisecond,
+				RefreshInterval: time.Hour,
+			}); err != nil {
+				t.Fatalf("EnableStateCoordinator failed: %v", err)
 			}
-			mu.Unlock()
-			if shouldBlock {
-				<-releaseRefresh
+			t.Cleanup(func() { appHandler.CloseStateCoordinator(context.Background()) })
+			// Register releases last so LIFO cleanup unblocks fake CPA handlers BEFORE
+			// CloseStateCoordinator and httptest.Server.Close run if any assertion fails.
+			t.Cleanup(unlockPatch)
+			t.Cleanup(unlockRefresh)
+
+			// Enqueue the toggle via async write-behind PATCH so state version advances before CPA completes PATCH.
+			patchResp, patchRaw := doJSON(t, client, http.MethodPatch, baseURL+"/omc/api/v1/management/auth-files/status", `{"name":"codex-a.json","auth_index":"idx-a","disabled":true}`)
+			if patchResp.StatusCode != http.StatusOK {
+				t.Fatalf("PATCH /auth-files/status status = %d body = %s", patchResp.StatusCode, patchRaw)
 			}
-			const rawYAML = "observability:\n  logs:\n    debug: false\n"
-			writer.Header().Set("Content-Type", "application/yaml")
-			writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
-			_, _ = writer.Write([]byte(rawYAML))
-		case request.URL.Path == "/v8/management/config":
-			_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
-		case request.URL.Path == "/v8/management/credentials" && request.Method == http.MethodGet:
-			mu.Lock()
-			disabled := curDisabled
-			mu.Unlock()
-			_, _ = fmt.Fprintf(writer, `{"files":[{"name":"codex-a.json","auth_index":"idx-a","provider":"codex","disabled":%t}]}`, disabled)
-		case request.URL.Path == "/v8/management/credentials/status" && request.Method == http.MethodPatch:
-			mu.Lock()
-			if !patchEnteredSet {
-				patchEnteredSet = true
-				close(patchEntered)
+
+			// Wait until the flush enters CPA PATCH (version already advanced, CPA still reports disabled=false),
+			// then warm the 1500ms auth-files read cache with the pre-PATCH CPA snapshot under that new version.
+			select {
+			case <-patchEntered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for write-behind flush to reach CPA PATCH")
 			}
-			mu.Unlock()
-			<-releasePatch
-			var body struct {
-				Disabled bool `json:"disabled"`
+			versionBeforeRefresh := appHandler.stateCoord.Version()
+			cpaClient, err := appHandler.capabilityClient(context.Background())
+			if err != nil {
+				t.Fatal(err)
 			}
-			_ = json.NewDecoder(request.Body).Decode(&body)
-			mu.Lock()
-			curDisabled = body.Disabled
-			blockPostPatch = true
-			mu.Unlock()
-			_, _ = writer.Write([]byte(`{"status":"ok"}`))
-		default:
-			_, _ = writer.Write([]byte(`{}`))
-		}
-	}, func(h *Handler) {
-		appHandler = h
-	})
-	if err := appHandler.EnableStateCoordinator(context.Background(), StateCoordinatorOptions{
-		DebounceWindow:  20 * time.Millisecond,
-		MaxBatchWait:    100 * time.Millisecond,
-		RefreshInterval: time.Hour,
-	}); err != nil {
-		t.Fatalf("EnableStateCoordinator failed: %v", err)
-	}
-	t.Cleanup(func() { appHandler.CloseStateCoordinator(context.Background()) })
-	// Register releases last so LIFO cleanup unblocks fake CPA handlers BEFORE
-	// CloseStateCoordinator and httptest.Server.Close run if any assertion fails.
-	t.Cleanup(unlockPatch)
-	t.Cleanup(unlockRefresh)
+			prePatchFiles, err := appHandler.readCachedAuthFiles(context.Background(), cpaClient)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(prePatchFiles) != 1 || prePatchFiles[0].Disabled {
+				t.Fatalf("expected pre-PATCH cached snapshot disabled=false, got %+v", prePatchFiles)
+			}
 
-	// Enqueue the toggle via async write-behind PATCH so state version advances before CPA completes PATCH.
-	patchResp, patchRaw := doJSON(t, client, http.MethodPatch, baseURL+"/omc/api/v1/management/auth-files/status", `{"name":"codex-a.json","auth_index":"idx-a","disabled":true}`)
-	if patchResp.StatusCode != http.StatusOK {
-		t.Fatalf("PATCH /auth-files/status status = %d body = %s", patchResp.StatusCode, patchRaw)
-	}
+			// Release CPA PATCH and pause the post-PATCH baseline refresh so the coordinator
+			// version has NOT advanced yet. Reading /auth-files now must still see disabled=true solely
+			// because Flush invalidated the read cache on both success and error outcomes.
+			unlockPatch()
+			select {
+			case <-refreshEntered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for post-PATCH baseline refresh to start")
+			}
+			if gotVersion := appHandler.stateCoord.Version(); gotVersion != versionBeforeRefresh {
+				t.Fatalf("coordinator version changed before baseline refresh released: got %d, want %d", gotVersion, versionBeforeRefresh)
+			}
 
-	// Wait until the flush enters CPA PATCH (version already advanced, CPA still reports disabled=false),
-	// then warm the 1500ms auth-files read cache with the pre-PATCH CPA snapshot under that new version.
-	select {
-	case <-patchEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for write-behind flush to reach CPA PATCH")
+			// Read /auth-files while baseline refresh is blocked (well inside the 1500ms TTL).
+			resp, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files")
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("post-patch GET /auth-files status = %d body = %s", resp.StatusCode, raw)
+			}
+			var updated managementAuthFilesResponse
+			if err := json.Unmarshal(raw, &updated); err != nil {
+				t.Fatalf("decode updated auth-files: %v", err)
+			}
+			if len(updated.Files) != 1 || !updated.Files[0].Disabled {
+				t.Fatalf("GET /auth-files returned stale disabled=%v before baseline refresh, want true", updated.Files)
+			}
+			unlockRefresh()
+		})
 	}
-	versionBeforeRefresh := appHandler.stateCoord.Version()
-	cpaClient, err := appHandler.capabilityClient(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	prePatchFiles, err := appHandler.readCachedAuthFiles(context.Background(), cpaClient)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(prePatchFiles) != 1 || prePatchFiles[0].Disabled {
-		t.Fatalf("expected pre-PATCH cached snapshot disabled=false, got %+v", prePatchFiles)
-	}
-
-	// Release CPA PATCH and pause the post-PATCH AfterFlush baseline refresh so the coordinator
-	// version has NOT advanced yet. Reading /auth-files now must still see disabled=true solely
-	// because Flush invalidated the read cache.
-	unlockPatch()
-	select {
-	case <-refreshEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for post-PATCH baseline refresh to start")
-	}
-	if gotVersion := appHandler.stateCoord.Version(); gotVersion != versionBeforeRefresh {
-		t.Fatalf("coordinator version changed before baseline refresh released: got %d, want %d", gotVersion, versionBeforeRefresh)
-	}
-
-	// Read /auth-files while baseline refresh is blocked (well inside the 1500ms TTL).
-	resp, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("post-patch GET /auth-files status = %d body = %s", resp.StatusCode, raw)
-	}
-	var updated managementAuthFilesResponse
-	if err := json.Unmarshal(raw, &updated); err != nil {
-		t.Fatalf("decode updated auth-files: %v", err)
-	}
-	if len(updated.Files) != 1 || !updated.Files[0].Disabled {
-		t.Fatalf("GET /auth-files returned stale disabled=%v before baseline refresh, want true", updated.Files)
-	}
-	unlockRefresh()
 }

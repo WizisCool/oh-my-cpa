@@ -6,7 +6,7 @@ import { installOmcApi, json, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 import { AppLayout } from '../src/shared/components/common/AppLayout';
 import { HeaderNav } from '../src/shared/components/common/HeaderNav';
-import { useIsRouteActive } from '../src/shared/performance/routeContract';
+import { useIsRouteActive, useIsRouteCommittedActive } from '../src/shared/performance/routeContract';
 import { consoleRouteRegistry } from '../src/routePreload';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import { SidebarNavSettings } from '../src/features/settings/components/SidebarNavSettings';
@@ -506,6 +506,68 @@ describe('hot route slot caching and security boundary', () => {
       expect(routingItem.getAttribute('aria-current')).toBe('page');
       expect(dashboardItem.getAttribute('aria-current')).toBeNull();
     });
+  });
+
+  it('disposes credential-dialog state synchronously on committed departure even across a rapid round trip before rAF', async () => {
+    vi.spyOn(consoleRouteRegistry, 'scheduleIdlePrewarm').mockReturnValue(() => undefined);
+    vi.spyOn(consoleRouteRegistry, 'preloadChunk').mockResolvedValue(undefined);
+    vi.spyOn(consoleRouteRegistry, 'warmIntent').mockImplementation(() => undefined);
+    api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
+    api.on('GET', '/management/system/updates', () => ({ omc_version: { state: 'unchecked' }, cpa_version: { state: 'unchecked' } }));
+
+    function FakeOAuthDialogs() {
+      const isCommittedActive = useIsRouteCommittedActive();
+      const [isUploadOpen, setIsUploadOpen] = React.useState(false);
+      React.useLayoutEffect(() => {
+        if (!isCommittedActive) setIsUploadOpen(false);
+      }, [isCommittedActive]);
+      return (
+        <div data-testid="fake-oauth" data-upload-open={String(isUploadOpen)}>
+          <button type="button" onClick={() => setIsUploadOpen(true)}>Open Upload</button>
+          {isCommittedActive && isUploadOpen && <div data-testid="oauth-upload-dialog">Upload Draft</div>}
+        </div>
+      );
+    }
+
+    const router = createMemoryRouter(
+      [
+        {
+          element: <AppLayout />,
+          children: [
+            { path: '/oauth-management', element: <FakeOAuthDialogs /> },
+            { path: '/dashboard', element: <div data-testid="fake-dash">Dash</div> },
+          ],
+        },
+      ],
+      { initialEntries: ['/oauth-management'] },
+    );
+
+    renderWithOmc(
+      <ThemeProvider>
+        <RouterProvider router={router} />
+      </ThemeProvider>,
+    );
+
+    await screen.findByTestId('fake-oauth');
+    fireEvent.click(screen.getByRole('button', { name: 'Open Upload' }));
+    expect(screen.getByTestId('oauth-upload-dialog')).toBeTruthy();
+
+    // Freeze requestAnimationFrame so deferred RouteActivityContext transitions cannot fire,
+    // then leave /oauth-management and immediately return in the same tick.
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+    try {
+      await act(async () => {
+        await router.navigate('/dashboard');
+      });
+      expect(screen.queryByTestId('oauth-upload-dialog')).toBeNull();
+      await act(async () => {
+        await router.navigate('/oauth-management');
+      });
+      expect(screen.queryByTestId('oauth-upload-dialog')).toBeNull();
+      expect(screen.getByTestId('fake-oauth').getAttribute('data-upload-open')).toBe('false');
+    } finally {
+      rafSpy.mockRestore();
+    }
   });
 });
 

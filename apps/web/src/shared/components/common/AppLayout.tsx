@@ -38,6 +38,7 @@ import {
   HOT_ACTIVITY_ROUTES,
   PINNED_HOT_ROUTES,
   RouteActivityContext,
+  RouteCommittedActiveContext,
   RoutePollingContext,
   reconcileHotRouteSlots,
   useTransitionNavigate,
@@ -256,11 +257,13 @@ const HotRoutePollingBoundary = React.memo<HotRoutePollingBoundaryProps>(functio
   );
 
   return (
-    <RouteActivityContext.Provider value={isVisibleActive}>
-      <RoutePollingContext.Provider value={isPollingActive}>
-        {body}
-      </RoutePollingContext.Provider>
-    </RouteActivityContext.Provider>
+    <RouteCommittedActiveContext.Provider value={isActive}>
+      <RouteActivityContext.Provider value={isVisibleActive}>
+        <RoutePollingContext.Provider value={isPollingActive}>
+          {body}
+        </RoutePollingContext.Provider>
+      </RouteActivityContext.Provider>
+    </RouteCommittedActiveContext.Provider>
   );
 });
 

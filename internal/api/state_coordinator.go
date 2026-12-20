@@ -1078,14 +1078,12 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 			h.stateCoord.UpdateBaseline(func(state *projectedConfigState, _ []statecoord.DomainKey) {
 				state.CommittedETag = ""
 			})
-			if err := h.operationsService().SetManualCredentialStatusUnderGate(ctx, client,
-				operations.CredentialTarget{Name: pending.Name, AuthIndex: pending.AuthIndex}, pending.Disabled, ""); err != nil {
-				return err
-			}
-			// Advance read-cache generations after the upstream PATCH lands so a GET
-			// between flush and AfterFlush baseline refresh never serves a pre-PATCH list.
+			patchErr := h.operationsService().SetManualCredentialStatusUnderGate(ctx, client,
+				operations.CredentialTarget{Name: pending.Name, AuthIndex: pending.AuthIndex}, pending.Disabled, "")
+			// Advance read-cache generations on both outcomes: a failed PATCH response can
+			// still follow an applied upstream change, and invalidating on rejection is harmless.
 			h.invalidateReadCachesForScopes("management-auth-files", "management-quota")
-			return nil
+			return patchErr
 		},
 		CleanPending: func(state *projectedConfigState, key statecoord.DomainKey, flushed projectedConfigState) {
 			selector := strings.TrimPrefix(string(key), stateDomainAuthFileStatusPrefix)
