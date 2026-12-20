@@ -19,6 +19,9 @@ import { Sheet, SheetContent, SheetTitle } from '../src/shared/components/ui/she
 import { MaskedText } from '../src/shared/components/common/MaskedText';
 import { PasswordInput } from '../src/shared/components/ui/input';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, MenuPrimitive } from '../src/shared/components/ui/dropdown-menu';
+import { DirectionSetting } from '../src/features/settings/components/DirectionSetting';
+import { DIRECTION_STORAGE_KEY } from '../src/shared/i18n/directionPreference';
+import { useDirection } from '../src/shared/components/ui/direction';
 
 /** The language the console is reading, and the switch a reader would use to leave it. */
 function Probe() {
@@ -73,6 +76,85 @@ function rtlLanguageForTest(id: Lang, registry: readonly LanguageOption[] = LANG
 }
 
 describe('effective reading direction', () => {
+  it('changes the real setting immediately, preserves focus and drafts, and remembers each language independently', async () => {
+    function PreferenceProbe() {
+      const { lang, setLang, setDirection } = useI18n();
+      const direction = useDirection();
+      return <>
+        <DirectionSetting />
+        <input aria-label="Draft" defaultValue="unchanged" />
+        <output aria-label="Base UI direction">{direction}</output>
+        <button onClick={() => setLang(lang === 'en' ? 'zh' : 'en')}>Change language</button>
+        <button onClick={() => setDirection(undefined)}>Restore language default</button>
+      </>;
+    }
+    const tree = <I18nProvider><ConsoleDirectionProvider><PreferenceProbe /></ConsoleDirectionProvider></I18nProvider>;
+    const view = render(tree);
+    const group = screen.getByRole('radiogroup', { name: 'Direction' });
+    const rtl = within(group).getByRole('radio', { name: 'Right to left' });
+    const ltr = within(group).getByRole('radio', { name: 'Left to right' });
+    expect(ltr.getAttribute('aria-checked')).toBe('true');
+    const draft = screen.getByRole('textbox', { name: 'Draft' });
+    fireEvent.change(draft, { target: { value: 'unfinished work' } });
+    act(() => ltr.focus());
+    fireEvent.keyDown(ltr, { key: 'ArrowLeft' });
+    await waitFor(() => expect(rtl.getAttribute('aria-checked')).toBe('true'));
+    expect(document.documentElement.dir).toBe('rtl');
+    expect(screen.getByLabelText('Base UI direction').textContent).toBe('rtl');
+    expect(document.activeElement).toBe(rtl);
+    expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(draft);
+    fireEvent.keyDown(rtl, { key: 'ArrowLeft' });
+    await waitFor(() => expect(ltr.getAttribute('aria-checked')).toBe('true'));
+    expect(document.documentElement.dir).toBe('ltr');
+    fireEvent.click(rtl);
+    expect(JSON.parse(localStorage.getItem(DIRECTION_STORAGE_KEY)!)).toEqual({ en: 'rtl' });
+    fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
+    expect(document.documentElement.lang).toBe('zh-CN');
+    expect(document.documentElement.dir).toBe('ltr');
+    fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
+    expect(document.documentElement.dir).toBe('rtl');
+    expect((draft as HTMLInputElement).value).toBe('unfinished work');
+    view.unmount();
+    render(tree);
+    expect(document.documentElement.dir).toBe('rtl');
+    expect(screen.getByRole('radio', { name: 'Right to left' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('radio', { name: 'Left to right' }));
+    expect(document.documentElement.dir).toBe('ltr');
+    fireEvent.click(screen.getByRole('button', { name: 'Restore language default' }));
+    expect(localStorage.getItem(DIRECTION_STORAGE_KEY)).toBeNull();
+  });
+
+  it.each(['invalid JSON', '{"en":"auto","stale":"rtl"}', '[]'])('ignores malformed stored preferences: %s', stored => {
+    localStorage.setItem(DIRECTION_STORAGE_KEY, stored);
+    render(<I18nProvider><ConsoleDirectionProvider><DirectionSetting /></ConsoleDirectionProvider></I18nProvider>);
+    expect(document.documentElement.dir).toBe('ltr');
+    expect(screen.getByRole('radio', { name: 'Left to right' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('honors a future RTL registry default and an explicit override of that default', () => {
+    rtlLanguageForTest('en');
+    const tree = <I18nProvider><ConsoleDirectionProvider><DirectionSetting /></ConsoleDirectionProvider></I18nProvider>;
+    const view = render(tree);
+    expect(document.documentElement.dir).toBe('rtl');
+    expect(screen.getByRole('radio', { name: 'Right to left' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('radio', { name: 'Left to right' }));
+    expect(document.documentElement.dir).toBe('ltr');
+    view.unmount();
+    render(tree);
+    expect(document.documentElement.dir).toBe('ltr');
+  });
+
+  it('keeps the setting usable when browser storage refuses reads and writes', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked fixture storage'); });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked fixture storage'); });
+    window.__OMCPA_CONFIG__ = { defaultLanguage: 'en' };
+    render(<I18nProvider><ConsoleDirectionProvider><DirectionSetting /></ConsoleDirectionProvider></I18nProvider>);
+    fireEvent.click(screen.getByRole('radio', { name: 'Right to left' }));
+    expect(document.documentElement.dir).toBe('rtl');
+    fireEvent.click(screen.getByRole('radio', { name: 'Left to right' }));
+    expect(document.documentElement.dir).toBe('ltr');
+  });
+
   it('opens an RTL submenu toward inline-end with ArrowLeft and returns with ArrowRight', async () => {
     rtlLanguageForTest('en');
     window.localStorage.setItem('omc-lang', 'en');

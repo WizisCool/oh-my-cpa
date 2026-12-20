@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { guardBrowserContext } from './browser-guard.mjs';
 
-/** Test-only registry fixture over the shipped bundle: no fake locale or production direction knob. */
+/** Exercise browser-owned direction through the shipped settings UI and embedded console. */
 export async function runDirectionAcceptance({ browser, appURL, storageState, check, artifactDirectory, allowedOrigins, registerLogoRoutes }) {
   const routes = [
     ['/dashboard', '.dashboard-page .tile-head'],
@@ -23,21 +23,9 @@ export async function runDirectionAcceptance({ browser, appURL, storageState, ch
     ['dark', { width: 390, height: 844 }],
   ]) {
     const context = await browser.newContext({ viewport, storageState, serviceWorkers: 'block', colorScheme: mode });
-    let patched = 0;
     try {
       const network = await guardBrowserContext(context, allowedOrigins);
       await registerLogoRoutes(context);
-      // The fixture changes an existing registry row only in this browser's response. It still
-      // runs I18nProvider, ConsoleDirectionProvider and every production layout unchanged.
-      await context.route(`${new URL(appURL).origin}/**/assets/*.js`, async route => {
-        const response = await route.fetch();
-        const original = await response.text();
-        const body = original.replace(/(\{id:"en",name:"English",code:"EN",locale:"en",dir:)"ltr"(\})/g, (_match, before, after) => {
-          patched += 1;
-          return `${before}"rtl"${after}`;
-        });
-        await route.fulfill({ response, body });
-      });
       await context.addInitScript(({ mode, origin }) => {
         if (window !== window.top || location.origin !== origin) return;
         localStorage.setItem('omc-lang', 'en');
@@ -46,10 +34,47 @@ export async function runDirectionAcceptance({ browser, appURL, storageState, ch
         }));
       }, { mode, origin: new URL(appURL).origin });
       const page = await context.newPage();
+      await page.goto(`${appURL}/omc-settings`, { waitUntil: 'domcontentloaded' });
+      const settings = page.locator('.omc-settings-page');
+      const direction = settings.getByRole('radiogroup', { name: 'Direction', exact: true });
+      const rtl = direction.getByRole('radio', { name: 'Right to left', exact: true });
+      const ltr = direction.getByRole('radio', { name: 'Left to right', exact: true });
+      await ltr.waitFor({ state: 'visible' });
+      check(`direction defaults to LTR for English (${mode}, ${viewport.width})`, await ltr.getAttribute('aria-checked') === 'true');
+      const rows = await settings.locator('.settings-toggle-row').evaluateAll(rows => rows.map(row => row.querySelector('.settings-toggle-title')?.textContent));
+      const languageIndex = rows.indexOf('Language');
+      check('Direction sits between Language and Reduce motion', rows[languageIndex + 1]?.startsWith('Direction') && rows[languageIndex + 2]?.startsWith('Reduce motion'));
+      for (const [control, expected] of [[rtl, 'rtl'], [ltr, 'ltr'], [rtl, 'rtl']]) {
+        await control.click();
+        await page.locator(`html[dir="${expected}"]`).waitFor();
+        check(`direction switches without leaving Settings (${expected}, ${mode}, ${viewport.width})`, page.url().endsWith('/omc-settings') && await control.getAttribute('aria-checked') === 'true');
+      }
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await rtl.waitFor({ state: 'visible' });
+      check(`RTL survives reload (${mode}, ${viewport.width})`, await rtl.getAttribute('aria-checked') === 'true' && await page.locator('html[dir="rtl"]').count() === 1);
+      await ltr.click();
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await ltr.waitFor({ state: 'visible' });
+      check(`LTR survives reload (${mode}, ${viewport.width})`, await ltr.getAttribute('aria-checked') === 'true' && await page.locator('html[dir="ltr"]').count() === 1);
+      fs.mkdirSync(artifactDirectory, { recursive: true });
+      await direction.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(artifactDirectory, `direction-settings-ltr-${mode}-${viewport.width}.png`) });
+      await rtl.click();
+      await page.locator('html[dir="rtl"]').waitFor();
+      await page.screenshot({ path: path.join(artifactDirectory, `direction-settings-rtl-${mode}-${viewport.width}.png`) });
+      // A language with no override starts from its own default; returning to English restores RTL.
+      await settings.getByRole('combobox', { name: 'Language', exact: true }).click();
+      await page.getByRole('option', { name: /简体中文/ }).click();
+      await page.locator('html[lang="zh-CN"][dir="ltr"]').waitFor();
+      check(`switching language restores its own direction (${mode}, ${viewport.width})`, await settings.getByRole('radio', { name: '从左到右', exact: true }).getAttribute('aria-checked') === 'true');
+      await settings.getByRole('combobox', { name: '界面语言', exact: true }).click();
+      await page.getByRole('option', { name: /English/ }).click();
+      await page.locator('html[lang="en"][dir="rtl"]').waitFor();
+      check(`returning to English restores its saved RTL choice (${mode}, ${viewport.width})`, await rtl.getAttribute('aria-checked') === 'true');
       for (const [route, ready] of routes) {
         await page.goto(`${appURL}${route}`, { waitUntil: 'domcontentloaded' });
         await page.locator(ready).first().waitFor({ state: 'visible' });
-        check(`RTL registry reaches the document on ${route} (${mode})`, await page.locator('html[lang="en"][dir="rtl"]').count() === 1);
+        check(`RTL preference reaches the document on ${route} (${mode})`, await page.locator('html[lang="en"][dir="rtl"]').count() === 1);
         check(`RTL ${route} uses the requested theme (${mode})`, await page.locator(`html[data-theme-mode="${mode}"]`).count() === 1);
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
         check(`RTL ${route} fits its viewport (${mode})`, !overflow);
@@ -85,7 +110,6 @@ export async function runDirectionAcceptance({ browser, appURL, storageState, ch
       check(`sign-in resolves RTL before authentication (${mode}, ${viewport.width})`, await page.locator('html[lang="en"][dir="rtl"]').count() === 1);
       check(`sign-in keeps its credential field LTR (${mode}, ${viewport.width})`, await page.locator('input[type="password"]').getAttribute('dir') === 'ltr');
       check(`RTL sign-in fits its viewport (${mode}, ${viewport.width})`, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
-      check(`the RTL fixture replaced the real registry (${mode})`, patched > 0);
       check(`RTL route checks have no unexpected browser or network failures (${mode})`, network.unexpected().length === 0, JSON.stringify(network.unexpected()));
     } finally {
       await context.close();

@@ -75,11 +75,17 @@ capabilities; other families are not, so adding the sentence is part of the serv
 
 ## Direction and bidirectional content
 
-`LanguageOption.dir` is the source of layout direction; never infer it from a language id.
+`LanguageOption.dir` is the default direction of each language; never infer it from a language id.
+OMC Settings offers a two-option Direction control below Language. An explicit choice overrides
+the active language's default in this browser only, stored per language in `omc-directions` alongside
+the browser-owned `omc-lang` choice. Missing, stale or malformed values use the registry default.
+`I18nProvider` resolves the effective direction once and exposes `direction` and `setDirection`
+through `useI18n`; `setDirection(undefined)` clears the current language's override. No server
+preference or demo sandbox mutation is involved, and blocked storage leaves the live choice usable.
 `I18nProvider` writes the rendered language's `lang` and `dir` together before paint.
 While a deferred switch loads, the previous language and direction remain active; an initial
 load failure renders the bundled fallback without replacing the reader's saved choice.
-`ConsoleDirectionProvider` supplies that same effective direction to Base UI, including portals
+`ConsoleDirectionProvider` supplies the context's same effective direction to Base UI, including portals
 and directional keyboard navigation. Keep new overlays under this provider.
 
 Use logical spacing, alignment, borders and insets for reading-order layout. Keep physical
@@ -97,10 +103,9 @@ Unicode directional controls into data to repair presentation. Free-form convers
 The i18n component tests temporarily override a registered language's direction and restore it
 after each test. This exercises the real registry, document synchronization, direction provider,
 portals and keyboard interactions without a fake production locale or a runtime test setting.
-Built-artifact acceptance uses the same approach through a browser-only response fixture that
-changes the English registry row's direction in the compiled bundle, verifying the document,
-shell and representative routes in desktop/phone viewports and both themes. Its replacement
-assertion fails if the bundle no longer contains the expected registry shape; no test hook ships.
+Built-artifact acceptance changes the real Direction setting, checks switching and reload
+persistence, and visits representative routes in desktop/phone viewports and both themes.
+Registry-default fixtures remain in component tests; browser checks do not rewrite compiled code.
 Future RTL catalogs opt in by setting `dir: 'rtl'` on their registry row, then follow the normal
 catalog-loading and locale-verification workflow above.
 

@@ -4,6 +4,7 @@ import { formatMessage } from './format';
 import { DEFAULT_LANG, languageDirection, languageLocale, resolveInitialLang, type Lang } from './language';
 import { CATALOGS } from './resources';
 import { getAppConfig } from '../types/config';
+import { readDirectionPreferences, storeDirectionPreferences, type InterfaceDirection } from './directionPreference';
 
 export {
   LANGUAGES,
@@ -114,16 +115,22 @@ function readInitialLang(): Lang {
 interface I18nContextValue {
   lang: Lang;
   setLang: (lang: Lang) => void;
+  direction: InterfaceDirection;
+  /** An explicit choice for the rendered language; undefined restores its registered default. */
+  setDirection: (direction: InterfaceDirection | undefined) => void;
   t: TFunc;
 }
 
 const I18nContext = React.createContext<I18nContextValue>({
   lang: DEFAULT_LANG,
   setLang: () => undefined,
+  direction: languageDirection(DEFAULT_LANG),
+  setDirection: () => undefined,
   t: makeT(DEFAULT_LANG),
 });
 
 export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [directionPreferences, setDirectionPreferences] = React.useState(readDirectionPreferences);
   const [initialLang] = React.useState<Lang>(readInitialLang);
   // Two languages, because what the console should read and what it can print are not the same
   // thing while a catalog is on its way. `requestedLang` is the language resolved for this visit -
@@ -186,6 +193,14 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const activeLang = lang ?? FALLBACK_LANG;
+  const direction = directionPreferences[activeLang] ?? languageDirection(activeLang);
+  const setDirection = React.useCallback((next: InterfaceDirection | undefined) => {
+    const preferences = { ...directionPreferences };
+    if (next === undefined) delete preferences[activeLang];
+    else preferences[activeLang] = next;
+    setDirectionPreferences(preferences);
+    storeDirectionPreferences(preferences);
+  }, [activeLang, directionPreferences]);
 
   // A layout effect, not a passive one: the document's own language is what a screen reader picks
   // its voice from, and it has to be right on the first painted frame rather than one frame later.
@@ -196,22 +211,24 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // would pin this browser too, on the day of its first visit, and writing a fallback would
     // replace the preference the next successful load is meant to restore.
     document.documentElement.lang = languageLocale(lang);
-    document.documentElement.dir = languageDirection(lang);
+    document.documentElement.dir = direction;
     if (!isReaderChoice || lang !== requestedLang) return;
     try {
       window.localStorage.setItem(LANG_KEY, lang);
     } catch {
       // A blocked storage backend must not break a language switch.
     }
-  }, [isReaderChoice, lang, requestedLang]);
+  }, [isReaderChoice, lang, requestedLang, direction]);
 
   const value = React.useMemo<I18nContextValue>(
     () => ({
       lang: activeLang,
       setLang,
+      direction,
+      setDirection,
       t: makeT(activeLang),
     }),
-    [activeLang, setLang],
+    [activeLang, setLang, direction, setDirection],
   );
 
   return lang === null ? null : <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;

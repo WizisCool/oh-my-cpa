@@ -18,6 +18,12 @@ import {
   matchesLanguageQuery,
   resolveInitialLang,
 } from '../../src/shared/i18n/language.ts';
+import { parseDirectionPreferences } from '../../src/shared/i18n/directionPreference';
+
+test('direction preferences accept only registered languages with explicit LTR or RTL values', () => {
+  assert.deepEqual(parseDirectionPreferences({ en: 'rtl', zh: 'ltr', ru: 'auto', fa: 'rtl', ms: null }), { en: 'rtl', zh: 'ltr' });
+  for (const raw of [null, undefined, 'rtl', [], 42]) assert.deepEqual(parseDirectionPreferences(raw), {});
+});
 
 test('every existing language explicitly retains LTR, including the resolved fallback', () => {
   for (const language of LANGUAGES) {

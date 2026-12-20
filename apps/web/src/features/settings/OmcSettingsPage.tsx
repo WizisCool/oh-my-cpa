@@ -42,6 +42,7 @@ import { REDUCED_MOTION_PREFERENCES, type ReducedMotionPreference } from '../../
 import { SettingsGroup } from './components/SettingsGroup';
 import { SettingRow } from '../../shared/components/common/SettingRow';
 import { FontSettings } from './components/FontSettings';
+import { DirectionSetting } from './components/DirectionSetting';
 import { AutoRefreshSettings } from './components/AutoRefreshSettings';
 import { GitHubTokenSettings } from './components/GitHubTokenSettings';
 import { DataRetentionSettings } from './components/DataRetentionSettings';
@@ -297,6 +298,7 @@ export const OmcSettingsPage: React.FC = () => {
           label={t('omc.language')}
           control={<LanguageSelect aria-label={t('omc.language')} />}
         />
+        <DirectionSetting />
         <SettingRow
           label={t('omc.reduced_motion')}
           hint={t('omc.reduced_motion_desc')}
