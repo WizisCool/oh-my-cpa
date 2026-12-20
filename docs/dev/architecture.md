@@ -271,9 +271,10 @@ unready for lazy re-fetch if CPA is unreachable) and broadcasts a secret-scrubbe
 [CPA integration](../cpa-v8-compat.md) explains adoption and legacy-layout handling.
 
 High-frequency read endpoints (`healthz`, `plugins`, `overview`, `identity-directory`,
-`auth-files`, `quota`, `routing/models`) share generation-invalidated singleflight short-TTL
-read caches (`internal/api/read_cache.go`), while `routing` and `logs/status` project directly
-from `StateCoordinator` memory. For authenticated non-demo HTML navigations, the SPA handler
+unfiltered `auth-files`, `quota`, `routing/models`) share generation-invalidated singleflight
+short-TTL read caches (`internal/api/read_cache.go`), while `routing` projects directly from
+`StateCoordinator` memory (with `fresh=1` live reads), and filtered `auth-files` lookups
+(`?name=` / `?auth_index=`) as well as `logs/status` read CPA directly. For authenticated non-demo HTML navigations, the SPA handler
 (`internal/api/spa_bootstrap.go`) embeds a strictly secret-free bootstrap snapshot
 (`window.__OMCPA_BOOTSTRAP__`, consumed and deleted once before React mounts) alongside
 per-route `<link rel="modulepreload">` hints from `dist/assets/boot-manifest.json`; plaintext

@@ -3794,6 +3794,9 @@ func TestAuthFileTargetedLookupBypassesCacheAndUploadErrorInvalidatesCache(t *te
 			mu.Unlock()
 			writer.WriteHeader(http.StatusBadGateway)
 			_, _ = writer.Write([]byte(`{"error":"upstream failed after store"}`))
+		case request.URL.Path == "/v8/management/credentials/status" && request.Method == http.MethodPatch:
+			writer.WriteHeader(http.StatusBadGateway)
+			_, _ = writer.Write([]byte(`{"error":"upstream failed after status update"}`))
 		default:
 			_, _ = writer.Write([]byte(`{}`))
 		}
@@ -3874,5 +3877,55 @@ func TestAuthFileTargetedLookupBypassesCacheAndUploadErrorInvalidatesCache(t *te
 	}
 	if !foundAmbiguous {
 		t.Fatalf("unfiltered GET /auth-files returned stale cache after errored upload: %+v", afterUpload.Files)
+	}
+
+	// 5. Fallback status write that fails after applying on CPA must emit management-routing scope too.
+	sseCtx, cancelSSE := context.WithCancel(context.Background())
+	defer cancelSSE()
+	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, baseURL+"/omc/api/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sseResp, err := client.Do(sseReq)
+	if err != nil {
+		t.Fatalf("open /api/events: %v", err)
+	}
+	defer sseResp.Body.Close()
+	frames := readSSEFrames(sseResp)
+	select {
+	case first := <-frames:
+		if first.event != "ready" {
+			t.Fatalf("first SSE event = %q, want ready", first.event)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SSE ready frame")
+	}
+
+	// Mark coordinator auth-files unavailable so PATCH /auth-files/status takes the direct fallback path,
+	// and inject a 502 on CPA's credentials/status PATCH endpoint.
+	appHandler.stateCoord.UpdateBaseline(func(state *projectedConfigState, _ []statecoord.DomainKey) {
+		state.AuthFilesUnavailable = true
+	})
+	resp, raw = doJSON(t, client, http.MethodPatch, baseURL+"/omc/api/v1/management/auth-files/status", `{"name":"existing.json","auth_index":"idx-existing.json","disabled":true}`)
+	assertCPAUnavailable("fallback status write error", resp, raw)
+
+	select {
+	case synced := <-frames:
+		if synced.event != "state_sync" {
+			t.Fatalf("expected state_sync SSE frame, got %+v", synced)
+		}
+		var payload struct {
+			Scopes []string `json:"scopes"`
+		}
+		if err := json.Unmarshal([]byte(synced.data), &payload); err != nil {
+			t.Fatalf("decode state_sync payload: %v (data=%s)", err, synced.data)
+		}
+		for _, want := range []string{"management-auth-files", "management-routing", "management-quota"} {
+			if !slices.Contains(payload.Scopes, want) {
+				t.Fatalf("fallback status error state_sync scopes = %v, missing %q", payload.Scopes, want)
+			}
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for fallback status error state_sync frame")
 	}
 }

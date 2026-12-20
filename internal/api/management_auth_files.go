@@ -494,7 +494,7 @@ func (h *Handler) patchManagementAuthFileStatus(writer http.ResponseWriter, requ
 		}
 	}
 	if err := h.operationsService().SetCredentialStatus(request.Context(), operations.CredentialTarget{Name: name, AuthIndex: trimmedAuthIndex}, *payload.Disabled, ""); err != nil {
-		h.invalidateCoordinator("management-auth-files", "management-quota")
+		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 		_ = h.recordAudit(request, "auth_file.status_update", "auth_file", name, "failure", map[string]any{"error": publicCPAErrorMessage(err)})
 		if err.Error() == "resource_conflict" {
 			writeJSON(writer, http.StatusConflict, map[string]string{"code": "resource_conflict", "error": "credential identity not found or ambiguous"})
@@ -503,7 +503,7 @@ func (h *Handler) patchManagementAuthFileStatus(writer http.ResponseWriter, requ
 		writeCPAFacadeError(writer, err)
 		return
 	}
-	h.invalidateReadCachesForScopes("management-auth-files", "management-quota")
+	h.invalidateReadCachesForScopes("management-auth-files", "management-routing", "management-quota")
 	_ = h.recordAudit(request, "auth_file.status_update", "auth_file", name, "success", map[string]any{"disabled": *payload.Disabled})
 
 	writeJSON(writer, http.StatusOK, AuthFileStatusPatchResponseDTO{Status: "ok", Disabled: *payload.Disabled})
