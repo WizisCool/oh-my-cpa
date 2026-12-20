@@ -9,6 +9,7 @@ export interface SIWCSession {
   phase: SIWCPhase;
   state?: string;
   url?: string;
+  isRebind?: boolean;
   callbackUrl: string;
   isBusy: boolean;
   confirmedFile?: ManagementAuthFile;
@@ -106,7 +107,7 @@ export function useSIWCBindings(): SIWCBindings {
   async function start(file: ManagementAuthFile, shouldRebind = file.siwc_bound === true) {
     const key = siwcTargetKey(file);
     if (file.siwc_bind_supported !== true || isSIWCPending(current.current[key])) return;
-    update(key, { phase: 'starting', isBusy: true, sourceFile: file, state: undefined, url: undefined, callbackUrl: '', error: undefined, wasCancelRefused: false });
+    update(key, { phase: 'starting', isBusy: true, isRebind: shouldRebind, sourceFile: file, state: undefined, url: undefined, callbackUrl: '', error: undefined, wasCancelRefused: false });
     try {
       const result = await api.bindSIWC({ name: file.name, auth_index: file.auth_index ?? '', rebind: shouldRebind });
       if (isDisposed.current) return;

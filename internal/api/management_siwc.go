@@ -16,21 +16,23 @@ import (
 const SIWC_BINDING_LIMIT = 128
 const SIWC_BINDING_TTL = 5 * time.Minute
 const SIWC_CALLBACK_INCOMPLETE_CODE = "siwc_callback_incomplete"
+const SIWC_DYNAMIC_CLIENT_ID = "dynamic_agent_client"
 
 var SIWC_STATE_PATTERN = regexp.MustCompile(`^[A-Za-z0-9_-]{1,512}$`)
 
 // Sessions retain identity, not credential snapshots or callback values. They
 // are intentionally process-local, like CPA's binding sessions.
 type siwcBinding struct {
-	mu          sync.Mutex
-	gateway     string
-	name        string
-	authIndex   string
-	targetID    string
-	expiresAt   time.Time
-	retainUntil time.Time
-	isCompleted bool
-	isCancelled bool
+	mu               sync.Mutex
+	gateway          string
+	name             string
+	authIndex        string
+	targetID         string
+	requiresClientID bool
+	expiresAt        time.Time
+	retainUntil      time.Time
+	isCompleted      bool
+	isCancelled      bool
 }
 type siwcBindingStore struct {
 	mu       sync.Mutex
@@ -151,7 +153,15 @@ func (h *Handler) startSIWCBinding(writer http.ResponseWriter, request *http.Req
 	if h.siwcBindings.sessions == nil {
 		h.siwcBindings.sessions = make(map[string]*siwcBinding)
 	}
-	h.siwcBindings.sessions[result.State] = &siwcBinding{gateway: client.BaseURL(), name: managedName, authIndex: file.AuthIndex, targetID: firstNonEmpty(file.ID, file.Name), expiresAt: now.Add(SIWC_BINDING_TTL), retainUntil: now.Add(2 * SIWC_BINDING_TTL)}
+	h.siwcBindings.sessions[result.State] = &siwcBinding{
+		gateway:          client.BaseURL(),
+		name:             managedName,
+		authIndex:        file.AuthIndex,
+		targetID:         firstNonEmpty(file.ID, file.Name),
+		requiresClientID: siwcCallbackRequiresClientID(result.URL, payload.Rebind),
+		expiresAt:        now.Add(SIWC_BINDING_TTL),
+		retainUntil:      now.Add(2 * SIWC_BINDING_TTL),
+	}
 	h.siwcBindings.mu.Unlock()
 	_ = h.recordAudit(request, "oauth.siwc.bind", "auth_file", managedName, "success", nil)
 	writeJSON(writer, http.StatusOK, SIWCBindResponseDTO{URL: result.URL, State: result.State, Flow: "siwc_bind", ExpiresIn: 300})
@@ -184,6 +194,22 @@ func resolveSIWCBindingTarget(files []management.AuthFile, name, authIndex strin
 func isSIWCAuthorizationURL(raw string) bool {
 	parsed, err := url.Parse(raw)
 	return err == nil && parsed.Scheme == "https" && parsed.Host == "auth.openai.com" && parsed.User == nil && parsed.Path == "/api/accounts/authorize"
+}
+
+// siwcCallbackRequiresClientID decides whether OMC should require client_id in the callback
+// before forwarding to CPA. CPA v8.1.32+ sets an issued client_id (not dynamic_agent_client)
+// on the authorization URL when reusing a saved registration and accepts callbacks omitting
+// client_id; dynamic_agent_client means initial registration and still requires an issued
+// client_id. When the authorization URL omits client_id (minimal fixtures or older shapes),
+// fall back to requiring client_id only for non-rebind sessions.
+func siwcCallbackRequiresClientID(authURL string, isRebind bool) bool {
+	parsed, err := url.Parse(authURL)
+	if err == nil {
+		if authClientID := strings.TrimSpace(parsed.Query().Get("client_id")); authClientID != "" {
+			return authClientID == SIWC_DYNAMIC_CLIENT_ID
+		}
+	}
+	return !isRebind
 }
 
 // Serialize callback, cancellation and readback for one attempt, without
@@ -310,11 +336,20 @@ func (h *Handler) submitSIWCBindingCallback(writer http.ResponseWriter, request 
 			writeError(writer, http.StatusBadRequest, "callback does not match this binding")
 			return
 		}
-		// CPA needs the issued client_id, which the authorization URL does not carry. A URL
-		// copied before the redirect finished lacks it, and naming that is the operator's fix.
-		if query.Get("error") == "" && (query.Get("code") == "" || query.Get("client_id") == "") {
-			writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "SIWC callback requires code and client_id", "code": SIWC_CALLBACK_INCOMPLETE_CODE})
-			return
+		// Initial dynamic registration requires an issued client_id from the callback. When CPA
+		// reuses a saved siwc.client_id during reauthorization (CPA v8.1.32+), callbacks may omit
+		// client_id; require only code (or error) locally and let CPA validate any client_id.
+		if strings.TrimSpace(query.Get("error")) == "" {
+			hasCode := strings.TrimSpace(query.Get("code")) != ""
+			hasClientID := strings.TrimSpace(query.Get("client_id")) != ""
+			if !hasCode || (session.requiresClientID && !hasClientID) {
+				message := "SIWC callback requires code"
+				if session.requiresClientID {
+					message = "SIWC callback requires code and client_id"
+				}
+				writeJSON(writer, http.StatusBadRequest, map[string]string{"error": message, "code": SIWC_CALLBACK_INCOMPLETE_CODE})
+				return
+			}
 		}
 		if err := h.recordAudit(request, "oauth.siwc.callback", "auth_file", session.name, "attempt", nil); err != nil {
 			writeError(writer, http.StatusInternalServerError, "audit failure; callback aborted")

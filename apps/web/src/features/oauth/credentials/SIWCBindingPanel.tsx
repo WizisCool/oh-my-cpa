@@ -30,6 +30,20 @@ const PHASE_KEYS: Record<SIWCSession['phase'], MessageKey> = {
   success: 'siwc.success', error: 'siwc.failed', cancelled: 'siwc.cancelled',
 };
 
+const SIWC_DYNAMIC_CLIENT_ID = 'dynamic_agent_client';
+
+function siwcCallbackExpectsClientId(session?: SIWCSession): boolean {
+  if (session?.url) {
+    try {
+      const authClientId = new URL(session.url).searchParams.get('client_id')?.trim();
+      if (authClientId) return authClientId === SIWC_DYNAMIC_CLIENT_ID;
+    } catch {
+      // Fall back to session.isRebind when the URL cannot be parsed.
+    }
+  }
+  return session?.isRebind !== true;
+}
+
 export function SIWCBindingPanel({ file, canEdit, bindings }: { file: ManagementAuthFile; canEdit: boolean; bindings: SIWCBindings }) {
   const t = useT();
   const modal = useConfirmModal();
@@ -59,6 +73,13 @@ export function SIWCBindingPanel({ file, canEdit, bindings }: { file: Management
     } else void bindings.start(file, false);
   }
   const localStatus = summary.siwc_status;
+  const expectsClientId = siwcCallbackExpectsClientId(session);
+  const callbackPlaceholderKey: MessageKey = expectsClientId
+    ? 'siwc.callback_placeholder'
+    : 'siwc.callback_placeholder_rebind';
+  const errorKey: MessageKey | undefined = session?.error
+    ? (session.error === 'incomplete' && !expectsClientId ? 'siwc.callback_incomplete_code' : ERROR_KEYS[session.error])
+    : undefined;
   const statusTone: StatusTone = localStatus === 'valid' ? 'success' : localStatus === 'invalid' ? 'danger' : 'neutral';
   const statusKey = localStatus === 'off' ? 'siwc.status_off' : localStatus === 'valid' ? 'siwc.status_valid' : localStatus === 'invalid' ? 'siwc.status_invalid' : 'siwc.unknown';
   return <section className={styles['binding']} data-testid="siwc-binding">
@@ -96,7 +117,7 @@ export function SIWCBindingPanel({ file, canEdit, bindings }: { file: Management
       </div>
     )}
     {session?.wasCancelRefused && isPending && <Notice tone="info" description={t('siwc.cancel_refused')} />}
-    {session?.error && <Notice tone="warning" description={t(ERROR_KEYS[session.error])} />}
+    {errorKey && <Notice tone="warning" description={t(errorKey)} />}
     {session?.phase === 'waiting' && (
       <ol className={styles['steps']}>
         <li className={styles['step']}>
@@ -125,7 +146,7 @@ export function SIWCBindingPanel({ file, canEdit, bindings }: { file: Management
               aria-label={t('siwc.callback')}
               value={session.callbackUrl}
               onChange={(event) => bindings.setCallback(file, event.target.value)}
-              placeholder="http://127.0.0.1:1455/auth/callback?code=…&state=…&client_id=…"
+              placeholder={t(callbackPlaceholderKey)}
               autoComplete="off"
               spellCheck={false}
               autoSize={{ minRows: 2, maxRows: 5 }}

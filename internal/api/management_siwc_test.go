@@ -150,12 +150,13 @@ func TestSIWCBindingRejectsUnsafeAndUnsupportedTargets(t *testing.T) {
 
 func TestSIWCCallbackScopeConflictsAndSecretExclusion(t *testing.T) {
 	t.Parallel()
+	unboundFile := strings.Replace(SIWC_TEST_FILE, `"use_siwc":true,"siwc_bound":true`, `"use_siwc":false,"siwc_bound":false`, 1)
 	client, base, recorder := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v8/management/credentials":
-			fmt.Fprintf(w, `{"files":[%s]}`, SIWC_TEST_FILE)
+			fmt.Fprintf(w, `{"files":[%s]}`, unboundFile)
 		case "/v8/management/oauth/siwc/bind":
-			fmt.Fprint(w, `{"url":"https://auth.openai.com/api/accounts/authorize","state":"fixture-state","flow":"siwc_bind","expires_in":300}`)
+			fmt.Fprint(w, `{"url":"https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client&state=fixture-state","state":"fixture-state","flow":"siwc_bind","expires_in":300}`)
 		case "/v8/management/oauth/callback":
 			w.WriteHeader(409)
 			fmt.Fprint(w, `{"error":"SYNTHETIC-CODE SYNTHETIC-TOKEN"}`)
@@ -164,7 +165,10 @@ func TestSIWCCallbackScopeConflictsAndSecretExclusion(t *testing.T) {
 		}
 	})
 	base += "/omc/api/v1/management/oauth/siwc"
-	doJSON(t, client, "POST", base+"/bind", `{"name":"codex.json","auth_index":"idx","rebind":true}`)
+	response, raw := doJSON(t, client, "POST", base+"/bind", `{"name":"codex.json","auth_index":"idx","rebind":false}`)
+	if response.StatusCode != 200 {
+		t.Fatalf("start initial bind: %d %s", response.StatusCode, raw)
+	}
 	for _, testCase := range []struct {
 		redirect string
 		wantCode string
@@ -193,7 +197,7 @@ func TestSIWCCallbackScopeConflictsAndSecretExclusion(t *testing.T) {
 			t.Fatal("mismatched callback reached CPA")
 		}
 	}
-	response, raw := doJSON(t, client, "POST", base+"/callback?state=fixture-state", `{"redirect_url":"http://127.0.0.1:1455/auth/callback?state=fixture-state&code=SYNTHETIC-CODE&client_id=issued"}`)
+	response, raw = doJSON(t, client, "POST", base+"/callback?state=fixture-state", `{"redirect_url":"http://127.0.0.1:1455/auth/callback?state=fixture-state&code=SYNTHETIC-CODE&client_id=issued"}`)
 	if response.StatusCode != 409 || strings.Contains(string(raw), "SYNTHETIC-") {
 		t.Fatalf("conflict leaked or was swallowed: %d %s", response.StatusCode, raw)
 	}
@@ -201,6 +205,230 @@ func TestSIWCCallbackScopeConflictsAndSecretExclusion(t *testing.T) {
 	if response.StatusCode != 404 {
 		t.Fatalf("unknown state: %d %s", response.StatusCode, raw)
 	}
+}
+
+func TestSIWCRebindCallbackValidationAndClientIDForwarding(t *testing.T) {
+	t.Parallel()
+	t.Run("rebind omits client_id and succeeds", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		var forwarded []string
+		isCompleted := false
+		client, base, _ := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				fmt.Fprintf(w, `{"files":[%s]}`, SIWC_TEST_FILE)
+			case "/v8/management/oauth/siwc/bind":
+				fmt.Fprint(w, `{"url":"https://auth.openai.com/api/accounts/authorize?client_id=oaiapp_saved&state=rebind-state","state":"rebind-state","flow":"siwc_bind","expires_in":300}`)
+			case "/v8/management/oauth/callback":
+				var body map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				forwarded = append(forwarded, body["redirect_url"])
+				if strings.Contains(body["redirect_url"], "client_id=oaiapp_other") {
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `{"error":"SYNTHETIC-CLIENT-MISMATCH"}`)
+					return
+				}
+				isCompleted = true
+				fmt.Fprint(w, `{"status":"ok"}`)
+			case "/v8/management/oauth/status":
+				if isCompleted {
+					fmt.Fprint(w, `{"status":"ok"}`)
+				} else {
+					fmt.Fprint(w, `{"status":"wait"}`)
+				}
+			default:
+				fmt.Fprint(w, `{}`)
+			}
+		})
+		base += "/omc/api/v1/management/oauth/siwc"
+		response, raw := doJSON(t, client, "POST", base+"/bind", `{"name":"codex.json","auth_index":"idx","rebind":true}`)
+		if response.StatusCode != 200 {
+			t.Fatalf("start rebind: %d %s", response.StatusCode, raw)
+		}
+
+		// Missing code (even with client_id) is still incomplete locally before touching CPA.
+		for _, badRedirect := range []string{
+			"http://127.0.0.1:1455/auth/callback?state=rebind-state",
+			"http://127.0.0.1:1455/auth/callback?state=rebind-state&client_id=oaiapp_saved",
+		} {
+			body, _ := json.Marshal(map[string]string{"redirect_url": badRedirect})
+			response, raw = doJSON(t, client, "POST", base+"/callback?state=rebind-state", string(body))
+			var got struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+			if response.StatusCode != 400 || got.Code != SIWC_CALLBACK_INCOMPLETE_CODE {
+				t.Fatalf("missing code: status=%d code=%q, want 400 %q (%s)", response.StatusCode, got.Code, SIWC_CALLBACK_INCOMPLETE_CODE, raw)
+			}
+		}
+		mu.Lock()
+		if len(forwarded) != 0 {
+			t.Fatalf("incomplete rebind callbacks reached CPA: %v", forwarded)
+		}
+		mu.Unlock()
+
+		// Mismatched client_id is forwarded unchanged; CPA's 400 is mirrored without leaking upstream text or returning siwc_callback_incomplete.
+		const mismatchRedirect = "http://127.0.0.1:1455/auth/callback?state=rebind-state&code=SYNTHETIC-CODE&client_id=oaiapp_other"
+		response, raw = doJSON(t, client, "POST", base+"/callback?state=rebind-state", `{"redirect_url":"`+mismatchRedirect+`"}`)
+		if response.StatusCode != http.StatusBadRequest || strings.Contains(string(raw), "SYNTHETIC-") || strings.Contains(string(raw), SIWC_CALLBACK_INCOMPLETE_CODE) {
+			t.Fatalf("mismatched client_id response: %d %s", response.StatusCode, raw)
+		}
+
+		// Rebind callback omitting client_id is forwarded unchanged and succeeds.
+		const omittedClientIDRedirect = "http://127.0.0.1:1455/auth/callback?code=SYNTHETIC-CODE&state=rebind-state&extra=a%2Bb"
+		response, raw = doJSON(t, client, "POST", base+"/callback?state=rebind-state", `{"redirect_url":"`+omittedClientIDRedirect+`"}`)
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("rebind callback without client_id: %d %s", response.StatusCode, raw)
+		}
+		mu.Lock()
+		if len(forwarded) != 2 || forwarded[0] != mismatchRedirect || forwarded[1] != omittedClientIDRedirect {
+			t.Fatalf("forwarded callbacks = %v", forwarded)
+		}
+		mu.Unlock()
+		response, raw = getJSON(t, client, base+"/status?state=rebind-state")
+		if response.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"status":"ok"`) {
+			t.Fatalf("rebind completion: %d %s", response.StatusCode, raw)
+		}
+	})
+
+	t.Run("rebind with dynamic_agent_client auth URL still requires issued client_id", func(t *testing.T) {
+		t.Parallel()
+		client, base, recorder := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				fmt.Fprintf(w, `{"files":[%s]}`, SIWC_TEST_FILE)
+			case "/v8/management/oauth/siwc/bind":
+				fmt.Fprint(w, `{"url":"https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client&state=dyn-state","state":"dyn-state","flow":"siwc_bind","expires_in":300}`)
+			default:
+				fmt.Fprint(w, `{}`)
+			}
+		})
+		base += "/omc/api/v1/management/oauth/siwc"
+		response, raw := doJSON(t, client, "POST", base+"/bind", `{"name":"codex.json","auth_index":"idx","rebind":true}`)
+		if response.StatusCode != 200 {
+			t.Fatalf("start dynamic rebind: %d %s", response.StatusCode, raw)
+		}
+		response, raw = doJSON(t, client, "POST", base+"/callback?state=dyn-state", `{"redirect_url":"http://127.0.0.1:1455/auth/callback?state=dyn-state&code=SYNTHETIC-CODE"}`)
+		var got struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if response.StatusCode != 400 || got.Code != SIWC_CALLBACK_INCOMPLETE_CODE {
+			t.Fatalf("dynamic rebind without client_id: status=%d code=%q (%s)", response.StatusCode, got.Code, raw)
+		}
+		for _, r := range recorder.all() {
+			if r.Path == "/v8/management/oauth/callback" {
+				t.Fatal("dynamic rebind callback without client_id reached CPA")
+			}
+		}
+	})
+
+	t.Run("rebind without auth URL client_id falls back to rebind flag", func(t *testing.T) {
+		t.Parallel()
+		var forwarded string
+		client, base, _ := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				fmt.Fprintf(w, `{"files":[%s]}`, SIWC_TEST_FILE)
+			case "/v8/management/oauth/siwc/bind":
+				fmt.Fprint(w, `{"url":"https://auth.openai.com/api/accounts/authorize?state=bare-state","state":"bare-state","flow":"siwc_bind","expires_in":300}`)
+			case "/v8/management/oauth/callback":
+				var body map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				forwarded = body["redirect_url"]
+				fmt.Fprint(w, `{"status":"ok"}`)
+			default:
+				fmt.Fprint(w, `{}`)
+			}
+		})
+		base += "/omc/api/v1/management/oauth/siwc"
+		response, raw := doJSON(t, client, "POST", base+"/bind", `{"name":"codex.json","auth_index":"idx","rebind":true}`)
+		if response.StatusCode != 200 {
+			t.Fatalf("start rebind: %d %s", response.StatusCode, raw)
+		}
+		const redirect = "http://127.0.0.1:1455/auth/callback?state=bare-state&code=SYNTHETIC-CODE"
+		response, raw = doJSON(t, client, "POST", base+"/callback?state=bare-state", `{"redirect_url":"`+redirect+`"}`)
+		if response.StatusCode != http.StatusOK || forwarded != redirect {
+			t.Fatalf("rebind fallback: status=%d forwarded=%q raw=%s", response.StatusCode, forwarded, raw)
+		}
+	})
+
+	t.Run("initial bind with saved-client reauth URL allows omitted client_id", func(t *testing.T) {
+		t.Parallel()
+		// A credential with a partial/invalid siwc.client_id on disk has siwc_bound=false
+		// (so the UI starts with rebind=false), yet CPA v8.1.32+ reuses the saved client_id
+		// on the authorization URL and accepts callbacks that omit client_id.
+		unboundFile := strings.Replace(SIWC_TEST_FILE, `"use_siwc":true,"siwc_bound":true`, `"use_siwc":false,"siwc_bound":false`, 1)
+		var forwarded string
+		client, base, _ := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				fmt.Fprintf(w, `{"files":[%s]}`, unboundFile)
+			case "/v8/management/oauth/siwc/bind":
+				fmt.Fprint(w, `{"url":"https://auth.openai.com/api/accounts/authorize?client_id=oaiapp_saved&state=partial-state","state":"partial-state","flow":"siwc_bind","expires_in":300}`)
+			case "/v8/management/oauth/callback":
+				var body map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				forwarded = body["redirect_url"]
+				fmt.Fprint(w, `{"status":"ok"}`)
+			default:
+				fmt.Fprint(w, `{}`)
+			}
+		})
+		base += "/omc/api/v1/management/oauth/siwc"
+		response, raw := doJSON(t, client, "POST", base+"/bind", `{"name":"codex.json","auth_index":"idx","rebind":false}`)
+		if response.StatusCode != 200 {
+			t.Fatalf("start partial rebind: %d %s", response.StatusCode, raw)
+		}
+		const redirect = "http://127.0.0.1:1455/auth/callback?state=partial-state&code=SYNTHETIC-CODE"
+		response, raw = doJSON(t, client, "POST", base+"/callback?state=partial-state", `{"redirect_url":"`+redirect+`"}`)
+		if response.StatusCode != http.StatusOK || forwarded != redirect {
+			t.Fatalf("reauth callback without client_id: status=%d forwarded=%q raw=%s", response.StatusCode, forwarded, raw)
+		}
+	})
+
+	t.Run("error callback without code or client_id still forwards on initial bind", func(t *testing.T) {
+		t.Parallel()
+		unboundFile := strings.Replace(SIWC_TEST_FILE, `"use_siwc":true,"siwc_bound":true`, `"use_siwc":false,"siwc_bound":false`, 1)
+		var forwarded string
+		client, base, _ := startAuthFilesTestServer(t, "management-secret-value", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v8/management/credentials":
+				fmt.Fprintf(w, `{"files":[%s]}`, unboundFile)
+			case "/v8/management/oauth/siwc/bind":
+				fmt.Fprint(w, `{"url":"https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client&state=err-state","state":"err-state","flow":"siwc_bind","expires_in":300}`)
+			case "/v8/management/oauth/callback":
+				var body map[string]string
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				forwarded = body["redirect_url"]
+				fmt.Fprint(w, `{"status":"ok"}`)
+			default:
+				fmt.Fprint(w, `{}`)
+			}
+		})
+		base += "/omc/api/v1/management/oauth/siwc"
+		response, raw := doJSON(t, client, "POST", base+"/bind", `{"name":"codex.json","auth_index":"idx","rebind":false}`)
+		if response.StatusCode != 200 {
+			t.Fatalf("start initial bind: %d %s", response.StatusCode, raw)
+		}
+		const errRedirect = "http://127.0.0.1:1455/auth/callback?state=err-state&error=access_denied"
+		response, raw = doJSON(t, client, "POST", base+"/callback?state=err-state", `{"redirect_url":"`+errRedirect+`"}`)
+		if response.StatusCode != http.StatusOK || forwarded != errRedirect {
+			t.Fatalf("error callback: status=%d forwarded=%q raw=%s", response.StatusCode, forwarded, raw)
+		}
+	})
 }
 
 func TestSIWCBindingAuditsFailClosedAtEveryMutation(t *testing.T) {
