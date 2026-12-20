@@ -486,19 +486,15 @@ export const RankingPage: React.FC = () => {
   const allEntries = React.useMemo(() => leaderboard?.entries ?? [], [leaderboard?.entries]);
   // Stabilize the top-3 podium reference across infinite-scroll page appends so loading ranks 51+
   // never re-renders `RankingPodium`.
-  const podiumEntriesRef = React.useRef<readonly RankingLeaderboardEntry[]>(EMPTY_ENTRIES);
-  const podiumEntries = React.useMemo(() => {
-    const next = allEntries.slice(0, 3);
-    const prev = podiumEntriesRef.current;
-    if (
-      prev.length === next.length
-      && prev.every((item, idx) => item === next[idx])
-    ) {
-      return prev;
-    }
-    podiumEntriesRef.current = next;
-    return next;
-  }, [allEntries]);
+  const podiumFirst = allEntries[0];
+  const podiumSecond = allEntries[1];
+  const podiumThird = allEntries[2];
+  const podiumEntries = React.useMemo<readonly RankingLeaderboardEntry[]>(() => {
+    if (!podiumFirst) return EMPTY_ENTRIES;
+    if (!podiumSecond) return [podiumFirst];
+    if (!podiumThird) return [podiumFirst, podiumSecond];
+    return [podiumFirst, podiumSecond, podiumThird];
+  }, [podiumFirst, podiumSecond, podiumThird]);
   // When the server already provides `my_neighbor`, keep `RankingMyStanding`'s `entries` prop
   // stably empty so appending pages 2..N never triggers redundant gap scans or banner re-renders.
   const myStandingEntries = myNeighbor ? EMPTY_ENTRIES : allEntries;

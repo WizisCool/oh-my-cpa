@@ -250,8 +250,6 @@ const VirtualizedRankingRows: React.FC<VirtualizedRowsProps> = ({
   const viewportHeightRef = React.useRef(INITIAL_VIEWPORT_HEIGHT);
   const countRef = React.useRef(entries.length);
   const rowHeightRef = React.useRef(rowHeight);
-  countRef.current = entries.length;
-  rowHeightRef.current = rowHeight;
 
   const bandRef = React.useRef<RankingVirtualBand | null>(null);
   const renderedRangeRef = React.useRef<{ start: number; end: number }>({ start: 0, end: -1 });
@@ -292,15 +290,13 @@ const VirtualizedRankingRows: React.FC<VirtualizedRowsProps> = ({
       // Restore visual top-to-bottom DOM order synchronously before the browser resolves the next
       // sequential Tab target so keyboard focus never jumps out of rank order mid-scroll.
       isScrollActiveRef.current = false;
-      hasOutOfOrderSlotsRef.current = false;
-      detachKeyboardRestore();
       flushSync(() => setWindowTick((tick) => tick + 1));
     };
     document.addEventListener('keydown', onKeyDown, true);
     keyboardRestoreCleanupRef.current = () => {
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [detachKeyboardRestore]);
+  }, []);
 
   React.useEffect(() => detachKeyboardRestore, [detachKeyboardRestore]);
 
@@ -358,35 +354,6 @@ const VirtualizedRankingRows: React.FC<VirtualizedRowsProps> = ({
     syncWindowIfChanged(scroller.scrollTop);
   }, [rowsRef, syncWindowIfChanged]);
 
-  // Measure initial scrollMargin & viewport height on mount / layout-mode switch, and watch only
-  // the scroll container's box via the shared ResizeObserver hub (never watching `rowsRef` or its
-  // parents whose height grows on every infinite-scroll page append).
-  React.useLayoutEffect(() => {
-    const el = rowsRef.current;
-    const scroller = findScrollContainer(el);
-    scrollerRef.current = scroller;
-    if (!el || !scroller) return undefined;
-    refreshMarginAndViewport();
-
-    if (scroller === document.documentElement || scroller === document.body) {
-      const onResize = () => refreshMarginAndViewport();
-      window.addEventListener('resize', onResize, { passive: true });
-      return () => window.removeEventListener('resize', onResize);
-    }
-    return sharedResizeObserverHub.observe(
-      scroller,
-      (size) => {
-        if (size.height > 0) viewportHeightRef.current = size.height;
-        const currentEl = rowsRef.current;
-        if (currentEl) {
-          scrollMarginRef.current = measureScrollMargin(currentEl, scroller, scrollMarginRef.current);
-        }
-        syncWindowIfChanged(scroller.scrollTop);
-      },
-      { freezeOnTransition: false, epsilonPx: 1 },
-    );
-  }, [isPhone, isSearching, refreshMarginAndViewport, rowsRef, syncWindowIfChanged]);
-
   React.useImperativeHandle(virtualRef, () => ({
     scrollToIndex: (index: number, behavior: 'auto' | 'smooth') => {
       const el = rowsRef.current;
@@ -432,12 +399,12 @@ const VirtualizedRankingRows: React.FC<VirtualizedRowsProps> = ({
           scrollMarginRef.current = measureScrollMargin(el, scroller, scrollMarginRef.current);
         }
       } else if (!isActive) {
-        detachKeyboardRestore();
         if (wasActive && hasOutOfOrderSlotsRef.current) {
-          // Once scrolling settles, restore visual top-to-bottom DOM order once if slot recycling
-          // left rows out of visual order so keyboard Tab traversal and screen readers stay aligned.
-          hasOutOfOrderSlotsRef.current = false;
+          // Keep the Tab restore listener and `hasOutOfOrderSlotsRef` armed until the deferred
+          // transition actually commits visual DOM order in `useLayoutEffect`.
           React.startTransition(() => setWindowTick((tick) => tick + 1));
+        } else if (!hasOutOfOrderSlotsRef.current) {
+          detachKeyboardRestore();
         }
       }
     },
@@ -482,9 +449,6 @@ const VirtualizedRankingRows: React.FC<VirtualizedRowsProps> = ({
         overscanRows: RANKING_VIRTUAL_OVERSCAN_ROWS,
         strideRows: RANKING_VIRTUAL_STRIDE_ROWS,
       });
-  precomputedWindowRef.current = null;
-  bandRef.current = win.band;
-  renderedRangeRef.current = { start: win.startIndex, end: win.endIndex };
 
   const mountedCount = win.endIndex >= win.startIndex ? win.endIndex - win.startIndex + 1 : 0;
   const pool = slotPoolRef.current;
@@ -527,11 +491,9 @@ const VirtualizedRankingRows: React.FC<VirtualizedRowsProps> = ({
       break;
     }
   }
-  if (isScrollActiveRef.current && !isVisualOrderMonotonic) {
+  const isOutOfOrder = isScrollActiveRef.current && !isVisualOrderMonotonic;
+  if (isOutOfOrder) {
     assignments.sort((a, b) => a.slotId - b.slotId);
-    hasOutOfOrderSlotsRef.current = true;
-  } else {
-    hasOutOfOrderSlotsRef.current = false;
   }
 
   const renderedRows: React.ReactNode[] = new Array(mountedCount);
@@ -559,9 +521,21 @@ const VirtualizedRankingRows: React.FC<VirtualizedRowsProps> = ({
     );
   }
 
-  // Clear transient focus or locate-flash attributes if a DOM slot was recycled to another seat,
-  // and deliver any pending locateSelf flash once the self row mounts.
+  // Commit window tracking refs and out-of-order state only after React commits this render,
+  // detach the Tab restore listener once visual DOM order is committed at rest, clear transient
+  // focus or locate-flash attributes if a DOM slot was recycled to another seat, and deliver any
+  // pending locateSelf flash once the self row mounts.
   React.useLayoutEffect(() => {
+    countRef.current = entries.length;
+    rowHeightRef.current = rowHeight;
+    precomputedWindowRef.current = null;
+    bandRef.current = win.band;
+    renderedRangeRef.current = { start: win.startIndex, end: win.endIndex };
+    hasOutOfOrderSlotsRef.current = isOutOfOrder;
+    if (!isOutOfOrder && !isScrollActiveRef.current) {
+      detachKeyboardRestore();
+    }
+
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     for (let i = 0; i < assignments.length; i += 1) {
       const { slotId, clientId, isSelf } = assignments[i]!;
@@ -578,6 +552,36 @@ const VirtualizedRankingRows: React.FC<VirtualizedRowsProps> = ({
       if (isSelf) onSelfRowMounted?.(node);
     }
   });
+
+  // Measure initial scrollMargin & viewport height on mount / layout-mode switch, and watch only
+  // the scroll container's box via the shared ResizeObserver hub (never watching `rowsRef` or its
+  // parents whose height grows on every infinite-scroll page append). Declared after the commit
+  // ref sync above so `countRef` and `rowHeightRef` are always fresh before re-measuring.
+  React.useLayoutEffect(() => {
+    const el = rowsRef.current;
+    const scroller = findScrollContainer(el);
+    scrollerRef.current = scroller;
+    if (!el || !scroller) return undefined;
+    refreshMarginAndViewport();
+
+    if (scroller === document.documentElement || scroller === document.body) {
+      const onResize = () => refreshMarginAndViewport();
+      window.addEventListener('resize', onResize, { passive: true });
+      return () => window.removeEventListener('resize', onResize);
+    }
+    return sharedResizeObserverHub.observe(
+      scroller,
+      (size) => {
+        if (size.height > 0) viewportHeightRef.current = size.height;
+        const currentEl = rowsRef.current;
+        if (currentEl) {
+          scrollMarginRef.current = measureScrollMargin(currentEl, scroller, scrollMarginRef.current);
+        }
+        syncWindowIfChanged(scroller.scrollTop);
+      },
+      { freezeOnTransition: false, epsilonPx: 1 },
+    );
+  }, [isPhone, isSearching, refreshMarginAndViewport, rowsRef, syncWindowIfChanged]);
 
   return (
     <div

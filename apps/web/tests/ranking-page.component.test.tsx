@@ -1,3 +1,4 @@
+import React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Route, Routes } from 'react-router-dom';
@@ -1266,6 +1267,33 @@ describe('RankingPage workflows', () => {
         expect(isMonotonicRanks(readDomRanks())).toBe(false);
         fireEvent.keyDown(document, { key: 'Tab' });
         expect(isMonotonicRanks(readDomRanks())).toBe(true);
+
+        // Even after scroll goes idle and schedules a deferred reorder transition, Tab must stay
+        // armed and synchronously restore visual DOM order if pressed before that transition commits.
+        await waitFor(() => {
+          expect(rowgroup?.className).not.toContain('is-scrolling');
+        }, { timeout: 1000 });
+        scrollRoot.scrollTop = 2200;
+        fireEvent.scroll(scrollRoot);
+        await waitFor(() => {
+          expect(page.querySelector('[role="row"][data-ranking-client="cli_42"]')).not.toBeNull();
+        });
+        expect(isMonotonicRanks(readDomRanks())).toBe(false);
+        let deferredReorder: (() => void) | null = null;
+        const transitionSpy = vi.spyOn(React, 'startTransition').mockImplementation((cb) => {
+          deferredReorder = cb;
+        });
+        try {
+          await waitFor(() => {
+            expect(rowgroup?.className).not.toContain('is-scrolling');
+            expect(deferredReorder).not.toBeNull();
+          }, { timeout: 1000 });
+          expect(isMonotonicRanks(readDomRanks())).toBe(false);
+          fireEvent.keyDown(document, { key: 'Tab' });
+          expect(isMonotonicRanks(readDomRanks())).toBe(true);
+        } finally {
+          transitionSpy.mockRestore();
+        }
       } finally {
         scrollRoot.scrollTop = originalScrollTop;
       }
