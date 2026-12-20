@@ -53,6 +53,7 @@ import { movedPin } from '../../src/features/apiConnections/components/useApiCon
 import { buildBehavior, EMPTY_BEHAVIOR_DRAFT } from '../../src/features/apiConnections/components/runtimePolicy.ts';
 import { applyAuthoritativeSafeSnapshot } from '../../src/shared/hooks/useEventSource.ts';
 import { reconcilePreferenceKeys } from '../../src/shared/hooks/usePreference.ts';
+import { createRouteScopedQueryClient } from '../../src/shared/utils/progressSources.ts';
 import { api } from '../../src/shared/api/client.ts';
 import { test } from 'vitest';
 import { deepSeekPricingPeriod } from '../../src/features/apiConnections/components/deepSeekPricingPeriod.ts';
@@ -1100,12 +1101,13 @@ test('reconcilePreferenceKeys reports honest completion across unloaded, failing
     api.getPreferences = async () => { throw new Error('network down'); };
     assert.equal(await reconcilePreferenceKeys(client, ['provider_icons']), false);
 
-    // Overlapping calls: first call waits for superseding call and returns true only after
-    // the newer response updates both keys.
+    // Overlapping calls across root client and a route-scoped proxy share QueryCache bookkeeping:
+    // first call waits for the superseding call and returns true only after the newer response lands.
+    const routeClient = createRouteScopedQueryClient(client, '/model-square');
     const resolvers: Array<(v: Record<string, unknown>) => void> = [];
     api.getPreferences = () => new Promise<Record<string, unknown>>((resolve) => { resolvers.push(resolve); });
     const first = reconcilePreferenceKeys(client, ['provider_icons']);
-    const second = reconcilePreferenceKeys(client, ['provider_balance_pins']);
+    const second = reconcilePreferenceKeys(routeClient, ['provider_balance_pins']);
     resolvers[0]({ provider_icons: { 'codex-0': 'Stale' }, provider_balance_pins: { 'codex-0': '9' } });
     resolvers[1]({ provider_icons: { 'codex-0': 'Fresh' }, provider_balance_pins: { 'codex-0': '1' } });
     assert.deepEqual(await Promise.all([first, second]), [true, true]);

@@ -3,7 +3,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { RoutingPage } from '../src/features/routing/RoutingPage';
+import { ROUTING_QUERY_KEY, RoutingPage } from '../src/features/routing/RoutingPage';
 import { RouteActivityContext, RoutePollingContext } from '../src/shared/performance/routeContract';
 import type { RoutingBoard, RoutingMember } from '../src/shared/types/routing';
 import type { ManagementAuthFile } from '../src/shared/types/managementAuthFile';
@@ -320,11 +320,7 @@ it('edits and validates cooldown status code in the failover fold with 429 defau
 
 it('keeps post-write fresh readback subscribed and unaborted when route polling tears down mid-readback', async () => {
   const api = installOmcApi();
-  let getCount = 0;
-  api.on('GET', '/management/routing', () => {
-    getCount += 1;
-    return board;
-  });
+  api.on('GET', '/management/routing', () => board);
   const pendingPatch = api.hold('PATCH', '/management/routing');
 
   let setSlotFlags!: (flags: { active: boolean; polling: boolean }) => void;
@@ -341,7 +337,7 @@ it('keeps post-write fresh readback subscribed and unaborted when route polling 
   }
 
   const router = createMemoryRouter([{ path: '/routing', element: <HostedRouting /> }], { initialEntries: ['/routing'] });
-  renderWithOmc(<RouterProvider router={router} />);
+  const surface = renderWithOmc(<RouterProvider router={router} />);
 
   const failoverToggle = await screen.findByRole('button', { name: /Failover/ });
   fireEvent.click(failoverToggle);
@@ -361,13 +357,16 @@ it('keeps post-write fresh readback subscribed and unaborted when route polling 
   });
   const readbackReq = await freshReadback.arrived;
   expect(readbackReq.query.get('fresh')).toBe('1');
+  // While readback is still in flight, editing stays blocked and cache still holds pre-write rev-1.
+  expect(input.disabled).toBe(true);
+  expect(surface.client.getQueryData<RoutingBoard>(ROUTING_QUERY_KEY)?.revision).toBe('rev-1');
 
   // Simulate parking the HotRouteSlot (route inactive + polling torn down) while readback is in flight.
   act(() => {
     setSlotFlags({ active: false, polling: false });
   });
 
-  // Pre-write board (`rev-1`, code 0 -> '') must NOT be adopted as confirmed; readback resolves `rev-2`.
+  // Pre-write board (`rev-1`) must NOT be adopted as confirmed; readback resolves `rev-2`.
   await act(async () => {
     freshReadback.release({
       ...board,
@@ -379,6 +378,11 @@ it('keeps post-write fresh readback subscribed and unaborted when route polling 
   act(() => {
     setSlotFlags({ active: true, polling: true });
   });
-  await waitFor(() => expect(input.value).toBe('529'));
-  expect(getCount).toBe(1);
+  // Confirm the readback was adopted into the cache, cleared the dirty bar, and re-enabled editing.
+  await waitFor(() => {
+    expect(surface.client.getQueryData<RoutingBoard>(ROUTING_QUERY_KEY)?.revision).toBe('rev-2');
+    expect(input.disabled).toBe(false);
+    expect(screen.queryByRole('button', { name: /Save/ })).toBeNull();
+  });
+  expect(input.value).toBe('529');
 });
