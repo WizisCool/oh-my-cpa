@@ -3749,3 +3749,118 @@ func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthFileTargetedLookupBypassesCacheAndUploadErrorInvalidatesCache(t *testing.T) {
+	var (
+		mu           sync.Mutex
+		files        = []string{"existing.json"}
+		failNextList bool
+		appHandler   *Handler
+	)
+
+	client, baseURL, _ := startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case request.URL.Path == "/v8/management/config/config-version":
+			_, _ = writer.Write([]byte(`8`))
+		case request.URL.Path == "/v8/management/config.yaml":
+			const rawYAML = "observability:\n  logs:\n    debug: false\n"
+			writer.Header().Set("Content-Type", "application/yaml")
+			writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
+		case request.URL.Path == "/v8/management/config":
+			_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
+		case request.URL.Path == "/v8/management/credentials" && request.Method == http.MethodGet:
+			mu.Lock()
+			shouldFail := failNextList
+			failNextList = false
+			current := append([]string(nil), files...)
+			mu.Unlock()
+			if shouldFail {
+				writer.WriteHeader(http.StatusBadGateway)
+				_, _ = writer.Write([]byte(`{"error":"upstream unavailable"}`))
+				return
+			}
+			items := make([]map[string]any, 0, len(current))
+			for _, name := range current {
+				items = append(items, map[string]any{"name": name, "auth_index": "idx-" + name, "provider": "codex", "disabled": false})
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"files": items})
+		case request.URL.Path == "/v8/management/credentials" && request.Method == http.MethodPost:
+			// Simulate CPA persisting the uploaded credential before returning an error response.
+			name := request.URL.Query().Get("name")
+			mu.Lock()
+			files = append(files, name)
+			mu.Unlock()
+			writer.WriteHeader(http.StatusBadGateway)
+			_, _ = writer.Write([]byte(`{"error":"upstream failed after store"}`))
+		default:
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}, func(h *Handler) {
+		appHandler = h
+	})
+	if err := appHandler.EnableStateCoordinator(context.Background(), StateCoordinatorOptions{
+		DebounceWindow:  20 * time.Millisecond,
+		MaxBatchWait:    100 * time.Millisecond,
+		RefreshInterval: time.Hour,
+	}); err != nil {
+		t.Fatalf("EnableStateCoordinator failed: %v", err)
+	}
+	t.Cleanup(func() { appHandler.CloseStateCoordinator(context.Background()) })
+
+	// 1. Warm the 1500ms unfiltered auth-files read cache with only existing.json.
+	resp, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("initial GET /auth-files status = %d body = %s", resp.StatusCode, raw)
+	}
+
+	// 2. Add an out-of-band file at CPA; a targeted ?name= lookup must bypass the warm cache.
+	mu.Lock()
+	files = append(files, "out-of-band.json")
+	mu.Unlock()
+	resp, raw = getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files?name=out-of-band.json")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("targeted GET /auth-files?name= status = %d body = %s", resp.StatusCode, raw)
+	}
+	var targeted managementAuthFilesResponse
+	if err := json.Unmarshal(raw, &targeted); err != nil {
+		t.Fatalf("decode targeted response: %v", err)
+	}
+	if len(targeted.Files) != 1 || targeted.Files[0].Name != "out-of-band.json" {
+		t.Fatalf("targeted lookup returned stale inventory: %+v", targeted.Files)
+	}
+
+	// 3. Targeted lookup must fail closed when CPA is unavailable instead of returning stale coordinator state.
+	mu.Lock()
+	failNextList = true
+	mu.Unlock()
+	resp, raw = getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files?name=out-of-band.json")
+	if resp.StatusCode == http.StatusOK {
+		t.Fatalf("targeted lookup fell back to stale coordinator state on CPA error: %s", raw)
+	}
+
+	// 4. An errored upload that still wrote at CPA must invalidate the unfiltered read cache immediately.
+	resp, raw = doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/auth-files?name=ambiguous.json", `{"type":"codex","email":"a@example.com"}`)
+	if resp.StatusCode == http.StatusOK {
+		t.Fatalf("expected errored upload status, got 200: %s", raw)
+	}
+	resp, raw = getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("post-error-upload GET /auth-files status = %d body = %s", resp.StatusCode, raw)
+	}
+	var afterUpload managementAuthFilesResponse
+	if err := json.Unmarshal(raw, &afterUpload); err != nil {
+		t.Fatalf("decode afterUpload response: %v", err)
+	}
+	foundAmbiguous := false
+	for _, f := range afterUpload.Files {
+		if f.Name == "ambiguous.json" {
+			foundAmbiguous = true
+			break
+		}
+	}
+	if !foundAmbiguous {
+		t.Fatalf("unfiltered GET /auth-files returned stale cache after errored upload: %+v", afterUpload.Files)
+	}
+}

@@ -92,6 +92,7 @@ func (h *Handler) importVertexServiceAccount(writer http.ResponseWriter, request
 	}
 	result, err := client.ImportVertexCredential(request.Context(), data, location)
 	if err != nil {
+		h.invalidateReadCachesForScopes("management-auth-files", "management-quota")
 		detail := map[string]any{"error": "import failed"}
 		var httpErr *management.HTTPError
 		if errors.As(err, &httpErr) {

@@ -117,6 +117,7 @@ func (h *Handler) deleteManagementAuthFiles(writer http.ResponseWriter, request 
 	}
 	cpaResp, err := client.DeleteAuthFiles(request.Context(), unique)
 	if err != nil {
+		h.invalidateReadCachesForScopes("management-auth-files", "management-quota")
 		_ = h.recordAudit(request, "auth_file.delete", "auth_file", strings.Join(unique, ","), "failure", map[string]any{"error": err.Error()})
 		writeCPAFacadeError(writer, err)
 		return

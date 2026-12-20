@@ -222,10 +222,27 @@ func (h *Handler) loadManagementAuthFiles(
 	authIndexFilter string,
 ) (managementAuthFilesResponse, uint64, error) {
 	var (
-		rawFiles     []management.AuthFile
-		stateVersion uint64
+		rawFiles         []management.AuthFile
+		stateVersion     uint64
+		isTargetedLookup = nameFilter != "" || authIndexFilter != ""
 	)
-	if files, err := h.readCachedAuthFiles(ctx, client); err == nil {
+	var (
+		files []management.AuthFile
+		err   error
+	)
+	if isTargetedLookup {
+		// Exact-name and auth_index lookups (e.g. upload collision checks) must
+		// inspect live CPA inventory rather than the short-lived list cache or a
+		// stale coordinator snapshot.
+		var resp management.AuthFilesResponse
+		resp, err = client.AuthFiles(ctx)
+		if err == nil {
+			files = resp.Files
+		}
+	} else {
+		files, err = h.readCachedAuthFiles(ctx, client)
+	}
+	if err == nil {
 		rawFiles = files
 		if h.stateCoord != nil {
 			if envelope, coordErr := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) (map[string]pendingAuthFileStatus, error) {
@@ -255,7 +272,7 @@ func (h *Handler) loadManagementAuthFiles(
 				}
 			}
 		}
-	} else if h.stateCoord != nil {
+	} else if !isTargetedLookup && h.stateCoord != nil {
 		if envelope, coordErr := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) ([]management.AuthFile, error) {
 			if state.AuthFilesUnavailable {
 				return nil, errStateSliceUnavailable
@@ -477,6 +494,7 @@ func (h *Handler) patchManagementAuthFileStatus(writer http.ResponseWriter, requ
 		}
 	}
 	if err := h.operationsService().SetCredentialStatus(request.Context(), operations.CredentialTarget{Name: name, AuthIndex: trimmedAuthIndex}, *payload.Disabled, ""); err != nil {
+		h.invalidateReadCachesForScopes("management-auth-files", "management-quota")
 		_ = h.recordAudit(request, "auth_file.status_update", "auth_file", name, "failure", map[string]any{"error": publicCPAErrorMessage(err)})
 		if err.Error() == "resource_conflict" {
 			writeJSON(writer, http.StatusConflict, map[string]string{"code": "resource_conflict", "error": "credential identity not found or ambiguous"})
@@ -485,6 +503,7 @@ func (h *Handler) patchManagementAuthFileStatus(writer http.ResponseWriter, requ
 		writeCPAFacadeError(writer, err)
 		return
 	}
+	h.invalidateReadCachesForScopes("management-auth-files", "management-quota")
 	_ = h.recordAudit(request, "auth_file.status_update", "auth_file", name, "success", map[string]any{"disabled": *payload.Disabled})
 
 	writeJSON(writer, http.StatusOK, AuthFileStatusPatchResponseDTO{Status: "ok", Disabled: *payload.Disabled})
@@ -531,6 +550,7 @@ func (h *Handler) refreshManagementAuthFile(writer http.ResponseWriter, request 
 		return
 	}
 	if err := h.operationsService().RefreshCredential(request.Context(), operations.CredentialTarget{Name: name, AuthIndex: authIndex}, ""); err != nil {
+		h.invalidateReadCachesForScopes("management-auth-files", "management-quota")
 		// CPA's reason quotes the provider's token endpoint, so the audit entry
 		// keeps the status alone.
 		detail := map[string]any{"error": "refresh failed"}
