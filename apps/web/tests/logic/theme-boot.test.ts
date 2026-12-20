@@ -2047,6 +2047,17 @@ test('ButtonGroup tolerates Base UI focus-guard and portal-owner siblings when a
   assert.equal(cn(...requiredClasses), requiredClasses.join(' '));
 });
 
+test('deferred settings paint keeps the surface shadow outside its own containment', () => {
+  const css = readStrippedSource('index.css');
+  const groupSource = readSource('features/settings/components/SettingsGroup.tsx');
+  assert.match(groupSource, /className="settings-group omc-settings-card"/);
+  assert.match(css, /\.settings-group\s*\{[^}]*box-shadow:\s*var\(--shadow-edge\)/);
+  const deferred = [...css.matchAll(/([^{}]+)\{([^{}]*content-visibility:\s*auto;[^{}]*)\}/g)]
+    .filter(([, selector]) => selector.includes('.omc-settings-group'));
+  assert.equal(deferred.length, 1, 'below-the-fold settings retain deferred rendering');
+  assert.match(deferred[0]![1]!.trim(), />\s*\.omc-settings-card$/, 'paint containment belongs to the shadowed surface, not its enclosing wrapper');
+});
+
 test('skeleton breathing, sidebar selection highlight, and request stream avoid animation and invalidation storms', () => {
   const indexCss = readStrippedSource('index.css');
   const routingCss = readStrippedSource('features/dashboard/components/routing/RoutingPanel.module.css');

@@ -2563,8 +2563,9 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .route-cached-view.is-inactive {
   animation: none;
 }
-/* Defer layout and paint of below-the-fold OMC settings groups until scrolled near the viewport. */
-.omc-settings-group:nth-of-type(n + 3) {
+/* Defer below-the-fold settings on the surface itself: a containing wrapper would clip the
+   card's outer edge shadow even while its contents are visible. */
+.omc-settings-group:nth-of-type(n + 3) > .omc-settings-card {
   content-visibility: auto;
   contain-intrinsic-size: auto none auto 260px;
 }
