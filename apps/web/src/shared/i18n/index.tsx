@@ -1,13 +1,14 @@
 import React from 'react';
 import type { Catalog, TFunc } from './catalog';
 import { formatMessage } from './format';
-import { DEFAULT_LANG, languageLocale, resolveInitialLang, type Lang } from './language';
+import { DEFAULT_LANG, languageDirection, languageLocale, resolveInitialLang, type Lang } from './language';
 import { CATALOGS } from './resources';
 import { getAppConfig } from '../types/config';
 
 export {
   LANGUAGES,
   languageLocale,
+  languageDirection,
   languageExonym,
   matchesLanguageQuery,
   isChineseLanguage,
@@ -195,6 +196,7 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // would pin this browser too, on the day of its first visit, and writing a fallback would
     // replace the preference the next successful load is meant to restore.
     document.documentElement.lang = languageLocale(lang);
+    document.documentElement.dir = languageDirection(lang);
     if (!isReaderChoice || lang !== requestedLang) return;
     try {
       window.localStorage.setItem(LANG_KEY, lang);

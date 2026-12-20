@@ -46,6 +46,7 @@ import {
 } from './routePages';
 import { ThemeProvider, ThemeServerSync } from './shared/theme/ThemeContext';
 import { I18nProvider } from './shared/i18n';
+import { ConsoleDirectionProvider } from './shared/i18n/ConsoleDirectionProvider';
 import { TokenDisplayProvider } from './shared/types/tokenDisplayContext';
 import { useScrollSmoothing } from './shared/hooks/useScrollSmoothing';
 import { MotionPreferenceSync, MotionProvider } from './shared/hooks/useReducedMotionPreference';
@@ -84,9 +85,11 @@ if (hydrateBootstrapCache(queryClient)) {
 export const App: React.FC = () => (
   <QueryClientProvider client={queryClient}>
     <I18nProvider>
-      <ThemeProvider>
-        <ThemedShell />
-      </ThemeProvider>
+      <ConsoleDirectionProvider>
+        <ThemeProvider>
+          <ThemedShell />
+        </ThemeProvider>
+      </ConsoleDirectionProvider>
     </I18nProvider>
   </QueryClientProvider>
 );
