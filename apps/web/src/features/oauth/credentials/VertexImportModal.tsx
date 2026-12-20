@@ -54,11 +54,22 @@ export const VertexImportModal: React.FC<VertexImportModalProps> = ({ open, onCl
   const [location, setLocation] = React.useState('');
   const keyTextRef = React.useRef('');
   const fileSelectionRevisionRef = React.useRef(0);
+  const isMountedRef = React.useRef(true);
+  const dialogSessionRef = React.useRef(0);
+
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      dialogSessionRef.current += 1;
+    };
+  }, []);
 
   // Neither React Query's cached mutation variables nor a completed file read may
   // retain a secret after its dialog closes. Cleanup also invalidates pending reads.
   React.useEffect(() => {
     if (!open) {
+      dialogSessionRef.current += 1;
       keyTextRef.current = '';
       setChosenKey(null);
       setLocation('');
@@ -70,13 +81,17 @@ export const VertexImportModal: React.FC<VertexImportModalProps> = ({ open, onCl
   }, [open]);
 
   const importMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
+      const submitSession = dialogSessionRef.current;
       if (!keyTextRef.current) throw new Error(t('af.vertex_problem_no_private_key'));
-      return api.importVertexServiceAccount(keyTextRef.current, location.trim());
+      const result = await api.importVertexServiceAccount(keyTextRef.current, location.trim());
+      return { result, submitSession };
     },
-    onSuccess: async (result) => {
+    onSuccess: async ({ result, submitSession }) => {
       toast.success(t('af.vertex_imported', { name: result.name || result.project_id, location: result.location }));
-      onClose();
+      if (isMountedRef.current && dialogSessionRef.current === submitSession) {
+        onClose();
+      }
       await onImported();
     },
     onError: (err: unknown) => toast.error(t('af.vertex_import_failed', { err: describeError(err) })),

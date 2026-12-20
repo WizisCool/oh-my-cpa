@@ -3723,6 +3723,16 @@ func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 				t.Fatalf("coordinator version changed before baseline refresh released: got %d, want %d", gotVersion, versionBeforeRefresh)
 			}
 
+			// Verify the raw auth-files read cache itself was invalidated (not merely masked by
+			// the coordinator's pending optimistic overlay during failure recovery).
+			postPatchFiles, err := appHandler.readCachedAuthFiles(context.Background(), cpaClient)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(postPatchFiles) != 1 || !postPatchFiles[0].Disabled {
+				t.Fatalf("readCachedAuthFiles returned stale disabled=%v before baseline refresh, want true", postPatchFiles)
+			}
+
 			// Read /auth-files while baseline refresh is blocked (well inside the 1500ms TTL).
 			resp, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files")
 			if resp.StatusCode != http.StatusOK {

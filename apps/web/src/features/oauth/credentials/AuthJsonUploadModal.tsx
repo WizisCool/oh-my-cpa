@@ -44,10 +44,21 @@ export const AuthJsonUploadModal: React.FC<AuthJsonUploadModalProps> = ({ open, 
   const [canReplace, setCanReplace] = React.useState(false);
   // Names found stored by the lookup at submit, beyond the page's possibly partial or stale list.
   const [foundNames, setFoundNames] = React.useState<ReadonlySet<string>>(() => new Set());
+  const isMountedRef = React.useRef(true);
+  const dialogSessionRef = React.useRef(0);
+
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      dialogSessionRef.current += 1;
+    };
+  }, []);
 
   // The pasted text is a secret: it must not outlive the dialog.
   React.useEffect(() => {
     if (!open) {
+      dialogSessionRef.current += 1;
       setMode('files');
       setText('');
       setEditedName(null);
@@ -65,22 +76,27 @@ export const AuthJsonUploadModal: React.FC<AuthJsonUploadModalProps> = ({ open, 
   // Text is read from the closure rather than passed as a variable React Query would cache.
   const uploadMutation = useMutation({
     mutationFn: async () => {
+      const submitSession = dialogSessionRef.current;
+      const submittedName = name;
       // CPA replaces a stored name without asking, and the page's list may be capped or stale,
       // so an unconfirmed name is looked up first and held for confirmation if it is taken.
       if (!canReplace) {
-        const stored = await api.getManagementAuthFiles({ name });
-        if (stored.files.some((file) => file.name === name)) return { isHeld: true };
+        const stored = await api.getManagementAuthFiles({ name: submittedName });
+        if (stored.files.some((file) => file.name === submittedName)) return { isHeld: true, submitSession, submittedName };
       }
-      await api.uploadManagementAuthJson(name, text);
-      return { isHeld: false };
+      await api.uploadManagementAuthJson(submittedName, text);
+      return { isHeld: false, submitSession, submittedName };
     },
-    onSuccess: async ({ isHeld }) => {
+    onSuccess: async ({ isHeld, submitSession, submittedName }) => {
+      const isOwningDialog = isMountedRef.current && dialogSessionRef.current === submitSession;
       if (isHeld) {
-        setFoundNames((previous) => new Set(previous).add(name));
+        if (isOwningDialog) {
+          setFoundNames((previous) => new Set(previous).add(submittedName));
+        }
         return;
       }
-      toast.success(t('af.paste_uploaded', { name }));
-      onClose();
+      toast.success(t('af.paste_uploaded', { name: submittedName }));
+      if (isOwningDialog) onClose();
       await onUploaded();
     },
     onError: (err: unknown) => toast.error(t('af.paste_failed', { err: describeError(err) })),
