@@ -2432,14 +2432,17 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		ctx := context.Background()
 		tok0, tok1 := readGeminiTokens(t, fixture)
 
-		// Raw ambiguous shared auth_index must be refused on toggle, edit, rename, and delete.
+		// Raw ambiguous shared auth_index and omitted identity fields must be refused on toggle, edit, rename, and delete.
 		writesBefore := countProviderWrites(fixture.state)
 		for _, check := range []struct {
 			name, method, path, payload string
 		}{
+			{"toggle omitted tokens", http.MethodPatch, providersEndpoint + "/status?connection=true", `{"family":"gemini","index":1,"disabled":true}`},
 			{"toggle raw", http.MethodPatch, providersEndpoint + "/status?connection=true", `{"family":"gemini","index":1,"disabled":true,"expected_auth_index":"shared-idx","expected_auth_indexes":["shared-idx"]}`},
 			{"toggle raw auth_index only", http.MethodPatch, providersEndpoint + "/status?connection=true", `{"family":"gemini","index":1,"disabled":true,"expected_auth_index":"shared-idx"}`},
+			{"edit omitted tokens", http.MethodPut, providersEndpoint + "/gemini-1?connection=true", `{"family":"gemini","name":"AI Studio1","base_url":"https://generativelanguage.googleapis.com","priority":4}`},
 			{"edit raw", http.MethodPut, providersEndpoint + "/gemini-1?connection=true", `{"family":"gemini","name":"AI Studio1","base_url":"https://generativelanguage.googleapis.com","priority":4,"expected_auth_index":"shared-idx","expected_auth_indexes":["shared-idx"]}`},
+			{"rename omitted tokens", http.MethodPut, providersEndpoint + "/gemini-1/name?connection=true", `{"name":"Stale Rename"}`},
 			{"rename raw", http.MethodPut, providersEndpoint + "/gemini-1/name?connection=true", `{"name":"Stale Rename","expected_auth_index":"shared-idx","expected_auth_indexes":["shared-idx"]}`},
 			{"delete raw", http.MethodDelete, providersEndpoint + "/gemini-1?connection=true&expected_auth_index=shared-idx&expected_auth_indexes=shared-idx", ""},
 			{"delete mismatched sibling token", http.MethodDelete, providersEndpoint + "/gemini-1?connection=true&expected_auth_index=shared-idx&expected_auth_indexes=" + tok0, ""},

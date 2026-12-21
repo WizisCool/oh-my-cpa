@@ -167,8 +167,8 @@ func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Cl
 						return nil, err
 					}
 				}
-				actualTokens, scopedTokens, liveAuthIndexes := h.configKeysMemberTokens(spec.Family, liveGroup, others)
-				if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
+				actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex := h.configKeysMemberTokens(spec.Family, liveGroup, others)
+				if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
 					return nil, err
 				}
 				management.ApplyGroupDisabledState(&storedGroup, req.Disabled)
