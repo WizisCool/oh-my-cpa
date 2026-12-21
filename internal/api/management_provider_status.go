@@ -391,10 +391,10 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			}
 			state.ProviderToggleSeq++
 			state.PendingFamilyToggles[spec.Family][selector] = pendingProviderToggle{
-				Disabled:              req.Disabled,
-				Seq:                   state.ProviderToggleSeq,
-				ExpectedMemberScope:   targetScope,
-				ExpectedReadbackScope: familyToggleUniqueReadbackScope(spec.Family, entries, req.Index),
+				Disabled:                  req.Disabled,
+				Seq:                       state.ProviderToggleSeq,
+				ExpectedMemberScope:       targetScope,
+				ExpectedPriorityFreeScope: familyToggleUniquePriorityFreeScope(spec.Family, entries, req.Index),
 			}
 			return nil
 		})

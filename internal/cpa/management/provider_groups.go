@@ -296,6 +296,16 @@ func editableConfigAPIKeysFromGroups(family ConfigKeyFamily, groups []map[string
 	return entries, err
 }
 
+// EditableConfigAPIKeysFromStoredGroups projects stored v8 provider groups into
+// CPA's visible editable credential list without performing network I/O.
+func EditableConfigAPIKeysFromStoredGroups(family ConfigKeyFamily, groups []StoredConfigKeyGroup) ([]ConfigAPIKey, error) {
+	raw := make([]map[string]any, len(groups))
+	for i, group := range groups {
+		raw[i] = group.ToMap()
+	}
+	return editableConfigAPIKeysFromGroups(family, raw)
+}
+
 func splitStoredKeyGroups(family ConfigKeyFamily, groups []map[string]any) ([]ConfigAPIKey, *storedFamilySnapshot, error) {
 	stored := flattenKeyGroups(groups)
 	entries := make([]ConfigAPIKey, 0, len(stored))

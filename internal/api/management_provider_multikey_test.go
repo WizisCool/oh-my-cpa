@@ -3258,27 +3258,67 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, prevEntries, survivingBReindexed, "auth:auth-b", "", ""); !ok || idx != 0 {
 			t.Fatalf("familyToggleTarget failed to follow surviving sibling across reindex: idx=%d ok=%v", idx, ok)
 		}
-		// A unique keyed credential tolerates an external priority-only edit via ExpectedReadbackScope
-		// without letting same-routing siblings cross-match.
+		// A unique keyed credential tolerates an external priority-only edit via
+		// ExpectedPriorityFreeScope, including trailing-slash siblings whose raw
+		// endpoints differ, while rejecting raw-endpoint replacements, non-priority
+		// drift, and priority-only Claude siblings.
 		p9 := 9
 		uniquePrev := []management.ConfigAPIKey{
-			{AuthIndex: "auth-uniq", APIKey: "sk-unique-key", BaseURL: "https://api.anthropic.com", Priority: &p1},
+			{AuthIndex: "auth-uniq", APIKey: "sk-unique-key", BaseURL: "https://api.anthropic.com", Priority: &p1, Models: []management.ModelAlias{{Name: "claude-sonnet-4"}}},
 			{AuthIndex: "auth-other", APIKey: "sk-other-key", BaseURL: "https://api.anthropic.com", Priority: &p5},
 		}
 		uniqueEdited := []management.ConfigAPIKey{
-			{AuthIndex: "auth-uniq-new", APIKey: "sk-unique-key", BaseURL: "https://api.anthropic.com", Priority: &p9},
+			{AuthIndex: "auth-uniq-new", APIKey: "sk-unique-key", BaseURL: "https://api.anthropic.com", Priority: &p9, Models: []management.ModelAlias{{Name: "claude-sonnet-4"}}},
 			uniquePrev[1],
 		}
 		uniqMemberScope := familyToggleMemberScope(management.ConfigFamilyClaude, uniquePrev[0])
-		uniqReadbackScope := familyToggleUniqueReadbackScope(management.ConfigFamilyClaude, uniquePrev, 0)
-		if uniqReadbackScope == "" {
-			t.Fatal("expected non-empty ExpectedReadbackScope for unique keyed credential")
+		uniqPriorityFreeScope := familyToggleUniquePriorityFreeScope(management.ConfigFamilyClaude, uniquePrev, 0)
+		if uniqPriorityFreeScope == "" {
+			t.Fatal("expected non-empty ExpectedPriorityFreeScope for unique keyed credential")
 		}
-		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, uniquePrev, uniqueEdited, "auth:auth-uniq", uniqMemberScope, uniqReadbackScope); !ok || idx != 0 {
+		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, uniquePrev, uniqueEdited, "auth:auth-uniq", uniqMemberScope, uniqPriorityFreeScope); !ok || idx != 0 {
 			t.Fatalf("familyToggleTarget failed to match unique credential after external priority edit: idx=%d ok=%v", idx, ok)
 		}
-		if siblingRB := familyToggleUniqueReadbackScope(management.ConfigFamilyClaude, prevEntries, 0); siblingRB != "" {
-			t.Fatalf("expected empty ExpectedReadbackScope for same-routing Claude siblings, got %q", siblingRB)
+		// Replacing raw endpoint with a trailing-slash variant that normalizes to the same route must be rejected.
+		replacedEndpoint := []management.ConfigAPIKey{
+			{AuthIndex: "auth-uniq-repl", APIKey: "sk-unique-key", BaseURL: "https://api.anthropic.com/", Priority: &p9, Models: []management.ModelAlias{{Name: "claude-sonnet-4"}}},
+			uniquePrev[1],
+		}
+		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, uniquePrev, replacedEndpoint, "auth:auth-uniq", uniqMemberScope, uniqPriorityFreeScope); ok {
+			t.Fatalf("familyToggleTarget matched raw-endpoint replacement at index %d", idx)
+		}
+		// Non-priority drift (e.g. another sibling taking over the prefix with different models) must be rejected.
+		nonPriorityDrift := []management.ConfigAPIKey{
+			{AuthIndex: "auth-uniq-drift", APIKey: "sk-unique-key", BaseURL: "https://api.anthropic.com", Priority: &p9, Models: []management.ModelAlias{{Name: "claude-opus-4"}}},
+			uniquePrev[1],
+		}
+		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, uniquePrev, nonPriorityDrift, "auth:auth-uniq", uniqMemberScope, uniqPriorityFreeScope); ok {
+			t.Fatalf("familyToggleTarget matched non-priority drift at index %d", idx)
+		}
+		// Siblings differing only in raw trailing-slash endpoint keep distinct priority-free scopes
+		// and each tolerates a late priority-only edit.
+		slashSibs := []management.ConfigAPIKey{
+			{AuthIndex: "auth-s0", APIKey: "sk-slash", BaseURL: "https://relay.example.test/v1", Priority: &p1},
+			{AuthIndex: "auth-s1", APIKey: "sk-slash", BaseURL: "https://relay.example.test/v1/", Priority: &p5},
+		}
+		slashPF0 := familyToggleUniquePriorityFreeScope(management.ConfigFamilyClaude, slashSibs, 0)
+		if slashPF0 == "" {
+			t.Fatal("expected non-empty ExpectedPriorityFreeScope for trailing-slash distinct sibling")
+		}
+		slashSibsEdited := []management.ConfigAPIKey{
+			{AuthIndex: "auth-s0-new", APIKey: "sk-slash", BaseURL: "https://relay.example.test/v1", Priority: &p9},
+			slashSibs[1],
+		}
+		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, slashSibs, slashSibsEdited, "auth:auth-s0", familyToggleMemberScope(management.ConfigFamilyClaude, slashSibs[0]), slashPF0); !ok || idx != 0 {
+			t.Fatalf("trailing-slash sibling failed priority-only fallback: idx=%d ok=%v", idx, ok)
+		}
+		// Siblings differing ONLY in priority get empty ExpectedPriorityFreeScope so deleting one never cross-matches the other.
+		priorityOnlySibs := []management.ConfigAPIKey{
+			{AuthIndex: "auth-p1", APIKey: "sk-prio", BaseURL: "https://api.anthropic.com", Priority: &p1},
+			{AuthIndex: "auth-p5", APIKey: "sk-prio", BaseURL: "https://api.anthropic.com", Priority: &p5},
+		}
+		if siblingPF := familyToggleUniquePriorityFreeScope(management.ConfigFamilyClaude, priorityOnlySibs, 0); siblingPF != "" {
+			t.Fatalf("expected empty ExpectedPriorityFreeScope for priority-only Claude siblings, got %q", siblingPF)
 		}
 		// Keyless URL-only siblings A/B using positional "idx:0": removing A before rebase must
 		// retain A's ExpectedMemberScope so a later flush NEVER disables B at index 0.
@@ -3307,7 +3347,7 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			statecoord.DomainKey(stateDomainProviderFamilyPrefix + string(management.ConfigFamilyGemini)),
 		})
 		rebasedToggle := rebasedKeyless.PendingFamilyToggles[management.ConfigFamilyGemini]["idx:0"]
-		if idx, ok := familyToggleTarget(management.ConfigFamilyGemini, rebasedKeyless.ConfigFamilies[management.ConfigFamilyGemini], []management.ConfigAPIKey{keylessB}, "idx:0", rebasedToggle.ExpectedMemberScope, rebasedToggle.ExpectedReadbackScope); ok {
+		if idx, ok := familyToggleTarget(management.ConfigFamilyGemini, rebasedKeyless.ConfigFamilies[management.ConfigFamilyGemini], []management.ConfigAPIKey{keylessB}, "idx:0", rebasedToggle.ExpectedMemberScope, rebasedToggle.ExpectedPriorityFreeScope); ok {
 			t.Fatalf("keyless toggle rebound from deleted A to surviving B at index %d after rebase", idx)
 		}
 
@@ -3549,23 +3589,39 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			t.Fatalf("rebased Gemini entries did not both receive excluded-models [*]: %#v", rebasedEntries)
 		}
 
-		// 11. Successor readback expectation pins MemberIdentityFingerprint only when the successor
-		// shares (APIKey, ConfigKeyReadbackScope) with the deleted group, so an unrelated external
-		// priority edit on an already-distinct successor never stalls remap recovery.
+		// 11. Successor readback expectation pins MemberIdentityFingerprint when either the mutated
+		// group OR another surviving sibling shares (APIKey, ConfigKeyReadbackScope) with the
+		// successor, while keeping the relaxed match for a truly unique successor.
 		distinctDeleted := management.ConfigAPIKey{APIKey: "sk-succ", BaseURL: "https://generativelanguage.googleapis.com", Prefix: "aistudio", Priority: &p1}
 		distinctNext := management.ConfigAPIKey{APIKey: "sk-succ", BaseURL: "https://generativelanguage.googleapis.com", Prefix: "", Priority: &p1}
-		distinctNextSpec := buildPendingRemapNextKeySpecForNative(flatShift.handler.cipher, management.ConfigFamilyGemini, distinctNext, []management.ConfigAPIKey{distinctDeleted})
+		distinctOther := management.ConfigAPIKey{APIKey: "sk-unrelated", BaseURL: "https://generativelanguage.googleapis.com", Prefix: "", Priority: &p5}
+		distinctNextSpec := buildPendingRemapNextKeySpecForNative(flatShift.handler.cipher, management.ConfigFamilyGemini, distinctNext, []management.ConfigAPIKey{distinctDeleted}, []management.ConfigAPIKey{distinctOther})
 		if distinctNextSpec.MemberIdentityFingerprint != "" {
-			t.Fatalf("expected empty MemberIdentityFingerprint for distinct-prefix successor, got %q", distinctNextSpec.MemberIdentityFingerprint)
+			t.Fatalf("expected empty MemberIdentityFingerprint for unique successor, got %q", distinctNextSpec.MemberIdentityFingerprint)
 		}
 		distinctNextPriorityChanged := distinctNext.Clone()
 		distinctNextPriorityChanged.Priority = &p9
 		if !matchesPendingKeySpec(flatShift.handler.cipher, management.ConfigFamilyGemini, distinctNextPriorityChanged, distinctNextSpec) {
-			t.Fatal("distinct-prefix successor failed readback match after external priority-only edit")
+			t.Fatal("unique successor failed readback match after external priority-only edit")
+		}
+		// Claude A, B(p1), C(p5): deleting A while surviving C shares (APIKey, ReadbackScope) with B
+		// must pin B's MemberIdentityFingerprint so deleting B externally never lets C match B.
+		claudeA := management.ConfigAPIKey{APIKey: "sk-a", BaseURL: "https://api.anthropic.com", Priority: &p1}
+		claudeB := management.ConfigAPIKey{APIKey: "sk-bc", BaseURL: "https://api.anthropic.com", Priority: &p1}
+		claudeC := management.ConfigAPIKey{APIKey: "sk-bc", BaseURL: "https://api.anthropic.com", Priority: &p5}
+		claudeBSpec := buildPendingRemapNextKeySpecForNative(flatShift.handler.cipher, management.ConfigFamilyClaude, claudeB, []management.ConfigAPIKey{claudeA}, survivorsExcludingSuccessor([]management.ConfigAPIKey{claudeB, claudeC}, 0))
+		if claudeBSpec.MemberIdentityFingerprint == "" {
+			t.Fatal("expected MemberIdentityFingerprint when surviving sibling C shares successor B's routing identity")
+		}
+		if matchesPendingKeySpec(flatShift.handler.cipher, management.ConfigFamilyClaude, claudeC, claudeBSpec) {
+			t.Fatal("surviving sibling C falsely matched successor B's pinned readback expectation")
+		}
+		if !matchesPendingKeySpec(flatShift.handler.cipher, management.ConfigFamilyClaude, claudeB, claudeBSpec) {
+			t.Fatal("actual successor B failed to match its pinned readback expectation")
 		}
 		sameRoutingDeleted := management.ConfigAPIKey{BaseURL: "https://relay.example.test/v1", Priority: &p1}
 		sameRoutingNext := management.ConfigAPIKey{BaseURL: "https://relay.example.test/v1", Priority: &p5}
-		sameRoutingNextSpec := buildPendingRemapNextKeySpecForNative(flatShift.handler.cipher, management.ConfigFamilyClaude, sameRoutingNext, []management.ConfigAPIKey{sameRoutingDeleted})
+		sameRoutingNextSpec := buildPendingRemapNextKeySpecForNative(flatShift.handler.cipher, management.ConfigFamilyClaude, sameRoutingNext, []management.ConfigAPIKey{sameRoutingDeleted}, nil)
 		if sameRoutingNextSpec.MemberIdentityFingerprint == "" {
 			t.Fatal("expected MemberIdentityFingerprint for keyless same-routing successor")
 		}
@@ -3574,6 +3630,114 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		}
 		if !matchesPendingKeySpec(flatShift.handler.cipher, management.ConfigFamilyClaude, sameRoutingNext, sameRoutingNextSpec) {
 			t.Fatal("keyless same-routing successor spec failed to match actual successor")
+		}
+
+		// 12. Interrupted prepared delete of same-routing Claude siblings [A(p1), B(p5)] must NOT
+		// shift or drop local metadata if CPA never applied the delete and an external edit mutated
+		// A(p1) -> A(p5) so A matches B's fingerprint without shrinking the family.
+		ctx := context.Background()
+		interruptedDel := newProviderTestFixture(t)
+		interruptedDel.state.mu.Lock()
+		interruptedDel.state.storedGroups = map[string][]map[string]any{
+			"claude": {
+				{"name": "c-a", "base-url": "https://api.anthropic.com", "priority": 1, "keys": []any{map[string]any{"api-key": "sk-int-del"}}},
+				{"name": "c-b", "base-url": "https://api.anthropic.com", "priority": 5, "keys": []any{map[string]any{"api-key": "sk-int-del"}}},
+			},
+		}
+		interruptedDel.state.claudeProviders = flattenGroups("claude", interruptedDel.state.storedGroups["claude"], nil)
+		interruptedDel.state.mu.Unlock()
+		if err := interruptedDel.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"claude-0":"Source A","claude-1":"Successor B"}`); err != nil {
+			t.Fatal(err)
+		}
+		origA := management.ConfigAPIKey{APIKey: "sk-int-del", BaseURL: "https://api.anthropic.com", Priority: &p1}
+		origB := management.ConfigAPIKey{APIKey: "sk-int-del", BaseURL: "https://api.anthropic.com", Priority: &p5}
+		origAGroup := management.StoredConfigKeyGroupFromMap(interruptedDel.state.storedGroups["claude"][0])
+		nextBSpec := buildPendingRemapNextKeySpecForNative(interruptedDel.handler.cipher, management.ConfigFamilyClaude, origB, []management.ConfigAPIKey{origA}, nil)
+		wantLenAfter := 1
+		uncommittedDel := pendingConnectionRemap{
+			ID:                     "interrupted-claude-del",
+			Kind:                   pendingRemapDelete,
+			Committed:              false,
+			BootID:                 "crashed-boot",
+			PreparedAtUnixMS:       time.Now().Add(-time.Minute).UnixMilli(),
+			BeforeGroupFingerprint: storedConfigKeyGroupFingerprint(interruptedDel.handler.cipher, origAGroup),
+			TargetFamily:           string(management.ConfigFamilyClaude),
+			ExpectedIndex:          0,
+			OldSize:                1,
+			ExpectedFamilyLen:      &wantLenAfter,
+			ExpectedNextKey:        &nextBSpec,
+			ExpectedKeys:           buildPendingRemapExactKeysForNative(interruptedDel.handler.cipher, management.ConfigFamilyClaude, []management.ConfigAPIKey{origA}),
+		}
+		if err := interruptedDel.handler.preparePendingConnectionRemap(ctx, &uncommittedDel); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate CPA never applying the delete while an external editor changes A's priority 1 -> 5 (list stays len 2).
+		interruptedDel.state.mu.Lock()
+		interruptedDel.state.storedGroups["claude"][0]["priority"] = 5
+		interruptedDel.state.claudeProviders = flattenGroups("claude", interruptedDel.state.storedGroups["claude"], nil)
+		interruptedDel.state.mu.Unlock()
+		intClient, err := interruptedDel.handler.capabilityClient(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outcome, err := interruptedDel.handler.tryCommitPendingRemap(ctx, intClient, uncommittedDel, nil)
+		if err != nil {
+			t.Fatalf("tryCommitPendingRemap unexpected error: %v", err)
+		}
+		if outcome != remapKeepPending {
+			t.Fatalf("unapplied delete whose source was externally edited to match successor returned outcome=%v, want remapKeepPending", outcome)
+		}
+		namesAfterInt := interruptedDel.handler.loadProviderNames(ctx)
+		if namesAfterInt["claude-0"] != "Source A" || namesAfterInt["claude-1"] != "Successor B" {
+			t.Fatalf("unapplied delete mutated local overlays: %#v", namesAfterInt)
+		}
+
+		// 13. When persisted shared-index history cannot be restored on a read, attachProviderMembershipTokens
+		// falls back to routing-scoped HMAC tokens instead of issuing raw auth_indexes from empty history.
+		corruptHist := newProviderTestFixture(t)
+		if err := corruptHist.handler.repo.PutPreference(ctx, repository.PreferenceSharedProviderAuthIndexes, "{not-valid-json"); err != nil {
+			t.Fatal(err)
+		}
+		corruptAuth, err := auth.New("management-secret-value", "/omc", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		corruptHandler := NewHandler(corruptHist.handler.cfg, corruptHist.handler.repo, corruptHist.handler.cipher, nil, corruptAuth)
+		corruptSrv := httptest.NewServer(corruptHandler.Router())
+		t.Cleanup(corruptSrv.Close)
+		corruptClient := signedInClient(t, corruptSrv.URL+"/omc/api/auth/login", "management-secret-value")
+		resp, body = getJSON(t, corruptClient, corruptSrv.URL+providersEndpoint)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET providers with unreadable shared-index history = %d %s", resp.StatusCode, body)
+		}
+		var corruptList ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &corruptList); err != nil {
+			t.Fatal(err)
+		}
+		var codexDegradedTok string
+		for _, item := range corruptList.Providers {
+			if item.Family == openAICompatibilityFamily || len(item.MembershipTokens) == 0 {
+				continue
+			}
+			if !strings.HasPrefix(item.MembershipTokens[0], "hmac:") {
+				t.Fatalf("provider %s leaked raw auth_index %q while shared-index history was unloaded", item.ID, item.MembershipTokens[0])
+			}
+			if item.ID == "codex-0" {
+				codexDegradedTok = item.MembershipTokens[0]
+			}
+		}
+		if codexDegradedTok == "" {
+			t.Fatal("expected scoped hmac token for codex-0 during history outage")
+		}
+		// Once storage recovers (even with codex's c-1 absent from or present in shared history),
+		// the scoped hmac token issued during the outage still authorizes toggling codex-0 cleanly.
+		if err := corruptHist.handler.repo.PutPreference(ctx, repository.PreferenceSharedProviderAuthIndexes, `{"codex":["c-1"]}`); err != nil {
+			t.Fatal(err)
+		}
+		resp, body = doJSON(t, corruptClient, http.MethodPatch, corruptSrv.URL+providersEndpoint+"/status",
+			fmt.Sprintf(`{"family":"codex","index":0,"disabled":true,"expected_auth_index":"c-1","expected_auth_indexes":[%q]}`, codexDegradedTok))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("toggle with scoped token issued during history outage failed after storage recovery: %d %s", resp.StatusCode, body)
 		}
 	})
 

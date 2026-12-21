@@ -261,11 +261,13 @@ type pendingProviderToggle struct {
 	// persisted), so a positional "idx:N" selector for a keyless credential can
 	// never rebind to a different surviving credential after a baseline rebase.
 	ExpectedMemberScope string `json:"-"`
-	// ExpectedReadbackScope carries ConfigKeyReadbackScope(family, entry) only
-	// when the admitted credential has a non-empty APIKey and its routing scope
-	// is unique across the family, allowing a queued toggle to survive an
-	// unrelated external priority-only edit without cross-matching siblings.
-	ExpectedReadbackScope string `json:"-"`
+	// ExpectedPriorityFreeScope carries the admitted toggle-invariant member
+	// scope with Priority and Weight cleared ONLY when the admitted credential
+	// has a non-empty APIKey and that priority-free member scope is unique
+	// across the family. This lets a queued toggle survive an unrelated
+	// external priority/weight-only edit while still rejecting any replacement
+	// whose raw endpoint, prefix, models, headers, or policies differ.
+	ExpectedPriorityFreeScope string `json:"-"`
 }
 
 func clonePendingProviderToggles(src map[string]pendingProviderToggle) map[string]pendingProviderToggle {
@@ -942,7 +944,7 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 				return err
 			}
 			for targetKey, toggle := range pendingMap {
-				idx, ok := familyToggleTarget(family, snapshot.ConfigFamilies[family], liveEntries, targetKey, toggle.ExpectedMemberScope, toggle.ExpectedReadbackScope)
+				idx, ok := familyToggleTarget(family, snapshot.ConfigFamilies[family], liveEntries, targetKey, toggle.ExpectedMemberScope, toggle.ExpectedPriorityFreeScope)
 				if !ok {
 					return management.ErrConfigChanged
 				}
@@ -1192,9 +1194,9 @@ func rebaseProjectedConfigState(fresh, pending projectedConfigState, dirty []sta
 			fresh.PendingFamilyToggles[family] = make(map[string]pendingProviderToggle, len(pending.PendingFamilyToggles[family]))
 			for selector, toggle := range pending.PendingFamilyToggles[family] {
 				if toggle.ExpectedMemberScope == "" {
-					toggle.ExpectedMemberScope, toggle.ExpectedReadbackScope = familyToggleTargetScopes(family, pending.ConfigFamilies[family], selector)
+					toggle.ExpectedMemberScope, toggle.ExpectedPriorityFreeScope = familyToggleTargetScopes(family, pending.ConfigFamilies[family], selector)
 				}
-				idx, ok := familyToggleTarget(family, pending.ConfigFamilies[family], fresh.ConfigFamilies[family], selector, toggle.ExpectedMemberScope, toggle.ExpectedReadbackScope)
+				idx, ok := familyToggleTarget(family, pending.ConfigFamilies[family], fresh.ConfigFamilies[family], selector, toggle.ExpectedMemberScope, toggle.ExpectedPriorityFreeScope)
 				if !ok {
 					nextKey := selector
 					if _, collision := fresh.PendingFamilyToggles[family][nextKey]; collision && toggle.ExpectedMemberScope != "" {
@@ -1205,7 +1207,7 @@ func rebaseProjectedConfigState(fresh, pending projectedConfigState, dirty []sta
 				}
 				entry := &fresh.ConfigFamilies[family][idx]
 				toggle.ExpectedMemberScope = familyToggleMemberScope(family, *entry)
-				toggle.ExpectedReadbackScope = familyToggleUniqueReadbackScope(family, fresh.ConfigFamilies[family], idx)
+				toggle.ExpectedPriorityFreeScope = familyToggleUniquePriorityFreeScope(family, fresh.ConfigFamilies[family], idx)
 				nextKey := familyToggleSelector(idx, entry.AuthIndex, entry.APIKey)
 				if _, collision := fresh.PendingFamilyToggles[family][nextKey]; collision && toggle.ExpectedMemberScope != "" {
 					nextKey = familyToggleScopeKey(toggle.ExpectedMemberScope)
@@ -1564,23 +1566,34 @@ func familyToggleMemberScope(family management.ConfigKeyFamily, entry management
 	return management.ConfigKeyMemberIdentityScope(family, normalized)
 }
 
-func familyToggleUniqueReadbackScope(family management.ConfigKeyFamily, entries []management.ConfigAPIKey, index int) string {
-	if index < 0 || index >= len(entries) || strings.TrimSpace(entries[index].APIKey) == "" {
+func familyTogglePriorityFreeScope(family management.ConfigKeyFamily, entry management.ConfigAPIKey) string {
+	if strings.TrimSpace(entry.APIKey) == "" {
 		return ""
 	}
-	scope := management.ConfigKeyReadbackScope(family, entries[index])
+	normalized := entry.Clone()
+	normalized.Priority = nil
+	normalized.Weight = nil
+	normalized.ExcludedModels = management.SetExcludedAll(normalized.ExcludedModels, false)
+	return management.ConfigKeyMemberIdentityScope(family, normalized)
+}
+
+func familyToggleUniquePriorityFreeScope(family management.ConfigKeyFamily, entries []management.ConfigAPIKey, index int) string {
+	if index < 0 || index >= len(entries) {
+		return ""
+	}
+	scope := familyTogglePriorityFreeScope(family, entries[index])
 	if scope == "" {
 		return ""
 	}
 	for i := range entries {
-		if i != index && management.ConfigKeyReadbackScope(family, entries[i]) == scope {
+		if i != index && familyTogglePriorityFreeScope(family, entries[i]) == scope {
 			return ""
 		}
 	}
 	return scope
 }
 
-func familyToggleTargetScopes(family management.ConfigKeyFamily, previous []management.ConfigAPIKey, selector string) (memberScope, readbackScope string) {
+func familyToggleTargetScopes(family management.ConfigKeyFamily, previous []management.ConfigAPIKey, selector string) (memberScope, priorityFreeScope string) {
 	targetIdx := -1
 	for idx := range previous {
 		entry := &previous[idx]
@@ -1594,22 +1607,23 @@ func familyToggleTargetScopes(family management.ConfigKeyFamily, previous []mana
 	if targetIdx < 0 {
 		return "", ""
 	}
-	return familyToggleMemberScope(family, previous[targetIdx]), familyToggleUniqueReadbackScope(family, previous, targetIdx)
+	return familyToggleMemberScope(family, previous[targetIdx]), familyToggleUniquePriorityFreeScope(family, previous, targetIdx)
 }
 
 // Runtime auth indexes are regenerated by CPA. A queued toggle follows its
 // unique credential member identity (ignoring only the "*" toggle marker),
 // never a surviving sibling that merely shares an API key, base URL, prefix,
 // or recycled positional "idx:N" selector after a baseline rebase. When an
-// admitted credential had a unique non-empty API key and routing readback
-// scope, a fallback match on that unique routing scope tolerates unrelated
-// external priority-only edits without ever cross-matching same-routing
-// siblings or keyless credentials.
-func familyToggleTarget(family management.ConfigKeyFamily, previous, current []management.ConfigAPIKey, selector, expectedMemberScope, expectedReadbackScope string) (int, bool) {
+// admitted keyed credential's member scope is unique even with Priority and
+// Weight cleared, a fallback match on that priority-free member scope tolerates
+// unrelated external priority/weight-only edits while still rejecting any
+// sibling or replacement whose raw endpoint, prefix, models, headers, or
+// policies differ.
+func familyToggleTarget(family management.ConfigKeyFamily, previous, current []management.ConfigAPIKey, selector, expectedMemberScope, expectedPriorityFreeScope string) (int, bool) {
 	targetScope := expectedMemberScope
-	readbackScope := expectedReadbackScope
+	priorityFreeScope := expectedPriorityFreeScope
 	if targetScope == "" {
-		targetScope, readbackScope = familyToggleTargetScopes(family, previous, selector)
+		targetScope, priorityFreeScope = familyToggleTargetScopes(family, previous, selector)
 	}
 	if targetScope == "" {
 		return 0, false
@@ -1626,11 +1640,11 @@ func familyToggleTarget(family management.ConfigKeyFamily, previous, current []m
 	if match >= 0 {
 		return match, true
 	}
-	if readbackScope == "" {
+	if priorityFreeScope == "" {
 		return 0, false
 	}
 	for idx, entry := range current {
-		if strings.TrimSpace(entry.APIKey) != "" && management.ConfigKeyReadbackScope(family, entry) == readbackScope {
+		if familyTogglePriorityFreeScope(family, entry) == priorityFreeScope {
 			if match >= 0 {
 				return 0, false
 			}

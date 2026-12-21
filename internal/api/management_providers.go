@@ -518,7 +518,12 @@ func (h *Handler) groupProviderConnections(items []ProviderItemDTO, includeKeys 
 }
 
 func (h *Handler) attachProviderMembershipTokens(items []ProviderItemDTO) {
-	_ = h.ensureSharedProviderAuthIndexesLoaded()
+	// If persisted shared-index history could not be loaded (e.g. transient
+	// SQLite read failure), fall back to routing-scoped HMAC tokens for all
+	// native items instead of issuing raw auth_indexes from an empty history.
+	// Scoped HMAC tokens remain valid for the exact same credential once
+	// storage recovers, while rejecting any shifted sibling.
+	historyUnavailable := h.ensureSharedProviderAuthIndexesLoaded() != nil
 	var cipher security.Fingerprinter
 	if h != nil {
 		cipher = h.cipher
@@ -584,7 +589,7 @@ func (h *Handler) attachProviderMembershipTokens(items []ProviderItemDTO) {
 				}
 				idx := strings.TrimSpace(rk.liveAuthIndex)
 				fam := management.ConfigKeyFamily(items[i].Family)
-				disambiguateShared := idx != "" && (nativeAuthIndexCounts[items[i].Family][idx] > 1 || h.wasSharedAuthIndex(fam, idx))
+				disambiguateShared := idx != "" && (historyUnavailable || nativeAuthIndexCounts[items[i].Family][idx] > 1 || h.wasSharedAuthIndex(fam, idx))
 				tokens[k] = providerNativeScopedMemberToken(cipher, fam, idx, rk.memberScope, disambiguateShared)
 			}
 		}

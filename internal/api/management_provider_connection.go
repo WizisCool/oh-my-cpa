@@ -131,6 +131,7 @@ type pendingConnectionRemap struct {
 	TargetFamily                      string                        `json:"target_family"`
 	ExpectedIndex                     int                           `json:"expected_index,omitempty"`
 	OldSize                           int                           `json:"old_size,omitempty"`
+	ExpectedFamilyLen                 *int                          `json:"expected_family_len,omitempty"`
 	ExpectedNextKey                   *pendingRemapKeySpec          `json:"expected_next_key,omitempty"`
 	ExpectedNextCompat                *pendingCompatExpectation     `json:"expected_next_compat,omitempty"`
 	WasTailGroup                      bool                          `json:"was_tail_group,omitempty"`
@@ -323,20 +324,20 @@ func buildPendingRemapExactKeysForNative(cipher security.Fingerprinter, family m
 
 // buildPendingRemapNextKeySpecForNative builds the readback expectation for the
 // immediate successor entry after a grouped edit or delete. It pins the full
-// member fingerprint only when the successor shares its API key and routing
-// identity with the mutated group (e.g. keyless or priority-distinct Claude
-// siblings); otherwise it matches by key, endpoint, and routing identity so an
-// unrelated external priority edit on an already-distinct successor cannot
-// stall readback reconciliation.
+// member fingerprint when either the mutated group or any other surviving entry
+// in the family shares the successor's API key and routing readback scope (e.g.
+// keyless or priority-distinct Claude siblings); otherwise it matches by key,
+// endpoint, and routing identity so an unrelated external priority edit on an
+// otherwise-unique successor cannot stall readback reconciliation.
 func buildPendingRemapNextKeySpecForNative(
 	cipher security.Fingerprinter,
 	family management.ConfigKeyFamily,
 	nextNeighbor management.ConfigAPIKey,
-	groupEntries []management.ConfigAPIKey,
+	groupEntries, otherSurvivors []management.ConfigAPIKey,
 ) pendingRemapKeySpec {
 	spec := buildPendingRemapKeySpecForNative(cipher, family, nextNeighbor)
 	nextScope := management.ConfigKeyReadbackScope(family, nextNeighbor)
-	for _, member := range groupEntries {
+	for _, member := range slices.Concat(groupEntries, otherSurvivors) {
 		if strings.TrimSpace(member.APIKey) == strings.TrimSpace(nextNeighbor.APIKey) &&
 			management.ConfigKeyReadbackScope(family, member) == nextScope {
 			spec.MemberIdentityFingerprint = providerNativeMemberIdentityFingerprint(cipher, family, nextNeighbor)
@@ -344,6 +345,16 @@ func buildPendingRemapNextKeySpecForNative(
 		}
 	}
 	return spec
+}
+
+func survivorsExcludingSuccessor(others []management.ConfigAPIKey, successorIdx int) []management.ConfigAPIKey {
+	if successorIdx < 0 || successorIdx >= len(others) {
+		return others
+	}
+	out := make([]management.ConfigAPIKey, 0, len(others)-1)
+	out = append(out, others[:successorIdx]...)
+	out = append(out, others[successorIdx+1:]...)
+	return out
 }
 
 func storedConfigKeyGroupFingerprint(cipher security.Fingerprinter, group management.StoredConfigKeyGroup) string {
@@ -925,7 +936,7 @@ func (h *Handler) updateConfigKeyConnection(
 		var expectedNext *pendingRemapKeySpec
 		wasTailGroup := false
 		if nextNeighbor != nil {
-			specNext := buildPendingRemapNextKeySpecForNative(h.cipher, spec.Family, *nextNeighbor, slices.Concat(liveGroup, builtEntries))
+			specNext := buildPendingRemapNextKeySpecForNative(h.cipher, spec.Family, *nextNeighbor, slices.Concat(liveGroup, builtEntries), survivorsExcludingSuccessor(others, index))
 			expectedNext = &specNext
 		} else {
 			wasTailGroup = true
@@ -1031,11 +1042,12 @@ func (h *Handler) deleteConfigKeyConnection(
 		var expectedNext *pendingRemapKeySpec
 		wasTailGroup := false
 		if nextNeighbor != nil {
-			specNext := buildPendingRemapNextKeySpecForNative(h.cipher, spec.Family, *nextNeighbor, liveGroup)
+			specNext := buildPendingRemapNextKeySpecForNative(h.cipher, spec.Family, *nextNeighbor, liveGroup, survivorsExcludingSuccessor(others, index))
 			expectedNext = &specNext
 		} else {
 			wasTailGroup = true
 		}
+		expectedFamilyLen := len(others)
 		candidate := pendingConnectionRemap{
 			Kind:                   pendingRemapDelete,
 			Committed:              false,
@@ -1044,6 +1056,7 @@ func (h *Handler) deleteConfigKeyConnection(
 			TargetFamily:           string(spec.Family),
 			ExpectedIndex:          index,
 			OldSize:                len(liveGroup),
+			ExpectedFamilyLen:      &expectedFamilyLen,
 			ExpectedNextKey:        expectedNext,
 			WasTailGroup:           wasTailGroup,
 			ExpectedKeys:           buildPendingRemapExactKeysForNative(h.cipher, spec.Family, liveGroup),
@@ -1067,9 +1080,9 @@ func (h *Handler) deleteConfigKeyConnection(
 		}
 	}, func(ctx context.Context) error {
 		readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
-		isReadErr, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedNextKey, intent.WasTailGroup)
+		isReadErr, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedFamilyLen, intent.ExpectedNextKey, intent.WasTailGroup)
 		if !matched && isReadErr {
-			_, matched = h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedNextKey, intent.WasTailGroup)
+			_, matched = h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedFamilyLen, intent.ExpectedNextKey, intent.WasTailGroup)
 		}
 		readCancel()
 		if !matched {
@@ -1305,12 +1318,16 @@ func (h *Handler) verifyDeleteConnectionReadback(
 	client *management.Client,
 	spec providerConfigFamilySpec,
 	index int,
+	expectedFamilyLen *int,
 	expectedNextKey *pendingRemapKeySpec,
 	wasTailGroup bool,
 ) (isReadErr bool, matched bool) {
 	stored, err := client.EditableConfigAPIKeys(ctx, spec.Family)
 	if err != nil {
 		return true, false
+	}
+	if expectedFamilyLen != nil && len(stored) > *expectedFamilyLen {
+		return false, false
 	}
 	if expectedNextKey != nil {
 		if index < 0 || index >= len(stored) {
@@ -2125,6 +2142,19 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 		} else if item.TargetFamily == openAICompatibilityFamily {
 			appliedInStored = !h.storedGroupsContainCompatEntry(groups, item.ExpectedCompatName, item.ExpectedCompatEndpointFingerprint, item.ExpectedKeys)
 		} else if spec, ok := lookupProviderConfigFamily(item.TargetFamily); ok {
+			if item.ExpectedFamilyLen != nil {
+				visible, visErr := management.EditableConfigAPIKeysFromStoredGroups(spec.Family, groups)
+				if visErr != nil {
+					return false, false
+				}
+				if len(visible) > *item.ExpectedFamilyLen {
+					// The family did not shrink to the post-delete count (e.g.
+					// CPA never applied the delete and an external edit mutated
+					// the source in place). Keep pending rather than shifting
+					// overlays for an unapplied delete.
+					return false, false
+				}
+			}
 			appliedInStored = !h.storedGroupsContainNativeKeys(spec.Family, groups, item.ExpectedKeys, true)
 		}
 
@@ -2230,7 +2260,7 @@ func (h *Handler) tryCommitPendingRemap(
 		if !ok {
 			return remapKeepPending, nil
 		}
-		_, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, item.ExpectedIndex, item.ExpectedNextKey, item.WasTailGroup)
+		_, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, item.ExpectedIndex, item.ExpectedFamilyLen, item.ExpectedNextKey, item.WasTailGroup)
 		if !matched {
 			return remapKeepPending, nil
 		}
