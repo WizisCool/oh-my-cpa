@@ -33,29 +33,8 @@ type patchProviderStatusRequest struct {
 	ExpectedName        string   `json:"expected_name,omitempty"`
 }
 
-// verifyAuthIndex refuses the write when the caller named the provider it meant
-// and the entry at that position is not it.
-//
-// The client retries a transient failure, and positions shift when a provider is
-// deleted; comparing the identity the operator actually saw turns a retry that
-// would have toggled a different provider into an explicit conflict.
-func (req patchProviderStatusRequest) verifyAuthIndex(actual string) error {
-	expected := strings.TrimSpace(req.ExpectedAuthIndex)
-	if expected == "" {
-		return nil
-	}
-	if strings.TrimSpace(actual) != expected {
-		return newProviderWriteErrorWithCode(
-			http.StatusConflict,
-			"the provider at this position changed since it was read; refresh and try again",
-			providerStaleIdentityCode,
-		)
-	}
-	return nil
-}
-
-// verifyName is the same precondition for the family that has no auth index:
-// openai-compatibility entries are identified by their configured name.
+// verifyName is the stale-position precondition for the family that has no auth
+// index: openai-compatibility entries are identified by their configured name.
 func (req patchProviderStatusRequest) verifyName(actual string) error {
 	expected := strings.TrimSpace(req.ExpectedName)
 	if expected == "" {
@@ -368,6 +347,9 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 	}
 	details := map[string]any{"disabled": req.Disabled}
 	if spec, ok := lookupProviderConfigFamily(req.Family); ok {
+		if err := h.ensureSharedProviderAuthIndexesLoaded(); err != nil {
+			return 0, false, nil
+		}
 		domain := statecoord.DomainKey(stateDomainProviderFamilyPrefix + string(spec.Family))
 		version, err := h.mutateCoordinatorWithAudit(request, domain, "provider.toggle_status", "provider", targetID, details, func(state *projectedConfigState) error {
 			if state.FailedProviderFamilies[spec.Family] {
@@ -409,9 +391,10 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			}
 			state.ProviderToggleSeq++
 			state.PendingFamilyToggles[spec.Family][selector] = pendingProviderToggle{
-				Disabled:            req.Disabled,
-				Seq:                 state.ProviderToggleSeq,
-				ExpectedMemberScope: targetScope,
+				Disabled:              req.Disabled,
+				Seq:                   state.ProviderToggleSeq,
+				ExpectedMemberScope:   targetScope,
+				ExpectedReadbackScope: familyToggleUniqueReadbackScope(spec.Family, entries, req.Index),
 			}
 			return nil
 		})

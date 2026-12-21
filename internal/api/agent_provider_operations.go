@@ -50,7 +50,8 @@ func (h *Handler) bindProviderOperations(service *operations.Service) {
 		if input.ID != "" {
 			found := false
 			items := h.readProviderItems(ctx, client)
-			attachProviderMembershipTokens(items, h.cipher)
+			h.attachProviderMembershipTokens(items)
+			_ = h.persistSharedAuthIndexes(ctx)
 			for _, item := range items {
 				if item.ID == input.ID {
 					observed, _ := h.providerOperationRevision(item)
@@ -167,7 +168,8 @@ func (h *Handler) bindProviderOperations(service *operations.Service) {
 			return err
 		}
 		items := h.readProviderItems(ctx, client)
-		attachProviderMembershipTokens(items, h.cipher)
+		h.attachProviderMembershipTokens(items)
+		_ = h.persistSharedAuthIndexes(ctx)
 		var matched *ProviderItemDTO
 		for i := range items {
 			if items[i].ID == id {

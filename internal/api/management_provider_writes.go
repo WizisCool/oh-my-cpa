@@ -269,6 +269,9 @@ func gatedProviderListWrite[T any](
 	if err := h.reconcilePendingConnectionRemapsLocked(ctx, families...); err != nil {
 		return err
 	}
+	if err := h.ensureSharedProviderAuthIndexesLoaded(); err != nil {
+		return newProviderWriteError(http.StatusInternalServerError, "failed to load shared provider auth index tracking")
+	}
 
 	if check, ok := ctx.Value(providerPreconditionKey{}).(func(context.Context) error); ok {
 		if err := check(ctx); err != nil {

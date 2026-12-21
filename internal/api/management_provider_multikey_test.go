@@ -3248,15 +3248,37 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			{AuthIndex: "auth-b", APIKey: "sk-ant-same", BaseURL: "https://api.anthropic.com", Priority: &p5, Models: []management.ModelAlias{{Name: "claude-opus-4"}}},
 		}
 		survivingOnlyB := []management.ConfigAPIKey{prevEntries[1]}
-		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, prevEntries, survivingOnlyB, "auth:auth-a", ""); ok {
+		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, prevEntries, survivingOnlyB, "auth:auth-a", "", ""); ok {
 			t.Fatalf("familyToggleTarget matched surviving sibling at index %d instead of refusing deleted target", idx)
 		}
 		// Matching the surviving sibling itself still succeeds even if its auth_index regenerated or disabled marker changed.
 		survivingBReindexed := []management.ConfigAPIKey{prevEntries[1].Clone()}
 		survivingBReindexed[0].AuthIndex = "auth-b-new"
 		survivingBReindexed[0].ExcludedModels = []string{"*"}
-		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, prevEntries, survivingBReindexed, "auth:auth-b", ""); !ok || idx != 0 {
+		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, prevEntries, survivingBReindexed, "auth:auth-b", "", ""); !ok || idx != 0 {
 			t.Fatalf("familyToggleTarget failed to follow surviving sibling across reindex: idx=%d ok=%v", idx, ok)
+		}
+		// A unique keyed credential tolerates an external priority-only edit via ExpectedReadbackScope
+		// without letting same-routing siblings cross-match.
+		p9 := 9
+		uniquePrev := []management.ConfigAPIKey{
+			{AuthIndex: "auth-uniq", APIKey: "sk-unique-key", BaseURL: "https://api.anthropic.com", Priority: &p1},
+			{AuthIndex: "auth-other", APIKey: "sk-other-key", BaseURL: "https://api.anthropic.com", Priority: &p5},
+		}
+		uniqueEdited := []management.ConfigAPIKey{
+			{AuthIndex: "auth-uniq-new", APIKey: "sk-unique-key", BaseURL: "https://api.anthropic.com", Priority: &p9},
+			uniquePrev[1],
+		}
+		uniqMemberScope := familyToggleMemberScope(management.ConfigFamilyClaude, uniquePrev[0])
+		uniqReadbackScope := familyToggleUniqueReadbackScope(management.ConfigFamilyClaude, uniquePrev, 0)
+		if uniqReadbackScope == "" {
+			t.Fatal("expected non-empty ExpectedReadbackScope for unique keyed credential")
+		}
+		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, uniquePrev, uniqueEdited, "auth:auth-uniq", uniqMemberScope, uniqReadbackScope); !ok || idx != 0 {
+			t.Fatalf("familyToggleTarget failed to match unique credential after external priority edit: idx=%d ok=%v", idx, ok)
+		}
+		if siblingRB := familyToggleUniqueReadbackScope(management.ConfigFamilyClaude, prevEntries, 0); siblingRB != "" {
+			t.Fatalf("expected empty ExpectedReadbackScope for same-routing Claude siblings, got %q", siblingRB)
 		}
 		// Keyless URL-only siblings A/B using positional "idx:0": removing A before rebase must
 		// retain A's ExpectedMemberScope so a later flush NEVER disables B at index 0.
@@ -3285,7 +3307,7 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			statecoord.DomainKey(stateDomainProviderFamilyPrefix + string(management.ConfigFamilyGemini)),
 		})
 		rebasedToggle := rebasedKeyless.PendingFamilyToggles[management.ConfigFamilyGemini]["idx:0"]
-		if idx, ok := familyToggleTarget(management.ConfigFamilyGemini, rebasedKeyless.ConfigFamilies[management.ConfigFamilyGemini], []management.ConfigAPIKey{keylessB}, "idx:0", rebasedToggle.ExpectedMemberScope); ok {
+		if idx, ok := familyToggleTarget(management.ConfigFamilyGemini, rebasedKeyless.ConfigFamilies[management.ConfigFamilyGemini], []management.ConfigAPIKey{keylessB}, "idx:0", rebasedToggle.ExpectedMemberScope, rebasedToggle.ExpectedReadbackScope); ok {
 			t.Fatalf("keyless toggle rebound from deleted A to surviving B at index %d after rebase", idx)
 		}
 
@@ -3414,6 +3436,12 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			{"stale flat delete", http.MethodDelete, providersEndpoint + "/gemini-0?expected_auth_index=shared-flat&expected_auth_indexes=" + staleGem0Tok, ""},
 			{"stale flat edit", http.MethodPut, providersEndpoint + "/gemini-0", fmt.Sprintf(`{"family":"gemini","name":"Wrong","base_url":"https://generativelanguage.googleapis.com","priority":9,"expected_auth_index":"shared-flat","expected_auth_indexes":[%q]}`, staleGem0Tok)},
 			{"stale flat rename", http.MethodPut, providersEndpoint + "/gemini-0/name", fmt.Sprintf(`{"name":"Wrong Name","expected_auth_index":"shared-flat","expected_auth_indexes":[%q]}`, staleGem0Tok)},
+			{"raw-only flat delete after sibling delete", http.MethodDelete, providersEndpoint + "/gemini-0?expected_auth_index=shared-flat", ""},
+			{"raw-only flat edit after sibling delete", http.MethodPut, providersEndpoint + "/gemini-0", `{"family":"gemini","name":"Wrong","base_url":"https://generativelanguage.googleapis.com","priority":9,"expected_auth_index":"shared-flat"}`},
+			{"raw-only flat cross-family move after sibling delete", http.MethodPut, providersEndpoint + "/gemini-0", `{"family":"interactions","name":"Wrong Move","base_url":"https://generativelanguage.googleapis.com","expected_auth_index":"shared-flat"}`},
+			{"raw-only flat rename after sibling delete", http.MethodPut, providersEndpoint + "/gemini-0/name", `{"name":"Wrong Name","expected_auth_index":"shared-flat"}`},
+			{"raw-only flat status after sibling delete", http.MethodPatch, providersEndpoint + "/status", `{"family":"gemini","index":0,"disabled":true,"expected_auth_index":"shared-flat"}`},
+			{"raw-only connection status after sibling delete", http.MethodPatch, providersEndpoint + "/status?connection=true", `{"family":"gemini","index":0,"disabled":true,"expected_auth_index":"shared-flat"}`},
 		} {
 			resp, body = doJSON(t, flatShift.client, check.method, flatShift.baseURL+check.path, check.payload)
 			if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
@@ -3423,22 +3451,65 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if after := countProviderWrites(flatShift.state); after != flatShiftWrites {
 			t.Fatalf("stale flat mutations after sibling shift wrote to CPA: before=%d after=%d", flatShiftWrites, after)
 		}
+		// Even across a handler restart sharing the same SQLite repository, the previously shared
+		// auth_index still rejects raw-only confirmation while accepting the surviving sibling's scoped token.
+		restartedAuth, err := auth.New("management-secret-value", "/omc", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		restarted := NewHandler(flatShift.handler.cfg, flatShift.handler.repo, flatShift.handler.cipher, nil, restartedAuth)
+		restartedSrv := httptest.NewServer(restarted.Router())
+		t.Cleanup(restartedSrv.Close)
+		restartedClient := signedInClient(t, restartedSrv.URL+"/omc/api/auth/login", "management-secret-value")
+		resp, body = doJSON(t, restartedClient, http.MethodDelete, restartedSrv.URL+providersEndpoint+"/gemini-0?expected_auth_index=shared-flat", "")
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("post-restart raw-only flat delete = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		resp, body = getJSON(t, restartedClient, restartedSrv.URL+providersEndpoint)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("post-restart GET flat providers = %d %s", resp.StatusCode, body)
+		}
+		var restartedList ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &restartedList); err != nil {
+			t.Fatal(err)
+		}
+		var restartedGem0Tok string
+		for _, item := range restartedList.Providers {
+			if item.ID == "gemini-0" && len(item.MembershipTokens) == 1 {
+				restartedGem0Tok = item.MembershipTokens[0]
+			}
+		}
+		if !strings.HasPrefix(restartedGem0Tok, "hmac:") {
+			t.Fatalf("expected surviving gemini-0 after restart to emit scoped hmac token, got %q", restartedGem0Tok)
+		}
+		resp, prefBody := getJSON(t, restartedClient, restartedSrv.URL+"/omc/api/v1/preferences")
+		if resp.StatusCode != http.StatusOK || strings.Contains(string(prefBody), repository.PreferenceSharedProviderAuthIndexes) {
+			t.Fatalf("preferences endpoint leaked internal shared auth index tracker: status=%d body=%s", resp.StatusCode, prefBody)
+		}
+		resp, body = doJSON(t, restartedClient, http.MethodPatch, restartedSrv.URL+providersEndpoint+"/status",
+			fmt.Sprintf(`{"family":"gemini","index":0,"disabled":true,"expected_auth_index":"shared-flat","expected_auth_indexes":[%q]}`, restartedGem0Tok))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("post-restart scoped flat status toggle = %d %s, want 200", resp.StatusCode, body)
+		}
 
-		// 10. Rebasing two pending toggles onto siblings sharing one auth_index preserves both toggles.
+		// 10. Rebasing two pending toggles onto siblings sharing one auth_index preserves both toggles,
+		// removes stale old selectors, and applies disabled state to both rebased Gemini entries.
 		sibA := management.ConfigAPIKey{AuthIndex: "old-a", APIKey: "sk-rebase-secret", BaseURL: "https://generativelanguage.googleapis.com", Prefix: "a"}
 		sibB := management.ConfigAPIKey{AuthIndex: "old-b", APIKey: "sk-rebase-secret", BaseURL: "https://generativelanguage.googleapis.com", Prefix: "b"}
 		sibAFresh := sibA.Clone()
 		sibBFresh := sibB.Clone()
 		sibAFresh.AuthIndex = "shared-rebased"
 		sibBFresh.AuthIndex = "shared-rebased"
+		scopeA := familyToggleMemberScope(management.ConfigFamilyGemini, sibA)
+		scopeB := familyToggleMemberScope(management.ConfigFamilyGemini, sibB)
 		pendingShared := projectedConfigState{
 			ConfigFamilies: map[management.ConfigKeyFamily][]management.ConfigAPIKey{
 				management.ConfigFamilyGemini: {sibA, sibB},
 			},
 			PendingFamilyToggles: map[management.ConfigKeyFamily]map[string]pendingProviderToggle{
 				management.ConfigFamilyGemini: {
-					"auth:old-a": {Disabled: true, Seq: 1, ExpectedMemberScope: familyToggleMemberScope(management.ConfigFamilyGemini, sibA)},
-					"auth:old-b": {Disabled: true, Seq: 2, ExpectedMemberScope: familyToggleMemberScope(management.ConfigFamilyGemini, sibB)},
+					"auth:old-a": {Disabled: true, Seq: 1, ExpectedMemberScope: scopeA},
+					"auth:old-b": {Disabled: true, Seq: 2, ExpectedMemberScope: scopeB},
 				},
 			},
 		}
@@ -3450,13 +3521,59 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		rebasedShared := rebaseProjectedConfigState(freshShared, pendingShared, []statecoord.DomainKey{
 			statecoord.DomainKey(stateDomainProviderFamilyPrefix + string(management.ConfigFamilyGemini)),
 		})
-		if got := len(rebasedShared.PendingFamilyToggles[management.ConfigFamilyGemini]); got != 2 {
-			t.Fatalf("rebasing two pending toggles onto shared auth_index retained %d entries, want 2: %#v", got, rebasedShared.PendingFamilyToggles[management.ConfigFamilyGemini])
+		rebasedPending := rebasedShared.PendingFamilyToggles[management.ConfigFamilyGemini]
+		if got := len(rebasedPending); got != 2 {
+			t.Fatalf("rebasing two pending toggles onto shared auth_index retained %d entries, want 2: %#v", got, rebasedPending)
 		}
-		for mapKey := range rebasedShared.PendingFamilyToggles[management.ConfigFamilyGemini] {
+		if _, staleA := rebasedPending["auth:old-a"]; staleA {
+			t.Fatalf("stale selector auth:old-a survived rebase: %#v", rebasedPending)
+		}
+		if _, staleB := rebasedPending["auth:old-b"]; staleB {
+			t.Fatalf("stale selector auth:old-b survived rebase: %#v", rebasedPending)
+		}
+		seenScopes := make(map[string]bool, 2)
+		for mapKey, toggle := range rebasedPending {
 			if strings.Contains(mapKey, "sk-rebase-secret") {
 				t.Fatalf("rebased toggle map key leaked raw API key: %q", mapKey)
 			}
+			if !toggle.Disabled {
+				t.Fatalf("rebased toggle %q lost Disabled=true", mapKey)
+			}
+			seenScopes[toggle.ExpectedMemberScope] = true
+		}
+		if !seenScopes[scopeA] || !seenScopes[scopeB] {
+			t.Fatalf("rebased pending toggles did not cover both sibling scopes: got=%#v", seenScopes)
+		}
+		rebasedEntries := rebasedShared.ConfigFamilies[management.ConfigFamilyGemini]
+		if len(rebasedEntries) != 2 || !management.IsExcludedAll(rebasedEntries[0].ExcludedModels) || !management.IsExcludedAll(rebasedEntries[1].ExcludedModels) {
+			t.Fatalf("rebased Gemini entries did not both receive excluded-models [*]: %#v", rebasedEntries)
+		}
+
+		// 11. Successor readback expectation pins MemberIdentityFingerprint only when the successor
+		// shares (APIKey, ConfigKeyReadbackScope) with the deleted group, so an unrelated external
+		// priority edit on an already-distinct successor never stalls remap recovery.
+		distinctDeleted := management.ConfigAPIKey{APIKey: "sk-succ", BaseURL: "https://generativelanguage.googleapis.com", Prefix: "aistudio", Priority: &p1}
+		distinctNext := management.ConfigAPIKey{APIKey: "sk-succ", BaseURL: "https://generativelanguage.googleapis.com", Prefix: "", Priority: &p1}
+		distinctNextSpec := buildPendingRemapNextKeySpecForNative(flatShift.handler.cipher, management.ConfigFamilyGemini, distinctNext, []management.ConfigAPIKey{distinctDeleted})
+		if distinctNextSpec.MemberIdentityFingerprint != "" {
+			t.Fatalf("expected empty MemberIdentityFingerprint for distinct-prefix successor, got %q", distinctNextSpec.MemberIdentityFingerprint)
+		}
+		distinctNextPriorityChanged := distinctNext.Clone()
+		distinctNextPriorityChanged.Priority = &p9
+		if !matchesPendingKeySpec(flatShift.handler.cipher, management.ConfigFamilyGemini, distinctNextPriorityChanged, distinctNextSpec) {
+			t.Fatal("distinct-prefix successor failed readback match after external priority-only edit")
+		}
+		sameRoutingDeleted := management.ConfigAPIKey{BaseURL: "https://relay.example.test/v1", Priority: &p1}
+		sameRoutingNext := management.ConfigAPIKey{BaseURL: "https://relay.example.test/v1", Priority: &p5}
+		sameRoutingNextSpec := buildPendingRemapNextKeySpecForNative(flatShift.handler.cipher, management.ConfigFamilyClaude, sameRoutingNext, []management.ConfigAPIKey{sameRoutingDeleted})
+		if sameRoutingNextSpec.MemberIdentityFingerprint == "" {
+			t.Fatal("expected MemberIdentityFingerprint for keyless same-routing successor")
+		}
+		if matchesPendingKeySpec(flatShift.handler.cipher, management.ConfigFamilyClaude, sameRoutingDeleted, sameRoutingNextSpec) {
+			t.Fatal("keyless same-routing successor spec falsely matched the deleted group")
+		}
+		if !matchesPendingKeySpec(flatShift.handler.cipher, management.ConfigFamilyClaude, sameRoutingNext, sameRoutingNextSpec) {
+			t.Fatal("keyless same-routing successor spec failed to match actual successor")
 		}
 	})
 

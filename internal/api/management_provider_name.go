@@ -120,6 +120,9 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 	if err := h.reconcilePendingConnectionRemapsLocked(ctx, family); err != nil {
 		return err
 	}
+	if err := h.ensureSharedProviderAuthIndexesLoaded(); err != nil {
+		return newProviderWriteError(http.StatusInternalServerError, "failed to load shared provider auth index tracking")
+	}
 
 	ids := []string{id}
 	if spec, ok := lookupProviderConfigFamily(family); ok {

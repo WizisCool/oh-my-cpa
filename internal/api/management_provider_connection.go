@@ -321,6 +321,31 @@ func buildPendingRemapExactKeysForNative(cipher security.Fingerprinter, family m
 	return out
 }
 
+// buildPendingRemapNextKeySpecForNative builds the readback expectation for the
+// immediate successor entry after a grouped edit or delete. It pins the full
+// member fingerprint only when the successor shares its API key and routing
+// identity with the mutated group (e.g. keyless or priority-distinct Claude
+// siblings); otherwise it matches by key, endpoint, and routing identity so an
+// unrelated external priority edit on an already-distinct successor cannot
+// stall readback reconciliation.
+func buildPendingRemapNextKeySpecForNative(
+	cipher security.Fingerprinter,
+	family management.ConfigKeyFamily,
+	nextNeighbor management.ConfigAPIKey,
+	groupEntries []management.ConfigAPIKey,
+) pendingRemapKeySpec {
+	spec := buildPendingRemapKeySpecForNative(cipher, family, nextNeighbor)
+	nextScope := management.ConfigKeyReadbackScope(family, nextNeighbor)
+	for _, member := range groupEntries {
+		if strings.TrimSpace(member.APIKey) == strings.TrimSpace(nextNeighbor.APIKey) &&
+			management.ConfigKeyReadbackScope(family, member) == nextScope {
+			spec.MemberIdentityFingerprint = providerNativeMemberIdentityFingerprint(cipher, family, nextNeighbor)
+			break
+		}
+	}
+	return spec
+}
+
 func storedConfigKeyGroupFingerprint(cipher security.Fingerprinter, group management.StoredConfigKeyGroup) string {
 	if cipher == nil {
 		return ""
@@ -528,6 +553,167 @@ func verifyNativeConnectionMembership(
 	return nil
 }
 
+func (h *Handler) loadSharedProviderAuthIndexesOnStartup() {
+	if h == nil {
+		return
+	}
+	_ = h.ensureSharedProviderAuthIndexesLoaded()
+}
+
+func (h *Handler) ensureSharedProviderAuthIndexesLoaded() error {
+	if h == nil {
+		return nil
+	}
+	h.sharedAuthIndexMu.Lock()
+	if h.sharedAuthIndexesLoaded {
+		h.sharedAuthIndexMu.Unlock()
+		return nil
+	}
+	h.sharedAuthIndexMu.Unlock()
+
+	h.sharedAuthIndexPersistMu.Lock()
+	defer h.sharedAuthIndexPersistMu.Unlock()
+
+	h.sharedAuthIndexMu.Lock()
+	if h.sharedAuthIndexesLoaded {
+		h.sharedAuthIndexMu.Unlock()
+		return nil
+	}
+	repo := h.repo
+	h.sharedAuthIndexMu.Unlock()
+
+	var persisted map[string][]string
+	if repo != nil {
+		readCtx, cancel := context.WithTimeout(context.Background(), providerMetadataWriteTimeout)
+		raw, found, err := repo.GetPreference(readCtx, repository.PreferenceSharedProviderAuthIndexes)
+		cancel()
+		if err != nil {
+			if h.logger != nil {
+				h.logger.Warn("failed to restore shared provider auth indexes on startup", "error", err.Error())
+			}
+			return err
+		}
+		if found && strings.TrimSpace(raw) != "" {
+			if err := json.Unmarshal([]byte(raw), &persisted); err != nil {
+				if h.logger != nil {
+					h.logger.Warn("failed to decode shared provider auth indexes on startup", "error", err.Error())
+				}
+				return err
+			}
+		}
+	}
+
+	h.sharedAuthIndexMu.Lock()
+	defer h.sharedAuthIndexMu.Unlock()
+	if h.sharedAuthIndexes == nil && len(persisted) > 0 {
+		h.sharedAuthIndexes = make(map[management.ConfigKeyFamily]map[string]struct{}, len(persisted))
+	}
+	for family, indexes := range persisted {
+		fam := management.ConfigKeyFamily(strings.TrimSpace(family))
+		if fam == "" {
+			continue
+		}
+		set := h.sharedAuthIndexes[fam]
+		if set == nil {
+			set = make(map[string]struct{}, len(indexes))
+			h.sharedAuthIndexes[fam] = set
+		}
+		for _, idx := range indexes {
+			if trimmed := strings.TrimSpace(idx); trimmed != "" {
+				set[trimmed] = struct{}{}
+			}
+		}
+	}
+	h.sharedAuthIndexesLoaded = true
+	return nil
+}
+
+func (h *Handler) recordSharedAuthIndex(family management.ConfigKeyFamily, authIndex string) {
+	trimmed := strings.TrimSpace(authIndex)
+	if h == nil || family == "" || trimmed == "" {
+		return
+	}
+	h.sharedAuthIndexMu.Lock()
+	defer h.sharedAuthIndexMu.Unlock()
+	if h.sharedAuthIndexes == nil {
+		h.sharedAuthIndexes = make(map[management.ConfigKeyFamily]map[string]struct{})
+	}
+	set := h.sharedAuthIndexes[family]
+	if set == nil {
+		set = make(map[string]struct{})
+		h.sharedAuthIndexes[family] = set
+	}
+	if _, exists := set[trimmed]; exists {
+		return
+	}
+	set[trimmed] = struct{}{}
+	h.sharedAuthIndexesGen++
+}
+
+func (h *Handler) wasSharedAuthIndex(family management.ConfigKeyFamily, authIndex string) bool {
+	trimmed := strings.TrimSpace(authIndex)
+	if h == nil || family == "" || trimmed == "" {
+		return false
+	}
+	h.sharedAuthIndexMu.Lock()
+	defer h.sharedAuthIndexMu.Unlock()
+	_, ok := h.sharedAuthIndexes[family][trimmed]
+	return ok
+}
+
+func (h *Handler) persistSharedAuthIndexes(ctx context.Context) error {
+	if h == nil || h.repo == nil || h.cfg.IsDemoMode {
+		return nil
+	}
+	if err := h.ensureSharedProviderAuthIndexesLoaded(); err != nil {
+		return newProviderWriteError(http.StatusInternalServerError, "failed to load shared provider auth index tracking before gateway write")
+	}
+	h.sharedAuthIndexMu.Lock()
+	dirty := h.sharedAuthIndexesGen != h.sharedAuthIndexesPersisted && len(h.sharedAuthIndexes) > 0
+	h.sharedAuthIndexMu.Unlock()
+	if !dirty {
+		return nil
+	}
+	h.sharedAuthIndexPersistMu.Lock()
+	defer h.sharedAuthIndexPersistMu.Unlock()
+
+	h.sharedAuthIndexMu.Lock()
+	gen := h.sharedAuthIndexesGen
+	if gen == h.sharedAuthIndexesPersisted || len(h.sharedAuthIndexes) == 0 {
+		h.sharedAuthIndexMu.Unlock()
+		return nil
+	}
+	snapshot := make(map[string][]string, len(h.sharedAuthIndexes))
+	for fam, set := range h.sharedAuthIndexes {
+		if len(set) == 0 {
+			continue
+		}
+		list := make([]string, 0, len(set))
+		for idx := range set {
+			list = append(list, idx)
+		}
+		slices.Sort(list)
+		snapshot[string(fam)] = list
+	}
+	h.sharedAuthIndexMu.Unlock()
+	encoded, err := json.Marshal(snapshot)
+	if err != nil {
+		return newProviderWriteError(http.StatusInternalServerError, "failed to encode shared provider auth index tracking")
+	}
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), providerMetadataWriteTimeout)
+	err = h.repo.PutPreference(persistCtx, repository.PreferenceSharedProviderAuthIndexes, string(encoded))
+	cancel()
+	if err != nil {
+		return newProviderWriteError(http.StatusInternalServerError, "failed to persist shared provider auth index tracking before gateway write")
+	}
+	h.sharedAuthIndexMu.Lock()
+	if gen > h.sharedAuthIndexesPersisted {
+		h.sharedAuthIndexesPersisted = gen
+	}
+	h.sharedAuthIndexMu.Unlock()
+	return nil
+}
+
 func (h *Handler) configKeysMemberTokens(
 	family management.ConfigKeyFamily,
 	liveGroup, others []management.ConfigAPIKey,
@@ -551,12 +737,17 @@ func (h *Handler) configKeysMemberTokens(
 			otherScopes[otherScope] = struct{}{}
 		}
 	}
+	for idx, count := range authCounts {
+		if count > 1 {
+			h.recordSharedAuthIndex(family, idx)
+		}
+	}
 	tokens = make([]string, len(liveGroup))
 	scopedTokens = make([]string, len(liveGroup))
 	liveAuthIndexes = make([]string, len(liveGroup))
 	for i, key := range liveGroup {
 		idx := strings.TrimSpace(key.AuthIndex)
-		shared := idx != "" && authCounts[idx] > 1
+		shared := idx != "" && (authCounts[idx] > 1 || h.wasSharedAuthIndex(family, idx))
 		if shared {
 			hasSharedAuthIndex = true
 		}
@@ -726,10 +917,15 @@ func (h *Handler) updateConfigKeyConnection(
 		if err := h.verifyGroupedBalanceKeyAmbiguityPreserved(ctx, spec.IDPrefix, index, len(liveGroup), len(builtEntries), builtPositions, meta); err != nil {
 			return nil, err
 		}
+		if hasSharedAuthIndex {
+			if err := h.persistSharedAuthIndexes(ctx); err != nil {
+				return nil, err
+			}
+		}
 		var expectedNext *pendingRemapKeySpec
 		wasTailGroup := false
 		if nextNeighbor != nil {
-			specNext := buildPendingRemapExactKeySpecForNative(h.cipher, spec.Family, *nextNeighbor)
+			specNext := buildPendingRemapNextKeySpecForNative(h.cipher, spec.Family, *nextNeighbor, slices.Concat(liveGroup, builtEntries))
 			expectedNext = &specNext
 		} else {
 			wasTailGroup = true
@@ -827,10 +1023,15 @@ func (h *Handler) deleteConfigKeyConnection(
 		if err := h.snapshotProvidersBeforeDelete(ctx, client); err != nil {
 			return nil, err
 		}
+		if hasSharedAuthIndex {
+			if err := h.persistSharedAuthIndexes(ctx); err != nil {
+				return nil, err
+			}
+		}
 		var expectedNext *pendingRemapKeySpec
 		wasTailGroup := false
 		if nextNeighbor != nil {
-			specNext := buildPendingRemapExactKeySpecForNative(h.cipher, spec.Family, *nextNeighbor)
+			specNext := buildPendingRemapNextKeySpecForNative(h.cipher, spec.Family, *nextNeighbor, liveGroup)
 			expectedNext = &specNext
 		} else {
 			wasTailGroup = true

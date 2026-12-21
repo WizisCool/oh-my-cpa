@@ -390,10 +390,11 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 		revBefore := h.loadProviderLayoutRevision(request.Context())
 		items, version = h.readProviderItemsWithVersion(request.Context(), client)
 		if isConnection {
-			items = groupProviderConnections(items, includeKeys, h.cipher)
+			items = h.groupProviderConnections(items, includeKeys)
 		} else {
-			attachProviderMembershipTokens(items, h.cipher)
+			h.attachProviderMembershipTokens(items)
 		}
+		_ = h.persistSharedAuthIndexes(request.Context())
 		balanceKeys, _ := h.loadProviderBalanceKeys(request.Context())
 		attachProviderBalanceKeyMasks(items, balanceKeys)
 		layoutRev = revBefore
@@ -442,7 +443,7 @@ func isConnectionRequest(request *http.Request) bool {
 // (includeKeys == true); ordinary responses withhold header values so group
 // default headers (which can carry Authorization tokens) are never newly
 // exposed when the anchor key overrides them.
-func groupProviderConnections(items []ProviderItemDTO, includeKeys bool, cipher security.Fingerprinter) []ProviderItemDTO {
+func (h *Handler) groupProviderConnections(items []ProviderItemDTO, includeKeys bool) []ProviderItemDTO {
 	connections := make([]ProviderItemDTO, 0, len(items))
 	for _, item := range items {
 		if !item.isGroupContinuation {
@@ -512,11 +513,16 @@ func groupProviderConnections(items []ProviderItemDTO, includeKeys bool, cipher 
 		connection.Disabled = connection.Disabled && item.Disabled
 		connection.ProxyConfigured = connection.ProxyConfigured || item.ProxyConfigured
 	}
-	attachProviderMembershipTokens(connections, cipher)
+	h.attachProviderMembershipTokens(connections)
 	return connections
 }
 
-func attachProviderMembershipTokens(items []ProviderItemDTO, cipher security.Fingerprinter) {
+func (h *Handler) attachProviderMembershipTokens(items []ProviderItemDTO) {
+	_ = h.ensureSharedProviderAuthIndexesLoaded()
+	var cipher security.Fingerprinter
+	if h != nil {
+		cipher = h.cipher
+	}
 	nativeAuthIndexCounts := make(map[string]map[string]int)
 	nativeScopeOwner := make(map[string]map[string]int)
 	ambiguousNativeScopes := make(map[string]map[string]bool)
@@ -551,6 +557,14 @@ func attachProviderMembershipTokens(items []ProviderItemDTO, cipher security.Fin
 			}
 		}
 	}
+	for family, counts := range nativeAuthIndexCounts {
+		fam := management.ConfigKeyFamily(family)
+		for idx, count := range counts {
+			if count > 1 {
+				h.recordSharedAuthIndex(fam, idx)
+			}
+		}
+	}
 	for i := range items {
 		if len(items[i].runtimeKeys) == 0 {
 			continue
@@ -569,8 +583,9 @@ func attachProviderMembershipTokens(items []ProviderItemDTO, cipher security.Fin
 					continue
 				}
 				idx := strings.TrimSpace(rk.liveAuthIndex)
-				disambiguateShared := idx != "" && nativeAuthIndexCounts[items[i].Family][idx] > 1
-				tokens[k] = providerNativeScopedMemberToken(cipher, management.ConfigKeyFamily(items[i].Family), idx, rk.memberScope, disambiguateShared)
+				fam := management.ConfigKeyFamily(items[i].Family)
+				disambiguateShared := idx != "" && (nativeAuthIndexCounts[items[i].Family][idx] > 1 || h.wasSharedAuthIndex(fam, idx))
+				tokens[k] = providerNativeScopedMemberToken(cipher, fam, idx, rk.memberScope, disambiguateShared)
 			}
 		}
 		items[i].MembershipTokens = tokens

@@ -154,6 +154,9 @@ func (h *Handler) mutateConfigKeyProviders(
 			if err := h.verifyFlatNativeIdentity(spec.Family, *list, index, expectedAuthIndex, expectedAuthIndexes); err != nil {
 				return err
 			}
+			if err := h.persistSharedAuthIndexes(ctx); err != nil {
+				return err
+			}
 			readGuard = management.ExtractConfigAPIKeyFamilyGuard(spec.Family, *list)
 			original := (*list)[index]
 			entries, err := apply(original)
@@ -218,6 +221,9 @@ func (h *Handler) deleteConfigKeyProvider(
 				return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 			}
 			if err := h.verifyFlatNativeIdentity(spec.Family, *list, index, expectedAuthIndex, expectedAuthIndexes); err != nil {
+				return err
+			}
+			if err := h.persistSharedAuthIndexes(ctx); err != nil {
 				return err
 			}
 			readGuard = management.ExtractConfigAPIKeyFamilyGuard(spec.Family, *list)

@@ -155,7 +155,8 @@ func (h *Handler) operationsService() *operations.Service {
 			return nil, err
 		}
 		items := h.readProviderItems(ctx, client)
-		attachProviderMembershipTokens(items, h.cipher)
+		h.attachProviderMembershipTokens(items)
+		_ = h.persistSharedAuthIndexes(ctx)
 		result := []operations.Provider{}
 		for _, item := range items {
 			separator := strings.LastIndex(item.ID, "-")
@@ -192,7 +193,8 @@ func (h *Handler) operationsService() *operations.Service {
 			return err
 		}
 		items := h.readProviderItems(ctx, client)
-		attachProviderMembershipTokens(items, h.cipher)
+		h.attachProviderMembershipTokens(items)
+		_ = h.persistSharedAuthIndexes(ctx)
 		var matched *ProviderItemDTO
 		for i := range items {
 			if items[i].ID == input.ID {

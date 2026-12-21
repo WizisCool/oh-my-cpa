@@ -102,6 +102,9 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 					candidate.ExpectedKeys = buildPendingRemapKeysForNative(h.cipher, spec.Family, expectedEntries)
 					candidate.ExpectedVertex = buildPendingVertexExpectations(h.cipher, spec.Family, expectedEntries)
 				}
+				if err := h.persistSharedAuthIndexes(ctx); err != nil {
+					return err
+				}
 				if err := h.preparePendingConnectionRemap(ctx, &candidate); err != nil {
 					return err
 				}
@@ -248,7 +251,7 @@ func (h *Handler) convertProviderFamily(
 	if source.Compatibility != nil && req.isConnection && targetFamily != openAICompatibilityFamily {
 		return h.convertCompatibilityToConfigGroupMove(source.Compatibility, targetFamily, req, models, policy, keyMoves)
 	}
-	return h.convertLegacyProviderFamily(source, targetFamily, req, models, policy, keyMoves)
+	return h.convertLegacyProviderFamily(source, sourceFamily, targetFamily, req, models, policy, keyMoves)
 }
 
 func resolveMoveKeys(req SaveProviderRequest, originalKeys []string) ([]submittedMoveKey, bool, error) {
@@ -992,6 +995,7 @@ func (h *Handler) convertCompatibilityToConfigGroupMove(
 // semantics for callers that do not pass connection=true.
 func (h *Handler) convertLegacyProviderFamily(
 	source management.ProviderFamilyEntry,
+	sourceFamily string,
 	family string,
 	req SaveProviderRequest,
 	models []editedProviderModel,
@@ -1044,7 +1048,8 @@ func (h *Handler) convertLegacyProviderFamily(
 		}
 	} else {
 		defaults = source.Keys[0]
-		if err := precondition.verifyAuthIndex(defaults.AuthIndex); err != nil {
+		actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling := h.configKeysMemberTokens(management.ConfigKeyFamily(sourceFamily), source.Keys, source.OtherKeys)
+		if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
 		original = source.Keys

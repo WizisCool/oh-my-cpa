@@ -251,6 +251,7 @@ func providerMoveSource(family string, index int, isConnection bool, groups []ma
 		}
 	}
 	entry.Keys = []ConfigAPIKey{target}
+	entry.OtherKeys = append(slices.Clone(entries[:index]), entries[index+1:]...)
 	return entry, targetGroupIdx, targetKeyIdx, nil
 }
 
