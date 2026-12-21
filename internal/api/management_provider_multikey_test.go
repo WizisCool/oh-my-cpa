@@ -3912,13 +3912,25 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// apply_shift must reject when preceding prefix positions no longer match,
-		// even when the source is absent and live membership tokens + config_version match.
+		// apply_shift must reject an uncommitted delete intent (409 provider_metadata_unverified),
+		// and even when committed must reject when preceding prefix positions no longer match
+		// (409 provider_stale_identity).
+		resp, body = doJSON(t, prefixDelFixture.client, http.MethodPost, pendingRemapsURL+"/"+rem0.ID+"/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, rem0.ConfigVersion, tokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("apply_shift on uncommitted delete = %d %s, want 409 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
+		}
+		prefixDelFixture.handler.pendingRemapMu.Lock()
+		prefixDelFixture.handler.pendingRemaps[0].Committed = true
+		prefixDelFixture.handler.pendingRemapMu.Unlock()
 		resp, body = doJSON(t, prefixDelFixture.client, http.MethodPost, pendingRemapsURL+"/"+rem0.ID+"/resolve",
 			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, rem0.ConfigVersion, tokJSON))
 		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
 			t.Fatalf("apply_shift with changed preceding prefix = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
 		}
+		prefixDelFixture.handler.pendingRemapMu.Lock()
+		prefixDelFixture.handler.pendingRemaps[0].Committed = false
+		prefixDelFixture.handler.pendingRemapMu.Unlock()
 		prefixNamesAfterRejectedShift := prefixDelFixture.handler.loadProviderNames(ctx)
 		if prefixNamesAfterRejectedShift["claude-0"] != "Prefix X" || prefixNamesAfterRejectedShift["claude-1"] != "Target A" || prefixNamesAfterRejectedShift["claude-2"] != "Successor B" {
 			t.Fatalf("rejected apply_shift mutated overlays: %#v", prefixNamesAfterRejectedShift)
@@ -3988,34 +4000,22 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Uncommitted delete on unshrunk family ([B, C_tail], len 2 != ExpectedFamilyLen 1) MUST refuse apply_shift
-		// because an unapplied delete whose source was edited and moved behind survivors produces the same shape.
+		// Uncommitted delete intent MUST refuse apply_shift (409 provider_metadata_unverified) even
+		// with confirmed live layout because CPA never acknowledged the delete.
 		resp, body = doJSON(t, applyFixture.client, http.MethodPost, applyRemapsURL+"/apply-shift-delete/resolve",
 			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, applyPending.Remaps[0].ConfigVersion, applyTokJSON))
-		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
-			t.Fatalf("uncommitted apply_shift on unshrunk family = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("uncommitted apply_shift = %d %s, want 409 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
 		}
-		// Once CPA holds only the shrunk post-delete layout [B] (len 1 == ExpectedFamilyLen 1), apply_shift succeeds.
-		applyFixture.state.mu.Lock()
-		applyFixture.state.storedGroups["claude"] = applyFixture.state.storedGroups["claude"][:1]
-		applyFixture.state.claudeProviders = flattenGroups("claude", applyFixture.state.storedGroups["claude"], nil)
-		applyFixture.state.configETagOverride = `"1212121212121212121212121212121212121212121212121212121212121212"`
-		applyFixture.state.mu.Unlock()
-		resp, body = getJSON(t, applyFixture.client, applyRemapsURL)
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET shrunk apply pending-remaps = %d %s", resp.StatusCode, body)
-		}
-		if err := json.Unmarshal(body, &applyPending); err != nil {
-			t.Fatal(err)
-		}
-		applyTokJSON, err = json.Marshal(applyPending.Remaps[0].LiveMembershipTokens)
-		if err != nil {
-			t.Fatal(err)
-		}
+		// Once the delete intent is CPA-acknowledged (Committed=true), confirmed apply_shift on
+		// verified suffix [B] (even with external tail append [B, C]) shifts overlays and logs audit.
+		applyFixture.handler.pendingRemapMu.Lock()
+		applyFixture.handler.pendingRemaps[0].Committed = true
+		applyFixture.handler.pendingRemapMu.Unlock()
 		resp, body = doJSON(t, applyFixture.client, http.MethodPost, applyRemapsURL+"/apply-shift-delete/resolve",
 			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, applyPending.Remaps[0].ConfigVersion, applyTokJSON))
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("confirmed apply_shift = %d %s, want 200", resp.StatusCode, body)
+			t.Fatalf("confirmed committed apply_shift = %d %s, want 200", resp.StatusCode, body)
 		}
 		applyNames := applyFixture.handler.loadProviderNames(ctx)
 		if applyNames["claude-0"] != "Survived B" || applyNames["claude-1"] != "" {
@@ -4500,10 +4500,21 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Because the blank-key compat delete was never acknowledged by CPA (Committed=false),
+		// apply_shift must refuse with 409 provider_metadata_unverified; once committed (or if
+		// operator verifies overlays and uses discard), resolution succeeds cleanly.
+		resp, body = doJSON(t, compatPrefixDel.client, http.MethodPost, compatPrefixURL+"/"+compatPrefixIntentID+"/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_membership_tokens":%s}`, compatPrefixTokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("uncommitted blank-key compat apply_shift = %d %s, want 409 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
+		}
+		compatPrefixDel.handler.pendingRemapMu.Lock()
+		compatPrefixDel.handler.pendingRemaps[0].Committed = true
+		compatPrefixDel.handler.pendingRemapMu.Unlock()
 		resp, body = doJSON(t, compatPrefixDel.client, http.MethodPost, compatPrefixURL+"/"+compatPrefixIntentID+"/resolve",
 			fmt.Sprintf(`{"action":"apply_shift","expected_membership_tokens":%s}`, compatPrefixTokJSON))
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("confirmed apply_shift for blank-key compat sibling delete = %d %s, want 200", resp.StatusCode, body)
+			t.Fatalf("confirmed committed apply_shift for blank-key compat sibling delete = %d %s, want 200", resp.StatusCode, body)
 		}
 		compatPrefixNames := compatPrefixDel.handler.loadProviderNames(ctx)
 		if compatPrefixNames["openai-compat-0"] != "Prefix B" || compatPrefixNames["openai-compat-1"] != "Tail C" || compatPrefixNames["openai-compat-2"] != "" {
@@ -4671,11 +4682,24 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Uncommitted in-place edit refuses apply_shift with 409 provider_metadata_unverified;
+		// even if committed, missing expected successor (next_matches=false) refuses with 409 provider_stale_identity.
+		resp, body = doJSON(t, inPlaceEditFixture.client, http.MethodPost, inPlaceURL+"/inplace-priority-edit-guard/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, inPlaceList.Remaps[0].ConfigVersion, inPlaceTokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("uncommitted apply_shift on in-place edited source = %d %s, want 409 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
+		}
+		inPlaceEditFixture.handler.pendingRemapMu.Lock()
+		inPlaceEditFixture.handler.pendingRemaps[0].Committed = true
+		inPlaceEditFixture.handler.pendingRemapMu.Unlock()
 		resp, body = doJSON(t, inPlaceEditFixture.client, http.MethodPost, inPlaceURL+"/inplace-priority-edit-guard/resolve",
 			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, inPlaceList.Remaps[0].ConfigVersion, inPlaceTokJSON))
 		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
-			t.Fatalf("apply_shift on unshrunk in-place edited source = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+			t.Fatalf("committed apply_shift on mismatched successor = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
 		}
+		inPlaceEditFixture.handler.pendingRemapMu.Lock()
+		inPlaceEditFixture.handler.pendingRemaps[0].Committed = false
+		inPlaceEditFixture.handler.pendingRemapMu.Unlock()
 		inPlaceNames := inPlaceEditFixture.handler.loadProviderNames(ctx)
 		if inPlaceNames["claude-0"] != "Source A" || inPlaceNames["claude-1"] != "Successor B" {
 			t.Fatalf("rejected apply_shift mutated overlays: %#v", inPlaceNames)
@@ -4778,51 +4802,28 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Uncommitted delete refuses apply_shift even on exact shrunk layout [B, C, D];
+		// committed delete rejects reordered [B, D, C] (409 provider_stale_identity) and succeeds on [B, C, D].
+		suffixFixture.handler.pendingRemapMu.Lock()
+		suffixFixture.handler.pendingRemaps[0].Committed = true
+		suffixFixture.handler.pendingRemapMu.Unlock()
 		resp, body = doJSON(t, suffixFixture.client, http.MethodPost, suffixRemapsURL+"/"+suffixIntentID+"/resolve",
 			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, suffixPending.Remaps[0].ConfigVersion, swappedTokJSON))
 		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
-			t.Fatalf("apply_shift on reordered suffix [B,D,C] = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+			t.Fatalf("committed apply_shift on reordered suffix [B,D,C] = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
 		}
 		suffixNames := suffixFixture.handler.loadProviderNames(ctx)
 		if suffixNames["claude-0"] != "Source S" || suffixNames["claude-1"] != "Succ B" || suffixNames["claude-2"] != "Later C" || suffixNames["claude-3"] != "Later D" {
 			t.Fatalf("rejected suffix-reorder apply_shift mutated overlays: %#v", suffixNames)
 		}
-		// Even if [B, C, D] match in order, an extra trailing entry E (unshrunk len 4 != ExpectedFamilyLen 3)
-		// MUST refuse apply_shift for an uncommitted delete (could be edited source S' moved behind [B, C, D]).
+		// Exact shrunk layout [B, C, D] while still uncommitted (Committed=false) MUST refuse apply_shift
+		// because CPA never acknowledged the delete (cannot distinguish from sibling removal + edit).
 		suffixFixture.state.mu.Lock()
 		suffixFixture.state.storedGroups["claude"] = []map[string]any{
 			{"name": "c-b", "base-url": "https://api.anthropic.com", "priority": 5, "keys": []any{map[string]any{"api-key": "sk-suf-sb", "auth_index": "idx-suf-sb"}}},
 			{"name": "c-c", "base-url": "https://c.example.test/v1", "priority": 1, "keys": []any{map[string]any{"api-key": "sk-suf-c", "auth_index": "idx-suf-c"}}},
 			{"name": "c-d", "base-url": "https://d.example.test/v1", "priority": 1, "keys": []any{map[string]any{"api-key": "sk-suf-d", "auth_index": "idx-suf-d"}}},
-			{"name": "c-e", "base-url": "https://e.example.test/v1", "priority": 1, "keys": []any{map[string]any{"api-key": "sk-suf-e", "auth_index": "idx-suf-e"}}},
 		}
-		suffixFixture.state.claudeProviders = flattenGroups("claude", suffixFixture.state.storedGroups["claude"], []map[string]any{
-			{"api-key": "sk-suf-sb", "auth-index": "idx-suf-sb"},
-			{"api-key": "sk-suf-c", "auth-index": "idx-suf-c"},
-			{"api-key": "sk-suf-d", "auth-index": "idx-suf-d"},
-			{"api-key": "sk-suf-e", "auth-index": "idx-suf-e"},
-		})
-		suffixFixture.state.configETagOverride = `"5555555555555555555555555555555555555555555555555555555555555555"`
-		suffixFixture.state.mu.Unlock()
-		resp, body = getJSON(t, suffixFixture.client, suffixRemapsURL)
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET unshrunk suffix pending-remaps = %d %s", resp.StatusCode, body)
-		}
-		if err := json.Unmarshal(body, &suffixPending); err != nil {
-			t.Fatal(err)
-		}
-		extraTailTokJSON, err := json.Marshal(suffixPending.Remaps[0].LiveMembershipTokens)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, body = doJSON(t, suffixFixture.client, http.MethodPost, suffixRemapsURL+"/"+suffixIntentID+"/resolve",
-			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, suffixPending.Remaps[0].ConfigVersion, extraTailTokJSON))
-		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
-			t.Fatalf("uncommitted apply_shift with extra trailing entry = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
-		}
-		// Exact shrunk post-delete layout [B, C, D] (len 3 == ExpectedFamilyLen 3) -> next_matches=true and apply_shift succeeds!
-		suffixFixture.state.mu.Lock()
-		suffixFixture.state.storedGroups["claude"] = suffixFixture.state.storedGroups["claude"][:3]
 		suffixFixture.state.claudeProviders = flattenGroups("claude", suffixFixture.state.storedGroups["claude"], []map[string]any{
 			{"api-key": "sk-suf-sb", "auth-index": "idx-suf-sb"},
 			{"api-key": "sk-suf-c", "auth-index": "idx-suf-c"},
@@ -4830,6 +4831,9 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		})
 		suffixFixture.state.configETagOverride = `"6666666666666666666666666666666666666666666666666666666666666666"`
 		suffixFixture.state.mu.Unlock()
+		suffixFixture.handler.pendingRemapMu.Lock()
+		suffixFixture.handler.pendingRemaps[0].Committed = false
+		suffixFixture.handler.pendingRemapMu.Unlock()
 		resp, body = getJSON(t, suffixFixture.client, suffixRemapsURL)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET restored suffix pending-remaps = %d %s", resp.StatusCode, body)
@@ -4846,8 +4850,17 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		}
 		resp, body = doJSON(t, suffixFixture.client, http.MethodPost, suffixRemapsURL+"/"+suffixIntentID+"/resolve",
 			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, suffixPending.Remaps[0].ConfigVersion, restoredTokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("uncommitted apply_shift on exact suffix [B, C, D] = %d %s, want 409 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
+		}
+		// Once CPA-acknowledged (Committed=true), confirmed apply_shift on exact suffix [B, C, D] succeeds!
+		suffixFixture.handler.pendingRemapMu.Lock()
+		suffixFixture.handler.pendingRemaps[0].Committed = true
+		suffixFixture.handler.pendingRemapMu.Unlock()
+		resp, body = doJSON(t, suffixFixture.client, http.MethodPost, suffixRemapsURL+"/"+suffixIntentID+"/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, suffixPending.Remaps[0].ConfigVersion, restoredTokJSON))
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("apply_shift on exact suffix [B, C, D] = %d %s, want 200", resp.StatusCode, body)
+			t.Fatalf("committed apply_shift on exact suffix [B, C, D] = %d %s, want 200", resp.StatusCode, body)
 		}
 		suffixNames = suffixFixture.handler.loadProviderNames(ctx)
 		if suffixNames["claude-0"] != "Succ B" || suffixNames["claude-1"] != "Later C" || suffixNames["claude-2"] != "Later D" || suffixNames["claude-3"] != "" {
@@ -4919,10 +4932,12 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if outcome, err := autoNative.handler.tryCommitPendingRemap(ctx, autoNativeClient, legacyPrepared, nil); err != nil || outcome != remapKeepPending {
 			t.Fatalf("prepared legacy native auto recovery on [B,D,C] = (%v, %v), want remapKeepPending", outcome, err)
 		}
-		// Legacy intent at ExpectedIndex=1 missing ExpectedBeforeKeys must also stay pending.
+		// Legacy intent at ExpectedIndex=1 missing ExpectedBeforeKeys with a matching full suffix
+		// [autoDSpec, autoCSpec] must stay pending solely because the preceding prefix is missing.
 		legacyMissingPrefix := legacyIntent
 		legacyMissingPrefix.ExpectedIndex = 1
 		legacyMissingPrefix.ExpectedBeforeKeys = nil
+		legacyMissingPrefix.ExpectedAfterKeys = []pendingRemapKeySpec{autoDSpec, autoCSpec}
 		legacyMissingPrefix.ExpectedNextKey = &autoDSpec
 		if outcome, err := autoNative.handler.tryCommitPendingRemap(ctx, autoNativeClient, legacyMissingPrefix, nil); err != nil || outcome != remapKeepPending {
 			t.Fatalf("legacy native delete missing ExpectedBeforeKeys = (%v, %v), want remapKeepPending", outcome, err)

@@ -60,14 +60,13 @@ type PendingProviderRemapListResponseDTO struct {
 
 type resolvePendingProviderRemapRequest struct {
 	// Action chooses how the operator resolves the pending metadata remap:
-	// "reconcile" runs automatic readback verification; "apply_shift" (delete
-	// intents only, once any uncommitted write is past its waiting window,
-	// fenced by a newer CPA config revision, and shrunk to the expected
-	// post-delete family length, with the source absent and both preceding
-	// positions and the entire surviving suffix matching in order) atomically
-	// shifts local overlays while removing the intent; "discard" (once any
-	// uncommitted write is past its waiting window and fenced by a newer CPA
-	// config revision) removes the intent without shifting local overlays.
+	// "reconcile" runs automatic readback verification; "apply_shift" (CPA-
+	// acknowledged committed delete intents only, with the source absent and
+	// both preceding positions and the entire surviving suffix matching in
+	// order) atomically shifts local overlays while removing the intent;
+	// "discard" (for committed intents, or for uncommitted intents once past
+	// the waiting window and fenced by a newer CPA config revision) removes
+	// the intent without shifting local overlays.
 	Action string `json:"action"`
 	// ExpectedConfigVersion optionally pins CPA's current strong config ETag
 	// reported by GET /v1/management/providers/pending-remaps (required for
@@ -621,11 +620,15 @@ func (h *Handler) resolvePendingProviderRemap(writer http.ResponseWriter, reques
 			writeError(writer, http.StatusBadRequest, "pending delete remap has an invalid span")
 			return
 		}
-		if okReady, reason := h.canManuallyResolveUncommittedIntent(item, snap.configVersion); !okReady {
+		if !item.Committed {
+			// Without CPA's commit acknowledgment for the original delete,
+			// no live layout snapshot can distinguish OMC's delete from an
+			// external sibling removal plus in-place edit. Refuse blind
+			// positional shifts and require manual overlay verification + discard.
 			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
 			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
 				http.StatusConflict,
-				reason,
+				"apply_shift requires a CPA-acknowledged (committed) delete remap; for an unacknowledged delete, resolve with discard once ready and then inspect and re-save affected provider overlays",
 				providerMetadataUnverifiedCode,
 			))
 			return
@@ -667,21 +670,7 @@ func (h *Handler) resolvePendingProviderRemap(writer http.ResponseWriter, reques
 			))
 			return
 		}
-		if !item.Committed {
-			// For an unacknowledged delete, an unshrunk family is ambiguous
-			// between a real delete plus tail append and an unapplied delete
-			// whose source was edited and moved behind the surviving entries.
-			// Require exact post-delete family length before shifting overlays.
-			if item.ExpectedFamilyLen == nil || snap.liveCount() != *item.ExpectedFamilyLen {
-				_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
-				writeProviderWriteError(writer, newProviderWriteErrorWithCode(
-					http.StatusConflict,
-					"uncommitted delete remap cannot apply_shift unless the live family count matches the expected post-delete length; verify overlay alignment manually and use discard",
-					providerStaleIdentityCode,
-				))
-				return
-			}
-		} else if item.ExpectedFamilyLen != nil && snap.liveCount() > *item.ExpectedFamilyLen && snap.hasBlankTokens {
+		if item.ExpectedFamilyLen != nil && snap.liveCount() > *item.ExpectedFamilyLen && snap.hasBlankTokens {
 			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
 			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
 				http.StatusConflict,

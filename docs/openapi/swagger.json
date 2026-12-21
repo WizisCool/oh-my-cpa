@@ -25630,7 +25630,7 @@
       "type": "object",
       "properties": {
         "action": {
-          "description": "Action chooses how the operator resolves the pending metadata remap:\n\"reconcile\" runs automatic readback verification; \"apply_shift\" (delete\nintents only, once any uncommitted write is past its waiting window,\nfenced by a newer CPA config revision, and shrunk to the expected\npost-delete family length, with the source absent and both preceding\npositions and the entire surviving suffix matching in order) atomically\nshifts local overlays while removing the intent; \"discard\" (once any\nuncommitted write is past its waiting window and fenced by a newer CPA\nconfig revision) removes the intent without shifting local overlays.",
+          "description": "Action chooses how the operator resolves the pending metadata remap:\n\"reconcile\" runs automatic readback verification; \"apply_shift\" (CPA-\nacknowledged committed delete intents only, with the source absent and\nboth preceding positions and the entire surviving suffix matching in\norder) atomically shifts local overlays while removing the intent;\n\"discard\" (for committed intents, or for uncommitted intents once past\nthe waiting window and fenced by a newer CPA config revision) removes\nthe intent without shifting local overlays.",
           "type": "string"
         },
         "expected_config_version": {
