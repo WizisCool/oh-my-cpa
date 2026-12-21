@@ -112,6 +112,7 @@ func (p persistedMetadataEdit) toMetadataEdit() providerMetadataEdit {
 type pendingCompatExpectation struct {
 	Name                string                `json:"name"`
 	EndpointFingerprint string                `json:"endpoint_fingerprint,omitempty"`
+	GroupFingerprint    string                `json:"group_fingerprint,omitempty"`
 	Keys                []pendingRemapKeySpec `json:"keys,omitempty"`
 }
 
@@ -140,6 +141,7 @@ type pendingConnectionRemap struct {
 	RequireManualUncommittedDeleteConfirm bool                          `json:"require_manual_uncommitted_delete_confirm,omitempty"`
 	ExpectedCompatName                    string                        `json:"expected_compat_name,omitempty"`
 	ExpectedCompatEndpointFingerprint     string                        `json:"expected_compat_endpoint_fingerprint,omitempty"`
+	ExpectedCompatGroupFingerprint        string                        `json:"expected_compat_group_fingerprint,omitempty"`
 	ExpectedKeys                          []pendingRemapKeySpec         `json:"expected_keys"`
 	ExpectedVertex                        []pendingVertexKeyExpectation `json:"expected_vertex,omitempty"`
 	IsGroupedMove                         bool                          `json:"is_grouped_move,omitempty"`
@@ -1428,6 +1430,16 @@ func (h *Handler) verifyDeleteConnectionReadback(
 	return false, true
 }
 
+func (h *Handler) matchCompatExpectation(entry management.OpenAICompatibility, want pendingCompatExpectation) bool {
+	if _, ok := h.matchCompatRuntimeEntry(entry, want.Name, want.EndpointFingerprint, want.Keys, true); !ok {
+		return false
+	}
+	if want.GroupFingerprint != "" {
+		return openAICompatPendingRemapGroupToken(h.cipher, entry) == want.GroupFingerprint
+	}
+	return true
+}
+
 func (h *Handler) matchesCompatPrefixSpecs(
 	entries []management.OpenAICompatibility,
 	expectedBefore []pendingCompatExpectation,
@@ -1439,7 +1451,7 @@ func (h *Handler) matchesCompatPrefixSpecs(
 		return false
 	}
 	for pos, want := range expectedBefore {
-		if _, ok := h.matchCompatRuntimeEntry(entries[pos], want.Name, want.EndpointFingerprint, want.Keys, true); !ok {
+		if !h.matchCompatExpectation(entries[pos], want) {
 			return false
 		}
 	}
@@ -1465,8 +1477,7 @@ func (h *Handler) verifyCompatDeleteReadback(
 		if index < 0 || index >= len(entries) {
 			return false, false
 		}
-		_, ok := h.matchCompatRuntimeEntry(entries[index], expectedNext.Name, expectedNext.EndpointFingerprint, expectedNext.Keys, true)
-		return false, ok
+		return false, h.matchCompatExpectation(entries[index], *expectedNext)
 	}
 	if wasTailGroup {
 		return false, len(entries) == index
@@ -2160,6 +2171,23 @@ func (h *Handler) storedGroupsContainCompatEntry(groups []management.StoredConfi
 	return false
 }
 
+func (h *Handler) compatEntryMatchesDeleteSource(entry management.OpenAICompatibility, item pendingConnectionRemap) bool {
+	if item.ExpectedCompatGroupFingerprint != "" {
+		return openAICompatPendingRemapGroupToken(h.cipher, entry) == item.ExpectedCompatGroupFingerprint
+	}
+	_, ok := h.matchCompatRuntimeEntry(entry, item.ExpectedCompatName, item.ExpectedCompatEndpointFingerprint, item.ExpectedKeys, true)
+	return ok
+}
+
+func (h *Handler) compatEntriesContainDeleteSource(entries []management.OpenAICompatibility, item pendingConnectionRemap) bool {
+	for _, entry := range entries {
+		if h.compatEntryMatchesDeleteSource(entry, item) {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Handler) pendingPreparedInFlightWindow() time.Duration {
 	ttl := pendingPreparedInFlightTTL
 	if h != nil && h.cfg.RequestTimeout > 0 {
@@ -2180,10 +2208,20 @@ func (h *Handler) pendingIntentTerminalAtUnixMS(item pendingConnectionRemap) int
 		return 0
 	}
 	if item.BootID != "" && item.BootID != h.instanceBootID() {
-		if item.PreparedAtUnixMS <= 0 {
+		// Measure the post-restart grace period from the later of intent
+		// preparation and current process startup so an intent prepared long
+		// before a crash still waits a full grace period after the old
+		// process exits.
+		anchor := item.PreparedAtUnixMS
+		if h != nil && !h.startTime.IsZero() {
+			if startMS := h.startTime.UnixMilli(); startMS > anchor {
+				anchor = startMS
+			}
+		}
+		if anchor <= 0 {
 			return 0
 		}
-		return item.PreparedAtUnixMS + pendingPreparedRestartGrace.Milliseconds()
+		return anchor + pendingPreparedRestartGrace.Milliseconds()
 	}
 	if item.PreparedAtUnixMS <= 0 {
 		return -1
@@ -2206,6 +2244,28 @@ func (h *Handler) canDiscardUncommittedIntent(item pendingConnectionRemap) bool 
 		return true
 	}
 	return h.now().UnixMilli() >= terminalAt
+}
+
+// canManuallyResolveUncommittedIntent checks whether an operator may manually
+// resolve (discard or apply_shift) an uncommitted write-ahead intent. In
+// addition to the local in-flight / post-restart waiting window, whenever the
+// intent recorded CPA's pre-write If-Match config revision it requires CPA's
+// live config revision to have moved past BaseConfigVersion so CPA's own
+// If-Match check fences any delayed delivery of the original PATCH.
+func (h *Handler) canManuallyResolveUncommittedIntent(item pendingConnectionRemap, liveConfigVersion string) (bool, string) {
+	if item.Committed {
+		return true, ""
+	}
+	if !h.canDiscardUncommittedIntent(item) {
+		return false, "cannot manually resolve an uncommitted pending remap while the original gateway write may still be in flight; wait until the waiting window elapses and re-inspect CPA"
+	}
+	if baseVer := strings.TrimSpace(item.BaseConfigVersion); baseVer != "" {
+		liveVer := strings.TrimSpace(liveConfigVersion)
+		if liveVer == "" || strings.EqualFold(liveVer, baseVer) {
+			return false, "cannot manually resolve an uncommitted pending remap while CPA's config revision still matches the original If-Match precondition; use reconcile if CPA is unchanged or wait until CPA's config revision advances"
+		}
+	}
+	return true, ""
 }
 
 // resolvePreparedIntentStatus checks CPA's stored v8 configuration for a
@@ -2273,13 +2333,27 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 		if err != nil {
 			return false, false
 		}
-		if item.BeforeGroupFingerprint != "" && h.storedGroupsMatchFingerprint(groups, item.BeforeGroupFingerprint) {
-			appliedInStored = false
-		} else if item.TargetFamily == openAICompatibilityFamily {
-			sourceGone := !h.storedGroupsContainCompatEntry(groups, item.ExpectedCompatName, item.ExpectedCompatEndpointFingerprint, item.ExpectedKeys)
-			if sourceGone && (item.ExpectedFamilyLen != nil || len(item.ExpectedBeforeCompat) > 0) {
-				visible, visErr := management.EditableOpenAICompatibilityFromStoredGroups(groups)
-				if visErr != nil {
+		if item.TargetFamily == openAICompatibilityFamily {
+			visible, visErr := management.EditableOpenAICompatibilityFromStoredGroups(groups)
+			if visErr != nil {
+				return false, false
+			}
+			sourcePresent := (item.BeforeGroupFingerprint != "" && h.storedGroupsMatchFingerprint(groups, item.BeforeGroupFingerprint)) ||
+				h.compatEntriesContainDeleteSource(visible, item)
+			if sourcePresent {
+				// Only auto-discard when the source still sits at its original
+				// position and the family count has not shrunk; otherwise an
+				// identical surviving twin or external removal makes the
+				// outcome ambiguous and must stay pending for operator review.
+				if item.ExpectedFamilyLen != nil && len(visible) != *item.ExpectedFamilyLen+item.OldSize {
+					return false, false
+				}
+				if item.ExpectedIndex < 0 || item.ExpectedIndex >= len(visible) || !h.compatEntryMatchesDeleteSource(visible[item.ExpectedIndex], item) {
+					return false, false
+				}
+				appliedInStored = false
+			} else {
+				if item.RequireManualUncommittedDeleteConfirm {
 					return false, false
 				}
 				if item.ExpectedFamilyLen != nil && len(visible) > *item.ExpectedFamilyLen {
@@ -2288,11 +2362,30 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 				if !h.matchesCompatPrefixSpecs(visible, item.ExpectedBeforeCompat) {
 					return false, false
 				}
+				appliedInStored = true
 			}
-			appliedInStored = sourceGone
 		} else if spec, ok := lookupProviderConfigFamily(item.TargetFamily); ok {
-			sourceGone := !h.storedGroupsContainNativeKeys(spec.Family, groups, item.ExpectedKeys, true)
-			if sourceGone {
+			visible, visErr := management.EditableConfigAPIKeysFromStoredGroups(spec.Family, groups)
+			if visErr != nil {
+				return false, false
+			}
+			sourcePresent := (item.BeforeGroupFingerprint != "" && h.storedGroupsMatchFingerprint(groups, item.BeforeGroupFingerprint)) ||
+				h.storedGroupsContainNativeKeys(spec.Family, groups, item.ExpectedKeys, true)
+			if sourcePresent {
+				if item.ExpectedFamilyLen != nil && len(visible) != *item.ExpectedFamilyLen+item.OldSize {
+					return false, false
+				}
+				if item.OldSize > 0 {
+					end := item.ExpectedIndex + item.OldSize
+					if item.ExpectedIndex < 0 || end > len(visible) {
+						return false, false
+					}
+					if _, ok := matchNativeKeySlice(h.cipher, spec.Family, visible[item.ExpectedIndex:end], item.ExpectedKeys, nil); !ok {
+						return false, false
+					}
+				}
+				appliedInStored = false
+			} else {
 				if item.RequireManualUncommittedDeleteConfirm {
 					// Newly admitted same-key or keyless sibling deletes cannot
 					// distinguish an applied delete from an external removal of
@@ -2301,31 +2394,25 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 					// explicit audited operator inspection and resolution.
 					return false, false
 				}
-				if item.ExpectedFamilyLen != nil || len(item.ExpectedBeforeKeys) > 0 {
-					visible, visErr := management.EditableConfigAPIKeysFromStoredGroups(spec.Family, groups)
-					if visErr != nil {
-						return false, false
-					}
-					if item.ExpectedFamilyLen != nil && len(visible) > *item.ExpectedFamilyLen {
-						// The exact source is absent, yet the family did not shrink
-						// to the post-delete count. This is ambiguous between an
-						// unapplied delete with an external in-place edit to the
-						// source and an applied delete followed by an external tail
-						// append. Retain the pending record without shifting
-						// overlays or expiring the owed remap.
-						return false, false
-					}
-					if !matchesNativePrefixSpecs(h.cipher, spec.Family, visible, item.ExpectedBeforeKeys) {
-						// Earlier entries before ExpectedIndex changed or shifted
-						// (e.g. an external writer removed an earlier credential and
-						// edited the target in place). Hold pending for explicit
-						// operator inspection rather than shifting overlays at the
-						// wrong position.
-						return false, false
-					}
+				if item.ExpectedFamilyLen != nil && len(visible) > *item.ExpectedFamilyLen {
+					// The exact source is absent, yet the family did not shrink
+					// to the post-delete count. This is ambiguous between an
+					// unapplied delete with an external in-place edit to the
+					// source and an applied delete followed by an external tail
+					// append. Retain the pending record without shifting
+					// overlays or expiring the owed remap.
+					return false, false
 				}
+				if !matchesNativePrefixSpecs(h.cipher, spec.Family, visible, item.ExpectedBeforeKeys) {
+					// Earlier entries before ExpectedIndex changed or shifted
+					// (e.g. an external writer removed an earlier credential and
+					// edited the target in place). Hold pending for explicit
+					// operator inspection rather than shifting overlays at the
+					// wrong position.
+					return false, false
+				}
+				appliedInStored = true
 			}
-			appliedInStored = sourceGone
 		}
 
 	case pendingRemapMove:

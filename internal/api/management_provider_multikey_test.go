@@ -3682,6 +3682,7 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			t.Fatal(err)
 		}
 		// (a) Expired unapplied delete whose exact source is still present discards cleanly.
+		interruptedDel.handler.startTime = time.Now().Add(-time.Minute)
 		expiredUnchangedDel := inFlightDel
 		expiredUnchangedDel.ID = "interrupted-claude-del-expired-unchanged"
 		expiredUnchangedDel.BootID = "crashed-boot"
@@ -3796,6 +3797,7 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		// (producing [A', B] of length 2 with B at index 1 and A's original fingerprint absent),
 		// recovery MUST hold remapKeepPending instead of shifting overlays at index 1.
 		prefixDelFixture := newProviderTestFixture(t)
+		prefixDelFixture.handler.startTime = time.Now().Add(-time.Minute)
 		prefixDelFixture.state.mu.Lock()
 		prefixDelFixture.state.storedGroups = map[string][]map[string]any{
 			"claude": {
@@ -3936,6 +3938,7 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		}
 		// Now resolve the second delete intent via apply_shift on an applied-delete + tail-append layout ([B, C]).
 		applyFixture := newProviderTestFixture(t)
+		applyFixture.handler.startTime = time.Now().Add(-time.Minute)
 		applyFixture.state.mu.Lock()
 		applyFixture.state.storedGroups = map[string][]map[string]any{
 			"claude": {
@@ -4337,7 +4340,9 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			{"api-key": "sk-same-rec", "auth-index": "idx-same"},
 			{"api-key": "sk-next-rec", "auth-index": "idx-next"},
 		})
+		sameKeyShift.state.configETagOverride = `"1111111111111111111111111111111111111111111111111111111111111111"`
 		sameKeyShift.state.mu.Unlock()
+		sameKeyShift.handler.startTime = time.Now().Add(-time.Minute)
 		sameKeyShift.handler.pendingRemapMu.Lock()
 		if len(sameKeyShift.handler.pendingRemaps) != 1 || !sameKeyShift.handler.pendingRemaps[0].RequireManualUncommittedDeleteConfirm {
 			t.Fatalf("expected persisted same-key delete intent with RequireManualUncommittedDeleteConfirm=true, got %#v", sameKeyShift.handler.pendingRemaps)
@@ -4369,6 +4374,282 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		}
 		if len(sameKeyRemaps.Remaps) != 1 || sameKeyRemaps.Remaps[0].Status != pendingRemapStatusAmbiguousDelete || !sameKeyRemaps.Remaps[0].ManualResolutionReady {
 			t.Fatalf("expected ambiguous_delete with manual_resolution_ready=true, got %#v", sameKeyRemaps.Remaps)
+		}
+
+		// 14e. OpenAI-compatibility distinct-prefix siblings with blank keys (keys:[{"api-key":""}]):
+		// if CPA applied a delete of [0] (prefix:"a") while the response was lost (Committed=false),
+		// surviving sibling [1] (prefix:"b") sharing name/endpoint/blank-key MUST NOT match the
+		// deleted source and cause recovery to discard the owed overlay shift; it must stay pending
+		// for audited operator apply_shift.
+		compatPrefixDel := newProviderTestFixture(t)
+		compatPrefixDel.handler.startTime = time.Now().Add(-time.Minute)
+		compatPrefixDel.state.mu.Lock()
+		compatPrefixDel.state.storedGroups = map[string][]map[string]any{
+			openAICompatibilityFamily: {
+				{"name": "local-relay", "base-url": "http://127.0.0.1:11434/v1", "prefix": "a", "keys": []any{map[string]any{"api-key": ""}}},
+				{"name": "local-relay", "base-url": "http://127.0.0.1:11434/v1", "prefix": "b", "keys": []any{map[string]any{"api-key": ""}}},
+				{"name": "tail-relay", "base-url": "https://tail.example.test/v1", "keys": []any{map[string]any{"api-key": "sk-tail-c"}}},
+			},
+		}
+		compatPrefixDel.state.oaiProviders = []map[string]any{
+			{"name": "local-relay", "base-url": "http://127.0.0.1:11434/v1", "prefix": "a", "api-key-entries": []any{map[string]any{"api-key": ""}}},
+			{"name": "local-relay", "base-url": "http://127.0.0.1:11434/v1", "prefix": "b", "api-key-entries": []any{map[string]any{"api-key": ""}}},
+			{"name": "tail-relay", "base-url": "https://tail.example.test/v1", "api-key-entries": []any{map[string]any{"api-key": "sk-tail-c"}}},
+		}
+		compatPrefixDel.state.mu.Unlock()
+		if err := compatPrefixDel.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"openai-compat-0":"Prefix A","openai-compat-1":"Prefix B","openai-compat-2":"Tail C"}`); err != nil {
+			t.Fatal(err)
+		}
+		compatEntryA := management.OpenAICompatibility{Name: "local-relay", BaseURL: "http://127.0.0.1:11434/v1", Prefix: "a", APIKeyEntries: []management.APIKeyEntry{{APIKey: ""}}}
+		compatEntryB := management.OpenAICompatibility{Name: "local-relay", BaseURL: "http://127.0.0.1:11434/v1", Prefix: "b", APIKeyEntries: []management.APIKeyEntry{{APIKey: ""}}}
+		compatWantLen := 2
+		compatPrefixIntent := pendingConnectionRemap{
+			ID:                                    "compat-prefix-blank-del",
+			Kind:                                  pendingRemapDelete,
+			Committed:                             false,
+			BootID:                                "crashed-boot",
+			BaseConfigVersion:                     "\"old-compat-etag\"",
+			PreparedAtUnixMS:                      time.Now().Add(-time.Minute).UnixMilli(),
+			BeforeGroupFingerprint:                openAICompatGroupFingerprint(compatPrefixDel.handler.cipher, compatEntryA),
+			TargetFamily:                          openAICompatibilityFamily,
+			ExpectedIndex:                         0,
+			OldSize:                               1,
+			ExpectedFamilyLen:                     &compatWantLen,
+			RequireManualUncommittedDeleteConfirm: true,
+			ExpectedCompatName:                    compatEntryA.Name,
+			ExpectedCompatEndpointFingerprint:     providerEndpointFingerprint(compatPrefixDel.handler.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), compatEntryA.BaseURL),
+			ExpectedCompatGroupFingerprint:        openAICompatPendingRemapGroupToken(compatPrefixDel.handler.cipher, compatEntryA),
+			ExpectedKeys:                          buildPendingRemapKeysForCompat(compatPrefixDel.handler.cipher, compatEntryA.Name, compatEntryA),
+			ExpectedNextCompat: &pendingCompatExpectation{
+				Name:                compatEntryB.Name,
+				EndpointFingerprint: providerEndpointFingerprint(compatPrefixDel.handler.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), compatEntryB.BaseURL),
+				GroupFingerprint:    openAICompatPendingRemapGroupToken(compatPrefixDel.handler.cipher, compatEntryB),
+				Keys:                buildPendingRemapKeysForCompat(compatPrefixDel.handler.cipher, compatEntryB.Name, compatEntryB),
+			},
+		}
+		if err := compatPrefixDel.handler.preparePendingConnectionRemap(ctx, &compatPrefixIntent); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate CPA applying the delete of prefix:"a" while OMC missed the response.
+		compatPrefixDel.state.mu.Lock()
+		compatPrefixDel.state.storedGroups[openAICompatibilityFamily] = compatPrefixDel.state.storedGroups[openAICompatibilityFamily][1:]
+		compatPrefixDel.state.oaiProviders = compatPrefixDel.state.oaiProviders[1:]
+		compatPrefixDel.state.mu.Unlock()
+		compatPrefixClient, err := compatPrefixDel.handler.capabilityClient(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Recovery must keep pending rather than matching prefix:"b" as source and discarding the owed remap!
+		if compatPrefixDel.handler.reconcilePendingConnectionRemapsWithClient(ctx, compatPrefixClient) {
+			t.Fatal("automatic recovery unexpectedly applied uncommitted blank-key compat sibling delete")
+		}
+		if !compatPrefixDel.handler.hasPendingConnectionRemapsFor(ctx, openAICompatibilityFamily) {
+			t.Fatal("automatic recovery erroneously discarded owed blank-key compat delete remap")
+		}
+		compatPrefixURL := compatPrefixDel.baseURL + providersEndpoint + "/pending-remaps"
+		resp, body = getJSON(t, compatPrefixDel.client, compatPrefixURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET compat prefix pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		var compatPrefixList PendingProviderRemapListResponseDTO
+		if err := json.Unmarshal(body, &compatPrefixList); err != nil {
+			t.Fatal(err)
+		}
+		if len(compatPrefixList.Remaps) != 1 || compatPrefixList.Remaps[0].Status != pendingRemapStatusAmbiguousDelete ||
+			compatPrefixList.Remaps[0].SourcePresent == nil || *compatPrefixList.Remaps[0].SourcePresent ||
+			compatPrefixList.Remaps[0].NextMatches == nil || !*compatPrefixList.Remaps[0].NextMatches ||
+			!compatPrefixList.Remaps[0].ManualResolutionReady {
+			t.Fatalf("unexpected compat prefix pending remap diagnostics: %#v", compatPrefixList.Remaps)
+		}
+		compatPrefixTokJSON, err := json.Marshal(compatPrefixList.Remaps[0].LiveMembershipTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, body = doJSON(t, compatPrefixDel.client, http.MethodPost, compatPrefixURL+"/compat-prefix-blank-del/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_membership_tokens":%s}`, compatPrefixTokJSON))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("confirmed apply_shift for blank-key compat sibling delete = %d %s, want 200", resp.StatusCode, body)
+		}
+		compatPrefixNames := compatPrefixDel.handler.loadProviderNames(ctx)
+		if compatPrefixNames["openai-compat-0"] != "Prefix B" || compatPrefixNames["openai-compat-1"] != "Tail C" || compatPrefixNames["openai-compat-2"] != "" {
+			t.Fatalf("blank-key compat apply_shift did not shift overlays cleanly: %#v", compatPrefixNames)
+		}
+
+		// 14f. Post-restart grace measured from process startup AND CPA-side BaseConfigVersion fencing:
+		// (1) An intent prepared 5 minutes ago on a crashed process must still wait a full
+		//     pendingPreparedRestartGrace after the new process starts.
+		// (2) Even after the grace window elapses, manual discard MUST refuse while CPA's live
+		//     strong ETag still matches the intent's BaseConfigVersion If-Match precondition.
+		// (3) Once CPA's config revision moves on, manual discard succeeds.
+		fenceFixture := newProviderTestFixture(t)
+		fenceNow := time.Date(2026, 12, 21, 11, 0, 0, 0, time.UTC)
+		fenceFixture.handler.startTime = fenceNow.Add(-time.Second)
+		fenceFixture.handler.nowFn = func() time.Time { return fenceNow }
+		fenceFixture.state.mu.Lock()
+		fenceFixture.state.storedGroups = map[string][]map[string]any{
+			"claude": {
+				{"name": "c-fence", "base-url": "https://api.anthropic.com", "priority": 1, "keys": []any{map[string]any{"api-key": "sk-fence"}}},
+			},
+		}
+		fenceFixture.state.claudeProviders = flattenGroups("claude", fenceFixture.state.storedGroups["claude"], nil)
+		fenceFixture.state.mu.Unlock()
+		fenceClient, err := fenceFixture.handler.capabilityClient(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, liveFenceETag, err := fenceClient.StoredKeyGroupsWithETag(ctx, management.ConfigFamilyClaude)
+		if err != nil || liveFenceETag == "" {
+			t.Fatalf("read initial fence ETag: etag=%q err=%v", liveFenceETag, err)
+		}
+		fenceIntent := pendingConnectionRemap{
+			ID:                "fence-discard-guard",
+			Kind:              pendingRemapDelete,
+			Committed:         false,
+			BootID:            "crashed-boot",
+			BaseConfigVersion: liveFenceETag,
+			PreparedAtUnixMS:  fenceNow.Add(-5 * time.Minute).UnixMilli(),
+			TargetFamily:      string(management.ConfigFamilyClaude),
+			ExpectedIndex:     0,
+			OldSize:           1,
+			ExpectedKeys:      buildPendingRemapExactKeysForNative(fenceFixture.handler.cipher, management.ConfigFamilyClaude, []management.ConfigAPIKey{{APIKey: "sk-fence", BaseURL: "https://api.anthropic.com", Priority: &p1}}),
+		}
+		if err := fenceFixture.handler.preparePendingConnectionRemap(ctx, &fenceIntent); err != nil {
+			t.Fatal(err)
+		}
+		fenceURL := fenceFixture.baseURL + providersEndpoint + "/pending-remaps"
+		resp, body = getJSON(t, fenceFixture.client, fenceURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET fence pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		var fenceList PendingProviderRemapListResponseDTO
+		if err := json.Unmarshal(body, &fenceList); err != nil {
+			t.Fatal(err)
+		}
+		if len(fenceList.Remaps) != 1 || fenceList.Remaps[0].ManualResolutionReady {
+			t.Fatalf("expected manual_resolution_ready=false within post-restart boot grace, got %#v", fenceList.Remaps)
+		}
+		fenceTokJSON, err := json.Marshal(fenceList.Remaps[0].LiveMembershipTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// (1) Still within post-boot restart grace -> 409 provider_metadata_unverified.
+		resp, body = doJSON(t, fenceFixture.client, http.MethodPost, fenceURL+"/fence-discard-guard/resolve",
+			fmt.Sprintf(`{"action":"discard","expected_config_version":%q,"expected_membership_tokens":%s}`, fenceList.Remaps[0].ConfigVersion, fenceTokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("discard inside post-boot restart grace = %d %s, want 409 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
+		}
+		// (2) Advance past post-boot restart grace while CPA ETag STILL equals BaseConfigVersion -> still 409!
+		fenceNow = fenceNow.Add(pendingPreparedRestartGrace + time.Second)
+		resp, body = getJSON(t, fenceFixture.client, fenceURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET fence pending-remaps after grace = %d %s", resp.StatusCode, body)
+		}
+		if err := json.Unmarshal(body, &fenceList); err != nil {
+			t.Fatal(err)
+		}
+		if len(fenceList.Remaps) != 1 || fenceList.Remaps[0].ManualResolutionReady {
+			t.Fatalf("expected manual_resolution_ready=false while CPA ETag still equals BaseConfigVersion, got %#v", fenceList.Remaps)
+		}
+		resp, body = doJSON(t, fenceFixture.client, http.MethodPost, fenceURL+"/fence-discard-guard/resolve",
+			fmt.Sprintf(`{"action":"discard","expected_config_version":%q,"expected_membership_tokens":%s}`, fenceList.Remaps[0].ConfigVersion, fenceTokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("discard while CPA ETag equals BaseConfigVersion = %d %s, want 409 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
+		}
+		// (3) External edit advances CPA's config revision (fencing BaseConfigVersion) -> discard now succeeds.
+		fenceFixture.state.mu.Lock()
+		fenceFixture.state.storedGroups["claude"][0]["priority"] = 3
+		fenceFixture.state.claudeProviders = flattenGroups("claude", fenceFixture.state.storedGroups["claude"], nil)
+		fenceFixture.state.configETagOverride = `"2222222222222222222222222222222222222222222222222222222222222222"`
+		fenceFixture.state.mu.Unlock()
+		resp, body = getJSON(t, fenceFixture.client, fenceURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET fence pending-remaps after external edit = %d %s", resp.StatusCode, body)
+		}
+		if err := json.Unmarshal(body, &fenceList); err != nil {
+			t.Fatal(err)
+		}
+		if len(fenceList.Remaps) != 1 || !fenceList.Remaps[0].ManualResolutionReady {
+			t.Fatalf("expected manual_resolution_ready=true after CPA ETag advanced, got %#v", fenceList.Remaps)
+		}
+		fenceTokJSON, err = json.Marshal(fenceList.Remaps[0].LiveMembershipTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, body = doJSON(t, fenceFixture.client, http.MethodPost, fenceURL+"/fence-discard-guard/resolve",
+			fmt.Sprintf(`{"action":"discard","expected_config_version":%q,"expected_membership_tokens":%s}`, fenceList.Remaps[0].ConfigVersion, fenceTokJSON))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("fenced manual discard = %d %s, want 200", resp.StatusCode, body)
+		}
+
+		// 14g. apply_shift MUST reject when an external in-place edit changed the surviving source's
+		// priority so its saved exact fingerprint disappeared while the expected successor does NOT
+		// occupy the delete index (next_matches=false), preserving overlays until operator uses discard.
+		inPlaceEditFixture := newProviderTestFixture(t)
+		inPlaceEditFixture.handler.startTime = time.Now().Add(-time.Minute)
+		inPlaceEditFixture.state.mu.Lock()
+		inPlaceEditFixture.state.storedGroups = map[string][]map[string]any{
+			"claude": {
+				{"name": "c-a", "base-url": "https://api.anthropic.com", "priority": 3, "keys": []any{map[string]any{"api-key": "sk-inplace-ab"}}},
+				{"name": "c-b", "base-url": "https://api.anthropic.com", "priority": 5, "keys": []any{map[string]any{"api-key": "sk-inplace-ab"}}},
+			},
+		}
+		inPlaceEditFixture.state.claudeProviders = flattenGroups("claude", inPlaceEditFixture.state.storedGroups["claude"], nil)
+		inPlaceEditFixture.state.mu.Unlock()
+		if err := inPlaceEditFixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"claude-0":"Source A","claude-1":"Successor B"}`); err != nil {
+			t.Fatal(err)
+		}
+		inPlaceA := management.ConfigAPIKey{APIKey: "sk-inplace-ab", BaseURL: "https://api.anthropic.com", Priority: &p1}
+		inPlaceB := management.ConfigAPIKey{APIKey: "sk-inplace-ab", BaseURL: "https://api.anthropic.com", Priority: &p5}
+		inPlaceBSpec := buildPendingRemapNextKeySpecForNative(inPlaceEditFixture.handler.cipher, management.ConfigFamilyClaude, inPlaceB, []management.ConfigAPIKey{inPlaceA}, nil)
+		inPlaceWantLen := 1
+		inPlaceIntent := pendingConnectionRemap{
+			ID:                                    "inplace-priority-edit-guard",
+			Kind:                                  pendingRemapDelete,
+			Committed:                             false,
+			BootID:                                "crashed-boot",
+			BaseConfigVersion:                     "\"old-inplace-etag\"",
+			PreparedAtUnixMS:                      time.Now().Add(-time.Minute).UnixMilli(),
+			TargetFamily:                          string(management.ConfigFamilyClaude),
+			ExpectedIndex:                         0,
+			OldSize:                               1,
+			ExpectedFamilyLen:                     &inPlaceWantLen,
+			ExpectedNextKey:                       &inPlaceBSpec,
+			RequireManualUncommittedDeleteConfirm: true,
+			ExpectedKeys:                          buildPendingRemapExactKeysForNative(inPlaceEditFixture.handler.cipher, management.ConfigFamilyClaude, []management.ConfigAPIKey{inPlaceA}),
+		}
+		if err := inPlaceEditFixture.handler.preparePendingConnectionRemap(ctx, &inPlaceIntent); err != nil {
+			t.Fatal(err)
+		}
+		inPlaceURL := inPlaceEditFixture.baseURL + providersEndpoint + "/pending-remaps"
+		resp, body = getJSON(t, inPlaceEditFixture.client, inPlaceURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET in-place edit pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		var inPlaceList PendingProviderRemapListResponseDTO
+		if err := json.Unmarshal(body, &inPlaceList); err != nil {
+			t.Fatal(err)
+		}
+		if len(inPlaceList.Remaps) != 1 || inPlaceList.Remaps[0].NextMatches == nil || *inPlaceList.Remaps[0].NextMatches {
+			t.Fatalf("expected next_matches=false for in-place priority edit, got %#v", inPlaceList.Remaps)
+		}
+		inPlaceTokJSON, err := json.Marshal(inPlaceList.Remaps[0].LiveMembershipTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, body = doJSON(t, inPlaceEditFixture.client, http.MethodPost, inPlaceURL+"/inplace-priority-edit-guard/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, inPlaceList.Remaps[0].ConfigVersion, inPlaceTokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("apply_shift on unshrunk in-place edited source = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		inPlaceNames := inPlaceEditFixture.handler.loadProviderNames(ctx)
+		if inPlaceNames["claude-0"] != "Source A" || inPlaceNames["claude-1"] != "Successor B" {
+			t.Fatalf("rejected apply_shift mutated overlays: %#v", inPlaceNames)
+		}
+		// Operator confirms no shift is owed and discards cleanly.
+		resp, body = doJSON(t, inPlaceEditFixture.client, http.MethodPost, inPlaceURL+"/inplace-priority-edit-guard/resolve",
+			fmt.Sprintf(`{"action":"discard","expected_config_version":%q,"expected_membership_tokens":%s}`, inPlaceList.Remaps[0].ConfigVersion, inPlaceTokJSON))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("confirmed discard after in-place edit = %d %s, want 200", resp.StatusCode, body)
 		}
 
 		// 15. Per-member StateCoordinator partial flush: when two codex toggles are batched and

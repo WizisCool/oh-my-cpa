@@ -61,10 +61,12 @@ type PendingProviderRemapListResponseDTO struct {
 type resolvePendingProviderRemapRequest struct {
 	// Action chooses how the operator resolves the pending metadata remap:
 	// "reconcile" runs automatic readback verification; "apply_shift" (delete
-	// intents only, once any uncommitted write is terminal, the source is
-	// absent, and preceding positions match) atomically shifts local overlays
-	// while removing the intent; "discard" (once any uncommitted write is
-	// terminal) removes the intent without shifting local overlays.
+	// intents only, once any uncommitted write is past its waiting window and
+	// fenced by a newer CPA config revision, the source is absent, and
+	// preceding positions and expected successor match) atomically shifts local
+	// overlays while removing the intent; "discard" (once any uncommitted write
+	// is past its waiting window and fenced by a newer CPA config revision)
+	// removes the intent without shifting local overlays.
 	Action string `json:"action"`
 	// ExpectedConfigVersion optionally pins CPA's current strong config ETag
 	// reported by GET /v1/management/providers/pending-remaps (required for
@@ -231,7 +233,7 @@ func (h *Handler) inspectDeleteRemapAgainstSnapshot(
 	if item.BeforeGroupFingerprint != "" && h.storedGroupsMatchFingerprint(snap.groups, item.BeforeGroupFingerprint) {
 		sourcePresent = true
 	} else if item.TargetFamily == openAICompatibilityFamily {
-		sourcePresent = h.storedGroupsContainCompatEntry(snap.groups, item.ExpectedCompatName, item.ExpectedCompatEndpointFingerprint, item.ExpectedKeys)
+		sourcePresent = h.compatEntriesContainDeleteSource(snap.compatEntries, item)
 	} else if spec, ok := lookupProviderConfigFamily(item.TargetFamily); ok {
 		sourcePresent = h.storedGroupsContainNativeKeys(spec.Family, snap.groups, item.ExpectedKeys, true)
 	}
@@ -240,13 +242,7 @@ func (h *Handler) inspectDeleteRemapAgainstSnapshot(
 		prefixMatches = h.matchesCompatPrefixSpecs(snap.compatEntries, item.ExpectedBeforeCompat)
 		if item.ExpectedNextCompat != nil {
 			if item.ExpectedIndex >= 0 && item.ExpectedIndex < len(snap.compatEntries) {
-				_, nextMatches = h.matchCompatRuntimeEntry(
-					snap.compatEntries[item.ExpectedIndex],
-					item.ExpectedNextCompat.Name,
-					item.ExpectedNextCompat.EndpointFingerprint,
-					item.ExpectedNextCompat.Keys,
-					true,
-				)
+				nextMatches = h.matchCompatExpectation(snap.compatEntries[item.ExpectedIndex], *item.ExpectedNextCompat)
 			}
 		} else if item.WasTailGroup {
 			nextMatches = len(snap.compatEntries) == item.ExpectedIndex
@@ -385,9 +381,13 @@ func (h *Handler) listPendingProviderRemaps(writer http.ResponseWriter, request 
 			}
 		}
 
-		manualReady := item.Committed || h.canDiscardUncommittedIntent(item)
+		snap, ok := snapshots[famKey]
+		manualReady := item.Committed
+		if !manualReady && ok {
+			manualReady, _ = h.canManuallyResolveUncommittedIntent(item, snap.configVersion)
+		}
 		var manualAllowedAt int64
-		if !manualReady {
+		if !item.Committed && !h.canDiscardUncommittedIntent(item) {
 			if ts := h.pendingIntentTerminalAtUnixMS(item); ts > 0 {
 				manualAllowedAt = ts
 			}
@@ -408,7 +408,6 @@ func (h *Handler) listPendingProviderRemaps(writer http.ResponseWriter, request 
 			ManualResolutionAllowedAtUnixMS: manualAllowedAt,
 			Status:                          pendingRemapStatusPending,
 		}
-		snap, ok := snapshots[famKey]
 		if !ok {
 			dto.Status = pendingRemapStatusGatewayUnavailable
 			remaps = append(remaps, dto)
@@ -624,11 +623,11 @@ func (h *Handler) resolvePendingProviderRemap(writer http.ResponseWriter, reques
 			writeError(writer, http.StatusBadRequest, "pending delete remap has an invalid span")
 			return
 		}
-		if !item.Committed && !h.canDiscardUncommittedIntent(item) {
+		if okReady, reason := h.canManuallyResolveUncommittedIntent(item, snap.configVersion); !okReady {
 			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
 			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
 				http.StatusConflict,
-				"cannot manually resolve an uncommitted pending remap while the original gateway write may still be in flight; wait until the in-flight window elapses and re-inspect CPA",
+				reason,
 				providerMetadataUnverifiedCode,
 			))
 			return
@@ -642,7 +641,7 @@ func (h *Handler) resolvePendingProviderRemap(writer http.ResponseWriter, reques
 			))
 			return
 		}
-		sourcePresent, prefixMatches, _ := h.inspectDeleteRemapAgainstSnapshot(item, snap)
+		sourcePresent, prefixMatches, nextMatches := h.inspectDeleteRemapAgainstSnapshot(item, snap)
 		if sourcePresent {
 			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
 			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
@@ -657,6 +656,24 @@ func (h *Handler) resolvePendingProviderRemap(writer http.ResponseWriter, reques
 			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
 				http.StatusConflict,
 				"preceding credentials before the recorded delete index changed or shifted; verify overlay alignment manually and discard this remap instead of shifting at the recorded index",
+				providerStaleIdentityCode,
+			))
+			return
+		}
+		if !nextMatches {
+			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
+			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
+				http.StatusConflict,
+				"expected successor at the recorded delete index does not match (or tail family length did not shrink); verify whether CPA deleted the source and use discard if no shift is owed",
+				providerStaleIdentityCode,
+			))
+			return
+		}
+		if item.ExpectedFamilyLen != nil && snap.liveCount() > *item.ExpectedFamilyLen && snap.hasBlankTokens {
+			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
+			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
+				http.StatusConflict,
+				"live family did not shrink and contains indistinguishable siblings, so apply_shift cannot distinguish a real delete from an in-place edit; verify overlays manually and use discard",
 				providerStaleIdentityCode,
 			))
 			return
@@ -689,11 +706,11 @@ func (h *Handler) resolvePendingProviderRemap(writer http.ResponseWriter, reques
 		outcome = "applied"
 
 	case pendingRemapActionDiscard:
-		if !item.Committed && !h.canDiscardUncommittedIntent(item) {
+		if okReady, reason := h.canManuallyResolveUncommittedIntent(item, snap.configVersion); !okReady {
 			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
 			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
 				http.StatusConflict,
-				"cannot discard an uncommitted pending remap while the original gateway write may still be in flight; wait until the in-flight window elapses and re-inspect CPA",
+				reason,
 				providerMetadataUnverifiedCode,
 			))
 			return
