@@ -662,4 +662,31 @@ func TestCompatSingleKeyRotationPreservesAccountIDWithoutCopyingMultiKey(t *test
 	if got, ok := multiFirst["account-id"]; ok && got != "" {
 		t.Fatalf("multi-key replacement unexpectedly copied account-id: %#v", multiFirst)
 	}
+
+	// 3. Unconfirmed legacy (non-connection, no expected_auth_indexes) sole-key replacement stays
+	// key-only rather than inheriting the live key's proxy, pool, weight, or account-id.
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/openai-compat-0", `{
+		"family":"openai-compatibility",
+		"name":"Solo Relay",
+		"base_url":"https://solo.example.test/v1",
+		"api_key":"sk-solo-unconfirmed"
+	}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unconfirmed legacy single-key replacement = %d %s", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	unconfirmedEntries := anyList(fixture.state.oaiProviders[0]["api-key-entries"])
+	fixture.state.mu.Unlock()
+	if len(unconfirmedEntries) != 1 {
+		t.Fatalf("unconfirmed replaced keys = %#v, want 1 entry", unconfirmedEntries)
+	}
+	unconfirmedFirst := unconfirmedEntries[0].(map[string]any)
+	if unconfirmedFirst["api-key"] != "sk-solo-unconfirmed" {
+		t.Fatalf("unconfirmed replaced key = %#v", unconfirmedFirst)
+	}
+	for _, field := range []string{"account-id", "proxy-url", "weight", "connection-pool"} {
+		if val, exists := unconfirmedFirst[field]; exists && val != "" && val != nil {
+			t.Fatalf("unconfirmed legacy replacement inherited %s: %#v", field, unconfirmedFirst)
+		}
+	}
 }

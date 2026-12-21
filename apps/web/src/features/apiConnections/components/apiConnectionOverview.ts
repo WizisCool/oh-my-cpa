@@ -258,7 +258,9 @@ export function resolveKeyAccountIdEdit(
     return '';
   }
   if (action === 'inherit') {
-    return options.isEditing ? undefined : (trimmed || undefined);
+    return options.isEditing && (isTargetCompat || options.isMovingFromCompatToNative)
+      ? undefined
+      : (trimmed || undefined);
   }
   // action === 'unchanged'
   if (!options.isEditing) {

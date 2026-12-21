@@ -370,9 +370,15 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 						firstStored, _ := openAICompatibilityKeyEntry(*entry, 0)
 						if strings.TrimSpace(firstStored.APIKey) != apiKey {
 							requiresConfirmation = true
-							singleKey = firstStored
-							singleKey.APIKey = apiKey
-							singleKey.AuthIndex = ""
+							// Copy the sole stored key's per-key settings only when membership
+							// confirmation will run (connection mode) or has already succeeded;
+							// an unconfirmed legacy replacement stays key-only so a stale caller
+							// cannot inherit another key's proxy, pool, weight, or account label.
+							if req.isConnection || len(req.ExpectedAuthIndexes) > 0 {
+								singleKey = firstStored
+								singleKey.APIKey = apiKey
+								singleKey.AuthIndex = ""
+							}
 						}
 					}
 					nextKeys = []management.APIKeyEntry{singleKey}

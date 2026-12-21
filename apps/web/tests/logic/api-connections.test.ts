@@ -1333,6 +1333,20 @@ test('apiConnectionAccountIDs, key tooltip items, and search handle provider def
     resolveKeyAccountIdEdit(overrideBackOnNative[1], { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
     '',
   );
+
+  // Native-origin round trip through openai-compatibility back to Claude submits the materialized
+  // default instead of omitting it, because persisted Claude config has no compatibility default.
+  const nativeKeys = [
+    { id: 'n0', apiKey: 'sk-cl-1', accountId: '', storedAccountId: '', accountIdAction: 'unchanged' as const, storedIndex: 0 },
+  ];
+  const nativeToCompat = transitionKeysAccountIDForFamily(nativeKeys, 'claude', 'openai-compatibility', '');
+  const backToClaude = transitionKeysAccountIDForFamily(nativeToCompat, 'openai-compatibility', 'claude', 'org-default');
+  assert.equal(backToClaude[0].accountId, 'org-default');
+  assert.equal(backToClaude[0].accountIdAction, 'inherit');
+  assert.equal(
+    resolveKeyAccountIdEdit(backToClaude[0], { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: false }),
+    'org-default',
+  );
 });
 
 test('mergeApiConnectionBalancesResponse preserves distinct official providers sharing a grouped provider_id and filterEnabledConnectionBalances keeps anchor order', () => {
