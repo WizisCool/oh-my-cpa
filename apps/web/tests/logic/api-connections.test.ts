@@ -1290,6 +1290,24 @@ test('apiConnectionAccountIDs, key tooltip items, and search handle provider def
   const restoredKeys = transitionKeysAccountIDForFamily(movedKeys, 'claude', 'openai-compatibility', 'org-default');
   assert.equal(restoredKeys[0].accountId, '');
   assert.equal(restoredKeys[0].inheritedAccountId, undefined);
+  assert.equal(restoredKeys[0].clearedInheritedAccountId, undefined);
+
+  // Clearing a materialized default on native, switching back to compat, and returning to native
+  // preserves the explicit clear instead of silently restoring the inherited default.
+  const clearedOnNative = [{ ...movedKeys[0], accountId: '' }, movedKeys[1]];
+  const backOnCompat = transitionKeysAccountIDForFamily(clearedOnNative, 'claude', 'openai-compatibility', 'org-default');
+  assert.equal(backOnCompat[0].accountId, '');
+  assert.equal(backOnCompat[0].clearedInheritedAccountId, true);
+  assert.equal(
+    resolveKeyAccountIdEdit(backOnCompat[0], { isEditing: true, isMovingFromCompatToNative: false }),
+    undefined,
+  );
+  const backToNative = transitionKeysAccountIDForFamily(backOnCompat, 'openai-compatibility', 'claude', 'org-default');
+  assert.equal(backToNative[0].accountId, '');
+  assert.equal(
+    resolveKeyAccountIdEdit(backToNative[0], { isEditing: true, isMovingFromCompatToNative: true }),
+    '',
+  );
 });
 
 test('mergeApiConnectionBalancesResponse preserves distinct official providers sharing a grouped provider_id and filterEnabledConnectionBalances keeps anchor order', () => {

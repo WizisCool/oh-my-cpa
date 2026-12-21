@@ -1877,4 +1877,79 @@ func TestProviderProtocolMovePreservesAccountIDs(t *testing.T) {
 			t.Fatalf("unchanged key 1 account-id = %#v, want acct-two", moved[1])
 		}
 	})
+
+	t.Run("legacy_compat_reordered_blank_secrets_resolve_from_source_index_with_matching_account_ids", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.claudeProviders = nil
+		fixture.state.storedGroups = nil
+		fixture.state.oaiProviders = []map[string]any{{
+			"name":     "legacy-reorder",
+			"base-url": "https://relay.example.test/v1",
+			"api-key-entries": []map[string]any{
+				{"api-key": "sk-key-a", "auth-index": "lr-1", "account-id": "acct-a"},
+				{"api-key": "sk-key-b", "auth-index": "lr-2", "account-id": "acct-b"},
+			},
+		}}
+		fixture.state.mu.Unlock()
+
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0", `{
+			"family":"claude",
+			"name":"Reordered Legacy",
+			"base_url":"https://relay.example.test/v1",
+			"expected_name":"legacy-reorder",
+			"expected_auth_indexes":["lr-1","lr-2"],
+			"keys":[
+				{"source_index":1,"api_key":""},
+				{"source_index":0,"api_key":""}
+			]
+		}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("legacy reordered compat->claude move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		moved := fixture.state.claudeProviders
+		fixture.state.mu.Unlock()
+		if len(moved) != 2 {
+			t.Fatalf("moved claude entries = %#v, want 2", moved)
+		}
+		if moved[0]["api-key"] != "sk-key-b" || moved[0]["account-id"] != "acct-b" {
+			t.Fatalf("reordered key 0 = %#v, want api-key=sk-key-b account-id=acct-b", moved[0])
+		}
+		if moved[1]["api-key"] != "sk-key-a" || moved[1]["account-id"] != "acct-a" {
+			t.Fatalf("reordered key 1 = %#v, want api-key=sk-key-a account-id=acct-a", moved[1])
+		}
+	})
+
+	t.Run("legacy_compat_single_key_unconfirmed_rotation_without_tokens_uses_default_only", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.claudeProviders = nil
+		fixture.state.storedGroups = nil
+		fixture.state.oaiProviders = []map[string]any{{
+			"name":       "legacy-sole",
+			"account-id": "org-default",
+			"base-url":   "https://relay.example.test/v1",
+			"api-key-entries": []map[string]any{
+				{"api-key": "sk-survivor", "auth-index": "ls-1", "account-id": "acct-survivor"},
+			},
+		}}
+		fixture.state.mu.Unlock()
+
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0", `{
+			"family":"claude",
+			"name":"Sole Stale Rotation",
+			"base_url":"https://relay.example.test/v1",
+			"keys":[{"source_index":0,"api_key":"sk-rotated-different"}]
+		}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("legacy sole rotation = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		moved := fixture.state.claudeProviders
+		fixture.state.mu.Unlock()
+		if len(moved) != 1 || moved[0]["account-id"] != "org-default" {
+			t.Fatalf("unconfirmed sole rotated key = %#v, want account-id=org-default", moved)
+		}
+	})
 }

@@ -1110,9 +1110,21 @@ func (h *Handler) convertLegacyProviderFamily(
 	seen := map[string]bool{}
 	usedOriginal := map[int]bool{}
 	for position, submitted := range keys {
+		matchedOriginal := -1
+		if submitted.SourceIndex != nil {
+			index := *submitted.SourceIndex
+			if index < 0 || index >= len(original) {
+				return management.ProviderFamilyEntry{}, newProviderWriteErrorWithCode(http.StatusConflict, "the source key no longer exists", providerStaleIdentityCode)
+			}
+			matchedOriginal = index
+		}
 		apiKey := strings.TrimSpace(submitted.APIKey)
-		if apiKey == "" && position < len(original) {
-			apiKey = original[position].APIKey
+		if apiKey == "" {
+			if matchedOriginal >= 0 {
+				apiKey = original[matchedOriginal].APIKey
+			} else if position < len(original) {
+				apiKey = original[position].APIKey
+			}
 		}
 		if apiKey == "" {
 			return management.ProviderFamilyEntry{}, newProviderWriteErrorWithCode(http.StatusBadRequest, "every credential needs an API key when changing protocol", providerKeyRequiredCode)
@@ -1121,14 +1133,7 @@ func (h *Handler) convertLegacyProviderFamily(
 			return management.ProviderFamilyEntry{}, newProviderWriteErrorWithCode(http.StatusBadRequest, "duplicate API keys cannot be moved to another protocol", providerDuplicateKeyCode)
 		}
 		seen[apiKey] = true
-		matchedOriginal := -1
-		if submitted.SourceIndex != nil {
-			index := *submitted.SourceIndex
-			if index < 0 || index >= len(original) {
-				return management.ProviderFamilyEntry{}, newProviderWriteErrorWithCode(http.StatusConflict, "the source key no longer exists", providerStaleIdentityCode)
-			}
-			matchedOriginal = index
-		} else {
+		if matchedOriginal < 0 {
 			for index, key := range original {
 				if key.APIKey == apiKey {
 					matchedOriginal = index
@@ -1155,9 +1160,9 @@ func (h *Handler) convertLegacyProviderFamily(
 		// Cross-protocol writes carry the common schema, not unknown fields of
 		// the old dialect. Replaying those fields would make CPA reject the file.
 		// Copy an existing key's account-id only when identity is confirmed (same
-		// credential, single key, or verified membership tokens); an unconfirmed
-		// multi-key positional rotation inherits only the compatibility provider
-		// default so a concurrent reorder cannot leak a sibling key's label.
+		// credential or verified membership tokens); an unconfirmed positional
+		// rotation inherits only the compatibility provider default so a stale
+		// draft cannot copy another key's label even if only one key remains.
 		compatDefault := ""
 		if source.Compatibility != nil {
 			if req.AccountID != nil {
@@ -1169,7 +1174,6 @@ func (h *Handler) convertLegacyProviderFamily(
 		keyAccountID := ""
 		if isExistingCredential {
 			unconfirmedPositionalRotation := source.Compatibility != nil &&
-				len(original) > 1 &&
 				len(req.ExpectedAuthIndexes) == 0 &&
 				submitted.SourceIndex != nil &&
 				apiKey != strings.TrimSpace(old.APIKey)

@@ -156,17 +156,24 @@ export function transitionKeysAccountIDForFamily(
     const inherited = providerDefaultAccountID.trim();
     return keys.map((item) => {
       if ((item.accountId || '').trim() !== '') return item;
+      if (item.clearedInheritedAccountId) {
+        // Keep the operator's earlier explicit clear when returning to a native family.
+        return { ...item, accountId: '', inheritedAccountId: inherited || undefined };
+      }
       return { ...item, accountId: inherited, inheritedAccountId: inherited };
     });
   }
   if (previousFamily !== 'openai-compatibility' && nextFamily === 'openai-compatibility') {
     return keys.map((item) => {
       if (item.inheritedAccountId === undefined) return item;
-      const isUntouchedInherited = (item.accountId || '').trim() === item.inheritedAccountId;
+      const trimmed = (item.accountId || '').trim();
+      const isUntouchedInherited = trimmed === item.inheritedAccountId;
+      const isExplicitlyCleared = trimmed === '' && item.inheritedAccountId !== '';
       return {
         ...item,
         accountId: isUntouchedInherited ? '' : item.accountId,
         inheritedAccountId: undefined,
+        clearedInheritedAccountId: isExplicitlyCleared || item.clearedInheritedAccountId || undefined,
       };
     });
   }

@@ -867,7 +867,9 @@ export function ApiConnectionEditorDrawer({
                               onChange={(e) =>
                                 setFormKeys((prev) =>
                                   prev.map((item) =>
-                                    item.id === k.id ? { ...item, accountId: e.target.value } : item
+                                    item.id === k.id
+                                      ? { ...item, accountId: e.target.value, clearedInheritedAccountId: undefined }
+                                      : item
                                   )
                                 )
                               }

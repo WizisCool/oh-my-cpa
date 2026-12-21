@@ -35,6 +35,8 @@ export interface FormKeyItem {
   storedAccountId?: string;
   /** Provider default materialized into `accountId` when switching off `openai-compatibility`. */
   inheritedAccountId?: string;
+  /** True when the operator explicitly cleared a materialized default before switching back to compatibility. */
+  clearedInheritedAccountId?: boolean;
   proxyUrl?: string;
   weight?: number;
   isChanging?: boolean;
