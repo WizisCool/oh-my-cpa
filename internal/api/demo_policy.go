@@ -409,6 +409,8 @@ var demoPolicy = []demoPolicyRule{
 	{http.MethodPut, "/api/v1/management/providers/{id}", demoRefuse, "changing provider configuration is disabled"},
 	{http.MethodDelete, "/api/v1/management/providers/{id}", demoRefuse, "changing provider configuration is disabled"},
 	{http.MethodPatch, "/api/v1/management/providers/status", demoRefuse, "changing provider configuration is disabled"},
+	{http.MethodGet, "/api/v1/management/providers/pending-remaps", demoRefuse, "provider metadata reconciliation is unavailable in the demo"},
+	{http.MethodPost, "/api/v1/management/providers/pending-remaps/{id}/resolve", demoRefuse, "changing provider configuration is disabled"},
 	{http.MethodPatch, "/api/v1/management/auth-files/model-aliases", demoRefuse, "changing a credential's model aliases is disabled"},
 	{http.MethodPatch, "/api/v1/management/auth-files/excluded-models", demoRefuse, "changing a provider's excluded models is disabled"},
 	{http.MethodPatch, "/api/v1/management/auth-files/request-scoped-errors", demoRefuse, "changing a provider's request-scoped error rules is disabled"},

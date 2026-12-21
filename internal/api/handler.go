@@ -438,6 +438,8 @@ func (h *Handler) routes() chi.Router {
 				v1.Get("/management/providers", h.listManagementProviders)
 				v1.Get("/management/providers/balances", h.listProviderBalances)
 				v1.Post("/management/providers/balances/refresh", h.refreshProviderBalances)
+				v1.Get("/management/providers/pending-remaps", h.listPendingProviderRemaps)
+				v1.Post("/management/providers/pending-remaps/{id}/resolve", h.resolvePendingProviderRemap)
 				v1.Get("/management/identity-directory", h.getIdentityDirectory)
 				v1.Post("/management/providers", h.createManagementProvider)
 				v1.Post("/management/providers/pull-models", h.pullProviderModels)

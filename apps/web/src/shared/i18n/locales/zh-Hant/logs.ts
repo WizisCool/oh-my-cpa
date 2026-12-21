@@ -138,6 +138,7 @@ export default {
   "audit.action.provider.reveal_keys": "檢視供應商金鑰明文",
   "audit.action.provider.probe": "測試供應商連通性",
   "audit.action.provider.balance_check": "查詢供應商餘額與額度",
+  "audit.action.provider.pending_remap.resolve": "處理掛起的供應商中繼資料重映射",
   "audit.action.auth_file.delete": "刪除認證檔案",
   "audit.action.auth_file.download": "下載認證檔案",
   "audit.action.auth_file.fields_read": "檢視憑證欄位",

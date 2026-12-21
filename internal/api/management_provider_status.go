@@ -351,7 +351,7 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			return 0, false, nil
 		}
 		domain := statecoord.DomainKey(stateDomainProviderFamilyPrefix + string(spec.Family))
-		version, err := h.mutateCoordinatorWithAudit(request, domain, "provider.toggle_status", "provider", targetID, details, func(state *projectedConfigState) error {
+		version, err := h.mutateCoordinatorWithAuditRecord(request, domain, "provider.toggle_status", "provider", targetID, details, nil, func(state *projectedConfigState, audit *statecoord.PendingAuditRecord) error {
 			if state.FailedProviderFamilies[spec.Family] {
 				return errProviderToggleFallbackSync
 			}
@@ -394,6 +394,9 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 				Disabled:            req.Disabled,
 				Seq:                 state.ProviderToggleSeq,
 				ExpectedMemberScope: targetScope,
+			}
+			if audit != nil && targetScope != "" {
+				audit.MemberKey = familyToggleScopeKey(targetScope)
 			}
 			return nil
 		})

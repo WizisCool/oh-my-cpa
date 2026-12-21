@@ -132,6 +132,7 @@ type pendingConnectionRemap struct {
 	ExpectedIndex                     int                           `json:"expected_index,omitempty"`
 	OldSize                           int                           `json:"old_size,omitempty"`
 	ExpectedFamilyLen                 *int                          `json:"expected_family_len,omitempty"`
+	ExpectedBeforeKeys                []pendingRemapKeySpec         `json:"expected_before_keys,omitempty"`
 	ExpectedNextKey                   *pendingRemapKeySpec          `json:"expected_next_key,omitempty"`
 	ExpectedNextCompat                *pendingCompatExpectation     `json:"expected_next_compat,omitempty"`
 	WasTailGroup                      bool                          `json:"was_tail_group,omitempty"`
@@ -355,6 +356,26 @@ func survivorsExcludingSuccessor(others []management.ConfigAPIKey, successorIdx 
 	out = append(out, others[:successorIdx]...)
 	out = append(out, others[successorIdx+1:]...)
 	return out
+}
+
+func matchesNativePrefixSpecs(
+	cipher security.Fingerprinter,
+	family management.ConfigKeyFamily,
+	entries []management.ConfigAPIKey,
+	expectedBefore []pendingRemapKeySpec,
+) bool {
+	if len(expectedBefore) == 0 {
+		return true
+	}
+	if len(entries) < len(expectedBefore) {
+		return false
+	}
+	for pos, want := range expectedBefore {
+		if !matchesPendingKeySpec(cipher, family, entries[pos], want) {
+			return false
+		}
+	}
+	return true
 }
 
 func storedConfigKeyGroupFingerprint(cipher security.Fingerprinter, group management.StoredConfigKeyGroup) string {
@@ -1047,6 +1068,19 @@ func (h *Handler) deleteConfigKeyConnection(
 		} else {
 			wasTailGroup = true
 		}
+		var expectedBefore []pendingRemapKeySpec
+		if index > 0 && index <= len(others) {
+			expectedBefore = make([]pendingRemapKeySpec, index)
+			for pos := 0; pos < index; pos++ {
+				expectedBefore[pos] = buildPendingRemapNextKeySpecForNative(
+					h.cipher,
+					spec.Family,
+					others[pos],
+					liveGroup,
+					survivorsExcludingSuccessor(others, pos),
+				)
+			}
+		}
 		expectedFamilyLen := len(others)
 		candidate := pendingConnectionRemap{
 			Kind:                   pendingRemapDelete,
@@ -1057,6 +1091,7 @@ func (h *Handler) deleteConfigKeyConnection(
 			ExpectedIndex:          index,
 			OldSize:                len(liveGroup),
 			ExpectedFamilyLen:      &expectedFamilyLen,
+			ExpectedBeforeKeys:     expectedBefore,
 			ExpectedNextKey:        expectedNext,
 			WasTailGroup:           wasTailGroup,
 			ExpectedKeys:           buildPendingRemapExactKeysForNative(h.cipher, spec.Family, liveGroup),
@@ -1080,9 +1115,9 @@ func (h *Handler) deleteConfigKeyConnection(
 		}
 	}, func(ctx context.Context) error {
 		readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
-		isReadErr, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedNextKey, intent.WasTailGroup)
+		isReadErr, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedBeforeKeys, intent.ExpectedNextKey, intent.WasTailGroup)
 		if !matched && isReadErr {
-			_, matched = h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedNextKey, intent.WasTailGroup)
+			_, matched = h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedBeforeKeys, intent.ExpectedNextKey, intent.WasTailGroup)
 		}
 		readCancel()
 		if !matched {
@@ -1314,20 +1349,25 @@ func (h *Handler) verifyUpdateConnectionReadback(
 // verifyDeleteConnectionReadback verifies that CPA's runtime list reflects a
 // deleted native group before shifting later positional overlays down.
 // Committed deletes (and uncommitted intents already confirmed by
-// resolvePreparedIntentStatus) match the successor at index without imposing a
-// hard family-length ceiling so an unrelated concurrent tail append does not
-// block reconciliation.
+// resolvePreparedIntentStatus) verify any expected preceding prefix entries
+// [0..index) and match the successor at index without imposing a hard
+// family-length ceiling so an unrelated concurrent tail append does not block
+// reconciliation.
 func (h *Handler) verifyDeleteConnectionReadback(
 	ctx context.Context,
 	client *management.Client,
 	spec providerConfigFamilySpec,
 	index int,
+	expectedBeforeKeys []pendingRemapKeySpec,
 	expectedNextKey *pendingRemapKeySpec,
 	wasTailGroup bool,
 ) (isReadErr bool, matched bool) {
 	stored, err := client.EditableConfigAPIKeys(ctx, spec.Family)
 	if err != nil {
 		return true, false
+	}
+	if !matchesNativePrefixSpecs(h.cipher, spec.Family, stored, expectedBeforeKeys) {
+		return false, false
 	}
 	if expectedNextKey != nil {
 		if index < 0 || index >= len(stored) {
@@ -2143,18 +2183,26 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 			appliedInStored = !h.storedGroupsContainCompatEntry(groups, item.ExpectedCompatName, item.ExpectedCompatEndpointFingerprint, item.ExpectedKeys)
 		} else if spec, ok := lookupProviderConfigFamily(item.TargetFamily); ok {
 			sourceGone := !h.storedGroupsContainNativeKeys(spec.Family, groups, item.ExpectedKeys, true)
-			if sourceGone && item.ExpectedFamilyLen != nil {
+			if sourceGone && (item.ExpectedFamilyLen != nil || len(item.ExpectedBeforeKeys) > 0) {
 				visible, visErr := management.EditableConfigAPIKeysFromStoredGroups(spec.Family, groups)
 				if visErr != nil {
 					return false, false
 				}
-				if len(visible) > *item.ExpectedFamilyLen {
+				if item.ExpectedFamilyLen != nil && len(visible) > *item.ExpectedFamilyLen {
 					// The exact source is absent, yet the family did not shrink
 					// to the post-delete count. This is ambiguous between an
 					// unapplied delete with an external in-place edit to the
 					// source and an applied delete followed by an external tail
 					// append. Retain the pending record without shifting
 					// overlays or expiring the owed remap.
+					return false, false
+				}
+				if !matchesNativePrefixSpecs(h.cipher, spec.Family, visible, item.ExpectedBeforeKeys) {
+					// Earlier entries before ExpectedIndex changed or shifted
+					// (e.g. an external writer removed an earlier credential and
+					// edited the target in place). Hold pending for explicit
+					// operator inspection rather than shifting overlays at the
+					// wrong position.
 					return false, false
 				}
 			}
@@ -2263,7 +2311,7 @@ func (h *Handler) tryCommitPendingRemap(
 		if !ok {
 			return remapKeepPending, nil
 		}
-		_, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, item.ExpectedIndex, item.ExpectedNextKey, item.WasTailGroup)
+		_, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, item.ExpectedIndex, item.ExpectedBeforeKeys, item.ExpectedNextKey, item.WasTailGroup)
 		if !matched {
 			return remapKeepPending, nil
 		}

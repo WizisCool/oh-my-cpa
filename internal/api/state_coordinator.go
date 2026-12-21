@@ -937,10 +937,38 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 			if err != nil {
 				return err
 			}
-			for targetKey, toggle := range pendingMap {
+			targetKeys := make([]string, 0, len(pendingMap))
+			for targetKey := range pendingMap {
+				targetKeys = append(targetKeys, targetKey)
+			}
+			sort.Slice(targetKeys, func(i, j int) bool {
+				left, right := pendingMap[targetKeys[i]], pendingMap[targetKeys[j]]
+				if left.Seq != right.Seq {
+					return left.Seq < right.Seq
+				}
+				return targetKeys[i] < targetKeys[j]
+			})
+			succeededMembers := make(map[string]bool, len(targetKeys))
+			failedMembers := make(map[string]error)
+			appliedCount := 0
+			for _, targetKey := range targetKeys {
+				toggle := pendingMap[targetKey]
+				memberScope := toggle.ExpectedMemberScope
+				if memberScope == "" {
+					memberScope = familyToggleTargetScope(family, snapshot.ConfigFamilies[family], targetKey)
+				}
+				memberKey := ""
+				if memberScope != "" {
+					memberKey = familyToggleScopeKey(memberScope)
+				}
 				idx, ok := familyToggleTarget(family, snapshot.ConfigFamilies[family], liveEntries, targetKey, toggle.ExpectedMemberScope)
 				if !ok {
-					return management.ErrConfigChanged
+					if memberKey != "" {
+						failedMembers[memberKey] = management.ErrConfigChanged
+					} else {
+						failedMembers[targetKey] = management.ErrConfigChanged
+					}
+					continue
 				}
 				candidate := liveEntries[idx].Clone()
 				candidate.ExcludedModels = management.SetExcludedAll(candidate.ExcludedModels, toggle.Disabled)
@@ -948,15 +976,36 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 				others = append(others, liveEntries[:idx]...)
 				others = append(others, liveEntries[idx+1:]...)
 				if hasIndistinguishableVisibleSibling(family, []management.ConfigAPIKey{candidate}, others) {
-					return management.ErrConfigChanged
+					if memberKey != "" {
+						failedMembers[memberKey] = management.ErrConfigChanged
+					} else {
+						failedMembers[targetKey] = management.ErrConfigChanged
+					}
+					continue
 				}
 				liveEntries[idx].ExcludedModels = candidate.ExcludedModels
+				if memberKey != "" {
+					succeededMembers[memberKey] = true
+				}
+				appliedCount++
 			}
-			if err := client.UpdateConfigAPIKeys(ctx, family, liveEntries); err != nil {
-				return err
+			if appliedCount > 0 {
+				if err := client.UpdateConfigAPIKeys(ctx, family, liveEntries); err != nil {
+					return err
+				}
+				h.providerKeyMasks.invalidate()
+				h.identityArchive.reset()
 			}
-			h.providerKeyMasks.invalidate()
-			h.identityArchive.reset()
+			if len(failedMembers) > 0 {
+				if appliedCount > 0 {
+					return &statecoord.PartialFlushError{
+						Err:              management.ErrConfigChanged,
+						SucceededMembers: succeededMembers,
+						FailedMembers:    failedMembers,
+					}
+				}
+				return management.ErrConfigChanged
+			}
 			return nil
 		},
 		CleanPending: func(state *projectedConfigState, key statecoord.DomainKey, flushed projectedConfigState) {
@@ -1644,11 +1693,27 @@ func (h *Handler) mutateCoordinatorWithAuditAndFlushCheck(
 	shouldFlushUnderGate func(context.Context) (bool, error),
 	mutateFn func(state *projectedConfigState) error,
 ) (uint64, error) {
+	return h.mutateCoordinatorWithAuditRecord(request, domain, action, targetType, targetID, details, shouldFlushUnderGate, func(state *projectedConfigState, _ *statecoord.PendingAuditRecord) error {
+		return mutateFn(state)
+	})
+}
+
+func (h *Handler) mutateCoordinatorWithAuditRecord(
+	request *http.Request,
+	domain statecoord.DomainKey,
+	action, targetType, targetID string,
+	details map[string]any,
+	shouldFlushUnderGate func(context.Context) (bool, error),
+	mutateFn func(state *projectedConfigState, audit *statecoord.PendingAuditRecord) error,
+) (uint64, error) {
 	ctx := request.Context()
 	rec := h.buildPendingAuditRecord(request, action, targetType, targetID, details)
+	wrappedMutate := func(state *projectedConfigState) error {
+		return mutateFn(state, &rec)
+	}
 	isSync := isSyncWriteRequested(request)
 	if !isSync && shouldFlushUnderGate == nil {
-		return h.stateCoord.MutateWithAudit(ctx, domain, &rec, mutateFn)
+		return h.stateCoord.MutateWithAudit(ctx, domain, &rec, wrappedMutate)
 	}
 	if err := h.providerWrites.acquire(ctx); err != nil {
 		return 0, err
@@ -1660,7 +1725,7 @@ func (h *Handler) mutateCoordinatorWithAuditAndFlushCheck(
 			return 0, err
 		}
 		if !shouldFlush {
-			return h.stateCoord.MutateWithAudit(ctx, domain, &rec, mutateFn)
+			return h.stateCoord.MutateWithAudit(ctx, domain, &rec, wrappedMutate)
 		}
 	}
 	h.configMu.Lock()
@@ -1668,7 +1733,7 @@ func (h *Handler) mutateCoordinatorWithAuditAndFlushCheck(
 	// Drain any pre-existing dirty domains before publishing this synchronous mutation so
 	// an unrelated earlier domain's flush failure is never misreported as this write failing.
 	_ = h.stateCoord.FlushWithinGate(h.trackCoordinatorWrites(request.Context()))
-	version, err := h.stateCoord.MutateWithAudit(request.Context(), domain, &rec, mutateFn)
+	version, err := h.stateCoord.MutateWithAudit(request.Context(), domain, &rec, wrappedMutate)
 	if err != nil {
 		return 0, err
 	}

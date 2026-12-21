@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -3786,8 +3787,358 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		}
 		distinctBSpec := buildPendingRemapNextKeySpecForNative(distinctTailFixture.handler.cipher, management.ConfigFamilyGemini, management.ConfigAPIKey{APIKey: "sk-b", BaseURL: "https://generativelanguage.googleapis.com"}, []management.ConfigAPIKey{{APIKey: "sk-a", BaseURL: "https://generativelanguage.googleapis.com"}}, nil)
 		geminiSpec, _ := lookupProviderConfigFamily("gemini")
-		if _, matched := distinctTailFixture.handler.verifyDeleteConnectionReadback(ctx, tailClient, geminiSpec, 0, &distinctBSpec, false); !matched {
+		if _, matched := distinctTailFixture.handler.verifyDeleteConnectionReadback(ctx, tailClient, geminiSpec, 0, nil, &distinctBSpec, false); !matched {
 			t.Fatal("committed non-tail delete readback failed after concurrent tail append")
+		}
+
+		// (e) Prefix verification on [X, A, B]: deleting A (index 1) records ExpectedBeforeKeys=[X].
+		// If CPA never applies the delete while an external writer deletes X and edits A -> A'
+		// (producing [A', B] of length 2 with B at index 1 and A's original fingerprint absent),
+		// recovery MUST hold remapKeepPending instead of shifting overlays at index 1.
+		prefixDelFixture := newProviderTestFixture(t)
+		prefixDelFixture.state.mu.Lock()
+		prefixDelFixture.state.storedGroups = map[string][]map[string]any{
+			"claude": {
+				{"name": "c-x", "base-url": "https://x.example.test/v1", "priority": 1, "keys": []any{map[string]any{"api-key": "sk-x"}}},
+				{"name": "c-a", "base-url": "https://api.anthropic.com", "priority": 1, "keys": []any{map[string]any{"api-key": "sk-ab"}}},
+				{"name": "c-b", "base-url": "https://api.anthropic.com", "priority": 5, "keys": []any{map[string]any{"api-key": "sk-ab"}}},
+			},
+		}
+		prefixDelFixture.state.claudeProviders = flattenGroups("claude", prefixDelFixture.state.storedGroups["claude"], nil)
+		prefixDelFixture.state.mu.Unlock()
+		if err := prefixDelFixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"claude-0":"Prefix X","claude-1":"Target A","claude-2":"Successor B"}`); err != nil {
+			t.Fatal(err)
+		}
+		entryX := management.ConfigAPIKey{APIKey: "sk-x", BaseURL: "https://x.example.test/v1", Priority: &p1}
+		entryA := management.ConfigAPIKey{APIKey: "sk-ab", BaseURL: "https://api.anthropic.com", Priority: &p1}
+		entryB := management.ConfigAPIKey{APIKey: "sk-ab", BaseURL: "https://api.anthropic.com", Priority: &p5}
+		groupA := management.StoredConfigKeyGroupFromMap(prefixDelFixture.state.storedGroups["claude"][1])
+		beforeXSpec := buildPendingRemapNextKeySpecForNative(prefixDelFixture.handler.cipher, management.ConfigFamilyClaude, entryX, []management.ConfigAPIKey{entryA}, []management.ConfigAPIKey{entryB})
+		nextSpecB := buildPendingRemapNextKeySpecForNative(prefixDelFixture.handler.cipher, management.ConfigFamilyClaude, entryB, []management.ConfigAPIKey{entryA}, []management.ConfigAPIKey{entryX})
+		wantLenTwo := 2
+		prefixIntent := pendingConnectionRemap{
+			ID:                     "prefix-shift-delete",
+			Kind:                   pendingRemapDelete,
+			Committed:              false,
+			BootID:                 "crashed-boot",
+			PreparedAtUnixMS:       time.Now().Add(-time.Minute).UnixMilli(),
+			BeforeGroupFingerprint: storedConfigKeyGroupFingerprint(prefixDelFixture.handler.cipher, groupA),
+			TargetFamily:           string(management.ConfigFamilyClaude),
+			ExpectedIndex:          1,
+			OldSize:                1,
+			ExpectedFamilyLen:      &wantLenTwo,
+			ExpectedBeforeKeys:     []pendingRemapKeySpec{beforeXSpec},
+			ExpectedNextKey:        &nextSpecB,
+			ExpectedKeys:           buildPendingRemapExactKeysForNative(prefixDelFixture.handler.cipher, management.ConfigFamilyClaude, []management.ConfigAPIKey{entryA}),
+		}
+		if err := prefixDelFixture.handler.preparePendingConnectionRemap(ctx, &prefixIntent); err != nil {
+			t.Fatal(err)
+		}
+		// External writer deletes X and edits A's priority 1 -> 9 (leaving [A', B], len 2, B at index 1).
+		prefixDelFixture.state.mu.Lock()
+		prefixDelFixture.state.storedGroups["claude"] = []map[string]any{
+			{"name": "c-a", "base-url": "https://api.anthropic.com", "priority": 9, "keys": []any{map[string]any{"api-key": "sk-ab"}}},
+			{"name": "c-b", "base-url": "https://api.anthropic.com", "priority": 5, "keys": []any{map[string]any{"api-key": "sk-ab"}}},
+		}
+		prefixDelFixture.state.claudeProviders = flattenGroups("claude", prefixDelFixture.state.storedGroups["claude"], nil)
+		prefixDelFixture.state.mu.Unlock()
+		prefixClient, err := prefixDelFixture.handler.capabilityClient(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome, err := prefixDelFixture.handler.tryCommitPendingRemap(ctx, prefixClient, prefixIntent, nil); err != nil || outcome != remapKeepPending {
+			t.Fatalf("unapplied delete after external removal of X and edit of A: outcome=%v err=%v, want remapKeepPending", outcome, err)
+		}
+		prefixNames := prefixDelFixture.handler.loadProviderNames(ctx)
+		if prefixNames["claude-0"] != "Prefix X" || prefixNames["claude-1"] != "Target A" || prefixNames["claude-2"] != "Successor B" {
+			t.Fatalf("prefix-mismatch delete mutated local overlays: %#v", prefixNames)
+		}
+
+		// 14. Audited operator pending-remap inspection & resolution API:
+		// Inspect the ambiguous delete via GET /providers/pending-remaps (verifying secret-free diagnostics),
+		// verify reconcile/missing-confirmation/stale-token rejections, resolve with discard and apply_shift,
+		// and verify FIFO ordering and audit records.
+		pendingRemapsURL := prefixDelFixture.baseURL + providersEndpoint + "/pending-remaps"
+		resp, body = getJSON(t, prefixDelFixture.client, pendingRemapsURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		if strings.Contains(string(body), "sk-ab") || strings.Contains(string(body), "sk-x") {
+			t.Fatalf("GET pending-remaps leaked raw secret: %s", body)
+		}
+		var pendingList PendingProviderRemapListResponseDTO
+		if err := json.Unmarshal(body, &pendingList); err != nil {
+			t.Fatal(err)
+		}
+		if pendingList.Total != 1 || len(pendingList.Remaps) != 1 {
+			t.Fatalf("expected 1 pending remap, got %#v", pendingList)
+		}
+		rem0 := pendingList.Remaps[0]
+		if rem0.ID != "prefix-shift-delete" || rem0.Status != pendingRemapStatusAmbiguousDelete ||
+			rem0.SourcePresent == nil || *rem0.SourcePresent ||
+			rem0.PrefixMatches == nil || *rem0.PrefixMatches ||
+			rem0.NextMatches == nil || !*rem0.NextMatches ||
+			len(rem0.LiveMembershipTokens) != 2 {
+			t.Fatalf("unexpected pending remap diagnostics: %#v", rem0)
+		}
+		// Add a second pending remap in the same family to verify FIFO refusal.
+		secondIntent := prefixIntent
+		secondIntent.ID = "prefix-shift-delete-second"
+		if err := prefixDelFixture.handler.preparePendingConnectionRemap(ctx, &secondIntent); err != nil {
+			t.Fatal(err)
+		}
+		resp, body = doJSON(t, prefixDelFixture.client, http.MethodPost, pendingRemapsURL+"/"+secondIntent.ID+"/resolve", `{"action":"discard"}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("out-of-order resolve = %d %s, want 409 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
+		}
+		// Automatic reconcile still fails with 409 provider_metadata_unverified.
+		resp, body = doJSON(t, prefixDelFixture.client, http.MethodPost, pendingRemapsURL+"/"+rem0.ID+"/resolve", `{"action":"reconcile"}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("reconcile on ambiguous delete = %d %s, want 409 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
+		}
+		// Discard without live membership confirmation must fail with 409 provider_stale_identity.
+		resp, body = doJSON(t, prefixDelFixture.client, http.MethodPost, pendingRemapsURL+"/"+rem0.ID+"/resolve", `{"action":"discard"}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("discard without confirmation = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		// Discard with wrong membership tokens must fail with 409 provider_stale_identity.
+		resp, body = doJSON(t, prefixDelFixture.client, http.MethodPost, pendingRemapsURL+"/"+rem0.ID+"/resolve", `{"action":"discard","expected_membership_tokens":["wrong-tok-1","wrong-tok-2"]}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("discard with wrong tokens = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		// Discard with live membership tokens + config_version succeeds and preserves overlays.
+		tokJSON, err := json.Marshal(rem0.LiveMembershipTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, body = doJSON(t, prefixDelFixture.client, http.MethodPost, pendingRemapsURL+"/"+rem0.ID+"/resolve",
+			fmt.Sprintf(`{"action":"discard","expected_config_version":%q,"expected_membership_tokens":%s}`, rem0.ConfigVersion, tokJSON))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("confirmed discard = %d %s, want 200", resp.StatusCode, body)
+		}
+		var discardRes ResolvePendingProviderRemapResponseDTO
+		if err := json.Unmarshal(body, &discardRes); err != nil {
+			t.Fatal(err)
+		}
+		if discardRes.Outcome != "discarded" || discardRes.Remaining != 1 {
+			t.Fatalf("discard response = %#v, want outcome=discarded remaining=1", discardRes)
+		}
+		// Now resolve the second delete intent via apply_shift on an applied-delete + tail-append layout ([B, C]).
+		applyFixture := newProviderTestFixture(t)
+		applyFixture.state.mu.Lock()
+		applyFixture.state.storedGroups = map[string][]map[string]any{
+			"claude": {
+				{"name": "c-b", "base-url": "https://api.anthropic.com", "priority": 5, "keys": []any{map[string]any{"api-key": "sk-apply-ab"}}},
+				{"name": "c-tail", "base-url": "https://tail.example.test/v1", "priority": 9, "keys": []any{map[string]any{"api-key": "sk-apply-tail"}}},
+			},
+		}
+		applyFixture.state.claudeProviders = flattenGroups("claude", applyFixture.state.storedGroups["claude"], nil)
+		applyFixture.state.mu.Unlock()
+		if err := applyFixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"claude-0":"Deleted A","claude-1":"Survived B"}`); err != nil {
+			t.Fatal(err)
+		}
+		applyA := management.ConfigAPIKey{APIKey: "sk-apply-ab", BaseURL: "https://api.anthropic.com", Priority: &p1}
+		applyB := management.ConfigAPIKey{APIKey: "sk-apply-ab", BaseURL: "https://api.anthropic.com", Priority: &p5}
+		applyBSpec := buildPendingRemapNextKeySpecForNative(applyFixture.handler.cipher, management.ConfigFamilyClaude, applyB, []management.ConfigAPIKey{applyA}, nil)
+		wantApplyLen := 1
+		applyIntent := pendingConnectionRemap{
+			ID:                "apply-shift-delete",
+			Kind:              pendingRemapDelete,
+			Committed:         false,
+			BootID:            "crashed-boot",
+			PreparedAtUnixMS:  time.Now().Add(-time.Minute).UnixMilli(),
+			TargetFamily:      string(management.ConfigFamilyClaude),
+			ExpectedIndex:     0,
+			OldSize:           1,
+			ExpectedFamilyLen: &wantApplyLen,
+			ExpectedNextKey:   &applyBSpec,
+			ExpectedKeys:      buildPendingRemapExactKeysForNative(applyFixture.handler.cipher, management.ConfigFamilyClaude, []management.ConfigAPIKey{applyA}),
+		}
+		if err := applyFixture.handler.preparePendingConnectionRemap(ctx, &applyIntent); err != nil {
+			t.Fatal(err)
+		}
+		applyRemapsURL := applyFixture.baseURL + providersEndpoint + "/pending-remaps"
+		resp, body = getJSON(t, applyFixture.client, applyRemapsURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET apply pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		var applyPending PendingProviderRemapListResponseDTO
+		if err := json.Unmarshal(body, &applyPending); err != nil {
+			t.Fatal(err)
+		}
+		if applyPending.Total != 1 || len(applyPending.Remaps[0].LiveMembershipTokens) != 2 {
+			t.Fatalf("unexpected apply pending-remaps: %#v", applyPending)
+		}
+		applyTokJSON, err := json.Marshal(applyPending.Remaps[0].LiveMembershipTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, body = doJSON(t, applyFixture.client, http.MethodPost, applyRemapsURL+"/apply-shift-delete/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, applyPending.Remaps[0].ConfigVersion, applyTokJSON))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("confirmed apply_shift = %d %s, want 200", resp.StatusCode, body)
+		}
+		applyNames := applyFixture.handler.loadProviderNames(ctx)
+		if applyNames["claude-0"] != "Survived B" || applyNames["claude-1"] != "" {
+			t.Fatalf("apply_shift did not shift overlays cleanly: %#v", applyNames)
+		}
+		if applyFixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("apply_shift left pending remap behind")
+		}
+		// Verify audit events were recorded for the operator resolution.
+		auditEvents, err := applyFixture.handler.repo.ListAuditEvents(ctx, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		foundResolveAudit := false
+		for _, ev := range auditEvents {
+			if ev.Action == "provider.pending_remap.resolve" && ev.TargetID == "apply-shift-delete" && ev.Result == "success" {
+				foundResolveAudit = true
+				break
+			}
+		}
+		if !foundResolveAudit {
+			t.Fatalf("expected success audit event for provider.pending_remap.resolve, got %#v", auditEvents)
+		}
+		// Keyless openai-compatibility siblings [B(keyed), C(keyless), D(keyless)]: swapping C and D
+		// changes live_membership_tokens so pre-swap apply_shift confirmation is rejected with 409.
+		compatKeyless := newProviderTestFixture(t)
+		compatKeyless.state.mu.Lock()
+		compatKeyless.state.storedGroups = map[string][]map[string]any{
+			openAICompatibilityFamily: {
+				{"name": "compat-b", "base-url": "https://b.example.test/v1", "keys": []any{map[string]any{"api-key": "sk-cb"}}},
+				{"name": "compat-c", "base-url": "https://c.example.test/v1", "keys": []any{}},
+				{"name": "compat-d", "base-url": "https://d.example.test/v1", "keys": []any{}},
+			},
+		}
+		compatKeyless.state.oaiProviders = []map[string]any{
+			{"name": "compat-b", "base-url": "https://b.example.test/v1", "api-key-entries": []any{map[string]any{"api-key": "sk-cb"}}},
+			{"name": "compat-c", "base-url": "https://c.example.test/v1"},
+			{"name": "compat-d", "base-url": "https://d.example.test/v1"},
+		}
+		compatKeyless.state.mu.Unlock()
+		compatDelIntent := pendingConnectionRemap{
+			ID:                 "compat-keyless-del",
+			Kind:               pendingRemapDelete,
+			Committed:          true,
+			TargetFamily:       openAICompatibilityFamily,
+			ExpectedIndex:      0,
+			OldSize:            1,
+			ExpectedCompatName: "compat-deleted",
+		}
+		if err := compatKeyless.handler.preparePendingConnectionRemap(ctx, &compatDelIntent); err != nil {
+			t.Fatal(err)
+		}
+		compatRemapsURL := compatKeyless.baseURL + providersEndpoint + "/pending-remaps"
+		resp, body = getJSON(t, compatKeyless.client, compatRemapsURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET compat pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		var compatPending PendingProviderRemapListResponseDTO
+		if err := json.Unmarshal(body, &compatPending); err != nil {
+			t.Fatal(err)
+		}
+		if compatPending.Total != 1 || len(compatPending.Remaps[0].LiveMembershipTokens) != 3 {
+			t.Fatalf("expected 3 membership tokens (including keyless compat C and D), got %#v", compatPending)
+		}
+		preSwapCompatTokJSON, err := json.Marshal(compatPending.Remaps[0].LiveMembershipTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Swap keyless C and D before submitting pre-swap tokens -> must fail with 409 provider_stale_identity.
+		compatKeyless.state.mu.Lock()
+		compatKeyless.state.storedGroups[openAICompatibilityFamily][1], compatKeyless.state.storedGroups[openAICompatibilityFamily][2] =
+			compatKeyless.state.storedGroups[openAICompatibilityFamily][2], compatKeyless.state.storedGroups[openAICompatibilityFamily][1]
+		compatKeyless.state.mu.Unlock()
+		resp, body = doJSON(t, compatKeyless.client, http.MethodPost, compatRemapsURL+"/compat-keyless-del/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_membership_tokens":%s}`, preSwapCompatTokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("pre-swap keyless compat apply_shift = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+
+		// 15. Per-member StateCoordinator partial flush: when two codex toggles are batched and
+		// an external CPA edit mutates codex-0 between BeforeFlush and EditableConfigAPIKeys,
+		// FlushNow persists codex-1's disable to CPA, leaves codex-0 untouched, returns ErrConfigChanged,
+		// and writes accurate per-member audit outcomes (codex-1 success, codex-0 failure).
+		partialCoord := newProviderTestFixture(t)
+		partialCoord.state.mu.Lock()
+		partialCoord.state.storedGroups = map[string][]map[string]any{
+			"codex": {
+				{"name": "cx-0", "base-url": "https://api.openai.com", "models": []any{map[string]any{"name": "gpt-5"}}, "keys": []any{map[string]any{"api-key": "sk-cx-0", "auth_index": "cx-auth-0"}}},
+				{"name": "cx-1", "base-url": "https://api.openai.com", "models": []any{map[string]any{"name": "gpt-5-mini"}}, "keys": []any{map[string]any{"api-key": "sk-cx-1", "auth_index": "cx-auth-1"}}},
+			},
+		}
+		partialCoord.state.codexProviders = flattenGroups("codex", partialCoord.state.storedGroups["codex"], []map[string]any{
+			{"api-key": "sk-cx-0", "auth-index": "cx-auth-0"},
+			{"api-key": "sk-cx-1", "auth-index": "cx-auth-1"},
+		})
+		partialCoord.state.mu.Unlock()
+		if err := partialCoord.handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+			DebounceWindow:  time.Hour,
+			MaxBatchWait:    time.Hour,
+			RefreshInterval: time.Hour,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { partialCoord.handler.CloseStateCoordinator(context.Background()) })
+		resp, body = doJSON(t, partialCoord.client, http.MethodPatch, partialCoord.baseURL+providersEndpoint+"/status",
+			`{"family":"codex","index":0,"disabled":true}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("admit codex-0 toggle = %d %s", resp.StatusCode, body)
+		}
+		resp, body = doJSON(t, partialCoord.client, http.MethodPatch, partialCoord.baseURL+providersEndpoint+"/status",
+			`{"family":"codex","index":1,"disabled":true}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("admit codex-1 toggle = %d %s", resp.StatusCode, body)
+		}
+		// Inject an external model edit on codex-0 strictly inside the window between
+		// BeforeFlush (ConfigYAML revision check) and EditableConfigAPIKeys.
+		var mutatedOnce sync.Once
+		partialCoord.state.setBeforeCodexRead(func() {
+			mutatedOnce.Do(func() {
+				partialCoord.state.mu.Lock()
+				partialCoord.state.storedGroups["codex"][0]["models"] = []any{map[string]any{"name": "gpt-5-changed"}}
+				partialCoord.state.codexProviders = flattenGroups("codex", partialCoord.state.storedGroups["codex"], []map[string]any{
+					{"api-key": "sk-cx-0", "auth-index": "cx-auth-0"},
+					{"api-key": "sk-cx-1", "auth-index": "cx-auth-1"},
+				})
+				partialCoord.state.mu.Unlock()
+			})
+		})
+		if err := partialCoord.handler.stateCoord.FlushNow(t.Context()); !errors.Is(err, management.ErrConfigChanged) {
+			t.Fatalf("partial coordinator FlushNow = %v, want ErrConfigChanged", err)
+		}
+		partialCoord.state.mu.Lock()
+		cx0Group := partialCoord.state.storedGroups["codex"][0]
+		cx1Group := partialCoord.state.storedGroups["codex"][1]
+		cx0KeyExcl := anyList(cx0Group["keys"])[0].(map[string]any)["excluded-models"]
+		cx1KeyExcl := anyList(cx1Group["keys"])[0].(map[string]any)["excluded-models"]
+		partialCoord.state.mu.Unlock()
+		if reflect.DeepEqual(cx0Group["excluded-models"], []any{"*"}) || reflect.DeepEqual(cx0KeyExcl, []any{"*"}) {
+			t.Fatalf("stale codex-0 was unexpectedly disabled: group=%#v key_excl=%#v", cx0Group, cx0KeyExcl)
+		}
+		if !reflect.DeepEqual(cx1Group["excluded-models"], []any{"*"}) && !reflect.DeepEqual(cx1KeyExcl, []any{"*"}) {
+			t.Fatalf("unchanged codex-1 disable was lost when codex-0 was stale: group=%#v key_excl=%#v", cx1Group, cx1KeyExcl)
+		}
+		// Verify per-member deferred audit outcomes in SQLite: codex-1=success, codex-0=failure.
+		partialAudits, err := partialCoord.handler.repo.ListAuditEvents(ctx, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var gotCx0Result, gotCx1Result string
+		for _, ev := range partialAudits {
+			if ev.Action != "provider.toggle_status" {
+				continue
+			}
+			if ev.TargetID == "codex-0" && gotCx0Result == "" {
+				gotCx0Result = ev.Result
+			}
+			if ev.TargetID == "codex-1" && gotCx1Result == "" {
+				gotCx1Result = ev.Result
+			}
+		}
+		if gotCx0Result != "failure" || gotCx1Result != "success" {
+			t.Fatalf("per-member deferred audits = (codex-0:%q, codex-1:%q), want (failure, success)", gotCx0Result, gotCx1Result)
 		}
 
 		// 13. When persisted shared-index history cannot be restored on a read, attachProviderMembershipTokens

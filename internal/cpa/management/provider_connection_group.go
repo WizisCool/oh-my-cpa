@@ -330,15 +330,26 @@ func stringsToAnySlice(values []string) []any {
 // family (including "openai-compatibility"). An absent family returns an empty
 // slice and nil error.
 func (c *Client) StoredKeyGroups(ctx context.Context, family ConfigKeyFamily) ([]StoredConfigKeyGroup, error) {
-	raw, err := c.storedKeyGroups(ctx, family.GroupsPath())
+	groups, _, err := c.StoredKeyGroupsWithETag(ctx, family)
+	return groups, err
+}
+
+// StoredKeyGroupsWithETag returns the raw stored CPA v8 configuration groups
+// for family alongside the strong ETag reported by CPA (empty when absent).
+func (c *Client) StoredKeyGroupsWithETag(ctx context.Context, family ConfigKeyFamily) ([]StoredConfigKeyGroup, string, error) {
+	raw, _, meta, err := c.storedKeyGroupsWithMeta(ctx, family.GroupsPath())
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	out := make([]StoredConfigKeyGroup, len(raw))
 	for i, group := range raw {
 		out[i] = StoredConfigKeyGroupFromMap(group)
 	}
-	return out, nil
+	etag := strings.TrimSpace(meta.Header.Get("ETag"))
+	if !IsStrongETag(etag) {
+		etag = ""
+	}
+	return out, etag, nil
 }
 
 // AppendConfigKeyGroup appends one new v8 credential group to a native family

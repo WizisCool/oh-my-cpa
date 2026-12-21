@@ -1387,6 +1387,17 @@ func editableOpenAICompatibilityFromGroups(groups []map[string]any) ([]OpenAICom
 	return entries, err
 }
 
+// EditableOpenAICompatibilityFromStoredGroups projects stored v8
+// openai-compatibility groups into CPA's visible editable list without
+// performing network I/O.
+func EditableOpenAICompatibilityFromStoredGroups(groups []StoredConfigKeyGroup) ([]OpenAICompatibility, error) {
+	raw := make([]map[string]any, len(groups))
+	for i, group := range groups {
+		raw[i] = group.ToMap()
+	}
+	return editableOpenAICompatibilityFromGroups(raw)
+}
+
 func splitStoredOpenAICompatGroups(groups []map[string]any) ([]OpenAICompatibility, *storedOpenAICompatSnapshot, error) {
 	entries := make([]OpenAICompatibility, 0, len(groups))
 	hiddenGroups := map[int]bool{}

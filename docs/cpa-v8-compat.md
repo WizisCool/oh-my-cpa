@@ -225,7 +225,21 @@ restarts, blocks conflicting positional writes on affected families (`503
 provider_metadata_unverified`), and reconciles automatically once CPA's v8
 configuration view confirms the new layout; uncommitted prepared intents stay pending while
 their `If-Match` patch could still land and are discarded only once CPA's config
-revision moves on or the write can no longer land. Client access keys and upstream
+revision moves on or the write can no longer land (an uncommitted delete whose exact source
+disappeared while the family did not shrink or whose preceding prefix entries shifted stays
+pending rather than guessing between an external in-place edit and an applied delete with a
+concurrent tail append). Operators can inspect any blocked intent via
+`GET /api/v1/management/providers/pending-remaps` (which reports secret-free diagnostics,
+live CPA family count, strong `config_version`, and ordered `live_membership_tokens`) and
+resolve it explicitly under the provider write gate and audit trail via
+`POST /api/v1/management/providers/pending-remaps/{id}/resolve` using `action: "reconcile"`,
+`"apply_shift"` (delete remaps only, once CPA no longer holds the source group), or
+`"discard"` — confirming the inspected layout with `expected_membership_tokens` (or
+`expected_config_version` when the family is empty or holds indistinguishable siblings) so
+stale operator decisions fail with `409 provider_stale_identity` and the overlay shift and
+intent removal commit atomically in SQLite. Because `providerWrites` serializes OMC's own
+writers and cannot lock independent external CPA clients, operators should avoid concurrent
+direct CPA edits to the affected family while inspecting and resolving a pending remap. Client access keys and upstream
 provider keys occupy different configuration trees.
 
 API-key connection reuse is credential-scoped, not a global or OAuth policy.

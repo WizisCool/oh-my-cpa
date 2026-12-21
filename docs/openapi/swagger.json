@@ -7664,6 +7664,137 @@
         }
       }
     },
+    "/v1/management/providers/pending-remaps": {
+      "get": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Inspect durable provider metadata remap intents awaiting gateway readback reconciliation, together with secret-free live CPA layout diagnostics so operators can verify state before resolving an ambiguous remap.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "Providers"
+        ],
+        "summary": "List pending provider metadata remaps",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/api.PendingProviderRemapListResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      }
+    },
+    "/v1/management/providers/pending-remaps/{id}/resolve": {
+      "post": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Operator-triggered audited resolution for a pending provider metadata remap. Re-reads CPA's stored groups and remaining membership under the provider write gate, validates optional config-version and membership-token preconditions, and either runs automatic reconciliation (`reconcile`), applies a delete overlay shift (`apply_shift`), or discards the intent (`discard`) atomically in SQLite.",
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "Providers"
+        ],
+        "summary": "Resolve a pending provider metadata remap",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "Pending remap ID",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "description": "Resolution action and optional preconditions",
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/api.resolvePendingProviderRemapRequest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/api.ResolvePendingProviderRemapResponseDTO"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "413": {
+            "description": "Request Entity Too Large",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      }
+    },
     "/v1/management/providers/probe": {
       "post": {
         "security": [
@@ -18183,6 +18314,82 @@
         }
       }
     },
+    "api.PendingProviderRemapDTO": {
+      "type": "object",
+      "properties": {
+        "committed": {
+          "type": "boolean"
+        },
+        "config_version": {
+          "type": "string"
+        },
+        "expected_family_len": {
+          "type": "integer"
+        },
+        "expected_index": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "live_family_count": {
+          "type": "integer"
+        },
+        "live_membership_tokens": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "next_matches": {
+          "type": "boolean"
+        },
+        "old_size": {
+          "type": "integer"
+        },
+        "prefix_matches": {
+          "type": "boolean"
+        },
+        "prepared_at_unix_ms": {
+          "type": "integer"
+        },
+        "source_family": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "source_present": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string"
+        },
+        "target_family": {
+          "type": "string"
+        },
+        "was_tail_group": {
+          "type": "boolean"
+        }
+      }
+    },
+    "api.PendingProviderRemapListResponseDTO": {
+      "type": "object",
+      "properties": {
+        "remaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/api.PendingProviderRemapDTO"
+          }
+        },
+        "total": {
+          "type": "integer"
+        }
+      }
+    },
     "api.PlaygroundModelsResponseDTO": {
       "type": "object",
       "properties": {
@@ -19958,6 +20165,26 @@
       "properties": {
         "revision": {
           "type": "integer"
+        }
+      }
+    },
+    "api.ResolvePendingProviderRemapResponseDTO": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "remaining": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string"
         }
       }
     },
@@ -25386,6 +25613,26 @@
           "type": "string"
         },
         "auth_indexes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "api.resolvePendingProviderRemapRequest": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "description": "Action chooses how the operator resolves the pending metadata remap:\n\"reconcile\" runs automatic readback verification; \"apply_shift\" (delete\nintents only) confirms CPA removed the source and atomically shifts local\noverlays while removing the intent; \"discard\" removes the intent without\nshifting local overlays.",
+          "type": "string"
+        },
+        "expected_config_version": {
+          "description": "ExpectedConfigVersion optionally pins CPA's current strong config ETag\nreported by GET /v1/management/providers/pending-remaps (required for\napply_shift and discard when the target family is empty or contains\nindistinguishable siblings).",
+          "type": "string"
+        },
+        "expected_membership_tokens": {
+          "description": "ExpectedMembershipTokens confirms the ordered remaining membership tokens\nin the target family reported by GET /v1/management/providers/pending-remaps\n(required for apply_shift and discard when the target family has\ndistinguishable live credentials; optional for reconcile).",
           "type": "array",
           "items": {
             "type": "string"

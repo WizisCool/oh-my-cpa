@@ -138,6 +138,7 @@ export default {
   'audit.action.provider.reveal_keys': 'Показаны ключи провайдера',
   'audit.action.provider.probe': 'Проверена связность провайдера',
   'audit.action.provider.balance_check': 'Проверены баланс и лимиты провайдера',
+  'audit.action.provider.pending_remap.resolve': 'Обработано отложенное переназначение провайдера',
   'audit.action.auth_file.delete': 'Удалён файл учётных данных',
   'audit.action.auth_file.download': 'Скачан файл учётных данных',
   'audit.action.auth_file.fields_read': 'Прочитаны поля учётных данных',
