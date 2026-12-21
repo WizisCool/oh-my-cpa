@@ -9,12 +9,11 @@
   padding: 0 var(--req-pad-inline);
   height: 40px;
   background: var(--surface);
-  /* The column names are a surface standing over the list, edged like any other. A record keeps its
-     band as it moves down the list, so the first row is either tone; the edge, not a band reserved
-     for that place, is what keeps it from running into the names. */
+  /* The column names are a surface standing over the list, casting a bottom edge and drop shadow
+     over scrolling rows without relying on an outset ring clipped by the stream's flush sides. */
   position: relative;
   z-index: 1;
-  box-shadow: var(--shadow-edge);
+  box-shadow: inset 0 -1px 0 var(--edge-ring), var(--edge-drop);
   font-size: var(--text-caption);
   font-weight: 500;
   color: var(--muted);

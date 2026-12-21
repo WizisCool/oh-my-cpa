@@ -2523,11 +2523,6 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .route-cached-view.is-inactive {
   animation: none;
 }
-/* Defer layout and paint of below-the-fold OMC settings groups until scrolled near the viewport. */
-.omc-settings-group:nth-of-type(n + 3) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto none auto 260px;
-}
 .data-table,
 .responsive-list {
   animation: content-arrive var(--motion-base) var(--ease-out) backwards;

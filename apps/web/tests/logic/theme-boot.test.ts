@@ -1334,6 +1334,91 @@ test('foldable panels, Collapse variants, and payload builder do not clip edge s
   assert.doesNotMatch(toastItemsRule, /\b--shadow-edge\b/);
 });
 
+/*
+ * Paint containment (`content-visibility: auto`, `contain: paint|strict|content`) clips all
+ * descendant painting strictly to the element's padding-box, silently slicing off the outset 1px
+ * `--shadow-edge` / `--shadow-selected` / `--shadow-focus` rings of any child card flush with its
+ * edges (the exact failure mode that repeatedly clipped `.omc-settings-card` and
+ * `.provider-list-panel`). Every stylesheet rule activating paint containment is therefore gated
+ * behind an explicit leaf-surface allowlist and paired with the runtime `auditShadowClipping`
+ * browser check.
+ */
+const ALLOWED_PAINT_CONTAINMENT = new Set([
+  // Sidebar rail; `.app-body` carries `isolation: isolate` so the panel's leading ring paints above it.
+  'index.css :: .app-sider',
+  // Virtualized request stream viewport inside `.request-stream`; rows paint flat zebra bands.
+  'features/usage/components/RequestVirtualList.css :: .request-list',
+  // Leaf `<EntityCard>` surfaces below the initial fold; each owns its own box-shadow with 12–14px inner padding.
+  'features/oauth/CredentialCards.module.css :: .card:is(.cards *):nth-child(n + 7)',
+]);
+
+function findPaintContainmentSelectors(css: string): string[] {
+  const hits: string[] = [];
+  for (const [, selectors, body] of css.matchAll(/(?<=^|[{}])\s*([^{}@]+?)\s*\{([^{}]*)\}/g)) {
+    const hasAutoVisibility = /\bcontent-visibility\s*:\s*auto\b/.test(body ?? '');
+    const hasPaintContain = /\bcontain\s*:\s*[^;]*\b(?:paint|strict|content)\b/.test(body ?? '');
+    if (!hasAutoVisibility && !hasPaintContain) continue;
+    hits.push((selectors ?? '').trim().replace(/\s+/g, ' '));
+  }
+  return hits;
+}
+
+test('paint containment and scrollable card containers never clip descendant outset shadows', () => {
+  // Verify the CSS scanner detects every paint-containment spelling and ignores layout/style-only containment.
+  assert.deepEqual(
+    findPaintContainmentSelectors(`
+      .wrapper { content-visibility: auto; contain-intrinsic-size: auto 260px; }
+      .painted { contain: layout style paint; }
+      .strict { contain: strict; }
+      .content { contain: content; }
+      .safe-layout { contain: layout style; }
+      .safe-size { contain: layout style size; }
+      .hidden-route { content-visibility: hidden; }
+    `),
+    ['.wrapper', '.painted', '.strict', '.content'],
+  );
+
+  const unexpected: string[] = [];
+  for (const entry of getSourceEntries().filter((candidate) => candidate.isCss)) {
+    const normalizedPath = entry.relative.split(path.sep).join('/');
+    for (const selector of findPaintContainmentSelectors(strippedSource(entry))) {
+      const key = `${normalizedPath} :: ${selector}`;
+      if (!ALLOWED_PAINT_CONTAINMENT.has(key)) unexpected.push(key);
+    }
+  }
+  assert.deepEqual(
+    unexpected,
+    [],
+    `Unexpected paint containment (clips descendant outset --shadow-* rings): ${unexpected.join(', ')}`,
+  );
+
+  // Regression guards for fixed wrapper and scrollable-card shadow clipping sites.
+  const indexCss = readStrippedSource('index.css');
+  const dashboardCss = readStrippedSource('features/dashboard/components/dashboard.css');
+  const agentCss = readStrippedSource('features/agent/AgentPage.module.css');
+  const insightsCss = readStrippedSource('features/insights/insights.module.css');
+  const iconLibraryCss = readStrippedSource('shared/components/CustomIconLibrary.module.css');
+  const requestListCss = readStrippedSource('features/usage/components/RequestList.css');
+
+  assert.doesNotMatch(indexCss, /\.omc-settings-group[^{]*\{[^}]*(?:content-visibility:\s*auto|contain:\s*[^;]*\b(?:paint|strict|content)\b)/);
+  assert.doesNotMatch(dashboardCss, /\.(?:dashboard-providers-section|heatmap-panel|credential-quota-panel)[^{]*\{[^}]*(?:content-visibility:\s*auto|contain:\s*[^;]*\b(?:paint|strict|content)\b)/);
+
+  const questionBodyRule = agentCss.match(/\.question-body\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(questionBodyRule, /\boverflow-y:\s*auto\s*;/);
+  assert.match(questionBodyRule, /\bpadding:\s*[^;]*var\(--question-bleed\)/);
+
+  const rankingExpandedRule = insightsCss.match(/\.ranking-list-expanded\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(rankingExpandedRule, /\boverflow-y:\s*auto\s*;/);
+  assert.match(rankingExpandedRule, /\bpadding:\s*[1-9]\d*px\s+[1-9]\d*px\s+[1-9]\d*px\s*;/);
+
+  const iconEditorBodyRule = iconLibraryCss.match(/\.editor-body\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(iconEditorBodyRule, /\boverflow-y:\s*auto\s*;/);
+  assert.match(iconEditorBodyRule, /\bpadding:\s*[1-9]\d*px\s+[1-9]\d*px\s+[1-9]\d*px\s*;/);
+
+  const requestHeaderRule = requestListCss.match(/\.request-table-header\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(requestHeaderRule, /\bbox-shadow:\s*inset 0 -1px 0 var\(--edge-ring\),\s*var\(--edge-drop\)\s*;/);
+});
+
 test('no retired input-wrapper slot selectors remain and alignment invariants hold', () => {
   const retiredInputWrapper: string[] = [];
   for (const entry of getSourceEntries()) {

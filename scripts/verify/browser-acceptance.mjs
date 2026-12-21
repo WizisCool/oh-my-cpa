@@ -31,6 +31,7 @@ import { runApiConnectionsAcceptance } from '../acceptance/api-connections.mjs';
 import { runMcpAcceptance } from '../acceptance/mcp.mjs';
 import { runTooltipHoverAcceptance } from '../acceptance/tooltip-hover.mjs';
 import { auditGlyphAlignment } from '../acceptance/glyph-alignment.mjs';
+import { auditShadowClipping } from '../acceptance/shadow-clipping.mjs';
 import { auditNativePluginHostResponse, isNativePluginHostResponse, settleNativeResponseAudits, runPluginHostedPageAcceptance } from '../acceptance/plugin-host.mjs';
 import { createFakeRankingServer, runRankingAcceptance } from '../acceptance/ranking.mjs';
 
@@ -238,6 +239,10 @@ async function auditOneRoute(targetPage, responseAudit, [route, selector, option
   check(`${route} keeps glyph labels cap-band aligned without clipping`,
     alignmentViolations.length === 0,
     alignmentViolations.slice(0, 5).join('; '));
+  const shadowClipViolations = await auditShadowClipping(targetPage);
+  check(`${route} keeps outset edge shadows unclipped`,
+    shadowClipViolations.length === 0,
+    shadowClipViolations.slice(0, 5).join('; '));
   const strictSecrets = [FAKE_CPA_MANAGEMENT_KEY, FAKE_ACCOUNT_SECRET];
   for (const value of strictSecrets) {
     check(`${route} excludes management and OAuth credentials`, !bodyText.includes(value) && !stored.includes(value) && !responseAudit.bodies.some((body) => body.includes(value)));

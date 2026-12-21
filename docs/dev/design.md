@@ -252,7 +252,12 @@ be found at a glance. A semantic state colours the ring in its own tone and keep
 `0 0 0 1px var(--danger), var(--edge-drop)` for an invalid surface, the warning tone for a
 warning. A shape whose rows stack into one card wraps them in a single element that carries the
 shadow, since a drop drawn per row bleeds across the seams. Where a container clips its content
-(the request list slides inside a clipping slot), the ring is drawn inside the clip instead.
+(the request list slides inside a clipping slot), the ring is drawn inside the clip instead. Never
+put paint containment (`content-visibility: auto`, `contain: paint|strict|content`) on a wrapper
+around shadowed cards, and give any scrollable container holding outset-shadowed cards or rows a
+compensating bleed gutter (`margin` + matching `padding`) so its overflow clip never slices off the
+1px edge ring; both `theme-boot.test.ts` and browser acceptance (`auditShadowClipping`) enforce
+this across the console.
 
 A long stream of records (the request list) separates its rows by tone instead of rules: the zebra
 bands described under composition and shared controls. Hundreds of ruled rows read as a ledger of
