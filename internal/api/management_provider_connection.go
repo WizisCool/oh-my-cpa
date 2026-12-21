@@ -2910,6 +2910,7 @@ func editStoredConfigKeyGroup(
 	positions := make(map[int]int, len(liveGroup))
 	rawKeys := make([]map[string]any, 0, max(len(req.Keys), len(liveGroup)))
 	secretRotated := false
+	secretlessAccountRelabeled := false
 
 	if len(req.Keys) == 0 {
 		// Metadata/settings-only save: retain every stored key verbatim.
@@ -2996,6 +2997,10 @@ func editStoredConfigKeyGroup(
 				// source-position accounting.
 				rawKey["api-key"] = ""
 			}
+			if !isNewKey && submittedKey == "" && item.AccountID != nil &&
+				strings.TrimSpace(*item.AccountID) != strings.TrimSpace(liveGroup[source].AccountID) {
+				secretlessAccountRelabeled = true
+			}
 			updateRawKeyAccountID(rawKey, groupAccountID, item.AccountID, isNewKey)
 			updateRawKeyProxyURL(rawKey, groupProxy, item.ProxyURL, isNewKey)
 			if item.Weight != nil {
@@ -3040,7 +3045,7 @@ func editStoredConfigKeyGroup(
 		}
 		effectiveEntries = append(effectiveEntries, effective)
 	}
-	requiresConfirmation := len(positions) < len(liveGroup) || secretRotated
+	requiresConfirmation := len(positions) < len(liveGroup) || secretRotated || secretlessAccountRelabeled
 	return nextGroup, effectiveEntries, positions, requiresConfirmation, nil
 }
 

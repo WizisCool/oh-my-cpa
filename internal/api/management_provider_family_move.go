@@ -370,6 +370,13 @@ func (h *Handler) convertStoredGroupMove(
 	if err != nil {
 		return management.ProviderFamilyEntry{}, err
 	}
+	for _, item := range resolved {
+		if item.sourceIndex >= 0 && strings.TrimSpace(item.entry.APIKey) == "" && item.entry.AccountID != nil &&
+			strings.TrimSpace(*item.entry.AccountID) != strings.TrimSpace(liveGroup[item.sourceIndex].AccountID) {
+			requiresConfirmation = true
+			break
+		}
+	}
 	if requiresConfirmation {
 		if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, true); err != nil {
 			return management.ProviderFamilyEntry{}, err
@@ -864,9 +871,12 @@ func (h *Handler) convertCompatibilityToConfigGroupMove(
 	}
 
 	originalAPIKeys := make([]string, 0, len(provider.APIKeyEntries)+len(provider.LegacyAPIKeys))
+	originalEffectiveAccounts := make([]string, 0, len(provider.APIKeyEntries)+len(provider.LegacyAPIKeys))
 	originalRawKeys := make([]map[string]any, 0, len(provider.APIKeyEntries)+len(provider.LegacyAPIKeys))
+	storedProviderAccount := strings.TrimSpace(provider.AccountID)
 	for _, k := range provider.APIKeyEntries {
 		originalAPIKeys = append(originalAPIKeys, k.APIKey)
+		originalEffectiveAccounts = append(originalEffectiveAccounts, firstNonEmpty(strings.TrimSpace(k.AccountID), storedProviderAccount))
 		wire, err := management.WireObject(k)
 		if err != nil {
 			return management.ProviderFamilyEntry{}, err
@@ -875,6 +885,7 @@ func (h *Handler) convertCompatibilityToConfigGroupMove(
 	}
 	for _, k := range provider.LegacyAPIKeys {
 		originalAPIKeys = append(originalAPIKeys, k)
+		originalEffectiveAccounts = append(originalEffectiveAccounts, storedProviderAccount)
 		originalRawKeys = append(originalRawKeys, map[string]any{"api-key": k})
 	}
 
@@ -906,6 +917,13 @@ func (h *Handler) convertCompatibilityToConfigGroupMove(
 	resolved, requiresConfirmation, err := resolveMoveKeys(effectiveReq, originalAPIKeys)
 	if err != nil {
 		return management.ProviderFamilyEntry{}, err
+	}
+	for _, item := range resolved {
+		if item.sourceIndex >= 0 && strings.TrimSpace(item.entry.APIKey) == "" && item.entry.AccountID != nil &&
+			strings.TrimSpace(*item.entry.AccountID) != originalEffectiveAccounts[item.sourceIndex] {
+			requiresConfirmation = true
+			break
+		}
 	}
 	if requiresConfirmation {
 		if err := verifyConnectionMembership(actualTokens, "", req.ExpectedAuthIndexes, true); err != nil {

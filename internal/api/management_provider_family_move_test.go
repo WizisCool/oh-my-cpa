@@ -1985,4 +1985,107 @@ func TestProviderProtocolMovePreservesAccountIDs(t *testing.T) {
 			t.Fatalf("unconfirmed legacy native rotation copied account-id: %#v", moved[0])
 		}
 	})
+
+	t.Run("grouped_moves_require_membership_confirmation_for_secretless_account_id_relabel", func(t *testing.T) {
+		assertStaleMoveRefusal := func(label string, resp *http.Response, payload []byte) {
+			t.Helper()
+			if resp.StatusCode != http.StatusConflict {
+				t.Fatalf("%s = %d %s, want 409", label, resp.StatusCode, payload)
+			}
+			var errBody struct {
+				Error string `json:"error"`
+				Code  string `json:"code"`
+			}
+			if err := json.Unmarshal(payload, &errBody); err != nil {
+				t.Fatalf("%s decode refusal %q: %v", label, payload, err)
+			}
+			if errBody.Code != providerStaleIdentityCode || strings.TrimSpace(errBody.Error) == "" {
+				t.Fatalf("%s refusal body = %+v, want code=%q and nonempty error", label, errBody, providerStaleIdentityCode)
+			}
+		}
+
+		// 1. Native -> native grouped move with blank api_key and changed account_id without membership tokens -> 409.
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.codexProviders = nil
+		fixture.state.oaiProviders = nil
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"claude": {{
+				"name":     "cl-grp",
+				"base-url": "https://relay.example.test/v1",
+				"keys":     []any{map[string]any{"api-key": "sk-cl-g1", "account-id": "acct-orig"}},
+			}},
+		}
+		fixture.state.claudeProviders = flattenGroups("claude", fixture.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "sk-cl-g1", "auth-index": "cl-g1-ax"},
+		})
+		fixture.state.mu.Unlock()
+
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/claude-0?connection=true", `{
+			"family":"codex",
+			"name":"Moved Codex",
+			"base_url":"https://relay.example.test/v1",
+			"keys":[{"source_index":0,"api_key":"","account_id":"acct-changed"}]
+		}`)
+		assertStaleMoveRefusal("native->native unconfirmed secretless relabel", resp, payload)
+
+		// 2. Native -> compatibility grouped move with blank api_key and changed account_id without membership tokens -> 409.
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/claude-0?connection=true", `{
+			"family":"openai-compatibility",
+			"name":"Moved Compat",
+			"base_url":"https://relay.example.test/v1",
+			"keys":[{"source_index":0,"api_key":"","account_id":"acct-changed"}]
+		}`)
+		assertStaleMoveRefusal("native->compat unconfirmed secretless relabel", resp, payload)
+
+		// Confirmed native -> compatibility move with expected_auth_indexes succeeds.
+		resp, payload = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/claude-0?connection=true", `{
+			"family":"openai-compatibility",
+			"name":"Moved Compat",
+			"expected_auth_indexes":["cl-g1-ax"],
+			"base_url":"https://relay.example.test/v1",
+			"keys":[{"source_index":0,"api_key":"","account_id":"acct-changed"}]
+		}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("confirmed native->compat secretless relabel = %d %s", resp.StatusCode, payload)
+		}
+
+		// 3. Compatibility -> native grouped move with blank api_key and changed account_id without membership tokens -> 409.
+		fixture2 := newProviderTestFixture(t)
+		fixture2.state.mu.Lock()
+		fixture2.state.claudeProviders = nil
+		fixture2.state.storedGroups = map[string][]map[string]any{
+			openAICompatibilityFamily: {{
+				"name":       "compat-grp",
+				"base-url":   "https://relay.example.test/v1",
+				"account-id": "org-default",
+				"keys":       []any{map[string]any{"api-key": "sk-oa-g1"}},
+			}},
+		}
+		fixture2.state.oaiProviders = flattenGroups(openAICompatibilityFamily, fixture2.state.storedGroups[openAICompatibilityFamily], []map[string]any{
+			{"name": "compat-grp", "api-key-entries": []map[string]any{{"api-key": "sk-oa-g1", "auth-index": "oa-g1-ax"}}},
+		})
+		fixture2.state.mu.Unlock()
+
+		resp, payload = doJSON(t, fixture2.client, http.MethodPut, fixture2.baseURL+providersEndpoint+"/openai-compat-0?connection=true", `{
+			"family":"claude",
+			"name":"Moved Claude",
+			"expected_name":"compat-grp",
+			"base_url":"https://relay.example.test/v1",
+			"keys":[{"source_index":0,"api_key":"","account_id":"acct-changed"}]
+		}`)
+		assertStaleMoveRefusal("compat->native unconfirmed secretless relabel", resp, payload)
+
+		// Unchanged effective label without membership tokens succeeds.
+		resp, payload = doJSON(t, fixture2.client, http.MethodPut, fixture2.baseURL+providersEndpoint+"/openai-compat-0?connection=true", `{
+			"family":"claude",
+			"name":"Moved Claude",
+			"expected_name":"compat-grp",
+			"base_url":"https://relay.example.test/v1",
+			"keys":[{"source_index":0,"api_key":"","account_id":"org-default"}]
+		}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("compat->native unchanged secretless label = %d %s", resp.StatusCode, payload)
+		}
+	})
 }

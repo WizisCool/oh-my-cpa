@@ -1801,6 +1801,7 @@ func projectProviderItemsFromRaw(
 				authIndex:     k.AuthIndex,
 				liveAuthIndex: k.AuthIndex,
 				apiKey:        k.APIKey,
+				accountID:     k.AccountID,
 				proxyURL:      k.ProxyURL,
 				weight:        k.Weight,
 			})

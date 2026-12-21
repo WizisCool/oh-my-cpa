@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 )
 
 // TestConcurrentProviderTogglesDoNotLoseAWrite is the regression for a lost
@@ -954,4 +957,147 @@ func TestCompatSingleKeyRotationPreservesAccountIDWithoutCopyingMultiKey(t *test
 		"keys":[{"api_key":"","account_id":"acct-cl-relabel"}]
 	}`)
 	assertStaleIdentityRefusal("unconfirmed positional native account-id relabel", resp, payload)
+
+	// 8. Native connection (?connection=true) secretless positional account-id relabels require
+	// membership confirmation (both explicit source_index and implicit sole-key fallback), while
+	// unchanged labels and confirmed relabels succeed.
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups["claude"] = []map[string]any{
+		{
+			"name":     "claude-conn-relabel",
+			"base-url": "https://relay.example.test/v1",
+			"keys": []any{
+				map[string]any{"api-key": "sk-cl-conn-1", "account-id": "acct-before"},
+			},
+		},
+	}
+	fixture.state.claudeProviders = flattenGroups("claude", fixture.state.storedGroups["claude"], []map[string]any{
+		{"api-key": "sk-cl-conn-1", "auth-index": "cl-conn-ax-1"},
+	})
+	fixture.state.mu.Unlock()
+
+	// Explicit source_index + blank api_key + changed account_id without membership tokens -> 409.
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/claude-0?connection=true", `{
+		"family":"claude",
+		"name":"claude-conn-relabel",
+		"base_url":"https://relay.example.test/v1",
+		"keys":[{"source_index":0,"api_key":"","account_id":"acct-after"}]
+	}`)
+	assertStaleIdentityRefusal("unconfirmed native connection source_index account-id relabel", resp, payload)
+
+	// Implicit sole-key fallback (no source_index) + blank api_key + changed account_id -> 409.
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/claude-0?connection=true", `{
+		"family":"claude",
+		"name":"claude-conn-relabel",
+		"base_url":"https://relay.example.test/v1",
+		"keys":[{"api_key":"","account_id":"acct-after"}]
+	}`)
+	assertStaleIdentityRefusal("unconfirmed native connection sole-key account-id relabel", resp, payload)
+
+	// Unchanged label without membership tokens succeeds.
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/claude-0?connection=true", `{
+		"family":"claude",
+		"name":"claude-conn-relabel",
+		"base_url":"https://relay.example.test/v1",
+		"keys":[{"source_index":0,"api_key":"","account_id":"acct-before"}]
+	}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unchanged native connection account-id save = %d %s", resp.StatusCode, payload)
+	}
+
+	// Confirmed relabel with expected_auth_indexes succeeds.
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/claude-0?connection=true", `{
+		"family":"claude",
+		"name":"claude-conn-relabel",
+		"expected_auth_indexes":["cl-conn-ax-1"],
+		"base_url":"https://relay.example.test/v1",
+		"keys":[{"source_index":0,"api_key":"","account_id":"acct-after"}]
+	}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("confirmed native connection account-id relabel = %d %s", resp.StatusCode, payload)
+	}
+
+	// 9. Routing credential identity token stays invariant to account-id changes.
+	tokNoAcct := fixture.handler.routingCompatKeyToken("Solo Relay", management.APIKeyEntry{APIKey: "sk-route-1"})
+	tokWithAcct := fixture.handler.routingCompatKeyToken("Solo Relay", management.APIKeyEntry{APIKey: "sk-route-1", AccountID: "acct-route-a"})
+	if tokNoAcct == "" || tokNoAcct != tokWithAcct {
+		t.Fatalf("routingCompatKeyToken changed with account-id: %q vs %q", tokNoAcct, tokWithAcct)
+	}
+}
+
+func TestStateCoordinatorDisabledCompatAccountIDMembershipTokenRoundTrip(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders = []map[string]any{
+		{
+			"name":       "disabled-acct-relay",
+			"base-url":   "https://disabled.example.test/v1",
+			"disabled":   true,
+			"account-id": "org-default",
+			"api-key-entries": []map[string]any{
+				{"api-key": "sk-disabled-1", "account-id": "acct-disabled-a"},
+				{"api-key": "sk-disabled-2"},
+			},
+		},
+	}
+	fixture.state.mu.Unlock()
+
+	if err := fixture.handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+		RefreshInterval: time.Hour,
+	}); err != nil {
+		t.Fatalf("EnableStateCoordinator failed: %v", err)
+	}
+	t.Cleanup(func() { fixture.handler.CloseStateCoordinator(context.Background()) })
+
+	providersURL := fixture.baseURL + "/omc/api/v1/management/providers"
+	listResp, listBody := getJSON(t, fixture.client, providersURL+"?connection=true")
+	if listResp.StatusCode != http.StatusOK {
+		t.Fatalf("coordinator list = %d %s", listResp.StatusCode, listBody)
+	}
+	var list ManagementProviderListResponseDTO
+	if err := json.Unmarshal(listBody, &list); err != nil {
+		t.Fatal(err)
+	}
+	var item *ProviderItemDTO
+	for i := range list.Providers {
+		if list.Providers[i].ID == "openai-compat-0" {
+			item = &list.Providers[i]
+			break
+		}
+	}
+	if item == nil || len(item.MembershipTokens) != 2 ||
+		!strings.HasPrefix(item.MembershipTokens[0], "hmac:") ||
+		!strings.HasPrefix(item.MembershipTokens[1], "hmac:") {
+		t.Fatalf("coordinator disabled compat item = %+v, want 2 hmac membership tokens", item)
+	}
+
+	// Saving the disabled connection back with the coordinator-projected membership tokens must succeed
+	// for both per-key override and inheriting keys.
+	resp, payload := doJSON(t, fixture.client, http.MethodPut, providersURL+"/openai-compat-0?connection=true", fmt.Sprintf(`{
+		"family":"openai-compatibility",
+		"name":"disabled-acct-relay",
+		"expected_name":"disabled-acct-relay",
+		"expected_auth_indexes":[%q,%q],
+		"base_url":"https://disabled.example.test/v1",
+		"disabled":true,
+		"keys":[
+			{"source_index":0,"api_key":""},
+			{"source_index":1,"api_key":""}
+		]
+	}`, item.MembershipTokens[0], item.MembershipTokens[1]))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("save disabled compat with coordinator membership token = %d %s", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	savedKeys := anyList(fixture.state.oaiProviders[0]["api-key-entries"])
+	fixture.state.mu.Unlock()
+	savedKey0 := savedKeys[0].(map[string]any)
+	savedKey1 := savedKeys[1].(map[string]any)
+	if savedKey0["account-id"] != "acct-disabled-a" {
+		t.Fatalf("saved disabled compat key 0 = %#v, want account-id=acct-disabled-a", savedKey0)
+	}
+	if got, exists := savedKey1["account-id"]; exists && got != "" {
+		t.Fatalf("saved disabled compat inheriting key 1 = %#v, want omitted account-id", savedKey1)
+	}
 }
