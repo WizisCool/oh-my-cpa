@@ -325,7 +325,7 @@ export default {
   "events.export_failed": "Eksport gagal",
   "events.export_truncated": "{total} permintaan dipilih; imej memuatkan {n} yang terbaharu.",
   "events.export_provider_unresolved": "Nama penyedia belum disahkan: senarai penyedia tidak dapat dibaca, jadi eksport akan menggunakan label yang direkodkan CPA. Cuba baca semula, atau sembunyikan lajur penyedia.",
-  "events.export_detail_account": "Nama akaun OAuth",
+  "events.export_detail_account": "Nama akaun OAuth & ID akaun",
   "events.export_detail_keys": "Kunci",
   "events.export_detail_request_id": "ID permintaan",
   "events.export_mask_columns": "Sembunyikan seluruh lajur",

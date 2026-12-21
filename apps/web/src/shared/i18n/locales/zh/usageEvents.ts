@@ -322,7 +322,7 @@ export default {
   'events.export_failed': '导出失败',
   'events.export_truncated': '已选 {total} 条，图片只包含最新的 {n} 条。',
   'events.export_provider_unresolved': '提供商名称尚未确认：未能读取提供商列表，导出将使用 CPA 记录的标签。请重试读取，或隐藏提供商列。',
-  'events.export_detail_account': 'OAuth 凭据名',
+  'events.export_detail_account': 'OAuth 凭据名与账户 ID',
   'events.export_detail_keys': '密钥',
   'events.export_detail_request_id': '请求 ID',
   'events.export_mask_columns': '整列脱敏',

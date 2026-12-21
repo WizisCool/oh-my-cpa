@@ -1031,10 +1031,11 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
     expect(within(rows[0]).getByTestId('request-account-id').textContent).toBe('team-prod');
     expect(within(rows[1]).queryByTestId('request-account-id')).toBeNull();
 
-    // Open detail drawer on the v8.1.34+ record -> Account ID appears in overview route badge and Raw fields.
+    // Open detail drawer on the v8.1.34+ record -> Account ID appears in overview route badge (with accessible tooltip label) and Raw fields.
     fireEvent.click(rows[0]);
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(within(dialog).getByText('team-prod')).toBeTruthy());
+    await waitFor(() => expect(dialog.querySelector<HTMLElement>('.req-route-badge[aria-label="Account ID: team-prod"]')).not.toBeNull());
+    expect(dialog.querySelector<HTMLElement>('.req-route-badge[aria-label="Account ID: team-prod"]')?.getAttribute('tabindex')).toBe('0');
     fireEvent.click(within(dialog).getByRole('tab', { name: 'Raw fields' }));
     expect(await within(dialog).findByText('Account ID')).toBeTruthy();
 

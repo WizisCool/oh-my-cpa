@@ -574,3 +574,78 @@ func TestProviderAccountIDDistinguishesSiblingGroupsOnRenameAndToggle(t *testing
 		t.Fatalf("sibling group B was not disabled: group=%#v live=%#v", groupB, liveB)
 	}
 }
+
+func TestCompatSingleKeyRotationPreservesAccountIDWithoutCopyingMultiKey(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders = []map[string]any{
+		{
+			"name":       "solo-relay",
+			"base-url":   "https://solo.example.test/v1",
+			"account-id": "org-default",
+			"api-key-entries": []map[string]any{
+				{"api-key": "sk-solo-old", "auth-index": "solo-ax-1", "account-id": "acct-sole-key"},
+			},
+		},
+		{
+			"name":     "multi-relay",
+			"base-url": "https://multi.example.test/v1",
+			"api-key-entries": []map[string]any{
+				{"api-key": "sk-multi-1", "auth-index": "multi-ax-1", "account-id": "acct-first"},
+				{"api-key": "sk-multi-2", "auth-index": "multi-ax-2", "account-id": "acct-second"},
+			},
+		},
+	}
+	fixture.state.mu.Unlock()
+	providersURL := fixture.baseURL + "/omc/api/v1/management/providers"
+
+	// 1. Rotating the sole key via top-level api_key preserves its account-id.
+	resp, payload := doJSON(t, fixture.client, http.MethodPut, providersURL+"/openai-compat-0?connection=true", `{
+		"family":"openai-compatibility",
+		"name":"Solo Relay",
+		"expected_name":"solo-relay",
+		"expected_auth_indexes":["solo-ax-1"],
+		"base_url":"https://solo.example.test/v1",
+		"api_key":"sk-solo-rotated"
+	}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("single-key rotation = %d %s", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	soloEntries := anyList(fixture.state.oaiProviders[0]["api-key-entries"])
+	fixture.state.mu.Unlock()
+	if len(soloEntries) != 1 {
+		t.Fatalf("solo rotated keys = %#v, want 1 entry", soloEntries)
+	}
+	soloFirst := soloEntries[0].(map[string]any)
+	if soloFirst["api-key"] != "sk-solo-rotated" || soloFirst["account-id"] != "acct-sole-key" {
+		t.Fatalf("solo rotated key = %#v, want api-key=sk-solo-rotated account-id=acct-sole-key", soloFirst)
+	}
+
+	// 2. Replacing a multi-key compat provider via top-level api_key does not copy another key's account-id.
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/openai-compat-1?connection=true", `{
+		"family":"openai-compatibility",
+		"name":"Multi Relay",
+		"expected_name":"multi-relay",
+		"expected_auth_indexes":["multi-ax-1","multi-ax-2"],
+		"base_url":"https://multi.example.test/v1",
+		"api_key":"sk-multi-replacement"
+	}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("multi-key replacement = %d %s", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	multiEntries := anyList(fixture.state.oaiProviders[1]["api-key-entries"])
+	fixture.state.mu.Unlock()
+	if len(multiEntries) != 1 {
+		t.Fatalf("multi replaced keys = %#v, want 1 entry", multiEntries)
+	}
+	multiFirst := multiEntries[0].(map[string]any)
+	if multiFirst["api-key"] != "sk-multi-replacement" {
+		t.Fatalf("multi replaced key = %#v", multiFirst)
+	}
+	if got, ok := multiFirst["account-id"]; ok && got != "" {
+		t.Fatalf("multi-key replacement unexpectedly copied account-id: %#v", multiFirst)
+	}
+}

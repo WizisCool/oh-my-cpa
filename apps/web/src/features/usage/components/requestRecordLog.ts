@@ -201,6 +201,7 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
   const safeCredential = answeringCredential ? maskText(answeringCredential) : undefined;
   const resourceName = nonEmpty(event.resource_name) ? maskText(event.resource_name!) : undefined;
   const source = nonEmpty(event.source) ? maskText(event.source!) : undefined;
+  const accountId = nonEmpty(event.account_id) ? maskText(event.account_id!) : undefined;
   const apiKeyMask = nonEmpty(maskKeyText(event.api_key_mask));
   const caller = nonEmpty(requestGroupName(event));
   const transport = requestTransport(event);
@@ -244,7 +245,7 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
     ...(resourceName ? { resource_name: resourceName } : {}),
     ...(nonEmpty(event.auth_type) ? { auth_type: nonEmpty(event.auth_type) } : {}),
     ...(nonEmpty(event.auth_index) ? { auth_index: nonEmpty(event.auth_index) } : {}),
-    ...(nonEmpty(event.account_id) ? { account_id: nonEmpty(event.account_id) } : {}),
+    ...(accountId ? { account_id: accountId } : {}),
     ...(nonEmpty(event.executor_type) ? { executor_type: nonEmpty(event.executor_type) } : {}),
     ...(source ? { source } : {}),
     ...(providerKeyMask ? { provider_key_mask: providerKeyMask } : {}),

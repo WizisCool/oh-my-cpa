@@ -325,7 +325,7 @@ export default {
   'events.export_failed': 'Экспорт не удался',
   'events.export_truncated': 'Выбрано {total} запросов; изображение содержит последние {n}.',
   'events.export_provider_unresolved': 'Имена провайдеров не подтверждены: список провайдеров не удалось прочитать, поэтому при экспорте будет использована метка, записанная CPA. Повторите чтение или скройте столбец провайдеров.',
-  'events.export_detail_account': 'Имена OAuth аккаунтов',
+  'events.export_detail_account': 'Имена OAuth аккаунтов и ID аккаунтов',
   'events.export_detail_keys': 'Ключи',
   'events.export_detail_request_id': 'ID запросов',
   'events.export_mask_columns': 'Скрывать целые столбцы',

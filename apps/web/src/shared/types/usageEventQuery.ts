@@ -243,8 +243,8 @@ export function rejectedEventParams(params: URLSearchParams): string[] {
       continue;
     }
     // Every other dimension is a literal string, so it is unusable only when it is
-    // longer than any stored value could be.
-    if (raw.trim().length > 256) rejected.push(key);
+    // longer than any stored value could be (counted in Unicode code points to match Go runes).
+    if (Array.from(raw.trim()).length > 256) rejected.push(key);
   }
 
   // A reversed pair is reported once, under the dimension rather than under both

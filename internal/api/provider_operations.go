@@ -355,7 +355,6 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 							break
 						}
 					}
-					nextKeys = []management.APIKeyEntry{singleKey}
 					if len(nextMoves) == 0 {
 						for li, legacyKey := range entry.LegacyAPIKeys {
 							if strings.TrimSpace(legacyKey) == apiKey {
@@ -370,8 +369,10 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 						firstStored, _ := openAICompatibilityKeyEntry(*entry, 0)
 						if strings.TrimSpace(firstStored.APIKey) != apiKey {
 							requiresConfirmation = true
+							singleKey.AccountID = firstStored.AccountID
 						}
 					}
+					nextKeys = []management.APIKeyEntry{singleKey}
 				}
 				if req.isConnection && requiresConfirmation {
 					if err := verifyConnectionMembership(actualTokens, "", req.ExpectedAuthIndexes, true); err != nil {

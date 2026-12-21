@@ -325,7 +325,7 @@ export default {
   'events.export_failed': 'The export failed',
   'events.export_truncated': '{total} requests are selected; the image holds the newest {n}.',
   'events.export_provider_unresolved': 'Provider names are unconfirmed: the provider list could not be read, so the export will name the label CPA recorded. Retry the read, or hide the provider column.',
-  'events.export_detail_account': 'OAuth account names',
+  'events.export_detail_account': 'OAuth accounts & account IDs',
   'events.export_detail_keys': 'Keys',
   'events.export_detail_request_id': 'Request IDs',
   'events.export_mask_columns': 'Redact whole columns',

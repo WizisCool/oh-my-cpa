@@ -863,6 +863,22 @@ test('request sheet, JSON export, and record log handle file-backed API-key plug
     credentials: indexCredentialFiles([]),
   });
   assert.equal(acctRecordLog.routing.account_id, 'team-prod');
+
+  // Email-valued account IDs are masked in diagnostic record logs (JSON and text) just like other identities.
+  const emailAccountEvent = {
+    ...apiKeyWithAccount,
+    account_id: 'billing-ops@corp.example.com',
+  } as UsageEvent;
+  const emailRecordLog = buildRequestRecordLog({
+    detail: { event: emailAccountEvent },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.ok(emailRecordLog.routing.account_id && !emailRecordLog.routing.account_id.includes('billing-ops@corp.example.com'));
+  assert.ok(emailRecordLog.routing.account_id.includes('•••'));
+  const emailRecordText = formatRequestRecordLog(emailRecordLog, (key) => key);
+  assert.ok(!emailRecordText.includes('billing-ops@corp.example.com'));
   assert.equal(
     buildRequestExport({
       rows: [apiKeyWithAccount],

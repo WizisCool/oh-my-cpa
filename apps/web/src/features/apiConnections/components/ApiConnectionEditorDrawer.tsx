@@ -47,6 +47,7 @@ import {
 import { recognizeOfficialProvider } from '../../../shared/types/knownProviders';
 import type { DisableImageGenerationOverride, ProviderBalanceItem } from '../../../shared/types/providers';
 import { ApiConnectionBalanceSection } from './ApiConnectionBalanceSection';
+import { transitionKeysAccountIDForFamily } from './apiConnectionOverview';
 import { Notice } from '../../../shared/components/feedback';
 import { SecretInput } from '../../../shared/components/common/SecretInput';
 import { IconTileButton } from '../../../shared/components/common/IconTileButton';
@@ -427,6 +428,7 @@ export function ApiConnectionEditorDrawer({
                   }}
                   onValueChange={(val) => {
                     if (!val) return;
+                    setFormKeys((prev) => transitionKeysAccountIDForFamily(prev, formFamily, val, formAccountID));
                     setFormFamily(val);
                     modelFetchSeqRef.current += 1;
                     setEndpointModels([]);

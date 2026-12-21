@@ -1944,7 +1944,78 @@ it('edits provider default and per-key account-id with trimming and surfaces acc
     const body = api.writes('/providers/openai-compat-0')[0].body as Record<string, unknown>;
     expect(body.account_id).toBe('org-next');
     expect((body.keys as Record<string, unknown>[])[0].account_id).toBe('acct-k1');
-    expect((body.keys as Record<string, unknown>[])[1].account_id).toBe('org-special');
+    // Untouched key #2 omits account_id so unrelated saves cannot overwrite concurrent updates.
+    expect((body.keys as Record<string, unknown>[])[1].account_id).toBeUndefined();
+  } finally {
+    view.unmount();
+  }
+});
+
+it('omits untouched account IDs on unrelated compatibility edits and preserves inherited account IDs on protocol moves', async () => {
+  const api = installOmcApi();
+  api.on('PUT', '/management/providers/openai-compat-0', () => ({ status: 'ok', family: 'openai-compatibility', id: 'openai-compat-0' }));
+
+  const compatConnection: ProviderItem = {
+    id: 'openai-compat-0',
+    family: 'openai-compatibility',
+    name: 'Org Relay',
+    upstream_name: 'org-relay',
+    protocol: 'OpenAI Chat Completions',
+    base_url: 'https://relay.test/v1',
+    account_id: 'org-default',
+    key_account_ids: ['org-default', 'org-special'],
+    disabled: false,
+    key_configured: true,
+    auth_indexes: ['oa-1', 'oa-2'],
+    membership_tokens: ['oa-1', 'oa-2'],
+    key_entries: [
+      { index: 0, api_key: 'sk-key-one', proxy_url: '', weight: 1 },
+      { index: 1, api_key: 'sk-key-two', account_id: 'org-special', proxy_url: '', weight: 1 },
+    ],
+  };
+
+  function Harness() {
+    const t = useT();
+    const icons = useApiConnectionIconOverrides();
+    const editor = useApiConnectionManagement({ ...icons, t, toast, settleApiConnectionRow: () => {} });
+    return <>
+      <button type="button" onClick={() => editor.handleOpenEdit(compatConnection)}>Open Edit</button>
+      <ApiConnectionEditorDrawer {...editor} familyDisplayNames={{}} />
+    </>;
+  }
+
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  const view = renderWithOmc(<Harness />, { client });
+  try {
+    // 1. Unrelated edit (name only) omits both provider and per-key account_id.
+    fireEvent.click(screen.getByRole('button', { name: 'Open Edit' }));
+    const nameInput = await screen.findByDisplayValue('Org Relay');
+    fireEvent.change(nameInput, { target: { value: 'Org Relay Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.writes('/providers/openai-compat-0')).toHaveLength(1));
+    const unrelatedBody = api.writes('/providers/openai-compat-0')[0].body as Record<string, unknown>;
+    expect('account_id' in unrelatedBody).toBe(false);
+    for (const keyItem of unrelatedBody.keys as Record<string, unknown>[]) {
+      expect('account_id' in keyItem).toBe(false);
+    }
+
+    // 2. Switching protocol compat -> claude materializes inherited default on key #1 and omits
+    // untouched account_id on save so the backend inherits the live provider default.
+    fireEvent.click(screen.getByRole('button', { name: 'Open Edit' }));
+    expect(await screen.findByDisplayValue('Org Relay')).toBeTruthy();
+    const protocolTrigger = document.querySelector<HTMLElement>('[id$="-family"]')!;
+    fireEvent.click(protocolTrigger);
+    fireEvent.click(await screen.findByRole('option', { name: /Anthropic Messages/i }));
+    // Key #1 keeps showing org-default after switching to native.
+    expect(screen.getByTestId('key-account-id-badge-0').textContent).toBe('org-default');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.writes('/providers/openai-compat-0')).toHaveLength(2));
+    const moveBody = api.writes('/providers/openai-compat-0')[1].body as Record<string, unknown>;
+    expect(moveBody.family).toBe('claude');
+    expect('account_id' in moveBody).toBe(false);
+    expect('account_id' in (moveBody.keys as Record<string, unknown>[])[0]).toBe(false);
+    expect('account_id' in (moveBody.keys as Record<string, unknown>[])[1]).toBe(false);
   } finally {
     view.unmount();
   }

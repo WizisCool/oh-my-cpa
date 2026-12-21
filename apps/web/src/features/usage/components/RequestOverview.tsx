@@ -87,6 +87,9 @@ export function RequestOverview({
             badge={!provider.isOAuth && event.account_id?.trim() && credential !== event.account_id.trim()
               ? event.account_id.trim()
               : undefined}
+            badgeTip={!provider.isOAuth && event.account_id?.trim() && credential !== event.account_id.trim()
+              ? t('events.account_id_tip', { account: event.account_id.trim() })
+              : undefined}
           />
         </ol>
       </section>
@@ -97,11 +100,12 @@ export function RequestOverview({
   );
 }
 
-function RouteNode({ icon, label, value, badge, tip }: {
+function RouteNode({ icon, label, value, badge, badgeTip, tip }: {
   icon: React.ReactNode;
   label: string;
   value?: string;
   badge?: string;
+  badgeTip?: string;
   /** The exact value behind a normalised one; without it, a truncated value completes itself. */
   tip?: string;
 }) {
@@ -117,7 +121,15 @@ function RouteNode({ icon, label, value, badge, tip }: {
           <strong className={value ? undefined : 'terminal-muted'} data-tip={tip ?? value} data-tip-overflow={tip ? undefined : ''}>
             {value || t('events.not_captured')}
           </strong>
-          {badge && <Tag size="small" className="req-route-badge">{badge}</Tag>}
+          {badge && (
+            badgeTip ? (
+              <Tooltip title={badgeTip}>
+                <Tag size="small" className="req-route-badge" tabIndex={0} aria-label={badgeTip}>{badge}</Tag>
+              </Tooltip>
+            ) : (
+              <Tag size="small" className="req-route-badge">{badge}</Tag>
+            )
+          )}
         </span>
       </span>
     </li>

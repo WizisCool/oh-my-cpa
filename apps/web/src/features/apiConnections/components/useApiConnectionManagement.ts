@@ -15,6 +15,7 @@ import { isSafeExternalURL } from '../../../shared/utils/externalUrl';
 import { lookupProviderFamily } from '../../../shared/types/providerFamilies';
 import { recognizeOfficialProvider } from '../../../shared/types/knownProviders';
 import { balanceKeyEdit } from './apiConnectionBalances';
+import { resolveKeyAccountIdEdit, resolveProviderAccountIdEdit } from './apiConnectionOverview';
 import { modelsToAdd } from '../../../shared/utils/modelOptions';
 import { isMotionReduced } from '../../../shared/utils/motionPreference';
 import { credentialNameProblem, MAX_CREDENTIAL_NAME_LENGTH } from '../../oauth/credentials/authFileLogic';
@@ -864,6 +865,7 @@ export function useApiConnectionManagement({
           storedIndex: k.index,
           apiKey: k.api_key || '',
           accountId: k.account_id || '',
+          storedAccountId: (k.account_id || '').trim(),
           proxyUrl: k.proxy_url,
           weight: k.weight ?? 1,
           isChanging: false,
@@ -871,11 +873,15 @@ export function useApiConnectionManagement({
       );
       setExpandedKeyIds(new Set());
     } else if (apiConnection.api_key) {
+      const initialKeyAccountId = apiConnection.family === 'openai-compatibility'
+        ? ''
+        : (apiConnection.key_account_ids?.[0] || '');
       setFormKeys([
         {
           id: 'key-edit-0',
           apiKey: apiConnection.api_key,
-          accountId: apiConnection.family === 'openai-compatibility' ? '' : (apiConnection.key_account_ids?.[0] || ''),
+          accountId: initialKeyAccountId,
+          storedAccountId: initialKeyAccountId.trim(),
           weight: 1,
           isChanging: false,
         },
@@ -985,19 +991,35 @@ export function useApiConnectionManagement({
     }
 
     const supportsDisableImageGeneration = family?.behaviorSwitches?.includes('disable_image_generation') ?? false;
-    const keysPayload: SaveProviderKeyItem[] = formKeys.map((k) => ({
-      api_key: k.apiKey || '',
-      account_id: (k.accountId || '').trim(),
-      connection_pool: k.connectionPool ? connectionPoolEdit(k.connectionPool, k.storedConnectionPool) : undefined,
-      disable_image_generation: keyDisableImageGenerationEdit(
-        k.disableImageGeneration,
-        k.storedDisableImageGeneration,
-        supportsDisableImageGeneration,
-      ),
-      proxy_url: k.proxyUrl || '',
-      source_index: k.storedIndex,
-      weight: k.weight,
-    }));
+    const isMovingFromCompatToNative = Boolean(
+      editingApiConnection?.family === 'openai-compatibility' && formFamily !== 'openai-compatibility',
+    );
+    const initialProviderAccountID = editingApiConnection?.family === 'openai-compatibility'
+      ? (editingApiConnection.account_id || '').trim()
+      : '';
+    const isProviderDefaultChanged = Boolean(editingApiConnection)
+      ? formAccountID.trim() !== initialProviderAccountID
+      : formAccountID.trim() !== '';
+    const keysPayload: SaveProviderKeyItem[] = formKeys.map((k) => {
+      const accountIdEdit = resolveKeyAccountIdEdit(k, {
+        isEditing: Boolean(editingApiConnection),
+        isMovingFromCompatToNative,
+        isProviderDefaultChanged,
+      });
+      return {
+        api_key: k.apiKey || '',
+        ...(accountIdEdit !== undefined ? { account_id: accountIdEdit } : {}),
+        connection_pool: k.connectionPool ? connectionPoolEdit(k.connectionPool, k.storedConnectionPool) : undefined,
+        disable_image_generation: keyDisableImageGenerationEdit(
+          k.disableImageGeneration,
+          k.storedDisableImageGeneration,
+          supportsDisableImageGeneration,
+        ),
+        proxy_url: k.proxyUrl || '',
+        source_index: k.storedIndex,
+        weight: k.weight,
+      };
+    });
 
     const supportsModelImage = lookupProviderFamily(formFamily)?.supportsModelImage ?? false;
     const modelsPayload: SaveProviderModelItem[] = formModels
@@ -1024,6 +1046,11 @@ export function useApiConnectionManagement({
     const previousBehavior = isSameFamilyEdit && editingApiConnection
       ? readBehaviorDraft(editingApiConnection)
       : undefined;
+    const providerAccountIdEdit = resolveProviderAccountIdEdit({
+      draftAccountId: formAccountID,
+      targetFamily: formFamily,
+      editingConnection: editingApiConnection,
+    });
     const payload: SaveProviderPayload = {
       family: formFamily,
       connection_pool: connectionPoolEdit(formConnectionPool, editingApiConnection?.connection_pool?.defaults),
@@ -1031,7 +1058,7 @@ export function useApiConnectionManagement({
       expected_auth_indexes: connectionExpectedAuthIndexes(editingApiConnection),
       expected_name: editingApiConnection?.upstream_name || editingApiConnection?.name,
       name: formName.trim() || 'Custom Provider',
-      ...(formFamily === 'openai-compatibility' ? { account_id: formAccountID.trim() } : {}),
+      ...(providerAccountIdEdit !== undefined ? { account_id: providerAccountIdEdit } : {}),
       base_url: formBaseURL.trim(),
       website: formWebsite.trim(),
       balance_key: balanceKeyEdit({

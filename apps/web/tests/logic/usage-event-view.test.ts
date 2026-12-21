@@ -2434,4 +2434,11 @@ test('account_id query params round-trip cleanly and facets validation requires 
   assert.equal(isUsageFacetsResponse({ window: { from: 0, to: 1, bucket_ms: 1 }, facets: completeFacets }), true);
   const { account_ids: _omitted, ...missingAccountIDs } = completeFacets;
   assert.equal(isUsageFacetsResponse({ window: { from: 0, to: 1, bucket_ms: 1 }, facets: missingAccountIDs }), false);
+
+  // Supplementary Unicode code points count as 1 character each (matching Go's 256-rune limit),
+  // not 2 UTF-16 code units.
+  const supplementary129 = '😀'.repeat(129); // 258 UTF-16 code units, 129 Unicode code points
+  const supplementary257 = '😀'.repeat(257);
+  assert.deepEqual(rejectedEventParams(new URLSearchParams([['account_id', supplementary129]])), []);
+  assert.deepEqual(rejectedEventParams(new URLSearchParams([['account_id', supplementary257]])), ['account_id']);
 });

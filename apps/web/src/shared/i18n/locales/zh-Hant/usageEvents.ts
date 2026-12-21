@@ -325,7 +325,7 @@ export default {
   "events.export_failed": "匯出失敗",
   "events.export_truncated": "已選 {total} 筆，圖片只包含最新的 {n} 筆。",
   "events.export_provider_unresolved": "供應商名稱尚未確認：無法讀取供應商列表，匯出將使用 CPA 記錄的標籤。請重試讀取，或隱藏供應商欄。",
-  "events.export_detail_account": "OAuth 憑證名稱",
+  "events.export_detail_account": "OAuth 憑證名稱與帳戶 ID",
   "events.export_detail_keys": "金鑰",
   "events.export_detail_request_id": "請求 ID",
   "events.export_mask_columns": "整欄遮蔽",

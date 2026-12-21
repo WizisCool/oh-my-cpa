@@ -589,6 +589,9 @@ func TestUsageEventsAccountIDFacetFilterAndDetailFallback(t *testing.T) {
 
 	// 3. Detail endpoint includes account_id when present and omits it for pre-v8.1.34 records.
 	resp, payload = getJSON(t, client, baseURL+"/omc/api/v1/usage/events?preset=24h")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list all events status = %d body %s", resp.StatusCode, payload)
+	}
 	var all struct {
 		Items []usageEventResponse `json:"items"`
 	}

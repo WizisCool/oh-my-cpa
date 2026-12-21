@@ -325,7 +325,7 @@ export default {
   'events.export_failed': 'Xuất thất bại',
   'events.export_truncated': 'Đã chọn {total} request, hình ảnh chứa {n} request mới nhất.',
   'events.export_provider_unresolved': 'Tên nhà cung cấp chưa được xác nhận: không đọc được danh sách nhà cung cấp nên bản xuất sẽ dùng nhãn CPA ghi nhận. Thử đọc lại hoặc ẩn cột nhà cung cấp.',
-  'events.export_detail_account': 'Tên tài khoản OAuth',
+  'events.export_detail_account': 'Tên tài khoản OAuth & ID tài khoản',
   'events.export_detail_keys': 'Khóa',
   'events.export_detail_request_id': 'Request ID',
   'events.export_mask_columns': 'Che toàn bộ cột',

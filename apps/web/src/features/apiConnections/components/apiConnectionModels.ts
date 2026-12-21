@@ -31,6 +31,10 @@ export interface FormKeyItem {
   id: string;
   apiKey?: string;
   accountId?: string;
+  /** The trimmed `account-id` stored on this key when the editor opened; undefined for newly added keys. */
+  storedAccountId?: string;
+  /** Provider default materialized into `accountId` when switching off `openai-compatibility`. */
+  inheritedAccountId?: string;
   proxyUrl?: string;
   weight?: number;
   isChanging?: boolean;

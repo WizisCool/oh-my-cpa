@@ -1,4 +1,5 @@
 import type { ProviderItem } from '../../../shared/types/providers';
+import type { FormKeyItem } from './apiConnectionModels';
 import { matchProviderFamily } from '../../../shared/types/providerFamilies';
 import { successRateTone } from '../../../shared/types/usageEventMetrics';
 import { aggregateProviders } from '../../dashboard/components/dashboardProvidersLogic';
@@ -138,6 +139,89 @@ export function apiConnectionKeyAccountItems(
   }
   const summary = apiConnectionAccountIDs(apiConnection);
   return summary.length > 0 ? summary : undefined;
+}
+
+/**
+ * Transitions key drafts when the editor switches between `openai-compatibility` and a native
+ * protocol so keys inheriting the provider default materialize that default on native families
+ * (allowing intentional clearing) and restore blank inheritance if switched back untouched.
+ */
+export function transitionKeysAccountIDForFamily(
+  keys: readonly FormKeyItem[],
+  previousFamily: string,
+  nextFamily: string,
+  providerDefaultAccountID: string,
+): FormKeyItem[] {
+  if (previousFamily === 'openai-compatibility' && nextFamily !== 'openai-compatibility') {
+    const inherited = providerDefaultAccountID.trim();
+    if (!inherited) return [...keys];
+    return keys.map((item) => {
+      if ((item.accountId || '').trim() !== '') return item;
+      return { ...item, accountId: inherited, inheritedAccountId: inherited };
+    });
+  }
+  if (previousFamily !== 'openai-compatibility' && nextFamily === 'openai-compatibility') {
+    return keys.map((item) => {
+      if (item.inheritedAccountId === undefined) return item;
+      const isUntouchedInherited = (item.accountId || '').trim() === item.inheritedAccountId;
+      return {
+        ...item,
+        accountId: isUntouchedInherited ? '' : item.accountId,
+        inheritedAccountId: undefined,
+      };
+    });
+  }
+  return [...keys];
+}
+
+/**
+ * Computes the provider-level `account_id` edit for `openai-compatibility` saves.
+ * Returns `undefined` when untouched on an existing connection so unrelated saves cannot overwrite
+ * a concurrently updated label; returns `""` when an existing label is intentionally cleared.
+ */
+export function resolveProviderAccountIdEdit(options: {
+  draftAccountId: string;
+  targetFamily: string;
+  editingConnection: Pick<ProviderItem, 'family' | 'account_id'> | null;
+}): string | undefined {
+  if (options.targetFamily !== 'openai-compatibility') return undefined;
+  const trimmed = options.draftAccountId.trim();
+  if (!options.editingConnection) {
+    return trimmed || undefined;
+  }
+  const initial = options.editingConnection.family === 'openai-compatibility'
+    ? (options.editingConnection.account_id || '').trim()
+    : '';
+  return trimmed === initial ? undefined : trimmed;
+}
+
+/**
+ * Computes one key's `account_id` edit payload.
+ * Omits untouched values on edits so unrelated saves preserve concurrent updates and compatibility
+ * -> native moves inherit the live provider default unless explicitly overridden or cleared.
+ */
+export function resolveKeyAccountIdEdit(
+  key: Pick<FormKeyItem, 'accountId' | 'storedAccountId' | 'inheritedAccountId'>,
+  options: {
+    isEditing: boolean;
+    isMovingFromCompatToNative: boolean;
+    isProviderDefaultChanged: boolean;
+  },
+): string | undefined {
+  const trimmed = (key.accountId || '').trim();
+  if (!options.isEditing || key.storedAccountId === undefined) {
+    return trimmed || undefined;
+  }
+  if (options.isMovingFromCompatToNative && key.storedAccountId === '') {
+    if (key.inheritedAccountId !== undefined) {
+      if (trimmed === key.inheritedAccountId) {
+        return options.isProviderDefaultChanged ? trimmed : undefined;
+      }
+      return trimmed;
+    }
+    return trimmed === '' ? (options.isProviderDefaultChanged ? '' : undefined) : trimmed;
+  }
+  return trimmed === key.storedAccountId ? undefined : trimmed;
 }
 
 /** The family the protocol filter groups a row under: the registry's id when it resolves. */
