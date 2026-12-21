@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -154,6 +155,8 @@ func (h *Handler) operationsService() *operations.Service {
 			return nil, err
 		}
 		items := h.readProviderItems(ctx, client)
+		h.attachProviderMembershipTokens(items)
+		_ = h.persistSharedAuthIndexes(ctx)
 		result := []operations.Provider{}
 		for _, item := range items {
 			separator := strings.LastIndex(item.ID, "-")
@@ -179,31 +182,56 @@ func (h *Handler) operationsService() *operations.Service {
 					provider.ModelEntries = append(provider.ModelEntries, operations.ProviderModel{Name: model.Name, Alias: model.Alias, OpenAPI: override})
 				}
 			}
-			raw, _ := json.Marshal(item)
-			provider.Revision, _ = h.cipher.Fingerprint("provider-operation", string(raw))
+			provider.Revision, _ = h.providerOperationRevision(item)
 			result = append(result, provider)
 		}
 		return result, nil
 	}
 	service.SetProviderStatus = func(ctx context.Context, input operations.ProviderStatus, revision string) error {
-		provider, err := service.FindProvider(ctx, input.ID)
-		if err != nil {
-			return err
-		}
 		client, err := h.capabilityClient(ctx)
 		if err != nil {
 			return err
 		}
-		req := patchProviderStatusRequest{Family: provider.Family, Index: provider.Index, Disabled: input.IsDisabled, ExpectedAuthIndex: provider.AuthIndex, ExpectedName: provider.UpstreamName, beforeWrite: func(ctx context.Context) error {
-			current, err := service.FindProvider(ctx, input.ID)
-			if err != nil {
-				return err
+		items := h.readProviderItems(ctx, client)
+		h.attachProviderMembershipTokens(items)
+		_ = h.persistSharedAuthIndexes(ctx)
+		var matched *ProviderItemDTO
+		for i := range items {
+			if items[i].ID == input.ID {
+				matched = &items[i]
+				break
 			}
-			if current.Revision != revision {
-				return errors.New("resource_conflict")
-			}
-			return nil
-		}}
+		}
+		if matched == nil {
+			return errors.New("resource_missing")
+		}
+		currentRev, err := h.providerOperationRevision(*matched)
+		if err != nil || currentRev != revision {
+			return errors.New("resource_conflict")
+		}
+		separator := strings.LastIndex(matched.ID, "-")
+		index := 0
+		if separator >= 0 {
+			index, _ = strconv.Atoi(matched.ID[separator+1:])
+		}
+		req := patchProviderStatusRequest{
+			Family:              matched.Family,
+			Index:               index,
+			Disabled:            input.IsDisabled,
+			ExpectedAuthIndex:   matched.AuthIndex,
+			ExpectedAuthIndexes: slices.Clone(matched.MembershipTokens),
+			ExpectedName:        matched.UpstreamName,
+			beforeWrite: func(ctx context.Context) error {
+				current, err := service.FindProvider(ctx, input.ID)
+				if err != nil {
+					return err
+				}
+				if current.Revision != revision {
+					return errors.New("resource_conflict")
+				}
+				return nil
+			},
+		}
 		err = h.writeProviderStatus(ctx, client, req)
 		if err == nil {
 			service.Notify()

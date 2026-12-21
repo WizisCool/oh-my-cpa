@@ -41,10 +41,17 @@ const (
 
 // pendingRemapKeySpec matches one committed credential on readback using only
 // keyed-HMAC fingerprints, so no raw API keys or endpoint credentials are ever
-// stored in SQLite.
+// stored in SQLite. IdentityFingerprint hashes the full normalized routing
+// identity (including prefix, proxy, headers, and connection pool), while
+// MemberIdentityFingerprint hashes the exact runtime-distinguishing member
+// scope (raw trimmed base-url, priority, weight, models) for unchanged delete
+// or resize successors so lagged readback cannot mistake a deleted sibling for
+// its successor even when routing fields match.
 type pendingRemapKeySpec struct {
-	KeyFingerprint      string `json:"key_fingerprint"`
-	EndpointFingerprint string `json:"endpoint_fingerprint,omitempty"`
+	KeyFingerprint            string `json:"key_fingerprint"`
+	EndpointFingerprint       string `json:"endpoint_fingerprint,omitempty"`
+	IdentityFingerprint       string `json:"identity_fingerprint,omitempty"`
+	MemberIdentityFingerprint string `json:"member_identity_fingerprint,omitempty"`
 }
 
 type pendingVertexModelExpectation struct {
@@ -105,36 +112,44 @@ func (p persistedMetadataEdit) toMetadataEdit() providerMetadataEdit {
 type pendingCompatExpectation struct {
 	Name                string                `json:"name"`
 	EndpointFingerprint string                `json:"endpoint_fingerprint,omitempty"`
+	GroupFingerprint    string                `json:"group_fingerprint,omitempty"`
 	Keys                []pendingRemapKeySpec `json:"keys,omitempty"`
 }
 
 type pendingConnectionRemap struct {
-	ID                                string                        `json:"id"`
-	Kind                              pendingRemapKind              `json:"kind"`
-	Committed                         bool                          `json:"committed,omitempty"`
-	BootID                            string                        `json:"boot_id,omitempty"`
-	BaseConfigVersion                 string                        `json:"base_config_version,omitempty"`
-	PreparedAtUnixMS                  int64                         `json:"prepared_at_unix_ms,omitempty"`
-	BeforeGroupFingerprint            string                        `json:"before_group_fingerprint,omitempty"`
-	BeforeSourceGroupFingerprint      string                        `json:"before_source_group_fingerprint,omitempty"`
-	AfterGroupFingerprint             string                        `json:"after_group_fingerprint,omitempty"`
-	SourceFamily                      string                        `json:"source_family,omitempty"`
-	SourceID                          string                        `json:"source_id,omitempty"`
-	SourceCount                       int                           `json:"source_count,omitempty"`
-	TargetFamily                      string                        `json:"target_family"`
-	ExpectedIndex                     int                           `json:"expected_index,omitempty"`
-	OldSize                           int                           `json:"old_size,omitempty"`
-	ExpectedNextKey                   *pendingRemapKeySpec          `json:"expected_next_key,omitempty"`
-	ExpectedNextCompat                *pendingCompatExpectation     `json:"expected_next_compat,omitempty"`
-	WasTailGroup                      bool                          `json:"was_tail_group,omitempty"`
-	ExpectedCompatName                string                        `json:"expected_compat_name,omitempty"`
-	ExpectedCompatEndpointFingerprint string                        `json:"expected_compat_endpoint_fingerprint,omitempty"`
-	ExpectedKeys                      []pendingRemapKeySpec         `json:"expected_keys"`
-	ExpectedVertex                    []pendingVertexKeyExpectation `json:"expected_vertex,omitempty"`
-	IsGroupedMove                     bool                          `json:"is_grouped_move,omitempty"`
-	HasKeyEdits                       bool                          `json:"has_key_edits,omitempty"`
-	Positions                         map[int]int                   `json:"positions,omitempty"`
-	Edit                              persistedMetadataEdit         `json:"edit"`
+	ID                                    string                        `json:"id"`
+	Kind                                  pendingRemapKind              `json:"kind"`
+	Committed                             bool                          `json:"committed,omitempty"`
+	BootID                                string                        `json:"boot_id,omitempty"`
+	BaseConfigVersion                     string                        `json:"base_config_version,omitempty"`
+	PreparedAtUnixMS                      int64                         `json:"prepared_at_unix_ms,omitempty"`
+	BeforeGroupFingerprint                string                        `json:"before_group_fingerprint,omitempty"`
+	BeforeSourceGroupFingerprint          string                        `json:"before_source_group_fingerprint,omitempty"`
+	AfterGroupFingerprint                 string                        `json:"after_group_fingerprint,omitempty"`
+	SourceFamily                          string                        `json:"source_family,omitempty"`
+	SourceID                              string                        `json:"source_id,omitempty"`
+	SourceCount                           int                           `json:"source_count,omitempty"`
+	TargetFamily                          string                        `json:"target_family"`
+	ExpectedIndex                         int                           `json:"expected_index,omitempty"`
+	OldSize                               int                           `json:"old_size,omitempty"`
+	ExpectedFamilyLen                     *int                          `json:"expected_family_len,omitempty"`
+	ExpectedBeforeKeys                    []pendingRemapKeySpec         `json:"expected_before_keys,omitempty"`
+	ExpectedAfterKeys                     []pendingRemapKeySpec         `json:"expected_after_keys,omitempty"`
+	ExpectedBeforeCompat                  []pendingCompatExpectation    `json:"expected_before_compat,omitempty"`
+	ExpectedAfterCompat                   []pendingCompatExpectation    `json:"expected_after_compat,omitempty"`
+	ExpectedNextKey                       *pendingRemapKeySpec          `json:"expected_next_key,omitempty"`
+	ExpectedNextCompat                    *pendingCompatExpectation     `json:"expected_next_compat,omitempty"`
+	WasTailGroup                          bool                          `json:"was_tail_group,omitempty"`
+	RequireManualUncommittedDeleteConfirm bool                          `json:"require_manual_uncommitted_delete_confirm,omitempty"`
+	ExpectedCompatName                    string                        `json:"expected_compat_name,omitempty"`
+	ExpectedCompatEndpointFingerprint     string                        `json:"expected_compat_endpoint_fingerprint,omitempty"`
+	ExpectedCompatGroupFingerprint        string                        `json:"expected_compat_group_fingerprint,omitempty"`
+	ExpectedKeys                          []pendingRemapKeySpec         `json:"expected_keys"`
+	ExpectedVertex                        []pendingVertexKeyExpectation `json:"expected_vertex,omitempty"`
+	IsGroupedMove                         bool                          `json:"is_grouped_move,omitempty"`
+	HasKeyEdits                           bool                          `json:"has_key_edits,omitempty"`
+	Positions                             map[int]int                   `json:"positions,omitempty"`
+	Edit                                  persistedMetadataEdit         `json:"edit"`
 }
 
 func (r pendingConnectionRemap) affectsFamily(family string) bool {
@@ -161,11 +176,39 @@ func providerConnectionError(err error) error {
 	switch {
 	case errors.Is(err, management.ErrProviderNotFound):
 		return newProviderWriteError(http.StatusNotFound, err.Error())
+	case errors.Is(err, management.ErrProviderHiddenDuplicateConflict):
+		return newProviderWriteErrorWithCode(
+			http.StatusConflict,
+			"this credential has a hidden duplicate in CPA's stored configuration; remove the duplicate in config.yaml before making this change",
+			providerHiddenDuplicateConflictCode,
+		)
 	case errors.Is(err, management.ErrProviderSourceConflict):
 		return newProviderWriteErrorWithCode(http.StatusConflict, "the full provider group could not be matched to its stored keys", providerStaleIdentityCode)
 	default:
 		return err
 	}
+}
+
+// providerNativeScopedMemberToken derives one secret-free membership identity
+// token for a native config API-key credential: CPA's live runtime auth_index
+// when present and unique within its family, or a keyed-HMAC fingerprint
+// (binding live auth_index plus exact runtime-distinguishing member scope)
+// when CPA omits a live auth_index or assigns the same auth_index to multiple
+// sibling credentials in the same family.
+func providerNativeScopedMemberToken(cipher security.Fingerprinter, family management.ConfigKeyFamily, liveAuthIndex, memberScope string, disambiguateShared bool) string {
+	trimmedIdx := strings.TrimSpace(liveAuthIndex)
+	if trimmedIdx != "" && !disambiguateShared {
+		return trimmedIdx
+	}
+	if cipher == nil || memberScope == "" {
+		return ""
+	}
+	scope := strings.ToLower(strings.TrimSpace(string(family))) + "\x00" + trimmedIdx + "\x00" + memberScope
+	fp, err := security.Fingerprint(cipher, "provider-native-member-identity", scope)
+	if err != nil || !strings.HasPrefix(fp, "hmac:") {
+		return ""
+	}
+	return fp
 }
 
 // providerNativeMemberToken derives one secret-free membership identity token
@@ -232,6 +275,134 @@ func providerEndpointFingerprint(cipher security.Fingerprinter, family managemen
 		return ""
 	}
 	return fp
+}
+
+func providerNativeIdentityFingerprint(cipher security.Fingerprinter, family management.ConfigKeyFamily, entry management.ConfigAPIKey) string {
+	if cipher == nil {
+		return ""
+	}
+	scope := management.ConfigKeyReadbackScope(family, entry)
+	if scope == "" {
+		return ""
+	}
+	fp, err := security.Fingerprint(cipher, "provider-native-routing-identity", string(family)+"\x00"+scope)
+	if err != nil || !strings.HasPrefix(fp, "hmac:") {
+		return ""
+	}
+	return fp
+}
+
+func providerNativeMemberIdentityFingerprint(cipher security.Fingerprinter, family management.ConfigKeyFamily, entry management.ConfigAPIKey) string {
+	if cipher == nil {
+		return ""
+	}
+	scope := management.ConfigKeyMemberIdentityScope(family, entry)
+	if scope == "" {
+		return ""
+	}
+	fp, err := security.Fingerprint(cipher, "provider-native-member-readback", string(family)+"\x00"+scope)
+	if err != nil || !strings.HasPrefix(fp, "hmac:") {
+		return ""
+	}
+	return fp
+}
+
+func buildPendingRemapKeySpecForNative(cipher security.Fingerprinter, family management.ConfigKeyFamily, entry management.ConfigAPIKey) pendingRemapKeySpec {
+	return pendingRemapKeySpec{
+		KeyFingerprint:      providerKeyFingerprint(cipher, string(family), "", entry.APIKey),
+		EndpointFingerprint: providerEndpointFingerprint(cipher, family, entry.BaseURL),
+		IdentityFingerprint: providerNativeIdentityFingerprint(cipher, family, entry),
+	}
+}
+
+func buildPendingRemapExactKeySpecForNative(cipher security.Fingerprinter, family management.ConfigKeyFamily, entry management.ConfigAPIKey) pendingRemapKeySpec {
+	spec := buildPendingRemapKeySpecForNative(cipher, family, entry)
+	spec.MemberIdentityFingerprint = providerNativeMemberIdentityFingerprint(cipher, family, entry)
+	return spec
+}
+
+func buildPendingRemapExactKeysForNative(cipher security.Fingerprinter, family management.ConfigKeyFamily, entries []management.ConfigAPIKey) []pendingRemapKeySpec {
+	out := make([]pendingRemapKeySpec, len(entries))
+	for i, entry := range entries {
+		out[i] = buildPendingRemapExactKeySpecForNative(cipher, family, entry)
+	}
+	return out
+}
+
+// buildPendingRemapNextKeySpecForNative builds the readback expectation for the
+// immediate successor entry after a grouped edit or delete. It pins the full
+// member fingerprint when either the mutated group or any other surviving entry
+// in the family shares the successor's API key and routing readback scope (e.g.
+// keyless or priority-distinct Claude siblings); otherwise it matches by key,
+// endpoint, and routing identity so an unrelated external priority edit on an
+// otherwise-unique successor cannot stall readback reconciliation.
+func buildPendingRemapNextKeySpecForNative(
+	cipher security.Fingerprinter,
+	family management.ConfigKeyFamily,
+	nextNeighbor management.ConfigAPIKey,
+	groupEntries, otherSurvivors []management.ConfigAPIKey,
+) pendingRemapKeySpec {
+	spec := buildPendingRemapKeySpecForNative(cipher, family, nextNeighbor)
+	nextScope := management.ConfigKeyReadbackScope(family, nextNeighbor)
+	for _, member := range slices.Concat(groupEntries, otherSurvivors) {
+		if strings.TrimSpace(member.APIKey) == strings.TrimSpace(nextNeighbor.APIKey) &&
+			management.ConfigKeyReadbackScope(family, member) == nextScope {
+			spec.MemberIdentityFingerprint = providerNativeMemberIdentityFingerprint(cipher, family, nextNeighbor)
+			break
+		}
+	}
+	return spec
+}
+
+func survivorsExcludingSuccessor(others []management.ConfigAPIKey, successorIdx int) []management.ConfigAPIKey {
+	if successorIdx < 0 || successorIdx >= len(others) {
+		return others
+	}
+	out := make([]management.ConfigAPIKey, 0, len(others)-1)
+	out = append(out, others[:successorIdx]...)
+	out = append(out, others[successorIdx+1:]...)
+	return out
+}
+
+func matchesNativePrefixSpecs(
+	cipher security.Fingerprinter,
+	family management.ConfigKeyFamily,
+	entries []management.ConfigAPIKey,
+	expectedBefore []pendingRemapKeySpec,
+) bool {
+	if len(expectedBefore) == 0 {
+		return true
+	}
+	if len(entries) < len(expectedBefore) {
+		return false
+	}
+	for pos, want := range expectedBefore {
+		if !matchesPendingKeySpec(cipher, family, entries[pos], want) {
+			return false
+		}
+	}
+	return true
+}
+
+func matchesNativeSuffixSpecs(
+	cipher security.Fingerprinter,
+	family management.ConfigKeyFamily,
+	entries []management.ConfigAPIKey,
+	expectedIndex int,
+	expectedAfter []pendingRemapKeySpec,
+) bool {
+	if len(expectedAfter) == 0 {
+		return true
+	}
+	if expectedIndex < 0 || len(entries) < expectedIndex+len(expectedAfter) {
+		return false
+	}
+	for offset, want := range expectedAfter {
+		if !matchesPendingKeySpec(cipher, family, entries[expectedIndex+offset], want) {
+			return false
+		}
+	}
+	return true
 }
 
 func storedConfigKeyGroupFingerprint(cipher security.Fingerprinter, group management.StoredConfigKeyGroup) string {
@@ -349,17 +520,307 @@ func verifyConnectionMembership(actualTokens []string, expectedAuthIndex string,
 	return nil
 }
 
-func (h *Handler) configKeysMemberTokens(family management.ConfigKeyFamily, keys []management.ConfigAPIKey) []string {
+// verifyNativeConnectionMembership verifies connection-mode preconditions for a
+// native config API-key group, binding shared runtime auth_indexes to each
+// credential's complete runtime-distinguishing member scope so concurrent
+// sibling reorders or shifts cannot mutate the wrong group. Whenever any
+// credential in liveGroup shares its runtime auth_index with another sibling
+// (hasSharedAuthIndex), full routing-bound expected_auth_indexes confirmation
+// is required even for edits, toggles, renames, and key-preserving protocol
+// moves. If another visible sibling in the same family has an identical member
+// scope (hasIndistinguishableSibling), neither confirmation tokens nor lagged
+// readback can tell the two groups apart, so the mutation fails closed before
+// touching CPA.
+func verifyNativeConnectionMembership(
+	actualTokens, scopedTokens, liveAuthIndexes []string,
+	hasSharedAuthIndex, hasIndistinguishableSibling bool,
+	expectedAuthIndex string,
+	expectedAuthIndexes []string,
+	requireFullList bool,
+) error {
+	if hasIndistinguishableSibling {
+		return newProviderWriteErrorWithCode(
+			http.StatusConflict,
+			"another visible connection in this family has identical credentials and settings; disambiguate or remove the duplicate in config.yaml before making this change",
+			providerStaleIdentityCode,
+		)
+	}
+	stale := func() error {
+		return newProviderWriteErrorWithCode(
+			http.StatusConflict,
+			"the connection's credentials changed; reload the provider",
+			providerStaleIdentityCode,
+		)
+	}
+	if hasSharedAuthIndex {
+		requireFullList = true
+	}
+	hasFullExpected := len(expectedAuthIndexes) > 0
+	if expected := strings.TrimSpace(expectedAuthIndex); expected != "" {
+		if len(actualTokens) == 0 {
+			return stale()
+		}
+		if hasFullExpected {
+			anchor := ""
+			if len(liveAuthIndexes) > 0 {
+				anchor = strings.TrimSpace(liveAuthIndexes[0])
+			}
+			if anchor == "" {
+				anchor = strings.TrimSpace(actualTokens[0])
+			}
+			if anchor != expected && strings.TrimSpace(actualTokens[0]) != expected {
+				return stale()
+			}
+		} else if strings.TrimSpace(actualTokens[0]) != expected {
+			return stale()
+		}
+	}
+	if !requireFullList && !hasFullExpected {
+		return nil
+	}
+	if len(actualTokens) == 0 {
+		if !hasFullExpected {
+			return nil
+		}
+		return stale()
+	}
+	if !hasFullExpected || len(actualTokens) != len(expectedAuthIndexes) {
+		return stale()
+	}
+	for i, actual := range actualTokens {
+		actualTrimmed := strings.TrimSpace(actual)
+		expectedTrimmed := strings.TrimSpace(expectedAuthIndexes[i])
+		if actualTrimmed == "" || expectedTrimmed == "" {
+			return stale()
+		}
+		if actualTrimmed == expectedTrimmed {
+			continue
+		}
+		// Keep a routing-scoped HMAC token captured while a sibling shared this
+		// auth_index valid for the exact same credential even after the sibling
+		// is removed, while still rejecting any shifted sibling whose routing
+		// scope differs.
+		scopedTrimmed := ""
+		if i < len(scopedTokens) {
+			scopedTrimmed = strings.TrimSpace(scopedTokens[i])
+		}
+		if strings.HasPrefix(expectedTrimmed, "hmac:") && scopedTrimmed != "" && expectedTrimmed == scopedTrimmed {
+			continue
+		}
+		return stale()
+	}
+	return nil
+}
+
+func (h *Handler) loadSharedProviderAuthIndexesOnStartup() {
+	if h == nil {
+		return
+	}
+	_ = h.ensureSharedProviderAuthIndexesLoaded()
+}
+
+func (h *Handler) ensureSharedProviderAuthIndexesLoaded() error {
+	if h == nil {
+		return nil
+	}
+	h.sharedAuthIndexMu.Lock()
+	if h.sharedAuthIndexesLoaded {
+		h.sharedAuthIndexMu.Unlock()
+		return nil
+	}
+	h.sharedAuthIndexMu.Unlock()
+
+	h.sharedAuthIndexPersistMu.Lock()
+	defer h.sharedAuthIndexPersistMu.Unlock()
+
+	h.sharedAuthIndexMu.Lock()
+	if h.sharedAuthIndexesLoaded {
+		h.sharedAuthIndexMu.Unlock()
+		return nil
+	}
+	repo := h.repo
+	h.sharedAuthIndexMu.Unlock()
+
+	var persisted map[string][]string
+	if repo != nil {
+		readCtx, cancel := context.WithTimeout(context.Background(), providerMetadataWriteTimeout)
+		raw, found, err := repo.GetPreference(readCtx, repository.PreferenceSharedProviderAuthIndexes)
+		cancel()
+		if err != nil {
+			if h.logger != nil {
+				h.logger.Warn("failed to restore shared provider auth indexes on startup", "error", err.Error())
+			}
+			return err
+		}
+		if found && strings.TrimSpace(raw) != "" {
+			if err := json.Unmarshal([]byte(raw), &persisted); err != nil {
+				if h.logger != nil {
+					h.logger.Warn("failed to decode shared provider auth indexes on startup", "error", err.Error())
+				}
+				return err
+			}
+		}
+	}
+
+	h.sharedAuthIndexMu.Lock()
+	defer h.sharedAuthIndexMu.Unlock()
+	if h.sharedAuthIndexes == nil && len(persisted) > 0 {
+		h.sharedAuthIndexes = make(map[management.ConfigKeyFamily]map[string]struct{}, len(persisted))
+	}
+	for family, indexes := range persisted {
+		fam := management.ConfigKeyFamily(strings.TrimSpace(family))
+		if fam == "" {
+			continue
+		}
+		set := h.sharedAuthIndexes[fam]
+		if set == nil {
+			set = make(map[string]struct{}, len(indexes))
+			h.sharedAuthIndexes[fam] = set
+		}
+		for _, idx := range indexes {
+			if trimmed := strings.TrimSpace(idx); trimmed != "" {
+				set[trimmed] = struct{}{}
+			}
+		}
+	}
+	h.sharedAuthIndexesLoaded = true
+	return nil
+}
+
+func (h *Handler) recordSharedAuthIndex(family management.ConfigKeyFamily, authIndex string) {
+	trimmed := strings.TrimSpace(authIndex)
+	if h == nil || family == "" || trimmed == "" {
+		return
+	}
+	h.sharedAuthIndexMu.Lock()
+	defer h.sharedAuthIndexMu.Unlock()
+	if h.sharedAuthIndexes == nil {
+		h.sharedAuthIndexes = make(map[management.ConfigKeyFamily]map[string]struct{})
+	}
+	set := h.sharedAuthIndexes[family]
+	if set == nil {
+		set = make(map[string]struct{})
+		h.sharedAuthIndexes[family] = set
+	}
+	if _, exists := set[trimmed]; exists {
+		return
+	}
+	set[trimmed] = struct{}{}
+	h.sharedAuthIndexesGen++
+}
+
+func (h *Handler) wasSharedAuthIndex(family management.ConfigKeyFamily, authIndex string) bool {
+	trimmed := strings.TrimSpace(authIndex)
+	if h == nil || family == "" || trimmed == "" {
+		return false
+	}
+	h.sharedAuthIndexMu.Lock()
+	defer h.sharedAuthIndexMu.Unlock()
+	_, ok := h.sharedAuthIndexes[family][trimmed]
+	return ok
+}
+
+func (h *Handler) persistSharedAuthIndexes(ctx context.Context) error {
+	if h == nil || h.repo == nil || h.cfg.IsDemoMode {
+		return nil
+	}
+	if err := h.ensureSharedProviderAuthIndexesLoaded(); err != nil {
+		return newProviderWriteError(http.StatusInternalServerError, "failed to load shared provider auth index tracking before gateway write")
+	}
+	h.sharedAuthIndexMu.Lock()
+	dirty := h.sharedAuthIndexesGen != h.sharedAuthIndexesPersisted && len(h.sharedAuthIndexes) > 0
+	h.sharedAuthIndexMu.Unlock()
+	if !dirty {
+		return nil
+	}
+	h.sharedAuthIndexPersistMu.Lock()
+	defer h.sharedAuthIndexPersistMu.Unlock()
+
+	h.sharedAuthIndexMu.Lock()
+	gen := h.sharedAuthIndexesGen
+	if gen == h.sharedAuthIndexesPersisted || len(h.sharedAuthIndexes) == 0 {
+		h.sharedAuthIndexMu.Unlock()
+		return nil
+	}
+	snapshot := make(map[string][]string, len(h.sharedAuthIndexes))
+	for fam, set := range h.sharedAuthIndexes {
+		if len(set) == 0 {
+			continue
+		}
+		list := make([]string, 0, len(set))
+		for idx := range set {
+			list = append(list, idx)
+		}
+		slices.Sort(list)
+		snapshot[string(fam)] = list
+	}
+	h.sharedAuthIndexMu.Unlock()
+	encoded, err := json.Marshal(snapshot)
+	if err != nil {
+		return newProviderWriteError(http.StatusInternalServerError, "failed to encode shared provider auth index tracking")
+	}
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), providerMetadataWriteTimeout)
+	err = h.repo.PutPreference(persistCtx, repository.PreferenceSharedProviderAuthIndexes, string(encoded))
+	cancel()
+	if err != nil {
+		return newProviderWriteError(http.StatusInternalServerError, "failed to persist shared provider auth index tracking before gateway write")
+	}
+	h.sharedAuthIndexMu.Lock()
+	if gen > h.sharedAuthIndexesPersisted {
+		h.sharedAuthIndexesPersisted = gen
+	}
+	h.sharedAuthIndexMu.Unlock()
+	return nil
+}
+
+func (h *Handler) configKeysMemberTokens(
+	family management.ConfigKeyFamily,
+	liveGroup, others []management.ConfigAPIKey,
+) (tokens, scopedTokens, liveAuthIndexes []string, hasSharedAuthIndex, hasIndistinguishableSibling bool) {
 	var cipher security.Fingerprinter
 	if h != nil {
 		cipher = h.cipher
 	}
-	tokens := make([]string, len(keys))
-	for i, key := range keys {
-		runtimeView := key.ProviderRuntimeView()
-		tokens[i] = providerNativeMemberToken(cipher, family, key.AuthIndex, key.APIKey, runtimeView.BaseURL)
+	authCounts := make(map[string]int, len(liveGroup)+len(others))
+	otherScopes := make(map[string]struct{}, len(others))
+	for _, entry := range liveGroup {
+		if idx := strings.TrimSpace(entry.AuthIndex); idx != "" {
+			authCounts[idx]++
+		}
 	}
-	return tokens
+	for _, entry := range others {
+		if idx := strings.TrimSpace(entry.AuthIndex); idx != "" {
+			authCounts[idx]++
+		}
+		if otherScope := management.ConfigKeyMemberIdentityScope(family, entry); otherScope != "" {
+			otherScopes[otherScope] = struct{}{}
+		}
+	}
+	for idx, count := range authCounts {
+		if count > 1 {
+			h.recordSharedAuthIndex(family, idx)
+		}
+	}
+	tokens = make([]string, len(liveGroup))
+	scopedTokens = make([]string, len(liveGroup))
+	liveAuthIndexes = make([]string, len(liveGroup))
+	for i, key := range liveGroup {
+		idx := strings.TrimSpace(key.AuthIndex)
+		shared := idx != "" && (authCounts[idx] > 1 || h.wasSharedAuthIndex(family, idx))
+		if shared {
+			hasSharedAuthIndex = true
+		}
+		scope := management.ConfigKeyMemberIdentityScope(family, key)
+		if scope != "" {
+			if _, dup := otherScopes[scope]; dup {
+				hasIndistinguishableSibling = true
+			}
+		}
+		liveAuthIndexes[i] = idx
+		scopedTokens[i] = providerNativeScopedMemberToken(cipher, family, idx, scope, true)
+		tokens[i] = providerNativeScopedMemberToken(cipher, family, idx, scope, shared)
+	}
+	return tokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling
 }
 
 func (h *Handler) openAICompatMemberTokens(entry management.OpenAICompatibility) []string {
@@ -483,8 +944,8 @@ func (h *Handler) updateConfigKeyConnection(
 	var intent pendingConnectionRemap
 
 	err := h.mutateConfigKeyConnection(ctx, client, spec, index, func(liveGroup []management.ConfigAPIKey, storedGroup management.StoredConfigKeyGroup, others []management.ConfigAPIKey, nextNeighbor *management.ConfigAPIKey, baseConfigVersion string) (*management.StoredConfigKeyGroup, error) {
-		actualTokens := h.configKeysMemberTokens(spec.Family, liveGroup)
-		if err := verifyConnectionMembership(actualTokens, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
+		actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling := h.configKeysMemberTokens(spec.Family, liveGroup, others)
+		if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
 			return nil, err
 		}
 		nextGroup, builtEntries, builtPositions, requiresConfirmation, err := editStoredConfigKeyGroup(string(spec.Family), req, liveGroup, storedGroup, models, policy)
@@ -492,7 +953,7 @@ func (h *Handler) updateConfigKeyConnection(
 			return nil, err
 		}
 		if requiresConfirmation {
-			if err := verifyConnectionMembership(actualTokens, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, true); err != nil {
+			if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, true); err != nil {
 				return nil, err
 			}
 			if err := verifyDistinctUnindexedMembers(actualTokens); err != nil {
@@ -502,16 +963,28 @@ func (h *Handler) updateConfigKeyConnection(
 		if err := verifyConfigProviderKeys(spec.Family, others, builtEntries, -1); err != nil {
 			return nil, err
 		}
+		if hasIndistinguishableVisibleSibling(spec.Family, builtEntries, others) {
+			return nil, newProviderWriteErrorWithCode(
+				http.StatusConflict,
+				"this change would make two visible connections in this family identical; disambiguate them before saving",
+				providerStaleIdentityCode,
+			)
+		}
+		if management.GroupWouldRevealHiddenDuplicateTwin(spec.Family, liveGroup, builtEntries) {
+			return nil, providerConnectionError(management.ErrProviderHiddenDuplicateConflict)
+		}
 		if err := h.verifyGroupedBalanceKeyAmbiguityPreserved(ctx, spec.IDPrefix, index, len(liveGroup), len(builtEntries), builtPositions, meta); err != nil {
 			return nil, err
+		}
+		if hasSharedAuthIndex {
+			if err := h.persistSharedAuthIndexes(ctx); err != nil {
+				return nil, err
+			}
 		}
 		var expectedNext *pendingRemapKeySpec
 		wasTailGroup := false
 		if nextNeighbor != nil {
-			specNext := pendingRemapKeySpec{
-				KeyFingerprint:      providerKeyFingerprint(h.cipher, string(spec.Family), "", nextNeighbor.APIKey),
-				EndpointFingerprint: providerEndpointFingerprint(h.cipher, spec.Family, nextNeighbor.BaseURL),
-			}
+			specNext := buildPendingRemapNextKeySpecForNative(h.cipher, spec.Family, *nextNeighbor, slices.Concat(liveGroup, builtEntries), survivorsExcludingSuccessor(others, index))
 			expectedNext = &specNext
 		} else {
 			wasTailGroup = true
@@ -598,35 +1071,92 @@ func (h *Handler) deleteConfigKeyConnection(
 	}
 	var count int
 	var intent pendingConnectionRemap
-	err := h.mutateConfigKeyConnection(ctx, client, spec, index, func(liveGroup []management.ConfigAPIKey, storedGroup management.StoredConfigKeyGroup, _ []management.ConfigAPIKey, nextNeighbor *management.ConfigAPIKey, baseConfigVersion string) (*management.StoredConfigKeyGroup, error) {
-		if err := verifyConnectionMembership(h.configKeysMemberTokens(spec.Family, liveGroup), expectedAuthIndex, expectedAuthIndexes, true); err != nil {
+	err := h.mutateConfigKeyConnection(ctx, client, spec, index, func(liveGroup []management.ConfigAPIKey, storedGroup management.StoredConfigKeyGroup, others []management.ConfigAPIKey, nextNeighbor *management.ConfigAPIKey, baseConfigVersion string) (*management.StoredConfigKeyGroup, error) {
+		actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling := h.configKeysMemberTokens(spec.Family, liveGroup, others)
+		if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, expectedAuthIndex, expectedAuthIndexes, true); err != nil {
 			return nil, err
+		}
+		if management.GroupHasHiddenDuplicateTwin(spec.Family, liveGroup) {
+			return nil, providerConnectionError(management.ErrProviderHiddenDuplicateConflict)
 		}
 		if err := h.snapshotProvidersBeforeDelete(ctx, client); err != nil {
 			return nil, err
 		}
+		if hasSharedAuthIndex {
+			if err := h.persistSharedAuthIndexes(ctx); err != nil {
+				return nil, err
+			}
+		}
 		var expectedNext *pendingRemapKeySpec
 		wasTailGroup := false
 		if nextNeighbor != nil {
-			specNext := pendingRemapKeySpec{
-				KeyFingerprint:      providerKeyFingerprint(h.cipher, string(spec.Family), "", nextNeighbor.APIKey),
-				EndpointFingerprint: providerEndpointFingerprint(h.cipher, spec.Family, nextNeighbor.BaseURL),
-			}
+			specNext := buildPendingRemapNextKeySpecForNative(h.cipher, spec.Family, *nextNeighbor, liveGroup, survivorsExcludingSuccessor(others, index))
 			expectedNext = &specNext
 		} else {
 			wasTailGroup = true
 		}
+		var expectedBefore []pendingRemapKeySpec
+		if index > 0 && index <= len(others) {
+			expectedBefore = make([]pendingRemapKeySpec, index)
+			for pos := 0; pos < index; pos++ {
+				expectedBefore[pos] = buildPendingRemapNextKeySpecForNative(
+					h.cipher,
+					spec.Family,
+					others[pos],
+					liveGroup,
+					survivorsExcludingSuccessor(others, pos),
+				)
+			}
+		}
+		var expectedAfter []pendingRemapKeySpec
+		if index >= 0 && index < len(others) {
+			expectedAfter = make([]pendingRemapKeySpec, len(others)-index)
+			for pos := index; pos < len(others); pos++ {
+				expectedAfter[pos-index] = buildPendingRemapNextKeySpecForNative(
+					h.cipher,
+					spec.Family,
+					others[pos],
+					liveGroup,
+					survivorsExcludingSuccessor(others, pos),
+				)
+			}
+		}
+		expectedFamilyLen := len(others)
+		requireManualUncommittedDelete := hasSharedAuthIndex
+		if !requireManualUncommittedDelete {
+			otherKeySet := make(map[string]struct{}, len(others))
+			for _, other := range others {
+				if k := strings.TrimSpace(other.APIKey); k != "" {
+					otherKeySet[k] = struct{}{}
+				}
+			}
+			for _, member := range liveGroup {
+				k := strings.TrimSpace(member.APIKey)
+				if k == "" {
+					requireManualUncommittedDelete = true
+					break
+				}
+				if _, shared := otherKeySet[k]; shared {
+					requireManualUncommittedDelete = true
+					break
+				}
+			}
+		}
 		candidate := pendingConnectionRemap{
-			Kind:                   pendingRemapDelete,
-			Committed:              false,
-			BaseConfigVersion:      baseConfigVersion,
-			BeforeGroupFingerprint: storedConfigKeyGroupFingerprint(h.cipher, storedGroup),
-			TargetFamily:           string(spec.Family),
-			ExpectedIndex:          index,
-			OldSize:                len(liveGroup),
-			ExpectedNextKey:        expectedNext,
-			WasTailGroup:           wasTailGroup,
-			ExpectedKeys:           buildPendingRemapKeysForNative(h.cipher, spec.Family, liveGroup),
+			Kind:                                  pendingRemapDelete,
+			Committed:                             false,
+			BaseConfigVersion:                     baseConfigVersion,
+			BeforeGroupFingerprint:                storedConfigKeyGroupFingerprint(h.cipher, storedGroup),
+			TargetFamily:                          string(spec.Family),
+			ExpectedIndex:                         index,
+			OldSize:                               len(liveGroup),
+			ExpectedFamilyLen:                     &expectedFamilyLen,
+			ExpectedBeforeKeys:                    expectedBefore,
+			ExpectedAfterKeys:                     expectedAfter,
+			ExpectedNextKey:                       expectedNext,
+			WasTailGroup:                          wasTailGroup,
+			RequireManualUncommittedDeleteConfirm: requireManualUncommittedDelete,
+			ExpectedKeys:                          buildPendingRemapExactKeysForNative(h.cipher, spec.Family, liveGroup),
 		}
 		if err := h.preparePendingConnectionRemap(ctx, &candidate); err != nil {
 			return nil, err
@@ -647,9 +1177,9 @@ func (h *Handler) deleteConfigKeyConnection(
 		}
 	}, func(ctx context.Context) error {
 		readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
-		isReadErr, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedNextKey, intent.WasTailGroup)
+		isReadErr, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedBeforeKeys, intent.ExpectedAfterKeys, intent.ExpectedNextKey, intent.WasTailGroup)
 		if !matched && isReadErr {
-			_, matched = h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedNextKey, intent.WasTailGroup)
+			_, matched = h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedBeforeKeys, intent.ExpectedAfterKeys, intent.ExpectedNextKey, intent.WasTailGroup)
 		}
 		readCancel()
 		if !matched {
@@ -688,25 +1218,46 @@ func (h *Handler) deleteConfigKeyConnection(
 func buildPendingRemapKeysForNative(cipher security.Fingerprinter, family management.ConfigKeyFamily, entries []management.ConfigAPIKey) []pendingRemapKeySpec {
 	out := make([]pendingRemapKeySpec, len(entries))
 	for i, entry := range entries {
-		out[i] = pendingRemapKeySpec{
-			KeyFingerprint:      providerKeyFingerprint(cipher, string(family), "", entry.APIKey),
-			EndpointFingerprint: providerEndpointFingerprint(cipher, family, entry.BaseURL),
-		}
+		out[i] = buildPendingRemapKeySpecForNative(cipher, family, entry)
 	}
 	return out
+}
+
+func buildPendingRemapKeyForCompatKey(cipher security.Fingerprinter, compatName, apiKey, proxyURL string, weight *int) pendingRemapKeySpec {
+	if strings.TrimSpace(apiKey) != "" {
+		return pendingRemapKeySpec{
+			KeyFingerprint: providerCompatStoredKeyFingerprint(cipher, compatName, apiKey, proxyURL, weight),
+		}
+	}
+	if cipher == nil {
+		return pendingRemapKeySpec{}
+	}
+	weightPart := ""
+	if weight != nil {
+		weightPart = strconv.Itoa(*weight)
+	}
+	scope := strings.ToLower(strings.TrimSpace(compatName)) + "\x00" + strings.TrimSpace(proxyURL) + "\x00" + weightPart
+	fp, err := security.Fingerprint(cipher, "provider-compat-keyless-member", scope)
+	if err != nil || !strings.HasPrefix(fp, "hmac:") {
+		return pendingRemapKeySpec{}
+	}
+	return pendingRemapKeySpec{IdentityFingerprint: fp}
+}
+
+func compatKeySpecMatches(got, want pendingRemapKeySpec) bool {
+	if want.KeyFingerprint != "" {
+		return got.KeyFingerprint != "" && got.KeyFingerprint == want.KeyFingerprint
+	}
+	return got.KeyFingerprint == "" && want.IdentityFingerprint != "" && got.IdentityFingerprint == want.IdentityFingerprint
 }
 
 func buildPendingRemapKeysForCompat(cipher security.Fingerprinter, compatName string, entry management.OpenAICompatibility) []pendingRemapKeySpec {
 	out := make([]pendingRemapKeySpec, 0, len(entry.APIKeyEntries)+len(entry.LegacyAPIKeys))
 	for _, k := range entry.APIKeyEntries {
-		out = append(out, pendingRemapKeySpec{
-			KeyFingerprint: providerCompatStoredKeyFingerprint(cipher, compatName, k.APIKey, k.ProxyURL, k.Weight),
-		})
+		out = append(out, buildPendingRemapKeyForCompatKey(cipher, compatName, k.APIKey, k.ProxyURL, k.Weight))
 	}
 	for _, k := range entry.LegacyAPIKeys {
-		out = append(out, pendingRemapKeySpec{
-			KeyFingerprint: providerCompatStoredKeyFingerprint(cipher, compatName, k, "", nil),
-		})
+		out = append(out, buildPendingRemapKeyForCompatKey(cipher, compatName, k, "", nil))
 	}
 	return out
 }
@@ -762,11 +1313,18 @@ func matchesPendingVertexExpectation(actual management.ConfigAPIKey, expected pe
 
 func matchesPendingKeySpec(cipher security.Fingerprinter, family management.ConfigKeyFamily, entry management.ConfigAPIKey, want pendingRemapKeySpec) bool {
 	if want.KeyFingerprint == "" {
-		return false
-	}
-	keyFP := providerKeyFingerprint(cipher, string(family), "", entry.APIKey)
-	if keyFP == "" || keyFP != want.KeyFingerprint {
-		return false
+		// Keyless URL-only credentials (e.g. Gemini/Interactions/Claude groups
+		// with base-url and no api-key) have no key fingerprint; require a
+		// nonempty routing/member identity fingerprint and confirm the candidate
+		// is also keyless.
+		if (want.IdentityFingerprint == "" && want.MemberIdentityFingerprint == "") || strings.TrimSpace(entry.APIKey) != "" {
+			return false
+		}
+	} else {
+		keyFP := providerKeyFingerprint(cipher, string(family), "", entry.APIKey)
+		if keyFP == "" || keyFP != want.KeyFingerprint {
+			return false
+		}
 	}
 	endpointFP := providerEndpointFingerprint(cipher, family, entry.BaseURL)
 	if endpointFP != want.EndpointFingerprint {
@@ -775,6 +1333,16 @@ func matchesPendingKeySpec(cipher security.Fingerprinter, family management.Conf
 	if want.EndpointFingerprint != "" {
 		runtimeEndpointFP := providerEndpointFingerprint(cipher, family, entry.ProviderRuntimeView().BaseURL)
 		if runtimeEndpointFP != want.EndpointFingerprint {
+			return false
+		}
+	}
+	if want.IdentityFingerprint != "" {
+		if providerNativeIdentityFingerprint(cipher, family, entry) != want.IdentityFingerprint {
+			return false
+		}
+	}
+	if want.MemberIdentityFingerprint != "" {
+		if providerNativeMemberIdentityFingerprint(cipher, family, entry) != want.MemberIdentityFingerprint {
 			return false
 		}
 	}
@@ -795,22 +1363,13 @@ func matchNativeKeySlice(
 	used := make([]bool, len(expectedKeys))
 	applied := make(map[int]int, len(expectedKeys))
 	for pos, entry := range slice {
-		keyFP := providerKeyFingerprint(cipher, string(family), "", entry.APIKey)
-		if keyFP == "" {
-			return nil, false
-		}
-		endpointFP := providerEndpointFingerprint(cipher, family, entry.BaseURL)
 		runtimeView := entry.ProviderRuntimeView()
-		runtimeEndpointFP := providerEndpointFingerprint(cipher, family, runtimeView.BaseURL)
 		found := -1
 		for candidate, want := range expectedKeys {
-			if used[candidate] || want.KeyFingerprint == "" {
+			if used[candidate] {
 				continue
 			}
-			if keyFP != want.KeyFingerprint || endpointFP != want.EndpointFingerprint {
-				continue
-			}
-			if want.EndpointFingerprint != "" && runtimeEndpointFP != want.EndpointFingerprint {
+			if !matchesPendingKeySpec(cipher, family, entry, want) {
 				continue
 			}
 			if checkVertex && (!matchesPendingVertexExpectation(entry, expectedVertex[candidate]) ||
@@ -873,13 +1432,58 @@ func (h *Handler) verifyUpdateConnectionReadback(
 	return applied, false, ok
 }
 
+func (h *Handler) verifyNativeDeleteLayout(
+	family management.ConfigKeyFamily,
+	entries []management.ConfigAPIKey,
+	index int,
+	expectedBeforeKeys []pendingRemapKeySpec,
+	expectedAfterKeys []pendingRemapKeySpec,
+	expectedNextKey *pendingRemapKeySpec,
+	wasTailGroup bool,
+) (prefixMatches, suffixMatches bool) {
+	if index < 0 {
+		return false, false
+	}
+	if index == 0 {
+		prefixMatches = len(expectedBeforeKeys) == 0
+	} else {
+		// Require complete preceding-position coverage when deleting at index > 0;
+		// legacy intents lacking ExpectedBeforeKeys cannot prove earlier slots
+		// did not shift.
+		prefixMatches = len(expectedBeforeKeys) == index &&
+			matchesNativePrefixSpecs(h.cipher, family, entries, expectedBeforeKeys)
+	}
+	switch {
+	case len(expectedAfterKeys) > 0:
+		suffixMatches = matchesNativeSuffixSpecs(h.cipher, family, entries, index, expectedAfterKeys)
+	case wasTailGroup:
+		suffixMatches = len(entries) == index
+	case expectedNextKey != nil:
+		// Legacy non-tail intents recorded only the immediate successor. Only a
+		// single-survivor layout (len == index+1) is completely proven by that
+		// single expectation; additional later survivors cannot be verified.
+		suffixMatches = len(entries) == index+1 &&
+			matchesPendingKeySpec(h.cipher, family, entries[index], *expectedNextKey)
+	default:
+		suffixMatches = false
+	}
+	return prefixMatches, suffixMatches
+}
+
 // verifyDeleteConnectionReadback verifies that CPA's runtime list reflects a
 // deleted native group before shifting later positional overlays down.
+// Committed deletes (and uncommitted intents already confirmed by
+// resolvePreparedIntentStatus) require complete prefix coverage [0..index) and
+// full surviving suffix verification (all entries whose positional overlays
+// shift down), allowing an unrelated concurrent tail append only when the full
+// recorded suffix is present.
 func (h *Handler) verifyDeleteConnectionReadback(
 	ctx context.Context,
 	client *management.Client,
 	spec providerConfigFamilySpec,
 	index int,
+	expectedBeforeKeys []pendingRemapKeySpec,
+	expectedAfterKeys []pendingRemapKeySpec,
 	expectedNextKey *pendingRemapKeySpec,
 	wasTailGroup bool,
 ) (isReadErr bool, matched bool) {
@@ -887,22 +1491,94 @@ func (h *Handler) verifyDeleteConnectionReadback(
 	if err != nil {
 		return true, false
 	}
-	if expectedNextKey != nil {
-		if index < 0 || index >= len(stored) {
-			return false, false
+	prefixOK, suffixOK := h.verifyNativeDeleteLayout(spec.Family, stored, index, expectedBeforeKeys, expectedAfterKeys, expectedNextKey, wasTailGroup)
+	return false, prefixOK && suffixOK
+}
+
+func (h *Handler) matchCompatExpectation(entry management.OpenAICompatibility, want pendingCompatExpectation) bool {
+	if _, ok := h.matchCompatRuntimeEntry(entry, want.Name, want.EndpointFingerprint, want.Keys, true); !ok {
+		return false
+	}
+	if want.GroupFingerprint != "" {
+		return openAICompatPendingRemapGroupToken(h.cipher, entry) == want.GroupFingerprint
+	}
+	return true
+}
+
+func (h *Handler) matchesCompatPrefixSpecs(
+	entries []management.OpenAICompatibility,
+	expectedBefore []pendingCompatExpectation,
+) bool {
+	if len(expectedBefore) == 0 {
+		return true
+	}
+	if len(entries) < len(expectedBefore) {
+		return false
+	}
+	for pos, want := range expectedBefore {
+		if !h.matchCompatExpectation(entries[pos], want) {
+			return false
 		}
-		return false, matchesPendingKeySpec(h.cipher, spec.Family, stored[index], *expectedNextKey)
 	}
-	if wasTailGroup {
-		return false, len(stored) == index
+	return true
+}
+
+func (h *Handler) matchesCompatSuffixSpecs(
+	entries []management.OpenAICompatibility,
+	expectedIndex int,
+	expectedAfter []pendingCompatExpectation,
+) bool {
+	if len(expectedAfter) == 0 {
+		return true
 	}
-	return false, true
+	if expectedIndex < 0 || len(entries) < expectedIndex+len(expectedAfter) {
+		return false
+	}
+	for offset, want := range expectedAfter {
+		if !h.matchCompatExpectation(entries[expectedIndex+offset], want) {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *Handler) verifyCompatDeleteLayout(
+	entries []management.OpenAICompatibility,
+	index int,
+	expectedBefore []pendingCompatExpectation,
+	expectedAfter []pendingCompatExpectation,
+	expectedNext *pendingCompatExpectation,
+	wasTailGroup bool,
+) (prefixMatches, suffixMatches bool) {
+	if index < 0 {
+		return false, false
+	}
+	if index == 0 {
+		prefixMatches = len(expectedBefore) == 0
+	} else {
+		prefixMatches = len(expectedBefore) == index &&
+			h.matchesCompatPrefixSpecs(entries, expectedBefore)
+	}
+	switch {
+	case len(expectedAfter) > 0:
+		suffixMatches = h.matchesCompatSuffixSpecs(entries, index, expectedAfter)
+	case wasTailGroup:
+		suffixMatches = len(entries) == index
+	case expectedNext != nil:
+		suffixMatches = len(entries) == index+1 &&
+			h.matchCompatExpectation(entries[index], *expectedNext)
+	default:
+		suffixMatches = false
+	}
+	return prefixMatches, suffixMatches
 }
 
 func (h *Handler) verifyCompatDeleteReadback(
 	ctx context.Context,
 	client *management.Client,
 	index int,
+	expectedBefore []pendingCompatExpectation,
+	expectedAfter []pendingCompatExpectation,
 	expectedNext *pendingCompatExpectation,
 	wasTailGroup bool,
 ) (isReadErr bool, matched bool) {
@@ -910,17 +1586,8 @@ func (h *Handler) verifyCompatDeleteReadback(
 	if err != nil {
 		return true, false
 	}
-	if expectedNext != nil {
-		if index < 0 || index >= len(entries) {
-			return false, false
-		}
-		_, ok := h.matchCompatRuntimeEntry(entries[index], expectedNext.Name, expectedNext.EndpointFingerprint, expectedNext.Keys, true)
-		return false, ok
-	}
-	if wasTailGroup {
-		return false, len(entries) == index
-	}
-	return false, true
+	prefixOK, suffixOK := h.verifyCompatDeleteLayout(entries, index, expectedBefore, expectedAfter, expectedNext, wasTailGroup)
+	return false, prefixOK && suffixOK
 }
 
 func (h *Handler) matchCompatRuntimeEntry(
@@ -950,7 +1617,7 @@ func (h *Handler) matchCompatRuntimeEntry(
 		// matching so a lagged runtime order [A,B] never finalizes [B,A].
 		for pos, got := range gotSpecs {
 			want := expectedKeys[pos]
-			if got.KeyFingerprint == "" || want.KeyFingerprint == "" || got.KeyFingerprint != want.KeyFingerprint {
+			if !compatKeySpecMatches(got, want) {
 				return nil, false
 			}
 			posMap[pos] = pos
@@ -959,12 +1626,12 @@ func (h *Handler) matchCompatRuntimeEntry(
 	}
 	used := make([]bool, len(expectedKeys))
 	for pos, got := range gotSpecs {
-		if got.KeyFingerprint == "" {
+		if got.KeyFingerprint == "" && got.IdentityFingerprint == "" {
 			return nil, false
 		}
 		found := -1
 		for candidate, want := range expectedKeys {
-			if !used[candidate] && want.KeyFingerprint != "" && got.KeyFingerprint == want.KeyFingerprint {
+			if !used[candidate] && compatKeySpecMatches(got, want) {
 				found = candidate
 				used[candidate] = true
 				break
@@ -1303,6 +1970,7 @@ func isDefinitiveCPARefusal(err error) bool {
 	var httpErr *management.HTTPError
 	var writeErr *providerWriteError
 	return errors.Is(err, management.ErrProviderNotFound) ||
+		errors.Is(err, management.ErrProviderHiddenDuplicateConflict) ||
 		errors.Is(err, management.ErrProviderSourceConflict) ||
 		errors.Is(err, management.ErrProviderDestinationConflict) ||
 		errors.Is(err, management.ErrConfigChanged) ||
@@ -1595,8 +2263,8 @@ func (h *Handler) storedGroupsContainCompatEntry(groups []management.StoredConfi
 				v := w
 				weight = &v
 			}
-			fp := providerCompatStoredKeyFingerprint(h.cipher, wantName, apiKey, proxyURL, weight)
-			if fp == "" || expectedKeys[pos].KeyFingerprint == "" || fp != expectedKeys[pos].KeyFingerprint {
+			gotSpec := buildPendingRemapKeyForCompatKey(h.cipher, wantName, apiKey, proxyURL, weight)
+			if !compatKeySpecMatches(gotSpec, expectedKeys[pos]) {
 				allMatch = false
 				break
 			}
@@ -1608,25 +2276,101 @@ func (h *Handler) storedGroupsContainCompatEntry(groups []management.StoredConfi
 	return false
 }
 
+func (h *Handler) compatEntryMatchesDeleteSource(entry management.OpenAICompatibility, item pendingConnectionRemap) bool {
+	if item.ExpectedCompatGroupFingerprint != "" {
+		return openAICompatPendingRemapGroupToken(h.cipher, entry) == item.ExpectedCompatGroupFingerprint
+	}
+	_, ok := h.matchCompatRuntimeEntry(entry, item.ExpectedCompatName, item.ExpectedCompatEndpointFingerprint, item.ExpectedKeys, true)
+	return ok
+}
+
+func (h *Handler) compatEntriesContainDeleteSource(entries []management.OpenAICompatibility, item pendingConnectionRemap) bool {
+	for _, entry := range entries {
+		if h.compatEntryMatchesDeleteSource(entry, item) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Handler) pendingPreparedInFlightWindow() time.Duration {
+	ttl := pendingPreparedInFlightTTL
+	if h != nil && h.cfg.RequestTimeout > 0 {
+		if reqBound := h.cfg.RequestTimeout + pendingPreparedRestartGrace; reqBound > ttl {
+			ttl = reqBound
+		}
+	}
+	return ttl
+}
+
+// pendingIntentTerminalAtUnixMS returns the Unix timestamp in milliseconds
+// after which an uncommitted write-ahead intent's original CPA PATCH is
+// considered terminal (no longer able to land). Returns 0 when the intent is
+// already committed or immediately terminal, and -1 when the intent has no
+// valid timestamp from the current process and cannot prove termination.
+func (h *Handler) pendingIntentTerminalAtUnixMS(item pendingConnectionRemap) int64 {
+	if item.Committed {
+		return 0
+	}
+	if item.BootID != "" && item.BootID != h.instanceBootID() {
+		// Measure the post-restart grace period from the later of intent
+		// preparation and current process startup so an intent prepared long
+		// before a crash still waits a full grace period after the old
+		// process exits.
+		anchor := item.PreparedAtUnixMS
+		if h != nil && !h.startTime.IsZero() {
+			if startMS := h.startTime.UnixMilli(); startMS > anchor {
+				anchor = startMS
+			}
+		}
+		if anchor <= 0 {
+			return 0
+		}
+		return anchor + pendingPreparedRestartGrace.Milliseconds()
+	}
+	if item.PreparedAtUnixMS <= 0 {
+		return -1
+	}
+	return item.PreparedAtUnixMS + h.pendingPreparedInFlightWindow().Milliseconds()
+}
+
 // canDiscardUncommittedIntent determines whether an uncommitted write-ahead
 // intent whose expected post-write state is absent in CPA is past its possible
 // in-flight window and safe to discard.
 func (h *Handler) canDiscardUncommittedIntent(item pendingConnectionRemap) bool {
-	nowMS := h.now().UnixMilli()
-	if item.BootID != "" && item.BootID != h.instanceBootID() {
-		// The process that opened the HTTP PATCH has exited (closing its TCP
-		// socket). After a short localhost grace window, an absent write will
-		// not arrive.
-		return item.PreparedAtUnixMS == 0 || nowMS-item.PreparedAtUnixMS >= pendingPreparedRestartGrace.Milliseconds()
+	if item.Committed {
+		return true
 	}
-	// Do not treat an observed CPA config-version change as proof that an
-	// ambiguous in-flight PATCH can never land: CPA hashes raw YAML bytes, so
-	// an external edit followed by a byte-identical restore recreates the old
-	// If-Match token, and reading groups and version in two separate requests
-	// could also straddle the commit itself. Keep same-process uncommitted
-	// intents pending until the in-flight window expires; synchronous CPA
-	// refusals discard immediately on the write error path.
-	return item.PreparedAtUnixMS > 0 && nowMS-item.PreparedAtUnixMS >= pendingPreparedInFlightTTL.Milliseconds()
+	terminalAt := h.pendingIntentTerminalAtUnixMS(item)
+	if terminalAt < 0 {
+		return false
+	}
+	if terminalAt == 0 {
+		return true
+	}
+	return h.now().UnixMilli() >= terminalAt
+}
+
+// canManuallyResolveUncommittedIntent checks whether an operator may manually
+// resolve (discard or apply_shift) an uncommitted write-ahead intent. In
+// addition to the local in-flight / post-restart waiting window, whenever the
+// intent recorded CPA's pre-write If-Match config revision it requires CPA's
+// live config revision to have moved past BaseConfigVersion so CPA's own
+// If-Match check fences any delayed delivery of the original PATCH.
+func (h *Handler) canManuallyResolveUncommittedIntent(item pendingConnectionRemap, liveConfigVersion string) (bool, string) {
+	if item.Committed {
+		return true, ""
+	}
+	if !h.canDiscardUncommittedIntent(item) {
+		return false, "cannot manually resolve an uncommitted pending remap while the original gateway write may still be in flight; wait until the waiting window elapses and re-inspect CPA"
+	}
+	if baseVer := strings.TrimSpace(item.BaseConfigVersion); baseVer != "" {
+		liveVer := strings.TrimSpace(liveConfigVersion)
+		if liveVer == "" || strings.EqualFold(liveVer, baseVer) {
+			return false, "cannot manually resolve an uncommitted pending remap while CPA's config revision still matches the original If-Match precondition; use reconcile if CPA is unchanged or wait until CPA's config revision advances"
+		}
+	}
+	return true, ""
 }
 
 // resolvePreparedIntentStatus checks CPA's stored v8 configuration for a
@@ -1694,12 +2438,85 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 		if err != nil {
 			return false, false
 		}
-		if item.BeforeGroupFingerprint != "" && h.storedGroupsMatchFingerprint(groups, item.BeforeGroupFingerprint) {
-			appliedInStored = false
-		} else if item.TargetFamily == openAICompatibilityFamily {
-			appliedInStored = !h.storedGroupsContainCompatEntry(groups, item.ExpectedCompatName, item.ExpectedCompatEndpointFingerprint, item.ExpectedKeys)
+		if item.TargetFamily == openAICompatibilityFamily {
+			visible, visErr := management.EditableOpenAICompatibilityFromStoredGroups(groups)
+			if visErr != nil {
+				return false, false
+			}
+			sourcePresent := (item.BeforeGroupFingerprint != "" && h.storedGroupsMatchFingerprint(groups, item.BeforeGroupFingerprint)) ||
+				h.compatEntriesContainDeleteSource(visible, item)
+			if sourcePresent {
+				// Only auto-discard when the source still sits at its original
+				// position and the family count has not shrunk; otherwise an
+				// identical surviving twin or external removal makes the
+				// outcome ambiguous and must stay pending for operator review.
+				if item.ExpectedFamilyLen != nil && len(visible) != *item.ExpectedFamilyLen+item.OldSize {
+					return false, false
+				}
+				if item.ExpectedIndex < 0 || item.ExpectedIndex >= len(visible) || !h.compatEntryMatchesDeleteSource(visible[item.ExpectedIndex], item) {
+					return false, false
+				}
+				appliedInStored = false
+			} else {
+				if item.RequireManualUncommittedDeleteConfirm {
+					return false, false
+				}
+				if item.ExpectedFamilyLen != nil && len(visible) != *item.ExpectedFamilyLen {
+					return false, false
+				}
+				prefixOK, suffixOK := h.verifyCompatDeleteLayout(visible, item.ExpectedIndex, item.ExpectedBeforeCompat, item.ExpectedAfterCompat, item.ExpectedNextCompat, item.WasTailGroup)
+				if !prefixOK || !suffixOK {
+					return false, false
+				}
+				appliedInStored = true
+			}
 		} else if spec, ok := lookupProviderConfigFamily(item.TargetFamily); ok {
-			appliedInStored = !h.storedGroupsContainNativeKeys(spec.Family, groups, item.ExpectedKeys, true)
+			visible, visErr := management.EditableConfigAPIKeysFromStoredGroups(spec.Family, groups)
+			if visErr != nil {
+				return false, false
+			}
+			sourcePresent := (item.BeforeGroupFingerprint != "" && h.storedGroupsMatchFingerprint(groups, item.BeforeGroupFingerprint)) ||
+				h.storedGroupsContainNativeKeys(spec.Family, groups, item.ExpectedKeys, true)
+			if sourcePresent {
+				if item.ExpectedFamilyLen != nil && len(visible) != *item.ExpectedFamilyLen+item.OldSize {
+					return false, false
+				}
+				if item.OldSize > 0 {
+					end := item.ExpectedIndex + item.OldSize
+					if item.ExpectedIndex < 0 || end > len(visible) {
+						return false, false
+					}
+					if _, ok := matchNativeKeySlice(h.cipher, spec.Family, visible[item.ExpectedIndex:end], item.ExpectedKeys, nil); !ok {
+						return false, false
+					}
+				}
+				appliedInStored = false
+			} else {
+				if item.RequireManualUncommittedDeleteConfirm {
+					// Newly admitted same-key or keyless sibling deletes cannot
+					// distinguish an applied delete from an external removal of
+					// another sibling plus an in-place edit of the surviving
+					// target purely from post-hoc layout. Hold pending for
+					// explicit audited operator inspection and resolution.
+					return false, false
+				}
+				if item.ExpectedFamilyLen != nil && len(visible) != *item.ExpectedFamilyLen {
+					// The exact source is absent, yet the family count does not
+					// equal the expected post-delete length. Retain the pending
+					// record without shifting overlays or expiring the owed remap.
+					return false, false
+				}
+				prefixOK, suffixOK := h.verifyNativeDeleteLayout(spec.Family, visible, item.ExpectedIndex, item.ExpectedBeforeKeys, item.ExpectedAfterKeys, item.ExpectedNextKey, item.WasTailGroup)
+				if !prefixOK || !suffixOK {
+					// Preceding positions or surviving suffix entries cannot be
+					// completely verified (including legacy intents missing
+					// prefix/suffix expectations). Hold pending for explicit
+					// operator inspection rather than shifting overlays at the
+					// wrong positions.
+					return false, false
+				}
+				appliedInStored = true
+			}
 		}
 
 	case pendingRemapMove:
@@ -1792,7 +2609,7 @@ func (h *Handler) tryCommitPendingRemap(
 
 	case pendingRemapDelete:
 		if item.TargetFamily == openAICompatibilityFamily {
-			_, matched := h.verifyCompatDeleteReadback(readCtx, client, item.ExpectedIndex, item.ExpectedNextCompat, item.WasTailGroup)
+			_, matched := h.verifyCompatDeleteReadback(readCtx, client, item.ExpectedIndex, item.ExpectedBeforeCompat, item.ExpectedAfterCompat, item.ExpectedNextCompat, item.WasTailGroup)
 			if !matched {
 				return remapKeepPending, nil
 			}
@@ -1804,7 +2621,7 @@ func (h *Handler) tryCommitPendingRemap(
 		if !ok {
 			return remapKeepPending, nil
 		}
-		_, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, item.ExpectedIndex, item.ExpectedNextKey, item.WasTailGroup)
+		_, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, item.ExpectedIndex, item.ExpectedBeforeKeys, item.ExpectedAfterKeys, item.ExpectedNextKey, item.WasTailGroup)
 		if !matched {
 			return remapKeepPending, nil
 		}
@@ -2081,10 +2898,12 @@ func editStoredConfigKeyGroup(
 			}
 			keyVal, _ := cloned["api-key"].(string)
 			keyVal = strings.TrimSpace(keyVal)
-			if seen[keyVal] {
-				return management.StoredConfigKeyGroup{}, nil, nil, false, newProviderWriteErrorWithCode(http.StatusBadRequest, "duplicate API keys are not allowed", providerDuplicateKeyCode)
+			if keyVal != "" {
+				if seen[keyVal] {
+					return management.StoredConfigKeyGroup{}, nil, nil, false, newProviderWriteErrorWithCode(http.StatusBadRequest, "duplicate API keys are not allowed", providerDuplicateKeyCode)
+				}
+				seen[keyVal] = true
 			}
-			seen[keyVal] = true
 			applyRawKeyBehavior(cloned, policy)
 			positions[i] = len(rawKeys)
 			rawKeys = append(rawKeys, cloned)
@@ -2138,15 +2957,18 @@ func editStoredConfigKeyGroup(
 					inheritRawKeyBehavior(rawKey, storedGroup.RawKeys[0])
 				}
 			}
-			if apiKey == "" {
-				continue
+			if apiKey != "" {
+				if seen[apiKey] {
+					return management.StoredConfigKeyGroup{}, nil, nil, false, newProviderWriteErrorWithCode(http.StatusBadRequest, "duplicate API keys are not allowed", providerDuplicateKeyCode)
+				}
+				seen[apiKey] = true
+				rawKey["api-key"] = apiKey
+			} else if _, existed := rawKey["api-key"]; existed {
+				// Preserve retained keyless URL-only credentials (blank or
+				// omitted api-key) without dropping the member or breaking
+				// source-position accounting.
+				rawKey["api-key"] = ""
 			}
-			if seen[apiKey] {
-				return management.StoredConfigKeyGroup{}, nil, nil, false, newProviderWriteErrorWithCode(http.StatusBadRequest, "duplicate API keys are not allowed", providerDuplicateKeyCode)
-			}
-			seen[apiKey] = true
-
-			rawKey["api-key"] = apiKey
 			updateRawKeyProxyURL(rawKey, groupProxy, item.ProxyURL, isNewKey)
 			if item.Weight != nil {
 				rawKey["weight"] = *item.Weight
@@ -2499,27 +3321,7 @@ func updateRawKeyProxyURL(rawKey map[string]any, groupProxy, submittedProxy stri
 }
 
 func effectiveConfigAPIKeyFromRaw(rawGroup, rawKey map[string]any) (management.ConfigAPIKey, error) {
-	merged := map[string]any{}
-	for k, v := range rawGroup {
-		if k == "name" || k == "keys" {
-			continue
-		}
-		merged[k] = v
-	}
-	for k, v := range rawKey {
-		if v != nil {
-			merged[k] = v
-		}
-	}
-	data, err := json.Marshal(merged)
-	if err != nil {
-		return management.ConfigAPIKey{}, err
-	}
-	var entry management.ConfigAPIKey
-	if err := json.Unmarshal(data, &entry); err != nil {
-		return management.ConfigAPIKey{}, err
-	}
-	return entry, nil
+	return management.EffectiveConfigAPIKeyFromRaw(rawGroup, rawKey)
 }
 
 // isConnectionAnchorOverlay reports whether an overlay document belongs to the

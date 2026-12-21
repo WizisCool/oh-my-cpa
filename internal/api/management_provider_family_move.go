@@ -102,6 +102,9 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 					candidate.ExpectedKeys = buildPendingRemapKeysForNative(h.cipher, spec.Family, expectedEntries)
 					candidate.ExpectedVertex = buildPendingVertexExpectations(h.cipher, spec.Family, expectedEntries)
 				}
+				if err := h.persistSharedAuthIndexes(ctx); err != nil {
+					return err
+				}
 				if err := h.preparePendingConnectionRemap(ctx, &candidate); err != nil {
 					return err
 				}
@@ -112,6 +115,8 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 				mapped := err
 				if errors.Is(err, management.ErrProviderNotFound) {
 					mapped = newProviderWriteError(http.StatusNotFound, err.Error())
+				} else if errors.Is(err, management.ErrProviderHiddenDuplicateConflict) {
+					mapped = providerConnectionError(err)
 				} else if errors.Is(err, management.ErrProviderSourceConflict) {
 					mapped = newProviderWriteErrorWithCode(http.StatusConflict, err.Error(), providerStaleIdentityCode)
 				} else if errors.Is(err, management.ErrProviderDestinationConflict) {
@@ -246,7 +251,7 @@ func (h *Handler) convertProviderFamily(
 	if source.Compatibility != nil && req.isConnection && targetFamily != openAICompatibilityFamily {
 		return h.convertCompatibilityToConfigGroupMove(source.Compatibility, targetFamily, req, models, policy, keyMoves)
 	}
-	return h.convertLegacyProviderFamily(source, targetFamily, req, models, policy, keyMoves)
+	return h.convertLegacyProviderFamily(source, sourceFamily, targetFamily, req, models, policy, keyMoves)
 }
 
 func resolveMoveKeys(req SaveProviderRequest, originalKeys []string) ([]submittedMoveKey, bool, error) {
@@ -338,8 +343,8 @@ func (h *Handler) convertStoredGroupMove(
 ) (management.ProviderFamilyEntry, error) {
 	liveGroup := source.Keys
 	storedGroup := *source.Group
-	actualTokens := h.configKeysMemberTokens(sourceFamily, liveGroup)
-	if err := verifyConnectionMembership(actualTokens, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
+	actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling := h.configKeysMemberTokens(sourceFamily, liveGroup, source.OtherKeys)
+	if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
 		return management.ProviderFamilyEntry{}, err
 	}
 
@@ -365,7 +370,7 @@ func (h *Handler) convertStoredGroupMove(
 		return management.ProviderFamilyEntry{}, err
 	}
 	if requiresConfirmation {
-		if err := verifyConnectionMembership(actualTokens, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, true); err != nil {
+		if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, true); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
 		if err := verifyDistinctUnindexedMembers(actualTokens); err != nil {
@@ -990,6 +995,7 @@ func (h *Handler) convertCompatibilityToConfigGroupMove(
 // semantics for callers that do not pass connection=true.
 func (h *Handler) convertLegacyProviderFamily(
 	source management.ProviderFamilyEntry,
+	sourceFamily string,
 	family string,
 	req SaveProviderRequest,
 	models []editedProviderModel,
@@ -1042,7 +1048,8 @@ func (h *Handler) convertLegacyProviderFamily(
 		}
 	} else {
 		defaults = source.Keys[0]
-		if err := precondition.verifyAuthIndex(defaults.AuthIndex); err != nil {
+		actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling := h.configKeysMemberTokens(management.ConfigKeyFamily(sourceFamily), source.Keys, source.OtherKeys)
+		if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
 		original = source.Keys

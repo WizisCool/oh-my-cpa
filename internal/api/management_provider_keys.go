@@ -84,21 +84,17 @@ func editedConfigProviderKeys(req SaveProviderRequest, original management.Confi
 
 // Refuse collisions before CPA normalizes its runtime list, otherwise a save
 // could report positional ids for credentials CPA silently deduplicated.
-// Comparing resolved family endpoints keeps an implicit family default from
-// acting as a wildcard against a distinct relay URL while still rejecting
-// collisions between implicit and explicit spellings of the official endpoint.
+// Comparing full effective routing identities (canonical endpoint plus family
+// routing discriminators such as prefix, proxy, headers, and connection pool)
+// allows distinct sibling groups that legitimately share an API key while
+// rejecting colliding credentials, including implicit vs explicit official URLs.
 func verifyConfigProviderKeys(family management.ConfigKeyFamily, existing, submitted []management.ConfigAPIKey, editedIndex int) error {
 	for index, entry := range existing {
 		if index == editedIndex {
 			continue
 		}
-		storedEndpoint := management.CanonicalFamilyEndpoint(family, entry.BaseURL)
 		for _, key := range submitted {
-			if strings.TrimSpace(entry.APIKey) != strings.TrimSpace(key.APIKey) {
-				continue
-			}
-			newEndpoint := management.CanonicalFamilyEndpoint(family, key.BaseURL)
-			if storedEndpoint == newEndpoint {
+			if management.ConfigKeysCollide(family, entry, key) {
 				return newProviderWriteErrorWithCode(http.StatusConflict, "this provider credential already exists", providerCredentialExistsCode)
 			}
 		}

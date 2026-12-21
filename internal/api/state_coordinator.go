@@ -256,6 +256,12 @@ type pendingProviderToggle struct {
 	ExpectedMembers             []string `json:"expected_members,omitempty"`
 	ExpectedKeyFingerprints     []string `json:"expected_key_fingerprints,omitempty"`
 	ExpectedEndpointFingerprint string   `json:"expected_endpoint_fingerprint,omitempty"`
+	// ExpectedMemberScope carries the toggle-invariant ConfigKeyMemberIdentityScope
+	// (bound to exact raw BaseURL) captured when a native family toggle was
+	// admitted (in-memory only, never persisted), so a positional "idx:N"
+	// selector for a keyless credential or a replacement credential differing
+	// in any field can never be matched on rebase or flush.
+	ExpectedMemberScope string `json:"-"`
 }
 
 func clonePendingProviderToggles(src map[string]pendingProviderToggle) map[string]pendingProviderToggle {
@@ -677,7 +683,7 @@ func (h *Handler) EnableStateCoordinator(ctx context.Context, opts StateCoordina
 			return fn(h.trackCoordinatorWrites(gateCtx))
 		},
 		IsWriteActive: func() bool {
-			return len(h.providerWrites.permits) > 0
+			return h.providerWrites.isBusy()
 		},
 		OnDomainOutcome: func(rec statecoord.PendingAuditRecord, flushErr error, _ projectedConfigState) {
 			h.recordDeferredDomainAudit(rec, flushErr)
@@ -931,18 +937,75 @@ func (h *Handler) registerCoordinatorDomains(coord *statecoord.Coordinator[proje
 			if err != nil {
 				return err
 			}
-			for targetKey, toggle := range pendingMap {
-				idx, ok := familyToggleTarget(snapshot.ConfigFamilies[family], liveEntries, targetKey)
-				if !ok {
-					return management.ErrConfigChanged
+			targetKeys := make([]string, 0, len(pendingMap))
+			for targetKey := range pendingMap {
+				targetKeys = append(targetKeys, targetKey)
+			}
+			sort.Slice(targetKeys, func(i, j int) bool {
+				left, right := pendingMap[targetKeys[i]], pendingMap[targetKeys[j]]
+				if left.Seq != right.Seq {
+					return left.Seq < right.Seq
 				}
-				liveEntries[idx].ExcludedModels = management.SetExcludedAll(liveEntries[idx].ExcludedModels, toggle.Disabled)
+				return targetKeys[i] < targetKeys[j]
+			})
+			succeededMembers := make(map[string]bool, len(targetKeys))
+			failedMembers := make(map[string]error)
+			appliedCount := 0
+			for _, targetKey := range targetKeys {
+				toggle := pendingMap[targetKey]
+				memberScope := toggle.ExpectedMemberScope
+				if memberScope == "" {
+					memberScope = familyToggleTargetScope(family, snapshot.ConfigFamilies[family], targetKey)
+				}
+				memberKey := ""
+				if memberScope != "" {
+					memberKey = familyToggleScopeKey(memberScope)
+				}
+				idx, ok := familyToggleTarget(family, snapshot.ConfigFamilies[family], liveEntries, targetKey, toggle.ExpectedMemberScope)
+				if !ok {
+					if memberKey != "" {
+						failedMembers[memberKey] = management.ErrConfigChanged
+					} else {
+						failedMembers[targetKey] = management.ErrConfigChanged
+					}
+					continue
+				}
+				candidate := liveEntries[idx].Clone()
+				candidate.ExcludedModels = management.SetExcludedAll(candidate.ExcludedModels, toggle.Disabled)
+				others := make([]management.ConfigAPIKey, 0, len(liveEntries)-1)
+				others = append(others, liveEntries[:idx]...)
+				others = append(others, liveEntries[idx+1:]...)
+				if hasIndistinguishableVisibleSibling(family, []management.ConfigAPIKey{candidate}, others) {
+					if memberKey != "" {
+						failedMembers[memberKey] = management.ErrConfigChanged
+					} else {
+						failedMembers[targetKey] = management.ErrConfigChanged
+					}
+					continue
+				}
+				liveEntries[idx].ExcludedModels = candidate.ExcludedModels
+				if memberKey != "" {
+					succeededMembers[memberKey] = true
+				}
+				appliedCount++
 			}
-			if err := client.UpdateConfigAPIKeys(ctx, family, liveEntries); err != nil {
-				return err
+			if appliedCount > 0 {
+				if err := client.UpdateConfigAPIKeys(ctx, family, liveEntries); err != nil {
+					return err
+				}
+				h.providerKeyMasks.invalidate()
+				h.identityArchive.reset()
 			}
-			h.providerKeyMasks.invalidate()
-			h.identityArchive.reset()
+			if len(failedMembers) > 0 {
+				if appliedCount > 0 {
+					return &statecoord.PartialFlushError{
+						Err:              management.ErrConfigChanged,
+						SucceededMembers: succeededMembers,
+						FailedMembers:    failedMembers,
+					}
+				}
+				return management.ErrConfigChanged
+			}
 			return nil
 		},
 		CleanPending: func(state *projectedConfigState, key statecoord.DomainKey, flushed projectedConfigState) {
@@ -1173,13 +1236,24 @@ func rebaseProjectedConfigState(fresh, pending projectedConfigState, dirty []sta
 			}
 			fresh.PendingFamilyToggles[family] = make(map[string]pendingProviderToggle, len(pending.PendingFamilyToggles[family]))
 			for selector, toggle := range pending.PendingFamilyToggles[family] {
-				idx, ok := familyToggleTarget(pending.ConfigFamilies[family], fresh.ConfigFamilies[family], selector)
+				if toggle.ExpectedMemberScope == "" {
+					toggle.ExpectedMemberScope = familyToggleTargetScope(family, pending.ConfigFamilies[family], selector)
+				}
+				idx, ok := familyToggleTarget(family, pending.ConfigFamilies[family], fresh.ConfigFamilies[family], selector, toggle.ExpectedMemberScope)
 				if !ok {
-					fresh.PendingFamilyToggles[family][selector] = toggle
+					nextKey := selector
+					if _, collision := fresh.PendingFamilyToggles[family][nextKey]; collision && toggle.ExpectedMemberScope != "" {
+						nextKey = familyToggleScopeKey(toggle.ExpectedMemberScope)
+					}
+					fresh.PendingFamilyToggles[family][nextKey] = toggle
 					continue
 				}
 				entry := &fresh.ConfigFamilies[family][idx]
-				fresh.PendingFamilyToggles[family][familyToggleSelector(idx, entry.AuthIndex, entry.APIKey)] = toggle
+				nextKey := familyToggleSelector(idx, entry.AuthIndex, entry.APIKey)
+				if _, collision := fresh.PendingFamilyToggles[family][nextKey]; collision && toggle.ExpectedMemberScope != "" {
+					nextKey = familyToggleScopeKey(toggle.ExpectedMemberScope)
+				}
+				fresh.PendingFamilyToggles[family][nextKey] = toggle
 				entry.ExcludedModels = management.SetExcludedAll(entry.ExcludedModels, toggle.Disabled)
 			}
 		case strings.HasPrefix(string(domain), stateDomainOAuthAliasesPrefix):
@@ -1522,25 +1596,54 @@ func (h *Handler) trackCoordinatorWrites(ctx context.Context) context.Context {
 	})
 }
 
-// Runtime auth indexes are regenerated by CPA. A queued toggle follows its
-// unique credential identity, never the first credential sharing a key.
-func familyToggleTarget(previous, current []management.ConfigAPIKey, selector string) (int, bool) {
+func familyToggleScopeKey(memberScope string) string {
+	sum := sha256.Sum256([]byte(memberScope))
+	return "scope:" + hex.EncodeToString(sum[:16])
+}
+
+func familyToggleMemberScope(family management.ConfigKeyFamily, entry management.ConfigAPIKey) string {
+	normalized := entry.Clone()
+	normalized.ExcludedModels = management.SetExcludedAll(normalized.ExcludedModels, false)
+	scope := management.ConfigKeyMemberIdentityScope(family, normalized)
+	if scope == "" {
+		return ""
+	}
+	return scope + "\x00" + entry.BaseURL
+}
+
+func familyToggleTargetScope(family management.ConfigKeyFamily, previous []management.ConfigAPIKey, selector string) string {
 	var target *management.ConfigAPIKey
 	for idx := range previous {
 		entry := &previous[idx]
 		if familyToggleSelector(idx, entry.AuthIndex, entry.APIKey) == selector {
 			if target != nil {
-				return 0, false
+				return ""
 			}
 			target = entry
 		}
 	}
-	if target == nil || target.APIKey == "" {
+	if target == nil {
+		return ""
+	}
+	return familyToggleMemberScope(family, *target)
+}
+
+// Runtime auth indexes are regenerated by CPA. A queued toggle follows only its
+// exact unique toggle-invariant member identity (ignoring only the "*" toggle
+// marker and preserving exact raw BaseURL), never a surviving sibling, a
+// replacement credential differing in priority or any other field, or a
+// recycled positional "idx:N" selector after a baseline rebase.
+func familyToggleTarget(family management.ConfigKeyFamily, previous, current []management.ConfigAPIKey, selector, expectedMemberScope string) (int, bool) {
+	targetScope := expectedMemberScope
+	if targetScope == "" {
+		targetScope = familyToggleTargetScope(family, previous, selector)
+	}
+	if targetScope == "" {
 		return 0, false
 	}
 	match := -1
 	for idx, entry := range current {
-		if entry.APIKey == target.APIKey && entry.BaseURL == target.BaseURL && entry.Prefix == target.Prefix {
+		if familyToggleMemberScope(family, entry) == targetScope {
 			if match >= 0 {
 				return 0, false
 			}
@@ -1590,11 +1693,27 @@ func (h *Handler) mutateCoordinatorWithAuditAndFlushCheck(
 	shouldFlushUnderGate func(context.Context) (bool, error),
 	mutateFn func(state *projectedConfigState) error,
 ) (uint64, error) {
+	return h.mutateCoordinatorWithAuditRecord(request, domain, action, targetType, targetID, details, shouldFlushUnderGate, func(state *projectedConfigState, _ *statecoord.PendingAuditRecord) error {
+		return mutateFn(state)
+	})
+}
+
+func (h *Handler) mutateCoordinatorWithAuditRecord(
+	request *http.Request,
+	domain statecoord.DomainKey,
+	action, targetType, targetID string,
+	details map[string]any,
+	shouldFlushUnderGate func(context.Context) (bool, error),
+	mutateFn func(state *projectedConfigState, audit *statecoord.PendingAuditRecord) error,
+) (uint64, error) {
 	ctx := request.Context()
 	rec := h.buildPendingAuditRecord(request, action, targetType, targetID, details)
+	wrappedMutate := func(state *projectedConfigState) error {
+		return mutateFn(state, &rec)
+	}
 	isSync := isSyncWriteRequested(request)
 	if !isSync && shouldFlushUnderGate == nil {
-		return h.stateCoord.MutateWithAudit(ctx, domain, &rec, mutateFn)
+		return h.stateCoord.MutateWithAudit(ctx, domain, &rec, wrappedMutate)
 	}
 	if err := h.providerWrites.acquire(ctx); err != nil {
 		return 0, err
@@ -1606,7 +1725,7 @@ func (h *Handler) mutateCoordinatorWithAuditAndFlushCheck(
 			return 0, err
 		}
 		if !shouldFlush {
-			return h.stateCoord.MutateWithAudit(ctx, domain, &rec, mutateFn)
+			return h.stateCoord.MutateWithAudit(ctx, domain, &rec, wrappedMutate)
 		}
 	}
 	h.configMu.Lock()
@@ -1614,7 +1733,7 @@ func (h *Handler) mutateCoordinatorWithAuditAndFlushCheck(
 	// Drain any pre-existing dirty domains before publishing this synchronous mutation so
 	// an unrelated earlier domain's flush failure is never misreported as this write failing.
 	_ = h.stateCoord.FlushWithinGate(h.trackCoordinatorWrites(request.Context()))
-	version, err := h.stateCoord.MutateWithAudit(request.Context(), domain, &rec, mutateFn)
+	version, err := h.stateCoord.MutateWithAudit(request.Context(), domain, &rec, wrappedMutate)
 	if err != nil {
 		return 0, err
 	}

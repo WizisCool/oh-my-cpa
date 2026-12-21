@@ -455,10 +455,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 			}
 			break
 		}
-		if err := h.mutateConfigKeyProviders(ctx, client, spec, index, func(entry management.ConfigAPIKey) ([]management.ConfigAPIKey, error) {
-			if err := (patchProviderStatusRequest{ExpectedAuthIndex: req.ExpectedAuthIndex}).verifyAuthIndex(entry.AuthIndex); err != nil {
-				return nil, err
-			}
+		if err := h.mutateConfigKeyProviders(ctx, client, spec, index, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, func(entry management.ConfigAPIKey) ([]management.ConfigAPIKey, error) {
 			return editedConfigProviderKeys(req, entry, true, models, policyEdit)
 		}, func(ctx context.Context, entries []management.ConfigAPIKey, added int) error {
 			for position := len(entries) - added; position < len(entries); position++ {
@@ -486,10 +483,6 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 		result["ids"] = updatedIDs
 	}
 	return result, nil
-}
-
-func (h *Handler) deleteProvider(ctx context.Context, client *management.Client, id string, audit providerAudit) (map[string]any, error) {
-	return h.deleteProviderWithGuard(ctx, client, id, false, "", "", nil, audit)
 }
 
 func (h *Handler) deleteOpenAICompatibilityConnection(
@@ -533,7 +526,12 @@ func (h *Handler) deleteProviderWithGuard(
 		var intent pendingConnectionRemap
 		var deletedCompat management.OpenAICompatibility
 		var deletedBeforeFP string
+		var deletedGroupFP string
+		var requireManualCompatDelete bool
+		var beforeCompat []pendingCompatExpectation
+		var afterCompat []pendingCompatExpectation
 		var nextCompat *pendingCompatExpectation
+		var expectedCompatLen *int
 		var wasTailCompat bool
 		var readGuard management.OpenAICompatibilityGuard
 		if err := gatedProviderListWrite(h, ctx, []string{openAICompatibilityFamily},
@@ -550,18 +548,23 @@ func (h *Handler) deleteProviderWithGuard(
 				err := client.UpdateOpenAICompatibilityWithReadGuard(ctx, list, readGuard, func(baseConfigVersion string) error {
 					compatName := strings.TrimSpace(deletedCompat.Name)
 					candidate := pendingConnectionRemap{
-						Kind:                              pendingRemapDelete,
-						Committed:                         false,
-						BaseConfigVersion:                 baseConfigVersion,
-						BeforeGroupFingerprint:            deletedBeforeFP,
-						TargetFamily:                      openAICompatibilityFamily,
-						ExpectedIndex:                     index,
-						OldSize:                           1,
-						ExpectedNextCompat:                nextCompat,
-						WasTailGroup:                      wasTailCompat,
-						ExpectedCompatName:                compatName,
-						ExpectedCompatEndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), deletedCompat.BaseURL),
-						ExpectedKeys:                      buildPendingRemapKeysForCompat(h.cipher, compatName, deletedCompat),
+						Kind:                                  pendingRemapDelete,
+						Committed:                             false,
+						BaseConfigVersion:                     baseConfigVersion,
+						BeforeGroupFingerprint:                deletedBeforeFP,
+						TargetFamily:                          openAICompatibilityFamily,
+						ExpectedIndex:                         index,
+						OldSize:                               1,
+						ExpectedFamilyLen:                     expectedCompatLen,
+						ExpectedBeforeCompat:                  beforeCompat,
+						ExpectedAfterCompat:                   afterCompat,
+						ExpectedNextCompat:                    nextCompat,
+						WasTailGroup:                          wasTailCompat,
+						RequireManualUncommittedDeleteConfirm: requireManualCompatDelete,
+						ExpectedCompatName:                    compatName,
+						ExpectedCompatEndpointFingerprint:     providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), deletedCompat.BaseURL),
+						ExpectedCompatGroupFingerprint:        deletedGroupFP,
+						ExpectedKeys:                          buildPendingRemapKeysForCompat(h.cipher, compatName, deletedCompat),
 					}
 					if err := h.preparePendingConnectionRemap(ctx, &candidate); err != nil {
 						return err
@@ -583,24 +586,70 @@ func (h *Handler) deleteProviderWithGuard(
 					return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 				}
 				readGuard = management.ExtractOpenAICompatibilityGuard(*list)
-				if isConnection {
+				if isConnection || expectedName != "" || expectedAuthIndex != "" || len(expectedAuthIndexes) > 0 {
 					entry := (*list)[index]
 					if err := (patchProviderStatusRequest{ExpectedName: expectedName}).verifyName(entry.Name); err != nil {
 						return err
 					}
-					if err := verifyConnectionMembership(h.openAICompatMemberTokens(entry), expectedAuthIndex, expectedAuthIndexes, true); err != nil {
+					if err := verifyConnectionMembership(h.openAICompatMemberTokens(entry), expectedAuthIndex, expectedAuthIndexes, isConnection); err != nil {
 						return err
 					}
+				}
+				if isConnection {
+					entry := (*list)[index]
 					deletedCompat = entry
 					deletedBeforeFP = openAICompatGroupFingerprint(h.cipher, entry)
-					if index+1 < len(*list) {
-						nextEntry := (*list)[index+1]
-						nextName := strings.TrimSpace(nextEntry.Name)
-						nextCompat = &pendingCompatExpectation{
-							Name:                nextName,
-							EndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), nextEntry.BaseURL),
-							Keys:                buildPendingRemapKeysForCompat(h.cipher, nextName, nextEntry),
+					deletedGroupFP = openAICompatPendingRemapGroupToken(h.cipher, entry)
+					deletedName := strings.TrimSpace(entry.Name)
+					deletedEndpointFP := providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), entry.BaseURL)
+					requireManualCompatDelete = len(entry.APIKeyEntries) == 0 && len(entry.LegacyAPIKeys) == 0
+					for _, k := range entry.APIKeyEntries {
+						if strings.TrimSpace(k.APIKey) == "" {
+							requireManualCompatDelete = true
+							break
 						}
+					}
+					for pos, other := range *list {
+						if pos == index {
+							continue
+						}
+						otherGroupFP := openAICompatPendingRemapGroupToken(h.cipher, other)
+						if (deletedGroupFP != "" && otherGroupFP == deletedGroupFP) ||
+							(strings.TrimSpace(other.Name) == deletedName &&
+								providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), other.BaseURL) == deletedEndpointFP) {
+							requireManualCompatDelete = true
+							break
+						}
+					}
+					remainingLen := len(*list) - 1
+					expectedCompatLen = &remainingLen
+					if index > 0 {
+						beforeCompat = make([]pendingCompatExpectation, index)
+						for pos := 0; pos < index; pos++ {
+							prevEntry := (*list)[pos]
+							prevName := strings.TrimSpace(prevEntry.Name)
+							beforeCompat[pos] = pendingCompatExpectation{
+								Name:                prevName,
+								EndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), prevEntry.BaseURL),
+								GroupFingerprint:    openAICompatPendingRemapGroupToken(h.cipher, prevEntry),
+								Keys:                buildPendingRemapKeysForCompat(h.cipher, prevName, prevEntry),
+							}
+						}
+					}
+					if index+1 < len(*list) {
+						afterCompat = make([]pendingCompatExpectation, len(*list)-(index+1))
+						for pos := index + 1; pos < len(*list); pos++ {
+							afterEntry := (*list)[pos]
+							afterName := strings.TrimSpace(afterEntry.Name)
+							afterCompat[pos-(index+1)] = pendingCompatExpectation{
+								Name:                afterName,
+								EndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), afterEntry.BaseURL),
+								GroupFingerprint:    openAICompatPendingRemapGroupToken(h.cipher, afterEntry),
+								Keys:                buildPendingRemapKeysForCompat(h.cipher, afterName, afterEntry),
+							}
+						}
+						nextCopy := afterCompat[0]
+						nextCompat = &nextCopy
 					} else {
 						wasTailCompat = true
 					}
@@ -613,9 +662,9 @@ func (h *Handler) deleteProviderWithGuard(
 					return h.shiftProviderMetadataAfterDelete(ctx, idPrefixForFamily(family), index)
 				}
 				readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
-				isReadErr, matched := h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedNextCompat, intent.WasTailGroup)
+				isReadErr, matched := h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedBeforeCompat, intent.ExpectedAfterCompat, intent.ExpectedNextCompat, intent.WasTailGroup)
 				if !matched && isReadErr {
-					_, matched = h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedNextCompat, intent.WasTailGroup)
+					_, matched = h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedBeforeCompat, intent.ExpectedAfterCompat, intent.ExpectedNextCompat, intent.WasTailGroup)
 				}
 				readCancel()
 				if !matched {
@@ -644,7 +693,7 @@ func (h *Handler) deleteProviderWithGuard(
 		if !isConfigFamily {
 			return nil, newProviderWriteError(http.StatusBadRequest, "unsupported provider family")
 		}
-		if err := h.deleteConfigKeyProvider(ctx, client, spec, index, func(ctx context.Context, _ []management.ConfigAPIKey) error {
+		if err := h.deleteConfigKeyProvider(ctx, client, spec, index, expectedAuthIndex, expectedAuthIndexes, func(ctx context.Context, _ []management.ConfigAPIKey) error {
 			return h.shiftProviderMetadataAfterDelete(ctx, idPrefixForFamily(family), index)
 		}); err != nil {
 			h.notifyPricingAfterPartialCommit(err)

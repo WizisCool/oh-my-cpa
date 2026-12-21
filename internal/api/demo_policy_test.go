@@ -107,6 +107,8 @@ func TestDemoPolicyRefusesTheDangerousSurface(t *testing.T) {
 		{http.MethodPut, "/api/v1/management/providers/codex"},
 		{http.MethodDelete, "/api/v1/management/providers/codex"},
 		{http.MethodPatch, "/api/v1/management/providers/status"},
+		{http.MethodGet, "/api/v1/management/providers/pending-remaps"},
+		{http.MethodPost, "/api/v1/management/providers/pending-remaps/remap-1/resolve"},
 		// The two calls that would leave the process on an operator's behalf.
 		{http.MethodPost, "/api/v1/management/providers/pull-models"},
 		{http.MethodPost, "/api/v1/management/providers/probe"},

@@ -133,6 +133,8 @@ func (h *Handler) mutateConfigKeyProviders(
 	client *management.Client,
 	spec providerConfigFamilySpec,
 	index int,
+	expectedAuthIndex string,
+	expectedAuthIndexes []string,
 	apply func(management.ConfigAPIKey) ([]management.ConfigAPIKey, error),
 	afterUpdate func(context.Context, []management.ConfigAPIKey, int) error,
 ) error {
@@ -149,6 +151,12 @@ func (h *Handler) mutateConfigKeyProviders(
 			if index >= len(*list) {
 				return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 			}
+			if err := h.verifyFlatNativeIdentity(spec.Family, *list, index, expectedAuthIndex, expectedAuthIndexes); err != nil {
+				return err
+			}
+			if err := h.persistSharedAuthIndexes(ctx); err != nil {
+				return err
+			}
 			readGuard = management.ExtractConfigAPIKeyFamilyGuard(spec.Family, *list)
 			original := (*list)[index]
 			entries, err := apply(original)
@@ -157,6 +165,16 @@ func (h *Handler) mutateConfigKeyProviders(
 			}
 			if err := verifyConfigProviderKeys(spec.Family, *list, entries, index); err != nil {
 				return err
+			}
+			others := make([]management.ConfigAPIKey, 0, len(*list)-1)
+			others = append(others, (*list)[:index]...)
+			others = append(others, (*list)[index+1:]...)
+			if hasIndistinguishableVisibleSibling(spec.Family, entries, others) {
+				return newProviderWriteErrorWithCode(
+					http.StatusConflict,
+					"this change would make two visible connections in this family identical; disambiguate them before saving",
+					providerStaleIdentityCode,
+				)
 			}
 			conflict, err := management.WouldAlterHiddenDuplicateProjection(spec.Family, *list, index, entries)
 			if err != nil {
@@ -183,6 +201,8 @@ func (h *Handler) deleteConfigKeyProvider(
 	client *management.Client,
 	spec providerConfigFamilySpec,
 	index int,
+	expectedAuthIndex string,
+	expectedAuthIndexes []string,
 	afterUpdate func(context.Context, []management.ConfigAPIKey) error,
 ) error {
 	var readGuard management.ConfigAPIKeyFamilyGuard
@@ -199,6 +219,12 @@ func (h *Handler) deleteConfigKeyProvider(
 		func(list *[]management.ConfigAPIKey) error {
 			if index >= len(*list) {
 				return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
+			}
+			if err := h.verifyFlatNativeIdentity(spec.Family, *list, index, expectedAuthIndex, expectedAuthIndexes); err != nil {
+				return err
+			}
+			if err := h.persistSharedAuthIndexes(ctx); err != nil {
+				return err
 			}
 			readGuard = management.ExtractConfigAPIKeyFamilyGuard(spec.Family, *list)
 			if management.HasHiddenDuplicateTwin(spec.Family, (*list)[index]) {

@@ -126,7 +126,7 @@ func (h *Handler) updateManagementProvider(writer http.ResponseWriter, request *
 // @Param id path string true "Provider ID"
 // @Param connection query boolean false "Delete the whole CPA configuration group"
 // @Param expected_auth_index query string false "Require this runtime credential at the given position"
-// @Param expected_auth_indexes query string false "Comma-separated or repeated credential membership tokens the connection was opened on; required when connection=true"
+// @Param expected_auth_indexes query string false "Comma-separated or repeated credential membership tokens the provider was read on; required when connection=true or when a native credential shares its runtime auth_index with a sibling"
 // @Param expected_name query string false "Require this upstream provider name when deleting an OpenAI-compatible connection"
 // @Success 200 {object} ProviderMutationResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
@@ -153,9 +153,11 @@ func (h *Handler) deleteManagementProvider(writer http.ResponseWriter, request *
 		return h.recordAudit(request, action, targetType, targetID, result, details)
 	}
 	var result map[string]any
+	query := request.URL.Query()
+	expectedAuthIndex := query.Get("expected_auth_index")
+	expectedAuthIndexes := parseExpectedAuthIndexesQuery(query["expected_auth_indexes"])
+	expectedName := query.Get("expected_name")
 	if isConnectionRequest(request) {
-		query := request.URL.Query()
-		expectedAuthIndexes := parseExpectedAuthIndexesQuery(query["expected_auth_indexes"])
 		if spec, ok := lookupProviderConfigFamily(family); ok {
 			result, err = h.deleteConfigKeyConnection(
 				request.Context(),
@@ -163,7 +165,7 @@ func (h *Handler) deleteManagementProvider(writer http.ResponseWriter, request *
 				spec,
 				index,
 				id,
-				query.Get("expected_auth_index"),
+				expectedAuthIndex,
 				expectedAuthIndexes,
 				audit,
 			)
@@ -172,16 +174,16 @@ func (h *Handler) deleteManagementProvider(writer http.ResponseWriter, request *
 				request.Context(),
 				client,
 				id,
-				query.Get("expected_name"),
-				query.Get("expected_auth_index"),
+				expectedName,
+				expectedAuthIndex,
 				expectedAuthIndexes,
 				audit,
 			)
 		} else {
-			result, err = h.deleteProvider(request.Context(), client, id, audit)
+			result, err = h.deleteProviderWithGuard(request.Context(), client, id, false, expectedName, expectedAuthIndex, expectedAuthIndexes, audit)
 		}
 	} else {
-		result, err = h.deleteProvider(request.Context(), client, id, audit)
+		result, err = h.deleteProviderWithGuard(request.Context(), client, id, false, expectedName, expectedAuthIndex, expectedAuthIndexes, audit)
 	}
 	if err != nil {
 		writeProviderWriteError(writer, err)
