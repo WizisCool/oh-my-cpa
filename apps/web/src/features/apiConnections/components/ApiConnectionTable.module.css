@@ -281,7 +281,7 @@
   background: var(--bg);
 }
 
-.api-connection-list :global(.responsive-list) > * + * {
+.api-connection-list :global(.responsive-list) > :global([data-reorder-key]) + :global([data-reorder-key]) {
   border-top: 1px solid var(--border-soft);
 }
 

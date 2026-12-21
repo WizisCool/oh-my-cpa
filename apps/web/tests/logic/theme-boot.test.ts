@@ -2216,3 +2216,31 @@ test('every page stands on the page frame while shell top-bar chrome stays ancho
   assert.ok(pages >= 20, `expected every console route's page root, found ${pages}`);
   assert.deepEqual([...new Set(offenders)], []);
 });
+
+test('ranking scroll pipeline and shared stylesheets avoid global Blink style-invalidation bombs', () => {
+  const rankingCss = readStrippedSource('features/ranking/RankingPage.module.css');
+  const rowsVirtualRule = rankingCss.match(/\.rows-virtual\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(rowsVirtualRule, /contain:\s*layout style size;/);
+  const virtualRowRule = rankingCss.match(/\.rows-virtual\s*>\s*\.row\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.doesNotMatch(virtualRowRule, /will-change:\s*transform/);
+  assert.match(rankingCss, /\.is-scrolling\s+\.rank\s*\{[^}]*transition:\s*none;/);
+
+  const modalCss = readStrippedSource('shared/components/common/AppModal.module.css');
+  assert.match(modalCss.match(/\.scroll\s*\{([^}]*)\}/)?.[1] ?? '', /will-change:\s*scroll-position;/);
+  assert.match(modalCss.match(/\.is-fixed\.scroll\s*\{([^}]*)\}/)?.[1] ?? '', /will-change:\s*auto;/);
+
+  // Unkeyed rightmost pseudo-classes/universal sibling selectors (`:has(...) > :first-child` or
+  // `* + *`) injected via idle route prewarming force Blink to re-evaluate rules on every DOM or
+  // text mutation across unrelated scrolling routes such as `/ranking`.
+  const badSelectors: string[] = [];
+  for (const entry of getSourceEntries().filter((candidate) => candidate.isCss)) {
+    const css = strippedSource(entry);
+    if (/:has\([^)]*\)\s*>\s*:first-child\b/.test(css)) {
+      badSelectors.push(`${entry.relative}: :has(...) > :first-child`);
+    }
+    if (/\*\s*\+\s*\*/.test(css)) {
+      badSelectors.push(`${entry.relative}: * + *`);
+    }
+  }
+  assert.deepEqual(badSelectors, []);
+});

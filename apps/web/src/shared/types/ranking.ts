@@ -26,6 +26,150 @@ export const RANKING_PAGE_SIZE = 50;
 /** Beyond this many visible rows, switch to windowed virtualization to keep DOM size bounded. */
 export const RANKING_VIRTUALIZE_THRESHOLD = 80;
 
+/** Rows pre-rendered above and below the viewport so rapid scrolls never reveal blank seams. */
+export const RANKING_VIRTUAL_OVERSCAN_ROWS = 8;
+
+/** Quantization stride (in rows) so scrolling within a 352px band performs zero React work. */
+export const RANKING_VIRTUAL_STRIDE_ROWS = 8;
+
+export interface RankingVirtualBand {
+  /** Exclusive lower bound on `scrollTop` inside which `(startIndex, endIndex)` stays identical. */
+  readonly minScrollTop: number;
+  /** Exclusive upper bound on `scrollTop` inside which `(startIndex, endIndex)` stays identical. */
+  readonly maxScrollTop: number;
+  readonly count: number;
+  readonly rowHeight: number;
+  readonly scrollMargin: number;
+  readonly viewportHeight: number;
+  readonly overscanRows: number;
+  readonly strideRows: number;
+}
+
+export interface RankingVirtualWindow {
+  readonly startIndex: number;
+  readonly endIndex: number;
+  readonly totalHeight: number;
+  readonly band: RankingVirtualBand;
+}
+
+/**
+ * Computes the fixed-height, stride-quantized virtualized slice for leaderboard rows in O(1),
+ * returning the open `scrollTop` band inside which both `startIndex` and `endIndex` remain
+ * invariant so scroll frames inside the band trigger zero React renders or DOM writes.
+ */
+export function computeRankingVirtualWindow({
+  count,
+  rowHeight,
+  scrollTop,
+  scrollMargin,
+  viewportHeight,
+  overscanRows = RANKING_VIRTUAL_OVERSCAN_ROWS,
+  strideRows = RANKING_VIRTUAL_STRIDE_ROWS,
+}: {
+  count: number;
+  rowHeight: number;
+  scrollTop: number;
+  scrollMargin: number;
+  viewportHeight: number;
+  overscanRows?: number;
+  strideRows?: number;
+}): RankingVirtualWindow {
+  const safeRowHeight = Math.max(1, rowHeight);
+  const safeViewport = Math.max(1, viewportHeight);
+  const overscan = Math.max(0, Math.floor(overscanRows));
+  const stride = Math.max(1, Math.floor(strideRows));
+
+  if (count <= 0) {
+    return {
+      startIndex: 0,
+      endIndex: -1,
+      totalHeight: 0,
+      band: {
+        minScrollTop: Number.NEGATIVE_INFINITY,
+        maxScrollTop: Number.POSITIVE_INFINITY,
+        count: 0,
+        rowHeight: safeRowHeight,
+        scrollMargin,
+        viewportHeight: safeViewport,
+        overscanRows: overscan,
+        strideRows: stride,
+      },
+    };
+  }
+
+  const totalHeight = count * safeRowHeight;
+  const relTop = scrollTop - scrollMargin;
+  const rawStart = Math.max(0, Math.floor(relTop / safeRowHeight) - overscan);
+  const maxStart = Math.max(0, Math.floor((count - 1) / stride) * stride);
+  const startIndex = Math.min(maxStart, Math.floor(rawStart / stride) * stride);
+  // Span covers the full viewport plus top/bottom overscan and one stride so both edges
+  // advance in lockstep once every `stride * rowHeight` pixels instead of twice per stride.
+  const windowCount = Math.ceil(safeViewport / safeRowHeight) + 2 * overscan + stride;
+  const endIndex = Math.min(count - 1, startIndex + windowCount - 1);
+
+  const minScrollTop = startIndex === 0
+    ? Number.NEGATIVE_INFINITY
+    : scrollMargin + (startIndex + overscan) * safeRowHeight;
+  const maxScrollTop = startIndex >= maxStart
+    ? Number.POSITIVE_INFINITY
+    : scrollMargin + (startIndex + stride + overscan) * safeRowHeight;
+
+  return {
+    startIndex,
+    endIndex,
+    totalHeight,
+    band: {
+      minScrollTop,
+      maxScrollTop,
+      count,
+      rowHeight: safeRowHeight,
+      scrollMargin,
+      viewportHeight: safeViewport,
+      overscanRows: overscan,
+      strideRows: stride,
+    },
+  };
+}
+
+/** Reports whether `scrollTop` remains strictly inside the active stride band (O(1)). */
+export function isRankingScrollInsideBand(
+  band: RankingVirtualBand | null,
+  {
+    count,
+    rowHeight,
+    scrollTop,
+    scrollMargin,
+    viewportHeight,
+    overscanRows = RANKING_VIRTUAL_OVERSCAN_ROWS,
+    strideRows = RANKING_VIRTUAL_STRIDE_ROWS,
+  }: {
+    count: number;
+    rowHeight: number;
+    scrollTop: number;
+    scrollMargin: number;
+    viewportHeight: number;
+    overscanRows?: number;
+    strideRows?: number;
+  },
+): boolean {
+  if (!band) return false;
+  const safeRowHeight = Math.max(1, rowHeight);
+  const safeViewport = Math.max(1, viewportHeight);
+  const overscan = Math.max(0, Math.floor(overscanRows));
+  const stride = Math.max(1, Math.floor(strideRows));
+  if (
+    band.count !== count
+    || band.rowHeight !== safeRowHeight
+    || band.scrollMargin !== scrollMargin
+    || band.viewportHeight !== safeViewport
+    || band.overscanRows !== overscan
+    || band.strideRows !== stride
+  ) {
+    return false;
+  }
+  return scrollTop > band.minScrollTop && scrollTop < band.maxScrollTop;
+}
+
 export type RankingParticipationState =
   | 'not_joined'
   | 'pending_oauth'

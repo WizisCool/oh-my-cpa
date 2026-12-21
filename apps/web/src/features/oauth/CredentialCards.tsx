@@ -121,8 +121,8 @@ function CredentialCard({ record, providerName, isSelected, isSelecting, nowMS, 
       data-quota-focus-anchor={record.quota ? record.authIndex : undefined}
       mark={(
         // A choice draws the checkbox where the mark stands, so starting one moves nothing.
-        <span className={styles.mark}>
-          <BrandTile size={36} aria-hidden="true">
+        <span className={styles.mark} data-selecting={isSelecting ? 'true' : undefined}>
+          <BrandTile size={36} className={styles['mark-tile']} aria-hidden="true">
             <CredentialMark credential={{ provider: record.displayProvider, hint: file.name }} pluginLogos={pluginLogos} size={20} />
           </BrandTile>
           {isSelecting && <span className={styles.select}><SelectBox record={record} isSelected={isSelected} isBusy={facts.isBusy} actions={actions} /></span>}
