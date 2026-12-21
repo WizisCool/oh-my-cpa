@@ -1191,11 +1191,19 @@ func rebaseProjectedConfigState(fresh, pending projectedConfigState, dirty []sta
 				}
 				idx, ok := familyToggleTarget(family, pending.ConfigFamilies[family], fresh.ConfigFamilies[family], selector, toggle.ExpectedMemberScope)
 				if !ok {
-					fresh.PendingFamilyToggles[family][selector] = toggle
+					nextKey := selector
+					if _, collision := fresh.PendingFamilyToggles[family][nextKey]; collision && toggle.ExpectedMemberScope != "" {
+						nextKey = familyToggleScopeKey(toggle.ExpectedMemberScope)
+					}
+					fresh.PendingFamilyToggles[family][nextKey] = toggle
 					continue
 				}
 				entry := &fresh.ConfigFamilies[family][idx]
-				fresh.PendingFamilyToggles[family][familyToggleSelector(idx, entry.AuthIndex, entry.APIKey)] = toggle
+				nextKey := familyToggleSelector(idx, entry.AuthIndex, entry.APIKey)
+				if _, collision := fresh.PendingFamilyToggles[family][nextKey]; collision && toggle.ExpectedMemberScope != "" {
+					nextKey = familyToggleScopeKey(toggle.ExpectedMemberScope)
+				}
+				fresh.PendingFamilyToggles[family][nextKey] = toggle
 				entry.ExcludedModels = management.SetExcludedAll(entry.ExcludedModels, toggle.Disabled)
 			}
 		case strings.HasPrefix(string(domain), stateDomainOAuthAliasesPrefix):
@@ -1536,6 +1544,11 @@ func (h *Handler) trackCoordinatorWrites(ctx context.Context) context.Context {
 			state.CommittedETag = etag
 		})
 	})
+}
+
+func familyToggleScopeKey(memberScope string) string {
+	sum := sha256.Sum256([]byte(memberScope))
+	return "scope:" + hex.EncodeToString(sum[:16])
 }
 
 func familyToggleMemberScope(family management.ConfigKeyFamily, entry management.ConfigAPIKey) string {

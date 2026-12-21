@@ -145,7 +145,7 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 			for pos := start + 1; pos < end; pos++ {
 				ids = append(ids, fmt.Sprintf("%s%d", spec.IDPrefix, pos))
 			}
-		} else if err := precondition.verifyAuthIndex(entries[index].AuthIndex); err != nil {
+		} else if err := h.verifyFlatNativeIdentity(spec.Family, entries, index, precondition.ExpectedAuthIndex, precondition.ExpectedAuthIndexes); err != nil {
 			return err
 		}
 	} else {

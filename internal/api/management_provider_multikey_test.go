@@ -3369,6 +3369,95 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if after := countProviderWrites(agentFixture.state); after != agentWritesBefore {
 			t.Fatalf("refused stale agent SetProviderStatus wrote to CPA: before=%d after=%d", agentWritesBefore, after)
 		}
+
+		// 9. Flat native DELETE, EDIT, and RENAME enforce routing-bound member tokens:
+		// after deleting gemini-0 so gemini-1 (same shared auth_index) shifts into gemini-0,
+		// stale flat requests carrying gemini-0's token must return 409 provider_stale_identity.
+		flatShift := newProviderTestFixture(t)
+		flatShift.state.mu.Lock()
+		flatShift.state.storedGroups = map[string][]map[string]any{
+			"gemini": {
+				{"name": "gem-a", "base-url": "https://generativelanguage.googleapis.com", "prefix": "aistudio", "keys": []any{map[string]any{"api-key": "sk-flat-shift", "auth_index": "shared-flat"}}},
+				{"name": "gem-b", "base-url": "https://generativelanguage.googleapis.com", "keys": []any{map[string]any{"api-key": "sk-flat-shift", "auth_index": "shared-flat"}}},
+			},
+		}
+		flatShift.state.geminiProviders = flattenGroups("gemini", flatShift.state.storedGroups["gemini"], []map[string]any{
+			{"api-key": "sk-flat-shift", "auth-index": "shared-flat"},
+		})
+		flatShift.state.mu.Unlock()
+		resp, body = getJSON(t, flatShift.client, flatShift.baseURL+providersEndpoint)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET flat providers = %d %s", resp.StatusCode, body)
+		}
+		var flatList ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &flatList); err != nil {
+			t.Fatal(err)
+		}
+		var staleGem0Tok string
+		for _, item := range flatList.Providers {
+			if item.ID == "gemini-0" && len(item.MembershipTokens) == 1 {
+				staleGem0Tok = item.MembershipTokens[0]
+			}
+		}
+		if !strings.HasPrefix(staleGem0Tok, "hmac:") {
+			t.Fatalf("expected hmac token for flat gemini-0, got %q", staleGem0Tok)
+		}
+		// Delete gemini-0 in connection mode so gemini-1 shifts into gemini-0 with the same shared auth_index.
+		resp, body = doJSON(t, flatShift.client, http.MethodDelete, flatShift.baseURL+providersEndpoint+"/gemini-0?connection=true&expected_auth_index=shared-flat&expected_auth_indexes="+staleGem0Tok, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("grouped delete gemini-0 = %d %s, want 200", resp.StatusCode, body)
+		}
+		flatShiftWrites := countProviderWrites(flatShift.state)
+		for _, check := range []struct {
+			name, method, path, payload string
+		}{
+			{"stale flat delete", http.MethodDelete, providersEndpoint + "/gemini-0?expected_auth_index=shared-flat&expected_auth_indexes=" + staleGem0Tok, ""},
+			{"stale flat edit", http.MethodPut, providersEndpoint + "/gemini-0", fmt.Sprintf(`{"family":"gemini","name":"Wrong","base_url":"https://generativelanguage.googleapis.com","priority":9,"expected_auth_index":"shared-flat","expected_auth_indexes":[%q]}`, staleGem0Tok)},
+			{"stale flat rename", http.MethodPut, providersEndpoint + "/gemini-0/name", fmt.Sprintf(`{"name":"Wrong Name","expected_auth_index":"shared-flat","expected_auth_indexes":[%q]}`, staleGem0Tok)},
+		} {
+			resp, body = doJSON(t, flatShift.client, check.method, flatShift.baseURL+check.path, check.payload)
+			if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+				t.Fatalf("%s = %d %s, want 409 %s", check.name, resp.StatusCode, body, providerStaleIdentityCode)
+			}
+		}
+		if after := countProviderWrites(flatShift.state); after != flatShiftWrites {
+			t.Fatalf("stale flat mutations after sibling shift wrote to CPA: before=%d after=%d", flatShiftWrites, after)
+		}
+
+		// 10. Rebasing two pending toggles onto siblings sharing one auth_index preserves both toggles.
+		sibA := management.ConfigAPIKey{AuthIndex: "old-a", APIKey: "sk-rebase-secret", BaseURL: "https://generativelanguage.googleapis.com", Prefix: "a"}
+		sibB := management.ConfigAPIKey{AuthIndex: "old-b", APIKey: "sk-rebase-secret", BaseURL: "https://generativelanguage.googleapis.com", Prefix: "b"}
+		sibAFresh := sibA.Clone()
+		sibBFresh := sibB.Clone()
+		sibAFresh.AuthIndex = "shared-rebased"
+		sibBFresh.AuthIndex = "shared-rebased"
+		pendingShared := projectedConfigState{
+			ConfigFamilies: map[management.ConfigKeyFamily][]management.ConfigAPIKey{
+				management.ConfigFamilyGemini: {sibA, sibB},
+			},
+			PendingFamilyToggles: map[management.ConfigKeyFamily]map[string]pendingProviderToggle{
+				management.ConfigFamilyGemini: {
+					"auth:old-a": {Disabled: true, Seq: 1, ExpectedMemberScope: familyToggleMemberScope(management.ConfigFamilyGemini, sibA)},
+					"auth:old-b": {Disabled: true, Seq: 2, ExpectedMemberScope: familyToggleMemberScope(management.ConfigFamilyGemini, sibB)},
+				},
+			},
+		}
+		freshShared := projectedConfigState{
+			ConfigFamilies: map[management.ConfigKeyFamily][]management.ConfigAPIKey{
+				management.ConfigFamilyGemini: {sibAFresh, sibBFresh},
+			},
+		}
+		rebasedShared := rebaseProjectedConfigState(freshShared, pendingShared, []statecoord.DomainKey{
+			statecoord.DomainKey(stateDomainProviderFamilyPrefix + string(management.ConfigFamilyGemini)),
+		})
+		if got := len(rebasedShared.PendingFamilyToggles[management.ConfigFamilyGemini]); got != 2 {
+			t.Fatalf("rebasing two pending toggles onto shared auth_index retained %d entries, want 2: %#v", got, rebasedShared.PendingFamilyToggles[management.ConfigFamilyGemini])
+		}
+		for mapKey := range rebasedShared.PendingFamilyToggles[management.ConfigFamilyGemini] {
+			if strings.Contains(mapKey, "sk-rebase-secret") {
+				t.Fatalf("rebased toggle map key leaked raw API key: %q", mapKey)
+			}
+		}
 	})
 
 	t.Run("connection_mode_refuses_hidden_duplicate_resurrection_with_actionable_code_and_allows_status_toggle", func(t *testing.T) {

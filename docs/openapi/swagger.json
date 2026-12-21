@@ -8024,7 +8024,7 @@
           },
           {
             "type": "string",
-            "description": "Comma-separated or repeated credential membership tokens the connection was opened on; required when connection=true",
+            "description": "Comma-separated or repeated credential membership tokens the provider was read on; required when connection=true or when a native credential shares its runtime auth_index with a sibling",
             "name": "expected_auth_indexes",
             "in": "query"
           },

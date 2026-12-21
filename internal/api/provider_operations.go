@@ -455,10 +455,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 			}
 			break
 		}
-		if err := h.mutateConfigKeyProviders(ctx, client, spec, index, func(entry management.ConfigAPIKey) ([]management.ConfigAPIKey, error) {
-			if err := (patchProviderStatusRequest{ExpectedAuthIndex: req.ExpectedAuthIndex}).verifyAuthIndex(entry.AuthIndex); err != nil {
-				return nil, err
-			}
+		if err := h.mutateConfigKeyProviders(ctx, client, spec, index, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, func(entry management.ConfigAPIKey) ([]management.ConfigAPIKey, error) {
 			return editedConfigProviderKeys(req, entry, true, models, policyEdit)
 		}, func(ctx context.Context, entries []management.ConfigAPIKey, added int) error {
 			for position := len(entries) - added; position < len(entries); position++ {
@@ -486,10 +483,6 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 		result["ids"] = updatedIDs
 	}
 	return result, nil
-}
-
-func (h *Handler) deleteProvider(ctx context.Context, client *management.Client, id string, audit providerAudit) (map[string]any, error) {
-	return h.deleteProviderWithGuard(ctx, client, id, false, "", "", nil, audit)
 }
 
 func (h *Handler) deleteOpenAICompatibilityConnection(
@@ -583,14 +576,17 @@ func (h *Handler) deleteProviderWithGuard(
 					return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 				}
 				readGuard = management.ExtractOpenAICompatibilityGuard(*list)
-				if isConnection {
+				if isConnection || expectedName != "" || expectedAuthIndex != "" || len(expectedAuthIndexes) > 0 {
 					entry := (*list)[index]
 					if err := (patchProviderStatusRequest{ExpectedName: expectedName}).verifyName(entry.Name); err != nil {
 						return err
 					}
-					if err := verifyConnectionMembership(h.openAICompatMemberTokens(entry), expectedAuthIndex, expectedAuthIndexes, true); err != nil {
+					if err := verifyConnectionMembership(h.openAICompatMemberTokens(entry), expectedAuthIndex, expectedAuthIndexes, isConnection); err != nil {
 						return err
 					}
+				}
+				if isConnection {
+					entry := (*list)[index]
 					deletedCompat = entry
 					deletedBeforeFP = openAICompatGroupFingerprint(h.cipher, entry)
 					if index+1 < len(*list) {
@@ -644,7 +640,7 @@ func (h *Handler) deleteProviderWithGuard(
 		if !isConfigFamily {
 			return nil, newProviderWriteError(http.StatusBadRequest, "unsupported provider family")
 		}
-		if err := h.deleteConfigKeyProvider(ctx, client, spec, index, func(ctx context.Context, _ []management.ConfigAPIKey) error {
+		if err := h.deleteConfigKeyProvider(ctx, client, spec, index, expectedAuthIndex, expectedAuthIndexes, func(ctx context.Context, _ []management.ConfigAPIKey) error {
 			return h.shiftProviderMetadataAfterDelete(ctx, idPrefixForFamily(family), index)
 		}); err != nil {
 			h.notifyPricingAfterPartialCommit(err)

@@ -256,6 +256,23 @@ func hasIndistinguishableVisibleSibling(family management.ConfigKeyFamily, candi
 	return false
 }
 
+// verifyFlatNativeIdentity guards single-credential (non-connection) native
+// provider writes (edit, delete, rename) using the same routing-bound member
+// check as grouped writes and flat status toggles.
+func (h *Handler) verifyFlatNativeIdentity(
+	family management.ConfigKeyFamily,
+	entries []management.ConfigAPIKey,
+	index int,
+	expectedAuthIndex string,
+	expectedAuthIndexes []string,
+) error {
+	others := make([]management.ConfigAPIKey, 0, len(entries)-1)
+	others = append(others, entries[:index]...)
+	others = append(others, entries[index+1:]...)
+	actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling := h.configKeysMemberTokens(family, entries[index:index+1], others)
+	return verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, expectedAuthIndex, expectedAuthIndexes, false)
+}
+
 // verifyFlatNativeStatusIdentity guards single-credential (non-connection)
 // status toggles for native config API-key families. When the targeted entry
 // shares its runtime auth_index or toggle selector with another sibling in the
