@@ -340,8 +340,8 @@ func (h *Handler) convertStoredGroupMove(
 ) (management.ProviderFamilyEntry, error) {
 	liveGroup := source.Keys
 	storedGroup := *source.Group
-	actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex := h.configKeysMemberTokens(sourceFamily, liveGroup, source.OtherKeys)
-	if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
+	actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling := h.configKeysMemberTokens(sourceFamily, liveGroup, source.OtherKeys)
+	if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
 		return management.ProviderFamilyEntry{}, err
 	}
 
@@ -367,7 +367,7 @@ func (h *Handler) convertStoredGroupMove(
 		return management.ProviderFamilyEntry{}, err
 	}
 	if requiresConfirmation {
-		if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, true); err != nil {
+		if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, true); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
 		if err := verifyDistinctUnindexedMembers(actualTokens); err != nil {

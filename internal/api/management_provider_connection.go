@@ -438,18 +438,29 @@ func verifyConnectionMembership(actualTokens []string, expectedAuthIndex string,
 
 // verifyNativeConnectionMembership verifies connection-mode preconditions for a
 // native config API-key group, binding shared runtime auth_indexes to each
-// credential's full normalized routing identity so concurrent sibling reorders
-// or shifts cannot mutate the wrong group. Whenever any credential in liveGroup
-// shares its runtime auth_index with another sibling (hasSharedAuthIndex), full
-// routing-bound expected_auth_indexes confirmation is required even for edits,
-// toggles, renames, and key-preserving protocol moves.
+// credential's complete runtime-distinguishing member scope so concurrent
+// sibling reorders or shifts cannot mutate the wrong group. Whenever any
+// credential in liveGroup shares its runtime auth_index with another sibling
+// (hasSharedAuthIndex), full routing-bound expected_auth_indexes confirmation
+// is required even for edits, toggles, renames, and key-preserving protocol
+// moves. If another visible sibling in the same family has an identical member
+// scope (hasIndistinguishableSibling), neither confirmation tokens nor lagged
+// readback can tell the two groups apart, so the mutation fails closed before
+// touching CPA.
 func verifyNativeConnectionMembership(
 	actualTokens, scopedTokens, liveAuthIndexes []string,
-	hasSharedAuthIndex bool,
+	hasSharedAuthIndex, hasIndistinguishableSibling bool,
 	expectedAuthIndex string,
 	expectedAuthIndexes []string,
 	requireFullList bool,
 ) error {
+	if hasIndistinguishableSibling {
+		return newProviderWriteErrorWithCode(
+			http.StatusConflict,
+			"another visible connection in this family has identical credentials and settings; disambiguate or remove the duplicate in config.yaml before making this change",
+			providerStaleIdentityCode,
+		)
+	}
 	stale := func() error {
 		return newProviderWriteErrorWithCode(
 			http.StatusConflict,
@@ -517,12 +528,16 @@ func verifyNativeConnectionMembership(
 	return nil
 }
 
-func (h *Handler) configKeysMemberTokens(family management.ConfigKeyFamily, liveGroup, others []management.ConfigAPIKey) (tokens, scopedTokens, liveAuthIndexes []string, hasSharedAuthIndex bool) {
+func (h *Handler) configKeysMemberTokens(
+	family management.ConfigKeyFamily,
+	liveGroup, others []management.ConfigAPIKey,
+) (tokens, scopedTokens, liveAuthIndexes []string, hasSharedAuthIndex, hasIndistinguishableSibling bool) {
 	var cipher security.Fingerprinter
 	if h != nil {
 		cipher = h.cipher
 	}
 	authCounts := make(map[string]int, len(liveGroup)+len(others))
+	otherScopes := make(map[string]struct{}, len(others))
 	for _, entry := range liveGroup {
 		if idx := strings.TrimSpace(entry.AuthIndex); idx != "" {
 			authCounts[idx]++
@@ -531,6 +546,9 @@ func (h *Handler) configKeysMemberTokens(family management.ConfigKeyFamily, live
 	for _, entry := range others {
 		if idx := strings.TrimSpace(entry.AuthIndex); idx != "" {
 			authCounts[idx]++
+		}
+		if otherScope := management.ConfigKeyMemberIdentityScope(family, entry); otherScope != "" {
+			otherScopes[otherScope] = struct{}{}
 		}
 	}
 	tokens = make([]string, len(liveGroup))
@@ -543,11 +561,16 @@ func (h *Handler) configKeysMemberTokens(family management.ConfigKeyFamily, live
 			hasSharedAuthIndex = true
 		}
 		scope := management.ConfigKeyMemberIdentityScope(family, key)
+		if scope != "" {
+			if _, dup := otherScopes[scope]; dup {
+				hasIndistinguishableSibling = true
+			}
+		}
 		liveAuthIndexes[i] = idx
 		scopedTokens[i] = providerNativeScopedMemberToken(cipher, family, idx, scope, true)
 		tokens[i] = providerNativeScopedMemberToken(cipher, family, idx, scope, shared)
 	}
-	return tokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex
+	return tokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling
 }
 
 func (h *Handler) openAICompatMemberTokens(entry management.OpenAICompatibility) []string {
@@ -671,8 +694,8 @@ func (h *Handler) updateConfigKeyConnection(
 	var intent pendingConnectionRemap
 
 	err := h.mutateConfigKeyConnection(ctx, client, spec, index, func(liveGroup []management.ConfigAPIKey, storedGroup management.StoredConfigKeyGroup, others []management.ConfigAPIKey, nextNeighbor *management.ConfigAPIKey, baseConfigVersion string) (*management.StoredConfigKeyGroup, error) {
-		actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex := h.configKeysMemberTokens(spec.Family, liveGroup, others)
-		if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
+		actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling := h.configKeysMemberTokens(spec.Family, liveGroup, others)
+		if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
 			return nil, err
 		}
 		nextGroup, builtEntries, builtPositions, requiresConfirmation, err := editStoredConfigKeyGroup(string(spec.Family), req, liveGroup, storedGroup, models, policy)
@@ -680,7 +703,7 @@ func (h *Handler) updateConfigKeyConnection(
 			return nil, err
 		}
 		if requiresConfirmation {
-			if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, true); err != nil {
+			if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, true); err != nil {
 				return nil, err
 			}
 			if err := verifyDistinctUnindexedMembers(actualTokens); err != nil {
@@ -787,8 +810,8 @@ func (h *Handler) deleteConfigKeyConnection(
 	var count int
 	var intent pendingConnectionRemap
 	err := h.mutateConfigKeyConnection(ctx, client, spec, index, func(liveGroup []management.ConfigAPIKey, storedGroup management.StoredConfigKeyGroup, others []management.ConfigAPIKey, nextNeighbor *management.ConfigAPIKey, baseConfigVersion string) (*management.StoredConfigKeyGroup, error) {
-		actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex := h.configKeysMemberTokens(spec.Family, liveGroup, others)
-		if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, expectedAuthIndex, expectedAuthIndexes, true); err != nil {
+		actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling := h.configKeysMemberTokens(spec.Family, liveGroup, others)
+		if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, expectedAuthIndex, expectedAuthIndexes, true); err != nil {
 			return nil, err
 		}
 		if management.GroupHasHiddenDuplicateTwin(spec.Family, liveGroup) {

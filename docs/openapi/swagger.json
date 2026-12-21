@@ -7803,7 +7803,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Toggle the disabled status of a configured provider entry with optional stale-position guard.",
+        "description": "Toggle the disabled status of a configured provider entry. Stale-position guards are optional for unique targets, but native credentials sharing a runtime auth_index or toggle selector with another sibling require expected_auth_indexes carrying the returned membership_tokens (not raw shared auth_index values), failing with 409 provider_stale_identity otherwise.",
         "consumes": [
           "application/json"
         ],
@@ -24728,9 +24728,11 @@
           "type": "boolean"
         },
         "expected_auth_index": {
+          "description": "ExpectedAuthIndex optionally guards unique native targets against stale\npositions. When a native credential shares its runtime auth_index or\ntoggle selector with another sibling, raw expected_auth_index alone is\ninsufficient and expected_auth_indexes must carry the returned\nmembership_tokens.",
           "type": "string"
         },
         "expected_auth_indexes": {
+          "description": "ExpectedAuthIndexes carries the ordered membership_tokens returned by\nGET /v1/management/providers (with or without connection=true). Optional\nfor unique targets, but required for ambiguous native targets whose\nruntime auth_index or toggle selector is shared with another sibling\n(otherwise returns 409 provider_stale_identity).",
           "type": "array",
           "items": {
             "type": "string"

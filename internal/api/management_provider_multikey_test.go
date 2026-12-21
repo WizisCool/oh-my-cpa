@@ -2476,7 +2476,16 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			t.Fatalf("gemini-1 key excluded-models = %#v, want [*]", g1Keys[0].(map[string]any)["excluded-models"])
 		}
 
-		// Re-enable gemini-1 and confirm its key exclusions cleared "*" while gemini-0 stayed untouched.
+		// Excluded-models (including disabled state "*") is bound into the member token, so
+		// replaying the pre-disable token fails and a fresh listing supplies the updated token.
+		resp, body = doJSON(t, fixture.client, http.MethodPatch, fixture.baseURL+providersEndpoint+"/status?connection=true",
+			fmt.Sprintf(`{"family":"gemini","index":1,"disabled":false,"expected_auth_index":"shared-idx","expected_auth_indexes":[%q]}`, tok1))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("re-enable gemini-1 with pre-disable token = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		_, tok1 = readGeminiTokens(t, fixture)
+
+		// Re-enable gemini-1 with its refreshed token and confirm its key exclusions cleared "*" while gemini-0 stayed untouched.
 		resp, body = doJSON(t, fixture.client, http.MethodPatch, fixture.baseURL+providersEndpoint+"/status?connection=true",
 			fmt.Sprintf(`{"family":"gemini","index":1,"disabled":false,"expected_auth_index":"shared-idx","expected_auth_indexes":[%q]}`, tok1))
 		if resp.StatusCode != http.StatusOK {
@@ -2492,6 +2501,7 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if g1Keys := anyList(g1AfterEnable["keys"]); !reflect.DeepEqual(g1Keys[0].(map[string]any)["excluded-models"], []any{}) {
 			t.Fatalf("re-enabling gemini-1 left excluded-models = %#v, want []", g1Keys[0].(map[string]any)["excluded-models"])
 		}
+		_, tok1 = readGeminiTokens(t, fixture)
 
 		// Non-colliding settings edit on gemini-1 succeeds and persists priority=4.
 		resp, body = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-1?connection=true",
@@ -3054,6 +3064,103 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		}
 		if after := countProviderWrites(claudeFixture.state); after != claudeWritesBefore {
 			t.Fatalf("refused claude stale delete wrote to CPA: before=%d after=%d", claudeWritesBefore, after)
+		}
+
+		// 3. Claude siblings differing only in model thinking config or excluded-models also
+		// receive distinct membership tokens and reject stale delete after reorder.
+		thinkingFixture := newProviderTestFixture(t)
+		thinkingFixture.state.mu.Lock()
+		thinkingFixture.state.storedGroups = map[string][]map[string]any{
+			"claude": {
+				{
+					"name":            "claude-thinking-low",
+					"base-url":        "https://api.anthropic.com",
+					"excluded-models": []any{"claude-haiku-3"},
+					"models":          []any{map[string]any{"name": "claude-sonnet-4", "thinking": map[string]any{"levels": []any{"low"}}}},
+					"keys":            []any{map[string]any{"api-key": "sk-ant-think", "auth_index": "shared-think"}},
+				},
+				{
+					"name":     "claude-thinking-high",
+					"base-url": "https://api.anthropic.com",
+					"models":   []any{map[string]any{"name": "claude-sonnet-4", "thinking": map[string]any{"levels": []any{"high"}}}},
+					"keys":     []any{map[string]any{"api-key": "sk-ant-think", "auth_index": "shared-think"}},
+				},
+			},
+		}
+		thinkingFixture.state.claudeProviders = flattenGroups("claude", thinkingFixture.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "sk-ant-think", "auth-index": "shared-think"},
+		})
+		thinkingFixture.state.mu.Unlock()
+		resp, body = getJSON(t, thinkingFixture.client, thinkingFixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET thinking claude connections = %d %s", resp.StatusCode, body)
+		}
+		var thinkList ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &thinkList); err != nil {
+			t.Fatal(err)
+		}
+		var tTok0, tTok1 string
+		for _, item := range thinkList.Providers {
+			switch item.ID {
+			case "claude-0":
+				if len(item.MembershipTokens) == 1 {
+					tTok0 = item.MembershipTokens[0]
+				}
+			case "claude-1":
+				if len(item.MembershipTokens) == 1 {
+					tTok1 = item.MembershipTokens[0]
+				}
+			}
+		}
+		if !strings.HasPrefix(tTok0, "hmac:") || !strings.HasPrefix(tTok1, "hmac:") || tTok0 == tTok1 {
+			t.Fatalf("thinking/exclusion-distinct claude siblings must get distinct hmac tokens, got %q vs %q", tTok0, tTok1)
+		}
+
+		// 4. Completely identical visible Claude siblings (identical credentials and settings)
+		// cannot be unambiguously distinguished by token or lagged readback, so delete/edit/toggle
+		// fail closed with 409 provider_stale_identity before touching CPA.
+		dupClaude := newProviderTestFixture(t)
+		dupClaude.state.mu.Lock()
+		dupClaude.state.storedGroups = map[string][]map[string]any{
+			"claude": {
+				{"name": "claude-dup-a", "base-url": "https://api.anthropic.com", "keys": []any{map[string]any{"api-key": "sk-ant-dup", "auth_index": "shared-dup"}}},
+				{"name": "claude-dup-b", "base-url": "https://api.anthropic.com", "keys": []any{map[string]any{"api-key": "sk-ant-dup", "auth_index": "shared-dup"}}},
+			},
+		}
+		dupClaude.state.claudeProviders = flattenGroups("claude", dupClaude.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "sk-ant-dup", "auth-index": "shared-dup"},
+		})
+		dupClaude.state.mu.Unlock()
+		resp, body = getJSON(t, dupClaude.client, dupClaude.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET dup claude connections = %d %s", resp.StatusCode, body)
+		}
+		var dupList ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &dupList); err != nil {
+			t.Fatal(err)
+		}
+		var dupTok string
+		for _, item := range dupList.Providers {
+			if item.ID == "claude-0" && len(item.MembershipTokens) == 1 {
+				dupTok = item.MembershipTokens[0]
+			}
+		}
+		dupWritesBefore := countProviderWrites(dupClaude.state)
+		for _, check := range []struct {
+			name, method, path, payload string
+		}{
+			{"delete indistinguishable claude twin", http.MethodDelete, providersEndpoint + "/claude-0?connection=true&expected_auth_index=shared-dup&expected_auth_indexes=" + dupTok, ""},
+			{"edit indistinguishable claude twin", http.MethodPut, providersEndpoint + "/claude-0?connection=true", fmt.Sprintf(`{"family":"claude","name":"Dup","base_url":"https://api.anthropic.com","priority":2,"expected_auth_index":"shared-dup","expected_auth_indexes":[%q]}`, dupTok)},
+			{"toggle indistinguishable claude twin", http.MethodPatch, providersEndpoint + "/status?connection=true", fmt.Sprintf(`{"family":"claude","index":0,"disabled":true,"expected_auth_index":"shared-dup","expected_auth_indexes":[%q]}`, dupTok)},
+			{"flat toggle indistinguishable claude twin", http.MethodPatch, providersEndpoint + "/status", fmt.Sprintf(`{"family":"claude","index":0,"disabled":true,"expected_auth_index":"shared-dup","expected_auth_indexes":[%q]}`, dupTok)},
+		} {
+			resp, body = doJSON(t, dupClaude.client, check.method, dupClaude.baseURL+check.path, check.payload)
+			if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+				t.Fatalf("%s = %d %s, want 409 %s", check.name, resp.StatusCode, body, providerStaleIdentityCode)
+			}
+		}
+		if after := countProviderWrites(dupClaude.state); after != dupWritesBefore {
+			t.Fatalf("refused indistinguishable sibling mutations wrote to CPA: before=%d after=%d", dupWritesBefore, after)
 		}
 	})
 

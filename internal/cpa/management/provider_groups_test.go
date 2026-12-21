@@ -1071,6 +1071,16 @@ func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 		if sMod1 == sMod2 {
 			t.Fatalf("different models must yield distinct member scopes: %q", sMod1)
 		}
+		sThink1 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Models: []ModelAlias{{Name: "claude-sonnet-4", Thinking: &ThinkingSupport{Levels: []string{"low"}}}}})
+		sThink2 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Models: []ModelAlias{{Name: "claude-sonnet-4", Thinking: &ThinkingSupport{Levels: []string{"high"}}}}})
+		if sThink1 == sThink2 {
+			t.Fatalf("different model thinking settings must yield distinct member scopes: %q", sThink1)
+		}
+		sExcl1 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1"})
+		sExcl2 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", ExcludedModels: []string{"*"}})
+		if sExcl1 == sExcl2 {
+			t.Fatalf("different excluded-models must yield distinct member scopes: %q", sExcl1)
+		}
 		if blank := ConfigKeyMemberIdentityScope(ConfigFamilyCodex, ConfigAPIKey{}); blank != "" {
 			t.Fatalf("blank codex entry member scope = %q, want empty", blank)
 		}

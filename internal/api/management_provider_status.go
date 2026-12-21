@@ -13,12 +13,22 @@ import (
 )
 
 type patchProviderStatusRequest struct {
-	beforeWrite         func(context.Context) error
-	isConnection        bool
-	Family              string   `json:"family"`
-	Index               int      `json:"index"`
-	Disabled            bool     `json:"disabled"`
-	ExpectedAuthIndex   string   `json:"expected_auth_index,omitempty"`
+	beforeWrite  func(context.Context) error
+	isConnection bool
+	Family       string `json:"family"`
+	Index        int    `json:"index"`
+	Disabled     bool   `json:"disabled"`
+	// ExpectedAuthIndex optionally guards unique native targets against stale
+	// positions. When a native credential shares its runtime auth_index or
+	// toggle selector with another sibling, raw expected_auth_index alone is
+	// insufficient and expected_auth_indexes must carry the returned
+	// membership_tokens.
+	ExpectedAuthIndex string `json:"expected_auth_index,omitempty"`
+	// ExpectedAuthIndexes carries the ordered membership_tokens returned by
+	// GET /v1/management/providers (with or without connection=true). Optional
+	// for unique targets, but required for ambiguous native targets whose
+	// runtime auth_index or toggle selector is shared with another sibling
+	// (otherwise returns 409 provider_stale_identity).
 	ExpectedAuthIndexes []string `json:"expected_auth_indexes,omitempty"`
 	ExpectedName        string   `json:"expected_name,omitempty"`
 }
@@ -71,7 +81,7 @@ type PatchProviderStatusResponseDTO struct {
 }
 
 // @Summary Enable or disable a provider entry
-// @Description Toggle the disabled status of a configured provider entry with optional stale-position guard.
+// @Description Toggle the disabled status of a configured provider entry. Stale-position guards are optional for unique targets, but native credentials sharing a runtime auth_index or toggle selector with another sibling require expected_auth_indexes carrying the returned membership_tokens (not raw shared auth_index values), failing with 409 provider_stale_identity otherwise.
 // @Tags Providers
 // @Accept json
 // @Produce json
@@ -167,8 +177,8 @@ func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Cl
 						return nil, err
 					}
 				}
-				actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex := h.configKeysMemberTokens(spec.Family, liveGroup, others)
-				if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
+				actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling := h.configKeysMemberTokens(spec.Family, liveGroup, others)
+				if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
 					return nil, err
 				}
 				management.ApplyGroupDisabledState(&storedGroup, req.Disabled)
@@ -228,7 +238,7 @@ func (h *Handler) verifyFlatNativeStatusIdentity(
 	others := make([]management.ConfigAPIKey, 0, len(entries)-1)
 	others = append(others, entries[:index]...)
 	others = append(others, entries[index+1:]...)
-	actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex := h.configKeysMemberTokens(family, entries[index:index+1], others)
+	actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling := h.configKeysMemberTokens(family, entries[index:index+1], others)
 	requireFullList := hasSharedAuthIndex
 	if !requireFullList {
 		selector := familyToggleSelector(index, entries[index].AuthIndex, entries[index].APIKey)
@@ -239,7 +249,7 @@ func (h *Handler) verifyFlatNativeStatusIdentity(
 			}
 		}
 	}
-	return verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, expectedAuthIndex, expectedAuthIndexes, requireFullList)
+	return verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, expectedAuthIndex, expectedAuthIndexes, requireFullList)
 }
 
 // writeConfigKeyProviderStatus flips one config API-key credential's enable state.

@@ -544,57 +544,56 @@ func ConfigKeyReadbackScope(family ConfigKeyFamily, entry ConfigAPIKey) string {
 // (which canonicalizes equivalent default endpoints for post-write readback),
 // this preserves raw trimmed base-url distinctions that CPA's runtime
 // projection keeps separate (such as trailing-slash or implicit-vs-explicit
-// default endpoints) and includes priority, weight, and configured models so
-// non-deduplicated siblings (e.g. Claude/Codex groups sharing one auth_index)
-// always receive distinct secret-free membership tokens.
+// default endpoints) and serializes every retained ConfigAPIKey field
+// (including full ModelAlias entries, ExcludedModels, priority, weight,
+// policies, behavior flags, OpenAPI settings, and unmodelled wire extras) so
+// visible siblings differing in any retained setting always receive distinct
+// secret-free membership tokens and readback fingerprints.
 func ConfigKeyMemberIdentityScope(family ConfigKeyFamily, entry ConfigAPIKey) string {
 	apiKey := strings.TrimSpace(entry.APIKey)
 	if apiKey == "" && CanonicalFamilyEndpoint(family, entry.BaseURL) == "" {
 		return ""
 	}
+	normalized := entry.Clone()
+	normalized.AuthIndex = ""
+	normalized.APIKey = apiKey
+	normalized.BaseURL = strings.TrimSpace(entry.BaseURL)
+	normalized.ProxyURL = strings.TrimSpace(entry.ProxyURL)
+	normalized.Prefix = normalizeCPAPrefix(entry.Prefix)
+	normalized.Headers = nil
+	normalized.ConnectionPool = nil
+	if len(normalized.Models) == 0 {
+		normalized.Models = nil
+	}
+	if len(normalized.RequestScopedErrors) == 0 {
+		normalized.RequestScopedErrors = nil
+	}
+	if len(normalized.ExcludedModels) > 0 {
+		exclusions := make([]string, 0, len(normalized.ExcludedModels))
+		for _, item := range normalized.ExcludedModels {
+			if trimmed := strings.TrimSpace(item); trimmed != "" {
+				exclusions = append(exclusions, trimmed)
+			}
+		}
+		sort.Strings(exclusions)
+		if len(exclusions) == 0 {
+			normalized.ExcludedModels = nil
+		} else {
+			normalized.ExcludedModels = exclusions
+		}
+	} else {
+		normalized.ExcludedModels = nil
+	}
+	encoded, err := json.Marshal(normalized)
+	if err != nil {
+		return ""
+	}
 	var b strings.Builder
-	b.WriteString(apiKey)
-	b.WriteByte(0)
-	b.WriteString(strings.TrimSpace(entry.BaseURL))
-	b.WriteByte(0)
-	b.WriteString(strings.TrimSpace(entry.ProxyURL))
-	b.WriteByte(0)
-	b.WriteString(normalizeCPAPrefix(entry.Prefix))
-	b.WriteByte(0)
 	b.WriteString(formatCPASortedHeaders(entry.Headers))
 	b.WriteByte(0)
 	b.WriteString(formatCPAConnectionPoolDedupID(entry.ConnectionPool))
 	b.WriteByte(0)
-	if entry.Priority != nil {
-		b.WriteString(strconv.Itoa(*entry.Priority))
-	}
-	b.WriteByte(0)
-	if entry.Weight != nil {
-		b.WriteString(strconv.Itoa(*entry.Weight))
-	}
-	b.WriteByte(0)
-	for i, model := range entry.Models {
-		if i > 0 {
-			b.WriteByte(0x1e)
-		}
-		b.WriteString(strings.TrimSpace(model.Name))
-		b.WriteByte(0x1f)
-		b.WriteString(strings.TrimSpace(model.Alias))
-		b.WriteByte(0x1f)
-		if model.Image {
-			b.WriteByte('1')
-		} else {
-			b.WriteByte('0')
-		}
-		b.WriteByte(0x1f)
-		if model.OpenAPI != nil {
-			if *model.OpenAPI {
-				b.WriteByte('T')
-			} else {
-				b.WriteByte('F')
-			}
-		}
-	}
+	b.Write(encoded)
 	return b.String()
 }
 
