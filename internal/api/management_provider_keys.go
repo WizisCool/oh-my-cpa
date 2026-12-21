@@ -46,9 +46,11 @@ func editedConfigProviderKeys(req SaveProviderRequest, original management.Confi
 			return nil, err
 		}
 		entry.APIKey = apiKey
+		unconfirmedRotation := position == 0 && isUpdate && apiKey != original.APIKey &&
+			strings.TrimSpace(req.ExpectedAuthIndex) == "" && len(req.ExpectedAuthIndexes) == 0
 		if item.AccountID != nil {
 			entry.AccountID = strings.TrimSpace(*item.AccountID)
-		} else if position > 0 || !isUpdate {
+		} else if position > 0 || !isUpdate || unconfirmedRotation {
 			entry.AccountID = ""
 		}
 		entry.BaseURL = original.SubmittedBaseURL(strings.TrimSpace(req.BaseURL))

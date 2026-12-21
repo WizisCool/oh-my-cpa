@@ -689,4 +689,129 @@ func TestCompatSingleKeyRotationPreservesAccountIDWithoutCopyingMultiKey(t *test
 			t.Fatalf("unconfirmed legacy replacement inherited %s: %#v", field, unconfirmedFirst)
 		}
 	}
+
+	// 4. Same-family keys-array rotation: an unconfirmed legacy caller rotating a key via
+	// source_index without expected_auth_indexes does not inherit another credential's
+	// account-id when account_id is omitted, whereas a confirmed caller preserves it and
+	// an explicit account_id still applies.
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
+		{"api-key": "sk-live-a", "auth-index": "live-ax-a", "account-id": "acct-live-a"},
+		{"api-key": "sk-live-b", "auth-index": "live-ax-b", "account-id": "acct-live-b"},
+	}
+	fixture.state.mu.Unlock()
+
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/openai-compat-0", `{
+		"family":"openai-compatibility",
+		"name":"Solo Relay",
+		"base_url":"https://solo.example.test/v1",
+		"keys":[
+			{"source_index":0,"api_key":"sk-rotated-unconfirmed"},
+			{"source_index":1,"api_key":"sk-rotated-explicit","account_id":"acct-explicit"}
+		]
+	}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unconfirmed legacy keys-array rotation = %d %s", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	rotatedEntries := anyList(fixture.state.oaiProviders[0]["api-key-entries"])
+	fixture.state.mu.Unlock()
+	if len(rotatedEntries) != 2 {
+		t.Fatalf("rotated keys = %#v, want 2 entries", rotatedEntries)
+	}
+	rot0 := rotatedEntries[0].(map[string]any)
+	rot1 := rotatedEntries[1].(map[string]any)
+	if got, exists := rot0["account-id"]; exists && got != "" {
+		t.Fatalf("unconfirmed legacy keys-array rotation inherited account-id: %#v", rot0)
+	}
+	if rot1["account-id"] != "acct-explicit" {
+		t.Fatalf("explicit account-id on legacy keys-array rotation = %#v, want acct-explicit", rot1)
+	}
+
+	// Confirmed keys-array rotation (with expected_auth_indexes) preserves account-id when omitted.
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
+		{"api-key": "sk-live-c", "auth-index": "live-ax-c", "account-id": "acct-live-c"},
+	}
+	fixture.state.mu.Unlock()
+
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/openai-compat-0", `{
+		"family":"openai-compatibility",
+		"name":"Solo Relay",
+		"expected_auth_indexes":["live-ax-c"],
+		"base_url":"https://solo.example.test/v1",
+		"keys":[{"source_index":0,"api_key":"sk-rotated-confirmed"}]
+	}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("confirmed legacy keys-array rotation = %d %s", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	confirmedEntries := anyList(fixture.state.oaiProviders[0]["api-key-entries"])
+	fixture.state.mu.Unlock()
+	confirmedFirst := confirmedEntries[0].(map[string]any)
+	if confirmedFirst["api-key"] != "sk-rotated-confirmed" || confirmedFirst["account-id"] != "acct-live-c" {
+		t.Fatalf("confirmed keys-array rotation = %#v, want preserved acct-live-c", confirmedFirst)
+	}
+
+	// 5. Legacy native same-family rotation without expected_auth_index(es) does not inherit
+	// the previous credential's account-id when omitted, while confirmed rotation preserves it.
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups = map[string][]map[string]any{
+		"claude": {
+			{
+				"name":     "claude-rot",
+				"base-url": "https://relay.example.test/v1",
+				"keys": []any{
+					map[string]any{"api-key": "sk-cl-orig", "account-id": "acct-cl-orig"},
+				},
+			},
+		},
+	}
+	fixture.state.claudeProviders = flattenGroups("claude", fixture.state.storedGroups["claude"], []map[string]any{
+		{"api-key": "sk-cl-orig", "auth-index": "cl-ax-orig"},
+	})
+	fixture.state.mu.Unlock()
+
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/claude-0", `{
+		"family":"claude",
+		"name":"claude-rot",
+		"base_url":"https://relay.example.test/v1",
+		"api_key":"sk-cl-unconfirmed"
+	}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unconfirmed legacy native rotation = %d %s", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	clAfterUnconfirmed := fixture.state.claudeProviders[0]
+	fixture.state.mu.Unlock()
+	if got, exists := clAfterUnconfirmed["account-id"]; exists && got != "" {
+		t.Fatalf("unconfirmed legacy native rotation inherited account-id: %#v", clAfterUnconfirmed)
+	}
+
+	// Confirmed native rotation preserves account-id when omitted.
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups["claude"][0]["keys"] = []any{
+		map[string]any{"api-key": "sk-cl-confirmed-src", "account-id": "acct-cl-keep"},
+	}
+	fixture.state.claudeProviders = flattenGroups("claude", fixture.state.storedGroups["claude"], []map[string]any{
+		{"api-key": "sk-cl-confirmed-src", "auth-index": "cl-ax-keep"},
+	})
+	fixture.state.mu.Unlock()
+
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/claude-0", `{
+		"family":"claude",
+		"name":"claude-rot",
+		"expected_auth_index":"cl-ax-keep",
+		"base_url":"https://relay.example.test/v1",
+		"api_key":"sk-cl-confirmed-next"
+	}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("confirmed legacy native rotation = %d %s", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	clAfterConfirmed := fixture.state.claudeProviders[0]
+	fixture.state.mu.Unlock()
+	if clAfterConfirmed["account-id"] != "acct-cl-keep" {
+		t.Fatalf("confirmed legacy native rotation = %#v, want acct-cl-keep", clAfterConfirmed)
+	}
 }

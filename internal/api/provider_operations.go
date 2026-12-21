@@ -321,9 +321,11 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 								}
 							}
 						}
+						keySecretRotated := false
 						if sourceIdx >= 0 {
 							if strings.TrimSpace(updated.APIKey) != kVal {
 								secretRotated = true
+								keySecretRotated = true
 							}
 							if !usedSources[sourceIdx] {
 								usedSources[sourceIdx] = true
@@ -331,8 +333,16 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 							}
 						}
 						updated.APIKey = kVal
+						if keySecretRotated {
+							updated.AuthIndex = ""
+						}
 						if k.AccountID != nil {
 							updated.AccountID = strings.TrimSpace(*k.AccountID)
+						} else if keySecretRotated && !req.isConnection && len(req.ExpectedAuthIndexes) == 0 {
+							// Unconfirmed legacy positional rotation cannot prove source_index
+							// still points to the caller's original key; do not inherit a
+							// potentially unrelated credential's account label onto a new secret.
+							updated.AccountID = ""
 						}
 						updated.ProxyURL = strings.TrimSpace(k.ProxyURL)
 						updated.Weight = k.Weight
