@@ -1268,9 +1268,18 @@ test('apiConnectionAccountIDs, key tooltip items, and search handle provider def
     resolveKeyAccountIdEdit({ ...movedKeys[0], accountId: '' }, { isEditing: true, isMovingFromCompatToNative: true }),
     '',
   );
-  // Newly added keys on compat -> native moves send "" when cleared so backend cannot apply provider default.
+  // Newly added keys inheriting on compat -> native moves omit account_id while untouched so live
+  // provider defaults govern, send "" when explicitly cleared, and stay "" if added after switching.
+  assert.equal(
+    resolveKeyAccountIdEdit({ accountId: 'org-default', storedAccountId: undefined, inheritedAccountId: 'org-default' }, { isEditing: true, isMovingFromCompatToNative: true }),
+    undefined,
+  );
   assert.equal(
     resolveKeyAccountIdEdit({ accountId: '', storedAccountId: undefined, inheritedAccountId: 'org-default' }, { isEditing: true, isMovingFromCompatToNative: true }),
+    '',
+  );
+  assert.equal(
+    resolveKeyAccountIdEdit({ accountId: '', storedAccountId: undefined }, { isEditing: true, isMovingFromCompatToNative: true }),
     '',
   );
   assert.equal(

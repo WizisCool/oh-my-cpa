@@ -246,11 +246,12 @@ export function rejectedEventParams(params: URLSearchParams): string[] {
       continue;
     }
     if (key === 'regex') {
-      // Match Go's ValidateUsageRegex: split at the first colon and measure the
-      // pattern portion in UTF-8 bytes against MaxUsageRegexLength (256).
-      const separator = raw.indexOf(':');
-      const field = separator > 0 ? raw.slice(0, separator).trim().toLowerCase() : '';
-      const pattern = separator > 0 ? raw.slice(separator + 1) : '';
+      // Match readEventQuery (trims complete value) and Go's ValidateUsageRegex
+      // (splits at the first colon and measures pattern UTF-8 bytes against 256).
+      const normalized = raw.trim();
+      const separator = normalized.indexOf(':');
+      const field = separator > 0 ? normalized.slice(0, separator).trim().toLowerCase() : '';
+      const pattern = separator > 0 ? normalized.slice(separator + 1) : '';
       if (
         separator < 1
         || !pattern

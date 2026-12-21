@@ -154,7 +154,6 @@ export function transitionKeysAccountIDForFamily(
 ): FormKeyItem[] {
   if (previousFamily === 'openai-compatibility' && nextFamily !== 'openai-compatibility') {
     const inherited = providerDefaultAccountID.trim();
-    if (!inherited) return [...keys];
     return keys.map((item) => {
       if ((item.accountId || '').trim() !== '') return item;
       return { ...item, accountId: inherited, inheritedAccountId: inherited };
@@ -211,7 +210,16 @@ export function resolveKeyAccountIdEdit(
 ): string | undefined {
   const trimmed = (key.accountId || '').trim();
   if (!options.isEditing || key.storedAccountId === undefined) {
-    return options.isMovingFromCompatToNative ? trimmed : (trimmed || undefined);
+    if (options.isMovingFromCompatToNative) {
+      if (key.inheritedAccountId !== undefined) {
+        // Untouched inherited draft on a newly added key omits account_id so CPA's live default
+        // (or move-time provider default edit) governs; explicit values or clears send trimmed.
+        return trimmed === key.inheritedAccountId ? undefined : trimmed;
+      }
+      // Key added after switching to native carries its explicit value (including "" to stay blank).
+      return trimmed;
+    }
+    return trimmed || undefined;
   }
   if (options.isMovingFromCompatToNative && key.storedAccountId === '') {
     if (key.inheritedAccountId !== undefined) {

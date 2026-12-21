@@ -1154,18 +1154,32 @@ func (h *Handler) convertLegacyProviderFamily(
 		}
 		// Cross-protocol writes carry the common schema, not unknown fields of
 		// the old dialect. Replaying those fields would make CPA reject the file.
-		// Copy an existing key's account-id only when matched; an unmatched new
-		// key inherits only an openai-compatibility provider default, never
-		// sibling key 0's per-key label.
+		// Copy an existing key's account-id only when identity is confirmed (same
+		// credential, single key, or verified membership tokens); an unconfirmed
+		// multi-key positional rotation inherits only the compatibility provider
+		// default so a concurrent reorder cannot leak a sibling key's label.
+		compatDefault := ""
+		if source.Compatibility != nil {
+			if req.AccountID != nil {
+				compatDefault = strings.TrimSpace(*req.AccountID)
+			} else {
+				compatDefault = strings.TrimSpace(source.Compatibility.AccountID)
+			}
+		}
 		keyAccountID := ""
 		if isExistingCredential {
-			keyAccountID = strings.TrimSpace(old.AccountID)
-		} else if source.Compatibility != nil {
-			if req.AccountID != nil {
-				keyAccountID = strings.TrimSpace(*req.AccountID)
+			unconfirmedPositionalRotation := source.Compatibility != nil &&
+				len(original) > 1 &&
+				len(req.ExpectedAuthIndexes) == 0 &&
+				submitted.SourceIndex != nil &&
+				apiKey != strings.TrimSpace(old.APIKey)
+			if unconfirmedPositionalRotation {
+				keyAccountID = compatDefault
 			} else {
-				keyAccountID = strings.TrimSpace(source.Compatibility.AccountID)
+				keyAccountID = strings.TrimSpace(old.AccountID)
 			}
+		} else if source.Compatibility != nil {
+			keyAccountID = compatDefault
 		}
 		if submitted.AccountID != nil {
 			keyAccountID = strings.TrimSpace(*submitted.AccountID)

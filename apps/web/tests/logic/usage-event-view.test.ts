@@ -2442,8 +2442,11 @@ test('account_id query params round-trip cleanly and facets validation requires 
   assert.deepEqual(rejectedEventParams(new URLSearchParams([['account_id', supplementary129]])), []);
   assert.deepEqual(rejectedEventParams(new URLSearchParams([['account_id', supplementary257]])), ['account_id']);
 
-  // Regex filters validate only the pattern after the first colon against Go's 256-byte limit.
+  // Regex filters validate only the pattern after the first colon against Go's 256-byte limit,
+  // trimming the complete parameter first (matching readEventQuery) while keeping leading pattern spaces.
   assert.deepEqual(rejectedEventParams(new URLSearchParams([['regex', `model:${'a'.repeat(256)}`]])), []);
+  assert.deepEqual(rejectedEventParams(new URLSearchParams([['regex', `model:${'a'.repeat(250)}${' '.repeat(7)}`]])), []);
+  assert.deepEqual(rejectedEventParams(new URLSearchParams([['regex', ` model: ${'a'.repeat(255)} `]])), []);
   assert.deepEqual(rejectedEventParams(new URLSearchParams([['regex', `model:${'a'.repeat(257)}`]])), ['regex']);
   assert.deepEqual(rejectedEventParams(new URLSearchParams([['regex', `model:${'😀'.repeat(64)}`]])), []);
   assert.deepEqual(rejectedEventParams(new URLSearchParams([['regex', `model:${'😀'.repeat(100)}`]])), ['regex']);

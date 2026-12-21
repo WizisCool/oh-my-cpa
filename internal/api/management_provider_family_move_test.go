@@ -1833,4 +1833,48 @@ func TestProviderProtocolMovePreservesAccountIDs(t *testing.T) {
 			t.Fatalf("explicitly cleared new key 2 received provider default: %#v", k2)
 		}
 	})
+
+	t.Run("legacy_compat_multi_key_positional_rotation_without_membership_tokens_uses_default_only", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.claudeProviders = nil
+		fixture.state.storedGroups = nil
+		fixture.state.oaiProviders = []map[string]any{{
+			"name":       "legacy-multi",
+			"account-id": "org-default",
+			"base-url":   "https://relay.example.test/v1",
+			"api-key-entries": []map[string]any{
+				{"api-key": "sk-m1", "auth-index": "lm-1", "account-id": "acct-one"},
+				{"api-key": "sk-m2", "auth-index": "lm-2", "account-id": "acct-two"},
+			},
+		}}
+		fixture.state.mu.Unlock()
+
+		// Without expected_auth_indexes, rotating key 0 by source_index alone must not copy
+		// acct-one onto a different credential; unchanged key 1 still matches by api_key.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0", `{
+			"family":"claude",
+			"name":"Moved Legacy",
+			"base_url":"https://relay.example.test/v1",
+			"keys":[
+				{"source_index":0,"api_key":"sk-m1-rotated"},
+				{"source_index":1,"api_key":"sk-m2"}
+			]
+		}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("legacy compat->claude move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		moved := fixture.state.claudeProviders
+		fixture.state.mu.Unlock()
+		if len(moved) != 2 {
+			t.Fatalf("moved claude entries = %#v, want 2", moved)
+		}
+		if moved[0]["account-id"] != "org-default" {
+			t.Fatalf("unconfirmed rotated key 0 account-id = %#v, want org-default", moved[0])
+		}
+		if moved[1]["account-id"] != "acct-two" {
+			t.Fatalf("unchanged key 1 account-id = %#v, want acct-two", moved[1])
+		}
+	})
 }
