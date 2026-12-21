@@ -175,51 +175,49 @@ export function transitionKeysAccountIDForFamily(
 }
 
 /**
- * Computes the provider-level `account_id` edit for `openai-compatibility` saves.
- * Returns `undefined` when untouched on an existing connection so unrelated saves cannot overwrite
- * a concurrently updated label; returns `""` when an existing label is intentionally cleared.
+ * Computes the provider-level `account_id` edit for `openai-compatibility` saves and for
+ * compatibility -> native protocol moves where the operator changed the provider default before
+ * switching families. Returns `undefined` when untouched on an existing connection so unrelated
+ * saves cannot overwrite a concurrently updated label, and `""` when intentionally cleared.
  */
 export function resolveProviderAccountIdEdit(options: {
   draftAccountId: string;
   targetFamily: string;
   editingConnection: Pick<ProviderItem, 'family' | 'account_id'> | null;
 }): string | undefined {
-  if (options.targetFamily !== 'openai-compatibility') return undefined;
+  const isSourceCompat = options.editingConnection?.family === 'openai-compatibility';
+  if (options.targetFamily !== 'openai-compatibility' && !isSourceCompat) return undefined;
   const trimmed = options.draftAccountId.trim();
   if (!options.editingConnection) {
     return trimmed || undefined;
   }
-  const initial = options.editingConnection.family === 'openai-compatibility'
-    ? (options.editingConnection.account_id || '').trim()
-    : '';
+  const initial = isSourceCompat ? (options.editingConnection.account_id || '').trim() : '';
   return trimmed === initial ? undefined : trimmed;
 }
 
 /**
  * Computes one key's `account_id` edit payload.
- * Omits untouched values on edits so unrelated saves preserve concurrent updates and compatibility
- * -> native moves inherit the live provider default unless explicitly overridden or cleared.
+ * Omits untouched stored keys on edits so unrelated saves preserve concurrent updates and
+ * compatibility -> native moves apply any provider default edit only to keys still inheriting in
+ * the guarded CPA snapshot. Newly added keys on compatibility -> native moves always send their
+ * trimmed value (including `""`) so explicit clearing cannot be re-populated by the provider default.
  */
 export function resolveKeyAccountIdEdit(
   key: Pick<FormKeyItem, 'accountId' | 'storedAccountId' | 'inheritedAccountId'>,
   options: {
     isEditing: boolean;
     isMovingFromCompatToNative: boolean;
-    isProviderDefaultChanged: boolean;
   },
 ): string | undefined {
   const trimmed = (key.accountId || '').trim();
   if (!options.isEditing || key.storedAccountId === undefined) {
-    return trimmed || undefined;
+    return options.isMovingFromCompatToNative ? trimmed : (trimmed || undefined);
   }
   if (options.isMovingFromCompatToNative && key.storedAccountId === '') {
     if (key.inheritedAccountId !== undefined) {
-      if (trimmed === key.inheritedAccountId) {
-        return options.isProviderDefaultChanged ? trimmed : undefined;
-      }
-      return trimmed;
+      return trimmed === key.inheritedAccountId ? undefined : trimmed;
     }
-    return trimmed === '' ? (options.isProviderDefaultChanged ? '' : undefined) : trimmed;
+    return trimmed === '' ? undefined : trimmed;
   }
   return trimmed === key.storedAccountId ? undefined : trimmed;
 }

@@ -862,7 +862,18 @@ test('request sheet, JSON export, and record log handle file-backed API-key plug
     exportedAt: new Date(0),
     credentials: indexCredentialFiles([]),
   });
-  assert.equal(acctRecordLog.routing.account_id, 'team-prod');
+  // Privacy-safe diagnostic exports always mask account_id (plain labels, short IDs, and emails)
+  // across JSON, text, and clipboard outputs so raw customer/account labels never leak unmasked.
+  assert.equal(acctRecordLog.routing.account_id, 'tea•••od');
+  assert.ok(!formatRequestRecordLog(acctRecordLog, (key) => key).includes('team-prod'));
+
+  const shortAcctRecordLog = buildRequestRecordLog({
+    detail: { event: { ...apiKeyWithAccount, account_id: 'acct-1' } as UsageEvent },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.equal(shortAcctRecordLog.routing.account_id, '•••');
 
   // Email-valued account IDs are masked in diagnostic record logs (JSON and text) just like other identities.
   const emailAccountEvent = {

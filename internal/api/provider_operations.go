@@ -350,7 +350,8 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 					nextMoves = map[int]int{}
 					for oi, old := range entry.APIKeyEntries {
 						if strings.TrimSpace(old.APIKey) == apiKey {
-							singleKey.AccountID = old.AccountID
+							singleKey = old
+							singleKey.APIKey = apiKey
 							nextMoves[oi] = 0
 							break
 						}
@@ -369,7 +370,9 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 						firstStored, _ := openAICompatibilityKeyEntry(*entry, 0)
 						if strings.TrimSpace(firstStored.APIKey) != apiKey {
 							requiresConfirmation = true
-							singleKey.AccountID = firstStored.AccountID
+							singleKey = firstStored
+							singleKey.APIKey = apiKey
+							singleKey.AuthIndex = ""
 						}
 					}
 					nextKeys = []management.APIKeyEntry{singleKey}

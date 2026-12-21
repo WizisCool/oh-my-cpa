@@ -878,15 +878,18 @@ func (h *Handler) convertCompatibilityToConfigGroupMove(
 		originalRawKeys = append(originalRawKeys, map[string]any{"api-key": k})
 	}
 
+	effectiveDefaultAccount := strings.TrimSpace(provider.AccountID)
+	if req.AccountID != nil {
+		effectiveDefaultAccount = strings.TrimSpace(*req.AccountID)
+	}
 	effectiveReq := req
 	if len(effectiveReq.Keys) == 0 && strings.TrimSpace(effectiveReq.APIKey) == "" {
-		defaultAccountID := strings.TrimSpace(provider.AccountID)
 		for i, k := range provider.APIKeyEntries {
 			idx := i
 			effectiveReq.Keys = append(effectiveReq.Keys, SaveProviderKeyEntry{
 				SourceIndex: &idx,
 				APIKey:      k.APIKey,
-				AccountID:   optionalString(firstNonEmpty(strings.TrimSpace(k.AccountID), defaultAccountID)),
+				AccountID:   optionalString(firstNonEmpty(strings.TrimSpace(k.AccountID), effectiveDefaultAccount)),
 				ProxyURL:    k.ProxyURL,
 				Weight:      k.Weight,
 			})
@@ -896,7 +899,7 @@ func (h *Handler) convertCompatibilityToConfigGroupMove(
 			effectiveReq.Keys = append(effectiveReq.Keys, SaveProviderKeyEntry{
 				SourceIndex: &idx,
 				APIKey:      k,
-				AccountID:   optionalString(defaultAccountID),
+				AccountID:   optionalString(effectiveDefaultAccount),
 			})
 		}
 	}
@@ -993,8 +996,8 @@ func (h *Handler) convertCompatibilityToConfigGroupMove(
 		} else {
 			ownAccount, _ := destKey["account-id"].(string)
 			if strings.TrimSpace(ownAccount) == "" {
-				if defaultAccount := strings.TrimSpace(provider.AccountID); defaultAccount != "" {
-					destKey["account-id"] = defaultAccount
+				if effectiveDefaultAccount != "" {
+					destKey["account-id"] = effectiveDefaultAccount
 				} else {
 					delete(destKey, "account-id")
 				}
@@ -1058,6 +1061,10 @@ func (h *Handler) convertLegacyProviderFamily(
 		if err := defaults.EditConnectionPool(true, provider.ConnectionPool); err != nil {
 			return management.ProviderFamilyEntry{}, err
 		}
+		effectiveCompatDefault := strings.TrimSpace(provider.AccountID)
+		if req.AccountID != nil {
+			effectiveCompatDefault = strings.TrimSpace(*req.AccountID)
+		}
 		for _, key := range provider.APIKeyEntries {
 			data, err := json.Marshal(key)
 			if err != nil {
@@ -1070,7 +1077,7 @@ func (h *Handler) convertLegacyProviderFamily(
 			overrides[key.APIKey] = fields
 			merged := defaults
 			merged.APIKey, merged.ProxyURL, merged.Weight = key.APIKey, key.ProxyURL, key.Weight
-			merged.AccountID = firstNonEmpty(strings.TrimSpace(key.AccountID), strings.TrimSpace(provider.AccountID))
+			merged.AccountID = firstNonEmpty(strings.TrimSpace(key.AccountID), effectiveCompatDefault)
 			if err := merged.EditConnectionPool(false, key.ConnectionPool); err != nil {
 				return management.ProviderFamilyEntry{}, err
 			}
@@ -1079,7 +1086,7 @@ func (h *Handler) convertLegacyProviderFamily(
 		for _, key := range provider.LegacyAPIKeys {
 			merged := defaults
 			merged.APIKey = key
-			merged.AccountID = strings.TrimSpace(provider.AccountID)
+			merged.AccountID = effectiveCompatDefault
 			original = append(original, merged)
 		}
 	} else {
@@ -1154,7 +1161,11 @@ func (h *Handler) convertLegacyProviderFamily(
 		if isExistingCredential {
 			keyAccountID = strings.TrimSpace(old.AccountID)
 		} else if source.Compatibility != nil {
-			keyAccountID = strings.TrimSpace(source.Compatibility.AccountID)
+			if req.AccountID != nil {
+				keyAccountID = strings.TrimSpace(*req.AccountID)
+			} else {
+				keyAccountID = strings.TrimSpace(source.Compatibility.AccountID)
+			}
 		}
 		if submitted.AccountID != nil {
 			keyAccountID = strings.TrimSpace(*submitted.AccountID)

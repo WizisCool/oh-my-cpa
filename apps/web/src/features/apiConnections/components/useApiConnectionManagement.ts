@@ -994,17 +994,10 @@ export function useApiConnectionManagement({
     const isMovingFromCompatToNative = Boolean(
       editingApiConnection?.family === 'openai-compatibility' && formFamily !== 'openai-compatibility',
     );
-    const initialProviderAccountID = editingApiConnection?.family === 'openai-compatibility'
-      ? (editingApiConnection.account_id || '').trim()
-      : '';
-    const isProviderDefaultChanged = Boolean(editingApiConnection)
-      ? formAccountID.trim() !== initialProviderAccountID
-      : formAccountID.trim() !== '';
     const keysPayload: SaveProviderKeyItem[] = formKeys.map((k) => {
       const accountIdEdit = resolveKeyAccountIdEdit(k, {
         isEditing: Boolean(editingApiConnection),
         isMovingFromCompatToNative,
-        isProviderDefaultChanged,
       });
       return {
         api_key: k.apiKey || '',

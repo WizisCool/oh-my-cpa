@@ -398,16 +398,22 @@ export function formatUsageRegex(field: UsageRegexField, pattern: string): strin
   return pattern ? `${field}:${pattern}` : '';
 }
 
+const utf8Encoder = new TextEncoder();
+
+export function utf8ByteLength(value: string): number {
+  return utf8Encoder.encode(value).length;
+}
+
 /**
  * Why a pattern cannot be sent, as a translation key, or undefined when it can.
  *
  * The server matches with RE2, which this cannot reproduce: JavaScript's engine
  * accepts lookaround RE2 refuses and refuses inline flags RE2 accepts. So only
- * what is certain is reported here - the length, and the two constructs RE2 has
+ * what is certain is reported here - the UTF-8 byte length, and the two constructs RE2 has
  * no form of - and the server stays the authority on everything else.
  */
 export function usageRegexProblem(pattern: string): MessageKey | undefined {
-  if (pattern.length > USAGE_REGEX_MAX_LENGTH) return 'events.regex_too_long';
+  if (utf8ByteLength(pattern) > USAGE_REGEX_MAX_LENGTH) return 'events.regex_too_long';
   if (/\(\?<?[=!]|\\[1-9]/.test(pattern)) return 'events.regex_unsupported';
   return undefined;
 }

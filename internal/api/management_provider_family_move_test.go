@@ -1773,4 +1773,64 @@ func TestProviderProtocolMovePreservesAccountIDs(t *testing.T) {
 			t.Fatalf("newly added key 1 inherited key 0 account-id: %#v", movedCodex[1])
 		}
 	})
+
+	t.Run("compat_to_native_move_default_edit_preserves_live_key_override_and_explicit_new_key_clear", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.claudeProviders = nil
+		fixture.state.storedGroups = map[string][]map[string]any{
+			openAICompatibilityFamily: {{
+				"name":       "relay-concurrent",
+				"account-id": "org-default",
+				"base-url":   "https://relay.example.test/v1",
+				"keys": []any{
+					// Key 0 received a newer per-key override in CPA before the move arrived.
+					map[string]any{"api-key": "sk-k0", "account-id": "acct-live-override"},
+					// Key 1 still inherits the provider default.
+					map[string]any{"api-key": "sk-k1"},
+				},
+			}},
+		}
+		fixture.state.oaiProviders = flattenGroups(openAICompatibilityFamily, fixture.state.storedGroups[openAICompatibilityFamily], []map[string]any{
+			{"name": "relay-concurrent", "api-key-entries": []map[string]any{
+				{"api-key": "sk-k0", "auth-index": "oa-c0"},
+				{"api-key": "sk-k1", "auth-index": "oa-c1"},
+			}},
+		})
+		fixture.state.mu.Unlock()
+
+		// Operator edited provider default to org-v2, left retained keys omitted (inheriting),
+		// and added a new key with an explicit blank account_id clear.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true", `{
+			"family":"claude",
+			"name":"Moved Claude",
+			"account_id":"org-v2",
+			"base_url":"https://relay.example.test/v1",
+			"expected_name":"relay-concurrent",
+			"expected_auth_indexes":["oa-c0","oa-c1"],
+			"keys":[
+				{"source_index":0,"api_key":""},
+				{"source_index":1,"api_key":""},
+				{"api_key":"sk-k2-new","account_id":""}
+			]
+		}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("compat->claude move with default edit = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		keys := fixture.state.storedGroups["claude"][0]["keys"].([]any)
+		k0 := keys[0].(map[string]any)
+		k1 := keys[1].(map[string]any)
+		k2 := keys[2].(map[string]any)
+		fixture.state.mu.Unlock()
+		if k0["account-id"] != "acct-live-override" {
+			t.Fatalf("live per-key override on key 0 was overwritten: %#v", k0)
+		}
+		if k1["account-id"] != "org-v2" {
+			t.Fatalf("still-inheriting key 1 did not receive move-time provider default edit: %#v", k1)
+		}
+		if got, exists := k2["account-id"]; exists && got != "" {
+			t.Fatalf("explicitly cleared new key 2 received provider default: %#v", k2)
+		}
+	})
 }

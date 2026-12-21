@@ -24,6 +24,8 @@ test('usage regex filter', () => {
   assert.equal(usageRegexProblem('(?i)codex'), undefined, 'an inline flag is RE2, whatever this engine thinks of it');
   assert.equal(usageRegexProblem('a'.repeat(USAGE_REGEX_MAX_LENGTH)), undefined);
   assert.equal(usageRegexProblem('a'.repeat(USAGE_REGEX_MAX_LENGTH + 1)), 'events.regex_too_long');
+  assert.equal(usageRegexProblem('😀'.repeat(64)), undefined);
+  assert.equal(usageRegexProblem('😀'.repeat(100)), 'events.regex_too_long');
   for (const pattern of ['foo(?=bar)', 'foo(?!bar)', '(?<=foo)bar', '(?<!foo)bar', '(a)\\1']) {
     assert.equal(usageRegexProblem(pattern), 'events.regex_unsupported', pattern);
   }

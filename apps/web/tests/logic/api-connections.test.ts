@@ -1222,6 +1222,15 @@ test('apiConnectionAccountIDs, key tooltip items, and search handle provider def
     resolveProviderAccountIdEdit({ draftAccountId: 'org-default', targetFamily: 'claude', editingConnection: compat }),
     undefined,
   );
+  // Editing the compatibility default before switching to native sends the move-time default edit separately.
+  assert.equal(
+    resolveProviderAccountIdEdit({ draftAccountId: '  org-v2  ', targetFamily: 'claude', editingConnection: compat }),
+    'org-v2',
+  );
+  assert.equal(
+    resolveProviderAccountIdEdit({ draftAccountId: '', targetFamily: 'claude', editingConnection: compat }),
+    '',
+  );
 
   const compatKeys = [
     { id: 'k0', apiKey: 'sk-1', accountId: '', storedAccountId: '', storedIndex: 0 },
@@ -1229,11 +1238,11 @@ test('apiConnectionAccountIDs, key tooltip items, and search handle provider def
   ];
   // Same-family unrelated edit omits both keys' account_id.
   assert.equal(
-    resolveKeyAccountIdEdit(compatKeys[0], { isEditing: true, isMovingFromCompatToNative: false, isProviderDefaultChanged: false }),
+    resolveKeyAccountIdEdit(compatKeys[0], { isEditing: true, isMovingFromCompatToNative: false }),
     undefined,
   );
   assert.equal(
-    resolveKeyAccountIdEdit(compatKeys[1], { isEditing: true, isMovingFromCompatToNative: false, isProviderDefaultChanged: false }),
+    resolveKeyAccountIdEdit(compatKeys[1], { isEditing: true, isMovingFromCompatToNative: false }),
     undefined,
   );
 
@@ -1244,21 +1253,29 @@ test('apiConnectionAccountIDs, key tooltip items, and search handle provider def
   assert.equal(movedKeys[1].accountId, 'org-override');
   assert.equal(movedKeys[1].inheritedAccountId, undefined);
 
-  // Saving compat -> claude untouched omits account_id so backend inherits live provider default.
+  // Saving compat -> claude untouched omits account_id so backend applies any default edit only to keys still inheriting.
   assert.equal(
-    resolveKeyAccountIdEdit(movedKeys[0], { isEditing: true, isMovingFromCompatToNative: true, isProviderDefaultChanged: false }),
+    resolveKeyAccountIdEdit(movedKeys[0], { isEditing: true, isMovingFromCompatToNative: true }),
     undefined,
   );
-  // If provider default was edited before switching to native, untouched inherited key carries the edited default.
   const editedDefaultMoved = transitionKeysAccountIDForFamily(compatKeys, 'openai-compatibility', 'claude', 'org-v2');
   assert.equal(
-    resolveKeyAccountIdEdit(editedDefaultMoved[0], { isEditing: true, isMovingFromCompatToNative: true, isProviderDefaultChanged: true }),
-    'org-v2',
+    resolveKeyAccountIdEdit(editedDefaultMoved[0], { isEditing: true, isMovingFromCompatToNative: true }),
+    undefined,
   );
   // Explicitly clearing the materialized inherited label sends "" to clear it.
   assert.equal(
-    resolveKeyAccountIdEdit({ ...movedKeys[0], accountId: '' }, { isEditing: true, isMovingFromCompatToNative: true, isProviderDefaultChanged: false }),
+    resolveKeyAccountIdEdit({ ...movedKeys[0], accountId: '' }, { isEditing: true, isMovingFromCompatToNative: true }),
     '',
+  );
+  // Newly added keys on compat -> native moves send "" when cleared so backend cannot apply provider default.
+  assert.equal(
+    resolveKeyAccountIdEdit({ accountId: '', storedAccountId: undefined, inheritedAccountId: 'org-default' }, { isEditing: true, isMovingFromCompatToNative: true }),
+    '',
+  );
+  assert.equal(
+    resolveKeyAccountIdEdit({ accountId: 'acct-new', storedAccountId: undefined }, { isEditing: true, isMovingFromCompatToNative: true }),
+    'acct-new',
   );
   // Switching back claude -> compat without editing restores blank inheritance.
   const restoredKeys = transitionKeysAccountIDForFamily(movedKeys, 'claude', 'openai-compatibility', 'org-default');

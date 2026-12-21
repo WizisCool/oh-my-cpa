@@ -22,7 +22,7 @@ import type {
   UsageEventTokens,
   UsageTransport,
 } from '../../../shared/types/usageEvents';
-import { maskEmailAddresses } from '../../../shared/utils/maskAccount';
+import { maskAccount, maskEmailAddresses } from '../../../shared/utils/maskAccount';
 import { maskKeyText } from '../../../shared/utils/maskKey';
 
 /** Bumped when a field is renamed or changes meaning so parsers know the document shape. */
@@ -201,7 +201,9 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
   const safeCredential = answeringCredential ? maskText(answeringCredential) : undefined;
   const resourceName = nonEmpty(event.resource_name) ? maskText(event.resource_name!) : undefined;
   const source = nonEmpty(event.source) ? maskText(event.source!) : undefined;
-  const accountId = nonEmpty(event.account_id) ? maskText(event.account_id!) : undefined;
+  // Always mask configured account labels in privacy-safe diagnostic exports so raw customer or
+  // account identifiers never leave the console session unmasked across text, JSON, and clipboard.
+  const accountId = nonEmpty(event.account_id) ? maskAccount(nonEmpty(event.account_id)!) : undefined;
   const apiKeyMask = nonEmpty(maskKeyText(event.api_key_mask));
   const caller = nonEmpty(requestGroupName(event));
   const transport = requestTransport(event);
