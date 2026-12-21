@@ -21,9 +21,11 @@ func editedConfigProviderKeys(req SaveProviderRequest, original management.Confi
 	keys := make([]management.ConfigAPIKey, 0, len(submitted))
 	seen := map[string]bool{}
 	for position, item := range submitted {
-		apiKey := strings.TrimSpace(item.APIKey)
+		submittedSecret := strings.TrimSpace(item.APIKey)
+		apiKey := submittedSecret
 		if position == 0 && apiKey == "" {
-			apiKey = strings.TrimSpace(req.APIKey)
+			submittedSecret = strings.TrimSpace(req.APIKey)
+			apiKey = submittedSecret
 			if apiKey == "" && isUpdate {
 				apiKey = original.APIKey
 			}
@@ -46,10 +48,18 @@ func editedConfigProviderKeys(req SaveProviderRequest, original management.Confi
 			return nil, err
 		}
 		entry.APIKey = apiKey
-		unconfirmedRotation := position == 0 && isUpdate && apiKey != original.APIKey &&
-			strings.TrimSpace(req.ExpectedAuthIndex) == "" && len(req.ExpectedAuthIndexes) == 0
+		hasMembershipConfirmation := strings.TrimSpace(req.ExpectedAuthIndex) != "" || len(req.ExpectedAuthIndexes) > 0
+		unconfirmedRotation := position == 0 && isUpdate && apiKey != original.APIKey && !hasMembershipConfirmation
 		if item.AccountID != nil {
-			entry.AccountID = strings.TrimSpace(*item.AccountID)
+			nextAccountID := strings.TrimSpace(*item.AccountID)
+			if position == 0 && isUpdate && submittedSecret == "" && !hasMembershipConfirmation && nextAccountID != strings.TrimSpace(original.AccountID) {
+				return nil, newProviderWriteErrorWithCode(
+					http.StatusConflict,
+					"credential membership confirmation is required before relabeling a credential by position without its API key",
+					providerStaleIdentityCode,
+				)
+			}
+			entry.AccountID = nextAccountID
 		} else if position > 0 || !isUpdate || unconfirmedRotation {
 			entry.AccountID = ""
 		}

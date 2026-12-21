@@ -261,6 +261,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 				var nextMoves map[int]int
 				replaceKeys := false
 				requiresConfirmation := false
+				requiresPositionalAccountConfirmation := false
 
 				if len(req.Keys) > 0 {
 					replaceKeys = true
@@ -282,7 +283,8 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 							}
 							sourceIdx = *k.SourceIndex
 						}
-						kVal := strings.TrimSpace(k.APIKey)
+						submittedSecret := strings.TrimSpace(k.APIKey)
+						kVal := submittedSecret
 						if kVal == "" {
 							if sourceIdx >= 0 {
 								kVal = strings.TrimSpace(matchedEntry.APIKey)
@@ -337,7 +339,14 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 							updated.AuthIndex = ""
 						}
 						if k.AccountID != nil {
-							updated.AccountID = strings.TrimSpace(*k.AccountID)
+							nextAccountID := strings.TrimSpace(*k.AccountID)
+							if submittedSecret == "" && sourceIdx >= 0 && nextAccountID != strings.TrimSpace(updated.AccountID) {
+								// Relabeling a credential addressed solely by position (without
+								// submitting its secret) requires membership confirmation so a
+								// stale positional draft cannot stamp a label onto another key.
+								requiresPositionalAccountConfirmation = true
+							}
+							updated.AccountID = nextAccountID
 						} else if keySecretRotated && !req.isConnection && len(req.ExpectedAuthIndexes) == 0 {
 							// Unconfirmed legacy positional rotation cannot prove source_index
 							// still points to the caller's original key; do not inherit a
@@ -393,10 +402,14 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 					}
 					nextKeys = []management.APIKeyEntry{singleKey}
 				}
-				if req.isConnection && requiresConfirmation {
+				if (req.isConnection && requiresConfirmation) || requiresPositionalAccountConfirmation {
 					if err := verifyConnectionMembership(actualTokens, "", req.ExpectedAuthIndexes, true); err != nil {
 						return err
 					}
+					if err := verifyDistinctUnindexedMembers(actualTokens); err != nil {
+						return err
+					}
+				} else if requiresConfirmation && len(req.ExpectedAuthIndexes) > 0 {
 					if err := verifyDistinctUnindexedMembers(actualTokens); err != nil {
 						return err
 					}

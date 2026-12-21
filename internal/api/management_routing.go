@@ -751,7 +751,7 @@ func (h *Handler) routingCompatKeyToken(upstreamName string, entry management.AP
 	if h != nil {
 		cipher = h.cipher
 	}
-	return providerCompatMemberToken(cipher, upstreamName, entry.AuthIndex, entry.APIKey, entry.ProxyURL, entry.Weight)
+	return providerCompatMemberToken(cipher, upstreamName, entry.AuthIndex, entry.APIKey, entry.ProxyURL, entry.Weight, entry.AccountID)
 }
 
 // routingWeightIdentityMatches verifies that the planned routing target and the

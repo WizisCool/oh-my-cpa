@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -814,4 +815,143 @@ func TestCompatSingleKeyRotationPreservesAccountIDWithoutCopyingMultiKey(t *test
 	if clAfterConfirmed["account-id"] != "acct-cl-keep" {
 		t.Fatalf("confirmed legacy native rotation = %#v, want acct-cl-keep", clAfterConfirmed)
 	}
+
+	// 6. Unindexed compat entries differing only in account-id produce distinct membership tokens,
+	// so stale expected_auth_indexes after shifting entries are refused on rotation (409).
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
+		{"api-key": "sk-unindexed-dup", "account-id": "acct-first"},
+		{"api-key": "sk-unindexed-dup", "account-id": "acct-second"},
+	}
+	fixture.state.mu.Unlock()
+
+	listResp, listBody := getJSON(t, fixture.client, providersURL+"?connection=true")
+	if listResp.StatusCode != http.StatusOK {
+		t.Fatalf("list unindexed compat = %d %s", listResp.StatusCode, listBody)
+	}
+	var unindexedList ManagementProviderListResponseDTO
+	if err := json.Unmarshal(listBody, &unindexedList); err != nil {
+		t.Fatal(err)
+	}
+	var soloTokens []string
+	for _, p := range unindexedList.Providers {
+		if p.ID == "openai-compat-0" {
+			soloTokens = p.MembershipTokens
+			break
+		}
+	}
+	if len(soloTokens) != 2 || soloTokens[0] == "" || soloTokens[1] == "" || soloTokens[0] == soloTokens[1] {
+		t.Fatalf("expected distinct unindexed compat membership_tokens for distinct account-ids, got %#v", soloTokens)
+	}
+	// Simulate concurrent swap of the two entries before a stale rotation arrives.
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
+		{"api-key": "sk-unindexed-dup", "account-id": "acct-second"},
+		{"api-key": "sk-unindexed-dup", "account-id": "acct-first"},
+	}
+	fixture.state.mu.Unlock()
+
+	assertStaleIdentityRefusal := func(label string, resp *http.Response, payload []byte) {
+		t.Helper()
+		if resp.StatusCode != http.StatusConflict {
+			t.Fatalf("%s = %d %s, want 409", label, resp.StatusCode, payload)
+		}
+		var errBody struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+		}
+		if err := json.Unmarshal(payload, &errBody); err != nil {
+			t.Fatalf("%s decode refusal %q: %v", label, payload, err)
+		}
+		if errBody.Code != providerStaleIdentityCode || strings.TrimSpace(errBody.Error) == "" {
+			t.Fatalf("%s refusal body = %+v, want code=%q and nonempty error", label, errBody, providerStaleIdentityCode)
+		}
+	}
+
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/openai-compat-0", fmt.Sprintf(`{
+		"family":"openai-compatibility",
+		"name":"Solo Relay",
+		"expected_auth_indexes":[%q,%q],
+		"base_url":"https://solo.example.test/v1",
+		"keys":[
+			{"source_index":0,"api_key":"sk-rotated-stale"},
+			{"source_index":1,"api_key":""}
+		]
+	}`, soloTokens[0], soloTokens[1]))
+	assertStaleIdentityRefusal("stale unindexed compat rotation", resp, payload)
+
+	// Duplicate unindexed entries with identical account-id are also refused on legacy confirmed rotation.
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
+		{"api-key": "sk-unindexed-same", "account-id": "acct-same"},
+		{"api-key": "sk-unindexed-same", "account-id": "acct-same"},
+	}
+	fixture.state.mu.Unlock()
+	listResp, listBody = getJSON(t, fixture.client, providersURL+"?connection=true")
+	if listResp.StatusCode != http.StatusOK {
+		t.Fatalf("list duplicate unindexed compat = %d %s", listResp.StatusCode, listBody)
+	}
+	unindexedList = ManagementProviderListResponseDTO{}
+	if err := json.Unmarshal(listBody, &unindexedList); err != nil {
+		t.Fatal(err)
+	}
+	soloTokens = nil
+	for _, p := range unindexedList.Providers {
+		if p.ID == "openai-compat-0" {
+			soloTokens = p.MembershipTokens
+			break
+		}
+	}
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/openai-compat-0", fmt.Sprintf(`{
+		"family":"openai-compatibility",
+		"name":"Solo Relay",
+		"expected_auth_indexes":[%q,%q],
+		"base_url":"https://solo.example.test/v1",
+		"keys":[
+			{"source_index":0,"api_key":"sk-rotated-dup"},
+			{"source_index":1,"api_key":""}
+		]
+	}`, soloTokens[0], soloTokens[1]))
+	assertStaleIdentityRefusal("ambiguous duplicate unindexed compat rotation", resp, payload)
+
+	// 7. Legacy positional account-id relabel with omitted api_key requires membership confirmation.
+	fixture.state.mu.Lock()
+	fixture.state.oaiProviders[0]["api-key-entries"] = []map[string]any{
+		{"api-key": "sk-relabel-live", "auth-index": "rel-ax-1", "account-id": "acct-before"},
+	}
+	fixture.state.mu.Unlock()
+
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/openai-compat-0", `{
+		"family":"openai-compatibility",
+		"name":"Solo Relay",
+		"base_url":"https://solo.example.test/v1",
+		"keys":[{"source_index":0,"api_key":"","account_id":"acct-after"}]
+	}`)
+	assertStaleIdentityRefusal("unconfirmed positional compat account-id relabel", resp, payload)
+
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/openai-compat-0", `{
+		"family":"openai-compatibility",
+		"name":"Solo Relay",
+		"expected_auth_indexes":["rel-ax-1"],
+		"base_url":"https://solo.example.test/v1",
+		"keys":[{"source_index":0,"api_key":"","account_id":"acct-after"}]
+	}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("confirmed positional compat account-id relabel = %d %s", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	relabelledCompat := anyList(fixture.state.oaiProviders[0]["api-key-entries"])[0].(map[string]any)
+	fixture.state.mu.Unlock()
+	if relabelledCompat["account-id"] != "acct-after" {
+		t.Fatalf("confirmed positional relabel = %#v, want acct-after", relabelledCompat)
+	}
+
+	// Legacy native positional account-id relabel without api_key also requires confirmation.
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/claude-0", `{
+		"family":"claude",
+		"name":"claude-rot",
+		"base_url":"https://relay.example.test/v1",
+		"keys":[{"api_key":"","account_id":"acct-cl-relabel"}]
+	}`)
+	assertStaleIdentityRefusal("unconfirmed positional native account-id relabel", resp, payload)
 }

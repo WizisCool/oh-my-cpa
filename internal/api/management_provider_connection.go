@@ -254,15 +254,40 @@ func providerCompatStoredKeyFingerprint(cipher security.Fingerprinter, upstreamN
 	return fp
 }
 
+// providerCompatUnindexedMemberToken hashes an unindexed OpenAI-compatible
+// credential's identity plus its trimmed account-id (when non-empty) so
+// unindexed sibling keys that differ only by account-id receive distinct
+// membership confirmation tokens while leaving credential fingerprints unchanged.
+func providerCompatUnindexedMemberToken(cipher security.Fingerprinter, upstreamName, apiKey, proxyURL string, weight *int, accountID string) string {
+	trimmedAccount := strings.TrimSpace(accountID)
+	if trimmedAccount == "" {
+		return providerCompatStoredKeyFingerprint(cipher, upstreamName, apiKey, proxyURL, weight)
+	}
+	trimmedKey := strings.TrimSpace(apiKey)
+	if cipher == nil || trimmedKey == "" {
+		return ""
+	}
+	weightPart := ""
+	if weight != nil {
+		weightPart = strconv.Itoa(*weight)
+	}
+	scope := strings.ToLower(strings.TrimSpace(upstreamName)) + "\x00" + trimmedKey + "\x00" + strings.TrimSpace(proxyURL) + "\x00" + weightPart + "\x00account:" + trimmedAccount
+	fp, err := security.Fingerprint(cipher, "provider-compat-member-identity", scope)
+	if err != nil || !strings.HasPrefix(fp, "hmac:") {
+		return ""
+	}
+	return fp
+}
+
 // providerCompatMemberToken derives one secret-free membership identity token
 // for an OpenAI-compatible credential: CPA's live runtime auth_index when
-// present, or providerCompatStoredKeyFingerprint when CPA omits a live index
+// present, or providerCompatUnindexedMemberToken when CPA omits a live index
 // (e.g. a disabled OpenAI-compatible provider).
-func providerCompatMemberToken(cipher security.Fingerprinter, upstreamName, liveAuthIndex, apiKey, proxyURL string, weight *int) string {
+func providerCompatMemberToken(cipher security.Fingerprinter, upstreamName, liveAuthIndex, apiKey, proxyURL string, weight *int, accountID string) string {
 	if trimmed := strings.TrimSpace(liveAuthIndex); trimmed != "" {
 		return trimmed
 	}
-	return providerCompatStoredKeyFingerprint(cipher, upstreamName, apiKey, proxyURL, weight)
+	return providerCompatUnindexedMemberToken(cipher, upstreamName, apiKey, proxyURL, weight, accountID)
 }
 
 func providerEndpointFingerprint(cipher security.Fingerprinter, family management.ConfigKeyFamily, baseURL string) string {
@@ -830,10 +855,10 @@ func (h *Handler) openAICompatMemberTokens(entry management.OpenAICompatibility)
 	}
 	tokens := make([]string, 0, len(entry.APIKeyEntries)+len(entry.LegacyAPIKeys))
 	for _, key := range entry.APIKeyEntries {
-		tokens = append(tokens, providerCompatMemberToken(cipher, entry.Name, key.AuthIndex, key.APIKey, key.ProxyURL, key.Weight))
+		tokens = append(tokens, providerCompatMemberToken(cipher, entry.Name, key.AuthIndex, key.APIKey, key.ProxyURL, key.Weight, key.AccountID))
 	}
 	for _, key := range entry.LegacyAPIKeys {
-		tokens = append(tokens, providerCompatMemberToken(cipher, entry.Name, "", key, "", nil))
+		tokens = append(tokens, providerCompatMemberToken(cipher, entry.Name, "", key, "", nil, ""))
 	}
 	return tokens
 }

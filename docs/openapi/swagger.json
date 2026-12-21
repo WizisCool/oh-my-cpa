@@ -20393,6 +20393,7 @@
       "type": "object",
       "properties": {
         "account_id": {
+          "description": "AccountID sets or clears the per-key account-id (trimmed, max 256 runes, no\nASCII control characters). nil preserves the stored value; an empty string\nclears it. Changing an existing key's account_id while omitting api_key\nrequires membership confirmation (expected_auth_indexes, or\nexpected_auth_index on single-key legacy native updates) or fails with HTTP\n409 provider_stale_identity; reload the provider and retry with current\nmembership tokens.",
           "type": "string"
         },
         "api_key": {

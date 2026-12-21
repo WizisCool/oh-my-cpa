@@ -1049,7 +1049,11 @@ func (h *Handler) convertLegacyProviderFamily(
 			return management.ProviderFamilyEntry{}, err
 		}
 		if len(req.ExpectedAuthIndexes) > 0 {
-			if err := verifyConnectionMembership(h.openAICompatMemberTokens(*provider), "", req.ExpectedAuthIndexes, false); err != nil {
+			actualTokens := h.openAICompatMemberTokens(*provider)
+			if err := verifyConnectionMembership(actualTokens, "", req.ExpectedAuthIndexes, false); err != nil {
+				return management.ProviderFamilyEntry{}, err
+			}
+			if err := verifyDistinctUnindexedMembers(actualTokens); err != nil {
 				return management.ProviderFamilyEntry{}, err
 			}
 		}
@@ -1118,7 +1122,8 @@ func (h *Handler) convertLegacyProviderFamily(
 			}
 			matchedOriginal = index
 		}
-		apiKey := strings.TrimSpace(submitted.APIKey)
+		submittedSecret := strings.TrimSpace(submitted.APIKey)
+		apiKey := submittedSecret
 		if apiKey == "" {
 			if matchedOriginal >= 0 {
 				apiKey = original[matchedOriginal].APIKey
@@ -1173,9 +1178,9 @@ func (h *Handler) convertLegacyProviderFamily(
 			}
 		}
 		keyAccountID := ""
+		hasMembershipConfirmation := len(req.ExpectedAuthIndexes) > 0 ||
+			(source.Compatibility == nil && strings.TrimSpace(req.ExpectedAuthIndex) != "")
 		if isExistingCredential {
-			hasMembershipConfirmation := len(req.ExpectedAuthIndexes) > 0 ||
-				(source.Compatibility == nil && strings.TrimSpace(req.ExpectedAuthIndex) != "")
 			unconfirmedPositionalRotation := !hasMembershipConfirmation &&
 				submitted.SourceIndex != nil &&
 				apiKey != strings.TrimSpace(old.APIKey)
@@ -1188,7 +1193,15 @@ func (h *Handler) convertLegacyProviderFamily(
 			keyAccountID = compatDefault
 		}
 		if submitted.AccountID != nil {
-			keyAccountID = strings.TrimSpace(*submitted.AccountID)
+			nextAccountID := strings.TrimSpace(*submitted.AccountID)
+			if isExistingCredential && submittedSecret == "" && !hasMembershipConfirmation && nextAccountID != strings.TrimSpace(old.AccountID) {
+				return management.ProviderFamilyEntry{}, newProviderWriteErrorWithCode(
+					http.StatusConflict,
+					"credential membership confirmation is required before relabeling a credential by position without its API key",
+					providerStaleIdentityCode,
+				)
+			}
+			keyAccountID = nextAccountID
 		}
 		key := management.ConfigAPIKey{
 			APIKey: apiKey, AccountID: keyAccountID, BaseURL: strings.TrimSpace(req.BaseURL), ProxyURL: strings.TrimSpace(submitted.ProxyURL),

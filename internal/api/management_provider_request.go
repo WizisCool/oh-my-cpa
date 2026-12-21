@@ -14,10 +14,17 @@ type SaveProviderKeyEntry struct {
 	// DisableImageGeneration is codex-only: per-key override for
 	// disable-image-generation ("inherit", "false", "true", "chat", "passthrough").
 	// Omit to keep the stored per-key override untouched.
-	DisableImageGeneration string  `json:"disable_image_generation,omitempty"`
-	APIKey                 string  `json:"api_key,omitempty"`
-	AccountID              *string `json:"account_id,omitempty"`
-	ProxyURL               string  `json:"proxy_url,omitempty"`
+	DisableImageGeneration string `json:"disable_image_generation,omitempty"`
+	APIKey                 string `json:"api_key,omitempty"`
+	// AccountID sets or clears the per-key account-id (trimmed, max 256 runes, no
+	// ASCII control characters). nil preserves the stored value; an empty string
+	// clears it. Changing an existing key's account_id while omitting api_key
+	// requires membership confirmation (expected_auth_indexes, or
+	// expected_auth_index on single-key legacy native updates) or fails with HTTP
+	// 409 provider_stale_identity; reload the provider and retry with current
+	// membership tokens.
+	AccountID *string `json:"account_id,omitempty"`
+	ProxyURL  string  `json:"proxy_url,omitempty"`
 	// SourceIndex names the row this draft was opened from. It keeps a rotated
 	// key tied to its stored settings without sending the old credential back.
 	SourceIndex *int `json:"source_index,omitempty"`

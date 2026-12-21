@@ -632,7 +632,7 @@ func (h *Handler) attachProviderMembershipTokens(items []ProviderItemDTO) {
 		tokens := make([]string, len(items[i].runtimeKeys))
 		for k, rk := range items[i].runtimeKeys {
 			if items[i].Family == openAICompatibilityFamily {
-				tokens[k] = providerCompatMemberToken(cipher, items[i].UpstreamName, rk.liveAuthIndex, rk.apiKey, rk.proxyURL, rk.weight)
+				tokens[k] = providerCompatMemberToken(cipher, items[i].UpstreamName, rk.liveAuthIndex, rk.apiKey, rk.proxyURL, rk.weight, rk.accountID)
 			} else {
 				if ambiguousNativeScopes[items[i].Family][rk.memberScope] {
 					// Never issue a reusable confirmation token for visible siblings
@@ -822,6 +822,7 @@ func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, clien
 					authIndex:     k.AuthIndex,
 					liveAuthIndex: k.AuthIndex,
 					apiKey:        k.APIKey,
+					accountID:     k.AccountID,
 					proxyURL:      k.ProxyURL,
 					weight:        k.Weight,
 				})
