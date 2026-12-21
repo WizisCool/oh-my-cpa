@@ -94,6 +94,7 @@ export interface RequestRecordLogDocument {
     resource_name?: string;
     auth_type?: string;
     auth_index?: string;
+    account_id?: string;
     executor_type?: string;
     source?: string;
     provider_key_mask?: string;
@@ -243,6 +244,7 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
     ...(resourceName ? { resource_name: resourceName } : {}),
     ...(nonEmpty(event.auth_type) ? { auth_type: nonEmpty(event.auth_type) } : {}),
     ...(nonEmpty(event.auth_index) ? { auth_index: nonEmpty(event.auth_index) } : {}),
+    ...(nonEmpty(event.account_id) ? { account_id: nonEmpty(event.account_id) } : {}),
     ...(nonEmpty(event.executor_type) ? { executor_type: nonEmpty(event.executor_type) } : {}),
     ...(source ? { source } : {}),
     ...(providerKeyMask ? { provider_key_mask: providerKeyMask } : {}),
@@ -420,6 +422,7 @@ export function formatRequestRecordLog(doc: RequestRecordLogDocument, t: TFunc):
     kv(t('events.record_log_provider_name'), providerNameLine),
     kv(t('events.auth_type'), doc.routing.auth_type),
     kv(t('events.auth_index'), doc.routing.auth_index),
+    kv(t('events.account_id'), doc.routing.account_id),
     kv(t('events.executor'), doc.routing.executor_type),
     kv(t('events.credential'), doc.routing.credential),
     kv(t('events.identity_basis'), doc.routing.identity_basis ? t(`events.credential_${doc.routing.identity_basis}`) : undefined),

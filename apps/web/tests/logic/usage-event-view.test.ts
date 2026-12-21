@@ -97,6 +97,8 @@ import {
 } from '../../src/features/usage/components/requestColumns.ts';
 import {
   usageEventParams,
+  isUsageFacetsResponse,
+  USAGE_FACET_KEYS,
   USAGE_RANGE_MAX,
   compareCostBounds,
   formatUsageRangeBound,
@@ -2418,4 +2420,18 @@ test('file-backed API-key plugin credentials keep isOAuth false while resolving 
     multiPortalKeys,
   );
   assert.equal(absentResource.accountIdentity, 'new@example.com');
+});
+
+test('account_id query params round-trip cleanly and facets validation requires account_ids', () => {
+  const params = new URLSearchParams('preset=24h&account_id=acct-prod&account_id=acct-staging');
+  const query = readEventQuery(params);
+  assert.deepEqual(query.filters?.account_id, ['acct-prod', 'acct-staging']);
+  const wire = usageEventParams(query);
+  assert.equal(wire.includes('account_id=acct-prod'), true);
+  assert.equal(wire.includes('account_id=acct-staging'), true);
+
+  const completeFacets = Object.fromEntries(USAGE_FACET_KEYS.map((key) => [key, []]));
+  assert.equal(isUsageFacetsResponse({ window: { from: 0, to: 1, bucket_ms: 1 }, facets: completeFacets }), true);
+  const { account_ids: _omitted, ...missingAccountIDs } = completeFacets;
+  assert.equal(isUsageFacetsResponse({ window: { from: 0, to: 1, bucket_ms: 1 }, facets: missingAccountIDs }), false);
 });

@@ -1809,6 +1809,7 @@ func projectProviderItemsFromRaw(
 				EffectiveConnectionPool: providerPoolSettingsDTO(management.MergeConnectionPools(entry.ConnectionPool, k.ConnectionPool)),
 				Index:                   ki,
 				APIKey:                  k.APIKey,
+				AccountID:               strings.TrimSpace(k.AccountID),
 				ProxyURL:                k.ProxyURL,
 				Weight:                  k.Weight,
 			})
@@ -1833,6 +1834,8 @@ func projectProviderItemsFromRaw(
 			UpstreamName:    entry.Name,
 			Protocol:        "OpenAI Chat Completions",
 			BaseURL:         entry.BaseURL,
+			AccountID:       strings.TrimSpace(entry.AccountID),
+			KeyAccountIDs:   collectCompatKeyAccountIDs(entry.AccountID, entry.APIKeyEntries, len(entry.LegacyAPIKeys)),
 			Prefix:          entry.Prefix,
 			Priority:        entry.Priority,
 			DisableCooling:  entry.DisableCooling != nil && *entry.DisableCooling,

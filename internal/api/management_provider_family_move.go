@@ -352,7 +352,7 @@ func (h *Handler) convertStoredGroupMove(
 	for i, k := range liveGroup {
 		originalAPIKeys[i] = k.APIKey
 	}
-	// When req.Keys is empty, preserve each key's effective proxy and weight.
+	// When req.Keys is empty, preserve each key's effective account ID, proxy and weight.
 	effectiveReq := req
 	if len(effectiveReq.Keys) == 0 && strings.TrimSpace(effectiveReq.APIKey) == "" {
 		for i, k := range liveGroup {
@@ -360,6 +360,7 @@ func (h *Handler) convertStoredGroupMove(
 			effectiveReq.Keys = append(effectiveReq.Keys, SaveProviderKeyEntry{
 				SourceIndex: &idx,
 				APIKey:      k.APIKey,
+				AccountID:   optionalString(k.AccountID),
 				ProxyURL:    k.ProxyURL,
 				Weight:      k.Weight,
 			})
@@ -598,9 +599,11 @@ func buildCompatibilityFromStoredGroup(
 			}
 		}
 	}
+	providerAccountID, _, _ := resolveProviderAccountID(req.AccountID)
 	provider := &management.OpenAICompatibility{
 		ConnectionPool:      groupDefaults.ConnectionPoolContext().Group,
 		Name:                name,
+		AccountID:           providerAccountID,
 		BaseURL:             strings.TrimSpace(req.BaseURL),
 		Prefix:              strings.TrimSpace(req.Prefix),
 		Priority:            req.Priority,
@@ -621,6 +624,12 @@ func buildCompatibilityFromStoredGroup(
 	groupProxy, _ := storedGroup.RawGroup["proxy-url"].(string)
 	for _, item := range resolved {
 		proxyURL := strings.TrimSpace(item.entry.ProxyURL)
+		var accountID string
+		if item.entry.AccountID != nil {
+			accountID = strings.TrimSpace(*item.entry.AccountID)
+		} else if item.sourceIndex >= 0 {
+			accountID = strings.TrimSpace(liveGroup[item.sourceIndex].AccountID)
+		}
 		var keyPool *management.ConnectionPoolConfig
 		if item.sourceIndex >= 0 {
 			keyPool = liveGroup[item.sourceIndex].ConnectionPoolContext().Override
@@ -632,6 +641,7 @@ func buildCompatibilityFromStoredGroup(
 		}
 		provider.APIKeyEntries = append(provider.APIKeyEntries, management.APIKeyEntry{
 			APIKey:         item.apiKey,
+			AccountID:      accountID,
 			ProxyURL:       proxyURL,
 			Weight:         item.entry.Weight,
 			ConnectionPool: keyPool,
@@ -715,6 +725,15 @@ func buildNativeGroupFromStoredGroup(
 			destKey = map[string]any{}
 		}
 		destKey["api-key"] = item.apiKey
+		if item.entry.AccountID != nil {
+			updateRawKeyAccountID(destKey, "", item.entry.AccountID, isNewKey)
+		} else if !isNewKey {
+			if _, hasOwn := destKey["account-id"]; !hasOwn {
+				if effAccount := strings.TrimSpace(liveGroup[item.sourceIndex].AccountID); effAccount != "" {
+					destKey["account-id"] = effAccount
+				}
+			}
+		}
 		updateRawKeyProxyURL(destKey, groupProxy, item.entry.ProxyURL, isNewKey)
 		if item.entry.Weight != nil {
 			destKey["weight"] = *item.entry.Weight
@@ -786,7 +805,7 @@ func filterCommonKeyFields(src map[string]any, targetFamily string, caps provide
 		return dst, nil
 	}
 	allowed := []string{
-		"api-key", "base-url", "priority", "prefix", "proxy-url", "weight", "headers",
+		"api-key", "account-id", "base-url", "priority", "prefix", "proxy-url", "weight", "headers",
 		"excluded-models", "disable-cooling", "request-retry", "connection-pool",
 	}
 	if caps.hasErrorRules {
@@ -861,11 +880,13 @@ func (h *Handler) convertCompatibilityToConfigGroupMove(
 
 	effectiveReq := req
 	if len(effectiveReq.Keys) == 0 && strings.TrimSpace(effectiveReq.APIKey) == "" {
+		defaultAccountID := strings.TrimSpace(provider.AccountID)
 		for i, k := range provider.APIKeyEntries {
 			idx := i
 			effectiveReq.Keys = append(effectiveReq.Keys, SaveProviderKeyEntry{
 				SourceIndex: &idx,
 				APIKey:      k.APIKey,
+				AccountID:   optionalString(firstNonEmpty(strings.TrimSpace(k.AccountID), defaultAccountID)),
 				ProxyURL:    k.ProxyURL,
 				Weight:      k.Weight,
 			})
@@ -875,6 +896,7 @@ func (h *Handler) convertCompatibilityToConfigGroupMove(
 			effectiveReq.Keys = append(effectiveReq.Keys, SaveProviderKeyEntry{
 				SourceIndex: &idx,
 				APIKey:      k,
+				AccountID:   optionalString(defaultAccountID),
 			})
 		}
 	}
@@ -966,6 +988,18 @@ func (h *Handler) convertCompatibilityToConfigGroupMove(
 			destKey = map[string]any{}
 		}
 		destKey["api-key"] = item.apiKey
+		if item.entry.AccountID != nil {
+			updateRawKeyAccountID(destKey, "", item.entry.AccountID, item.sourceIndex < 0)
+		} else {
+			ownAccount, _ := destKey["account-id"].(string)
+			if strings.TrimSpace(ownAccount) == "" {
+				if defaultAccount := strings.TrimSpace(provider.AccountID); defaultAccount != "" {
+					destKey["account-id"] = defaultAccount
+				} else {
+					delete(destKey, "account-id")
+				}
+			}
+		}
 		if proxy := strings.TrimSpace(item.entry.ProxyURL); proxy != "" {
 			destKey["proxy-url"] = proxy
 		} else {
@@ -1036,6 +1070,7 @@ func (h *Handler) convertLegacyProviderFamily(
 			overrides[key.APIKey] = fields
 			merged := defaults
 			merged.APIKey, merged.ProxyURL, merged.Weight = key.APIKey, key.ProxyURL, key.Weight
+			merged.AccountID = firstNonEmpty(strings.TrimSpace(key.AccountID), strings.TrimSpace(provider.AccountID))
 			if err := merged.EditConnectionPool(false, key.ConnectionPool); err != nil {
 				return management.ProviderFamilyEntry{}, err
 			}
@@ -1044,6 +1079,7 @@ func (h *Handler) convertLegacyProviderFamily(
 		for _, key := range provider.LegacyAPIKeys {
 			merged := defaults
 			merged.APIKey = key
+			merged.AccountID = strings.TrimSpace(provider.AccountID)
 			original = append(original, merged)
 		}
 	} else {
@@ -1057,7 +1093,7 @@ func (h *Handler) convertLegacyProviderFamily(
 	keys := req.Keys
 	if len(keys) == 0 {
 		for _, key := range original {
-			keys = append(keys, SaveProviderKeyEntry{APIKey: key.APIKey, ProxyURL: key.ProxyURL, Weight: key.Weight})
+			keys = append(keys, SaveProviderKeyEntry{APIKey: key.APIKey, AccountID: optionalString(key.AccountID), ProxyURL: key.ProxyURL, Weight: key.Weight})
 		}
 		if req.APIKey != "" {
 			keys = []SaveProviderKeyEntry{{APIKey: req.APIKey}}
@@ -1111,8 +1147,20 @@ func (h *Handler) convertLegacyProviderFamily(
 		}
 		// Cross-protocol writes carry the common schema, not unknown fields of
 		// the old dialect. Replaying those fields would make CPA reject the file.
+		// Copy an existing key's account-id only when matched; an unmatched new
+		// key inherits only an openai-compatibility provider default, never
+		// sibling key 0's per-key label.
+		keyAccountID := ""
+		if isExistingCredential {
+			keyAccountID = strings.TrimSpace(old.AccountID)
+		} else if source.Compatibility != nil {
+			keyAccountID = strings.TrimSpace(source.Compatibility.AccountID)
+		}
+		if submitted.AccountID != nil {
+			keyAccountID = strings.TrimSpace(*submitted.AccountID)
+		}
 		key := management.ConfigAPIKey{
-			APIKey: apiKey, BaseURL: strings.TrimSpace(req.BaseURL), ProxyURL: strings.TrimSpace(submitted.ProxyURL),
+			APIKey: apiKey, AccountID: keyAccountID, BaseURL: strings.TrimSpace(req.BaseURL), ProxyURL: strings.TrimSpace(submitted.ProxyURL),
 			Weight: submitted.Weight, Prefix: strings.TrimSpace(req.Prefix), Priority: req.Priority,
 			Headers: req.Headers, Models: movedModels,
 			ExcludedModels: management.SetExcludedAll(old.ExcludedModels, req.Disabled),
@@ -1158,7 +1206,7 @@ func (h *Handler) convertLegacyProviderFamily(
 				return management.ProviderFamilyEntry{}, err
 			}
 			key = commonProviderMoveKey(effective)
-			key.APIKey, key.ProxyURL, key.Weight = apiKey, strings.TrimSpace(submitted.ProxyURL), submitted.Weight
+			key.APIKey, key.AccountID, key.ProxyURL, key.Weight = apiKey, keyAccountID, strings.TrimSpace(submitted.ProxyURL), submitted.Weight
 			key.Models = supportedProviderMoveModels(key.Models, family)
 			key.ExcludedModels = management.SetExcludedAll(key.ExcludedModels, req.Disabled || management.IsExcludedAll(key.ExcludedModels))
 			if !policy.capabilities.hasErrorRules {
@@ -1200,9 +1248,10 @@ func (h *Handler) convertLegacyProviderFamily(
 	if name == "" {
 		name = "Custom Provider"
 	}
+	providerAccountID, _, _ := resolveProviderAccountID(req.AccountID)
 	provider := &management.OpenAICompatibility{
 		ConnectionPool: first.ConnectionPoolContext().Group,
-		Name:           name, BaseURL: first.BaseURL, Prefix: first.Prefix, Priority: first.Priority,
+		Name:           name, AccountID: providerAccountID, BaseURL: first.BaseURL, Prefix: first.Prefix, Priority: first.Priority,
 		Headers: first.Headers, Models: first.Models, DisableCooling: first.DisableCooling,
 		RequestRetry: first.RequestRetry, RequestScopedErrors: first.RequestScopedErrors, Disabled: req.Disabled,
 	}
@@ -1211,6 +1260,9 @@ func (h *Handler) convertLegacyProviderFamily(
 		// would pin stale overrides that future provider edits cannot change.
 		fields := map[string]any{
 			"api-key": key.APIKey, "proxy-url": key.ProxyURL, "weight": key.Weight,
+		}
+		if trimmedAccountID := strings.TrimSpace(key.AccountID); trimmedAccountID != "" {
+			fields["account-id"] = trimmedAccountID
 		}
 		if excluded := management.SetExcludedAll(key.ExcludedModels, false); len(excluded) > 0 {
 			fields["excluded-models"] = excluded
@@ -1235,7 +1287,7 @@ func (h *Handler) convertLegacyProviderFamily(
 func commonProviderMoveKey(key management.ConfigAPIKey) management.ConfigAPIKey {
 	return management.ConfigAPIKey{
 		ConnectionPool: key.ConnectionPool,
-		APIKey:         key.APIKey, BaseURL: key.BaseURL, ProxyURL: key.ProxyURL, Weight: key.Weight,
+		APIKey:         key.APIKey, AccountID: key.AccountID, BaseURL: key.BaseURL, ProxyURL: key.ProxyURL, Weight: key.Weight,
 		Prefix: key.Prefix, Priority: key.Priority, Headers: key.Headers, Models: key.Models,
 		ExcludedModels: key.ExcludedModels, DisableCooling: key.DisableCooling,
 		RequestRetry: key.RequestRetry, RequestScopedErrors: key.RequestScopedErrors,

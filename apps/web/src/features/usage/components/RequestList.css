@@ -384,6 +384,35 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.req-provider-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.req-provider-account {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.req-provider-key {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.req-provider-meta .req-provider-account {
+  flex: 0 1 auto;
+}
+.req-provider-meta .req-provider-key {
+  flex: 0 1 auto;
+  color: var(--muted);
+}
 /* Column 4: Model - the name, and the served model when it was substituted */
 .req-col-model {
   gap: 2px;

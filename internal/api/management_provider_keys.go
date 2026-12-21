@@ -46,6 +46,11 @@ func editedConfigProviderKeys(req SaveProviderRequest, original management.Confi
 			return nil, err
 		}
 		entry.APIKey = apiKey
+		if item.AccountID != nil {
+			entry.AccountID = strings.TrimSpace(*item.AccountID)
+		} else if position > 0 || !isUpdate {
+			entry.AccountID = ""
+		}
 		entry.BaseURL = original.SubmittedBaseURL(strings.TrimSpace(req.BaseURL))
 		entry.ProxyURL = strings.TrimSpace(item.ProxyURL)
 		entry.Weight = item.Weight

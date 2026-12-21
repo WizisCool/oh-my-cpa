@@ -107,6 +107,7 @@ const CHIP_LABELS: Record<EventFilterKey, MessageKey> = {
   model_alias: 'events.filter_chip_model_alias',
   provider: 'events.filter_chip_provider',
   auth_index: 'events.filter_chip_credential',
+  account_id: 'events.filter_chip_account_id',
   auth_type: 'events.filter_chip_auth_type',
   reasoning: 'events.filter_chip_reasoning',
   service_tier: 'events.filter_chip_service_tier',

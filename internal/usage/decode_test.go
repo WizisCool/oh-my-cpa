@@ -315,3 +315,48 @@ func TestClientAddressReadsTheCallerFromTheForwardedChain(t *testing.T) {
 		}
 	}
 }
+
+type testStaticFingerprinter struct{}
+
+func (testStaticFingerprinter) Fingerprint(parts ...string) (string, error) {
+	return "fp:" + strings.Join(parts, ":"), nil
+}
+
+func TestDecodeEventAccountIDAndSourceFingerprint(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+
+	// CPA v8.1.34+ record with account_id and source falling back to account_id:
+	// account_id is trimmed and retained, while source stays fingerprinted.
+	withAccount := `{"request_id":"req-acct-1","provider":"codex","model":"gpt-5","auth_index":"idx-1","account_id":"  team-billing  ","source":"team-billing"}`
+	event, err := DecodeEventWithFingerprinter(withAccount, "default", now, testStaticFingerprinter{})
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if event.AccountID != "team-billing" {
+		t.Fatalf("AccountID = %q, want %q", event.AccountID, "team-billing")
+	}
+	if event.Source == "team-billing" || !strings.HasPrefix(event.Source, "fp:") {
+		t.Fatalf("Source = %q, want fingerprinted source preserved", event.Source)
+	}
+
+	// Pre-v8.1.34 record omitting account_id decodes cleanly as empty.
+	withoutAccount := `{"request_id":"req-legacy-1","provider":"codex","model":"gpt-5","auth_index":"idx-1"}`
+	legacy, err := DecodeEventWithFingerprinter(withoutAccount, "default", now, testStaticFingerprinter{})
+	if err != nil {
+		t.Fatalf("decode legacy: %v", err)
+	}
+	if legacy.AccountID != "" {
+		t.Fatalf("legacy AccountID = %q, want empty", legacy.AccountID)
+	}
+
+	// Secret-shaped values placed into account_id are still scrubbed.
+	secretLike := `{"request_id":"req-secret-1","provider":"codex","model":"gpt-5","account_id":"sk-secret1234567890"}`
+	scrubbed, err := DecodeEventWithFingerprinter(secretLike, "default", now, testStaticFingerprinter{})
+	if err != nil {
+		t.Fatalf("decode secret-like: %v", err)
+	}
+	if strings.Contains(scrubbed.AccountID, "sk-secret1234567890") {
+		t.Fatalf("secret-shaped account_id was not redacted: %q", scrubbed.AccountID)
+	}
+}

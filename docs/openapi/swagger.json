@@ -15721,6 +15721,16 @@
               "type": "string"
             },
             "collectionFormat": "multi",
+            "description": "Configured API-key account ID filters",
+            "name": "account_id",
+            "in": "query"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "collectionFormat": "multi",
             "description": "Normalized client agent or SDK family filters",
             "name": "client_agent",
             "in": "query"
@@ -19179,6 +19189,10 @@
     "api.ProviderItemDTO": {
       "type": "object",
       "properties": {
+        "account_id": {
+          "description": "AccountID is the openai-compatibility provider-level default account-id\ninherited by keys without their own override.",
+          "type": "string"
+        },
         "api_key": {
           "type": "string"
         },
@@ -19237,6 +19251,13 @@
         },
         "id": {
           "type": "string"
+        },
+        "key_account_ids": {
+          "description": "KeyAccountIDs lists the distinct non-empty effective account-ids configured\nacross this connection's keys. It is non-secret operator metadata so\nsanitized provider projections still render account attribution without\nexposing plaintext keys.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "key_configured": {
           "type": "boolean"
@@ -19332,6 +19353,9 @@
     "api.ProviderKeyEntryDTO": {
       "type": "object",
       "properties": {
+        "account_id": {
+          "type": "string"
+        },
         "api_key": {
           "type": "string"
         },
@@ -20368,6 +20392,9 @@
     "api.SaveProviderKeyEntry": {
       "type": "object",
       "properties": {
+        "account_id": {
+          "type": "string"
+        },
         "api_key": {
           "type": "string"
         },
@@ -20418,6 +20445,10 @@
     "api.SaveProviderRequest": {
       "type": "object",
       "properties": {
+        "account_id": {
+          "description": "AccountID is the openai-compatibility provider-level default account-id\ninherited by keys that omit their own account-id. nil preserves the stored\nvalue; a present empty string clears it.",
+          "type": "string"
+        },
         "api_key": {
           "type": "string"
         },
@@ -22375,6 +22406,10 @@
       "type": "object",
       "properties": {
         "access_provider": {
+          "type": "string"
+        },
+        "account_id": {
+          "description": "AccountID is the optional operator-configured API-key account-id\npropagated by CPA v8.1.34+. Empty for records written before v8.1.34 or\ncredentials without an account-id.",
           "type": "string"
         },
         "accounting_status": {
@@ -26215,6 +26250,10 @@
     "api.usageEventResponse": {
       "type": "object",
       "properties": {
+        "account_id": {
+          "description": "AccountID is the optional operator-configured API-key account-id\npropagated by CPA v8.1.34+. Empty for records written before v8.1.34 or\ncredentials without an account-id.",
+          "type": "string"
+        },
         "accounting_status": {
           "type": "string"
         },
@@ -28076,6 +28115,12 @@
     "repository.UsageFacets": {
       "type": "object",
       "properties": {
+        "account_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/repository.UsageFacetValue"
+          }
+        },
         "api_group_keys": {
           "type": "array",
           "items": {

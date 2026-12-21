@@ -19,6 +19,7 @@ func readFacetsIndividually(r *Repository, ctx context.Context, instanceID strin
 		Providers:            []UsageFacetValue{},
 		APIGroupKey:          []UsageFacetValue{},
 		AuthIndexes:          []UsageFacetValue{},
+		AccountIDs:           []UsageFacetValue{},
 		Sources:              []UsageFacetValue{},
 		Executors:            []UsageFacetValue{},
 		ModelAliases:         []UsageFacetValue{},
@@ -42,6 +43,7 @@ func readFacetsIndividually(r *Repository, ctx context.Context, instanceID strin
 		// in the group labels the whole group.
 		{column: "api_group_key", maskColumn: "api_key_mask", target: &facets.APIGroupKey},
 		{column: "auth_index", target: &facets.AuthIndexes},
+		{column: "account_id", target: &facets.AccountIDs},
 		{column: "source", target: &facets.Sources},
 		{column: "executor_type", target: &facets.Executors},
 		{column: "model_alias", target: &facets.ModelAliases},
@@ -95,7 +97,9 @@ func seedFacetDimensions(tb testing.TB, repo *Repository, cardinality int) {
 	_, err := repo.SQL().Exec(`UPDATE usage_events SET
  model = 'model-' || (id % ?), provider = 'provider-' || (id % 7),
  api_group_key = 'key-' || (id % ?), api_key_mask = CASE WHEN id % 3 = 0 THEN '' ELSE 'sk-****' || (id % 11) END,
- auth_index = 'auth-' || (id % ?), source = 'source-' || (id % ?),
+ auth_index = 'auth-' || (id % ?),
+ account_id = CASE WHEN id % 4 = 0 THEN '' ELSE 'acct-' || (id % 13) END,
+ source = 'source-' || (id % ?),
  executor_type = CASE WHEN id % 2 = 0 THEN '' ELSE 'executor' END,
  model_alias = 'alias-' || (id % ?), auth_type = 'type-' || (id % 3),
  reasoning_effort = CASE WHEN id % 3 = 0 THEN '' ELSE 'high' END,

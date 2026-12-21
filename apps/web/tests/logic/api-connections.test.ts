@@ -17,6 +17,8 @@ import {
   DEFAULT_API_CONNECTION_FILTERS,
   matchesApiConnectionSearch,
   needsAttention,
+  apiConnectionAccountIDs,
+  apiConnectionKeyAccountItems,
   apiConnectionHealth,
   apiConnectionCallPoints,
   apiConnectionTrafficById,
@@ -1150,6 +1152,54 @@ test('reconcilePreferenceKeys honors requiredKeys so non-required retries do not
     api.getPreferences = originalGet;
     client.clear();
   }
+});
+
+test('apiConnectionAccountIDs, key tooltip items, and search handle provider default, key overrides, and sanitized summaries', () => {
+  const compat: ProviderItem = {
+    id: 'openai-compat-0',
+    family: 'openai-compatibility',
+    name: 'Relay',
+    protocol: 'OpenAI Chat Completions',
+    account_id: 'org-default',
+    disabled: false,
+    key_configured: true,
+    key_entries: [
+      { index: 0, api_key: 'sk-1' },
+      { index: 1, api_key: 'sk-2', account_id: 'org-override' },
+    ],
+  };
+  assert.deepEqual(apiConnectionAccountIDs(compat), ['org-default', 'org-override']);
+  assert.deepEqual(
+    apiConnectionKeyAccountItems(compat, (n) => `Key #${n}`),
+    ['Key #1: org-default', 'Key #2: org-override'],
+  );
+  assert.equal(matchesApiConnectionSearch(compat, 'override'), true);
+  assert.equal(matchesApiConnectionSearch(compat, 'org-default'), true);
+
+  const sanitizedNative: ProviderItem = {
+    id: 'claude-0',
+    family: 'claude',
+    name: 'Team Claude',
+    protocol: 'Anthropic Messages',
+    key_account_ids: ['acct-alpha', 'acct-beta'],
+    disabled: false,
+    key_configured: true,
+  };
+  assert.deepEqual(apiConnectionAccountIDs(sanitizedNative), ['acct-alpha', 'acct-beta']);
+  assert.deepEqual(apiConnectionKeyAccountItems(sanitizedNative, (n) => `Key #${n}`), ['acct-alpha', 'acct-beta']);
+  assert.equal(matchesApiConnectionSearch(sanitizedNative, 'beta'), true);
+
+  const noAccount: ProviderItem = {
+    id: 'codex-0',
+    family: 'codex',
+    name: 'Plain Codex',
+    protocol: 'OpenAI Responses',
+    disabled: false,
+    key_configured: true,
+    key_entries: [{ index: 0, api_key: 'sk-plain' }],
+  };
+  assert.deepEqual(apiConnectionAccountIDs(noAccount), []);
+  assert.equal(apiConnectionKeyAccountItems(noAccount, (n) => `Key #${n}`), undefined);
 });
 
 test('mergeApiConnectionBalancesResponse preserves distinct official providers sharing a grouped provider_id and filterEnabledConnectionBalances keeps anchor order', () => {

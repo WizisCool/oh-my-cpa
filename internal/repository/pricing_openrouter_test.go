@@ -768,9 +768,20 @@ func TestMigration076EndpointProvenance(t *testing.T) {
 	}
 
 	// Requests already priced before provenance was available keep their version.
-	oldEventID, err := repo.InsertUsageEvents(ctx, []usage.Event{{
-		InstanceID: "default", EventKey: "kimi-before-provenance", Model: "kimi-k3.1-pro", TimestampMS: time.Now().Add(time.Minute).UnixMilli(), InputTokens: 1000,
-	}})
+	// Insert directly with 076-era columns so future usage_events columns (082+) do not break this historical upgrade test.
+	var oldVersionID int64
+	if err := db.SQL.QueryRowContext(ctx, `SELECT id FROM model_price_versions WHERE model='kimi-k3.1-pro' ORDER BY id DESC LIMIT 1`).Scan(&oldVersionID); err != nil {
+		t.Fatal(err)
+	}
+	tsMS := time.Now().Add(time.Minute).UnixMilli()
+	res, err := db.SQL.ExecContext(ctx, `INSERT INTO usage_events
+		(instance_id, event_key, api_group_key, model, timestamp_ms, created_at_ms, input_tokens, total_tokens, cost_nanos, price_version_id, pricing_status)
+		VALUES ('default', 'kimi-before-provenance', '', 'kimi-k3.1-pro', ?, ?, 1000, 1000, 240300, ?, 'priced')`,
+		tsMS, tsMS, oldVersionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldEventID, err := res.LastInsertId()
 	if err != nil {
 		t.Fatal(err)
 	}

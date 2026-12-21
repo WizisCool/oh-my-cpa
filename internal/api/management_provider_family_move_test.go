@@ -1657,3 +1657,120 @@ func TestProviderProtocolChangeStripsOrAppliesCodexDisableImageGeneration(t *tes
 		}
 	})
 }
+
+func TestProviderProtocolMovePreservesAccountIDs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("compat_to_native_inherits_provider_default_and_keeps_key_override", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.claudeProviders = nil
+		fixture.state.storedGroups = map[string][]map[string]any{
+			openAICompatibilityFamily: {{
+				"name":       "relay-acct",
+				"account-id": "org-default",
+				"base-url":   "https://relay.example.test/v1",
+				"keys": []any{
+					map[string]any{"api-key": "sk-m1"},
+					map[string]any{"api-key": "sk-m2", "account-id": "org-special"},
+				},
+			}},
+		}
+		fixture.state.oaiProviders = flattenGroups(openAICompatibilityFamily, fixture.state.storedGroups[openAICompatibilityFamily], []map[string]any{
+			{"name": "relay-acct", "api-key-entries": []map[string]any{
+				{"api-key": "sk-m1", "auth-index": "oa-m1"},
+				{"api-key": "sk-m2", "auth-index": "oa-m2"},
+			}},
+		})
+		fixture.state.mu.Unlock()
+
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/openai-compat-0?connection=true",
+			`{"family":"claude","name":"Moved Claude","base_url":"https://relay.example.test/v1","expected_name":"relay-acct","expected_auth_indexes":["oa-m1","oa-m2"]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("compat->claude move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		keys := fixture.state.storedGroups["claude"][0]["keys"].([]any)
+		k0 := keys[0].(map[string]any)
+		k1 := keys[1].(map[string]any)
+		fixture.state.mu.Unlock()
+		if k0["account-id"] != "org-default" || k1["account-id"] != "org-special" {
+			t.Fatalf("moved claude keys account-id = [%v, %v], want [org-default, org-special]", k0["account-id"], k1["account-id"])
+		}
+	})
+
+	t.Run("native_to_compat_preserves_per_key_account_ids_and_sets_provider_default", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.oaiProviders = nil
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"claude": {{
+				"name":     "team-claude",
+				"base-url": "https://relay.example.test/v1",
+				"keys": []any{
+					map[string]any{"api-key": "sk-c1", "account-id": "acct-one"},
+					map[string]any{"api-key": "sk-c2", "account-id": "acct-two"},
+				},
+			}},
+		}
+		fixture.state.claudeProviders = flattenGroups("claude", fixture.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "sk-c1", "auth-index": "cl-1"},
+			{"api-key": "sk-c2", "auth-index": "cl-2"},
+		})
+		fixture.state.mu.Unlock()
+
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/claude-0?connection=true",
+			`{"family":"openai-compatibility","name":"Moved Compat","account_id":"  org-fallback  ","base_url":"https://relay.example.test/v1","expected_auth_indexes":["cl-1","cl-2"]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("claude->compat move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		compatGroup := fixture.state.storedGroups[openAICompatibilityFamily][0]
+		keys := compatGroup["keys"].([]any)
+		k0 := keys[0].(map[string]any)
+		k1 := keys[1].(map[string]any)
+		fixture.state.mu.Unlock()
+		if compatGroup["account-id"] != "org-fallback" || k0["account-id"] != "acct-one" || k1["account-id"] != "acct-two" {
+			t.Fatalf("moved compat group = %#v", compatGroup)
+		}
+	})
+
+	t.Run("legacy_native_move_does_not_copy_retained_account_id_to_new_key", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.codexProviders = nil
+		fixture.state.storedGroups = nil
+		fixture.state.claudeProviders = []map[string]any{{
+			"api-key":    "sk-c-existing",
+			"auth-index": "cl-legacy-1",
+			"base-url":   "https://relay.example.test/v1",
+			"account-id": "acct-existing",
+		}}
+		fixture.state.mu.Unlock()
+
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/claude-0", `{
+			"family":"codex",
+			"name":"Moved Codex",
+			"base_url":"https://relay.example.test/v1",
+			"keys":[
+				{"source_index":0,"api_key":""},
+				{"api_key":"sk-c-brand-new"}
+			]
+		}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("legacy claude->codex move = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		movedCodex := fixture.state.codexProviders
+		fixture.state.mu.Unlock()
+		if len(movedCodex) != 2 {
+			t.Fatalf("moved codex entries = %d, want 2: %#v", len(movedCodex), movedCodex)
+		}
+		if movedCodex[0]["account-id"] != "acct-existing" {
+			t.Fatalf("retained key 0 lost account-id: %#v", movedCodex[0])
+		}
+		if got, has := movedCodex[1]["account-id"]; has && got != "" {
+			t.Fatalf("newly added key 1 inherited key 0 account-id: %#v", movedCodex[1])
+		}
+	})
+}

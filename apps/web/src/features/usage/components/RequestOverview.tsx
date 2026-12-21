@@ -84,6 +84,9 @@ export function RequestOverview({
             icon={provider.isOAuth ? <SafetyCertificateOutlined /> : <KeyOutlined />}
             label={t('events.credential')}
             value={credential}
+            badge={!provider.isOAuth && event.account_id?.trim() && credential !== event.account_id.trim()
+              ? event.account_id.trim()
+              : undefined}
           />
         </ol>
       </section>

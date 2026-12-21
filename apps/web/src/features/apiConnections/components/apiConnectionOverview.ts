@@ -90,6 +90,56 @@ export function apiConnectionHeaderCount(apiConnection: ProviderItem): number {
   return apiConnection.headers ? Object.keys(apiConnection.headers).length : 0;
 }
 
+/**
+ * Distinct non-empty effective `account-id` values configured on this connection's keys.
+ * Uses `key_entries` when revealed (falling back to the provider default on
+ * `openai-compatibility`), otherwise the server-supplied `key_account_ids` summary.
+ */
+export function apiConnectionAccountIDs(apiConnection: ProviderItem): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  const push = (raw?: string) => {
+    const trimmed = raw?.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    ordered.push(trimmed);
+  };
+  const defaultID = apiConnection.family === 'openai-compatibility' ? apiConnection.account_id : undefined;
+  if (apiConnection.key_entries?.length) {
+    for (const entry of apiConnection.key_entries) {
+      push(entry.account_id?.trim() || defaultID);
+    }
+  } else if (apiConnection.key_account_ids?.length) {
+    for (const id of apiConnection.key_account_ids) push(id);
+  }
+  if (ordered.length === 0) push(defaultID);
+  return ordered;
+}
+
+/**
+ * Per-key logical account lines for the key-count badge tooltip when any key carries an
+ * effective `account-id`. Returns `undefined` when no account ID is configured.
+ */
+export function apiConnectionKeyAccountItems(
+  apiConnection: ProviderItem,
+  keyLabel: (index: number) => string,
+  formatKeyAccount: (key: string, accountId: string) => string = (key, id) => `${key}: ${id}`,
+): string[] | undefined {
+  const defaultID = apiConnection.family === 'openai-compatibility' ? apiConnection.account_id?.trim() : '';
+  if (apiConnection.key_entries?.length) {
+    let hasAny = false;
+    const rows = apiConnection.key_entries.map((entry, idx) => {
+      const effective = entry.account_id?.trim() || defaultID || '';
+      if (effective) hasAny = true;
+      const label = keyLabel(idx + 1);
+      return effective ? formatKeyAccount(label, effective) : label;
+    });
+    return hasAny ? rows : undefined;
+  }
+  const summary = apiConnectionAccountIDs(apiConnection);
+  return summary.length > 0 ? summary : undefined;
+}
+
 /** The family the protocol filter groups a row under: the registry's id when it resolves. */
 export function apiConnectionFamilyKey(apiConnection: ProviderItem): string {
   return matchProviderFamily(apiConnection.family, apiConnection.protocol)?.id ?? (apiConnection.family || apiConnection.protocol || '');
@@ -157,7 +207,7 @@ export function needsAttention(apiConnection: ProviderItem, isEnabled: boolean, 
   return kind === 'no-key' || kind === 'degraded';
 }
 
-/** Whether the search text names the row: its name, endpoint, prefix, id or one of its models. */
+/** Whether the search text names the row: its name, endpoint, prefix, account id, id or one of its models. */
 export function matchesApiConnectionSearch(apiConnection: ProviderItem, search: string): boolean {
   const needle = search.trim().toLowerCase();
   if (!needle) return true;
@@ -167,6 +217,8 @@ export function matchesApiConnectionSearch(apiConnection: ProviderItem, search: 
     apiConnection.id,
     apiConnection.base_url,
     apiConnection.prefix,
+    apiConnection.account_id,
+    ...apiConnectionAccountIDs(apiConnection),
     ...(apiConnection.model_entries?.flatMap((model) => [model.name, model.alias]) ?? []),
     ...(apiConnection.models ?? []),
   ];

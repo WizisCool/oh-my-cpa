@@ -42,6 +42,8 @@ export interface UsageEvent {
   executor_type?: string;
   auth_type?: string;
   auth_index?: string;
+  /** Optional operator-configured API-key `account-id` propagated by CPA v8.1.34+. */
+  account_id?: string;
   api_group_key?: string;
   api_group_label?: string;
   /** Display mask of the caller key (sk-12345••••••••7890). Empty for records
@@ -189,6 +191,7 @@ export interface UsageFacets {
   providers: UsageFacetValue[];
   api_group_keys: UsageFacetValue[];
   auth_indexes: UsageFacetValue[];
+  account_ids: UsageFacetValue[];
   sources: UsageFacetValue[];
   executors: UsageFacetValue[];
   /** Closed vocabularies CPA reports, which is what a dropdown is for. Endpoint
@@ -206,6 +209,7 @@ export const USAGE_FACET_KEYS = [
   'providers',
   'api_group_keys',
   'auth_indexes',
+  'account_ids',
   'sources',
   'executors',
   'model_aliases',
@@ -337,6 +341,7 @@ export const USAGE_MULTI_FILTER_KEYS = [
   'model_alias',
   'provider',
   'auth_index',
+  'account_id',
   'source',
   'api_key',
   'executor',

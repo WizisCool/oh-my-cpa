@@ -2766,6 +2766,7 @@ func buildNewConfigKeyGroup(
 		seen[apiKey] = true
 
 		rawKey := map[string]any{"api-key": apiKey}
+		updateRawKeyAccountID(rawKey, "", item.AccountID, true)
 		updateRawKeyProxyURL(rawKey, "", item.ProxyURL, true)
 		if item.Weight != nil {
 			rawKey["weight"] = *item.Weight
@@ -2875,6 +2876,7 @@ func editStoredConfigKeyGroup(
 	}
 
 	groupProxy, _ := rawGroup["proxy-url"].(string)
+	groupAccountID, _ := rawGroup["account-id"].(string)
 	allDisabled := len(liveGroup) > 0
 	for _, key := range liveGroup {
 		allDisabled = allDisabled && management.IsExcludedAll(key.ExcludedModels)
@@ -2969,6 +2971,7 @@ func editStoredConfigKeyGroup(
 				// source-position accounting.
 				rawKey["api-key"] = ""
 			}
+			updateRawKeyAccountID(rawKey, groupAccountID, item.AccountID, isNewKey)
 			updateRawKeyProxyURL(rawKey, groupProxy, item.ProxyURL, isNewKey)
 			if item.Weight != nil {
 				rawKey["weight"] = *item.Weight
@@ -3317,6 +3320,53 @@ func updateRawKeyProxyURL(rawKey map[string]any, groupProxy, submittedProxy stri
 		delete(rawKey, "proxy-url")
 	default:
 		rawKey["proxy-url"] = submitted
+	}
+}
+
+// updateRawKeyAccountID applies a trimmed per-key account-id edit on native
+// config API-key groups. Leaving submitted nil preserves any stored value.
+func updateRawKeyAccountID(rawKey map[string]any, groupAccountID string, submitted *string, isNewKey bool) {
+	if submitted == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(*submitted)
+	ga := strings.TrimSpace(groupAccountID)
+	if isNewKey {
+		if trimmed == "" {
+			if ga == "" {
+				delete(rawKey, "account-id")
+			} else {
+				rawKey["account-id"] = ""
+			}
+			return
+		}
+		if ga != "" && trimmed == ga {
+			delete(rawKey, "account-id")
+		} else {
+			rawKey["account-id"] = trimmed
+		}
+		return
+	}
+	rawVal, hasOwn := rawKey["account-id"]
+	effective := ga
+	if hasOwn && rawVal != nil {
+		own, _ := rawVal.(string)
+		effective = strings.TrimSpace(own)
+	}
+	if trimmed == effective {
+		return
+	}
+	switch {
+	case trimmed == "":
+		if ga == "" {
+			delete(rawKey, "account-id")
+		} else {
+			rawKey["account-id"] = ""
+		}
+	case ga != "" && trimmed == ga:
+		delete(rawKey, "account-id")
+	default:
+		rawKey["account-id"] = trimmed
 	}
 }
 

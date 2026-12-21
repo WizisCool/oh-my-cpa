@@ -85,6 +85,7 @@ const REQUEST_FACETS: FacetSpec[] = [
 
 const ROUTING_FACETS: FacetSpec[] = [
   { key: 'auth_index', facet: 'auth_indexes', labelKey: 'events.credential_filter' },
+  { key: 'account_id', facet: 'account_ids', labelKey: 'events.account_id' },
   { key: 'source', facet: 'sources', labelKey: 'events.source' },
   { key: 'api_key', facet: 'api_group_keys', labelKey: 'events.caller' },
   { key: 'executor', facet: 'executors', labelKey: 'events.executor' },

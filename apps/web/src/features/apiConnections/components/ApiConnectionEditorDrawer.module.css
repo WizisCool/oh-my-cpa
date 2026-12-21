@@ -243,15 +243,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   padding: 6px 8px 6px 4px;
 }
 
 .item-toggle {
   display: flex;
-  flex: 1;
+  flex: 1 1 0;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
+  overflow: hidden;
   padding: 4px 10px;
   border: 0;
   background: transparent;
@@ -268,6 +270,7 @@
 }
 
 .item-key {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--fg-2);
@@ -275,6 +278,24 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
+}
+
+.item-account-id {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  font-family: var(--font-mono);
+}
+
+.item-account-id-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-account-id-inherited {
+  color: var(--muted);
 }
 
 .item-actions {

@@ -345,3 +345,232 @@ func TestProviderStatusToggleChecksIdentityBeforeWriting(t *testing.T) {
 		t.Fatalf("an omitted precondition must not be treated as a mismatch, got %d body %s", resp.StatusCode, payload)
 	}
 }
+
+func TestProviderAccountIDCreateReadUpdateAndTrim(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	fixture.state.mu.Lock()
+	fixture.state.claudeProviders = nil
+	fixture.state.storedGroups = map[string][]map[string]any{}
+	fixture.state.mu.Unlock()
+	providersURL := fixture.baseURL + "/omc/api/v1/management/providers"
+
+	// 1. Native family (claude): per-key account-id is trimmed on write, exposed on
+	// both revealed key_entries and sanitized key_account_ids, preserved when omitted,
+	// and cleared when set to empty string.
+	resp, payload := doJSON(t, fixture.client, http.MethodPost, providersURL, `{
+		"family":"claude",
+		"name":"Team Claude",
+		"base_url":"https://relay.example.test/v1",
+		"keys":[
+			{"api_key":"sk-cl-1","account_id":"  acct-alpha  "},
+			{"api_key":"sk-cl-2","account_id":"  acct-beta  "}
+		]
+	}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("create claude with account_id = %d %s", resp.StatusCode, payload)
+	}
+
+	// Sanitized list (!include_keys) exposes key_account_ids without revealing keys.
+	sanitizedResp, err := fixture.client.Get(providersURL + "?connection=true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sanitizedList ManagementProviderListResponseDTO
+	if err := json.NewDecoder(sanitizedResp.Body).Decode(&sanitizedList); err != nil {
+		t.Fatal(err)
+	}
+	sanitizedResp.Body.Close()
+	var claudeSanitized *ProviderItemDTO
+	for i := range sanitizedList.Providers {
+		if sanitizedList.Providers[i].Family == "claude" {
+			claudeSanitized = &sanitizedList.Providers[i]
+			break
+		}
+	}
+	if claudeSanitized == nil || len(claudeSanitized.KeyEntries) != 0 ||
+		len(claudeSanitized.KeyAccountIDs) != 2 || claudeSanitized.KeyAccountIDs[0] != "acct-alpha" || claudeSanitized.KeyAccountIDs[1] != "acct-beta" {
+		t.Fatalf("sanitized claude provider = %+v", claudeSanitized)
+	}
+
+	// Revealed list (include_keys=true) returns per-key trimmed account_id.
+	revealedResp, err := fixture.client.Get(providersURL + "?connection=true&include_keys=true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var revealedList ManagementProviderListResponseDTO
+	if err := json.NewDecoder(revealedResp.Body).Decode(&revealedList); err != nil {
+		t.Fatal(err)
+	}
+	revealedResp.Body.Close()
+	var claudeRevealed *ProviderItemDTO
+	for i := range revealedList.Providers {
+		if revealedList.Providers[i].Family == "claude" {
+			claudeRevealed = &revealedList.Providers[i]
+			break
+		}
+	}
+	if claudeRevealed == nil || len(claudeRevealed.KeyEntries) != 2 ||
+		claudeRevealed.KeyEntries[0].AccountID != "acct-alpha" || claudeRevealed.KeyEntries[1].AccountID != "acct-beta" {
+		t.Fatalf("revealed claude provider = %+v", claudeRevealed)
+	}
+
+	// Update: omit key 0 account_id (preserves acct-alpha), clear key 1 with "" (removes it).
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/"+claudeRevealed.ID+"?connection=true", `{
+		"family":"claude",
+		"name":"Team Claude",
+		"base_url":"https://relay.example.test/v1",
+		"keys":[
+			{"source_index":0,"api_key":"sk-cl-1"},
+			{"source_index":1,"api_key":"sk-cl-2","account_id":"   "}
+		]
+	}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update claude account_id = %d %s", resp.StatusCode, payload)
+	}
+	fixture.state.mu.Lock()
+	claudeGroupKeys := fixture.state.storedGroups["claude"][0]["keys"].([]any)
+	k0 := claudeGroupKeys[0].(map[string]any)
+	k1 := claudeGroupKeys[1].(map[string]any)
+	fixture.state.mu.Unlock()
+	if k0["account-id"] != "acct-alpha" {
+		t.Fatalf("omitted key 0 account-id was not preserved: %#v", k0)
+	}
+	if _, exists := k1["account-id"]; exists {
+		t.Fatalf("cleared key 1 account-id should be omitted: %#v", k1)
+	}
+
+	// 2. OpenAI compatibility: provider-level default + per-key override, trimmed on write,
+	// with effective key_account_ids falling back to provider default.
+	resp, payload = doJSON(t, fixture.client, http.MethodPost, providersURL, `{
+		"family":"openai-compatibility",
+		"name":"Multi Account Relay",
+		"account_id":"  org-default  ",
+		"base_url":"https://oai.example.test/v1",
+		"keys":[
+			{"api_key":"sk-oai-1"},
+			{"api_key":"sk-oai-2","account_id":"  org-override  "}
+		]
+	}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("create compat with account_id = %d %s", resp.StatusCode, payload)
+	}
+
+	revealedResp, err = fixture.client.Get(providersURL + "?connection=true&include_keys=true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compatList ManagementProviderListResponseDTO
+	if err := json.NewDecoder(revealedResp.Body).Decode(&compatList); err != nil {
+		t.Fatal(err)
+	}
+	revealedResp.Body.Close()
+	var compatItem *ProviderItemDTO
+	for i := range compatList.Providers {
+		if compatList.Providers[i].Family == openAICompatibilityFamily && compatList.Providers[i].Name == "Multi Account Relay" {
+			compatItem = &compatList.Providers[i]
+			break
+		}
+	}
+	if compatItem == nil || compatItem.AccountID != "org-default" ||
+		len(compatItem.KeyEntries) != 2 || compatItem.KeyEntries[0].AccountID != "" || compatItem.KeyEntries[1].AccountID != "org-override" ||
+		len(compatItem.KeyAccountIDs) != 2 || compatItem.KeyAccountIDs[0] != "org-default" || compatItem.KeyAccountIDs[1] != "org-override" {
+		t.Fatalf("compat provider = %+v", compatItem)
+	}
+
+	// Invalid control characters in account_id are rejected before reaching CPA.
+	beforeWrites := countProviderWrites(fixture.state)
+	resp, payload = doJSON(t, fixture.client, http.MethodPut, providersURL+"/"+compatItem.ID+"?connection=true", `{
+		"family":"openai-compatibility",
+		"name":"Multi Account Relay",
+		"account_id":"bad\nvalue",
+		"base_url":"https://oai.example.test/v1",
+		"keys":[{"source_index":0,"api_key":"sk-oai-1"}]
+	}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid account_id status = %d %s, want 400", resp.StatusCode, payload)
+	}
+	if countProviderWrites(fixture.state) != beforeWrites {
+		t.Fatalf("invalid account_id unexpectedly wrote to CPA")
+	}
+}
+
+func TestProviderAccountIDDistinguishesSiblingGroupsOnRenameAndToggle(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	fixture.state.mu.Lock()
+	fixture.state.storedGroups = map[string][]map[string]any{
+		"claude": {
+			{
+				"name":     "claude-a",
+				"base-url": "https://relay.example.test/v1",
+				"keys": []any{
+					map[string]any{"api-key": "sk-shared", "account-id": "acct-a"},
+				},
+			},
+			{
+				"name":     "claude-b",
+				"base-url": "https://relay.example.test/v1",
+				"keys": []any{
+					map[string]any{"api-key": "sk-shared", "account-id": "acct-b"},
+				},
+			},
+		},
+	}
+	fixture.state.claudeProviders = flattenGroups("claude", fixture.state.storedGroups["claude"], []map[string]any{
+		{"api-key": "sk-shared", "auth-index": "shared-idx"},
+	})
+	fixture.state.mu.Unlock()
+
+	providersURL := fixture.baseURL + "/omc/api/v1/management/providers"
+	listResp, listBody := getJSON(t, fixture.client, providersURL+"?connection=true")
+	if listResp.StatusCode != http.StatusOK {
+		t.Fatalf("list connections = %d %s", listResp.StatusCode, listBody)
+	}
+	var list ManagementProviderListResponseDTO
+	if err := json.Unmarshal(listBody, &list); err != nil {
+		t.Fatal(err)
+	}
+	var itemA, itemB *ProviderItemDTO
+	for i := range list.Providers {
+		switch list.Providers[i].ID {
+		case "claude-0":
+			itemA = &list.Providers[i]
+		case "claude-1":
+			itemB = &list.Providers[i]
+		}
+	}
+	if itemA == nil || itemB == nil || len(itemA.MembershipTokens) != 1 || len(itemB.MembershipTokens) != 1 {
+		t.Fatalf("expected both sibling groups with membership tokens, got A=%+v B=%+v", itemA, itemB)
+	}
+	if itemA.MembershipTokens[0] == itemB.MembershipTokens[0] {
+		t.Fatalf("sibling groups differing only in account-id collided on membership token %q", itemA.MembershipTokens[0])
+	}
+
+	// Rename second sibling group without 409 indistinguishable-sibling conflict.
+	resp, payload := doJSON(t, fixture.client, http.MethodPut, providersURL+"/claude-1/name?connection=true",
+		fmt.Sprintf(`{"name":"Claude Account B","expected_auth_indexes":[%q]}`, itemB.MembershipTokens[0]))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("rename claude-1 = %d %s", resp.StatusCode, payload)
+	}
+
+	// Toggle second sibling group disabled without affecting the first sibling.
+	resp, payload = doJSON(t, fixture.client, http.MethodPatch, providersURL+"/status?connection=true",
+		fmt.Sprintf(`{"family":"claude","index":1,"disabled":true,"expected_auth_indexes":[%q]}`, itemB.MembershipTokens[0]))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("toggle claude-1 = %d %s", resp.StatusCode, payload)
+	}
+
+	fixture.state.mu.Lock()
+	groupA := fixture.state.storedGroups["claude"][0]
+	groupB := fixture.state.storedGroups["claude"][1]
+	liveA := fixture.state.claudeProviders[0]
+	liveB := fixture.state.claudeProviders[1]
+	fixture.state.mu.Unlock()
+	if isExcludedAll(groupA) || isExcludedAll(liveA) {
+		t.Fatalf("sibling group A was unexpectedly disabled: group=%#v live=%#v", groupA, liveA)
+	}
+	if !isExcludedAll(groupB) || !isExcludedAll(liveB) {
+		t.Fatalf("sibling group B was not disabled: group=%#v live=%#v", groupB, liveB)
+	}
+}

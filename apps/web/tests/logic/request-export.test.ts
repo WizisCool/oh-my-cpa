@@ -845,4 +845,42 @@ test('request sheet, JSON export, and record log handle file-backed API-key plug
     [{ kind: 'text', text: 'Z.ai', tone: 'fg', size: 13, weight: 500, isMono: false }],
     [{ kind: 'text', text: 'zai-old.json', tone: 'muted', size: 11, weight: 400, isMono: false }],
   ]);
+
+  // Configured API-key account_id flows into record log, JSON export, and sheet export,
+  // and respects provider_account redaction on shared exports.
+  const apiKeyWithAccount = {
+    ...event,
+    provider: 'codex',
+    auth_type: 'apikey',
+    auth_index: 'idx-cx-1',
+    account_id: 'team-prod',
+    provider_key_mask: 'sk-proj••••••••9999',
+  } as UsageEvent;
+  const acctRecordLog = buildRequestRecordLog({
+    detail: { event: apiKeyWithAccount },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.equal(acctRecordLog.routing.account_id, 'team-prod');
+  assert.equal(
+    buildRequestExport({
+      rows: [apiKeyWithAccount],
+      masks: effectiveMasks([], []),
+      exportedAt: new Date(0),
+      tpsMode: 'exclude_ttft',
+      credentials: indexCredentialFiles([]),
+    }).requests[0].account_id,
+    'team-prod',
+  );
+  assert.equal(
+    buildRequestExport({
+      rows: [apiKeyWithAccount],
+      masks: effectiveMasks(['account'], []),
+      exportedAt: new Date(0),
+      tpsMode: 'exclude_ttft',
+      credentials: indexCredentialFiles([]),
+    }).requests[0].account_id,
+    undefined,
+  );
 });

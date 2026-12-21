@@ -93,6 +93,7 @@ export function buildRequestExport(input: RequestExportInput): RequestExportDocu
       put('executor_type', event.executor_type);
       put('auth_index', event.auth_index);
       if (!provider.isOAuth && !provider.isFileCredential) {
+        if (!masks.has('provider_account')) put('account_id', event.account_id?.trim());
         put('source', event.source);
         put('resource_name', event.resource_name);
         if (!masks.has('provider_key')) put('provider_key_mask', maskKeyText(event.provider_key_mask));

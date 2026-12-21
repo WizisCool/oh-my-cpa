@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type SaveProviderKeyEntry struct {
@@ -13,9 +14,10 @@ type SaveProviderKeyEntry struct {
 	// DisableImageGeneration is codex-only: per-key override for
 	// disable-image-generation ("inherit", "false", "true", "chat", "passthrough").
 	// Omit to keep the stored per-key override untouched.
-	DisableImageGeneration string `json:"disable_image_generation,omitempty"`
-	APIKey                 string `json:"api_key,omitempty"`
-	ProxyURL               string `json:"proxy_url,omitempty"`
+	DisableImageGeneration string  `json:"disable_image_generation,omitempty"`
+	APIKey                 string  `json:"api_key,omitempty"`
+	AccountID              *string `json:"account_id,omitempty"`
+	ProxyURL               string  `json:"proxy_url,omitempty"`
 	// SourceIndex names the row this draft was opened from. It keeps a rotated
 	// key tied to its stored settings without sending the old credential back.
 	SourceIndex *int `json:"source_index,omitempty"`
@@ -34,22 +36,26 @@ type SaveProviderModelEntry struct {
 
 type SaveProviderRequest struct {
 	isConnection        bool
-	ConnectionPool      json.RawMessage          `json:"connection_pool,omitempty"`
-	Family              string                   `json:"family"`
-	ExpectedAuthIndex   string                   `json:"expected_auth_index,omitempty"`
-	ExpectedAuthIndexes []string                 `json:"expected_auth_indexes,omitempty"`
-	ExpectedName        string                   `json:"expected_name,omitempty"`
-	Name                string                   `json:"name"`
-	BaseURL             string                   `json:"base_url"`
-	Prefix              string                   `json:"prefix,omitempty"`
-	Priority            *int                     `json:"priority,omitempty"`
-	DisableCooling      bool                     `json:"disable_cooling"`
-	APIKey              string                   `json:"api_key,omitempty"`
-	Keys                []SaveProviderKeyEntry   `json:"keys,omitempty"`
-	Models              []string                 `json:"models,omitempty"`
-	ModelEntries        []SaveProviderModelEntry `json:"model_entries,omitempty"`
-	Headers             map[string]string        `json:"headers,omitempty"`
-	Disabled            bool                     `json:"disabled"`
+	ConnectionPool      json.RawMessage `json:"connection_pool,omitempty"`
+	Family              string          `json:"family"`
+	ExpectedAuthIndex   string          `json:"expected_auth_index,omitempty"`
+	ExpectedAuthIndexes []string        `json:"expected_auth_indexes,omitempty"`
+	ExpectedName        string          `json:"expected_name,omitempty"`
+	Name                string          `json:"name"`
+	// AccountID is the openai-compatibility provider-level default account-id
+	// inherited by keys that omit their own account-id. nil preserves the stored
+	// value; a present empty string clears it.
+	AccountID      *string                  `json:"account_id,omitempty"`
+	BaseURL        string                   `json:"base_url"`
+	Prefix         string                   `json:"prefix,omitempty"`
+	Priority       *int                     `json:"priority,omitempty"`
+	DisableCooling bool                     `json:"disable_cooling"`
+	APIKey         string                   `json:"api_key,omitempty"`
+	Keys           []SaveProviderKeyEntry   `json:"keys,omitempty"`
+	Models         []string                 `json:"models,omitempty"`
+	ModelEntries   []SaveProviderModelEntry `json:"model_entries,omitempty"`
+	Headers        map[string]string        `json:"headers,omitempty"`
+	Disabled       bool                     `json:"disabled"`
 	// RuntimePolicy, when present, is authoritative for cooling, the retry count
 	// and the error rules, and DisableCooling is ignored. A request without it
 	// keeps the single-switch cooling edit and leaves retry and rules as stored,
@@ -116,6 +122,48 @@ func resolveProviderWebsite(raw *string) (website string, isProvided bool, isVal
 // maxProviderWebsiteLength bounds the stored value well below the preference
 // document limit, so one absurd entry cannot consume the whole map's budget.
 const maxProviderWebsiteLength = 512
+
+// maxProviderAccountIDLength matches the usage decoder's account_id bound so
+// every configured label survives round-tripping through usage attribution.
+const maxProviderAccountIDLength = 256
+
+// resolveProviderAccountID trims and validates an optional account-id field.
+// nil leaves the stored value untouched; a blank string clears it.
+func resolveProviderAccountID(raw *string) (value string, isProvided bool, isValid bool) {
+	if raw == nil {
+		return "", false, true
+	}
+	trimmed := strings.TrimSpace(*raw)
+	if trimmed == "" {
+		return "", true, true
+	}
+	if utf8.RuneCountInString(trimmed) > maxProviderAccountIDLength {
+		return "", true, false
+	}
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f {
+			return "", true, false
+		}
+	}
+	return trimmed, true, true
+}
+
+func validateProviderAccountIDs(req SaveProviderRequest) error {
+	if _, _, ok := resolveProviderAccountID(req.AccountID); !ok {
+		return newProviderWriteError(400, "invalid account ID")
+	}
+	for _, key := range req.Keys {
+		if _, _, ok := resolveProviderAccountID(key.AccountID); !ok {
+			return newProviderWriteError(400, "invalid key account ID")
+		}
+	}
+	return nil
+}
+
+func optionalString(value string) *string {
+	trimmed := strings.TrimSpace(value)
+	return &trimmed
+}
 
 // The openai-compatibility family is not a config API-key list: its entries are
 // whole provider objects with their own credential list, so it keeps constants

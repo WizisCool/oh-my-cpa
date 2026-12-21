@@ -105,6 +105,7 @@ export function useApiConnectionManagement({
   const [editingApiConnection, setEditingApiConnection] = useState<ProviderItem | null>(null);
   const [formFamily, setFormFamily] = useState<string>('openai-compatibility');
   const [formName, setFormName] = useState<string>('');
+  const [formAccountID, setFormAccountID] = useState<string>('');
   const [formBaseURL, setFormBaseURL] = useState<string>('');
   /**
    * The connection homepage, which is console metadata rather than a CPA field.
@@ -372,7 +373,7 @@ export function useApiConnectionManagement({
     const newId = `key-${Date.now()}-${formKeys.length}`;
     setFormKeys((prev) => [
       ...prev,
-      { id: newId, apiKey: '', proxyUrl: '', weight: 1, isChanging: true },
+      { id: newId, apiKey: '', accountId: '', proxyUrl: '', weight: 1, isChanging: true },
     ]);
     setExpandedKeyIds((prev) => {
       const next = new Set(prev);
@@ -794,6 +795,7 @@ export function useApiConnectionManagement({
     setEditingApiConnection(null);
     setFormFamily('openai-compatibility');
     setFormName('');
+    setFormAccountID('');
     setFormBaseURL('');
     setFormWebsite('');
     setFormBalanceKey('');
@@ -810,7 +812,7 @@ export function useApiConnectionManagement({
     setFormIcon('OpenAI');
     setIconManuallySelected(false);
     const initKeyId = 'key-init-1';
-    setFormKeys([{ id: initKeyId, apiKey: '', proxyUrl: '', weight: 1, isChanging: true }]);
+    setFormKeys([{ id: initKeyId, apiKey: '', accountId: '', proxyUrl: '', weight: 1, isChanging: true }]);
     setExpandedKeyIds(new Set([initKeyId]));
     setFormHeaders([]);
     modelFetchSeqRef.current++;
@@ -830,6 +832,7 @@ export function useApiConnectionManagement({
     setEditingApiConnection(apiConnection);
     setFormFamily(apiConnection.family);
     setFormName(apiConnection.name);
+    setFormAccountID(apiConnection.family === 'openai-compatibility' ? (apiConnection.account_id || '') : '');
     setFormBaseURL(apiConnection.base_url || '');
     setFormWebsite(apiConnection.website || '');
     setFormBalanceKey('');
@@ -860,6 +863,7 @@ export function useApiConnectionManagement({
             : undefined,
           storedIndex: k.index,
           apiKey: k.api_key || '',
+          accountId: k.account_id || '',
           proxyUrl: k.proxy_url,
           weight: k.weight ?? 1,
           isChanging: false,
@@ -871,6 +875,7 @@ export function useApiConnectionManagement({
         {
           id: 'key-edit-0',
           apiKey: apiConnection.api_key,
+          accountId: apiConnection.family === 'openai-compatibility' ? '' : (apiConnection.key_account_ids?.[0] || ''),
           weight: 1,
           isChanging: false,
         },
@@ -878,7 +883,7 @@ export function useApiConnectionManagement({
       setExpandedKeyIds(new Set());
     } else {
       const initKeyId = 'key-new-0';
-      setFormKeys([{ id: initKeyId, apiKey: '', proxyUrl: '', weight: 1, isChanging: true }]);
+      setFormKeys([{ id: initKeyId, apiKey: '', accountId: '', proxyUrl: '', weight: 1, isChanging: true }]);
       setExpandedKeyIds(new Set([initKeyId]));
     }
 
@@ -982,6 +987,7 @@ export function useApiConnectionManagement({
     const supportsDisableImageGeneration = family?.behaviorSwitches?.includes('disable_image_generation') ?? false;
     const keysPayload: SaveProviderKeyItem[] = formKeys.map((k) => ({
       api_key: k.apiKey || '',
+      account_id: (k.accountId || '').trim(),
       connection_pool: k.connectionPool ? connectionPoolEdit(k.connectionPool, k.storedConnectionPool) : undefined,
       disable_image_generation: keyDisableImageGenerationEdit(
         k.disableImageGeneration,
@@ -1025,6 +1031,7 @@ export function useApiConnectionManagement({
       expected_auth_indexes: connectionExpectedAuthIndexes(editingApiConnection),
       expected_name: editingApiConnection?.upstream_name || editingApiConnection?.name,
       name: formName.trim() || 'Custom Provider',
+      ...(formFamily === 'openai-compatibility' ? { account_id: formAccountID.trim() } : {}),
       base_url: formBaseURL.trim(),
       website: formWebsite.trim(),
       balance_key: balanceKeyEdit({
@@ -1075,6 +1082,8 @@ export function useApiConnectionManagement({
     setFormFamily,
     formName,
     setFormName,
+    formAccountID,
+    setFormAccountID,
     formBaseURL,
     setFormBaseURL,
     formWebsite,

@@ -1869,3 +1869,83 @@ it('keeps the DeepSeek balance dialog open when the pointer crosses price-marker
     vi.useRealTimers();
   }
 });
+
+it('edits provider default and per-key account-id with trimming and surfaces account-ids on the connection row', async () => {
+  const api = installOmcApi();
+  api.on('PUT', '/management/providers/openai-compat-0', () => ({ status: 'ok', family: 'openai-compatibility', id: 'openai-compat-0' }));
+
+  const compatConnection: ProviderItem = {
+    id: 'openai-compat-0',
+    family: 'openai-compatibility',
+    name: 'Org Relay',
+    upstream_name: 'org-relay',
+    protocol: 'OpenAI Chat Completions',
+    base_url: 'https://relay.test/v1',
+    account_id: 'org-default',
+    key_account_ids: ['org-default', 'org-special'],
+    disabled: false,
+    key_configured: true,
+    auth_indexes: ['oa-1', 'oa-2'],
+    membership_tokens: ['oa-1', 'oa-2'],
+    key_entries: [
+      { index: 0, api_key: 'sk-key-one', proxy_url: '', weight: 1 },
+      { index: 1, api_key: 'sk-key-two', account_id: 'org-special', proxy_url: '', weight: 1 },
+    ],
+  };
+
+  function AccountIDHarness() {
+    const t = useT();
+    const icons = useApiConnectionIconOverrides();
+    const editor = useApiConnectionManagement({ ...icons, t, toast, settleApiConnectionRow: () => {} });
+    return <>
+      <ApiConnectionTable
+        apiConnections={[compatConnection]}
+        isApiConnectionsLoading={false}
+        emptyText="empty"
+        traffic={undefined}
+        providerIcons={{}}
+        toggleApiConnectionStatus={editor.toggleApiConnectionStatus}
+        busyApiConnectionIds={editor.busyApiConnectionIds}
+        deleteApiConnectionMutation={editor.deleteApiConnectionMutation}
+        handleOpenEdit={editor.handleOpenEdit}
+        setIconPickerOpen={editor.setIconPickerOpen}
+        setTargetApiConnectionForIcon={editor.setTargetApiConnectionForIcon}
+        onRename={editor.renameApiConnection}
+      />
+      <ApiConnectionEditorDrawer {...editor} familyDisplayNames={{}} />
+    </>;
+  }
+
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  const view = renderWithOmc(<AccountIDHarness />, { client });
+  try {
+    // Provider table row shows the primary account-id and +1 count for multiple accounts.
+    const rowChip = screen.getByTestId('api-connection-account-id');
+    expect(rowChip.textContent).toBe('org-default+1');
+
+    // Open editor via the row Edit action.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit: Org Relay' }));
+    // Collapsed key headers show inherited default for key #1 and explicit override for key #2.
+    expect(await screen.findByTestId('key-account-id-badge-0')).toHaveProperty('textContent', 'org-default');
+    expect(screen.getByTestId('key-account-id-badge-1').textContent).toBe('org-special');
+
+    // Edit provider default with surrounding whitespace.
+    const providerDefaultInput = screen.getByDisplayValue('org-default');
+    fireEvent.change(providerDefaultInput, { target: { value: '  org-next  ' } });
+
+    // Expand Key #1 and verify placeholder reflects inherited default, then set a per-key override.
+    fireEvent.click(screen.getByRole('button', { name: /^Key #1/ }));
+    const key1AccountInput = screen.getByPlaceholderText('Inherits org-next');
+    fireEvent.change(key1AccountInput, { target: { value: '  acct-k1  ' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.writes('/providers/openai-compat-0')).toHaveLength(1));
+    const body = api.writes('/providers/openai-compat-0')[0].body as Record<string, unknown>;
+    expect(body.account_id).toBe('org-next');
+    expect((body.keys as Record<string, unknown>[])[0].account_id).toBe('acct-k1');
+    expect((body.keys as Record<string, unknown>[])[1].account_id).toBe('org-special');
+  } finally {
+    view.unmount();
+  }
+});

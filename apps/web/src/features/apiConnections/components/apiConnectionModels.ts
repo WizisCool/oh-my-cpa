@@ -30,6 +30,7 @@ export interface FormKeyItem {
   storedIndex?: number;
   id: string;
   apiKey?: string;
+  accountId?: string;
   proxyUrl?: string;
   weight?: number;
   isChanging?: boolean;

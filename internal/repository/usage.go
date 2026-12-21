@@ -465,7 +465,7 @@ const usageEventInsertPrefix = `
 		INSERT INTO usage_events (
 			instance_id, event_key, api_group_key, api_group_label, api_key_mask, provider, endpoint, auth_type, request_id,
 			client_ip, x_forwarded_for, user_agent, client_agent, client_prefix, model, model_alias, reasoning_effort,
-			service_tier, effective_service_tier, response_service_tier, executor_type, timestamp_ms, source, auth_index,
+			service_tier, effective_service_tier, response_service_tier, executor_type, timestamp_ms, source, auth_index, account_id,
 			failed, generate, latency_ms, ttft_ms,
 			input_tokens, output_tokens, reasoning_tokens, cached_tokens,
 			cache_read_tokens, cache_creation_tokens, total_tokens, created_at_ms, cost_nanos, price_version_id, pricing_status,
@@ -474,7 +474,7 @@ const usageEventInsertPrefix = `
 			billed_service_tier, billed_service_tier_source, token_accounting, structured_usage
 		) VALUES `
 
-const usageEventColumnCount = 54
+const usageEventColumnCount = 55
 
 var usageEventPlaceholders = "(" + strings.TrimSuffix(strings.Repeat("?, ", usageEventColumnCount), ", ") + ")"
 
@@ -502,7 +502,7 @@ func appendUsageEventValues(dst []any, event usage.Event, locked lockedPrice, cr
 		event.AuthType, event.RequestID, event.ClientIP, event.XForwardedFor, event.UserAgent, event.ClientAgent, event.ClientPrefix,
 		event.Model, event.ModelAlias, event.ReasoningEffort, event.ServiceTier, event.EffectiveServiceTier,
 		event.ResponseServiceTier, event.ExecutorType, event.TimestampMS, event.Source,
-		event.AuthIndex, boolInt(event.Failed), boolInt(event.Generate), event.LatencyMS,
+		event.AuthIndex, event.AccountID, boolInt(event.Failed), boolInt(event.Generate), event.LatencyMS,
 		event.TTFTMS, event.InputTokens, event.OutputTokens, event.ReasoningTokens,
 		event.CachedTokens, event.CacheReadTokens, event.CacheCreationTokens,
 		event.TotalTokens, createdMS, locked.cost, locked.version, locked.status, boolPtrInt(event.Stream),
@@ -697,6 +697,7 @@ func (r *Repository) sanitizeUsageEvent(event usage.Event) usage.Event {
 	event.Endpoint = security.PublicEndpoint(rawEndpoint)
 	event.AuthType = persistedText(event.AuthType, 128)
 	event.AuthIndex = persistedText(event.AuthIndex, 256)
+	event.AccountID = persistedText(event.AccountID, 256)
 	event.AccessProvider = persistedText(event.AccessProvider, 256)
 	event.Model = persistedText(event.Model, 256)
 	event.ModelAlias = persistedPointer(event.ModelAlias, 256)

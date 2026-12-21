@@ -974,4 +974,74 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
     });
     expect(header.classList.contains('is-collapsed')).toBe(false);
   });
+
+  it('surfaces account_id on API-key request rows and drawer details while omitting it for legacy records', async () => {
+    const withAccount: UsageEvent = {
+      ...makeSyntheticEvents(1)[0],
+      id: 801,
+      event_key: 'evt-acct',
+      request_id: 'req-acct',
+      provider: 'codex',
+      auth_type: 'apikey',
+      auth_index: 'cx-1',
+      account_id: 'team-prod',
+      provider_key_mask: 'sk-proj••••••••9999',
+    };
+    const legacyEvent: UsageEvent = {
+      ...makeSyntheticEvents(1)[0],
+      id: 802,
+      event_key: 'evt-legacy',
+      request_id: 'req-legacy',
+      provider: 'codex',
+      auth_type: 'apikey',
+      auth_index: 'cx-2',
+    };
+
+    const api = installOmcApi({
+      preferences: {
+        usage_events_view: { preset: '24h', limit: 100, grouping: 'time' },
+      },
+    });
+    api.on('GET', '/usage/ingest-status', () => ({ enabled: true, healthy: true, collector: { mode: 'subscribe', running: true, captured: 2 }, stats: { pending: 0 } }));
+    api.on('GET', '/usage/facets', () => ({
+      facets: {
+        ...Object.fromEntries(USAGE_FACET_KEYS.map(key => [key, []])),
+        account_ids: [{ value: 'team-prod', requests: 1 }],
+      },
+    }));
+    api.on('GET', '/usage/events', () => ({ items: [withAccount, legacyEvent], has_more: false }));
+    api.on('GET', '/usage/events/801', () => ({ event: withAccount }));
+    api.on('GET', '/usage/events/802', () => ({ event: legacyEvent }));
+
+    const client = createTestQueryClient();
+    const router = createMemoryRouter([{ path: '/usage/events', element: <UsageEventsPage /> }], { initialEntries: ['/usage/events?preset=24h'] });
+    const { container } = renderWithOmc(
+      <ThemeProvider>
+        <CurrencyDisplayProvider>
+          <TokenDisplayProvider>
+            <RouterProvider router={router} />
+          </TokenDisplayProvider>
+        </CurrencyDisplayProvider>
+      </ThemeProvider>,
+      { client },
+    );
+
+    await waitFor(() => expect(container.querySelectorAll('.request-row')).toHaveLength(2));
+    const rows = container.querySelectorAll<HTMLElement>('.request-row');
+    expect(within(rows[0]).getByTestId('request-account-id').textContent).toBe('team-prod');
+    expect(within(rows[1]).queryByTestId('request-account-id')).toBeNull();
+
+    // Open detail drawer on the v8.1.34+ record -> Account ID appears in overview route badge and Raw fields.
+    fireEvent.click(rows[0]);
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByText('team-prod')).toBeTruthy());
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Raw fields' }));
+    expect(await within(dialog).findByText('Account ID')).toBeTruthy();
+
+    // Switch to the legacy record -> Account ID row is absent in Raw fields.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(within(dialog).getByText('req-legacy')).toBeTruthy());
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Raw fields' }));
+    expect(within(dialog).queryByText('Account ID')).toBeNull();
+  });
 });

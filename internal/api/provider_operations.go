@@ -26,6 +26,9 @@ func (h *Handler) createProvider(ctx context.Context, client *management.Client,
 
 	// Validated before any CPA write: refusing a bad value after the gateway had
 	// already been changed would leave the console and CPA disagreeing.
+	if err := validateProviderAccountIDs(req); err != nil {
+		return nil, err
+	}
 	meta, err := h.resolveProviderMetadataEdit(name, req)
 	if err != nil {
 		return nil, err
@@ -54,14 +57,16 @@ func (h *Handler) createProvider(ctx context.Context, client *management.Client,
 
 	switch family {
 	case openAICompatibilityFamily:
+		providerAccountID, _, _ := resolveProviderAccountID(req.AccountID)
 		newEntry := management.OpenAICompatibility{
-			Name:     name,
-			BaseURL:  baseURL,
-			Prefix:   strings.TrimSpace(req.Prefix),
-			Priority: req.Priority,
-			Disabled: req.Disabled,
-			Models:   newProviderModels(models),
-			Headers:  req.Headers,
+			Name:      name,
+			AccountID: providerAccountID,
+			BaseURL:   baseURL,
+			Prefix:    strings.TrimSpace(req.Prefix),
+			Priority:  req.Priority,
+			Disabled:  req.Disabled,
+			Models:    newProviderModels(models),
+			Headers:   req.Headers,
 		}
 		if err := policyEdit.applyToOpenAICompatibility(&newEntry, req.DisableCooling); err != nil {
 			_ = audit("provider.create", "provider", family, "failure", map[string]any{"error": err.Error()})
@@ -73,10 +78,12 @@ func (h *Handler) createProvider(ctx context.Context, client *management.Client,
 		if len(req.Keys) > 0 {
 			for _, k := range req.Keys {
 				if strings.TrimSpace(k.APIKey) != "" {
+					keyAccountID, _, _ := resolveProviderAccountID(k.AccountID)
 					key := management.APIKeyEntry{
-						APIKey:   strings.TrimSpace(k.APIKey),
-						ProxyURL: strings.TrimSpace(k.ProxyURL),
-						Weight:   k.Weight,
+						APIKey:    strings.TrimSpace(k.APIKey),
+						AccountID: keyAccountID,
+						ProxyURL:  strings.TrimSpace(k.ProxyURL),
+						Weight:    k.Weight,
 					}
 					if err := applyProviderPoolEdit(&key.ConnectionPool, k.ConnectionPool); err != nil {
 						return nil, err
@@ -141,6 +148,9 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 	family, index, err := parseProviderID(id)
 	if err != nil || index < 0 {
 		return nil, newProviderWriteError(400, "invalid provider id")
+	}
+	if err := validateProviderAccountIDs(req); err != nil {
+		return nil, err
 	}
 	targetFamily := strings.ToLower(strings.TrimSpace(req.Family))
 	if targetFamily != "" && targetFamily != family {
@@ -321,6 +331,9 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 							}
 						}
 						updated.APIKey = kVal
+						if k.AccountID != nil {
+							updated.AccountID = strings.TrimSpace(*k.AccountID)
+						}
 						updated.ProxyURL = strings.TrimSpace(k.ProxyURL)
 						updated.Weight = k.Weight
 						if err := applyProviderPoolEdit(&updated.ConnectionPool, k.ConnectionPool); err != nil {
@@ -333,14 +346,16 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 					requiresConfirmation = len(usedSources) < originalKeyCount || secretRotated
 				} else if apiKey != "" {
 					replaceKeys = true
-					nextKeys = []management.APIKeyEntry{{APIKey: apiKey}}
+					singleKey := management.APIKeyEntry{APIKey: apiKey}
 					nextMoves = map[int]int{}
 					for oi, old := range entry.APIKeyEntries {
 						if strings.TrimSpace(old.APIKey) == apiKey {
+							singleKey.AccountID = old.AccountID
 							nextMoves[oi] = 0
 							break
 						}
 					}
+					nextKeys = []management.APIKeyEntry{singleKey}
 					if len(nextMoves) == 0 {
 						for li, legacyKey := range entry.LegacyAPIKeys {
 							if strings.TrimSpace(legacyKey) == apiKey {
@@ -369,6 +384,9 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 
 				if name != "" {
 					entry.Name = name
+				}
+				if req.AccountID != nil {
+					entry.AccountID = strings.TrimSpace(*req.AccountID)
 				}
 				entry.BaseURL = baseURL
 				entry.Prefix = strings.TrimSpace(req.Prefix)

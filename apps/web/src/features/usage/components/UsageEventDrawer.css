@@ -186,7 +186,15 @@
   min-width: 0;
 }
 .req-route-badge {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 140px;
+}
+.req-route-badge .glyph-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .req-route-link {
   display: inline-flex;
