@@ -245,11 +245,15 @@ intents while the local waiting window has not elapsed or while CPA's live stron
 holds indistinguishable siblings) so stale or reordered operator decisions fail with `409
 provider_stale_identity`. For delete remaps, `"apply_shift"` requires that CPA no longer
 holds the source group, that all recorded preceding positions still match
-(`prefix_matches: true`), and that the expected successor occupies the recorded index (or
-the family shrunk to a tail delete, `next_matches: true`) — source absence alone is
-insufficient because an earlier removal or an in-place edit would misalign overlays; if
-preceding positions or the expected successor do not match, verify overlay alignment
-manually and use `"discard"` instead of shifting at the recorded index. Verified overlay
+(`prefix_matches: true`), and that the entire surviving suffix whose overlays will shift
+still matches in order (or that a tail delete shrunk the family to the recorded index,
+`next_matches: true`) — source absence alone is insufficient because an earlier removal,
+an in-place edit, or a reordered survivor in the suffix would misalign overlays; if
+preceding positions or any shifting survivor changed, verify overlay alignment manually
+and use `"discard"` instead of shifting at the recorded index. Pre-upgrade delete intents
+created before full-suffix tracking likewise refuse `"apply_shift"` with `409
+provider_stale_identity` whenever more than one live position remains after the recorded
+index (even if `next_matches: true`); realign overlays manually before using `"discard"`. Verified overlay
 shifts and intent removals commit atomically in SQLite. Because `providerWrites` serializes
 OMC's own writers and cannot lock independent external CPA clients, operators should avoid
 concurrent direct CPA edits to the affected family while inspecting and resolving a pending

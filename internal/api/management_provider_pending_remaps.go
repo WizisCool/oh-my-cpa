@@ -63,10 +63,11 @@ type resolvePendingProviderRemapRequest struct {
 	// "reconcile" runs automatic readback verification; "apply_shift" (delete
 	// intents only, once any uncommitted write is past its waiting window and
 	// fenced by a newer CPA config revision, the source is absent, and
-	// preceding positions and expected successor match) atomically shifts local
-	// overlays while removing the intent; "discard" (once any uncommitted write
-	// is past its waiting window and fenced by a newer CPA config revision)
-	// removes the intent without shifting local overlays.
+	// preceding positions and the entire surviving suffix whose overlays will
+	// shift match in order) atomically shifts local overlays while removing the
+	// intent; "discard" (once any uncommitted write is past its waiting window
+	// and fenced by a newer CPA config revision) removes the intent without
+	// shifting local overlays.
 	Action string `json:"action"`
 	// ExpectedConfigVersion optionally pins CPA's current strong config ETag
 	// reported by GET /v1/management/providers/pending-remaps (required for
@@ -240,14 +241,14 @@ func (h *Handler) inspectDeleteRemapAgainstSnapshot(
 
 	if item.TargetFamily == openAICompatibilityFamily {
 		prefixMatches = h.matchesCompatPrefixSpecs(snap.compatEntries, item.ExpectedBeforeCompat)
-		if item.ExpectedNextCompat != nil {
+		if len(item.ExpectedAfterCompat) > 0 {
+			nextMatches = h.matchesCompatSuffixSpecs(snap.compatEntries, item.ExpectedIndex, item.ExpectedAfterCompat)
+		} else if item.ExpectedNextCompat != nil {
 			if item.ExpectedIndex >= 0 && item.ExpectedIndex < len(snap.compatEntries) {
 				nextMatches = h.matchCompatExpectation(snap.compatEntries[item.ExpectedIndex], *item.ExpectedNextCompat)
 			}
-		} else if item.WasTailGroup {
-			nextMatches = len(snap.compatEntries) == item.ExpectedIndex
 		} else {
-			nextMatches = true
+			nextMatches = len(snap.compatEntries) == item.ExpectedIndex
 		}
 		return sourcePresent, prefixMatches, nextMatches
 	}
@@ -257,14 +258,14 @@ func (h *Handler) inspectDeleteRemapAgainstSnapshot(
 		return sourcePresent, false, false
 	}
 	prefixMatches = matchesNativePrefixSpecs(h.cipher, spec.Family, snap.nativeEntries, item.ExpectedBeforeKeys)
-	if item.ExpectedNextKey != nil {
+	if len(item.ExpectedAfterKeys) > 0 {
+		nextMatches = matchesNativeSuffixSpecs(h.cipher, spec.Family, snap.nativeEntries, item.ExpectedIndex, item.ExpectedAfterKeys)
+	} else if item.ExpectedNextKey != nil {
 		if item.ExpectedIndex >= 0 && item.ExpectedIndex < len(snap.nativeEntries) {
 			nextMatches = matchesPendingKeySpec(h.cipher, spec.Family, snap.nativeEntries[item.ExpectedIndex], *item.ExpectedNextKey)
 		}
-	} else if item.WasTailGroup {
-		nextMatches = len(snap.nativeEntries) == item.ExpectedIndex
 	} else {
-		nextMatches = true
+		nextMatches = len(snap.nativeEntries) == item.ExpectedIndex
 	}
 	return sourcePresent, prefixMatches, nextMatches
 }
@@ -664,7 +665,22 @@ func (h *Handler) resolvePendingProviderRemap(writer http.ResponseWriter, reques
 			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
 			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
 				http.StatusConflict,
-				"expected successor at the recorded delete index does not match (or tail family length did not shrink); verify whether CPA deleted the source and use discard if no shift is owed",
+				"surviving credentials after the recorded delete index changed or reordered (or tail family length did not shrink); verify overlay alignment manually and use discard instead of shifting",
+				providerStaleIdentityCode,
+			))
+			return
+		}
+		// Never allow a legacy delete intent that omitted ExpectedAfter* to
+		// shift unverified positions beyond the single immediate successor.
+		hasSuffixRecord := len(item.ExpectedAfterKeys) > 0
+		if item.TargetFamily == openAICompatibilityFamily {
+			hasSuffixRecord = len(item.ExpectedAfterCompat) > 0
+		}
+		if !hasSuffixRecord && !item.WasTailGroup && snap.liveCount() > item.ExpectedIndex+1 {
+			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
+			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
+				http.StatusConflict,
+				"this pending delete remap predates full-suffix tracking and cannot verify later surviving positions; verify overlay alignment manually and use discard instead of shifting",
 				providerStaleIdentityCode,
 			))
 			return

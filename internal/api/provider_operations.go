@@ -529,6 +529,7 @@ func (h *Handler) deleteProviderWithGuard(
 		var deletedGroupFP string
 		var requireManualCompatDelete bool
 		var beforeCompat []pendingCompatExpectation
+		var afterCompat []pendingCompatExpectation
 		var nextCompat *pendingCompatExpectation
 		var expectedCompatLen *int
 		var wasTailCompat bool
@@ -556,6 +557,7 @@ func (h *Handler) deleteProviderWithGuard(
 						OldSize:                               1,
 						ExpectedFamilyLen:                     expectedCompatLen,
 						ExpectedBeforeCompat:                  beforeCompat,
+						ExpectedAfterCompat:                   afterCompat,
 						ExpectedNextCompat:                    nextCompat,
 						WasTailGroup:                          wasTailCompat,
 						RequireManualUncommittedDeleteConfirm: requireManualCompatDelete,
@@ -635,14 +637,19 @@ func (h *Handler) deleteProviderWithGuard(
 						}
 					}
 					if index+1 < len(*list) {
-						nextEntry := (*list)[index+1]
-						nextName := strings.TrimSpace(nextEntry.Name)
-						nextCompat = &pendingCompatExpectation{
-							Name:                nextName,
-							EndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), nextEntry.BaseURL),
-							GroupFingerprint:    openAICompatPendingRemapGroupToken(h.cipher, nextEntry),
-							Keys:                buildPendingRemapKeysForCompat(h.cipher, nextName, nextEntry),
+						afterCompat = make([]pendingCompatExpectation, len(*list)-(index+1))
+						for pos := index + 1; pos < len(*list); pos++ {
+							afterEntry := (*list)[pos]
+							afterName := strings.TrimSpace(afterEntry.Name)
+							afterCompat[pos-(index+1)] = pendingCompatExpectation{
+								Name:                afterName,
+								EndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), afterEntry.BaseURL),
+								GroupFingerprint:    openAICompatPendingRemapGroupToken(h.cipher, afterEntry),
+								Keys:                buildPendingRemapKeysForCompat(h.cipher, afterName, afterEntry),
+							}
 						}
+						nextCopy := afterCompat[0]
+						nextCompat = &nextCopy
 					} else {
 						wasTailCompat = true
 					}
@@ -655,9 +662,9 @@ func (h *Handler) deleteProviderWithGuard(
 					return h.shiftProviderMetadataAfterDelete(ctx, idPrefixForFamily(family), index)
 				}
 				readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
-				isReadErr, matched := h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedBeforeCompat, intent.ExpectedNextCompat, intent.WasTailGroup)
+				isReadErr, matched := h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedBeforeCompat, intent.ExpectedAfterCompat, intent.ExpectedNextCompat, intent.WasTailGroup)
 				if !matched && isReadErr {
-					_, matched = h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedBeforeCompat, intent.ExpectedNextCompat, intent.WasTailGroup)
+					_, matched = h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedBeforeCompat, intent.ExpectedAfterCompat, intent.ExpectedNextCompat, intent.WasTailGroup)
 				}
 				readCancel()
 				if !matched {
