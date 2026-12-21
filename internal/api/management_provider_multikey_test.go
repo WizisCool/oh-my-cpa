@@ -4683,20 +4683,46 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Uncommitted in-place edit refuses apply_shift with 409 provider_metadata_unverified;
-		// even if committed, missing expected successor (next_matches=false) refuses with 409 provider_stale_identity.
+		// for a committed delete on a 1-entry layout [A'(p3)] where len==index+1 passes and the
+		// original source A(p1) is absent, successor identity alone refuses with 409 provider_stale_identity.
 		resp, body = doJSON(t, inPlaceEditFixture.client, http.MethodPost, inPlaceURL+"/inplace-priority-edit-guard/resolve",
 			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, inPlaceList.Remaps[0].ConfigVersion, inPlaceTokJSON))
 		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
 			t.Fatalf("uncommitted apply_shift on in-place edited source = %d %s, want 409 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
 		}
+		inPlaceEditFixture.state.mu.Lock()
+		savedInPlaceGroups := append([]map[string]any(nil), inPlaceEditFixture.state.storedGroups["claude"]...)
+		inPlaceEditFixture.state.storedGroups["claude"] = savedInPlaceGroups[:1]
+		inPlaceEditFixture.state.claudeProviders = flattenGroups("claude", inPlaceEditFixture.state.storedGroups["claude"], nil)
+		inPlaceEditFixture.state.mu.Unlock()
+		resp, body = getJSON(t, inPlaceEditFixture.client, inPlaceURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET single-entry mismatched successor pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		var singleMismatchList PendingProviderRemapListResponseDTO
+		if err := json.Unmarshal(body, &singleMismatchList); err != nil {
+			t.Fatal(err)
+		}
+		if len(singleMismatchList.Remaps) != 1 || singleMismatchList.Remaps[0].SourcePresent == nil || *singleMismatchList.Remaps[0].SourcePresent ||
+			singleMismatchList.Remaps[0].NextMatches == nil || *singleMismatchList.Remaps[0].NextMatches {
+			t.Fatalf("expected source_present=false next_matches=false on single-entry priority mismatch, got %#v", singleMismatchList.Remaps)
+		}
+		singleMismatchTokJSON, err := json.Marshal(singleMismatchList.Remaps[0].LiveMembershipTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
 		inPlaceEditFixture.handler.pendingRemapMu.Lock()
 		inPlaceEditFixture.handler.pendingRemaps[0].Committed = true
 		inPlaceEditFixture.handler.pendingRemapMu.Unlock()
 		resp, body = doJSON(t, inPlaceEditFixture.client, http.MethodPost, inPlaceURL+"/inplace-priority-edit-guard/resolve",
-			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, inPlaceList.Remaps[0].ConfigVersion, inPlaceTokJSON))
+			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, singleMismatchList.Remaps[0].ConfigVersion, singleMismatchTokJSON))
 		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
-			t.Fatalf("committed apply_shift on mismatched successor = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+			t.Fatalf("committed apply_shift on mismatched successor identity = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
 		}
+		inPlaceEditFixture.state.mu.Lock()
+		inPlaceEditFixture.state.storedGroups["claude"] = savedInPlaceGroups
+		inPlaceEditFixture.state.claudeProviders = flattenGroups("claude", inPlaceEditFixture.state.storedGroups["claude"], nil)
+		inPlaceEditFixture.state.mu.Unlock()
 		inPlaceEditFixture.handler.pendingRemapMu.Lock()
 		inPlaceEditFixture.handler.pendingRemaps[0].Committed = false
 		inPlaceEditFixture.handler.pendingRemapMu.Unlock()
@@ -4712,11 +4738,10 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		}
 
 		// 14h. Full-suffix verification on delete remaps: on [S, B, C, D], deleting S records
-		// ExpectedAfterKeys=[B, C, D]. If CPA applies the delete of S and an external writer swaps
-		// later survivors C and D -> [B, D, C] (leaving prefix, immediate successor B, and expected
-		// family length 3 all intact), BOTH automatic recovery and confirmed apply_shift MUST reject
-		// with 409 provider_stale_identity (next_matches=false) instead of misassigning overlays.
-		// Restoring the exact suffix order (even with an unrelated tail append [B, C, D, E]) passes.
+		// ExpectedAfterKeys=[B, C, D]. Committed apply_shift rejects reordered survivors [B, D, C]
+		// (409 provider_stale_identity, next_matches=false), uncommitted apply_shift is refused even
+		// on exact shrunk [B, C, D] (409 provider_metadata_unverified), and committed apply_shift
+		// succeeds once the exact suffix order [B, C, D] matches.
 		suffixFixture := newProviderTestFixture(t)
 		suffixFixture.handler.startTime = time.Now().Add(-time.Minute)
 		suffixFixture.state.mu.Lock()

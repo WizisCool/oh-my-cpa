@@ -745,7 +745,7 @@ func (h *Handler) resolvePendingProviderRemap(writer http.ResponseWriter, reques
 	h.providerKeyMasks.invalidate()
 	h.identityArchive.reset()
 	h.invalidateCoordinator("management-providers", "management-providers-sanitized", "management-routing", "management-config", stateScopeIdentityDirectory)
-	if outcome == "applied" && h.pricing != nil {
+	if h.pricing != nil {
 		h.pricing.NotifyModelsChanged()
 	}
 
