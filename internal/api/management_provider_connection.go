@@ -1040,29 +1040,14 @@ func (h *Handler) deleteConfigKeyConnection(
 			}
 		}
 		var expectedNext *pendingRemapKeySpec
-		var expectedFamilyLen *int
 		wasTailGroup := false
 		if nextNeighbor != nil {
 			specNext := buildPendingRemapNextKeySpecForNative(h.cipher, spec.Family, *nextNeighbor, liveGroup, survivorsExcludingSuccessor(others, index))
 			expectedNext = &specNext
-			// Only bind the post-delete family length ceiling when the deleted
-			// group and its immediate successor share (APIKey, ReadbackScope),
-			// where an external in-place edit to the source could otherwise
-			// satisfy ExpectedNextKey without shrinking the family. Leaving
-			// ExpectedFamilyLen nil for routing-distinct successors ensures an
-			// unrelated concurrent tail append cannot block a committed delete.
-			nextScope := management.ConfigKeyReadbackScope(spec.Family, *nextNeighbor)
-			for _, member := range liveGroup {
-				if strings.TrimSpace(member.APIKey) == strings.TrimSpace(nextNeighbor.APIKey) &&
-					management.ConfigKeyReadbackScope(spec.Family, member) == nextScope {
-					wantLen := len(others)
-					expectedFamilyLen = &wantLen
-					break
-				}
-			}
 		} else {
 			wasTailGroup = true
 		}
+		expectedFamilyLen := len(others)
 		candidate := pendingConnectionRemap{
 			Kind:                   pendingRemapDelete,
 			Committed:              false,
@@ -1071,7 +1056,7 @@ func (h *Handler) deleteConfigKeyConnection(
 			TargetFamily:           string(spec.Family),
 			ExpectedIndex:          index,
 			OldSize:                len(liveGroup),
-			ExpectedFamilyLen:      expectedFamilyLen,
+			ExpectedFamilyLen:      &expectedFamilyLen,
 			ExpectedNextKey:        expectedNext,
 			WasTailGroup:           wasTailGroup,
 			ExpectedKeys:           buildPendingRemapExactKeysForNative(h.cipher, spec.Family, liveGroup),
@@ -1095,9 +1080,9 @@ func (h *Handler) deleteConfigKeyConnection(
 		}
 	}, func(ctx context.Context) error {
 		readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
-		isReadErr, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedFamilyLen, intent.ExpectedNextKey, intent.WasTailGroup)
+		isReadErr, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedNextKey, intent.WasTailGroup)
 		if !matched && isReadErr {
-			_, matched = h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedFamilyLen, intent.ExpectedNextKey, intent.WasTailGroup)
+			_, matched = h.verifyDeleteConnectionReadback(readCtx, client, spec, index, intent.ExpectedNextKey, intent.WasTailGroup)
 		}
 		readCancel()
 		if !matched {
@@ -1328,21 +1313,21 @@ func (h *Handler) verifyUpdateConnectionReadback(
 
 // verifyDeleteConnectionReadback verifies that CPA's runtime list reflects a
 // deleted native group before shifting later positional overlays down.
+// Committed deletes (and uncommitted intents already confirmed by
+// resolvePreparedIntentStatus) match the successor at index without imposing a
+// hard family-length ceiling so an unrelated concurrent tail append does not
+// block reconciliation.
 func (h *Handler) verifyDeleteConnectionReadback(
 	ctx context.Context,
 	client *management.Client,
 	spec providerConfigFamilySpec,
 	index int,
-	expectedFamilyLen *int,
 	expectedNextKey *pendingRemapKeySpec,
 	wasTailGroup bool,
 ) (isReadErr bool, matched bool) {
 	stored, err := client.EditableConfigAPIKeys(ctx, spec.Family)
 	if err != nil {
 		return true, false
-	}
-	if expectedFamilyLen != nil && len(stored) > *expectedFamilyLen {
-		return false, false
 	}
 	if expectedNextKey != nil {
 		if index < 0 || index >= len(stored) {
@@ -2165,11 +2150,12 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 				}
 				if len(visible) > *item.ExpectedFamilyLen {
 					// The exact source is absent, yet the family did not shrink
-					// (e.g. CPA never applied the delete and an external editor
-					// modified the source in place). Do not confirm or shift
-					// overlays; fall through so an expired uncommitted intent
-					// can be discarded once the write can no longer land.
-					sourceGone = false
+					// to the post-delete count. This is ambiguous between an
+					// unapplied delete with an external in-place edit to the
+					// source and an applied delete followed by an external tail
+					// append. Retain the pending record without shifting
+					// overlays or expiring the owed remap.
+					return false, false
 				}
 			}
 			appliedInStored = sourceGone
@@ -2277,7 +2263,7 @@ func (h *Handler) tryCommitPendingRemap(
 		if !ok {
 			return remapKeepPending, nil
 		}
-		_, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, item.ExpectedIndex, item.ExpectedFamilyLen, item.ExpectedNextKey, item.WasTailGroup)
+		_, matched := h.verifyDeleteConnectionReadback(readCtx, client, spec, item.ExpectedIndex, item.ExpectedNextKey, item.WasTailGroup)
 		if !matched {
 			return remapKeepPending, nil
 		}
