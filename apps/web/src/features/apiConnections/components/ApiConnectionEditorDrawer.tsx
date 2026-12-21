@@ -47,7 +47,7 @@ import {
 import { recognizeOfficialProvider } from '../../../shared/types/knownProviders';
 import type { DisableImageGenerationOverride, ProviderBalanceItem } from '../../../shared/types/providers';
 import { ApiConnectionBalanceSection } from './ApiConnectionBalanceSection';
-import { transitionKeysAccountIDForFamily } from './apiConnectionOverview';
+import { editKeyAccountId, transitionKeysAccountIDForFamily } from './apiConnectionOverview';
 import { Notice } from '../../../shared/components/feedback';
 import { SecretInput } from '../../../shared/components/common/SecretInput';
 import { IconTileButton } from '../../../shared/components/common/IconTileButton';
@@ -867,9 +867,7 @@ export function ApiConnectionEditorDrawer({
                               onChange={(e) =>
                                 setFormKeys((prev) =>
                                   prev.map((item) =>
-                                    item.id === k.id
-                                      ? { ...item, accountId: e.target.value, clearedInheritedAccountId: undefined }
-                                      : item
+                                    item.id === k.id ? editKeyAccountId(item, e.target.value, formFamily) : item
                                   )
                                 )
                               }

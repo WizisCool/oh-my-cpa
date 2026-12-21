@@ -374,7 +374,15 @@ export function useApiConnectionManagement({
     const newId = `key-${Date.now()}-${formKeys.length}`;
     setFormKeys((prev) => [
       ...prev,
-      { id: newId, apiKey: '', accountId: '', proxyUrl: '', weight: 1, isChanging: true },
+      {
+        id: newId,
+        apiKey: '',
+        accountId: '',
+        accountIdAction: formFamily === 'openai-compatibility' ? 'inherit' : 'unchanged',
+        proxyUrl: '',
+        weight: 1,
+        isChanging: true,
+      },
     ]);
     setExpandedKeyIds((prev) => {
       const next = new Set(prev);
@@ -866,6 +874,9 @@ export function useApiConnectionManagement({
           apiKey: k.api_key || '',
           accountId: k.account_id || '',
           storedAccountId: (k.account_id || '').trim(),
+          accountIdAction: apiConnection.family === 'openai-compatibility' && !(k.account_id || '').trim()
+            ? 'inherit'
+            : 'unchanged',
           proxyUrl: k.proxy_url,
           weight: k.weight ?? 1,
           isChanging: false,
@@ -882,6 +893,9 @@ export function useApiConnectionManagement({
           apiKey: apiConnection.api_key,
           accountId: initialKeyAccountId,
           storedAccountId: initialKeyAccountId.trim(),
+          accountIdAction: apiConnection.family === 'openai-compatibility' && !initialKeyAccountId.trim()
+            ? 'inherit'
+            : 'unchanged',
           weight: 1,
           isChanging: false,
         },
@@ -889,7 +903,15 @@ export function useApiConnectionManagement({
       setExpandedKeyIds(new Set());
     } else {
       const initKeyId = 'key-new-0';
-      setFormKeys([{ id: initKeyId, apiKey: '', accountId: '', proxyUrl: '', weight: 1, isChanging: true }]);
+      setFormKeys([{
+        id: initKeyId,
+        apiKey: '',
+        accountId: '',
+        accountIdAction: apiConnection.family === 'openai-compatibility' ? 'inherit' : 'unchanged',
+        proxyUrl: '',
+        weight: 1,
+        isChanging: true,
+      }]);
       setExpandedKeyIds(new Set([initKeyId]));
     }
 
@@ -997,6 +1019,7 @@ export function useApiConnectionManagement({
     const keysPayload: SaveProviderKeyItem[] = formKeys.map((k) => {
       const accountIdEdit = resolveKeyAccountIdEdit(k, {
         isEditing: Boolean(editingApiConnection),
+        targetFamily: formFamily,
         isMovingFromCompatToNative,
       });
       return {

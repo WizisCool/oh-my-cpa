@@ -1952,4 +1952,37 @@ func TestProviderProtocolMovePreservesAccountIDs(t *testing.T) {
 			t.Fatalf("unconfirmed sole rotated key = %#v, want account-id=org-default", moved)
 		}
 	})
+
+	t.Run("legacy_native_unconfirmed_positional_rotation_does_not_copy_account_id", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.codexProviders = nil
+		fixture.state.storedGroups = nil
+		fixture.state.claudeProviders = []map[string]any{{
+			"api-key":    "sk-native-existing",
+			"auth-index": "cl-nat-1",
+			"base-url":   "https://relay.example.test/v1",
+			"account-id": "acct-native-existing",
+		}}
+		fixture.state.mu.Unlock()
+
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/claude-0", `{
+			"family":"codex",
+			"name":"Rotated Native",
+			"base_url":"https://relay.example.test/v1",
+			"keys":[{"source_index":0,"api_key":"sk-native-replacement"}]
+		}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("legacy native unconfirmed rotation = %d %s", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		moved := fixture.state.codexProviders
+		fixture.state.mu.Unlock()
+		if len(moved) != 1 {
+			t.Fatalf("moved codex entries = %#v, want 1", moved)
+		}
+		if got, exists := moved[0]["account-id"]; exists && got != "" {
+			t.Fatalf("unconfirmed legacy native rotation copied account-id: %#v", moved[0])
+		}
+	})
 }

@@ -19,6 +19,7 @@ import {
   needsAttention,
   apiConnectionAccountIDs,
   apiConnectionKeyAccountItems,
+  editKeyAccountId,
   transitionKeysAccountIDForFamily,
   resolveProviderAccountIdEdit,
   resolveKeyAccountIdEdit,
@@ -1233,79 +1234,103 @@ test('apiConnectionAccountIDs, key tooltip items, and search handle provider def
   );
 
   const compatKeys = [
-    { id: 'k0', apiKey: 'sk-1', accountId: '', storedAccountId: '', storedIndex: 0 },
-    { id: 'k1', apiKey: 'sk-2', accountId: 'org-override', storedAccountId: 'org-override', storedIndex: 1 },
+    { id: 'k0', apiKey: 'sk-1', accountId: '', storedAccountId: '', accountIdAction: 'inherit' as const, storedIndex: 0 },
+    { id: 'k1', apiKey: 'sk-2', accountId: 'org-override', storedAccountId: 'org-override', accountIdAction: 'unchanged' as const, storedIndex: 1 },
   ];
   // Same-family unrelated edit omits both keys' account_id.
   assert.equal(
-    resolveKeyAccountIdEdit(compatKeys[0], { isEditing: true, isMovingFromCompatToNative: false }),
+    resolveKeyAccountIdEdit(compatKeys[0], { isEditing: true, targetFamily: 'openai-compatibility', isMovingFromCompatToNative: false }),
     undefined,
   );
   assert.equal(
-    resolveKeyAccountIdEdit(compatKeys[1], { isEditing: true, isMovingFromCompatToNative: false }),
+    resolveKeyAccountIdEdit(compatKeys[1], { isEditing: true, targetFamily: 'openai-compatibility', isMovingFromCompatToNative: false }),
     undefined,
   );
 
   // Switching compat -> claude materializes provider default onto blank inherited keys.
   const movedKeys = transitionKeysAccountIDForFamily(compatKeys, 'openai-compatibility', 'claude', 'org-default');
   assert.equal(movedKeys[0].accountId, 'org-default');
-  assert.equal(movedKeys[0].inheritedAccountId, 'org-default');
+  assert.equal(movedKeys[0].accountIdAction, 'inherit');
   assert.equal(movedKeys[1].accountId, 'org-override');
-  assert.equal(movedKeys[1].inheritedAccountId, undefined);
+  assert.equal(movedKeys[1].accountIdAction, 'unchanged');
 
   // Saving compat -> claude untouched omits account_id so backend applies any default edit only to keys still inheriting.
   assert.equal(
-    resolveKeyAccountIdEdit(movedKeys[0], { isEditing: true, isMovingFromCompatToNative: true }),
+    resolveKeyAccountIdEdit(movedKeys[0], { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
     undefined,
   );
   const editedDefaultMoved = transitionKeysAccountIDForFamily(compatKeys, 'openai-compatibility', 'claude', 'org-v2');
   assert.equal(
-    resolveKeyAccountIdEdit(editedDefaultMoved[0], { isEditing: true, isMovingFromCompatToNative: true }),
+    resolveKeyAccountIdEdit(editedDefaultMoved[0], { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
     undefined,
   );
   // Explicitly clearing the materialized inherited label sends "" to clear it.
+  const clearedInherited = editKeyAccountId(movedKeys[0], '', 'claude');
+  assert.equal(clearedInherited.accountIdAction, 'clear');
   assert.equal(
-    resolveKeyAccountIdEdit({ ...movedKeys[0], accountId: '' }, { isEditing: true, isMovingFromCompatToNative: true }),
+    resolveKeyAccountIdEdit(clearedInherited, { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
     '',
   );
   // Newly added keys inheriting on compat -> native moves omit account_id while untouched so live
   // provider defaults govern, send "" when explicitly cleared, and stay "" if added after switching.
+  const newCompatKey = { id: 'k-new', apiKey: 'sk-new', accountId: '', accountIdAction: 'inherit' as const };
+  const newCompatKeyMoved = transitionKeysAccountIDForFamily([newCompatKey], 'openai-compatibility', 'claude', 'org-default')[0];
   assert.equal(
-    resolveKeyAccountIdEdit({ accountId: 'org-default', storedAccountId: undefined, inheritedAccountId: 'org-default' }, { isEditing: true, isMovingFromCompatToNative: true }),
+    resolveKeyAccountIdEdit(newCompatKeyMoved, { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
     undefined,
   );
   assert.equal(
-    resolveKeyAccountIdEdit({ accountId: '', storedAccountId: undefined, inheritedAccountId: 'org-default' }, { isEditing: true, isMovingFromCompatToNative: true }),
+    resolveKeyAccountIdEdit(editKeyAccountId(newCompatKeyMoved, '', 'claude'), { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
     '',
   );
   assert.equal(
-    resolveKeyAccountIdEdit({ accountId: '', storedAccountId: undefined }, { isEditing: true, isMovingFromCompatToNative: true }),
+    resolveKeyAccountIdEdit({ accountId: '', storedAccountId: undefined, accountIdAction: 'unchanged' }, { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
     '',
   );
   assert.equal(
-    resolveKeyAccountIdEdit({ accountId: 'acct-new', storedAccountId: undefined }, { isEditing: true, isMovingFromCompatToNative: true }),
+    resolveKeyAccountIdEdit(editKeyAccountId({ id: 'k-native', apiKey: 'sk-n', accountId: '', accountIdAction: 'unchanged' }, 'acct-new', 'claude'), { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
     'acct-new',
   );
   // Switching back claude -> compat without editing restores blank inheritance.
   const restoredKeys = transitionKeysAccountIDForFamily(movedKeys, 'claude', 'openai-compatibility', 'org-default');
   assert.equal(restoredKeys[0].accountId, '');
-  assert.equal(restoredKeys[0].inheritedAccountId, undefined);
-  assert.equal(restoredKeys[0].clearedInheritedAccountId, undefined);
+  assert.equal(restoredKeys[0].accountIdAction, 'inherit');
 
-  // Clearing a materialized default on native, switching back to compat, and returning to native
-  // preserves the explicit clear instead of silently restoring the inherited default.
-  const clearedOnNative = [{ ...movedKeys[0], accountId: '' }, movedKeys[1]];
-  const backOnCompat = transitionKeysAccountIDForFamily(clearedOnNative, 'claude', 'openai-compatibility', 'org-default');
+  // Clearing a materialized default on native, switching back to compat (even with blank compat default),
+  // and returning to native preserves the explicit clear independently of the provider default.
+  const backOnCompat = transitionKeysAccountIDForFamily([clearedInherited, movedKeys[1]], 'claude', 'openai-compatibility', 'org-default');
   assert.equal(backOnCompat[0].accountId, '');
-  assert.equal(backOnCompat[0].clearedInheritedAccountId, true);
+  assert.equal(backOnCompat[0].accountIdAction, 'clear');
   assert.equal(
-    resolveKeyAccountIdEdit(backOnCompat[0], { isEditing: true, isMovingFromCompatToNative: false }),
+    resolveKeyAccountIdEdit(backOnCompat[0], { isEditing: true, targetFamily: 'openai-compatibility', isMovingFromCompatToNative: false }),
     undefined,
   );
-  const backToNative = transitionKeysAccountIDForFamily(backOnCompat, 'openai-compatibility', 'claude', 'org-default');
-  assert.equal(backToNative[0].accountId, '');
+  const backToNativeNonEmpty = transitionKeysAccountIDForFamily(backOnCompat, 'openai-compatibility', 'claude', 'org-default');
+  assert.equal(backToNativeNonEmpty[0].accountId, '');
   assert.equal(
-    resolveKeyAccountIdEdit(backToNative[0], { isEditing: true, isMovingFromCompatToNative: true }),
+    resolveKeyAccountIdEdit(backToNativeNonEmpty[0], { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
+    '',
+  );
+  const backToNativeBlankDefault = transitionKeysAccountIDForFamily(backOnCompat, 'openai-compatibility', 'claude', '');
+  assert.equal(backToNativeBlankDefault[0].accountId, '');
+  assert.equal(
+    resolveKeyAccountIdEdit(backToNativeBlankDefault[0], { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
+    '',
+  );
+
+  // Clearing a stored per-key override on native, switching back to compat, and returning to native
+  // also preserves the explicit clear instead of refilling with the compatibility default.
+  const clearedOverride = editKeyAccountId(movedKeys[1], '', 'claude');
+  assert.equal(clearedOverride.accountIdAction, 'clear');
+  const overrideBackOnCompat = transitionKeysAccountIDForFamily([movedKeys[0], clearedOverride], 'claude', 'openai-compatibility', 'org-default');
+  assert.equal(
+    resolveKeyAccountIdEdit(overrideBackOnCompat[1], { isEditing: true, targetFamily: 'openai-compatibility', isMovingFromCompatToNative: false }),
+    '',
+  );
+  const overrideBackOnNative = transitionKeysAccountIDForFamily(overrideBackOnCompat, 'openai-compatibility', 'claude', 'org-default');
+  assert.equal(overrideBackOnNative[1].accountId, '');
+  assert.equal(
+    resolveKeyAccountIdEdit(overrideBackOnNative[1], { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
     '',
   );
 });

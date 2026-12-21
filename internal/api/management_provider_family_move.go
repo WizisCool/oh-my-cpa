@@ -1160,9 +1160,10 @@ func (h *Handler) convertLegacyProviderFamily(
 		// Cross-protocol writes carry the common schema, not unknown fields of
 		// the old dialect. Replaying those fields would make CPA reject the file.
 		// Copy an existing key's account-id only when identity is confirmed (same
-		// credential or verified membership tokens); an unconfirmed positional
-		// rotation inherits only the compatibility provider default so a stale
-		// draft cannot copy another key's label even if only one key remains.
+		// credential or verified membership tokens / expected auth index); an
+		// unconfirmed positional rotation never copies another key's per-key label
+		// onto a different credential (falling back to the compatibility default
+		// when moving off compatibility, or empty on a native source).
 		compatDefault := ""
 		if source.Compatibility != nil {
 			if req.AccountID != nil {
@@ -1173,8 +1174,9 @@ func (h *Handler) convertLegacyProviderFamily(
 		}
 		keyAccountID := ""
 		if isExistingCredential {
-			unconfirmedPositionalRotation := source.Compatibility != nil &&
-				len(req.ExpectedAuthIndexes) == 0 &&
+			hasMembershipConfirmation := len(req.ExpectedAuthIndexes) > 0 ||
+				(source.Compatibility == nil && strings.TrimSpace(req.ExpectedAuthIndex) != "")
+			unconfirmedPositionalRotation := !hasMembershipConfirmation &&
 				submitted.SourceIndex != nil &&
 				apiKey != strings.TrimSpace(old.APIKey)
 			if unconfirmedPositionalRotation {

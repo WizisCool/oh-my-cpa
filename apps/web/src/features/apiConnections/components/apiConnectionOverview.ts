@@ -142,9 +142,36 @@ export function apiConnectionKeyAccountItems(
 }
 
 /**
+ * Updates one key's `accountId` and explicit operator intent when the operator edits the field.
+ * Distinguishes unchanged, inherit, set, and clear so explicit clears survive protocol switches
+ * independently of the provider default.
+ */
+export function editKeyAccountId(
+  item: FormKeyItem,
+  nextValue: string,
+  currentFamily: string,
+): FormKeyItem {
+  const trimmed = nextValue.trim();
+  const stored = item.storedAccountId;
+  if (currentFamily === 'openai-compatibility') {
+    if (trimmed === '') {
+      const action = stored ? 'clear' : 'inherit';
+      return { ...item, accountId: nextValue, accountIdAction: action };
+    }
+    const action = stored !== undefined && trimmed === stored ? 'unchanged' : 'set';
+    return { ...item, accountId: nextValue, accountIdAction: action };
+  }
+  if (trimmed === '') {
+    const isFreshNativeBlank = stored === undefined && (item.accountIdAction ?? 'unchanged') === 'unchanged';
+    return { ...item, accountId: nextValue, accountIdAction: isFreshNativeBlank ? 'unchanged' : 'clear' };
+  }
+  const action = stored !== undefined && stored !== '' && trimmed === stored ? 'unchanged' : 'set';
+  return { ...item, accountId: nextValue, accountIdAction: action };
+}
+
+/**
  * Transitions key drafts when the editor switches between `openai-compatibility` and a native
- * protocol so keys inheriting the provider default materialize that default on native families
- * (allowing intentional clearing) and restore blank inheritance if switched back untouched.
+ * protocol, preserving `unchanged`, `inherit`, `set`, and `clear` states across repeated switches.
  */
 export function transitionKeysAccountIDForFamily(
   keys: readonly FormKeyItem[],
@@ -155,26 +182,26 @@ export function transitionKeysAccountIDForFamily(
   if (previousFamily === 'openai-compatibility' && nextFamily !== 'openai-compatibility') {
     const inherited = providerDefaultAccountID.trim();
     return keys.map((item) => {
-      if ((item.accountId || '').trim() !== '') return item;
-      if (item.clearedInheritedAccountId) {
-        // Keep the operator's earlier explicit clear when returning to a native family.
-        return { ...item, accountId: '', inheritedAccountId: inherited || undefined };
+      const action = item.accountIdAction ?? 'unchanged';
+      if (action === 'clear') {
+        return { ...item, accountId: '', accountIdAction: 'clear' };
       }
-      return { ...item, accountId: inherited, inheritedAccountId: inherited };
+      if (action === 'set' || (item.accountId || '').trim() !== '') {
+        return item;
+      }
+      return { ...item, accountId: inherited, accountIdAction: 'inherit' };
     });
   }
   if (previousFamily !== 'openai-compatibility' && nextFamily === 'openai-compatibility') {
     return keys.map((item) => {
-      if (item.inheritedAccountId === undefined) return item;
-      const trimmed = (item.accountId || '').trim();
-      const isUntouchedInherited = trimmed === item.inheritedAccountId;
-      const isExplicitlyCleared = trimmed === '' && item.inheritedAccountId !== '';
-      return {
-        ...item,
-        accountId: isUntouchedInherited ? '' : item.accountId,
-        inheritedAccountId: undefined,
-        clearedInheritedAccountId: isExplicitlyCleared || item.clearedInheritedAccountId || undefined,
-      };
+      const action = item.accountIdAction ?? 'unchanged';
+      if (action === 'inherit') {
+        return { ...item, accountId: '', accountIdAction: 'inherit' };
+      }
+      if (action === 'clear') {
+        return { ...item, accountId: '', accountIdAction: 'clear' };
+      }
+      return item;
     });
   }
   return [...keys];
@@ -202,37 +229,43 @@ export function resolveProviderAccountIdEdit(options: {
 }
 
 /**
- * Computes one key's `account_id` edit payload.
- * Omits untouched stored keys on edits so unrelated saves preserve concurrent updates and
- * compatibility -> native moves apply any provider default edit only to keys still inheriting in
- * the guarded CPA snapshot. Newly added keys on compatibility -> native moves always send their
- * trimmed value (including `""`) so explicit clearing cannot be re-populated by the provider default.
+ * Computes one key's `account_id` edit payload from its explicit `accountIdAction`:
+ * - `set`: sends trimmed non-empty value
+ * - `clear`: sends `""` on native targets (and on compatibility targets when clearing a stored override)
+ * - `inherit`: omits `account_id` so CPA's guarded snapshot applies the live override or default
+ * - `unchanged`: omits `account_id` on stored keys (and sends `""` only for brand-new keys added
+ *   directly on a native form during a compatibility -> native move)
  */
 export function resolveKeyAccountIdEdit(
-  key: Pick<FormKeyItem, 'accountId' | 'storedAccountId' | 'inheritedAccountId'>,
+  key: Pick<FormKeyItem, 'accountId' | 'storedAccountId' | 'accountIdAction'>,
   options: {
     isEditing: boolean;
+    targetFamily?: string;
     isMovingFromCompatToNative: boolean;
   },
 ): string | undefined {
   const trimmed = (key.accountId || '').trim();
-  if (!options.isEditing || key.storedAccountId === undefined) {
-    if (options.isMovingFromCompatToNative) {
-      if (key.inheritedAccountId !== undefined) {
-        // Untouched inherited draft on a newly added key omits account_id so CPA's live default
-        // (or move-time provider default edit) governs; explicit values or clears send trimmed.
-        return trimmed === key.inheritedAccountId ? undefined : trimmed;
-      }
-      // Key added after switching to native carries its explicit value (including "" to stay blank).
-      return trimmed;
+  const action = key.accountIdAction ?? 'unchanged';
+  const isTargetCompat = options.targetFamily === 'openai-compatibility' && !options.isMovingFromCompatToNative;
+
+  if (action === 'set') {
+    return trimmed;
+  }
+  if (action === 'clear') {
+    if (isTargetCompat) {
+      return key.storedAccountId ? '' : undefined;
     }
+    return '';
+  }
+  if (action === 'inherit') {
+    return options.isEditing ? undefined : (trimmed || undefined);
+  }
+  // action === 'unchanged'
+  if (!options.isEditing) {
     return trimmed || undefined;
   }
-  if (options.isMovingFromCompatToNative && key.storedAccountId === '') {
-    if (key.inheritedAccountId !== undefined) {
-      return trimmed === key.inheritedAccountId ? undefined : trimmed;
-    }
-    return trimmed === '' ? undefined : trimmed;
+  if (key.storedAccountId === undefined) {
+    return options.isMovingFromCompatToNative ? trimmed : (trimmed || undefined);
   }
   return trimmed === key.storedAccountId ? undefined : trimmed;
 }
