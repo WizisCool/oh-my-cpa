@@ -51,6 +51,7 @@ type OpenAICompatibility struct {
 	ConnectionPool *ConnectionPoolConfig `json:"connection-pool,omitempty"`
 	Name           string                `json:"name"`
 	AuthIndex      string                `json:"auth-index,omitempty"`
+	AccountID      string                `json:"account-id,omitempty"`
 	Disabled       bool                  `json:"disabled"`
 	Prefix         string                `json:"prefix,omitempty"`
 	Priority       *int                  `json:"priority,omitempty"`
@@ -151,6 +152,7 @@ type APIKeyEntry struct {
 	ConnectionPool *ConnectionPoolConfig `json:"connection-pool,omitempty"`
 	APIKey         string                `json:"api-key"`
 	AuthIndex      string                `json:"auth-index,omitempty"`
+	AccountID      string                `json:"account-id,omitempty"`
 	ProxyURL       string                `json:"proxy-url,omitempty"`
 	Weight         *int                  `json:"weight,omitempty"`
 

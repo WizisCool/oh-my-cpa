@@ -97,6 +97,8 @@ import {
 } from '../../src/features/usage/components/requestColumns.ts';
 import {
   usageEventParams,
+  isUsageFacetsResponse,
+  USAGE_FACET_KEYS,
   USAGE_RANGE_MAX,
   compareCostBounds,
   formatUsageRangeBound,
@@ -2418,4 +2420,35 @@ test('file-backed API-key plugin credentials keep isOAuth false while resolving 
     multiPortalKeys,
   );
   assert.equal(absentResource.accountIdentity, 'new@example.com');
+});
+
+test('account_id query params round-trip cleanly and facets validation requires account_ids', () => {
+  const params = new URLSearchParams('preset=24h&account_id=acct-prod&account_id=acct-staging');
+  const query = readEventQuery(params);
+  assert.deepEqual(query.filters?.account_id, ['acct-prod', 'acct-staging']);
+  const wire = usageEventParams(query);
+  assert.equal(wire.includes('account_id=acct-prod'), true);
+  assert.equal(wire.includes('account_id=acct-staging'), true);
+
+  const completeFacets = Object.fromEntries(USAGE_FACET_KEYS.map((key) => [key, []]));
+  assert.equal(isUsageFacetsResponse({ window: { from: 0, to: 1, bucket_ms: 1 }, facets: completeFacets }), true);
+  const { account_ids: _omitted, ...missingAccountIDs } = completeFacets;
+  assert.equal(isUsageFacetsResponse({ window: { from: 0, to: 1, bucket_ms: 1 }, facets: missingAccountIDs }), false);
+
+  // Supplementary Unicode code points count as 1 character each (matching Go's 256-rune limit),
+  // not 2 UTF-16 code units.
+  const supplementary129 = '😀'.repeat(129); // 258 UTF-16 code units, 129 Unicode code points
+  const supplementary257 = '😀'.repeat(257);
+  assert.deepEqual(rejectedEventParams(new URLSearchParams([['account_id', supplementary129]])), []);
+  assert.deepEqual(rejectedEventParams(new URLSearchParams([['account_id', supplementary257]])), ['account_id']);
+
+  // Regex filters validate only the pattern after the first colon against Go's 256-byte limit,
+  // trimming the complete parameter first (matching readEventQuery) while keeping leading pattern spaces.
+  assert.deepEqual(rejectedEventParams(new URLSearchParams([['regex', `model:${'a'.repeat(256)}`]])), []);
+  assert.deepEqual(rejectedEventParams(new URLSearchParams([['regex', `model:${'a'.repeat(250)}${' '.repeat(7)}`]])), []);
+  assert.deepEqual(rejectedEventParams(new URLSearchParams([['regex', ` model: ${'a'.repeat(255)} `]])), []);
+  assert.deepEqual(rejectedEventParams(new URLSearchParams([['regex', `model:${'a'.repeat(257)}`]])), ['regex']);
+  assert.deepEqual(rejectedEventParams(new URLSearchParams([['regex', `model:${'😀'.repeat(64)}`]])), []);
+  assert.deepEqual(rejectedEventParams(new URLSearchParams([['regex', `model:${'😀'.repeat(100)}`]])), ['regex']);
+  assert.deepEqual(rejectedEventParams(new URLSearchParams([['regex', 'unknown:abc']])), ['regex']);
 });

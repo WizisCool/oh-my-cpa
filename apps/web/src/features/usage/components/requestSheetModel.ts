@@ -237,6 +237,7 @@ export function buildRequestSheet(input: RequestSheetInput): RequestSheet {
     );
     const isFileBackedCredential = provider.isOAuth || Boolean(provider.isFileCredential);
     const providerKeyMask = isFileBackedCredential ? '' : maskKeyText(event.provider_key_mask);
+    const accountId = isFileBackedCredential ? '' : (event.account_id?.trim() || '');
     const cache = eventCacheRate(event.tokens);
     // When Cache is masked, collapse cache reads into input before building the token bar
     // so the image never leaks whether cache reads occurred or their prompt share.
@@ -297,8 +298,15 @@ export function buildRequestSheet(input: RequestSheetInput): RequestSheet {
           ...(isFileBackedCredential && provider.credential
             ? [masks.has('provider_account') ? MASK_LINE : [text(provider.accountIdentity ?? provider.credential, 'muted', 11)]]
             : []),
-          ...(providerKeyMask
-            ? [masks.has('provider_key') ? MASK_LINE : [text(providerKeyMask, 'muted', 11)]]
+          ...(accountId || providerKeyMask
+            ? [
+                (!accountId || masks.has('provider_account')) && (!providerKeyMask || masks.has('provider_key'))
+                  ? MASK_LINE
+                  : [
+                      ...(accountId ? (masks.has('provider_account') ? [{ kind: 'mask' } as const] : [text(accountId, 'fg2', 11, 400, true)]) : []),
+                      ...(providerKeyMask ? (masks.has('provider_key') ? [{ kind: 'mask' } as const] : [text(providerKeyMask, 'muted', 11)]) : []),
+                    ],
+              ]
             : []),
         ],
       },

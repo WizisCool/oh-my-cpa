@@ -126,6 +126,8 @@ export const ApiConnectionsPage: React.FC = () => {
     setFormFamily,
     formName,
     setFormName,
+    formAccountID,
+    setFormAccountID,
     formBaseURL,
     setFormBaseURL,
     formWebsite,
@@ -679,6 +681,8 @@ export const ApiConnectionsPage: React.FC = () => {
           setFormFamily={setFormFamily}
           formName={formName}
           setFormName={setFormName}
+          formAccountID={formAccountID}
+          setFormAccountID={setFormAccountID}
           formBaseURL={formBaseURL}
           setFormBaseURL={setFormBaseURL}
           formWebsite={formWebsite}

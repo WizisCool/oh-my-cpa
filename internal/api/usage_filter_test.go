@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -443,6 +444,7 @@ func TestUsageFacetsCoverEveryDropdownDimension(t *testing.T) {
 			e.ReasoningEffort = "high"
 			e.ServiceTier = "flex"
 			e.AuthType = "oauth"
+			e.AccountID = "acct-facet"
 		})},
 	})
 
@@ -452,6 +454,7 @@ func TestUsageFacetsCoverEveryDropdownDimension(t *testing.T) {
 	}
 	var body struct {
 		Facets struct {
+			AccountIDs           []repository.UsageFacetValue `json:"account_ids"`
 			AuthTypes            []repository.UsageFacetValue `json:"auth_types"`
 			ReasoningEfforts     []repository.UsageFacetValue `json:"reasoning_efforts"`
 			ServiceTiers         []repository.UsageFacetValue `json:"service_tiers"`
@@ -460,6 +463,7 @@ func TestUsageFacetsCoverEveryDropdownDimension(t *testing.T) {
 	}
 	decodeFilterJSON(t, payload, &body)
 	for name, values := range map[string][]repository.UsageFacetValue{
+		"account_ids":            body.Facets.AccountIDs,
 		"auth_types":             body.Facets.AuthTypes,
 		"reasoning_efforts":      body.Facets.ReasoningEfforts,
 		"service_tiers":          body.Facets.ServiceTiers,
@@ -513,6 +517,116 @@ func TestUsageEventsModelAliasFacetAndFilter(t *testing.T) {
 	decodeFilterJSON(t, payload, &page)
 	if len(page.Items) != 1 || page.Items[0].RequestID != "aliased" {
 		t.Fatalf("alias filter = %+v", page.Items)
+	}
+}
+
+func TestUsageEventsAccountIDFacetFilterAndDetailFallback(t *testing.T) {
+	t.Parallel()
+	client, baseURL, repo := startDashboardTestServer(t, nil)
+	now := time.Now().UTC()
+	// 86 CJK runes exceed 256 UTF-8 bytes (258 bytes) while remaining well under
+	// the 256-rune account_id limit shared by provider validation and decoding.
+	multibyteAccount := strings.Repeat("界", 86)
+	seedEvents(t, repo, now, []repository.UsageDecoded{
+		{Event: filterEventFor("with-acct-a", now.Add(-4*time.Minute), func(e *usage.Event) {
+			e.AccountID = "acct-prod"
+		})},
+		{Event: filterEventFor("with-acct-b", now.Add(-3*time.Minute), func(e *usage.Event) {
+			e.AccountID = "acct-staging"
+		})},
+		{Event: filterEventFor("with-acct-mb", now.Add(-2*time.Minute), func(e *usage.Event) {
+			e.AccountID = multibyteAccount
+		})},
+		{Event: filterEventFor("pre-v8134", now.Add(-time.Minute), nil)},
+	})
+
+	// 1. Facets list non-empty account IDs only.
+	resp, payload := getJSON(t, client, baseURL+"/omc/api/v1/usage/facets?preset=24h")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("facets status = %d body %s", resp.StatusCode, payload)
+	}
+	var facetsBody struct {
+		Facets struct {
+			AccountIDs []repository.UsageFacetValue `json:"account_ids"`
+		} `json:"facets"`
+	}
+	decodeFilterJSON(t, payload, &facetsBody)
+	if len(facetsBody.Facets.AccountIDs) != 3 {
+		t.Fatalf("account_ids facets = %+v, want 3 entries", facetsBody.Facets.AccountIDs)
+	}
+
+	// 2. Filtering by account_id returns only matching rows with account_id populated,
+	// including multibyte values whose UTF-8 byte length exceeds 256 while rune count <= 256.
+	resp, payload = getJSON(t, client, baseURL+"/omc/api/v1/usage/events?preset=24h&account_id=acct-prod")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("filter status = %d body %s", resp.StatusCode, payload)
+	}
+	var filtered struct {
+		Items []usageEventResponse `json:"items"`
+	}
+	decodeFilterJSON(t, payload, &filtered)
+	if len(filtered.Items) != 1 || filtered.Items[0].RequestID != "with-acct-a" || filtered.Items[0].AccountID != "acct-prod" {
+		t.Fatalf("account_id filter = %+v", filtered.Items)
+	}
+
+	resp, payload = getJSON(t, client, baseURL+"/omc/api/v1/usage/events?preset=24h&account_id="+url.QueryEscape(multibyteAccount))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("multibyte account_id filter status = %d body %s", resp.StatusCode, payload)
+	}
+	var mbFiltered struct {
+		Items []usageEventResponse `json:"items"`
+	}
+	decodeFilterJSON(t, payload, &mbFiltered)
+	if len(mbFiltered.Items) != 1 || mbFiltered.Items[0].RequestID != "with-acct-mb" || mbFiltered.Items[0].AccountID != multibyteAccount {
+		t.Fatalf("multibyte account_id filter = %+v", mbFiltered.Items)
+	}
+
+	overRuneLimit := strings.Repeat("界", 257)
+	resp, payload = getJSON(t, client, baseURL+"/omc/api/v1/usage/events?preset=24h&account_id="+url.QueryEscape(overRuneLimit))
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("over-limit rune account_id status = %d body %s, want 400", resp.StatusCode, payload)
+	}
+
+	// 3. Detail endpoint includes account_id when present and omits it for pre-v8.1.34 records.
+	resp, payload = getJSON(t, client, baseURL+"/omc/api/v1/usage/events?preset=24h")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list all events status = %d body %s", resp.StatusCode, payload)
+	}
+	var all struct {
+		Items []usageEventResponse `json:"items"`
+	}
+	decodeFilterJSON(t, payload, &all)
+	var idWithAcct, idLegacy int64
+	for _, item := range all.Items {
+		switch item.RequestID {
+		case "with-acct-a":
+			idWithAcct = item.ID
+		case "pre-v8134":
+			idLegacy = item.ID
+		}
+	}
+	resp, payload = getJSON(t, client, fmt.Sprintf("%s/omc/api/v1/usage/events/%d", baseURL, idWithAcct))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("detail with account status = %d body %s", resp.StatusCode, payload)
+	}
+	var detailWith struct {
+		Event map[string]any `json:"event"`
+	}
+	decodeFilterJSON(t, payload, &detailWith)
+	if detailWith.Event["account_id"] != "acct-prod" {
+		t.Fatalf("detail with account_id = %#v, want acct-prod", detailWith.Event["account_id"])
+	}
+
+	resp, payload = getJSON(t, client, fmt.Sprintf("%s/omc/api/v1/usage/events/%d", baseURL, idLegacy))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("detail legacy status = %d body %s", resp.StatusCode, payload)
+	}
+	var detailLegacy struct {
+		Event map[string]any `json:"event"`
+	}
+	decodeFilterJSON(t, payload, &detailLegacy)
+	if _, present := detailLegacy.Event["account_id"]; present {
+		t.Fatalf("legacy detail unexpectedly included account_id: %#v", detailLegacy.Event["account_id"])
 	}
 }
 

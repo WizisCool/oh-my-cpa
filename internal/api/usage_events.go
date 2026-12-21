@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
@@ -39,8 +40,12 @@ type usageEventResponse struct {
 	ExecutorType     string                 `json:"executor_type,omitempty"`
 	AuthType         string                 `json:"auth_type,omitempty"`
 	AuthIndex        string                 `json:"auth_index,omitempty"`
-	APIGroupKey      string                 `json:"api_group_key,omitempty"`
-	APIGroupLabel    string                 `json:"api_group_label,omitempty"`
+	// AccountID is the optional operator-configured API-key account-id
+	// propagated by CPA v8.1.34+. Empty for records written before v8.1.34 or
+	// credentials without an account-id.
+	AccountID     string `json:"account_id,omitempty"`
+	APIGroupKey   string `json:"api_group_key,omitempty"`
+	APIGroupLabel string `json:"api_group_label,omitempty"`
 	// APIKeyAlias is the operator-assigned name for the caller key, resolved
 	// server-side from the fingerprint in APIGroupKey. It is a display label
 	// only: APIGroupKey stays the filter identity, so renaming a key never
@@ -126,6 +131,7 @@ func projectUsageEvent(row repository.UsageEventRow) usageEventResponse {
 	item.ExecutorType = row.ExecutorType
 	item.AuthType = row.AuthType
 	item.AuthIndex = row.AuthIndex
+	item.AccountID = row.AccountID
 	item.APIGroupKey = row.APIGroupKey
 	item.APIGroupLabel = row.APIGroupLabel
 	// Legacy rows carry the old filler; the console only ever shows the current
@@ -217,7 +223,7 @@ func usageEventMultiParams(query url.Values, key string) ([]string, error) {
 		if trimmed == "" {
 			continue
 		}
-		if len(trimmed) > maxUsageFilterParamLength {
+		if utf8.RuneCountInString(trimmed) > maxUsageFilterParamLength {
 			return nil, fmt.Errorf("%s values must be at most %d characters", key, maxUsageFilterParamLength)
 		}
 		if _, duplicate := seen[trimmed]; duplicate {
@@ -366,6 +372,7 @@ func usageEventFilterFromRequest(request *http.Request, window dashboardWindow) 
 		{"provider", &filter.Providers},
 		{"api_key", &filter.APIGroupKeys},
 		{"auth_index", &filter.AuthIndexes},
+		{"account_id", &filter.AccountIDs},
 		{"source", &filter.Sources},
 		{"auth_type", &filter.AuthTypes},
 		{"executor", &filter.ExecutorTypes},
@@ -534,6 +541,7 @@ type UsageFacetsResponseDTO struct {
 // @Param provider query []string false "Provider filters" collectionFormat(multi)
 // @Param api_key query []string false "Client API key fingerprint filters" collectionFormat(multi)
 // @Param auth_index query []string false "Credential auth_index filters" collectionFormat(multi)
+// @Param account_id query []string false "Configured API-key account ID filters" collectionFormat(multi)
 // @Param client_agent query []string false "Normalized client agent or SDK family filters" collectionFormat(multi)
 // @Success 200 {object} UsageEventListResponseDTO
 // @Failure 400 {object} ErrorResponseDTO
@@ -839,6 +847,9 @@ func projectUsageEventDetail(row repository.UsageEventRow, item usageEventRespon
 	}
 	if details := projectStructuredUsage(row.StructuredUsage); details != nil {
 		detail["structured_usage"] = details
+	}
+	if item.AccountID != "" {
+		detail["account_id"] = item.AccountID
 	}
 	// Present only when a credential was actually identified: an absent key and an
 	// empty one read differently to a consumer, and the console prints no key line

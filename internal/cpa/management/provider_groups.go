@@ -566,6 +566,7 @@ func ConfigKeyMemberIdentityScope(family ConfigKeyFamily, entry ConfigAPIKey) st
 	}
 	normalized := entry.Clone()
 	normalized.AuthIndex = ""
+	normalized.AccountID = strings.TrimSpace(entry.AccountID)
 	normalized.APIKey = apiKey
 	normalized.BaseURL = strings.TrimSpace(entry.BaseURL)
 	normalized.ProxyURL = strings.TrimSpace(entry.ProxyURL)

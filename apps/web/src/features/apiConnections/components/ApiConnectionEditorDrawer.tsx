@@ -47,12 +47,14 @@ import {
 import { recognizeOfficialProvider } from '../../../shared/types/knownProviders';
 import type { DisableImageGenerationOverride, ProviderBalanceItem } from '../../../shared/types/providers';
 import { ApiConnectionBalanceSection } from './ApiConnectionBalanceSection';
+import { editKeyAccountId, transitionKeysAccountIDForFamily } from './apiConnectionOverview';
 import { Notice } from '../../../shared/components/feedback';
 import { SecretInput } from '../../../shared/components/common/SecretInput';
 import { IconTileButton } from '../../../shared/components/common/IconTileButton';
 import styles from './ApiConnectionEditorDrawer.module.css';
 import { AppDrawer } from '../../../shared/components/common/AppDrawer';
 import { ConfirmAction } from '../../../shared/components/common/ConfirmAction';
+import { Tag } from '../../../shared/components/common/Tag';
 
 type ApiConnectionManagement = ReturnType<typeof useApiConnectionManagement>;
 
@@ -66,6 +68,8 @@ interface ApiConnectionEditorDrawerProps extends Pick<
   | 'setFormFamily'
   | 'formName'
   | 'setFormName'
+  | 'formAccountID'
+  | 'setFormAccountID'
   | 'formBaseURL'
   | 'setFormBaseURL'
   | 'formWebsite'
@@ -194,6 +198,8 @@ export function ApiConnectionEditorDrawer({
     setFormFamily,
     formName,
     setFormName,
+    formAccountID,
+    setFormAccountID,
     formBaseURL,
     setFormBaseURL,
     formWebsite,
@@ -422,6 +428,7 @@ export function ApiConnectionEditorDrawer({
                   }}
                   onValueChange={(val) => {
                     if (!val) return;
+                    setFormKeys((prev) => transitionKeysAccountIDForFamily(prev, formFamily, val, formAccountID));
                     setFormFamily(val);
                     modelFetchSeqRef.current += 1;
                     setEndpointModels([]);
@@ -646,6 +653,25 @@ export function ApiConnectionEditorDrawer({
             </div>
           </div>
 
+          {formFamily === 'openai-compatibility' && (
+            <Field
+              label={t('pro.field_account_id')}
+              htmlFor={`${fieldIdPrefix}-account-id`}
+              hint={t('pro.field_account_id_default_hint')}
+            >
+              <Input
+                id={`${fieldIdPrefix}-account-id`}
+                value={formAccountID}
+                onChange={(e) => setFormAccountID(e.target.value)}
+                placeholder={t('pro.field_account_id_ph')}
+                className="config-mono-input"
+                autoComplete="off"
+                spellCheck={false}
+                allowClear
+              />
+            </Field>
+          )}
+
           {/* Test Model */}
           <Field label={t('pro.field_test_model')} htmlFor={`${fieldIdPrefix}-test-model`}>
             <Select
@@ -715,6 +741,10 @@ export function ApiConnectionEditorDrawer({
                   {formKeys.map((k, idx) => {
                     const isExpanded = expandedKeyIds.has(k.id);
                     const displayKey = (k.apiKey || '').trim();
+                    const ownAccountID = (k.accountId || '').trim();
+                    const providerDefaultAccountID = formFamily === 'openai-compatibility' ? formAccountID.trim() : '';
+                    const effectiveAccountID = ownAccountID || providerDefaultAccountID;
+                    const isInheritedAccountID = !ownAccountID && Boolean(providerDefaultAccountID);
 
                     return (
                       <div key={k.id} className={styles['item-card']}>
@@ -732,6 +762,16 @@ export function ApiConnectionEditorDrawer({
                               <span className={styles['item-key']} data-tip={maskKeyText(displayKey)} data-tip-overflow="">
                                 {maskKeyText(displayKey)}
                               </span>
+                            )}
+                            {effectiveAccountID && (
+                              <Tag
+                                size="small"
+                                className={`${styles['item-account-id']}${isInheritedAccountID ? ` ${styles['item-account-id-inherited']}` : ''}`}
+                                data-testid={`key-account-id-badge-${idx}`}
+                                data-tip={t('pro.account_id_tip', { ids: effectiveAccountID })}
+                              >
+                                <span className={`${styles['item-account-id-text']} glyph-label is-clipped`}>{effectiveAccountID}</span>
+                              </Tag>
                             )}
                           </button>
 
@@ -800,6 +840,46 @@ export function ApiConnectionEditorDrawer({
                               }
                               placeholder={t('pro.field_key_ph_create')}
                               className={styles['full-width']}
+                            />
+                          </div>
+
+                          {/* Account ID */}
+                          <div>
+                            <div className={styles['item-field-heading']}>
+                              <label
+                                className={`${styles['item-field-label-inline']} glyph-label`}
+                                htmlFor={`${fieldIdPrefix}-key-${k.id}-account-id`}
+                              >
+                                {t('pro.field_account_id')}
+                              </label>
+                              <InfoHint
+                                content={t(
+                                  formFamily === 'openai-compatibility'
+                                    ? 'pro.key_account_id_override_hint'
+                                    : 'pro.field_account_id_hint',
+                                )}
+                                target={t('pro.field_account_id')}
+                              />
+                            </div>
+                            <Input
+                              id={`${fieldIdPrefix}-key-${k.id}-account-id`}
+                              value={k.accountId || ''}
+                              onChange={(e) =>
+                                setFormKeys((prev) =>
+                                  prev.map((item) =>
+                                    item.id === k.id ? editKeyAccountId(item, e.target.value, formFamily) : item
+                                  )
+                                )
+                              }
+                              placeholder={
+                                providerDefaultAccountID
+                                  ? t('pro.key_account_id_inherit_ph', { id: providerDefaultAccountID })
+                                  : t('pro.field_account_id_ph')
+                              }
+                              className={`${styles['full-width']} config-mono-input`}
+                              autoComplete="off"
+                              spellCheck={false}
+                              allowClear
                             />
                           </div>
 

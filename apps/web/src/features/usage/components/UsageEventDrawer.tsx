@@ -188,6 +188,10 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
   const providerKeyFields: Array<[string, React.ReactNode]> = providerKeyMask
     ? [[t('events.provider_key'), providerKeyMask]]
     : [];
+  const accountId = event?.account_id?.trim() || '';
+  const accountIdFields: Array<[string, React.ReactNode]> = accountId
+    ? [[t('events.account_id'), accountId]]
+    : [];
   const headerGroups = groupResponseHeaders(event?.response_headers);
   const errors = result.data?.related_errors || [];
   const isRelatedErrorsPartial = !!result.data?.partial_errors?.includes('related_errors');
@@ -207,7 +211,7 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
   // credential profile, else the provider key that answered, else whatever identifies the credential at all.
   const answeringCredential = providerInfo?.isOAuth || providerInfo?.isFileCredential
     ? providerInfo.credential || credentialLabel
-    : providerKeyMask || credentialLabel;
+    : providerKeyMask || accountId || credentialLabel;
   const section = (
     title: string,
     content: React.ReactNode,
@@ -680,6 +684,7 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
                       t('events.routing'),
                       fields([
                         [t('events.provider'), value(event.provider)],
+                        ...accountIdFields,
                         ...providerKeyFields,
                         [t('events.credential'), value(credentialLabel)],
                         [

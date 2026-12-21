@@ -751,7 +751,11 @@ func (h *Handler) routingCompatKeyToken(upstreamName string, entry management.AP
 	if h != nil {
 		cipher = h.cipher
 	}
-	return providerCompatMemberToken(cipher, upstreamName, entry.AuthIndex, entry.APIKey, entry.ProxyURL, entry.Weight)
+	if trimmed := strings.TrimSpace(entry.AuthIndex); trimmed != "" {
+		return trimmed
+	}
+	// Keep routing credential identity invariant to account-id.
+	return providerCompatStoredKeyFingerprint(cipher, upstreamName, entry.APIKey, entry.ProxyURL, entry.Weight)
 }
 
 // routingWeightIdentityMatches verifies that the planned routing target and the

@@ -2,6 +2,8 @@ import {
   USAGE_MULTI_FILTER_KEYS,
   USAGE_RANGE_FILTER_KEYS,
   USAGE_RANGE_MAX,
+  USAGE_REGEX_FIELDS,
+  USAGE_REGEX_MAX_LENGTH,
   USAGE_TEXT_FILTER_KEYS,
   compareCostBounds,
   formatUsageRangeBound,
@@ -11,6 +13,7 @@ import {
   isUsageTransport,
   parseUsageRangeBound,
   usageRangeParamKey,
+  utf8ByteLength,
 } from './usageEvents';
 import type {
   RangeBound,
@@ -242,9 +245,26 @@ export function rejectedEventParams(params: URLSearchParams): string[] {
       if (!isUsageFailureCategory(raw.trim())) rejected.push(key);
       continue;
     }
+    if (key === 'regex') {
+      // Match readEventQuery (trims complete value) and Go's ValidateUsageRegex
+      // (splits at the first colon and measures pattern UTF-8 bytes against 256).
+      const normalized = raw.trim();
+      const separator = normalized.indexOf(':');
+      const field = separator > 0 ? normalized.slice(0, separator).trim().toLowerCase() : '';
+      const pattern = separator > 0 ? normalized.slice(separator + 1) : '';
+      if (
+        separator < 1
+        || !pattern
+        || !(USAGE_REGEX_FIELDS as readonly string[]).includes(field)
+        || utf8ByteLength(pattern) > USAGE_REGEX_MAX_LENGTH
+      ) {
+        rejected.push(key);
+      }
+      continue;
+    }
     // Every other dimension is a literal string, so it is unusable only when it is
-    // longer than any stored value could be.
-    if (raw.trim().length > 256) rejected.push(key);
+    // longer than any stored value could be (counted in Unicode code points to match Go runes).
+    if (Array.from(raw.trim()).length > 256) rejected.push(key);
   }
 
   // A reversed pair is reported once, under the dimension rather than under both

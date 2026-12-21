@@ -23,6 +23,7 @@ type ProviderKeyEntryDTO struct {
 	DisableImageGeneration string `json:"disable_image_generation,omitempty"`
 	Index                  int    `json:"index"`
 	APIKey                 string `json:"api_key"`
+	AccountID              string `json:"account_id,omitempty"`
 	ProxyURL               string `json:"proxy_url,omitempty"`
 	Weight                 *int   `json:"weight,omitempty"`
 }
@@ -55,13 +56,21 @@ type ProviderItemDTO struct {
 	// unrecoverable and the join could only be guessed. Only the
 	// openai-compatibility family names its entries upstream, so this stays empty
 	// for the positional families, which CPA labels by family instead.
-	UpstreamName   string `json:"upstream_name,omitempty"`
-	Protocol       string `json:"protocol"`
-	BaseURL        string `json:"base_url,omitempty"`
-	Prefix         string `json:"prefix,omitempty"`
-	Priority       *int   `json:"priority,omitempty"`
-	DisableCooling bool   `json:"disable_cooling"`
-	AuthIndex      string `json:"auth_index,omitempty"`
+	UpstreamName string `json:"upstream_name,omitempty"`
+	Protocol     string `json:"protocol"`
+	BaseURL      string `json:"base_url,omitempty"`
+	// AccountID is the openai-compatibility provider-level default account-id
+	// inherited by keys without their own override.
+	AccountID string `json:"account_id,omitempty"`
+	// KeyAccountIDs lists the distinct non-empty effective account-ids configured
+	// across this connection's keys. It is non-secret operator metadata so
+	// sanitized provider projections still render account attribution without
+	// exposing plaintext keys.
+	KeyAccountIDs  []string `json:"key_account_ids,omitempty"`
+	Prefix         string   `json:"prefix,omitempty"`
+	Priority       *int     `json:"priority,omitempty"`
+	DisableCooling bool     `json:"disable_cooling"`
+	AuthIndex      string   `json:"auth_index,omitempty"`
 	// AuthIndexes are the runtime auth indexes of every key the provider holds. A request
 	// record names the index of the key that served it, which is the only sound way to credit
 	// traffic to a provider: CPA labels a family's keys by the family alone.
@@ -250,6 +259,7 @@ func configKeyProviderItems(spec providerConfigFamilySpec, entries []management.
 				DisableImageGeneration:  keyDisableImageGen,
 				Index:                   0,
 				APIKey:                  entry.APIKey,
+				AccountID:               strings.TrimSpace(entry.AccountID),
 				ProxyURL:                entry.ProxyURL,
 				Weight:                  entry.Weight,
 			})
@@ -279,6 +289,7 @@ func configKeyProviderItems(spec providerConfigFamilySpec, entries []management.
 			Name:                name,
 			Protocol:            spec.Protocol,
 			BaseURL:             entry.BaseURL,
+			KeyAccountIDs:       nonEmptyStrings(entry.AccountID),
 			Prefix:              entry.Prefix,
 			Priority:            entry.Priority,
 			DisableCooling:      disableCoolingVal,
@@ -333,6 +344,49 @@ func nonEmptyStrings(values ...string) []string {
 		}
 	}
 	return kept
+}
+
+func appendUniqueAccountIDs(dst []string, values ...string) []string {
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			continue
+		}
+		exists := false
+		for _, existing := range dst {
+			if existing == trimmed {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			dst = append(dst, trimmed)
+		}
+	}
+	return dst
+}
+
+// collectCompatKeyAccountIDs returns the distinct non-empty effective
+// account-ids across an openai-compatibility provider's keys (falling back to
+// the provider-level default when a key omits its own override, or when the
+// provider has no key entries yet).
+func collectCompatKeyAccountIDs(providerAccountID string, entries []management.APIKeyEntry, legacyCount int) []string {
+	defaultID := strings.TrimSpace(providerAccountID)
+	var ids []string
+	for _, entry := range entries {
+		effective := strings.TrimSpace(entry.AccountID)
+		if effective == "" {
+			effective = defaultID
+		}
+		ids = appendUniqueAccountIDs(ids, effective)
+	}
+	if legacyCount > 0 && defaultID != "" {
+		ids = appendUniqueAccountIDs(ids, defaultID)
+	}
+	if len(entries) == 0 && legacyCount == 0 && defaultID != "" {
+		ids = appendUniqueAccountIDs(ids, defaultID)
+	}
+	return ids
 }
 
 // revealedProviderKeyCount counts the distinct credential entries in a provider
@@ -509,6 +563,7 @@ func (h *Handler) groupProviderConnections(items []ProviderItemDTO, includeKeys 
 			connection.KeyEntries = append(connection.KeyEntries, key)
 		}
 		connection.AuthIndexes = append(connection.AuthIndexes, item.AuthIndexes...)
+		connection.KeyAccountIDs = appendUniqueAccountIDs(connection.KeyAccountIDs, item.KeyAccountIDs...)
 		connection.runtimeKeys = append(connection.runtimeKeys, item.runtimeKeys...)
 		connection.Disabled = connection.Disabled && item.Disabled
 		connection.ProxyConfigured = connection.ProxyConfigured || item.ProxyConfigured
@@ -577,7 +632,7 @@ func (h *Handler) attachProviderMembershipTokens(items []ProviderItemDTO) {
 		tokens := make([]string, len(items[i].runtimeKeys))
 		for k, rk := range items[i].runtimeKeys {
 			if items[i].Family == openAICompatibilityFamily {
-				tokens[k] = providerCompatMemberToken(cipher, items[i].UpstreamName, rk.liveAuthIndex, rk.apiKey, rk.proxyURL, rk.weight)
+				tokens[k] = providerCompatMemberToken(cipher, items[i].UpstreamName, rk.liveAuthIndex, rk.apiKey, rk.proxyURL, rk.weight, rk.accountID)
 			} else {
 				if ambiguousNativeScopes[items[i].Family][rk.memberScope] {
 					// Never issue a reusable confirmation token for visible siblings
@@ -767,6 +822,7 @@ func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, clien
 					authIndex:     k.AuthIndex,
 					liveAuthIndex: k.AuthIndex,
 					apiKey:        k.APIKey,
+					accountID:     k.AccountID,
 					proxyURL:      k.ProxyURL,
 					weight:        k.Weight,
 				})
@@ -775,6 +831,7 @@ func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, clien
 					EffectiveConnectionPool: providerPoolSettingsDTO(management.MergeConnectionPools(entry.ConnectionPool, k.ConnectionPool)),
 					Index:                   ki,
 					APIKey:                  k.APIKey,
+					AccountID:               strings.TrimSpace(k.AccountID),
 					ProxyURL:                k.ProxyURL,
 					Weight:                  k.Weight,
 				})
@@ -800,6 +857,8 @@ func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, clien
 				UpstreamName:    entry.Name,
 				Protocol:        "OpenAI Chat Completions",
 				BaseURL:         entry.BaseURL,
+				AccountID:       strings.TrimSpace(entry.AccountID),
+				KeyAccountIDs:   collectCompatKeyAccountIDs(entry.AccountID, entry.APIKeyEntries, len(entry.LegacyAPIKeys)),
 				Prefix:          entry.Prefix,
 				Priority:        entry.Priority,
 				DisableCooling:  entry.DisableCooling != nil && *entry.DisableCooling,

@@ -1,4 +1,5 @@
 import type { ProviderItem } from '../../../shared/types/providers';
+import type { FormKeyItem } from './apiConnectionModels';
 import { matchProviderFamily } from '../../../shared/types/providerFamilies';
 import { successRateTone } from '../../../shared/types/usageEventMetrics';
 import { aggregateProviders } from '../../dashboard/components/dashboardProvidersLogic';
@@ -90,6 +91,187 @@ export function apiConnectionHeaderCount(apiConnection: ProviderItem): number {
   return apiConnection.headers ? Object.keys(apiConnection.headers).length : 0;
 }
 
+/**
+ * Distinct non-empty effective `account-id` values configured on this connection's keys.
+ * Uses `key_entries` when revealed (falling back to the provider default on
+ * `openai-compatibility`), otherwise the server-supplied `key_account_ids` summary.
+ */
+export function apiConnectionAccountIDs(apiConnection: ProviderItem): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  const push = (raw?: string) => {
+    const trimmed = raw?.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    ordered.push(trimmed);
+  };
+  const defaultID = apiConnection.family === 'openai-compatibility' ? apiConnection.account_id : undefined;
+  if (apiConnection.key_entries?.length) {
+    for (const entry of apiConnection.key_entries) {
+      push(entry.account_id?.trim() || defaultID);
+    }
+  } else if (apiConnection.key_account_ids?.length) {
+    for (const id of apiConnection.key_account_ids) push(id);
+  }
+  if (ordered.length === 0) push(defaultID);
+  return ordered;
+}
+
+/**
+ * Per-key logical account lines for the key-count badge tooltip when any key carries an
+ * effective `account-id`. Returns `undefined` when no account ID is configured.
+ */
+export function apiConnectionKeyAccountItems(
+  apiConnection: ProviderItem,
+  keyLabel: (index: number) => string,
+  formatKeyAccount: (key: string, accountId: string) => string = (key, id) => `${key}: ${id}`,
+): string[] | undefined {
+  const defaultID = apiConnection.family === 'openai-compatibility' ? apiConnection.account_id?.trim() : '';
+  if (apiConnection.key_entries?.length) {
+    let hasAny = false;
+    const rows = apiConnection.key_entries.map((entry, idx) => {
+      const effective = entry.account_id?.trim() || defaultID || '';
+      if (effective) hasAny = true;
+      const label = keyLabel(idx + 1);
+      return effective ? formatKeyAccount(label, effective) : label;
+    });
+    return hasAny ? rows : undefined;
+  }
+  const summary = apiConnectionAccountIDs(apiConnection);
+  return summary.length > 0 ? summary : undefined;
+}
+
+/**
+ * Updates one key's `accountId` and explicit operator intent when the operator edits the field.
+ * Distinguishes unchanged, inherit, set, and clear so explicit clears survive protocol switches
+ * independently of the provider default.
+ */
+export function editKeyAccountId(
+  item: FormKeyItem,
+  nextValue: string,
+  currentFamily: string,
+): FormKeyItem {
+  const trimmed = nextValue.trim();
+  const stored = item.storedAccountId;
+  if (currentFamily === 'openai-compatibility') {
+    if (trimmed === '') {
+      const action = stored ? 'clear' : 'inherit';
+      return { ...item, accountId: nextValue, accountIdAction: action };
+    }
+    const action = stored !== undefined && trimmed === stored ? 'unchanged' : 'set';
+    return { ...item, accountId: nextValue, accountIdAction: action };
+  }
+  if (trimmed === '') {
+    const isFreshNativeBlank = stored === undefined && (item.accountIdAction ?? 'unchanged') === 'unchanged';
+    return { ...item, accountId: nextValue, accountIdAction: isFreshNativeBlank ? 'unchanged' : 'clear' };
+  }
+  const action = stored !== undefined && stored !== '' && trimmed === stored ? 'unchanged' : 'set';
+  return { ...item, accountId: nextValue, accountIdAction: action };
+}
+
+/**
+ * Transitions key drafts when the editor switches between `openai-compatibility` and a native
+ * protocol, preserving `unchanged`, `inherit`, `set`, and `clear` states across repeated switches.
+ */
+export function transitionKeysAccountIDForFamily(
+  keys: readonly FormKeyItem[],
+  previousFamily: string,
+  nextFamily: string,
+  providerDefaultAccountID: string,
+): FormKeyItem[] {
+  if (previousFamily === 'openai-compatibility' && nextFamily !== 'openai-compatibility') {
+    const inherited = providerDefaultAccountID.trim();
+    return keys.map((item) => {
+      const action = item.accountIdAction ?? 'unchanged';
+      if (action === 'clear') {
+        return { ...item, accountId: '', accountIdAction: 'clear' };
+      }
+      if (action === 'set' || (item.accountId || '').trim() !== '') {
+        return item;
+      }
+      return { ...item, accountId: inherited, accountIdAction: 'inherit' };
+    });
+  }
+  if (previousFamily !== 'openai-compatibility' && nextFamily === 'openai-compatibility') {
+    return keys.map((item) => {
+      const action = item.accountIdAction ?? 'unchanged';
+      if (action === 'inherit') {
+        return { ...item, accountId: '', accountIdAction: 'inherit' };
+      }
+      if (action === 'clear') {
+        return { ...item, accountId: '', accountIdAction: 'clear' };
+      }
+      return item;
+    });
+  }
+  return [...keys];
+}
+
+/**
+ * Computes the provider-level `account_id` edit for `openai-compatibility` saves and for
+ * compatibility -> native protocol moves where the operator changed the provider default before
+ * switching families. Returns `undefined` when untouched on an existing connection so unrelated
+ * saves cannot overwrite a concurrently updated label, and `""` when intentionally cleared.
+ */
+export function resolveProviderAccountIdEdit(options: {
+  draftAccountId: string;
+  targetFamily: string;
+  editingConnection: Pick<ProviderItem, 'family' | 'account_id'> | null;
+}): string | undefined {
+  const isSourceCompat = options.editingConnection?.family === 'openai-compatibility';
+  if (options.targetFamily !== 'openai-compatibility' && !isSourceCompat) return undefined;
+  const trimmed = options.draftAccountId.trim();
+  if (!options.editingConnection) {
+    return trimmed || undefined;
+  }
+  const initial = isSourceCompat ? (options.editingConnection.account_id || '').trim() : '';
+  return trimmed === initial ? undefined : trimmed;
+}
+
+/**
+ * Computes one key's `account_id` edit payload from its explicit `accountIdAction`:
+ * - `set`: sends trimmed non-empty value
+ * - `clear`: sends `""` on native targets (and on compatibility targets when clearing a stored override)
+ * - `inherit`: omits `account_id` so CPA's guarded snapshot applies the live override or default
+ * - `unchanged`: omits `account_id` on stored keys (and sends `""` only for brand-new keys added
+ *   directly on a native form during a compatibility -> native move)
+ */
+export function resolveKeyAccountIdEdit(
+  key: Pick<FormKeyItem, 'accountId' | 'storedAccountId' | 'accountIdAction'>,
+  options: {
+    isEditing: boolean;
+    targetFamily?: string;
+    isMovingFromCompatToNative: boolean;
+  },
+): string | undefined {
+  const trimmed = (key.accountId || '').trim();
+  const action = key.accountIdAction ?? 'unchanged';
+  const isTargetCompat = options.targetFamily === 'openai-compatibility' && !options.isMovingFromCompatToNative;
+
+  if (action === 'set') {
+    return trimmed;
+  }
+  if (action === 'clear') {
+    if (isTargetCompat) {
+      return key.storedAccountId ? '' : undefined;
+    }
+    return '';
+  }
+  if (action === 'inherit') {
+    return options.isEditing && (isTargetCompat || options.isMovingFromCompatToNative)
+      ? undefined
+      : (trimmed || undefined);
+  }
+  // action === 'unchanged'
+  if (!options.isEditing) {
+    return trimmed || undefined;
+  }
+  if (key.storedAccountId === undefined) {
+    return options.isMovingFromCompatToNative ? trimmed : (trimmed || undefined);
+  }
+  return trimmed === key.storedAccountId ? undefined : trimmed;
+}
+
 /** The family the protocol filter groups a row under: the registry's id when it resolves. */
 export function apiConnectionFamilyKey(apiConnection: ProviderItem): string {
   return matchProviderFamily(apiConnection.family, apiConnection.protocol)?.id ?? (apiConnection.family || apiConnection.protocol || '');
@@ -157,7 +339,7 @@ export function needsAttention(apiConnection: ProviderItem, isEnabled: boolean, 
   return kind === 'no-key' || kind === 'degraded';
 }
 
-/** Whether the search text names the row: its name, endpoint, prefix, id or one of its models. */
+/** Whether the search text names the row: its name, endpoint, prefix, account id, id or one of its models. */
 export function matchesApiConnectionSearch(apiConnection: ProviderItem, search: string): boolean {
   const needle = search.trim().toLowerCase();
   if (!needle) return true;
@@ -167,6 +349,8 @@ export function matchesApiConnectionSearch(apiConnection: ProviderItem, search: 
     apiConnection.id,
     apiConnection.base_url,
     apiConnection.prefix,
+    apiConnection.account_id,
+    ...apiConnectionAccountIDs(apiConnection),
     ...(apiConnection.model_entries?.flatMap((model) => [model.name, model.alias]) ?? []),
     ...(apiConnection.models ?? []),
   ];

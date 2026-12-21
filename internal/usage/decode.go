@@ -111,6 +111,7 @@ type Payload struct {
 	TTFTMS            *int64          `json:"ttft_ms"`
 	Source            string          `json:"source"`
 	AuthIndex         string          `json:"auth_index"`
+	AccountID         string          `json:"account_id,omitempty"`
 	ClientIP          *string         `json:"client_ip"`
 	ResolvedClientIP  *string         `json:"resolved_client_ip"`
 	XForwardedFor     *string         `json:"x_forwarded_for"`
@@ -239,6 +240,7 @@ type Event struct {
 	TimestampMS         int64
 	Source              string
 	AuthIndex           string
+	AccountID           string
 	Failed              bool
 	Generate            bool
 	Stream              *bool
@@ -324,6 +326,7 @@ func DecodeEventWithFingerprinter(raw string, instanceID string, observedAt time
 		TimestampMS:          timestamp.UnixMilli(),
 		Source:               security.FingerprintOrRedacted(fingerprinter, "usage-source", payload.Source),
 		AuthIndex:            boundedSafe(payload.AuthIndex, 256),
+		AccountID:            boundedSafe(payload.AccountID, 256),
 		Failed:               payload.Failed,
 		// Older CPA builds have no generate flag. Only a successful websocket
 		// executor call with no tokens at all counts as a warm-up.

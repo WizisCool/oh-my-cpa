@@ -2274,3 +2274,84 @@ func TestStoredOpenAICompatibilityGroupIgnoresPrecedingHiddenGroups(t *testing.T
 		t.Fatalf("OpenAICompatibilityChange lost preceding hidden group:\n got: %#v\nwant: %#v", change.Value, wantAll)
 	}
 }
+
+func TestAccountIDRoundTripAndIdentityInvariance(t *testing.T) {
+	t.Parallel()
+
+	t.Run("native_family_identity_scopes_ignore_account_id", func(t *testing.T) {
+		base := ConfigAPIKey{APIKey: "sk-same", BaseURL: "https://relay.test/v1", Prefix: "team"}
+		withAcctA := base
+		withAcctA.AccountID = "acct-alpha"
+		withAcctAPadded := base
+		withAcctAPadded.AccountID = "  acct-alpha  "
+		withAcctB := base
+		withAcctB.AccountID = "acct-beta"
+
+		for _, fam := range []ConfigKeyFamily{ConfigFamilyClaude, ConfigFamilyCodex, ConfigFamilyGemini, ConfigFamilyVertex, ConfigFamilyInteractions, ConfigFamilyMeta, ConfigFamilyXAI} {
+			if gotA, gotB := ConfigKeyIdentityScope(fam, withAcctA), ConfigKeyIdentityScope(fam, withAcctB); gotA != gotB || gotA != ConfigKeyIdentityScope(fam, base) {
+				t.Fatalf("%s ConfigKeyIdentityScope changed with account-id: base=%q a=%q b=%q", fam, ConfigKeyIdentityScope(fam, base), gotA, gotB)
+			}
+			if gotA, gotB := ConfigKeyReadbackScope(fam, withAcctA), ConfigKeyReadbackScope(fam, withAcctB); gotA != gotB || gotA != ConfigKeyReadbackScope(fam, base) {
+				t.Fatalf("%s ConfigKeyReadbackScope changed with account-id: base=%q a=%q b=%q", fam, ConfigKeyReadbackScope(fam, base), gotA, gotB)
+			}
+			if !ConfigKeysCollide(fam, withAcctA, withAcctB) {
+				t.Fatalf("%s ConfigKeysCollide returned false for keys differing only in account-id", fam)
+			}
+			// Member scope trims account-id and keeps distinct account-labeled sibling groups manageable.
+			if gotA, gotPadded := ConfigKeyMemberIdentityScope(fam, withAcctA), ConfigKeyMemberIdentityScope(fam, withAcctAPadded); gotA != gotPadded {
+				t.Fatalf("%s ConfigKeyMemberIdentityScope did not trim account-id: %q vs %q", fam, gotA, gotPadded)
+			}
+			if gotA, gotB := ConfigKeyMemberIdentityScope(fam, withAcctA), ConfigKeyMemberIdentityScope(fam, withAcctB); gotA == gotB {
+				t.Fatalf("%s ConfigKeyMemberIdentityScope collapsed distinct account-labeled siblings", fam)
+			}
+		}
+	})
+
+	t.Run("native_family_round_trips_per_key_account_id", func(t *testing.T) {
+		stored := `[{"name":"team","base-url":"https://relay.test/v1","keys":[{"api-key":"k1","account-id":"acct-one","auth_index":"a1"},{"api-key":"k2","auth_index":"a2"}]}]`
+		gateway := &groupsGateway{family: "claude", stored: stored}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyClaude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 2 || entries[0].AccountID != "acct-one" || entries[1].AccountID != "" {
+			t.Fatalf("entries account-ids = [%q, %q], want [\"acct-one\", \"\"]", entries[0].AccountID, entries[1].AccountID)
+		}
+		entries[1].AccountID = "acct-two"
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyClaude, entries); err != nil {
+			t.Fatal(err)
+		}
+		want := decodeGroups(t, `[{"name":"team","base-url":"https://relay.test/v1","keys":[{"api-key":"k1","account-id":"acct-one"},{"api-key":"k2","account-id":"acct-two"}]}]`)
+		if !reflect.DeepEqual(gateway.written, want) {
+			t.Fatalf("written = %#v\nwant %#v", gateway.written, want)
+		}
+	})
+
+	t.Run("openai_compatibility_round_trips_provider_default_and_key_override", func(t *testing.T) {
+		stored := `[{"name":"relay","base-url":"https://relay.test/v1","account-id":"org-default","keys":[{"api-key":"k1","auth_index":"o1"},{"api-key":"k2","account-id":"org-override","auth_index":"o2"}]}]`
+		gateway := &groupsGateway{family: "openai-compatibility", stored: stored}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableOpenAICompatibility(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].AccountID != "org-default" {
+			t.Fatalf("provider account-id = %+v", entries)
+		}
+		if entries[0].APIKeyEntries[0].AccountID != "" || entries[0].APIKeyEntries[1].AccountID != "org-override" {
+			t.Fatalf("key account-ids = %+v", entries[0].APIKeyEntries)
+		}
+		entries[0].AccountID = "org-renamed"
+		entries[0].APIKeyEntries[1].AccountID = ""
+		if err := client.UpdateOpenAICompatibility(context.Background(), entries); err != nil {
+			t.Fatal(err)
+		}
+		want := decodeGroups(t, `[{"name":"relay","base-url":"https://relay.test/v1","account-id":"org-renamed","keys":[{"api-key":"k1"},{"api-key":"k2"}]}]`)
+		if !reflect.DeepEqual(gateway.written, want) {
+			t.Fatalf("written = %#v\nwant %#v", gateway.written, want)
+		}
+	})
+}

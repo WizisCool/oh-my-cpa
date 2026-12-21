@@ -42,6 +42,8 @@ export interface UsageEvent {
   executor_type?: string;
   auth_type?: string;
   auth_index?: string;
+  /** Optional operator-configured API-key `account-id` propagated by CPA v8.1.34+. */
+  account_id?: string;
   api_group_key?: string;
   api_group_label?: string;
   /** Display mask of the caller key (sk-12345••••••••7890). Empty for records
@@ -189,6 +191,7 @@ export interface UsageFacets {
   providers: UsageFacetValue[];
   api_group_keys: UsageFacetValue[];
   auth_indexes: UsageFacetValue[];
+  account_ids: UsageFacetValue[];
   sources: UsageFacetValue[];
   executors: UsageFacetValue[];
   /** Closed vocabularies CPA reports, which is what a dropdown is for. Endpoint
@@ -206,6 +209,7 @@ export const USAGE_FACET_KEYS = [
   'providers',
   'api_group_keys',
   'auth_indexes',
+  'account_ids',
   'sources',
   'executors',
   'model_aliases',
@@ -337,6 +341,7 @@ export const USAGE_MULTI_FILTER_KEYS = [
   'model_alias',
   'provider',
   'auth_index',
+  'account_id',
   'source',
   'api_key',
   'executor',
@@ -393,16 +398,22 @@ export function formatUsageRegex(field: UsageRegexField, pattern: string): strin
   return pattern ? `${field}:${pattern}` : '';
 }
 
+const utf8Encoder = new TextEncoder();
+
+export function utf8ByteLength(value: string): number {
+  return utf8Encoder.encode(value).length;
+}
+
 /**
  * Why a pattern cannot be sent, as a translation key, or undefined when it can.
  *
  * The server matches with RE2, which this cannot reproduce: JavaScript's engine
  * accepts lookaround RE2 refuses and refuses inline flags RE2 accepts. So only
- * what is certain is reported here - the length, and the two constructs RE2 has
+ * what is certain is reported here - the UTF-8 byte length, and the two constructs RE2 has
  * no form of - and the server stays the authority on everything else.
  */
 export function usageRegexProblem(pattern: string): MessageKey | undefined {
-  if (pattern.length > USAGE_REGEX_MAX_LENGTH) return 'events.regex_too_long';
+  if (utf8ByteLength(pattern) > USAGE_REGEX_MAX_LENGTH) return 'events.regex_too_long';
   if (/\(\?<?[=!]|\\[1-9]/.test(pattern)) return 'events.regex_unsupported';
   return undefined;
 }

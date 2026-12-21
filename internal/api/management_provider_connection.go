@@ -254,15 +254,40 @@ func providerCompatStoredKeyFingerprint(cipher security.Fingerprinter, upstreamN
 	return fp
 }
 
+// providerCompatUnindexedMemberToken hashes an unindexed OpenAI-compatible
+// credential's identity plus its trimmed account-id (when non-empty) so
+// unindexed sibling keys that differ only by account-id receive distinct
+// membership confirmation tokens while leaving credential fingerprints unchanged.
+func providerCompatUnindexedMemberToken(cipher security.Fingerprinter, upstreamName, apiKey, proxyURL string, weight *int, accountID string) string {
+	trimmedAccount := strings.TrimSpace(accountID)
+	if trimmedAccount == "" {
+		return providerCompatStoredKeyFingerprint(cipher, upstreamName, apiKey, proxyURL, weight)
+	}
+	trimmedKey := strings.TrimSpace(apiKey)
+	if cipher == nil || trimmedKey == "" {
+		return ""
+	}
+	weightPart := ""
+	if weight != nil {
+		weightPart = strconv.Itoa(*weight)
+	}
+	scope := strings.ToLower(strings.TrimSpace(upstreamName)) + "\x00" + trimmedKey + "\x00" + strings.TrimSpace(proxyURL) + "\x00" + weightPart + "\x00account:" + trimmedAccount
+	fp, err := security.Fingerprint(cipher, "provider-compat-member-identity", scope)
+	if err != nil || !strings.HasPrefix(fp, "hmac:") {
+		return ""
+	}
+	return fp
+}
+
 // providerCompatMemberToken derives one secret-free membership identity token
 // for an OpenAI-compatible credential: CPA's live runtime auth_index when
-// present, or providerCompatStoredKeyFingerprint when CPA omits a live index
+// present, or providerCompatUnindexedMemberToken when CPA omits a live index
 // (e.g. a disabled OpenAI-compatible provider).
-func providerCompatMemberToken(cipher security.Fingerprinter, upstreamName, liveAuthIndex, apiKey, proxyURL string, weight *int) string {
+func providerCompatMemberToken(cipher security.Fingerprinter, upstreamName, liveAuthIndex, apiKey, proxyURL string, weight *int, accountID string) string {
 	if trimmed := strings.TrimSpace(liveAuthIndex); trimmed != "" {
 		return trimmed
 	}
-	return providerCompatStoredKeyFingerprint(cipher, upstreamName, apiKey, proxyURL, weight)
+	return providerCompatUnindexedMemberToken(cipher, upstreamName, apiKey, proxyURL, weight, accountID)
 }
 
 func providerEndpointFingerprint(cipher security.Fingerprinter, family management.ConfigKeyFamily, baseURL string) string {
@@ -830,10 +855,10 @@ func (h *Handler) openAICompatMemberTokens(entry management.OpenAICompatibility)
 	}
 	tokens := make([]string, 0, len(entry.APIKeyEntries)+len(entry.LegacyAPIKeys))
 	for _, key := range entry.APIKeyEntries {
-		tokens = append(tokens, providerCompatMemberToken(cipher, entry.Name, key.AuthIndex, key.APIKey, key.ProxyURL, key.Weight))
+		tokens = append(tokens, providerCompatMemberToken(cipher, entry.Name, key.AuthIndex, key.APIKey, key.ProxyURL, key.Weight, key.AccountID))
 	}
 	for _, key := range entry.LegacyAPIKeys {
-		tokens = append(tokens, providerCompatMemberToken(cipher, entry.Name, "", key, "", nil))
+		tokens = append(tokens, providerCompatMemberToken(cipher, entry.Name, "", key, "", nil, ""))
 	}
 	return tokens
 }
@@ -2766,6 +2791,7 @@ func buildNewConfigKeyGroup(
 		seen[apiKey] = true
 
 		rawKey := map[string]any{"api-key": apiKey}
+		updateRawKeyAccountID(rawKey, "", item.AccountID, true)
 		updateRawKeyProxyURL(rawKey, "", item.ProxyURL, true)
 		if item.Weight != nil {
 			rawKey["weight"] = *item.Weight
@@ -2875,6 +2901,7 @@ func editStoredConfigKeyGroup(
 	}
 
 	groupProxy, _ := rawGroup["proxy-url"].(string)
+	groupAccountID, _ := rawGroup["account-id"].(string)
 	allDisabled := len(liveGroup) > 0
 	for _, key := range liveGroup {
 		allDisabled = allDisabled && management.IsExcludedAll(key.ExcludedModels)
@@ -2883,6 +2910,7 @@ func editStoredConfigKeyGroup(
 	positions := make(map[int]int, len(liveGroup))
 	rawKeys := make([]map[string]any, 0, max(len(req.Keys), len(liveGroup)))
 	secretRotated := false
+	secretlessAccountRelabeled := false
 
 	if len(req.Keys) == 0 {
 		// Metadata/settings-only save: retain every stored key verbatim.
@@ -2969,6 +2997,11 @@ func editStoredConfigKeyGroup(
 				// source-position accounting.
 				rawKey["api-key"] = ""
 			}
+			if !isNewKey && submittedKey == "" && item.AccountID != nil &&
+				strings.TrimSpace(*item.AccountID) != strings.TrimSpace(liveGroup[source].AccountID) {
+				secretlessAccountRelabeled = true
+			}
+			updateRawKeyAccountID(rawKey, groupAccountID, item.AccountID, isNewKey)
 			updateRawKeyProxyURL(rawKey, groupProxy, item.ProxyURL, isNewKey)
 			if item.Weight != nil {
 				rawKey["weight"] = *item.Weight
@@ -3012,7 +3045,7 @@ func editStoredConfigKeyGroup(
 		}
 		effectiveEntries = append(effectiveEntries, effective)
 	}
-	requiresConfirmation := len(positions) < len(liveGroup) || secretRotated
+	requiresConfirmation := len(positions) < len(liveGroup) || secretRotated || secretlessAccountRelabeled
 	return nextGroup, effectiveEntries, positions, requiresConfirmation, nil
 }
 
@@ -3317,6 +3350,53 @@ func updateRawKeyProxyURL(rawKey map[string]any, groupProxy, submittedProxy stri
 		delete(rawKey, "proxy-url")
 	default:
 		rawKey["proxy-url"] = submitted
+	}
+}
+
+// updateRawKeyAccountID applies a trimmed per-key account-id edit on native
+// config API-key groups. Leaving submitted nil preserves any stored value.
+func updateRawKeyAccountID(rawKey map[string]any, groupAccountID string, submitted *string, isNewKey bool) {
+	if submitted == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(*submitted)
+	ga := strings.TrimSpace(groupAccountID)
+	if isNewKey {
+		if trimmed == "" {
+			if ga == "" {
+				delete(rawKey, "account-id")
+			} else {
+				rawKey["account-id"] = ""
+			}
+			return
+		}
+		if ga != "" && trimmed == ga {
+			delete(rawKey, "account-id")
+		} else {
+			rawKey["account-id"] = trimmed
+		}
+		return
+	}
+	rawVal, hasOwn := rawKey["account-id"]
+	effective := ga
+	if hasOwn && rawVal != nil {
+		own, _ := rawVal.(string)
+		effective = strings.TrimSpace(own)
+	}
+	if trimmed == effective {
+		return
+	}
+	switch {
+	case trimmed == "":
+		if ga == "" {
+			delete(rawKey, "account-id")
+		} else {
+			rawKey["account-id"] = ""
+		}
+	case ga != "" && trimmed == ga:
+		delete(rawKey, "account-id")
+	default:
+		rawKey["account-id"] = trimmed
 	}
 }
 

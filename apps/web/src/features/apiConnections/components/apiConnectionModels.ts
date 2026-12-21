@@ -20,6 +20,15 @@ export interface ApiConnectionListData {
   total: number;
 }
 
+/**
+ * Explicit operator intent for one key's `account-id` across protocol switches and saves:
+ * - `unchanged`: still matches the value loaded from CPA (or blank on a new native key)
+ * - `inherit`: inherits the `openai-compatibility` provider default (omitted on save)
+ * - `set`: operator explicitly entered a non-empty value
+ * - `clear`: operator explicitly cleared the key's account ID (preserved across family switches)
+ */
+export type FormKeyAccountIdAction = 'unchanged' | 'inherit' | 'set' | 'clear';
+
 /** One credential row in the editor's key list. */
 export interface FormKeyItem {
   connectionPool?: ConnectionPoolDraft;
@@ -30,6 +39,11 @@ export interface FormKeyItem {
   storedIndex?: number;
   id: string;
   apiKey?: string;
+  accountId?: string;
+  /** The trimmed `account-id` stored on this key when the editor opened; undefined for newly added keys. */
+  storedAccountId?: string;
+  /** Explicit operator intent for `accountId` across edits and protocol switches. */
+  accountIdAction?: FormKeyAccountIdAction;
   proxyUrl?: string;
   weight?: number;
   isChanging?: boolean;

@@ -33,9 +33,11 @@ import type { TrafficGrid } from '../../dashboard/components/dashboardProvidersL
 import styles from './ApiConnectionTable.module.css';
 import type { useApiConnectionManagement } from './useApiConnectionManagement';
 import {
+  apiConnectionAccountIDs,
   apiConnectionCallPoints,
   apiConnectionHeaderCount,
   apiConnectionHealth,
+  apiConnectionKeyAccountItems,
   apiConnectionKeyCount,
   type ApiConnectionTraffic,
 } from './apiConnectionOverview';
@@ -265,6 +267,7 @@ export function ApiConnectionTable({
         // in a column of its own because most rows have none, and a column of "none" was the
         // widest empty space on the page.
         const upstreamName = record.upstream_name && record.upstream_name !== record.name ? record.upstream_name : '';
+        const accountIDs = apiConnectionAccountIDs(record);
         const isEnabled = resolveEnabled(record);
         const officialProvider = recognizeOfficialProvider(record.base_url);
         const balanceItem = isEnabled && officialProvider?.supportsBalance
@@ -273,7 +276,7 @@ export function ApiConnectionTable({
         const pinnedKeyIndex = balanceKeyPins?.[record.id];
         const balanceSummary = summarizeApiConnectionBalanceBadge(balanceItem, t, pinnedKeyIndex);
         const isRefreshingBalance = Boolean(refreshingBalanceIds?.has(record.id));
-        const hasFacts = Boolean(record.priority) || Boolean(record.prefix) || Boolean(upstreamName) || Boolean(balanceItem && balanceSummary);
+        const hasFacts = Boolean(record.priority) || Boolean(record.prefix) || accountIDs.length > 0 || Boolean(upstreamName) || Boolean(balanceItem && balanceSummary);
         return (
           <div className={styles['api-connection-identity']}>
             {!isPhone && <RowContextHandle name={record.name} />}
@@ -365,6 +368,31 @@ export function ApiConnectionTable({
                     </span>
                   </Tooltip>
                 </ApiConnectionTagPresence>
+                <ApiConnectionTagPresence
+                  isVisible={accountIDs.length > 0}
+                  revision={tagMotionRevision(record.id)}
+                  className={styles['account-presence']}
+                >
+                  <Tooltip
+                    title={accountIDs.length === 1 ? t('pro.account_id_tip', { ids: accountIDs[0] }) : undefined}
+                    card={accountIDs.length > 1 ? {
+                      heading: t('pro.field_account_id'),
+                      rows: accountIDs.map((id) => ({ value: id, isMono: true })),
+                    } : undefined}
+                  >
+                    <Tag
+                      size="small"
+                      className={styles['account-chip']}
+                      data-testid="api-connection-account-id"
+                      aria-label={t('pro.account_id_tip', { ids: accountIDs.join(', ') })}
+                    >
+                      <span className={cn(styles['account-chip-text'], 'glyph-label is-clipped')}>{accountIDs[0]}</span>
+                      {accountIDs.length > 1 && (
+                        <span className={styles['account-chip-more']}>+{accountIDs.length - 1}</span>
+                      )}
+                    </Tag>
+                  </Tooltip>
+                </ApiConnectionTagPresence>
                 {upstreamName && <span className={styles['api-connection-meta-text']}>{upstreamName}</span>}
               </div>
             </ApiConnectionIdentityText>
@@ -450,6 +478,13 @@ export function ApiConnectionTable({
         // a client requests; the request model follows it, because that is what the alias maps onto.
         const callPoints = apiConnectionCallPoints(record);
         const keyCount = apiConnectionKeyCount(record);
+        const keyAccountItems = keyCount > 0
+          ? apiConnectionKeyAccountItems(
+              record,
+              (n) => t('pro.key_label', { n }),
+              (key, id) => t('pro.key_account_item', { key, id }),
+            )
+          : undefined;
         const headerCount = apiConnectionHeaderCount(record);
         const callPointNames = callPoints.map(({ name, upstream }) => (upstream ? `${name} ← ${upstream}` : name));
         return (
@@ -462,6 +497,7 @@ export function ApiConnectionTable({
             <GlyphBadge
               glyph={<KeyOutlined />}
               label={t('pro.key_count_pill', { n: keyCount })}
+              items={keyAccountItems}
               hint={keyCount === 0 ? t('pro.key_missing_hint') : undefined}
               tone={keyCount === 0 ? 'warn' : undefined}
             >
@@ -572,6 +608,7 @@ export function ApiConnectionTable({
     const row = traffic?.get(record.id);
     const family = matchProviderFamily(record.family, record.protocol);
     const host = endpointHost(record.base_url);
+    const accountIDs = apiConnectionAccountIDs(record);
     const website = safeExternalURL(record.website);
     const tone = successRateTone(row?.successRate);
     const isLowRate = row !== undefined && row.total > 0 && (tone === 'warn' || tone === 'danger');
@@ -616,6 +653,12 @@ export function ApiConnectionTable({
           />
           <ApiConnectionTagPresence isVisible={Boolean(record.prefix)} revision={tagMotionRevision(record.id)}>
             <span className={styles['prefix-chip']}><span className={cn(styles['prefix-chip-text'], 'glyph-label is-clipped')}>{record.prefix}</span></span>
+          </ApiConnectionTagPresence>
+          <ApiConnectionTagPresence isVisible={accountIDs.length > 0} revision={tagMotionRevision(record.id)} className={styles['account-presence']}>
+            <Tag size="small" className={styles['account-chip']}>
+              <span className={cn(styles['account-chip-text'], 'glyph-label is-clipped')}>{accountIDs[0]}</span>
+              {accountIDs.length > 1 && <span className={styles['account-chip-more']}>+{accountIDs.length - 1}</span>}
+            </Tag>
           </ApiConnectionTagPresence>
         </span>
         <span className={styles['phone-card-route']}>
