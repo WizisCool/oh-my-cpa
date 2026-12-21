@@ -3141,7 +3141,10 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		}
 		var dupTok string
 		for _, item := range dupList.Providers {
-			if item.ID == "claude-0" && len(item.MembershipTokens) == 1 {
+			if item.ID == "claude-0" || item.ID == "claude-1" {
+				if len(item.MembershipTokens) != 1 || item.MembershipTokens[0] != "" {
+					t.Fatalf("identical visible sibling %s must not receive a reusable membership token, got %#v", item.ID, item.MembershipTokens)
+				}
 				dupTok = item.MembershipTokens[0]
 			}
 		}
@@ -3159,8 +3162,99 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 				t.Fatalf("%s = %d %s, want 409 %s", check.name, resp.StatusCode, body, providerStaleIdentityCode)
 			}
 		}
+		// Even after one sibling is disambiguated and reordered, the pre-edit empty token still cannot delete the other sibling.
+		dupClaude.state.mu.Lock()
+		dupClaude.state.storedGroups["claude"] = []map[string]any{
+			{"name": "claude-dup-b", "base-url": "https://api.anthropic.com", "keys": []any{map[string]any{"api-key": "sk-ant-dup", "auth_index": "shared-dup"}}},
+			{"name": "claude-dup-a", "base-url": "https://api.anthropic.com", "priority": 7, "keys": []any{map[string]any{"api-key": "sk-ant-dup", "auth_index": "shared-dup"}}},
+		}
+		dupClaude.state.claudeProviders = flattenGroups("claude", dupClaude.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "sk-ant-dup", "auth-index": "shared-dup"},
+		})
+		dupClaude.state.mu.Unlock()
+		resp, body = doJSON(t, dupClaude.client, http.MethodDelete, dupClaude.baseURL+providersEndpoint+"/claude-0?connection=true&expected_auth_index=shared-dup&expected_auth_indexes="+dupTok, "")
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("stale pre-disambiguation token delete = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
 		if after := countProviderWrites(dupClaude.state); after != dupWritesBefore {
 			t.Fatalf("refused indistinguishable sibling mutations wrote to CPA: before=%d after=%d", dupWritesBefore, after)
+		}
+
+		// 5. Two visible Claude siblings identical except enabled vs disabled: disabling the
+		// active sibling would make both indistinguishable and lock out re-enable, so both
+		// connection-mode and flat (sync + StateCoordinator) status toggles refuse with 409.
+		toggleTwin := newProviderTestFixture(t)
+		toggleTwin.state.mu.Lock()
+		toggleTwin.state.storedGroups = map[string][]map[string]any{
+			"claude": {
+				{"name": "claude-active", "base-url": "https://api.anthropic.com", "keys": []any{map[string]any{"api-key": "sk-ant-tog", "auth_index": "shared-tog"}}},
+				{"name": "claude-disabled", "base-url": "https://api.anthropic.com", "excluded-models": []any{"*"}, "keys": []any{map[string]any{"api-key": "sk-ant-tog", "auth_index": "shared-tog"}}},
+			},
+		}
+		toggleTwin.state.claudeProviders = flattenGroups("claude", toggleTwin.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "sk-ant-tog", "auth-index": "shared-tog"},
+		})
+		toggleTwin.state.mu.Unlock()
+		resp, body = getJSON(t, toggleTwin.client, toggleTwin.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET toggleTwin connections = %d %s", resp.StatusCode, body)
+		}
+		var togList ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &togList); err != nil {
+			t.Fatal(err)
+		}
+		var activeTok string
+		for _, item := range togList.Providers {
+			if item.ID == "claude-0" && len(item.MembershipTokens) == 1 {
+				activeTok = item.MembershipTokens[0]
+			}
+		}
+		if !strings.HasPrefix(activeTok, "hmac:") {
+			t.Fatalf("expected hmac token for enabled claude-0 sibling, got %q", activeTok)
+		}
+		togWritesBefore := countProviderWrites(toggleTwin.state)
+		for _, path := range []string{providersEndpoint + "/status?connection=true", providersEndpoint + "/status"} {
+			resp, body = doJSON(t, toggleTwin.client, http.MethodPatch, toggleTwin.baseURL+path,
+				fmt.Sprintf(`{"family":"claude","index":0,"disabled":true,"expected_auth_index":"shared-tog","expected_auth_indexes":[%q]}`, activeTok))
+			if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+				t.Fatalf("disable creating indistinguishable twin (%s) = %d %s, want 409 %s", path, resp.StatusCode, body, providerStaleIdentityCode)
+			}
+		}
+		// Same refusal under StateCoordinator optimistic toggle path.
+		if err := toggleTwin.handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+			DebounceWindow:  5 * time.Millisecond,
+			MaxBatchWait:    20 * time.Millisecond,
+			RefreshInterval: time.Hour,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { toggleTwin.handler.CloseStateCoordinator(context.Background()) })
+		resp, body = doJSON(t, toggleTwin.client, http.MethodPatch, toggleTwin.baseURL+providersEndpoint+"/status",
+			fmt.Sprintf(`{"family":"claude","index":0,"disabled":true,"expected_auth_index":"shared-tog","expected_auth_indexes":[%q]}`, activeTok))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("coordinator disable creating indistinguishable twin = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		if after := countProviderWrites(toggleTwin.state); after != togWritesBefore {
+			t.Fatalf("refused twin-creating toggles wrote to CPA: before=%d after=%d", togWritesBefore, after)
+		}
+
+		// 6. Deferred coordinator familyToggleTarget must NOT match a surviving Claude sibling
+		// sharing (APIKey, BaseURL, Prefix) when its priority/models differ after deletion.
+		p1, p5 := 1, 5
+		prevEntries := []management.ConfigAPIKey{
+			{AuthIndex: "auth-a", APIKey: "sk-ant-same", BaseURL: "https://api.anthropic.com", Priority: &p1, Models: []management.ModelAlias{{Name: "claude-sonnet-4"}}},
+			{AuthIndex: "auth-b", APIKey: "sk-ant-same", BaseURL: "https://api.anthropic.com", Priority: &p5, Models: []management.ModelAlias{{Name: "claude-opus-4"}}},
+		}
+		survivingOnlyB := []management.ConfigAPIKey{prevEntries[1]}
+		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, prevEntries, survivingOnlyB, "auth:auth-a"); ok {
+			t.Fatalf("familyToggleTarget matched surviving sibling at index %d instead of refusing deleted target", idx)
+		}
+		// Matching the surviving sibling itself still succeeds even if its auth_index regenerated or disabled marker changed.
+		survivingBReindexed := []management.ConfigAPIKey{prevEntries[1].Clone()}
+		survivingBReindexed[0].AuthIndex = "auth-b-new"
+		survivingBReindexed[0].ExcludedModels = []string{"*"}
+		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, prevEntries, survivingBReindexed, "auth:auth-b"); !ok || idx != 0 {
+			t.Fatalf("familyToggleTarget failed to follow surviving sibling across reindex: idx=%d ok=%v", idx, ok)
 		}
 	})
 

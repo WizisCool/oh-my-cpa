@@ -713,6 +713,13 @@ func (h *Handler) updateConfigKeyConnection(
 		if err := verifyConfigProviderKeys(spec.Family, others, builtEntries, -1); err != nil {
 			return nil, err
 		}
+		if hasIndistinguishableVisibleSibling(spec.Family, builtEntries, others) {
+			return nil, newProviderWriteErrorWithCode(
+				http.StatusConflict,
+				"this change would make two visible connections in this family identical; disambiguate them before saving",
+				providerStaleIdentityCode,
+			)
+		}
 		if management.GroupWouldRevealHiddenDuplicateTwin(spec.Family, liveGroup, builtEntries) {
 			return nil, providerConnectionError(management.ErrProviderHiddenDuplicateConflict)
 		}

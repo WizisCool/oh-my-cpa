@@ -68,10 +68,13 @@ type ProviderItemDTO struct {
 	AuthIndexes []string `json:"auth_indexes,omitempty"`
 	// MembershipTokens carries one secret-free write-precondition identity per
 	// stored credential in order: the key's live CPA runtime auth_index when
-	// present and unique within its family, or its keyed-HMAC identity
-	// fingerprint when CPA omits a live index or assigns the same runtime
-	// auth_index to multiple sibling credentials. Never populated with archived
-	// auth_indexes or plaintext secrets.
+	// present and unique within its family, its keyed-HMAC identity fingerprint
+	// when CPA omits a live index or assigns the same runtime auth_index to
+	// multiple sibling credentials, or an empty string in that credential's
+	// position when the credential cannot provide an unambiguous write
+	// confirmation (e.g. identical visible siblings or unavailable
+	// fingerprinting). Never populated with archived auth_indexes or plaintext
+	// secrets.
 	MembershipTokens []string `json:"membership_tokens,omitempty"`
 	// ConnectionMemberIDs lists every runtime positional ID that belongs to this
 	// CPA configuration group when queried with connection=true.
@@ -515,6 +518,8 @@ func groupProviderConnections(items []ProviderItemDTO, includeKeys bool, cipher 
 
 func attachProviderMembershipTokens(items []ProviderItemDTO, cipher security.Fingerprinter) {
 	nativeAuthIndexCounts := make(map[string]map[string]int)
+	nativeScopeOwner := make(map[string]map[string]int)
+	ambiguousNativeScopes := make(map[string]map[string]bool)
 	for i := range items {
 		if items[i].Family == openAICompatibilityFamily {
 			continue
@@ -524,9 +529,25 @@ func attachProviderMembershipTokens(items []ProviderItemDTO, cipher security.Fin
 			counts = make(map[string]int)
 			nativeAuthIndexCounts[items[i].Family] = counts
 		}
+		owners := nativeScopeOwner[items[i].Family]
+		if owners == nil {
+			owners = make(map[string]int)
+			nativeScopeOwner[items[i].Family] = owners
+		}
 		for _, rk := range items[i].runtimeKeys {
 			if idx := strings.TrimSpace(rk.liveAuthIndex); idx != "" {
 				counts[idx]++
+			}
+			if rk.memberScope == "" {
+				continue
+			}
+			if firstOwner, seen := owners[rk.memberScope]; !seen {
+				owners[rk.memberScope] = i
+			} else if firstOwner != i {
+				if ambiguousNativeScopes[items[i].Family] == nil {
+					ambiguousNativeScopes[items[i].Family] = make(map[string]bool)
+				}
+				ambiguousNativeScopes[items[i].Family][rk.memberScope] = true
 			}
 		}
 	}
@@ -539,6 +560,14 @@ func attachProviderMembershipTokens(items []ProviderItemDTO, cipher security.Fin
 			if items[i].Family == openAICompatibilityFamily {
 				tokens[k] = providerCompatMemberToken(cipher, items[i].UpstreamName, rk.liveAuthIndex, rk.apiKey, rk.proxyURL, rk.weight)
 			} else {
+				if ambiguousNativeScopes[items[i].Family][rk.memberScope] {
+					// Never issue a reusable confirmation token for visible siblings
+					// whose complete member scope is currently identical; even if one
+					// sibling is later edited and reordered, a stale pre-edit capture
+					// must not authorize deleting or mutating the other.
+					tokens[k] = ""
+					continue
+				}
 				idx := strings.TrimSpace(rk.liveAuthIndex)
 				disambiguateShared := idx != "" && nativeAuthIndexCounts[items[i].Family][idx] > 1
 				tokens[k] = providerNativeScopedMemberToken(cipher, management.ConfigKeyFamily(items[i].Family), idx, rk.memberScope, disambiguateShared)

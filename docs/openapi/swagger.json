@@ -19035,7 +19035,7 @@
           }
         },
         "membership_tokens": {
-          "description": "MembershipTokens carries one secret-free write-precondition identity per\nstored credential in order: the key's live CPA runtime auth_index when\npresent and unique within its family, or its keyed-HMAC identity\nfingerprint when CPA omits a live index or assigns the same runtime\nauth_index to multiple sibling credentials. Never populated with archived\nauth_indexes or plaintext secrets.",
+          "description": "MembershipTokens carries one secret-free write-precondition identity per\nstored credential in order: the key's live CPA runtime auth_index when\npresent and unique within its family, its keyed-HMAC identity fingerprint\nwhen CPA omits a live index or assigns the same runtime auth_index to\nmultiple sibling credentials, or an empty string in that credential's\nposition when the credential cannot provide an unambiguous write\nconfirmation (e.g. identical visible siblings or unavailable\nfingerprinting). Never populated with archived auth_indexes or plaintext\nsecrets.",
           "type": "array",
           "items": {
             "type": "string"

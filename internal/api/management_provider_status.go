@@ -181,6 +181,17 @@ func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Cl
 				if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
 					return nil, err
 				}
+				toggled := management.CloneConfigAPIKeys(liveGroup)
+				for i := range toggled {
+					toggled[i].ExcludedModels = management.SetExcludedAll(toggled[i].ExcludedModels, req.Disabled)
+				}
+				if hasIndistinguishableVisibleSibling(spec.Family, toggled, others) {
+					return nil, newProviderWriteErrorWithCode(
+						http.StatusConflict,
+						"this status change would make two visible connections in this family identical; disambiguate them before toggling",
+						providerStaleIdentityCode,
+					)
+				}
 				management.ApplyGroupDisabledState(&storedGroup, req.Disabled)
 				return &storedGroup, nil
 			}, nil, nil)
@@ -222,16 +233,41 @@ func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Cl
 	}
 }
 
+// hasIndistinguishableVisibleSibling reports whether any credential in
+// candidates shares an identical ConfigKeyMemberIdentityScope with another
+// visible credential in others.
+func hasIndistinguishableVisibleSibling(family management.ConfigKeyFamily, candidates, others []management.ConfigAPIKey) bool {
+	if len(candidates) == 0 || len(others) == 0 {
+		return false
+	}
+	otherScopes := make(map[string]struct{}, len(others))
+	for _, entry := range others {
+		if scope := management.ConfigKeyMemberIdentityScope(family, entry); scope != "" {
+			otherScopes[scope] = struct{}{}
+		}
+	}
+	for _, entry := range candidates {
+		if scope := management.ConfigKeyMemberIdentityScope(family, entry); scope != "" {
+			if _, dup := otherScopes[scope]; dup {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // verifyFlatNativeStatusIdentity guards single-credential (non-connection)
 // status toggles for native config API-key families. When the targeted entry
 // shares its runtime auth_index or toggle selector with another sibling in the
 // same family, raw expected_auth_index alone is ambiguous after sibling
 // reorders, so full routing-bound expected_auth_indexes confirmation is
-// required.
+// required. It also refuses toggles that would leave two visible siblings with
+// identical member scopes, which would make subsequent reversals ambiguous.
 func (h *Handler) verifyFlatNativeStatusIdentity(
 	family management.ConfigKeyFamily,
 	entries []management.ConfigAPIKey,
 	index int,
+	disabled bool,
 	expectedAuthIndex string,
 	expectedAuthIndexes []string,
 ) error {
@@ -249,7 +285,19 @@ func (h *Handler) verifyFlatNativeStatusIdentity(
 			}
 		}
 	}
-	return verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, expectedAuthIndex, expectedAuthIndexes, requireFullList)
+	if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, expectedAuthIndex, expectedAuthIndexes, requireFullList); err != nil {
+		return err
+	}
+	candidate := entries[index].Clone()
+	candidate.ExcludedModels = management.SetExcludedAll(candidate.ExcludedModels, disabled)
+	if hasIndistinguishableVisibleSibling(family, []management.ConfigAPIKey{candidate}, others) {
+		return newProviderWriteErrorWithCode(
+			http.StatusConflict,
+			"this status change would make two visible connections in this family identical; disambiguate them before toggling",
+			providerStaleIdentityCode,
+		)
+	}
+	return nil
 }
 
 // writeConfigKeyProviderStatus flips one config API-key credential's enable state.
@@ -275,7 +323,7 @@ func (h *Handler) writeConfigKeyProviderStatus(ctx context.Context, client *mana
 			if req.Index >= len(*list) {
 				return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 			}
-			if err := h.verifyFlatNativeStatusIdentity(spec.Family, *list, req.Index, req.ExpectedAuthIndex, req.ExpectedAuthIndexes); err != nil {
+			if err := h.verifyFlatNativeStatusIdentity(spec.Family, *list, req.Index, req.Disabled, req.ExpectedAuthIndex, req.ExpectedAuthIndexes); err != nil {
 				return err
 			}
 			(*list)[req.Index].ExcludedModels = management.SetExcludedAll((*list)[req.Index].ExcludedModels, req.Disabled)
@@ -302,20 +350,26 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			if req.Index >= len(entries) {
 				return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 			}
-			if err := h.verifyFlatNativeStatusIdentity(spec.Family, entries, req.Index, req.ExpectedAuthIndex, req.ExpectedAuthIndexes); err != nil {
+			if err := h.verifyFlatNativeStatusIdentity(spec.Family, entries, req.Index, req.Disabled, req.ExpectedAuthIndex, req.ExpectedAuthIndexes); err != nil {
 				return err
 			}
 			selector := familyToggleSelector(req.Index, entries[req.Index].AuthIndex, entries[req.Index].APIKey)
+			targetScope := familyToggleMemberScope(spec.Family, entries[req.Index])
 			sameSelectorCount := 0
+			sameScopeCount := 0
 			for idx := range entries {
 				if familyToggleSelector(idx, entries[idx].AuthIndex, entries[idx].APIKey) == selector {
 					sameSelectorCount++
 				}
+				if targetScope != "" && familyToggleMemberScope(spec.Family, entries[idx]) == targetScope {
+					sameScopeCount++
+				}
 			}
-			if sameSelectorCount > 1 {
+			if sameSelectorCount > 1 || sameScopeCount > 1 {
 				// Distinct siblings (e.g. Gemini groups differentiated by prefix)
-				// can share a runtime auth_index in CPA; fall back to synchronous
-				// positional write so the debounced selector cannot collide.
+				// can share a runtime auth_index or toggle-invariant scope in CPA;
+				// fall back to synchronous positional write so the debounced
+				// selector cannot collide or mis-match on flush.
 				return errProviderToggleFallbackSync
 			}
 			entries[req.Index].ExcludedModels = management.SetExcludedAll(entries[req.Index].ExcludedModels, req.Disabled)
