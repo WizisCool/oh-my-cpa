@@ -61,13 +61,13 @@ type PendingProviderRemapListResponseDTO struct {
 type resolvePendingProviderRemapRequest struct {
 	// Action chooses how the operator resolves the pending metadata remap:
 	// "reconcile" runs automatic readback verification; "apply_shift" (delete
-	// intents only, once any uncommitted write is past its waiting window and
-	// fenced by a newer CPA config revision, the source is absent, and
-	// preceding positions and the entire surviving suffix whose overlays will
-	// shift match in order) atomically shifts local overlays while removing the
-	// intent; "discard" (once any uncommitted write is past its waiting window
-	// and fenced by a newer CPA config revision) removes the intent without
-	// shifting local overlays.
+	// intents only, once any uncommitted write is past its waiting window,
+	// fenced by a newer CPA config revision, and shrunk to the expected
+	// post-delete family length, with the source absent and both preceding
+	// positions and the entire surviving suffix matching in order) atomically
+	// shifts local overlays while removing the intent; "discard" (once any
+	// uncommitted write is past its waiting window and fenced by a newer CPA
+	// config revision) removes the intent without shifting local overlays.
 	Action string `json:"action"`
 	// ExpectedConfigVersion optionally pins CPA's current strong config ETag
 	// reported by GET /v1/management/providers/pending-remaps (required for
@@ -240,16 +240,14 @@ func (h *Handler) inspectDeleteRemapAgainstSnapshot(
 	}
 
 	if item.TargetFamily == openAICompatibilityFamily {
-		prefixMatches = h.matchesCompatPrefixSpecs(snap.compatEntries, item.ExpectedBeforeCompat)
-		if len(item.ExpectedAfterCompat) > 0 {
-			nextMatches = h.matchesCompatSuffixSpecs(snap.compatEntries, item.ExpectedIndex, item.ExpectedAfterCompat)
-		} else if item.ExpectedNextCompat != nil {
-			if item.ExpectedIndex >= 0 && item.ExpectedIndex < len(snap.compatEntries) {
-				nextMatches = h.matchCompatExpectation(snap.compatEntries[item.ExpectedIndex], *item.ExpectedNextCompat)
-			}
-		} else {
-			nextMatches = len(snap.compatEntries) == item.ExpectedIndex
-		}
+		prefixMatches, nextMatches = h.verifyCompatDeleteLayout(
+			snap.compatEntries,
+			item.ExpectedIndex,
+			item.ExpectedBeforeCompat,
+			item.ExpectedAfterCompat,
+			item.ExpectedNextCompat,
+			item.WasTailGroup,
+		)
 		return sourcePresent, prefixMatches, nextMatches
 	}
 
@@ -257,16 +255,15 @@ func (h *Handler) inspectDeleteRemapAgainstSnapshot(
 	if !ok {
 		return sourcePresent, false, false
 	}
-	prefixMatches = matchesNativePrefixSpecs(h.cipher, spec.Family, snap.nativeEntries, item.ExpectedBeforeKeys)
-	if len(item.ExpectedAfterKeys) > 0 {
-		nextMatches = matchesNativeSuffixSpecs(h.cipher, spec.Family, snap.nativeEntries, item.ExpectedIndex, item.ExpectedAfterKeys)
-	} else if item.ExpectedNextKey != nil {
-		if item.ExpectedIndex >= 0 && item.ExpectedIndex < len(snap.nativeEntries) {
-			nextMatches = matchesPendingKeySpec(h.cipher, spec.Family, snap.nativeEntries[item.ExpectedIndex], *item.ExpectedNextKey)
-		}
-	} else {
-		nextMatches = len(snap.nativeEntries) == item.ExpectedIndex
-	}
+	prefixMatches, nextMatches = h.verifyNativeDeleteLayout(
+		spec.Family,
+		snap.nativeEntries,
+		item.ExpectedIndex,
+		item.ExpectedBeforeKeys,
+		item.ExpectedAfterKeys,
+		item.ExpectedNextKey,
+		item.WasTailGroup,
+	)
 	return sourcePresent, prefixMatches, nextMatches
 }
 
@@ -665,31 +662,30 @@ func (h *Handler) resolvePendingProviderRemap(writer http.ResponseWriter, reques
 			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
 			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
 				http.StatusConflict,
-				"surviving credentials after the recorded delete index changed or reordered (or tail family length did not shrink); verify overlay alignment manually and use discard instead of shifting",
+				"surviving credentials after the recorded delete index changed, reordered, or cannot be completely verified (or tail family length did not shrink); verify overlay alignment manually and use discard instead of shifting",
 				providerStaleIdentityCode,
 			))
 			return
 		}
-		// Never allow a legacy delete intent that omitted ExpectedAfter* to
-		// shift unverified positions beyond the single immediate successor.
-		hasSuffixRecord := len(item.ExpectedAfterKeys) > 0
-		if item.TargetFamily == openAICompatibilityFamily {
-			hasSuffixRecord = len(item.ExpectedAfterCompat) > 0
-		}
-		if !hasSuffixRecord && !item.WasTailGroup && snap.liveCount() > item.ExpectedIndex+1 {
+		if !item.Committed {
+			// For an unacknowledged delete, an unshrunk family is ambiguous
+			// between a real delete plus tail append and an unapplied delete
+			// whose source was edited and moved behind the surviving entries.
+			// Require exact post-delete family length before shifting overlays.
+			if item.ExpectedFamilyLen == nil || snap.liveCount() != *item.ExpectedFamilyLen {
+				_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
+				writeProviderWriteError(writer, newProviderWriteErrorWithCode(
+					http.StatusConflict,
+					"uncommitted delete remap cannot apply_shift unless the live family count matches the expected post-delete length; verify overlay alignment manually and use discard",
+					providerStaleIdentityCode,
+				))
+				return
+			}
+		} else if item.ExpectedFamilyLen != nil && snap.liveCount() > *item.ExpectedFamilyLen && snap.hasBlankTokens {
 			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
 			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
 				http.StatusConflict,
-				"this pending delete remap predates full-suffix tracking and cannot verify later surviving positions; verify overlay alignment manually and use discard instead of shifting",
-				providerStaleIdentityCode,
-			))
-			return
-		}
-		if item.ExpectedFamilyLen != nil && snap.liveCount() > *item.ExpectedFamilyLen && snap.hasBlankTokens {
-			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
-			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
-				http.StatusConflict,
-				"live family did not shrink and contains indistinguishable siblings, so apply_shift cannot distinguish a real delete from an in-place edit; verify overlays manually and use discard",
+				"live family grew and contains indistinguishable siblings; verify overlays manually and use discard",
 				providerStaleIdentityCode,
 			))
 			return

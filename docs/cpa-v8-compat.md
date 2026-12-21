@@ -247,13 +247,18 @@ provider_stale_identity`. For delete remaps, `"apply_shift"` requires that CPA n
 holds the source group, that all recorded preceding positions still match
 (`prefix_matches: true`), and that the entire surviving suffix whose overlays will shift
 still matches in order (or that a tail delete shrunk the family to the recorded index,
-`next_matches: true`) — source absence alone is insufficient because an earlier removal,
-an in-place edit, or a reordered survivor in the suffix would misalign overlays; if
-preceding positions or any shifting survivor changed, verify overlay alignment manually
-and use `"discard"` instead of shifting at the recorded index. Pre-upgrade delete intents
-created before full-suffix tracking likewise refuse `"apply_shift"` with `409
-provider_stale_identity` whenever more than one live position remains after the recorded
-index (even if `next_matches: true`); realign overlays manually before using `"discard"`. Verified overlay
+`next_matches: true`); for uncommitted delete intents (`committed: false`), `"apply_shift"`
+also requires the live family count to equal `expected_family_len` so an unapplied delete
+whose source was edited and moved behind the survivors cannot be misclassified as an
+applied delete plus tail append. Source absence alone is insufficient because an earlier
+removal, an in-place edit, or a reordered survivor in the suffix would misalign overlays;
+if preceding positions, any shifting survivor, or an uncommitted delete's family count do
+not match, verify overlay alignment manually and use `"discard"` instead of shifting at
+the recorded index. Both automatic reconciliation (`reconcile`) and `"apply_shift"`
+likewise hold pre-upgrade delete intents created before full prefix/suffix tracking
+whenever preceding positions (`expected_index > 0`) or multiple surviving positions beyond
+the single immediate successor cannot be proven; realign overlays manually before using
+`"discard"`. Verified overlay
 shifts and intent removals commit atomically in SQLite. Because `providerWrites` serializes
 OMC's own writers and cannot lock independent external CPA clients, operators should avoid
 concurrent direct CPA edits to the affected family while inspecting and resolving a pending

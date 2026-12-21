@@ -3988,6 +3988,30 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Uncommitted delete on unshrunk family ([B, C_tail], len 2 != ExpectedFamilyLen 1) MUST refuse apply_shift
+		// because an unapplied delete whose source was edited and moved behind survivors produces the same shape.
+		resp, body = doJSON(t, applyFixture.client, http.MethodPost, applyRemapsURL+"/apply-shift-delete/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, applyPending.Remaps[0].ConfigVersion, applyTokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("uncommitted apply_shift on unshrunk family = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		// Once CPA holds only the shrunk post-delete layout [B] (len 1 == ExpectedFamilyLen 1), apply_shift succeeds.
+		applyFixture.state.mu.Lock()
+		applyFixture.state.storedGroups["claude"] = applyFixture.state.storedGroups["claude"][:1]
+		applyFixture.state.claudeProviders = flattenGroups("claude", applyFixture.state.storedGroups["claude"], nil)
+		applyFixture.state.configETagOverride = `"1212121212121212121212121212121212121212121212121212121212121212"`
+		applyFixture.state.mu.Unlock()
+		resp, body = getJSON(t, applyFixture.client, applyRemapsURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET shrunk apply pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		if err := json.Unmarshal(body, &applyPending); err != nil {
+			t.Fatal(err)
+		}
+		applyTokJSON, err = json.Marshal(applyPending.Remaps[0].LiveMembershipTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
 		resp, body = doJSON(t, applyFixture.client, http.MethodPost, applyRemapsURL+"/apply-shift-delete/resolve",
 			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, applyPending.Remaps[0].ConfigVersion, applyTokJSON))
 		if resp.StatusCode != http.StatusOK {
@@ -4763,7 +4787,8 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if suffixNames["claude-0"] != "Source S" || suffixNames["claude-1"] != "Succ B" || suffixNames["claude-2"] != "Later C" || suffixNames["claude-3"] != "Later D" {
 			t.Fatalf("rejected suffix-reorder apply_shift mutated overlays: %#v", suffixNames)
 		}
-		// Restore exact suffix order [B, C, D] plus an unrelated tail append E -> next_matches=true and apply_shift succeeds!
+		// Even if [B, C, D] match in order, an extra trailing entry E (unshrunk len 4 != ExpectedFamilyLen 3)
+		// MUST refuse apply_shift for an uncommitted delete (could be edited source S' moved behind [B, C, D]).
 		suffixFixture.state.mu.Lock()
 		suffixFixture.state.storedGroups["claude"] = []map[string]any{
 			{"name": "c-b", "base-url": "https://api.anthropic.com", "priority": 5, "keys": []any{map[string]any{"api-key": "sk-suf-sb", "auth_index": "idx-suf-sb"}}},
@@ -4781,13 +4806,39 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		suffixFixture.state.mu.Unlock()
 		resp, body = getJSON(t, suffixFixture.client, suffixRemapsURL)
 		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET unshrunk suffix pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		if err := json.Unmarshal(body, &suffixPending); err != nil {
+			t.Fatal(err)
+		}
+		extraTailTokJSON, err := json.Marshal(suffixPending.Remaps[0].LiveMembershipTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, body = doJSON(t, suffixFixture.client, http.MethodPost, suffixRemapsURL+"/"+suffixIntentID+"/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, suffixPending.Remaps[0].ConfigVersion, extraTailTokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("uncommitted apply_shift with extra trailing entry = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		// Exact shrunk post-delete layout [B, C, D] (len 3 == ExpectedFamilyLen 3) -> next_matches=true and apply_shift succeeds!
+		suffixFixture.state.mu.Lock()
+		suffixFixture.state.storedGroups["claude"] = suffixFixture.state.storedGroups["claude"][:3]
+		suffixFixture.state.claudeProviders = flattenGroups("claude", suffixFixture.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "sk-suf-sb", "auth-index": "idx-suf-sb"},
+			{"api-key": "sk-suf-c", "auth-index": "idx-suf-c"},
+			{"api-key": "sk-suf-d", "auth-index": "idx-suf-d"},
+		})
+		suffixFixture.state.configETagOverride = `"6666666666666666666666666666666666666666666666666666666666666666"`
+		suffixFixture.state.mu.Unlock()
+		resp, body = getJSON(t, suffixFixture.client, suffixRemapsURL)
+		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET restored suffix pending-remaps = %d %s", resp.StatusCode, body)
 		}
 		if err := json.Unmarshal(body, &suffixPending); err != nil {
 			t.Fatal(err)
 		}
 		if len(suffixPending.Remaps) != 1 || suffixPending.Remaps[0].NextMatches == nil || !*suffixPending.Remaps[0].NextMatches {
-			t.Fatalf("expected next_matches=true for exact suffix + tail append, got %#v", suffixPending.Remaps)
+			t.Fatalf("expected next_matches=true for exact suffix [B, C, D], got %#v", suffixPending.Remaps)
 		}
 		restoredTokJSON, err := json.Marshal(suffixPending.Remaps[0].LiveMembershipTokens)
 		if err != nil {
@@ -4796,7 +4847,7 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		resp, body = doJSON(t, suffixFixture.client, http.MethodPost, suffixRemapsURL+"/"+suffixIntentID+"/resolve",
 			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, suffixPending.Remaps[0].ConfigVersion, restoredTokJSON))
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("apply_shift on exact suffix + tail append = %d %s, want 200", resp.StatusCode, body)
+			t.Fatalf("apply_shift on exact suffix [B, C, D] = %d %s, want 200", resp.StatusCode, body)
 		}
 		suffixNames = suffixFixture.handler.loadProviderNames(ctx)
 		if suffixNames["claude-0"] != "Succ B" || suffixNames["claude-1"] != "Later C" || suffixNames["claude-2"] != "Later D" || suffixNames["claude-3"] != "" {
@@ -4852,12 +4903,30 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if got := autoNative.handler.loadProviderNames(ctx); got["claude-0"] != "Del S" || got["claude-2"] != "Keep C" {
 			t.Fatalf("rejected auto native recovery mutated overlays: %#v", got)
 		}
-		// Legacy pre-suffix intent (only ExpectedNextKey, no ExpectedAfterKeys) with 3 live survivors:
-		// even though next_matches is true for B at index 0, apply_shift MUST refuse with 409.
+		// Legacy pre-suffix intent (only ExpectedNextKey, no ExpectedAfterKeys) with 3 live survivors [B,D,C]:
+		// BOTH automatic reconciliation (tryCommitPendingRemap / action:"reconcile") and apply_shift MUST
+		// refuse committed AND uncommitted legacy intents when later survivors or preceding positions lack coverage.
 		legacyIntent := autoNativeIntent
 		legacyIntent.ID = "legacy-pre-suffix-del"
 		legacyIntent.Committed = true
 		legacyIntent.ExpectedAfterKeys = nil
+		if outcome, err := autoNative.handler.tryCommitPendingRemap(ctx, autoNativeClient, legacyIntent, nil); err != nil || outcome != remapKeepPending {
+			t.Fatalf("committed legacy native auto recovery on [B,D,C] = (%v, %v), want remapKeepPending", outcome, err)
+		}
+		legacyPrepared := legacyIntent
+		legacyPrepared.Committed = false
+		legacyPrepared.ExpectedFamilyLen = nil
+		if outcome, err := autoNative.handler.tryCommitPendingRemap(ctx, autoNativeClient, legacyPrepared, nil); err != nil || outcome != remapKeepPending {
+			t.Fatalf("prepared legacy native auto recovery on [B,D,C] = (%v, %v), want remapKeepPending", outcome, err)
+		}
+		// Legacy intent at ExpectedIndex=1 missing ExpectedBeforeKeys must also stay pending.
+		legacyMissingPrefix := legacyIntent
+		legacyMissingPrefix.ExpectedIndex = 1
+		legacyMissingPrefix.ExpectedBeforeKeys = nil
+		legacyMissingPrefix.ExpectedNextKey = &autoDSpec
+		if outcome, err := autoNative.handler.tryCommitPendingRemap(ctx, autoNativeClient, legacyMissingPrefix, nil); err != nil || outcome != remapKeepPending {
+			t.Fatalf("legacy native delete missing ExpectedBeforeKeys = (%v, %v), want remapKeepPending", outcome, err)
+		}
 		if err := autoNative.handler.preparePendingConnectionRemap(ctx, &legacyIntent); err != nil {
 			t.Fatal(err)
 		}
@@ -4869,6 +4938,14 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		var legacyList PendingProviderRemapListResponseDTO
 		if err := json.Unmarshal(body, &legacyList); err != nil {
 			t.Fatal(err)
+		}
+		if len(legacyList.Remaps) != 1 || legacyList.Remaps[0].NextMatches == nil || *legacyList.Remaps[0].NextMatches {
+			t.Fatalf("expected next_matches=false for incomplete legacy delete with multiple survivors, got %#v", legacyList.Remaps)
+		}
+		// action:"reconcile" MUST also refuse the incomplete legacy delete intent.
+		resp, body = doJSON(t, autoNative.client, http.MethodPost, autoNativeRemapsURL+"/legacy-pre-suffix-del/resolve", `{"action":"reconcile"}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("legacy pre-suffix reconcile with multiple survivors = %d %s, want 409 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
 		}
 		legacyTokJSON, err := json.Marshal(legacyList.Remaps[0].LiveMembershipTokens)
 		if err != nil {
@@ -4947,6 +5024,19 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if outcome, err := autoCompat.handler.tryCommitPendingRemap(ctx, autoCompatClient, autoCompatIntent, nil); err != nil || outcome != remapKeepPending {
 			t.Fatalf("distinct-key compat auto recovery on [B,D,C] = (%v, %v), want remapKeepPending", outcome, err)
 		}
+		// Legacy compat delete intent without ExpectedAfterCompat on [B,D,C] must also stay pending.
+		legacyCompatCommitted := autoCompatIntent
+		legacyCompatCommitted.Committed = true
+		legacyCompatCommitted.ExpectedAfterCompat = nil
+		if outcome, err := autoCompat.handler.tryCommitPendingRemap(ctx, autoCompatClient, legacyCompatCommitted, nil); err != nil || outcome != remapKeepPending {
+			t.Fatalf("committed legacy compat auto recovery on [B,D,C] = (%v, %v), want remapKeepPending", outcome, err)
+		}
+		legacyCompatPrepared := legacyCompatCommitted
+		legacyCompatPrepared.Committed = false
+		legacyCompatPrepared.ExpectedFamilyLen = nil
+		if outcome, err := autoCompat.handler.tryCommitPendingRemap(ctx, autoCompatClient, legacyCompatPrepared, nil); err != nil || outcome != remapKeepPending {
+			t.Fatalf("prepared legacy compat auto recovery on [B,D,C] = (%v, %v), want remapKeepPending", outcome, err)
+		}
 		autoCompat.state.mu.Lock()
 		autoCompat.state.storedGroups[openAICompatibilityFamily][1], autoCompat.state.storedGroups[openAICompatibilityFamily][2] =
 			autoCompat.state.storedGroups[openAICompatibilityFamily][2], autoCompat.state.storedGroups[openAICompatibilityFamily][1]
@@ -4958,6 +5048,61 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		}
 		if got := autoCompat.handler.loadProviderNames(ctx); got["openai-compat-0"] != "Keep B" || got["openai-compat-1"] != "Keep C" || got["openai-compat-2"] != "Keep D" || got["openai-compat-3"] != "" {
 			t.Fatalf("applied auto compat recovery overlays mismatch: %#v", got)
+		}
+
+		// 14i. Editing a Gemini group containing a retained keyless URL-only member alongside a keyed
+		// member via explicit keys (source_index) MUST retain the keyless member rather than silently dropping it.
+		keylessEditFixture := newProviderTestFixture(t)
+		keylessEditFixture.state.mu.Lock()
+		keylessEditFixture.state.storedGroups = map[string][]map[string]any{
+			"gemini": {{
+				"name":     "mixed-keyless-group",
+				"base-url": "https://keyless-mixed.example.test/v1",
+				"keys": []any{
+					map[string]any{"api-key": "", "weight": 1},
+					map[string]any{"api-key": "sk-mixed-keyed", "weight": 2},
+				},
+			}},
+		}
+		keylessEditFixture.state.geminiProviders = flattenGroups("gemini", keylessEditFixture.state.storedGroups["gemini"], nil)
+		keylessEditFixture.state.mu.Unlock()
+		resp, body = getJSON(t, keylessEditFixture.client, keylessEditFixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET mixed keyless group = %d %s", resp.StatusCode, body)
+		}
+		var keylessEditList ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &keylessEditList); err != nil {
+			t.Fatal(err)
+		}
+		var mixedTokens []string
+		for _, item := range keylessEditList.Providers {
+			if item.ID == "gemini-0" {
+				mixedTokens = item.MembershipTokens
+				break
+			}
+		}
+		if len(mixedTokens) != 2 {
+			t.Fatalf("expected 2 membership tokens for mixed keyless group, got %#v", mixedTokens)
+		}
+		mixedTokJSON, err := json.Marshal(mixedTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, body = doJSON(t, keylessEditFixture.client, http.MethodPut, keylessEditFixture.baseURL+providersEndpoint+"/gemini-0?connection=true",
+			fmt.Sprintf(`{"family":"gemini","base_url":"https://keyless-mixed.example.test/v1","expected_auth_indexes":%s,"keys":[{"source_index":0,"api_key":"","weight":4},{"source_index":1,"api_key":"","weight":5}]}`, mixedTokJSON))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("PUT retaining keyless member = %d %s, want 200", resp.StatusCode, body)
+		}
+		keylessEditFixture.state.mu.Lock()
+		savedMixedKeys := anyList(keylessEditFixture.state.storedGroups["gemini"][0]["keys"])
+		keylessEditFixture.state.mu.Unlock()
+		if len(savedMixedKeys) != 2 {
+			t.Fatalf("PUT dropped retained keyless member: saved keys = %#v", savedMixedKeys)
+		}
+		k0, _ := savedMixedKeys[0].(map[string]any)
+		k1, _ := savedMixedKeys[1].(map[string]any)
+		if strings.TrimSpace(fmt.Sprint(k0["api-key"])) != "" || k0["weight"] != float64(4) || k1["api-key"] != "sk-mixed-keyed" || k1["weight"] != float64(5) {
+			t.Fatalf("retained keyless/keyed weights mismatch: k0=%#v k1=%#v", k0, k1)
 		}
 
 		// 15. Per-member StateCoordinator partial flush: when two codex toggles are batched and

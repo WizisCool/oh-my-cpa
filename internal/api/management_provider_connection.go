@@ -1432,13 +1432,51 @@ func (h *Handler) verifyUpdateConnectionReadback(
 	return applied, false, ok
 }
 
+func (h *Handler) verifyNativeDeleteLayout(
+	family management.ConfigKeyFamily,
+	entries []management.ConfigAPIKey,
+	index int,
+	expectedBeforeKeys []pendingRemapKeySpec,
+	expectedAfterKeys []pendingRemapKeySpec,
+	expectedNextKey *pendingRemapKeySpec,
+	wasTailGroup bool,
+) (prefixMatches, suffixMatches bool) {
+	if index < 0 {
+		return false, false
+	}
+	if index == 0 {
+		prefixMatches = len(expectedBeforeKeys) == 0
+	} else {
+		// Require complete preceding-position coverage when deleting at index > 0;
+		// legacy intents lacking ExpectedBeforeKeys cannot prove earlier slots
+		// did not shift.
+		prefixMatches = len(expectedBeforeKeys) == index &&
+			matchesNativePrefixSpecs(h.cipher, family, entries, expectedBeforeKeys)
+	}
+	switch {
+	case len(expectedAfterKeys) > 0:
+		suffixMatches = matchesNativeSuffixSpecs(h.cipher, family, entries, index, expectedAfterKeys)
+	case wasTailGroup:
+		suffixMatches = len(entries) == index
+	case expectedNextKey != nil:
+		// Legacy non-tail intents recorded only the immediate successor. Only a
+		// single-survivor layout (len == index+1) is completely proven by that
+		// single expectation; additional later survivors cannot be verified.
+		suffixMatches = len(entries) == index+1 &&
+			matchesPendingKeySpec(h.cipher, family, entries[index], *expectedNextKey)
+	default:
+		suffixMatches = false
+	}
+	return prefixMatches, suffixMatches
+}
+
 // verifyDeleteConnectionReadback verifies that CPA's runtime list reflects a
 // deleted native group before shifting later positional overlays down.
 // Committed deletes (and uncommitted intents already confirmed by
-// resolvePreparedIntentStatus) verify any expected preceding prefix entries
-// [0..index) and the surviving suffix starting at index (all entries whose
-// positional overlays shift down) without imposing a hard family-length ceiling
-// so an unrelated concurrent tail append does not block reconciliation.
+// resolvePreparedIntentStatus) require complete prefix coverage [0..index) and
+// full surviving suffix verification (all entries whose positional overlays
+// shift down), allowing an unrelated concurrent tail append only when the full
+// recorded suffix is present.
 func (h *Handler) verifyDeleteConnectionReadback(
 	ctx context.Context,
 	client *management.Client,
@@ -1453,22 +1491,8 @@ func (h *Handler) verifyDeleteConnectionReadback(
 	if err != nil {
 		return true, false
 	}
-	if !matchesNativePrefixSpecs(h.cipher, spec.Family, stored, expectedBeforeKeys) {
-		return false, false
-	}
-	if len(expectedAfterKeys) > 0 {
-		return false, matchesNativeSuffixSpecs(h.cipher, spec.Family, stored, index, expectedAfterKeys)
-	}
-	if expectedNextKey != nil {
-		if index < 0 || index >= len(stored) {
-			return false, false
-		}
-		return false, matchesPendingKeySpec(h.cipher, spec.Family, stored[index], *expectedNextKey)
-	}
-	if wasTailGroup {
-		return false, len(stored) == index
-	}
-	return false, len(stored) == index
+	prefixOK, suffixOK := h.verifyNativeDeleteLayout(spec.Family, stored, index, expectedBeforeKeys, expectedAfterKeys, expectedNextKey, wasTailGroup)
+	return false, prefixOK && suffixOK
 }
 
 func (h *Handler) matchCompatExpectation(entry management.OpenAICompatibility, want pendingCompatExpectation) bool {
@@ -1518,6 +1542,37 @@ func (h *Handler) matchesCompatSuffixSpecs(
 	return true
 }
 
+func (h *Handler) verifyCompatDeleteLayout(
+	entries []management.OpenAICompatibility,
+	index int,
+	expectedBefore []pendingCompatExpectation,
+	expectedAfter []pendingCompatExpectation,
+	expectedNext *pendingCompatExpectation,
+	wasTailGroup bool,
+) (prefixMatches, suffixMatches bool) {
+	if index < 0 {
+		return false, false
+	}
+	if index == 0 {
+		prefixMatches = len(expectedBefore) == 0
+	} else {
+		prefixMatches = len(expectedBefore) == index &&
+			h.matchesCompatPrefixSpecs(entries, expectedBefore)
+	}
+	switch {
+	case len(expectedAfter) > 0:
+		suffixMatches = h.matchesCompatSuffixSpecs(entries, index, expectedAfter)
+	case wasTailGroup:
+		suffixMatches = len(entries) == index
+	case expectedNext != nil:
+		suffixMatches = len(entries) == index+1 &&
+			h.matchCompatExpectation(entries[index], *expectedNext)
+	default:
+		suffixMatches = false
+	}
+	return prefixMatches, suffixMatches
+}
+
 func (h *Handler) verifyCompatDeleteReadback(
 	ctx context.Context,
 	client *management.Client,
@@ -1531,22 +1586,8 @@ func (h *Handler) verifyCompatDeleteReadback(
 	if err != nil {
 		return true, false
 	}
-	if !h.matchesCompatPrefixSpecs(entries, expectedBefore) {
-		return false, false
-	}
-	if len(expectedAfter) > 0 {
-		return false, h.matchesCompatSuffixSpecs(entries, index, expectedAfter)
-	}
-	if expectedNext != nil {
-		if index < 0 || index >= len(entries) {
-			return false, false
-		}
-		return false, h.matchCompatExpectation(entries[index], *expectedNext)
-	}
-	if wasTailGroup {
-		return false, len(entries) == index
-	}
-	return false, len(entries) == index
+	prefixOK, suffixOK := h.verifyCompatDeleteLayout(entries, index, expectedBefore, expectedAfter, expectedNext, wasTailGroup)
+	return false, prefixOK && suffixOK
 }
 
 func (h *Handler) matchCompatRuntimeEntry(
@@ -2420,13 +2461,11 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 				if item.RequireManualUncommittedDeleteConfirm {
 					return false, false
 				}
-				if item.ExpectedFamilyLen != nil && len(visible) > *item.ExpectedFamilyLen {
+				if item.ExpectedFamilyLen != nil && len(visible) != *item.ExpectedFamilyLen {
 					return false, false
 				}
-				if !h.matchesCompatPrefixSpecs(visible, item.ExpectedBeforeCompat) {
-					return false, false
-				}
-				if !h.matchesCompatSuffixSpecs(visible, item.ExpectedIndex, item.ExpectedAfterCompat) {
+				prefixOK, suffixOK := h.verifyCompatDeleteLayout(visible, item.ExpectedIndex, item.ExpectedBeforeCompat, item.ExpectedAfterCompat, item.ExpectedNextCompat, item.WasTailGroup)
+				if !prefixOK || !suffixOK {
 					return false, false
 				}
 				appliedInStored = true
@@ -2461,28 +2500,19 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 					// explicit audited operator inspection and resolution.
 					return false, false
 				}
-				if item.ExpectedFamilyLen != nil && len(visible) > *item.ExpectedFamilyLen {
-					// The exact source is absent, yet the family did not shrink
-					// to the post-delete count. This is ambiguous between an
-					// unapplied delete with an external in-place edit to the
-					// source and an applied delete followed by an external tail
-					// append. Retain the pending record without shifting
-					// overlays or expiring the owed remap.
+				if item.ExpectedFamilyLen != nil && len(visible) != *item.ExpectedFamilyLen {
+					// The exact source is absent, yet the family count does not
+					// equal the expected post-delete length. Retain the pending
+					// record without shifting overlays or expiring the owed remap.
 					return false, false
 				}
-				if !matchesNativePrefixSpecs(h.cipher, spec.Family, visible, item.ExpectedBeforeKeys) {
-					// Earlier entries before ExpectedIndex changed or shifted
-					// (e.g. an external writer removed an earlier credential and
-					// edited the target in place). Hold pending for explicit
+				prefixOK, suffixOK := h.verifyNativeDeleteLayout(spec.Family, visible, item.ExpectedIndex, item.ExpectedBeforeKeys, item.ExpectedAfterKeys, item.ExpectedNextKey, item.WasTailGroup)
+				if !prefixOK || !suffixOK {
+					// Preceding positions or surviving suffix entries cannot be
+					// completely verified (including legacy intents missing
+					// prefix/suffix expectations). Hold pending for explicit
 					// operator inspection rather than shifting overlays at the
-					// wrong position.
-					return false, false
-				}
-				if !matchesNativeSuffixSpecs(h.cipher, spec.Family, visible, item.ExpectedIndex, item.ExpectedAfterKeys) {
-					// Later surviving entries whose positional overlays would
-					// shift changed or reordered. Hold pending for explicit
-					// operator inspection rather than shifting overlays onto
-					// the wrong credentials.
+					// wrong positions.
 					return false, false
 				}
 				appliedInStored = true
@@ -2868,10 +2898,12 @@ func editStoredConfigKeyGroup(
 			}
 			keyVal, _ := cloned["api-key"].(string)
 			keyVal = strings.TrimSpace(keyVal)
-			if seen[keyVal] {
-				return management.StoredConfigKeyGroup{}, nil, nil, false, newProviderWriteErrorWithCode(http.StatusBadRequest, "duplicate API keys are not allowed", providerDuplicateKeyCode)
+			if keyVal != "" {
+				if seen[keyVal] {
+					return management.StoredConfigKeyGroup{}, nil, nil, false, newProviderWriteErrorWithCode(http.StatusBadRequest, "duplicate API keys are not allowed", providerDuplicateKeyCode)
+				}
+				seen[keyVal] = true
 			}
-			seen[keyVal] = true
 			applyRawKeyBehavior(cloned, policy)
 			positions[i] = len(rawKeys)
 			rawKeys = append(rawKeys, cloned)
@@ -2925,15 +2957,18 @@ func editStoredConfigKeyGroup(
 					inheritRawKeyBehavior(rawKey, storedGroup.RawKeys[0])
 				}
 			}
-			if apiKey == "" {
-				continue
+			if apiKey != "" {
+				if seen[apiKey] {
+					return management.StoredConfigKeyGroup{}, nil, nil, false, newProviderWriteErrorWithCode(http.StatusBadRequest, "duplicate API keys are not allowed", providerDuplicateKeyCode)
+				}
+				seen[apiKey] = true
+				rawKey["api-key"] = apiKey
+			} else if _, existed := rawKey["api-key"]; existed {
+				// Preserve retained keyless URL-only credentials (blank or
+				// omitted api-key) without dropping the member or breaking
+				// source-position accounting.
+				rawKey["api-key"] = ""
 			}
-			if seen[apiKey] {
-				return management.StoredConfigKeyGroup{}, nil, nil, false, newProviderWriteErrorWithCode(http.StatusBadRequest, "duplicate API keys are not allowed", providerDuplicateKeyCode)
-			}
-			seen[apiKey] = true
-
-			rawKey["api-key"] = apiKey
 			updateRawKeyProxyURL(rawKey, groupProxy, item.ProxyURL, isNewKey)
 			if item.Weight != nil {
 				rawKey["weight"] = *item.Weight
