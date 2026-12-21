@@ -222,6 +222,8 @@ async function auditOneRoute(targetPage, responseAudit, [route, selector, option
     () => targetPage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
     { page: targetPage, label: `the ${route} overflow measurement` },
   );
+  const alignmentViolations = await auditGlyphAlignment(targetPage);
+  const shadowClipViolations = await auditShadowClipping(targetPage);
   await responseAudit.flush();
   const { bodyText, stored } = await targetPage.evaluate(async () => {
     const local = Object.fromEntries(Object.entries(localStorage));
@@ -235,11 +237,9 @@ async function auditOneRoute(targetPage, responseAudit, [route, selector, option
   });
   check(`${route} renders`, bodyText.length > 0, selector);
   check(`${route} has no document overflow`, overflow <= 1, `overflow=${overflow}`);
-  const alignmentViolations = await auditGlyphAlignment(targetPage);
   check(`${route} keeps glyph labels cap-band aligned without clipping`,
     alignmentViolations.length === 0,
     alignmentViolations.slice(0, 5).join('; '));
-  const shadowClipViolations = await auditShadowClipping(targetPage);
   check(`${route} keeps outset edge shadows unclipped`,
     shadowClipViolations.length === 0,
     shadowClipViolations.slice(0, 5).join('; '));
@@ -534,7 +534,7 @@ try {
   // Run pure-HTTP MCP acceptance in parallel with the read-only route sweep.
   await Promise.all([
     auditRoutes(context, page, responseAudit, [
-      ['/dashboard', '.dashboard-page .tile-head', withProviderSecrets],
+      ['/dashboard', '.dashboard-page:has(.heatmap-panel .heatmap-stage):has([data-testid="dashboard-credential-quota"]):has(.dashboard-providers-section .provider-list-panel) .tile-head', withProviderSecrets],
       ['/trends', '[data-testid="trends-page"]:has([data-testid="trends-quota"]:not([aria-busy])):has([data-testid="trends-mover"]) [data-testid="trends-lane-other_failures"]', withProviderSecrets],
       ['/agent', '[data-testid="agent-page"]', withProviderSecrets],
       ['/playground', '[data-testid="playground-empty"]', withProviderSecrets],

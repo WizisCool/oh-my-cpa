@@ -1415,6 +1415,7 @@
    outset `--shadow-edge` / `--shadow-selected` rings and drop shadows are never sliced off. */
 .question-body {
   --question-bleed: 6px;
+
   display: flex;
   flex-direction: column;
   gap: 8px;

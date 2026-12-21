@@ -1404,6 +1404,7 @@ test('paint containment and scrollable card containers never clip descendant out
   assert.doesNotMatch(dashboardCss, /\.(?:dashboard-providers-section|heatmap-panel|credential-quota-panel)[^{]*\{[^}]*(?:content-visibility:\s*auto|contain:\s*[^;]*\b(?:paint|strict|content)\b)/);
 
   const questionBodyRule = agentCss.match(/\.question-body\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(questionBodyRule, /(?:^|[;\s])--question-bleed:\s*[1-9]\d*px\s*;/);
   assert.match(questionBodyRule, /\boverflow-y:\s*auto\s*;/);
   assert.match(questionBodyRule, /\bpadding:\s*[^;]*var\(--question-bleed\)/);
 
