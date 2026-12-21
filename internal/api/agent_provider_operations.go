@@ -4,11 +4,26 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
 )
+
+func (h *Handler) providerOperationRevision(item ProviderItemDTO) (string, error) {
+	raw, err := json.Marshal(item)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.Write(raw)
+	for _, rk := range item.runtimeKeys {
+		b.WriteByte(0)
+		b.WriteString(rk.memberScope)
+	}
+	return h.cipher.Fingerprint("provider-operation", b.String())
+}
 
 func (h *Handler) bindProviderOperations(service *operations.Service) {
 	check := func(id, revision string) func(context.Context) error {
@@ -33,10 +48,11 @@ func (h *Handler) bindProviderOperations(service *operations.Service) {
 		req := SaveProviderRequest{Family: input.Family, APIKey: secret}
 		if input.ID != "" {
 			found := false
-			for _, item := range h.readProviderItems(ctx, client) {
+			items := h.readProviderItems(ctx, client)
+			attachProviderMembershipTokens(items, h.cipher)
+			for _, item := range items {
 				if item.ID == input.ID {
-					raw, _ := json.Marshal(item)
-					observed, _ := h.cipher.Fingerprint("provider-operation", string(raw))
+					observed, _ := h.providerOperationRevision(item)
 					if observed != revision {
 						return operations.ProviderMutationResult{}, errors.New("resource_conflict")
 					}

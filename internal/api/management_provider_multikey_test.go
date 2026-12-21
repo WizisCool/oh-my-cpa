@@ -15,7 +15,9 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/auth"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/config"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
 func TestConfigProviderSavesEveryKey(t *testing.T) {
@@ -3246,15 +3248,126 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			{AuthIndex: "auth-b", APIKey: "sk-ant-same", BaseURL: "https://api.anthropic.com", Priority: &p5, Models: []management.ModelAlias{{Name: "claude-opus-4"}}},
 		}
 		survivingOnlyB := []management.ConfigAPIKey{prevEntries[1]}
-		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, prevEntries, survivingOnlyB, "auth:auth-a"); ok {
+		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, prevEntries, survivingOnlyB, "auth:auth-a", ""); ok {
 			t.Fatalf("familyToggleTarget matched surviving sibling at index %d instead of refusing deleted target", idx)
 		}
 		// Matching the surviving sibling itself still succeeds even if its auth_index regenerated or disabled marker changed.
 		survivingBReindexed := []management.ConfigAPIKey{prevEntries[1].Clone()}
 		survivingBReindexed[0].AuthIndex = "auth-b-new"
 		survivingBReindexed[0].ExcludedModels = []string{"*"}
-		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, prevEntries, survivingBReindexed, "auth:auth-b"); !ok || idx != 0 {
+		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, prevEntries, survivingBReindexed, "auth:auth-b", ""); !ok || idx != 0 {
 			t.Fatalf("familyToggleTarget failed to follow surviving sibling across reindex: idx=%d ok=%v", idx, ok)
+		}
+		// Keyless URL-only siblings A/B using positional "idx:0": removing A before rebase must
+		// retain A's ExpectedMemberScope so a later flush NEVER disables B at index 0.
+		keylessA := management.ConfigAPIKey{BaseURL: "https://url-a.example.test/v1"}
+		keylessB := management.ConfigAPIKey{BaseURL: "https://url-b.example.test/v1"}
+		pendingKeyless := projectedConfigState{
+			ConfigFamilies: map[management.ConfigKeyFamily][]management.ConfigAPIKey{
+				management.ConfigFamilyGemini: {keylessA, keylessB},
+			},
+			PendingFamilyToggles: map[management.ConfigKeyFamily]map[string]pendingProviderToggle{
+				management.ConfigFamilyGemini: {
+					"idx:0": {
+						Disabled:            true,
+						Seq:                 1,
+						ExpectedMemberScope: familyToggleMemberScope(management.ConfigFamilyGemini, keylessA),
+					},
+				},
+			},
+		}
+		freshOnlyB := projectedConfigState{
+			ConfigFamilies: map[management.ConfigKeyFamily][]management.ConfigAPIKey{
+				management.ConfigFamilyGemini: {keylessB},
+			},
+		}
+		rebasedKeyless := rebaseProjectedConfigState(freshOnlyB, pendingKeyless, []statecoord.DomainKey{
+			statecoord.DomainKey(stateDomainProviderFamilyPrefix + string(management.ConfigFamilyGemini)),
+		})
+		rebasedToggle := rebasedKeyless.PendingFamilyToggles[management.ConfigFamilyGemini]["idx:0"]
+		if idx, ok := familyToggleTarget(management.ConfigFamilyGemini, rebasedKeyless.ConfigFamilies[management.ConfigFamilyGemini], []management.ConfigAPIKey{keylessB}, "idx:0", rebasedToggle.ExpectedMemberScope); ok {
+			t.Fatalf("keyless toggle rebound from deleted A to surviving B at index %d after rebase", idx)
+		}
+
+		// 7. Keyless URL-only flat status toggle under StateCoordinator flushes to CPA cleanly.
+		keylessCoord := newProviderTestFixture(t)
+		keylessCoord.state.mu.Lock()
+		keylessCoord.state.storedGroups = map[string][]map[string]any{
+			"gemini": {{
+				"name":     "url-only-coord",
+				"base-url": "https://url-only.example.test/v1",
+				"keys":     []any{map[string]any{"api-key": ""}},
+			}},
+		}
+		keylessCoord.state.geminiProviders = flattenGroups("gemini", keylessCoord.state.storedGroups["gemini"], nil)
+		keylessCoord.state.mu.Unlock()
+		if err := keylessCoord.handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+			DebounceWindow:  5 * time.Millisecond,
+			MaxBatchWait:    20 * time.Millisecond,
+			RefreshInterval: time.Hour,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { keylessCoord.handler.CloseStateCoordinator(context.Background()) })
+		resp, body = doJSON(t, keylessCoord.client, http.MethodPatch, keylessCoord.baseURL+providersEndpoint+"/status",
+			`{"family":"gemini","index":0,"disabled":true}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("optimistic keyless flat toggle = %d %s, want 200", resp.StatusCode, body)
+		}
+		if err := keylessCoord.handler.stateCoord.FlushNow(t.Context()); err != nil {
+			t.Fatalf("flush keyless flat toggle failed: %v", err)
+		}
+		keylessCoord.state.mu.Lock()
+		keylessGroup := keylessCoord.state.storedGroups["gemini"][0]
+		keylessKeyExcl := anyList(keylessGroup["keys"])[0].(map[string]any)["excluded-models"]
+		keylessCoord.state.mu.Unlock()
+		if !reflect.DeepEqual(keylessGroup["excluded-models"], []any{"*"}) && !reflect.DeepEqual(keylessKeyExcl, []any{"*"}) {
+			t.Fatalf("keyless group after coordinator flush was not disabled: group=%#v key_excl=%#v", keylessGroup, keylessKeyExcl)
+		}
+
+		// 8. Agent SetProviderStatus binds full memberScope into Revision so deleting a Claude
+		// sibling differing only in non-wildcard excluded-models fails closed with resource_conflict
+		// instead of toggling the surviving sibling that shifted into index 0.
+		agentFixture := newProviderTestFixture(t)
+		agentFixture.state.mu.Lock()
+		agentFixture.state.storedGroups = map[string][]map[string]any{
+			"claude": {
+				{
+					"name":            "claude-excl-a",
+					"base-url":        "https://api.anthropic.com",
+					"excluded-models": []any{"claude-haiku-3"},
+					"keys":            []any{map[string]any{"api-key": "sk-ant-agent", "auth_index": "shared-agent"}},
+				},
+				{
+					"name":            "claude-excl-b",
+					"base-url":        "https://api.anthropic.com",
+					"excluded-models": []any{"claude-opus-3"},
+					"keys":            []any{map[string]any{"api-key": "sk-ant-agent", "auth_index": "shared-agent"}},
+				},
+			},
+		}
+		agentFixture.state.claudeProviders = flattenGroups("claude", agentFixture.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "sk-ant-agent", "auth-index": "shared-agent"},
+		})
+		agentFixture.state.mu.Unlock()
+		ops := agentFixture.handler.operationsService()
+		preview, err := ops.FindProvider(context.Background(), "claude-0")
+		if err != nil {
+			t.Fatalf("agent FindProvider(claude-0) failed: %v", err)
+		}
+		// Delete claude-0 so claude-1 (different non-wildcard exclusions, same DTO fields) shifts into claude-0.
+		agentFixture.state.mu.Lock()
+		agentFixture.state.storedGroups["claude"] = agentFixture.state.storedGroups["claude"][1:]
+		agentFixture.state.claudeProviders = flattenGroups("claude", agentFixture.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "sk-ant-agent", "auth-index": "shared-agent"},
+		})
+		agentFixture.state.mu.Unlock()
+		agentWritesBefore := countProviderWrites(agentFixture.state)
+		if err := ops.SetProviderStatus(context.Background(), operations.ProviderStatus{ID: "claude-0", IsDisabled: true}, preview.Revision); err == nil || err.Error() != "resource_conflict" {
+			t.Fatalf("agent SetProviderStatus after sibling shift = %v, want resource_conflict", err)
+		}
+		if after := countProviderWrites(agentFixture.state); after != agentWritesBefore {
+			t.Fatalf("refused stale agent SetProviderStatus wrote to CPA: before=%d after=%d", agentWritesBefore, after)
 		}
 	})
 

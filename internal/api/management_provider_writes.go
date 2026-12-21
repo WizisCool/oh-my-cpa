@@ -133,6 +133,11 @@ func (g *providerWriteGate) tryAcquire() bool {
 	}
 }
 
+// isBusy reports whether a configuration write currently holds the gate.
+func (g *providerWriteGate) isBusy() bool {
+	return g != nil && len(g.permits) > 0
+}
+
 // release exits the write window. It is safe to call only after a successful
 // acquire or tryAcquire.
 func (g *providerWriteGate) release() {

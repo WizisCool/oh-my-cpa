@@ -339,6 +339,16 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 	if h.hasPendingConnectionRemapsFor(request.Context(), req.Family) {
 		return 0, false, nil
 	}
+	// Hold providerWrites non-blockingly across optimistic admission so a
+	// toggle cannot race into PendingFamilyToggles while a structural write
+	// (delete/edit/move) holds the gate. Explicit X-OMC-Sync requests already
+	// acquire providerWrites inside mutateCoordinatorWithAudit.
+	if !isSyncWriteRequested(request) {
+		if !h.providerWrites.tryAcquire() {
+			return 0, false, nil
+		}
+		defer h.providerWrites.release()
+	}
 	details := map[string]any{"disabled": req.Disabled}
 	if spec, ok := lookupProviderConfigFamily(req.Family); ok {
 		domain := statecoord.DomainKey(stateDomainProviderFamilyPrefix + string(spec.Family))
@@ -382,8 +392,9 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			}
 			state.ProviderToggleSeq++
 			state.PendingFamilyToggles[spec.Family][selector] = pendingProviderToggle{
-				Disabled: req.Disabled,
-				Seq:      state.ProviderToggleSeq,
+				Disabled:            req.Disabled,
+				Seq:                 state.ProviderToggleSeq,
+				ExpectedMemberScope: targetScope,
 			}
 			return nil
 		})
