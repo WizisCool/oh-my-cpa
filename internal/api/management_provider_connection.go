@@ -1040,14 +1040,29 @@ func (h *Handler) deleteConfigKeyConnection(
 			}
 		}
 		var expectedNext *pendingRemapKeySpec
+		var expectedFamilyLen *int
 		wasTailGroup := false
 		if nextNeighbor != nil {
 			specNext := buildPendingRemapNextKeySpecForNative(h.cipher, spec.Family, *nextNeighbor, liveGroup, survivorsExcludingSuccessor(others, index))
 			expectedNext = &specNext
+			// Only bind the post-delete family length ceiling when the deleted
+			// group and its immediate successor share (APIKey, ReadbackScope),
+			// where an external in-place edit to the source could otherwise
+			// satisfy ExpectedNextKey without shrinking the family. Leaving
+			// ExpectedFamilyLen nil for routing-distinct successors ensures an
+			// unrelated concurrent tail append cannot block a committed delete.
+			nextScope := management.ConfigKeyReadbackScope(spec.Family, *nextNeighbor)
+			for _, member := range liveGroup {
+				if strings.TrimSpace(member.APIKey) == strings.TrimSpace(nextNeighbor.APIKey) &&
+					management.ConfigKeyReadbackScope(spec.Family, member) == nextScope {
+					wantLen := len(others)
+					expectedFamilyLen = &wantLen
+					break
+				}
+			}
 		} else {
 			wasTailGroup = true
 		}
-		expectedFamilyLen := len(others)
 		candidate := pendingConnectionRemap{
 			Kind:                   pendingRemapDelete,
 			Committed:              false,
@@ -1056,7 +1071,7 @@ func (h *Handler) deleteConfigKeyConnection(
 			TargetFamily:           string(spec.Family),
 			ExpectedIndex:          index,
 			OldSize:                len(liveGroup),
-			ExpectedFamilyLen:      &expectedFamilyLen,
+			ExpectedFamilyLen:      expectedFamilyLen,
 			ExpectedNextKey:        expectedNext,
 			WasTailGroup:           wasTailGroup,
 			ExpectedKeys:           buildPendingRemapExactKeysForNative(h.cipher, spec.Family, liveGroup),
@@ -2142,20 +2157,22 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 		} else if item.TargetFamily == openAICompatibilityFamily {
 			appliedInStored = !h.storedGroupsContainCompatEntry(groups, item.ExpectedCompatName, item.ExpectedCompatEndpointFingerprint, item.ExpectedKeys)
 		} else if spec, ok := lookupProviderConfigFamily(item.TargetFamily); ok {
-			if item.ExpectedFamilyLen != nil {
+			sourceGone := !h.storedGroupsContainNativeKeys(spec.Family, groups, item.ExpectedKeys, true)
+			if sourceGone && item.ExpectedFamilyLen != nil {
 				visible, visErr := management.EditableConfigAPIKeysFromStoredGroups(spec.Family, groups)
 				if visErr != nil {
 					return false, false
 				}
 				if len(visible) > *item.ExpectedFamilyLen {
-					// The family did not shrink to the post-delete count (e.g.
-					// CPA never applied the delete and an external edit mutated
-					// the source in place). Keep pending rather than shifting
-					// overlays for an unapplied delete.
-					return false, false
+					// The exact source is absent, yet the family did not shrink
+					// (e.g. CPA never applied the delete and an external editor
+					// modified the source in place). Do not confirm or shift
+					// overlays; fall through so an expired uncommitted intent
+					// can be discarded once the write can no longer land.
+					sourceGone = false
 				}
 			}
-			appliedInStored = !h.storedGroupsContainNativeKeys(spec.Family, groups, item.ExpectedKeys, true)
+			appliedInStored = sourceGone
 		}
 
 	case pendingRemapMove:

@@ -1563,7 +1563,11 @@ func familyToggleScopeKey(memberScope string) string {
 func familyToggleMemberScope(family management.ConfigKeyFamily, entry management.ConfigAPIKey) string {
 	normalized := entry.Clone()
 	normalized.ExcludedModels = management.SetExcludedAll(normalized.ExcludedModels, false)
-	return management.ConfigKeyMemberIdentityScope(family, normalized)
+	scope := management.ConfigKeyMemberIdentityScope(family, normalized)
+	if scope == "" {
+		return ""
+	}
+	return scope + "\x00" + entry.BaseURL
 }
 
 func familyTogglePriorityFreeScope(family management.ConfigKeyFamily, entry management.ConfigAPIKey) string {
@@ -1574,7 +1578,11 @@ func familyTogglePriorityFreeScope(family management.ConfigKeyFamily, entry mana
 	normalized.Priority = nil
 	normalized.Weight = nil
 	normalized.ExcludedModels = management.SetExcludedAll(normalized.ExcludedModels, false)
-	return management.ConfigKeyMemberIdentityScope(family, normalized)
+	scope := management.ConfigKeyMemberIdentityScope(family, normalized)
+	if scope == "" {
+		return ""
+	}
+	return scope + "\x00" + entry.BaseURL
 }
 
 func familyToggleUniquePriorityFreeScope(family management.ConfigKeyFamily, entries []management.ConfigAPIKey, index int) string {

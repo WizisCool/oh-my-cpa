@@ -3279,13 +3279,15 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, uniquePrev, uniqueEdited, "auth:auth-uniq", uniqMemberScope, uniqPriorityFreeScope); !ok || idx != 0 {
 			t.Fatalf("familyToggleTarget failed to match unique credential after external priority edit: idx=%d ok=%v", idx, ok)
 		}
-		// Replacing raw endpoint with a trailing-slash variant that normalizes to the same route must be rejected.
-		replacedEndpoint := []management.ConfigAPIKey{
-			{AuthIndex: "auth-uniq-repl", APIKey: "sk-unique-key", BaseURL: "https://api.anthropic.com/", Priority: &p9, Models: []management.ModelAlias{{Name: "claude-sonnet-4"}}},
-			uniquePrev[1],
-		}
-		if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, uniquePrev, replacedEndpoint, "auth:auth-uniq", uniqMemberScope, uniqPriorityFreeScope); ok {
-			t.Fatalf("familyToggleTarget matched raw-endpoint replacement at index %d", idx)
+		// Replacing raw endpoint with a trailing-slash or whitespace-padded variant must be rejected.
+		for _, rawEndpoint := range []string{"https://api.anthropic.com/", " https://api.anthropic.com "} {
+			replacedEndpoint := []management.ConfigAPIKey{
+				{AuthIndex: "auth-uniq-repl", APIKey: "sk-unique-key", BaseURL: rawEndpoint, Priority: &p9, Models: []management.ModelAlias{{Name: "claude-sonnet-4"}}},
+				uniquePrev[1],
+			}
+			if idx, ok := familyToggleTarget(management.ConfigFamilyClaude, uniquePrev, replacedEndpoint, "auth:auth-uniq", uniqMemberScope, uniqPriorityFreeScope); ok {
+				t.Fatalf("familyToggleTarget matched raw-endpoint replacement %q at index %d", rawEndpoint, idx)
+			}
 		}
 		// Non-priority drift (e.g. another sibling taking over the prefix with different models) must be rejected.
 		nonPriorityDrift := []management.ConfigAPIKey{
@@ -3634,7 +3636,9 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 
 		// 12. Interrupted prepared delete of same-routing Claude siblings [A(p1), B(p5)] must NOT
 		// shift or drop local metadata if CPA never applied the delete and an external edit mutated
-		// A(p1) -> A(p5) so A matches B's fingerprint without shrinking the family.
+		// A(p1) -> A(p5) so A matches B's fingerprint without shrinking the family. While in-flight
+		// it stays pending; once expired (whether exact source remained or was edited in place) it
+		// discards cleanly without mutating overlays so the family is never permanently blocked.
 		ctx := context.Background()
 		interruptedDel := newProviderTestFixture(t)
 		interruptedDel.state.mu.Lock()
@@ -3654,12 +3658,12 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		origAGroup := management.StoredConfigKeyGroupFromMap(interruptedDel.state.storedGroups["claude"][0])
 		nextBSpec := buildPendingRemapNextKeySpecForNative(interruptedDel.handler.cipher, management.ConfigFamilyClaude, origB, []management.ConfigAPIKey{origA}, nil)
 		wantLenAfter := 1
-		uncommittedDel := pendingConnectionRemap{
-			ID:                     "interrupted-claude-del",
+		inFlightDel := pendingConnectionRemap{
+			ID:                     "interrupted-claude-del-inflight",
 			Kind:                   pendingRemapDelete,
 			Committed:              false,
-			BootID:                 "crashed-boot",
-			PreparedAtUnixMS:       time.Now().Add(-time.Minute).UnixMilli(),
+			BootID:                 interruptedDel.handler.instanceBootID(),
+			PreparedAtUnixMS:       time.Now().UnixMilli(),
 			BeforeGroupFingerprint: storedConfigKeyGroupFingerprint(interruptedDel.handler.cipher, origAGroup),
 			TargetFamily:           string(management.ConfigFamilyClaude),
 			ExpectedIndex:          0,
@@ -3668,28 +3672,59 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			ExpectedNextKey:        &nextBSpec,
 			ExpectedKeys:           buildPendingRemapExactKeysForNative(interruptedDel.handler.cipher, management.ConfigFamilyClaude, []management.ConfigAPIKey{origA}),
 		}
-		if err := interruptedDel.handler.preparePendingConnectionRemap(ctx, &uncommittedDel); err != nil {
+		intClient, err := interruptedDel.handler.capabilityClient(ctx)
+		if err != nil {
 			t.Fatal(err)
+		}
+		// Expired unapplied delete whose exact source is still present discards cleanly.
+		expiredUnchangedDel := inFlightDel
+		expiredUnchangedDel.ID = "interrupted-claude-del-expired-unchanged"
+		expiredUnchangedDel.BootID = "crashed-boot"
+		expiredUnchangedDel.PreparedAtUnixMS = time.Now().Add(-time.Minute).UnixMilli()
+		if outcome, err := interruptedDel.handler.tryCommitPendingRemap(ctx, intClient, expiredUnchangedDel, nil); err != nil || outcome != remapDiscarded {
+			t.Fatalf("expired unapplied delete with unchanged source: outcome=%v err=%v, want remapDiscarded", outcome, err)
 		}
 		// Simulate CPA never applying the delete while an external editor changes A's priority 1 -> 5 (list stays len 2).
 		interruptedDel.state.mu.Lock()
 		interruptedDel.state.storedGroups["claude"][0]["priority"] = 5
 		interruptedDel.state.claudeProviders = flattenGroups("claude", interruptedDel.state.storedGroups["claude"], nil)
 		interruptedDel.state.mu.Unlock()
-		intClient, err := interruptedDel.handler.capabilityClient(ctx)
-		if err != nil {
-			t.Fatal(err)
+		// While in-flight, keep pending and never shift overlays.
+		if outcome, err := interruptedDel.handler.tryCommitPendingRemap(ctx, intClient, inFlightDel, nil); err != nil || outcome != remapKeepPending {
+			t.Fatalf("in-flight unapplied delete whose source matched successor: outcome=%v err=%v, want remapKeepPending", outcome, err)
 		}
-		outcome, err := interruptedDel.handler.tryCommitPendingRemap(ctx, intClient, uncommittedDel, nil)
-		if err != nil {
-			t.Fatalf("tryCommitPendingRemap unexpected error: %v", err)
-		}
-		if outcome != remapKeepPending {
-			t.Fatalf("unapplied delete whose source was externally edited to match successor returned outcome=%v, want remapKeepPending", outcome)
+		// Once expired after restart grace, discard without shifting overlays so the family unblocks.
+		expiredEditedDel := inFlightDel
+		expiredEditedDel.ID = "interrupted-claude-del-expired-edited"
+		expiredEditedDel.BootID = "crashed-boot"
+		expiredEditedDel.PreparedAtUnixMS = time.Now().Add(-time.Minute).UnixMilli()
+		if outcome, err := interruptedDel.handler.tryCommitPendingRemap(ctx, intClient, expiredEditedDel, nil); err != nil || outcome != remapDiscarded {
+			t.Fatalf("expired unapplied delete whose source was edited in place: outcome=%v err=%v, want remapDiscarded", outcome, err)
 		}
 		namesAfterInt := interruptedDel.handler.loadProviderNames(ctx)
 		if namesAfterInt["claude-0"] != "Source A" || namesAfterInt["claude-1"] != "Successor B" {
 			t.Fatalf("unapplied delete mutated local overlays: %#v", namesAfterInt)
+		}
+		// Committed non-tail delete of a routing-distinct group still verifies readback even if
+		// an external writer appended a new credential at the tail before readback.
+		distinctTailFixture := newProviderTestFixture(t)
+		distinctTailFixture.state.mu.Lock()
+		distinctTailFixture.state.storedGroups = map[string][]map[string]any{
+			"gemini": {
+				{"name": "g-b", "base-url": "https://generativelanguage.googleapis.com", "keys": []any{map[string]any{"api-key": "sk-b"}}},
+				{"name": "g-tail", "base-url": "https://generativelanguage.googleapis.com", "keys": []any{map[string]any{"api-key": "sk-tail"}}},
+			},
+		}
+		distinctTailFixture.state.geminiProviders = flattenGroups("gemini", distinctTailFixture.state.storedGroups["gemini"], nil)
+		distinctTailFixture.state.mu.Unlock()
+		tailClient, err := distinctTailFixture.handler.capabilityClient(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		distinctBSpec := buildPendingRemapNextKeySpecForNative(distinctTailFixture.handler.cipher, management.ConfigFamilyGemini, management.ConfigAPIKey{APIKey: "sk-b", BaseURL: "https://generativelanguage.googleapis.com"}, []management.ConfigAPIKey{{APIKey: "sk-a", BaseURL: "https://generativelanguage.googleapis.com"}}, nil)
+		geminiSpec, _ := lookupProviderConfigFamily("gemini")
+		if _, matched := distinctTailFixture.handler.verifyDeleteConnectionReadback(ctx, tailClient, geminiSpec, 0, nil, &distinctBSpec, false); !matched {
+			t.Fatal("distinct-key non-tail delete readback failed after concurrent tail append")
 		}
 
 		// 13. When persisted shared-index history cannot be restored on a read, attachProviderMembershipTokens
