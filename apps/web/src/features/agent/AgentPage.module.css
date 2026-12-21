@@ -1410,12 +1410,18 @@
   white-space: nowrap;
 }
 
-/* Only the question scrolls: Skip and Submit stay in view however many options the agent sent. */
+/* Only the question scrolls: Skip and Submit stay in view however many options the agent sent.
+   Negative margins + matching padding open a bleed gutter inside the scroll clip so option cards'
+   outset `--shadow-edge` / `--shadow-selected` rings and drop shadows are never sliced off. */
 .question-body {
+  --question-bleed: 6px;
+
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-height: 0;
+  margin: -2px calc(var(--question-bleed) * -1) calc(var(--question-bleed) * -1);
+  padding: 2px var(--question-bleed) var(--question-bleed);
   overflow-y: auto;
 }
 

@@ -248,8 +248,10 @@
 .ranking-list > li[data-selected] .ranking-row-interactive:hover { background: transparent; }
 .ranking-list > li { transition: var(--select-transition), opacity var(--motion-base) var(--ease-standard); }
 .ranking-list > li[data-dimmed='true'] { opacity: .5; }
-/* Unfolded, a ranking scrolls inside its panel: a hundred credentials must not lengthen the page. */
-.ranking-list-expanded { max-height: 432px; overflow-y: auto; overscroll-behavior: contain; }
+/* Unfolded, a ranking scrolls inside its panel: a hundred credentials must not lengthen the page.
+   Widen the list's negative margin by a 4px bleed gutter so a selected row's outset
+   `--shadow-selected` ring and drop shadow stay unclipped while rows remain aligned. */
+.ranking-list-expanded { max-height: 432px; margin: -2px -12px -4px; padding: 2px 4px 4px; overflow-y: auto; overscroll-behavior: contain; }
 .ranking-search { width: 100%; margin-bottom: 8px; }
 .ranking-clear { height: auto; padding: 0; font-size: var(--text-caption); }
 .ranking-value { color: var(--fg); text-align: right; white-space: nowrap; }
