@@ -18,6 +18,7 @@ type ProviderFamilyEntry struct {
 	Compatibility *OpenAICompatibility
 	Keys          []ConfigAPIKey
 	Group         *StoredConfigKeyGroup
+	OtherKeys     []ConfigAPIKey
 }
 
 var ErrProviderNotFound = errors.New("provider index out of bounds")
@@ -220,6 +221,7 @@ func providerMoveSource(family string, index int, isConnection bool, groups []ma
 		}
 		storedGroup := StoredConfigKeyGroupFromMap(groups[groupPos])
 		entry.Keys = entries[start:end]
+		entry.OtherKeys = append(slices.Clone(entries[:start]), entries[end:]...)
 		entry.Group = &storedGroup
 		return entry, groupPos, -1, nil
 	}

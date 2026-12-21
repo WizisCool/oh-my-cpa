@@ -135,7 +135,11 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 			if start != index || !complete {
 				return providerConnectionError(management.ErrProviderSourceConflict)
 			}
-			if err := verifyConnectionMembership(h.configKeysMemberTokens(spec.Family, entries[start:end]), precondition.ExpectedAuthIndex, precondition.ExpectedAuthIndexes, false); err != nil {
+			others := make([]management.ConfigAPIKey, 0, len(entries)-(end-start))
+			others = append(others, entries[:start]...)
+			others = append(others, entries[end:]...)
+			actualTokens, scopedTokens, liveAuthIndexes := h.configKeysMemberTokens(spec.Family, entries[start:end], others)
+			if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, precondition.ExpectedAuthIndex, precondition.ExpectedAuthIndexes, false); err != nil {
 				return err
 			}
 			for pos := start + 1; pos < end; pos++ {

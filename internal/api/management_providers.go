@@ -68,10 +68,10 @@ type ProviderItemDTO struct {
 	AuthIndexes []string `json:"auth_indexes,omitempty"`
 	// MembershipTokens carries one secret-free write-precondition identity per
 	// stored credential in order when queried with connection=true: the key's
-	// live CPA runtime auth_index when present, or its keyed-HMAC stored-key
-	// fingerprint when CPA omits a live index (such as a disabled OpenAI-
-	// compatible provider or an unindexed native key). Never populated with
-	// archived auth_indexes or plaintext secrets.
+	// live CPA runtime auth_index when present and unique within its family, or
+	// its keyed-HMAC routing-identity fingerprint when CPA omits a live index or
+	// assigns the same runtime auth_index to multiple sibling credentials. Never
+	// populated with archived auth_indexes or plaintext secrets.
 	MembershipTokens []string `json:"membership_tokens,omitempty"`
 	// ConnectionMemberIDs lists every runtime positional ID that belongs to this
 	// CPA configuration group when queried with connection=true.
@@ -246,11 +246,14 @@ func configKeyProviderItems(spec providerConfigFamilySpec, entries []management.
 				ProxyURL:                entry.ProxyURL,
 				Weight:                  entry.Weight,
 			})
+		}
+		if scope := management.ConfigKeyReadbackScope(spec.Family, entry); scope != "" {
 			runtimeKeys = []providerRuntimeKey{{
 				authIndex:     entry.AuthIndex,
 				liveAuthIndex: entry.AuthIndex,
 				apiKey:        entry.APIKey,
 				baseURL:       entry.BaseURL,
+				readbackScope: scope,
 			}}
 		}
 
@@ -500,6 +503,22 @@ func groupProviderConnections(items []ProviderItemDTO, includeKeys bool, cipher 
 		connection.Disabled = connection.Disabled && item.Disabled
 		connection.ProxyConfigured = connection.ProxyConfigured || item.ProxyConfigured
 	}
+	nativeAuthIndexCounts := make(map[string]map[string]int)
+	for i := range connections {
+		if connections[i].Family == openAICompatibilityFamily {
+			continue
+		}
+		counts := nativeAuthIndexCounts[connections[i].Family]
+		if counts == nil {
+			counts = make(map[string]int)
+			nativeAuthIndexCounts[connections[i].Family] = counts
+		}
+		for _, rk := range connections[i].runtimeKeys {
+			if idx := strings.TrimSpace(rk.liveAuthIndex); idx != "" {
+				counts[idx]++
+			}
+		}
+	}
 	for i := range connections {
 		if len(connections[i].runtimeKeys) == 0 {
 			continue
@@ -509,7 +528,9 @@ func groupProviderConnections(items []ProviderItemDTO, includeKeys bool, cipher 
 			if connections[i].Family == openAICompatibilityFamily {
 				tokens[k] = providerCompatMemberToken(cipher, connections[i].UpstreamName, rk.liveAuthIndex, rk.apiKey, rk.proxyURL, rk.weight)
 			} else {
-				tokens[k] = providerNativeMemberToken(cipher, management.ConfigKeyFamily(connections[i].Family), rk.liveAuthIndex, rk.apiKey, rk.baseURL)
+				idx := strings.TrimSpace(rk.liveAuthIndex)
+				disambiguateShared := idx != "" && nativeAuthIndexCounts[connections[i].Family][idx] > 1
+				tokens[k] = providerNativeScopedMemberToken(cipher, management.ConfigKeyFamily(connections[i].Family), idx, rk.readbackScope, disambiguateShared)
 			}
 		}
 		connections[i].MembershipTokens = tokens

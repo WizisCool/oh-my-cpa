@@ -30,6 +30,7 @@ type providerRuntimeKey struct {
 	liveAuthIndex string
 	apiKey        string
 	baseURL       string
+	readbackScope string
 	proxyURL      string
 	weight        *int
 }

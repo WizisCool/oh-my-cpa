@@ -161,13 +161,14 @@ func (h *Handler) patchManagementProviderStatus(writer http.ResponseWriter, requ
 func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Client, req patchProviderStatusRequest) error {
 	if spec, ok := lookupProviderConfigFamily(req.Family); ok {
 		if req.isConnection {
-			return h.mutateConfigKeyConnection(ctx, client, spec, req.Index, func(liveGroup []management.ConfigAPIKey, storedGroup management.StoredConfigKeyGroup, _ []management.ConfigAPIKey, _ *management.ConfigAPIKey, _ string) (*management.StoredConfigKeyGroup, error) {
+			return h.mutateConfigKeyConnection(ctx, client, spec, req.Index, func(liveGroup []management.ConfigAPIKey, storedGroup management.StoredConfigKeyGroup, others []management.ConfigAPIKey, _ *management.ConfigAPIKey, _ string) (*management.StoredConfigKeyGroup, error) {
 				if req.beforeWrite != nil {
 					if err := req.beforeWrite(ctx); err != nil {
 						return nil, err
 					}
 				}
-				if err := verifyConnectionMembership(h.configKeysMemberTokens(spec.Family, liveGroup), req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
+				actualTokens, scopedTokens, liveAuthIndexes := h.configKeysMemberTokens(spec.Family, liveGroup, others)
+				if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, false); err != nil {
 					return nil, err
 				}
 				management.ApplyGroupDisabledState(&storedGroup, req.Disabled)

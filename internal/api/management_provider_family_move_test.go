@@ -1517,9 +1517,48 @@ func TestProviderProtocolChangeStripsOrAppliesCodexDisableImageGeneration(t *tes
 		})
 		fixture.state.mu.Unlock()
 
-		// Moving gemini-1 (no prefix) into interactions (which has prefix="aistudio" with same key/URL) succeeds.
+		// Read routing-bound membership tokens for the shared-auth_index Gemini siblings.
+		listResp, listBody := getJSON(t, fixture.client, fixture.baseURL+providersEndpoint+"?connection=true")
+		if listResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET connections = %d %s", listResp.StatusCode, listBody)
+		}
+		var connList ManagementProviderListResponseDTO
+		if err := json.Unmarshal(listBody, &connList); err != nil {
+			t.Fatal(err)
+		}
+		var tok0, tok1 string
+		for _, item := range connList.Providers {
+			switch item.ID {
+			case "gemini-0":
+				if len(item.MembershipTokens) == 1 {
+					tok0 = item.MembershipTokens[0]
+				}
+			case "gemini-1":
+				if len(item.MembershipTokens) == 1 {
+					tok1 = item.MembershipTokens[0]
+				}
+			}
+		}
+		if !strings.HasPrefix(tok0, "hmac:") || !strings.HasPrefix(tok1, "hmac:") || tok0 == tok1 {
+			t.Fatalf("expected distinct hmac membership_tokens for shared-auth_index siblings, got %q vs %q", tok0, tok1)
+		}
+
+		// Raw shared auth_index and mismatched sibling token must be refused before any CPA write.
+		writesBefore := countProviderWrites(fixture.state)
+		for _, badToken := range []string{"shared-idx", tok0} {
+			resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-1?connection=true",
+				fmt.Sprintf(`{"family":"interactions","name":"Moved Gemini1","base_url":"https://generativelanguage.googleapis.com","expected_auth_index":"shared-idx","expected_auth_indexes":[%q]}`, badToken))
+			if resp.StatusCode != http.StatusConflict || !strings.Contains(string(payload), providerStaleIdentityCode) {
+				t.Fatalf("ambiguous/stale move token %q = %d %s, want 409 %s", badToken, resp.StatusCode, payload, providerStaleIdentityCode)
+			}
+		}
+		if after := countProviderWrites(fixture.state); after != writesBefore {
+			t.Fatalf("refused ambiguous/stale move wrote to CPA: before=%d after=%d", writesBefore, after)
+		}
+
+		// Moving gemini-1 (no prefix) into interactions (which has prefix="aistudio" with same key/URL) succeeds with its own token.
 		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-1?connection=true",
-			`{"family":"interactions","name":"Moved Gemini1","base_url":"https://generativelanguage.googleapis.com","expected_auth_index":"shared-idx","expected_auth_indexes":["shared-idx"]}`)
+			fmt.Sprintf(`{"family":"interactions","name":"Moved Gemini1","base_url":"https://generativelanguage.googleapis.com","expected_auth_index":"shared-idx","expected_auth_indexes":[%q]}`, tok1))
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("move distinct-prefix gemini-1 -> interactions = %d %s, want 200", resp.StatusCode, payload)
 		}
@@ -1547,7 +1586,7 @@ func TestProviderProtocolChangeStripsOrAppliesCodexDisableImageGeneration(t *tes
 			{"api-key": "dup", "auth-index": "idx-dup"},
 		})
 		hiddenFixture.state.mu.Unlock()
-		writesBefore := countProviderWrites(hiddenFixture.state)
+		writesBefore = countProviderWrites(hiddenFixture.state)
 
 		resp, payload = doJSON(t, hiddenFixture.client, http.MethodPut, hiddenFixture.baseURL+providersEndpoint+"/gemini-0?connection=true",
 			`{"family":"interactions","name":"Moved Dup","base_url":"https://generativelanguage.googleapis.com","expected_auth_index":"idx-dup","expected_auth_indexes":["idx-dup"]}`)
