@@ -903,7 +903,7 @@ func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 		}
 	})
 
-	t.Run("twin_check_compares_resolved_endpoints_not_implicit_wildcard", func(t *testing.T) {
+	t.Run("visible_siblings_sharing_key_and_endpoint_mutate_freely_while_hidden_twin_resurrection_refuses", func(t *testing.T) {
 		// Group 0 uses implicit Gemini default endpoint; group 1 uses same key on an explicit relay URL.
 		stored := `[{"name":"official","keys":[{"api-key":"shared-gem-key","auth_index":"g-off"}]},{"name":"relay","base-url":"https://relay.test/v1","keys":[{"api-key":"shared-gem-key","auth_index":"g-rel"}]}]`
 		gateway := &groupsGateway{family: "gemini", stored: stored}
@@ -917,16 +917,127 @@ func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 			t.Fatalf("implicit default group falsely blocked by explicit relay group: %v", err)
 		}
 
-		// True same-endpoint twin (explicit default URL matching implicit default) must still be refused.
-		storedTwin := `[{"name":"official","keys":[{"api-key":"shared-gem-key","auth_index":"g-off"}]},{"name":"official-dup","base-url":"https://generativelanguage.googleapis.com/","keys":[{"api-key":"shared-gem-key"}]}]`
+		// Two visible Gemini groups sharing the exact same (api-key, base-url) but
+		// distinguished by prefix (like "aistudio" vs "") can each be disabled and deleted.
+		storedDistinctPrefix := `[
+			{"name":"gemini-1","base-url":"https://generativelanguage.googleapis.com","prefix":"aistudio","keys":[{"api-key":"shared-gem-key","auth_index":"same-idx"}]},
+			{"name":"agy-compat","base-url":"https://generativelanguage.googleapis.com","keys":[{"api-key":"shared-gem-key","auth_index":"same-idx"}]}
+		]`
+		prefixGateway := &groupsGateway{family: "gemini", stored: storedDistinctPrefix}
+		prefixClient := newGroupsClient(t, prefixGateway)
+
+		// Disable second group (index 1).
+		err = prefixClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 1, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			ApplyGroupDisabledState(&group, true)
+			return &group, nil
+		})
+		if err != nil {
+			t.Fatalf("disabling distinct-prefix sibling failed: %v", err)
+		}
+		if len(prefixGateway.written) != 2 {
+			t.Fatalf("disabling sibling wrote %d groups, want 2", len(prefixGateway.written))
+		}
+
+		// Mutating group 1 to adopt group 0's prefix would cause CPA to hide group 1 -> must refuse.
+		err = prefixClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 1, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			group.RawGroup["prefix"] = "aistudio"
+			return &group, nil
+		})
+		if !errors.Is(err, ErrProviderSourceConflict) {
+			t.Fatalf("mutating sibling into duplicate dedup key err = %v, want ErrProviderSourceConflict", err)
+		}
+
+		// Delete second group (index 1).
+		err = prefixClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 1, func(_ []ConfigAPIKey, _ StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatalf("deleting distinct-prefix sibling failed: %v", err)
+		}
+		if len(prefixGateway.written) != 1 || prefixGateway.written[0]["name"] != "gemini-1" {
+			t.Fatalf("post-delete groups = %#v, want only gemini-1", prefixGateway.written)
+		}
+
+		// True runtime-hidden duplicate twin (same dedup key) allows non-identity
+		// status toggles while refusing deletes and identity-changing edits that
+		// would resurrect the hidden group.
+		storedTwin := `[
+			{"name":"official","base-url":"https://generativelanguage.googleapis.com","keys":[{"api-key":"shared-gem-key","auth_index":"g-off"}]},
+			{"name":"official-dup","base-url":"https://generativelanguage.googleapis.com","keys":[{"api-key":"shared-gem-key"}]}
+		]`
 		twinGateway := &groupsGateway{family: "gemini", stored: storedTwin}
 		twinClient := newGroupsClient(t, twinGateway)
 
 		err = twinClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			ApplyGroupDisabledState(&group, true)
 			return &group, nil
 		})
-		if !errors.Is(err, ErrProviderSourceConflict) {
-			t.Fatalf("true same-endpoint twin err = %v, want ErrProviderSourceConflict", err)
+		if err != nil {
+			t.Fatalf("disabling winner with hidden twin must succeed while twin stays shadowed: %v", err)
+		}
+		twinGateway.written = nil
+
+		err = twinClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, _ StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			return nil, nil
+		})
+		if !errors.Is(err, ErrProviderHiddenDuplicateConflict) {
+			t.Fatalf("deleting winner with hidden twin err = %v, want ErrProviderHiddenDuplicateConflict", err)
+		}
+		if twinGateway.written != nil || twinGateway.removed {
+			t.Fatalf("refused twin deletion mutated gateway: written=%#v removed=%v", twinGateway.written, twinGateway.removed)
+		}
+
+		err = twinClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			group.RawGroup["prefix"] = "changed"
+			return &group, nil
+		})
+		if !errors.Is(err, ErrProviderHiddenDuplicateConflict) {
+			t.Fatalf("changing winner dedup identity with hidden twin err = %v, want ErrProviderHiddenDuplicateConflict", err)
+		}
+
+		// Keyless URL-only Gemini credentials with distinct prefixes stay distinct,
+		// while matching prefixes collide.
+		keylessA := ConfigAPIKey{BaseURL: "https://relay.test/v1", Prefix: "one"}
+		keylessB := ConfigAPIKey{BaseURL: "https://relay.test/v1", Prefix: "two"}
+		keylessACopy := ConfigAPIKey{BaseURL: "https://relay.test/v1/", Prefix: "one"}
+		if ConfigKeysCollide(ConfigFamilyGemini, keylessA, keylessB) {
+			t.Fatal("keyless Gemini entries with distinct prefixes must not collide")
+		}
+		if !ConfigKeysCollide(ConfigFamilyGemini, keylessA, keylessACopy) {
+			t.Fatal("keyless Gemini entries with matching base-url and prefix must collide")
+		}
+		// Keyless Claude entries authenticated via distinct headers do not deduplicate in CPA.
+		claudeKeylessA := ConfigAPIKey{BaseURL: "https://relay.test/v1", Headers: map[string]string{"Authorization": "Bearer a"}}
+		claudeKeylessB := ConfigAPIKey{BaseURL: "https://relay.test/v1", Headers: map[string]string{"Authorization": "Bearer b"}}
+		if ConfigKeysCollide(ConfigFamilyClaude, claudeKeylessA, claudeKeylessB) {
+			t.Fatal("keyless Claude entries with distinct headers must not collide")
+		}
+		// Vertex deduplication ignores prefix, so identical (key, endpoint) collides even with distinct prefixes.
+		vertexA := ConfigAPIKey{APIKey: "vk-1", BaseURL: "https://vertex.test/v1", Prefix: "a"}
+		vertexB := ConfigAPIKey{APIKey: "vk-1", BaseURL: "https://vertex.test/v1", Prefix: "b"}
+		if !ConfigKeysCollide(ConfigFamilyVertex, vertexA, vertexB) {
+			t.Fatal("Vertex credentials with same key and endpoint must collide regardless of prefix")
+		}
+		// EffectiveConfigAPIKeyFromRaw inherits group connection-pool defaults for an empty key override {},
+		// matching EditableConfigAPIKeys readback and preserving explicit key-level enabled=false.
+		rawGroup := map[string]any{
+			"name":            "pooled",
+			"base-url":        "https://generativelanguage.googleapis.com",
+			"connection-pool": map[string]any{"enabled": true},
+		}
+		effEmptyOverride, err := EffectiveConfigAPIKeyFromRaw(rawGroup, map[string]any{"api-key": "k1", "connection-pool": map[string]any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if effEmptyOverride.ConnectionPool == nil || effEmptyOverride.ConnectionPool.Enabled == nil || !*effEmptyOverride.ConnectionPool.Enabled {
+			t.Fatalf("empty key pool override did not inherit group enabled=true: %+v", effEmptyOverride.ConnectionPool)
+		}
+		effFalseOverride, err := EffectiveConfigAPIKeyFromRaw(rawGroup, map[string]any{"api-key": "k2", "connection-pool": map[string]any{"enabled": false}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if effFalseOverride.ConnectionPool == nil || effFalseOverride.ConnectionPool.Enabled == nil || *effFalseOverride.ConnectionPool.Enabled {
+			t.Fatalf("explicit key pool enabled=false was not preserved: %+v", effFalseOverride.ConnectionPool)
 		}
 	})
 }

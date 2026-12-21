@@ -41,10 +41,14 @@ const (
 
 // pendingRemapKeySpec matches one committed credential on readback using only
 // keyed-HMAC fingerprints, so no raw API keys or endpoint credentials are ever
-// stored in SQLite.
+// stored in SQLite. IdentityFingerprint hashes the full normalized routing
+// identity (including prefix, proxy, headers, and connection pool) so sibling
+// groups sharing an API key and endpoint with distinct routing attributes stay
+// distinguishable during delete/update readback.
 type pendingRemapKeySpec struct {
 	KeyFingerprint      string `json:"key_fingerprint"`
 	EndpointFingerprint string `json:"endpoint_fingerprint,omitempty"`
+	IdentityFingerprint string `json:"identity_fingerprint,omitempty"`
 }
 
 type pendingVertexModelExpectation struct {
@@ -161,6 +165,12 @@ func providerConnectionError(err error) error {
 	switch {
 	case errors.Is(err, management.ErrProviderNotFound):
 		return newProviderWriteError(http.StatusNotFound, err.Error())
+	case errors.Is(err, management.ErrProviderHiddenDuplicateConflict):
+		return newProviderWriteErrorWithCode(
+			http.StatusConflict,
+			"this credential has a hidden duplicate in CPA's stored configuration; remove the duplicate in config.yaml before making this change",
+			providerHiddenDuplicateConflictCode,
+		)
 	case errors.Is(err, management.ErrProviderSourceConflict):
 		return newProviderWriteErrorWithCode(http.StatusConflict, "the full provider group could not be matched to its stored keys", providerStaleIdentityCode)
 	default:
@@ -232,6 +242,29 @@ func providerEndpointFingerprint(cipher security.Fingerprinter, family managemen
 		return ""
 	}
 	return fp
+}
+
+func providerNativeIdentityFingerprint(cipher security.Fingerprinter, family management.ConfigKeyFamily, entry management.ConfigAPIKey) string {
+	if cipher == nil {
+		return ""
+	}
+	scope := management.ConfigKeyReadbackScope(family, entry)
+	if scope == "" {
+		return ""
+	}
+	fp, err := security.Fingerprint(cipher, "provider-native-routing-identity", string(family)+"\x00"+scope)
+	if err != nil || !strings.HasPrefix(fp, "hmac:") {
+		return ""
+	}
+	return fp
+}
+
+func buildPendingRemapKeySpecForNative(cipher security.Fingerprinter, family management.ConfigKeyFamily, entry management.ConfigAPIKey) pendingRemapKeySpec {
+	return pendingRemapKeySpec{
+		KeyFingerprint:      providerKeyFingerprint(cipher, string(family), "", entry.APIKey),
+		EndpointFingerprint: providerEndpointFingerprint(cipher, family, entry.BaseURL),
+		IdentityFingerprint: providerNativeIdentityFingerprint(cipher, family, entry),
+	}
 }
 
 func storedConfigKeyGroupFingerprint(cipher security.Fingerprinter, group management.StoredConfigKeyGroup) string {
@@ -502,16 +535,16 @@ func (h *Handler) updateConfigKeyConnection(
 		if err := verifyConfigProviderKeys(spec.Family, others, builtEntries, -1); err != nil {
 			return nil, err
 		}
+		if management.GroupWouldRevealHiddenDuplicateTwin(spec.Family, liveGroup, builtEntries) {
+			return nil, providerConnectionError(management.ErrProviderHiddenDuplicateConflict)
+		}
 		if err := h.verifyGroupedBalanceKeyAmbiguityPreserved(ctx, spec.IDPrefix, index, len(liveGroup), len(builtEntries), builtPositions, meta); err != nil {
 			return nil, err
 		}
 		var expectedNext *pendingRemapKeySpec
 		wasTailGroup := false
 		if nextNeighbor != nil {
-			specNext := pendingRemapKeySpec{
-				KeyFingerprint:      providerKeyFingerprint(h.cipher, string(spec.Family), "", nextNeighbor.APIKey),
-				EndpointFingerprint: providerEndpointFingerprint(h.cipher, spec.Family, nextNeighbor.BaseURL),
-			}
+			specNext := buildPendingRemapKeySpecForNative(h.cipher, spec.Family, *nextNeighbor)
 			expectedNext = &specNext
 		} else {
 			wasTailGroup = true
@@ -602,16 +635,16 @@ func (h *Handler) deleteConfigKeyConnection(
 		if err := verifyConnectionMembership(h.configKeysMemberTokens(spec.Family, liveGroup), expectedAuthIndex, expectedAuthIndexes, true); err != nil {
 			return nil, err
 		}
+		if management.GroupHasHiddenDuplicateTwin(spec.Family, liveGroup) {
+			return nil, providerConnectionError(management.ErrProviderHiddenDuplicateConflict)
+		}
 		if err := h.snapshotProvidersBeforeDelete(ctx, client); err != nil {
 			return nil, err
 		}
 		var expectedNext *pendingRemapKeySpec
 		wasTailGroup := false
 		if nextNeighbor != nil {
-			specNext := pendingRemapKeySpec{
-				KeyFingerprint:      providerKeyFingerprint(h.cipher, string(spec.Family), "", nextNeighbor.APIKey),
-				EndpointFingerprint: providerEndpointFingerprint(h.cipher, spec.Family, nextNeighbor.BaseURL),
-			}
+			specNext := buildPendingRemapKeySpecForNative(h.cipher, spec.Family, *nextNeighbor)
 			expectedNext = &specNext
 		} else {
 			wasTailGroup = true
@@ -688,10 +721,7 @@ func (h *Handler) deleteConfigKeyConnection(
 func buildPendingRemapKeysForNative(cipher security.Fingerprinter, family management.ConfigKeyFamily, entries []management.ConfigAPIKey) []pendingRemapKeySpec {
 	out := make([]pendingRemapKeySpec, len(entries))
 	for i, entry := range entries {
-		out[i] = pendingRemapKeySpec{
-			KeyFingerprint:      providerKeyFingerprint(cipher, string(family), "", entry.APIKey),
-			EndpointFingerprint: providerEndpointFingerprint(cipher, family, entry.BaseURL),
-		}
+		out[i] = buildPendingRemapKeySpecForNative(cipher, family, entry)
 	}
 	return out
 }
@@ -778,6 +808,11 @@ func matchesPendingKeySpec(cipher security.Fingerprinter, family management.Conf
 			return false
 		}
 	}
+	if want.IdentityFingerprint != "" {
+		if providerNativeIdentityFingerprint(cipher, family, entry) != want.IdentityFingerprint {
+			return false
+		}
+	}
 	return true
 }
 
@@ -795,22 +830,13 @@ func matchNativeKeySlice(
 	used := make([]bool, len(expectedKeys))
 	applied := make(map[int]int, len(expectedKeys))
 	for pos, entry := range slice {
-		keyFP := providerKeyFingerprint(cipher, string(family), "", entry.APIKey)
-		if keyFP == "" {
-			return nil, false
-		}
-		endpointFP := providerEndpointFingerprint(cipher, family, entry.BaseURL)
 		runtimeView := entry.ProviderRuntimeView()
-		runtimeEndpointFP := providerEndpointFingerprint(cipher, family, runtimeView.BaseURL)
 		found := -1
 		for candidate, want := range expectedKeys {
-			if used[candidate] || want.KeyFingerprint == "" {
+			if used[candidate] {
 				continue
 			}
-			if keyFP != want.KeyFingerprint || endpointFP != want.EndpointFingerprint {
-				continue
-			}
-			if want.EndpointFingerprint != "" && runtimeEndpointFP != want.EndpointFingerprint {
+			if !matchesPendingKeySpec(cipher, family, entry, want) {
 				continue
 			}
 			if checkVertex && (!matchesPendingVertexExpectation(entry, expectedVertex[candidate]) ||
@@ -1303,6 +1329,7 @@ func isDefinitiveCPARefusal(err error) bool {
 	var httpErr *management.HTTPError
 	var writeErr *providerWriteError
 	return errors.Is(err, management.ErrProviderNotFound) ||
+		errors.Is(err, management.ErrProviderHiddenDuplicateConflict) ||
 		errors.Is(err, management.ErrProviderSourceConflict) ||
 		errors.Is(err, management.ErrProviderDestinationConflict) ||
 		errors.Is(err, management.ErrConfigChanged) ||
@@ -2499,27 +2526,7 @@ func updateRawKeyProxyURL(rawKey map[string]any, groupProxy, submittedProxy stri
 }
 
 func effectiveConfigAPIKeyFromRaw(rawGroup, rawKey map[string]any) (management.ConfigAPIKey, error) {
-	merged := map[string]any{}
-	for k, v := range rawGroup {
-		if k == "name" || k == "keys" {
-			continue
-		}
-		merged[k] = v
-	}
-	for k, v := range rawKey {
-		if v != nil {
-			merged[k] = v
-		}
-	}
-	data, err := json.Marshal(merged)
-	if err != nil {
-		return management.ConfigAPIKey{}, err
-	}
-	var entry management.ConfigAPIKey
-	if err := json.Unmarshal(data, &entry); err != nil {
-		return management.ConfigAPIKey{}, err
-	}
-	return entry, nil
+	return management.EffectiveConfigAPIKeyFromRaw(rawGroup, rawKey)
 }
 
 // isConnectionAnchorOverlay reports whether an overlay document belongs to the

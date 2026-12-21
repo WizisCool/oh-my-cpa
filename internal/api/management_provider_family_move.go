@@ -112,6 +112,8 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 				mapped := err
 				if errors.Is(err, management.ErrProviderNotFound) {
 					mapped = newProviderWriteError(http.StatusNotFound, err.Error())
+				} else if errors.Is(err, management.ErrProviderHiddenDuplicateConflict) {
+					mapped = providerConnectionError(err)
 				} else if errors.Is(err, management.ErrProviderSourceConflict) {
 					mapped = newProviderWriteErrorWithCode(http.StatusConflict, err.Error(), providerStaleIdentityCode)
 				} else if errors.Is(err, management.ErrProviderDestinationConflict) {

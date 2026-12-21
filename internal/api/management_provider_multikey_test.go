@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/auth"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/config"
@@ -2355,6 +2356,250 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		}
 		if got := provResp.Header.Get(providerLayoutRevisionHeader); got != "12" {
 			t.Fatalf("GET /management/providers %s = %q, want 12", providerLayoutRevisionHeader, got)
+		}
+	})
+
+	t.Run("distinct_prefix_gemini_siblings_sharing_key_and_auth_index_toggle_edit_and_delete", func(t *testing.T) {
+		newGeminiTwinFixture := func(t *testing.T) providerTestFixture {
+			t.Helper()
+			fixture := newProviderTestFixture(t)
+			ctx := context.Background()
+			fixture.state.mu.Lock()
+			fixture.state.storedGroups = map[string][]map[string]any{
+				"gemini": {
+					{
+						"name":     "gemini-1",
+						"base-url": "https://generativelanguage.googleapis.com",
+						"prefix":   "aistudio",
+						"keys": []any{
+							map[string]any{"api-key": "sk-shared-gemini", "auth_index": "shared-idx", "excluded-models": []any{}, "weight": 1},
+						},
+					},
+					{
+						"name":     "agy-flash-lite-compat",
+						"base-url": "https://generativelanguage.googleapis.com",
+						"keys": []any{
+							map[string]any{"api-key": "sk-shared-gemini", "auth_index": "shared-idx", "excluded-models": []any{}, "weight": 1},
+						},
+					},
+				},
+			}
+			fixture.state.geminiProviders = flattenGroups("gemini", fixture.state.storedGroups["gemini"], []map[string]any{
+				{"api-key": "sk-shared-gemini", "auth-index": "shared-idx"},
+			})
+			fixture.state.mu.Unlock()
+			if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"gemini-0":"AI Studio","gemini-1":"AI Studio1"}`); err != nil {
+				t.Fatal(err)
+			}
+			if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderIcons, `{"gemini-0":"AiStudio","gemini-1":"Gemini"}`); err != nil {
+				t.Fatal(err)
+			}
+			return fixture
+		}
+
+		// 1. Disabling, re-enabling, editing, and deleting gemini-1 (AI Studio1) in connection mode.
+		fixture := newGeminiTwinFixture(t)
+		ctx := context.Background()
+		resp, body := doJSON(t, fixture.client, http.MethodPatch, fixture.baseURL+providersEndpoint+"/status?connection=true",
+			`{"family":"gemini","index":1,"disabled":true,"expected_auth_index":"shared-idx","expected_auth_indexes":["shared-idx"]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("disable gemini-1 = %d %s, want 200", resp.StatusCode, body)
+		}
+		fixture.state.mu.Lock()
+		g0 := fixture.state.storedGroups["gemini"][0]
+		g1 := fixture.state.storedGroups["gemini"][1]
+		fixture.state.mu.Unlock()
+		if g0["excluded-models"] != nil {
+			t.Fatalf("disabling gemini-1 mutated gemini-0 group exclusions: %#v", g0)
+		}
+		if g0Keys := anyList(g0["keys"]); !reflect.DeepEqual(g0Keys[0].(map[string]any)["excluded-models"], []any{}) {
+			t.Fatalf("disabling gemini-1 mutated gemini-0 key excluded-models = %#v, want []", g0Keys[0].(map[string]any)["excluded-models"])
+		}
+		if g1Keys := anyList(g1["keys"]); !reflect.DeepEqual(g1Keys[0].(map[string]any)["excluded-models"], []any{"*"}) {
+			t.Fatalf("gemini-1 key excluded-models = %#v, want [*]", g1Keys[0].(map[string]any)["excluded-models"])
+		}
+
+		// Re-enable gemini-1 and confirm its key exclusions cleared "*" while gemini-0 stayed untouched.
+		resp, body = doJSON(t, fixture.client, http.MethodPatch, fixture.baseURL+providersEndpoint+"/status?connection=true",
+			`{"family":"gemini","index":1,"disabled":false,"expected_auth_index":"shared-idx","expected_auth_indexes":["shared-idx"]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("re-enable gemini-1 = %d %s, want 200", resp.StatusCode, body)
+		}
+		fixture.state.mu.Lock()
+		g0AfterEnable := fixture.state.storedGroups["gemini"][0]
+		g1AfterEnable := fixture.state.storedGroups["gemini"][1]
+		fixture.state.mu.Unlock()
+		if g0Keys := anyList(g0AfterEnable["keys"]); !reflect.DeepEqual(g0Keys[0].(map[string]any)["excluded-models"], []any{}) {
+			t.Fatalf("re-enabling gemini-1 mutated gemini-0 key excluded-models = %#v, want []", g0Keys[0].(map[string]any)["excluded-models"])
+		}
+		if g1Keys := anyList(g1AfterEnable["keys"]); !reflect.DeepEqual(g1Keys[0].(map[string]any)["excluded-models"], []any{}) {
+			t.Fatalf("re-enabling gemini-1 left excluded-models = %#v, want []", g1Keys[0].(map[string]any)["excluded-models"])
+		}
+
+		// Non-colliding settings edit on gemini-1 succeeds without false duplicate refusal.
+		resp, body = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-1?connection=true",
+			`{"family":"gemini","name":"AI Studio1","base_url":"https://generativelanguage.googleapis.com","priority":4,"expected_auth_index":"shared-idx","expected_auth_indexes":["shared-idx"]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("edit gemini-1 = %d %s, want 200", resp.StatusCode, body)
+		}
+
+		// Editing gemini-1 to adopt gemini-0's prefix collides and must refuse 409 provider_credential_exists.
+		writesBefore := countProviderWrites(fixture.state)
+		resp, body = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-1?connection=true",
+			`{"family":"gemini","name":"AI Studio1","base_url":"https://generativelanguage.googleapis.com","prefix":"aistudio","expected_auth_index":"shared-idx","expected_auth_indexes":["shared-idx"]}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerCredentialExistsCode) {
+			t.Fatalf("colliding prefix edit on gemini-1 = %d %s, want 409 %s", resp.StatusCode, body, providerCredentialExistsCode)
+		}
+		if after := countProviderWrites(fixture.state); after != writesBefore {
+			t.Fatalf("colliding edit wrote to CPA: before=%d after=%d", writesBefore, after)
+		}
+
+		// Delete gemini-1 succeeds and keeps gemini-0 + its overlays intact.
+		resp, body = doJSON(t, fixture.client, http.MethodDelete, fixture.baseURL+providersEndpoint+"/gemini-1?connection=true&expected_auth_index=shared-idx&expected_auth_indexes=shared-idx", "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("delete gemini-1 = %d %s, want 200", resp.StatusCode, body)
+		}
+		fixture.state.mu.Lock()
+		remaining := fixture.state.storedGroups["gemini"]
+		fixture.state.mu.Unlock()
+		if len(remaining) != 1 || remaining[0]["name"] != "gemini-1" {
+			t.Fatalf("remaining gemini groups after deleting gemini-1 = %#v, want only gemini-1", remaining)
+		}
+		names, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderNames)
+		if names["gemini-0"] != "AI Studio" || names["gemini-1"] != "" {
+			t.Fatalf("post-delete names = %#v, want gemini-0=AI Studio and gemini-1 cleared", names)
+		}
+
+		// 2. Deleting gemini-0 shifts gemini-1 down cleanly, and lagged readback does NOT
+		// mistake gemini-0 (prefix=aistudio) for gemini-1 (no prefix) despite sharing key & URL.
+		shiftFixture := newGeminiTwinFixture(t)
+		shiftCtx := context.Background()
+		var laggedGroups []map[string]any
+		shiftFixture.state.mu.Lock()
+		for _, g := range shiftFixture.state.storedGroups["gemini"] {
+			laggedGroups = append(laggedGroups, management.DeepCloneJSONMap(g))
+		}
+		var shiftedStored []map[string]any
+		shiftFixture.state.onGroupWrite = func(family string) {
+			if family != "gemini" || shiftedStored != nil {
+				return
+			}
+			shiftedStored = shiftFixture.state.storedGroups["gemini"]
+			// Simulate lagged readback still returning pre-delete [gemini-0, gemini-1].
+			shiftFixture.state.storedGroups["gemini"] = laggedGroups
+		}
+		shiftFixture.state.mu.Unlock()
+
+		resp, body = doJSON(t, shiftFixture.client, http.MethodDelete, shiftFixture.baseURL+providersEndpoint+"/gemini-0?connection=true&expected_auth_index=shared-idx&expected_auth_indexes=shared-idx", "")
+		if resp.StatusCode != http.StatusBadGateway || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("lagged delete gemini-0 = %d %s, want 502 %s (must not confuse prefix=aistudio with no-prefix sibling)", resp.StatusCode, body, providerMetadataUnverifiedCode)
+		}
+		// Names must remain unshifted while readback lags.
+		names, _ = shiftFixture.handler.loadStringPreference(shiftCtx, repository.PreferenceProviderNames)
+		if names["gemini-0"] != "AI Studio" || names["gemini-1"] != "AI Studio1" {
+			t.Fatalf("names shifted prematurely while readback lagged: %#v", names)
+		}
+		// Once CPA readback catches up to [agy-flash-lite-compat], reconciliation shifts overlays cleanly.
+		shiftFixture.state.mu.Lock()
+		shiftFixture.state.storedGroups["gemini"] = shiftedStored
+		shiftFixture.state.geminiProviders = flattenGroups("gemini", shiftedStored, nil)
+		shiftFixture.state.mu.Unlock()
+		resp, body = getJSON(t, shiftFixture.client, shiftFixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("recovery GET after deleting gemini-0 = %d %s", resp.StatusCode, body)
+		}
+		if shiftFixture.handler.hasPendingConnectionRemaps(shiftCtx) {
+			t.Fatal("pending delete remap did not reconcile after readback caught up")
+		}
+		names, _ = shiftFixture.handler.loadStringPreference(shiftCtx, repository.PreferenceProviderNames)
+		icons, _ := shiftFixture.handler.loadStringPreference(shiftCtx, repository.PreferenceProviderIcons)
+		if names["gemini-0"] != "AI Studio1" || names["gemini-1"] != "" || icons["gemini-0"] != "Gemini" {
+			t.Fatalf("reconciled overlays = names:%#v icons:%#v, want gemini-0=AI Studio1/Gemini", names, icons)
+		}
+
+		// 3. Non-connection status toggle under StateCoordinator falls back to sync when two
+		// distinct Gemini siblings share the same runtime auth_index, avoiding selector collision.
+		coordFixture := newGeminiTwinFixture(t)
+		if err := coordFixture.handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+			DebounceWindow:  5 * time.Millisecond,
+			MaxBatchWait:    20 * time.Millisecond,
+			RefreshInterval: time.Hour,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { coordFixture.handler.CloseStateCoordinator(context.Background()) })
+
+		resp, body = doJSON(t, coordFixture.client, http.MethodPatch, coordFixture.baseURL+providersEndpoint+"/status",
+			`{"family":"gemini","index":1,"disabled":true,"expected_auth_index":"shared-idx"}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("non-connection disable gemini-1 under StateCoordinator = %d %s, want 200", resp.StatusCode, body)
+		}
+		coordFixture.state.mu.Lock()
+		coordG0 := coordFixture.state.storedGroups["gemini"][0]
+		coordG1 := coordFixture.state.storedGroups["gemini"][1]
+		coordFixture.state.mu.Unlock()
+		if coordG0["excluded-models"] != nil {
+			t.Fatalf("non-connection disable gemini-1 mutated gemini-0 group exclusions: %#v", coordG0)
+		}
+		if k0 := anyList(coordG0["keys"])[0].(map[string]any); k0["excluded-models"] != nil {
+			t.Fatalf("non-connection disable gemini-1 mutated gemini-0 key = %#v, want no excluded-models", k0)
+		}
+		if k1 := anyList(coordG1["keys"])[0].(map[string]any); !reflect.DeepEqual(k1["excluded-models"], []any{"*"}) {
+			t.Fatalf("non-connection disable gemini-1 key = %#v, want excluded-models=[*]", k1)
+		}
+	})
+
+	t.Run("connection_mode_refuses_hidden_duplicate_resurrection_with_actionable_code_and_allows_status_toggle", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		ctx := context.Background()
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"gemini": {
+				{"name": "g-1", "base-url": "https://generativelanguage.googleapis.com", "keys": []any{map[string]any{"api-key": "dup", "auth_index": "idx-dup"}}},
+				{"name": "g-2", "base-url": "https://generativelanguage.googleapis.com", "keys": []any{map[string]any{"api-key": "dup", "auth_index": "idx-dup"}}},
+				{"name": "g-3", "base-url": "https://generativelanguage.googleapis.com", "keys": []any{map[string]any{"api-key": "other", "auth_index": "idx-other"}}},
+			},
+		}
+		fixture.state.geminiProviders = flattenGroups("gemini", fixture.state.storedGroups["gemini"], []map[string]any{
+			{"api-key": "dup", "auth-index": "idx-dup"},
+			{"api-key": "other", "auth-index": "idx-other"},
+		})
+		fixture.state.mu.Unlock()
+		if err := fixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"gemini-0":"Primary","gemini-1":"Other"}`); err != nil {
+			t.Fatal(err)
+		}
+
+		// Status toggle keeps hidden g-2 shadowed and must succeed.
+		resp, body := doJSON(t, fixture.client, http.MethodPatch, fixture.baseURL+providersEndpoint+"/status?connection=true",
+			`{"family":"gemini","index":0,"disabled":true,"expected_auth_index":"idx-dup","expected_auth_indexes":["idx-dup"]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("connection status toggle with hidden twin = %d %s, want 200", resp.StatusCode, body)
+		}
+
+		// Deleting gemini-0 would resurrect hidden g-2 -> must refuse with provider_hidden_duplicate_conflict (never stale_identity).
+		writesBefore := countProviderWrites(fixture.state)
+		resp, body = doJSON(t, fixture.client, http.MethodDelete, fixture.baseURL+providersEndpoint+"/gemini-0?connection=true&expected_auth_index=idx-dup&expected_auth_indexes=idx-dup", "")
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerHiddenDuplicateConflictCode) {
+			t.Fatalf("DELETE gemini-0 with hidden twin = %d %s, want 409 %s", resp.StatusCode, body, providerHiddenDuplicateConflictCode)
+		}
+		if after := countProviderWrites(fixture.state); after != writesBefore {
+			t.Fatalf("refused hidden-twin delete wrote to CPA: before=%d after=%d", writesBefore, after)
+		}
+		if fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("refused hidden-twin delete leaked pending remap intent")
+		}
+
+		// Rotating gemini-0's API key would resurrect hidden g-2 -> must refuse with provider_hidden_duplicate_conflict.
+		resp, body = doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-0?connection=true",
+			`{"family":"gemini","name":"Primary","base_url":"https://generativelanguage.googleapis.com","expected_auth_index":"idx-dup","expected_auth_indexes":["idx-dup"],"keys":[{"source_index":0,"api_key":"fresh-key"}]}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerHiddenDuplicateConflictCode) {
+			t.Fatalf("PUT rotating gemini-0 with hidden twin = %d %s, want 409 %s", resp.StatusCode, body, providerHiddenDuplicateConflictCode)
+		}
+		if after := countProviderWrites(fixture.state); after != writesBefore {
+			t.Fatalf("refused hidden-twin rotation wrote to CPA: before=%d after=%d", writesBefore, after)
+		}
+		if fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("refused hidden-twin rotation leaked pending remap intent")
 		}
 	})
 }

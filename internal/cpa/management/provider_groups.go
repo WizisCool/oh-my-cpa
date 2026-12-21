@@ -206,6 +206,46 @@ func extractRawAuthIndex(fields map[string]any) string {
 	return ""
 }
 
+func mergeStoredKeyFields(group, key map[string]any) map[string]any {
+	fields := map[string]any{}
+	for name, value := range group {
+		if name != "name" && name != "keys" && name != "auth_index" && name != "auth-index" {
+			fields[name] = value
+		}
+	}
+	for name, value := range key {
+		if name == "auth_index" || name == "auth-index" {
+			continue
+		}
+		if value != nil {
+			if name == "connection-pool" {
+				value = mergePoolValues(group[name], value)
+			}
+			fields[name] = value
+		}
+	}
+	return fields
+}
+
+func decodeStoredKeyFields(fields map[string]any) (ConfigAPIKey, error) {
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return ConfigAPIKey{}, err
+	}
+	var entry ConfigAPIKey
+	if err := json.Unmarshal(data, &entry); err != nil {
+		return ConfigAPIKey{}, err
+	}
+	return entry, nil
+}
+
+// EffectiveConfigAPIKeyFromRaw merges one raw v8 stored group and key map into
+// the effective ConfigAPIKey CPA synthesizes, using the same field and
+// connection-pool inheritance rules as stored-group reads.
+func EffectiveConfigAPIKeyFromRaw(rawGroup, rawKey map[string]any) (ConfigAPIKey, error) {
+	return decodeStoredKeyFields(mergeStoredKeyFields(rawGroup, rawKey))
+}
+
 func flattenKeyGroups(groups []map[string]any) []storedKey {
 	var out []storedKey
 	for groupIndex, group := range groups {
@@ -216,23 +256,7 @@ func flattenKeyGroups(groups []map[string]any) []storedKey {
 			if !ok {
 				continue
 			}
-			fields := map[string]any{}
-			for name, value := range group {
-				if name != "name" && name != "keys" && name != "auth_index" && name != "auth-index" {
-					fields[name] = value
-				}
-			}
-			for name, value := range key {
-				if name == "auth_index" || name == "auth-index" {
-					continue
-				}
-				if value != nil {
-					if name == "connection-pool" {
-						value = mergePoolValues(group[name], value)
-					}
-					fields[name] = value
-				}
-			}
+			fields := mergeStoredKeyFields(group, key)
 			out = append(out, storedKey{
 				fields:     fields,
 				authIndex:  extractRawAuthIndex(key),
@@ -451,6 +475,129 @@ func runtimeConfigKeyDedupKey(family ConfigKeyFamily, entry ConfigAPIKey) string
 	default:
 		return ""
 	}
+}
+
+// ConfigKeyIdentityScope returns the normalized deduplication-identity tuple
+// for one native credential.
+//
+// For families whose CPA runtime deduplicates by additional routing attributes
+// (Gemini and Interactions: api-key + canonical endpoint + proxy + prefix +
+// headers + connection-pool; Vertex: api-key + canonical endpoint +
+// connection-pool), those discriminators distinguish legitimate sibling groups
+// sharing one API key. For non-deduplicating native families (Codex, Claude,
+// Meta, xAI), identity remains (api-key, canonical endpoint).
+func ConfigKeyIdentityScope(family ConfigKeyFamily, entry ConfigAPIKey) string {
+	apiKey := strings.TrimSpace(entry.APIKey)
+	endpoint := CanonicalFamilyEndpoint(family, entry.BaseURL)
+	if apiKey == "" && endpoint == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(apiKey)
+	b.WriteByte(0)
+	b.WriteString(endpoint)
+	switch family {
+	case ConfigFamilyGemini, ConfigFamilyInteractions:
+		b.WriteByte(0)
+		b.WriteString(strings.TrimSpace(entry.ProxyURL))
+		b.WriteByte(0)
+		b.WriteString(normalizeCPAPrefix(entry.Prefix))
+		b.WriteByte(0)
+		b.WriteString(formatCPASortedHeaders(entry.Headers))
+		b.WriteByte(0)
+		b.WriteString(formatCPAConnectionPoolDedupID(entry.ConnectionPool))
+	case ConfigFamilyVertex:
+		b.WriteByte(0)
+		b.WriteString(formatCPAConnectionPoolDedupID(entry.ConnectionPool))
+	}
+	return b.String()
+}
+
+// ConfigKeyReadbackScope returns the normalized full routing-identity tuple
+// (API key, canonical endpoint, proxy, normalized prefix, sorted headers, and
+// connection pool) for one native credential across every family so readback
+// and delete/update verification never confuse sibling groups that share an
+// API key and endpoint with different routing attributes.
+func ConfigKeyReadbackScope(family ConfigKeyFamily, entry ConfigAPIKey) string {
+	apiKey := strings.TrimSpace(entry.APIKey)
+	endpoint := CanonicalFamilyEndpoint(family, entry.BaseURL)
+	if apiKey == "" && endpoint == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(apiKey)
+	b.WriteByte(0)
+	b.WriteString(endpoint)
+	b.WriteByte(0)
+	b.WriteString(strings.TrimSpace(entry.ProxyURL))
+	b.WriteByte(0)
+	b.WriteString(normalizeCPAPrefix(entry.Prefix))
+	b.WriteByte(0)
+	b.WriteString(formatCPASortedHeaders(entry.Headers))
+	b.WriteByte(0)
+	b.WriteString(formatCPAConnectionPoolDedupID(entry.ConnectionPool))
+	return b.String()
+}
+
+// ConfigKeysCollide reports whether two native credentials share the same
+// effective routing identity in family and would either duplicate or shadow
+// each other in CPA.
+func ConfigKeysCollide(family ConfigKeyFamily, a, b ConfigAPIKey) bool {
+	keyA := strings.TrimSpace(a.APIKey)
+	keyB := strings.TrimSpace(b.APIKey)
+	if keyA != keyB {
+		return false
+	}
+	if keyA == "" {
+		// Gemini and Interactions allow keyless URL-only credentials and
+		// deduplicate them by (base-url, proxy, prefix, headers, pool).
+		switch family {
+		case ConfigFamilyGemini, ConfigFamilyInteractions:
+			if strings.TrimSpace(a.BaseURL) == "" || strings.TrimSpace(b.BaseURL) == "" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	scopeA := ConfigKeyIdentityScope(family, a)
+	return scopeA != "" && scopeA == ConfigKeyIdentityScope(family, b)
+}
+
+// GroupHasHiddenDuplicateTwin reports whether deleting or moving any visible
+// credential in keys would cause a runtime-hidden duplicate stored key in
+// family to resurrect and shift positional identities unexpectedly.
+func GroupHasHiddenDuplicateTwin(family ConfigKeyFamily, keys []ConfigAPIKey) bool {
+	for _, key := range keys {
+		if HasHiddenDuplicateTwin(family, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// GroupWouldRevealHiddenDuplicateTwin reports whether replacing liveGroup with
+// replacement would uncover a runtime-hidden duplicate stored key in family.
+func GroupWouldRevealHiddenDuplicateTwin(family ConfigKeyFamily, liveGroup, replacement []ConfigAPIKey) bool {
+	if len(liveGroup) == 0 {
+		return false
+	}
+	replacementKeys := make(map[string]struct{}, len(replacement))
+	for _, key := range replacement {
+		if dk := runtimeConfigKeyDedupKey(family, key); dk != "" {
+			replacementKeys[dk] = struct{}{}
+		}
+	}
+	for _, before := range liveGroup {
+		if !HasHiddenDuplicateTwin(family, before) {
+			continue
+		}
+		beforeKey := runtimeConfigKeyDedupKey(family, before)
+		if _, stillShadowed := replacementKeys[beforeKey]; !stillShadowed {
+			return true
+		}
+	}
+	return false
 }
 
 // HasHiddenDuplicateTwin reports whether deleting entry from family would cause
@@ -1264,27 +1411,6 @@ func CanonicalFamilyEndpoint(family ConfigKeyFamily, raw string) string {
 		return canonical
 	}
 	return defaultEndpointForFamily(family)
-}
-
-// isSameResolvedStoredKey compares a stored key against an explicit (apiKey,
-// baseURL) pair using resolved effective endpoints so an implicit family
-// endpoint never acts as a wildcard against a distinct explicit relay URL.
-func isSameResolvedStoredKey(family ConfigKeyFamily, fields map[string]any, apiKey, baseURL, observedDefault string) bool {
-	storedKey, _ := fields["api-key"].(string)
-	if strings.TrimSpace(storedKey) != strings.TrimSpace(apiKey) {
-		return false
-	}
-	resolve := func(raw string) string {
-		if canonical := canonicalProviderEndpoint(raw); canonical != "" {
-			return canonical
-		}
-		if observedDefault != "" {
-			return observedDefault
-		}
-		return defaultEndpointForFamily(family)
-	}
-	storedURL, _ := fields["base-url"].(string)
-	return resolve(storedURL) == resolve(baseURL)
 }
 
 // UpdateOpenAICompatibility writes the edited OpenAI-compatible providers as v8

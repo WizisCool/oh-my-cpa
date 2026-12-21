@@ -1499,4 +1499,63 @@ func TestProviderProtocolChangeStripsOrAppliesCodexDisableImageGeneration(t *tes
 			}
 		}
 	})
+
+	t.Run("grouped_move_allows_distinct_prefix_gemini_sibling_and_refuses_hidden_duplicate_resurrection", func(t *testing.T) {
+		fixture := newProviderTestFixture(t)
+		fixture.state.mu.Lock()
+		fixture.state.storedGroups = map[string][]map[string]any{
+			"gemini": {
+				{"name": "gemini-1", "base-url": "https://generativelanguage.googleapis.com", "prefix": "aistudio", "keys": []any{map[string]any{"api-key": "sk-gem-shared", "auth_index": "shared-idx"}}},
+				{"name": "agy-compat", "base-url": "https://generativelanguage.googleapis.com", "keys": []any{map[string]any{"api-key": "sk-gem-shared", "auth_index": "shared-idx"}}},
+			},
+			"interactions": {
+				{"name": "inter-aistudio", "base-url": "https://generativelanguage.googleapis.com", "prefix": "aistudio", "keys": []any{map[string]any{"api-key": "sk-gem-shared", "auth_index": "inter-idx"}}},
+			},
+		}
+		fixture.state.geminiProviders = flattenGroups("gemini", fixture.state.storedGroups["gemini"], []map[string]any{
+			{"api-key": "sk-gem-shared", "auth-index": "shared-idx"},
+		})
+		fixture.state.mu.Unlock()
+
+		// Moving gemini-1 (no prefix) into interactions (which has prefix="aistudio" with same key/URL) succeeds.
+		resp, payload := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-1?connection=true",
+			`{"family":"interactions","name":"Moved Gemini1","base_url":"https://generativelanguage.googleapis.com","expected_auth_index":"shared-idx","expected_auth_indexes":["shared-idx"]}`)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("move distinct-prefix gemini-1 -> interactions = %d %s, want 200", resp.StatusCode, payload)
+		}
+		fixture.state.mu.Lock()
+		geminiRemaining := fixture.state.storedGroups["gemini"]
+		interAfter := fixture.state.storedGroups["interactions"]
+		fixture.state.mu.Unlock()
+		if len(geminiRemaining) != 1 || geminiRemaining[0]["name"] != "gemini-1" {
+			t.Fatalf("remaining gemini groups = %#v, want only gemini-1", geminiRemaining)
+		}
+		if len(interAfter) != 2 {
+			t.Fatalf("interactions groups = %#v, want 2", interAfter)
+		}
+
+		// Moving a Gemini group that shadows a hidden duplicate twin refuses with provider_hidden_duplicate_conflict.
+		hiddenFixture := newProviderTestFixture(t)
+		hiddenFixture.state.mu.Lock()
+		hiddenFixture.state.storedGroups = map[string][]map[string]any{
+			"gemini": {
+				{"name": "g-1", "base-url": "https://generativelanguage.googleapis.com", "keys": []any{map[string]any{"api-key": "dup", "auth_index": "idx-dup"}}},
+				{"name": "g-2", "base-url": "https://generativelanguage.googleapis.com", "keys": []any{map[string]any{"api-key": "dup", "auth_index": "idx-dup"}}},
+			},
+		}
+		hiddenFixture.state.geminiProviders = flattenGroups("gemini", hiddenFixture.state.storedGroups["gemini"], []map[string]any{
+			{"api-key": "dup", "auth-index": "idx-dup"},
+		})
+		hiddenFixture.state.mu.Unlock()
+		writesBefore := countProviderWrites(hiddenFixture.state)
+
+		resp, payload = doJSON(t, hiddenFixture.client, http.MethodPut, hiddenFixture.baseURL+providersEndpoint+"/gemini-0?connection=true",
+			`{"family":"interactions","name":"Moved Dup","base_url":"https://generativelanguage.googleapis.com","expected_auth_index":"idx-dup","expected_auth_indexes":["idx-dup"]}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(payload), providerHiddenDuplicateConflictCode) {
+			t.Fatalf("move hidden-duplicate gemini-0 = %d %s, want 409 %s", resp.StatusCode, payload, providerHiddenDuplicateConflictCode)
+		}
+		if after := countProviderWrites(hiddenFixture.state); after != writesBefore {
+			t.Fatalf("refused hidden-duplicate move wrote to CPA: before=%d after=%d", writesBefore, after)
+		}
+	})
 }

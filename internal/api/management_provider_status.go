@@ -264,6 +264,19 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			if err := req.verifyAuthIndex(entries[req.Index].AuthIndex); err != nil {
 				return err
 			}
+			selector := familyToggleSelector(req.Index, entries[req.Index].AuthIndex, entries[req.Index].APIKey)
+			sameSelectorCount := 0
+			for idx := range entries {
+				if familyToggleSelector(idx, entries[idx].AuthIndex, entries[idx].APIKey) == selector {
+					sameSelectorCount++
+				}
+			}
+			if sameSelectorCount > 1 {
+				// Distinct siblings (e.g. Gemini groups differentiated by prefix)
+				// can share a runtime auth_index in CPA; fall back to synchronous
+				// positional write so the debounced selector cannot collide.
+				return errProviderToggleFallbackSync
+			}
 			entries[req.Index].ExcludedModels = management.SetExcludedAll(entries[req.Index].ExcludedModels, req.Disabled)
 			state.ConfigFamilies[spec.Family] = entries
 			if state.PendingFamilyToggles == nil {
@@ -273,7 +286,6 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 				state.PendingFamilyToggles[spec.Family] = make(map[string]pendingProviderToggle)
 			}
 			state.ProviderToggleSeq++
-			selector := familyToggleSelector(req.Index, entries[req.Index].AuthIndex, entries[req.Index].APIKey)
 			state.PendingFamilyToggles[spec.Family][selector] = pendingProviderToggle{
 				Disabled: req.Disabled,
 				Seq:      state.ProviderToggleSeq,
