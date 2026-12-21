@@ -194,16 +194,33 @@ func (h *Handler) operationsService() *operations.Service {
 		if err != nil {
 			return err
 		}
-		req := patchProviderStatusRequest{Family: provider.Family, Index: provider.Index, Disabled: input.IsDisabled, ExpectedAuthIndex: provider.AuthIndex, ExpectedName: provider.UpstreamName, beforeWrite: func(ctx context.Context) error {
-			current, err := service.FindProvider(ctx, input.ID)
-			if err != nil {
-				return err
+		var expectedAuthIndexes []string
+		items := h.readProviderItems(ctx, client)
+		attachProviderMembershipTokens(items, h.cipher)
+		for _, item := range items {
+			if item.ID == provider.ID && len(item.MembershipTokens) > 0 {
+				expectedAuthIndexes = item.MembershipTokens
+				break
 			}
-			if current.Revision != revision {
-				return errors.New("resource_conflict")
-			}
-			return nil
-		}}
+		}
+		req := patchProviderStatusRequest{
+			Family:              provider.Family,
+			Index:               provider.Index,
+			Disabled:            input.IsDisabled,
+			ExpectedAuthIndex:   provider.AuthIndex,
+			ExpectedAuthIndexes: expectedAuthIndexes,
+			ExpectedName:        provider.UpstreamName,
+			beforeWrite: func(ctx context.Context) error {
+				current, err := service.FindProvider(ctx, input.ID)
+				if err != nil {
+					return err
+				}
+				if current.Revision != revision {
+					return errors.New("resource_conflict")
+				}
+				return nil
+			},
+		}
 		err = h.writeProviderStatus(ctx, client, req)
 		if err == nil {
 			service.Notify()

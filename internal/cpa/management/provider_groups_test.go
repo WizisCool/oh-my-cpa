@@ -1039,6 +1039,41 @@ func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 		if effFalseOverride.ConnectionPool == nil || effFalseOverride.ConnectionPool.Enabled == nil || *effFalseOverride.ConnectionPool.Enabled {
 			t.Fatalf("explicit key pool enabled=false was not preserved: %+v", effFalseOverride.ConnectionPool)
 		}
+
+		// ConfigKeyMemberIdentityScope preserves raw trimmed endpoint distinctions
+		// (trailing slash, implicit vs explicit default) as well as priority,
+		// weight, and configured models so non-deduplicated or runtime-distinct
+		// siblings sharing one auth_index always receive distinct tokens.
+		p1, p2 := 1, 2
+		w1, w2 := 10, 20
+		sNoSlash := ConfigKeyMemberIdentityScope(ConfigFamilyGemini, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1"})
+		sSlash := ConfigKeyMemberIdentityScope(ConfigFamilyGemini, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1/"})
+		if sNoSlash == "" || sSlash == "" || sNoSlash == sSlash {
+			t.Fatalf("trailing-slash endpoints must yield distinct member scopes: %q vs %q", sNoSlash, sSlash)
+		}
+		sImplicit := ConfigKeyMemberIdentityScope(ConfigFamilyGemini, ConfigAPIKey{APIKey: "k"})
+		sExplicit := ConfigKeyMemberIdentityScope(ConfigFamilyGemini, ConfigAPIKey{APIKey: "k", BaseURL: "https://generativelanguage.googleapis.com"})
+		if sImplicit == sExplicit {
+			t.Fatalf("implicit and explicit default endpoints must yield distinct member scopes: %q", sImplicit)
+		}
+		sPrio1 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Priority: &p1})
+		sPrio2 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Priority: &p2})
+		if sPrio1 == sPrio2 {
+			t.Fatalf("different priorities must yield distinct member scopes: %q", sPrio1)
+		}
+		sWeight1 := ConfigKeyMemberIdentityScope(ConfigFamilyCodex, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Weight: &w1})
+		sWeight2 := ConfigKeyMemberIdentityScope(ConfigFamilyCodex, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Weight: &w2})
+		if sWeight1 == sWeight2 {
+			t.Fatalf("different weights must yield distinct member scopes: %q", sWeight1)
+		}
+		sMod1 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Models: []ModelAlias{{Name: "claude-sonnet-4"}}})
+		sMod2 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Models: []ModelAlias{{Name: "claude-opus-4"}}})
+		if sMod1 == sMod2 {
+			t.Fatalf("different models must yield distinct member scopes: %q", sMod1)
+		}
+		if blank := ConfigKeyMemberIdentityScope(ConfigFamilyCodex, ConfigAPIKey{}); blank != "" {
+			t.Fatalf("blank codex entry member scope = %q, want empty", blank)
+		}
 	})
 }
 

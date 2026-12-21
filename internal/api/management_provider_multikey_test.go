@@ -2505,6 +2505,13 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if gotPriority != float64(4) {
 			t.Fatalf("gemini-1 priority after edit = %#v, want 4", gotPriority)
 		}
+		// Priority is part of the shared-auth_index member token, so the pre-edit token
+		// is now stale and a fresh listing supplies the updated token for gemini-1.
+		resp, body = doJSON(t, fixture.client, http.MethodDelete, fixture.baseURL+providersEndpoint+"/gemini-1?connection=true&expected_auth_index=shared-idx&expected_auth_indexes="+tok1, "")
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("pre-edit token delete after priority change = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		tok0, tok1 = readGeminiTokens(t, fixture)
 
 		// Editing gemini-1 to adopt gemini-0's prefix collides and must refuse 409 provider_credential_exists.
 		writesBefore = countProviderWrites(fixture.state)
@@ -2618,8 +2625,10 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			t.Fatalf("reconciled overlays = names:%#v icons:%#v, want gemini-0=AI Studio1/Gemini", names, icons)
 		}
 
-		// 3. Non-connection status toggle under StateCoordinator falls back to sync when two
-		// distinct Gemini siblings share the same runtime auth_index, avoiding selector collision.
+		// 3. Non-connection (flat) status toggle under StateCoordinator enforces routing-bound
+		// membership tokens when siblings share a runtime auth_index, refusing ambiguous raw
+		// auth_index, omitted tokens, and stale reordered tokens, while falling back to sync
+		// cleanly when supplied the exact routing-bound token from flat GET /providers.
 		coordFixture := newGeminiTwinFixture(t)
 		if err := coordFixture.handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
 			DebounceWindow:  5 * time.Millisecond,
@@ -2630,10 +2639,59 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		}
 		t.Cleanup(func() { coordFixture.handler.CloseStateCoordinator(context.Background()) })
 
+		readFlatGeminiTokens := func(f providerTestFixture) (string, string) {
+			t.Helper()
+			r, b := getJSON(t, f.client, f.baseURL+providersEndpoint)
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("GET flat providers = %d %s", r.StatusCode, b)
+			}
+			var list ManagementProviderListResponseDTO
+			if err := json.Unmarshal(b, &list); err != nil {
+				t.Fatal(err)
+			}
+			var t0, t1 string
+			for _, item := range list.Providers {
+				switch item.ID {
+				case "gemini-0":
+					if len(item.MembershipTokens) == 1 {
+						t0 = item.MembershipTokens[0]
+					}
+				case "gemini-1":
+					if len(item.MembershipTokens) == 1 {
+						t1 = item.MembershipTokens[0]
+					}
+				}
+			}
+			if !strings.HasPrefix(t0, "hmac:") || !strings.HasPrefix(t1, "hmac:") || t0 == t1 {
+				t.Fatalf("flat shared-auth_index Gemini siblings must get distinct hmac membership_tokens, got %q vs %q", t0, t1)
+			}
+			return t0, t1
+		}
+
+		flatTok0, flatTok1 := readFlatGeminiTokens(coordFixture)
+		coordWritesBefore := countProviderWrites(coordFixture.state)
+		for _, check := range []struct {
+			name, payload string
+		}{
+			{"flat toggle omitted tokens", `{"family":"gemini","index":1,"disabled":true}`},
+			{"flat toggle raw auth_index only", `{"family":"gemini","index":1,"disabled":true,"expected_auth_index":"shared-idx"}`},
+			{"flat toggle raw auth_indexes", `{"family":"gemini","index":1,"disabled":true,"expected_auth_index":"shared-idx","expected_auth_indexes":["shared-idx"]}`},
+			{"flat toggle mismatched sibling token", fmt.Sprintf(`{"family":"gemini","index":1,"disabled":true,"expected_auth_index":"shared-idx","expected_auth_indexes":[%q]}`, flatTok0)},
+		} {
+			resp, body = doJSON(t, coordFixture.client, http.MethodPatch, coordFixture.baseURL+providersEndpoint+"/status", check.payload)
+			if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+				t.Fatalf("%s = %d %s, want 409 %s", check.name, resp.StatusCode, body, providerStaleIdentityCode)
+			}
+		}
+		if after := countProviderWrites(coordFixture.state); after != coordWritesBefore {
+			t.Fatalf("refused ambiguous flat toggles wrote to CPA: before=%d after=%d", coordWritesBefore, after)
+		}
+
+		// Valid flat toggle with routing-bound membership token falls back to sync and disables only gemini-1.
 		resp, body = doJSON(t, coordFixture.client, http.MethodPatch, coordFixture.baseURL+providersEndpoint+"/status",
-			`{"family":"gemini","index":1,"disabled":true,"expected_auth_index":"shared-idx"}`)
+			fmt.Sprintf(`{"family":"gemini","index":1,"disabled":true,"expected_auth_index":"shared-idx","expected_auth_indexes":[%q]}`, flatTok1))
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("non-connection disable gemini-1 under StateCoordinator = %d %s, want 200", resp.StatusCode, body)
+			t.Fatalf("non-connection disable gemini-1 with membership token under StateCoordinator = %d %s, want 200", resp.StatusCode, body)
 		}
 		coordFixture.state.mu.Lock()
 		coordG0 := coordFixture.state.storedGroups["gemini"][0]
@@ -2647,6 +2705,355 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		}
 		if k1 := anyList(coordG1["keys"])[0].(map[string]any); !reflect.DeepEqual(k1["excluded-models"], []any{"*"}) {
 			t.Fatalf("non-connection disable gemini-1 key = %#v, want excluded-models=[*]", k1)
+		}
+
+		// After reordering [gemini-0, gemini-1] -> [gemini-1, gemini-0], flat toggle with pre-reorder
+		// token for gemini-0 (or raw auth_index) against index 0 must return 409 (both sync and coordinator).
+		flatReorder := newGeminiTwinFixture(t)
+		preFlatTok0, _ := readFlatGeminiTokens(flatReorder)
+		flatReorder.state.mu.Lock()
+		fg := flatReorder.state.storedGroups["gemini"]
+		flatReorder.state.storedGroups["gemini"] = []map[string]any{fg[1], fg[0]}
+		flatReorder.state.geminiProviders = flattenGroups("gemini", flatReorder.state.storedGroups["gemini"], []map[string]any{
+			{"api-key": "sk-shared-gemini", "auth-index": "shared-idx"},
+		})
+		flatReorder.state.mu.Unlock()
+		flatReorderWrites := countProviderWrites(flatReorder.state)
+		for _, payload := range []string{
+			`{"family":"gemini","index":0,"disabled":true,"expected_auth_index":"shared-idx"}`,
+			fmt.Sprintf(`{"family":"gemini","index":0,"disabled":true,"expected_auth_index":"shared-idx","expected_auth_indexes":[%q]}`, preFlatTok0),
+		} {
+			resp, body = doJSON(t, flatReorder.client, http.MethodPatch, flatReorder.baseURL+providersEndpoint+"/status", payload)
+			if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+				t.Fatalf("stale flat toggle after sibling reorder = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+			}
+		}
+		if after := countProviderWrites(flatReorder.state); after != flatReorderWrites {
+			t.Fatalf("stale flat toggle after reorder wrote to CPA: before=%d after=%d", flatReorderWrites, after)
+		}
+	})
+
+	t.Run("keyless_url_only_siblings_support_edit_delete_and_reconciliation", func(t *testing.T) {
+		newKeylessFixture := func(t *testing.T) providerTestFixture {
+			t.Helper()
+			f := newProviderTestFixture(t)
+			f.state.mu.Lock()
+			f.state.storedGroups = map[string][]map[string]any{
+				"gemini": {
+					{
+						"name":     "url-only-a",
+						"base-url": "https://relay.example.test/v1",
+						"prefix":   "edge-a",
+						"keys":     []any{map[string]any{"api-key": ""}},
+					},
+					{
+						"name":     "url-only-b",
+						"base-url": "https://relay.example.test/v1",
+						"prefix":   "edge-b",
+						"keys":     []any{map[string]any{"api-key": ""}},
+					},
+				},
+			}
+			f.state.geminiProviders = flattenGroups("gemini", f.state.storedGroups["gemini"], nil)
+			f.state.mu.Unlock()
+			if err := f.handler.repo.PutPreference(context.Background(), repository.PreferenceProviderNames, `{"gemini-0":"Relay A","gemini-1":"Relay B"}`); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.handler.repo.PutPreference(context.Background(), repository.PreferenceProviderIcons, `{"gemini-1":"Gemini"}`); err != nil {
+				t.Fatal(err)
+			}
+			return f
+		}
+
+		readFirstToken := func(f providerTestFixture) string {
+			t.Helper()
+			r, b := getJSON(t, f.client, f.baseURL+providersEndpoint+"?connection=true")
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("GET keyless connections = %d %s", r.StatusCode, b)
+			}
+			var list ManagementProviderListResponseDTO
+			if err := json.Unmarshal(b, &list); err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range list.Providers {
+				if item.ID == "gemini-0" && len(item.MembershipTokens) == 1 {
+					return item.MembershipTokens[0]
+				}
+			}
+			t.Fatalf("missing membership token for keyless gemini-0: %+v", list.Providers)
+			return ""
+		}
+
+		// 1. Immediate edit and delete of keyless URL-only group succeed and verify readback cleanly.
+		fixture := newKeylessFixture(t)
+		ctx := context.Background()
+		tok0 := readFirstToken(fixture)
+		resp, body := doJSON(t, fixture.client, http.MethodPut, fixture.baseURL+providersEndpoint+"/gemini-0?connection=true",
+			fmt.Sprintf(`{"family":"gemini","name":"Relay A","base_url":"https://relay.example.test/v1","prefix":"edge-a","priority":3,"expected_auth_indexes":[%q]}`, tok0))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("edit keyless gemini-0 = %d %s, want 200", resp.StatusCode, body)
+		}
+		if fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("keyless edit left pending remap after successful readback")
+		}
+		tok0 = readFirstToken(fixture)
+		resp, body = doJSON(t, fixture.client, http.MethodDelete, fixture.baseURL+providersEndpoint+"/gemini-0?connection=true&expected_auth_indexes="+tok0, "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("delete keyless gemini-0 = %d %s, want 200", resp.StatusCode, body)
+		}
+		if fixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("keyless delete left pending remap after successful readback")
+		}
+		names, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderNames)
+		icons, _ := fixture.handler.loadStringPreference(ctx, repository.PreferenceProviderIcons)
+		if names["gemini-0"] != "Relay B" || names["gemini-1"] != "" || icons["gemini-0"] != "Gemini" {
+			t.Fatalf("post-delete keyless overlays = names:%#v icons:%#v, want gemini-0=Relay B/Gemini", names, icons)
+		}
+
+		// 2. Lagged readback on keyless delete stays pending while CPA lags, then reconciles on catch-up.
+		lagFixture := newKeylessFixture(t)
+		lagTok0 := readFirstToken(lagFixture)
+		var laggedGroups []map[string]any
+		lagFixture.state.mu.Lock()
+		for _, g := range lagFixture.state.storedGroups["gemini"] {
+			laggedGroups = append(laggedGroups, management.DeepCloneJSONMap(g))
+		}
+		var shiftedStored []map[string]any
+		lagFixture.state.onGroupWrite = func(family string) {
+			if family != "gemini" || shiftedStored != nil {
+				return
+			}
+			shiftedStored = lagFixture.state.storedGroups["gemini"]
+			lagFixture.state.storedGroups["gemini"] = laggedGroups
+		}
+		lagFixture.state.mu.Unlock()
+
+		resp, body = doJSON(t, lagFixture.client, http.MethodDelete, lagFixture.baseURL+providersEndpoint+"/gemini-0?connection=true&expected_auth_indexes="+lagTok0, "")
+		if resp.StatusCode != http.StatusBadGateway || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("lagged keyless delete = %d %s, want 502 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
+		}
+		lagFixture.state.mu.Lock()
+		lagFixture.state.storedGroups["gemini"] = shiftedStored
+		lagFixture.state.geminiProviders = flattenGroups("gemini", shiftedStored, nil)
+		lagFixture.state.mu.Unlock()
+		resp, body = getJSON(t, lagFixture.client, lagFixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("recovery GET for keyless delete = %d %s", resp.StatusCode, body)
+		}
+		if lagFixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("pending keyless delete remap did not reconcile once CPA caught up")
+		}
+		names, _ = lagFixture.handler.loadStringPreference(ctx, repository.PreferenceProviderNames)
+		if names["gemini-0"] != "Relay B" || names["gemini-1"] != "" {
+			t.Fatalf("reconciled keyless overlays = %#v, want gemini-0=Relay B", names)
+		}
+
+		// 3. Keyless Claude siblings sharing identical routing fields (base-url + headers)
+		// but differing only in priority must NOT confuse lagged [A, B] for successor B
+		// before CPA reflects the deletion, and must reconcile once [B] arrives.
+		prioLagFixture := newProviderTestFixture(t)
+		prioLagFixture.state.mu.Lock()
+		prioLagFixture.state.storedGroups = map[string][]map[string]any{
+			"claude": {
+				{
+					"name":     "claude-keyless-a",
+					"base-url": "https://relay.example.test/v1",
+					"headers":  map[string]any{"X-Relay": "shared"},
+					"priority": 1,
+					"keys":     []any{map[string]any{"api-key": ""}},
+				},
+				{
+					"name":     "claude-keyless-b",
+					"base-url": "https://relay.example.test/v1",
+					"headers":  map[string]any{"X-Relay": "shared"},
+					"priority": 5,
+					"keys":     []any{map[string]any{"api-key": ""}},
+				},
+			},
+		}
+		prioLagFixture.state.claudeProviders = flattenGroups("claude", prioLagFixture.state.storedGroups["claude"], nil)
+		prioLagFixture.state.mu.Unlock()
+		if err := prioLagFixture.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"claude-0":"Claude P1","claude-1":"Claude P5"}`); err != nil {
+			t.Fatal(err)
+		}
+		resp, body = getJSON(t, prioLagFixture.client, prioLagFixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET keyless claude connections = %d %s", resp.StatusCode, body)
+		}
+		var claudePrioList ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &claudePrioList); err != nil {
+			t.Fatal(err)
+		}
+		var claudeTok0 string
+		for _, item := range claudePrioList.Providers {
+			if item.ID == "claude-0" && len(item.MembershipTokens) == 1 {
+				claudeTok0 = item.MembershipTokens[0]
+			}
+		}
+		if !strings.HasPrefix(claudeTok0, "hmac:") {
+			t.Fatalf("expected hmac membership token for keyless claude-0, got %q", claudeTok0)
+		}
+		var claudeLagged []map[string]any
+		prioLagFixture.state.mu.Lock()
+		for _, g := range prioLagFixture.state.storedGroups["claude"] {
+			claudeLagged = append(claudeLagged, management.DeepCloneJSONMap(g))
+		}
+		var claudeShifted []map[string]any
+		prioLagFixture.state.onGroupWrite = func(family string) {
+			if family != "claude" || claudeShifted != nil {
+				return
+			}
+			claudeShifted = prioLagFixture.state.storedGroups["claude"]
+			prioLagFixture.state.storedGroups["claude"] = claudeLagged
+		}
+		prioLagFixture.state.mu.Unlock()
+
+		resp, body = doJSON(t, prioLagFixture.client, http.MethodDelete, prioLagFixture.baseURL+providersEndpoint+"/claude-0?connection=true&expected_auth_indexes="+claudeTok0, "")
+		if resp.StatusCode != http.StatusBadGateway || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("lagged keyless claude priority-distinct delete = %d %s, want 502 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
+		}
+		names, _ = prioLagFixture.handler.loadStringPreference(ctx, repository.PreferenceProviderNames)
+		if names["claude-0"] != "Claude P1" || names["claude-1"] != "Claude P5" {
+			t.Fatalf("names shifted prematurely while keyless claude readback lagged: %#v", names)
+		}
+		prioLagFixture.state.mu.Lock()
+		prioLagFixture.state.storedGroups["claude"] = claudeShifted
+		prioLagFixture.state.claudeProviders = flattenGroups("claude", claudeShifted, nil)
+		prioLagFixture.state.mu.Unlock()
+		resp, body = getJSON(t, prioLagFixture.client, prioLagFixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("recovery GET for keyless claude delete = %d %s", resp.StatusCode, body)
+		}
+		if prioLagFixture.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("pending keyless claude delete remap did not reconcile once CPA caught up")
+		}
+		names, _ = prioLagFixture.handler.loadStringPreference(ctx, repository.PreferenceProviderNames)
+		if names["claude-0"] != "Claude P5" || names["claude-1"] != "" {
+			t.Fatalf("reconciled keyless claude overlays = %#v, want claude-0=Claude P5", names)
+		}
+	})
+
+	t.Run("shared_auth_index_trailing_slash_and_priority_model_siblings_get_distinct_tokens", func(t *testing.T) {
+		// 1. Gemini siblings differing only by trailing slash keep distinct membership tokens
+		// and refuse stale delete after reorder [G1, G2] -> [G2, G1].
+		slashFixture := newProviderTestFixture(t)
+		slashFixture.state.mu.Lock()
+		slashFixture.state.storedGroups = map[string][]map[string]any{
+			"gemini": {
+				{"name": "no-slash", "base-url": "https://relay.test/v1", "keys": []any{map[string]any{"api-key": "sk-slash", "auth_index": "shared-slash"}}},
+				{"name": "with-slash", "base-url": "https://relay.test/v1/", "keys": []any{map[string]any{"api-key": "sk-slash", "auth_index": "shared-slash"}}},
+			},
+		}
+		slashFixture.state.geminiProviders = flattenGroups("gemini", slashFixture.state.storedGroups["gemini"], []map[string]any{
+			{"api-key": "sk-slash", "auth-index": "shared-slash"},
+		})
+		slashFixture.state.mu.Unlock()
+
+		resp, body := getJSON(t, slashFixture.client, slashFixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET slash connections = %d %s", resp.StatusCode, body)
+		}
+		var slashList ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &slashList); err != nil {
+			t.Fatal(err)
+		}
+		var sTok0, sTok1 string
+		for _, item := range slashList.Providers {
+			switch item.ID {
+			case "gemini-0":
+				if len(item.MembershipTokens) == 1 {
+					sTok0 = item.MembershipTokens[0]
+				}
+			case "gemini-1":
+				if len(item.MembershipTokens) == 1 {
+					sTok1 = item.MembershipTokens[0]
+				}
+			}
+		}
+		if !strings.HasPrefix(sTok0, "hmac:") || !strings.HasPrefix(sTok1, "hmac:") || sTok0 == sTok1 {
+			t.Fatalf("trailing-slash siblings must get distinct hmac tokens, got %q vs %q", sTok0, sTok1)
+		}
+		slashFixture.state.mu.Lock()
+		sg := slashFixture.state.storedGroups["gemini"]
+		slashFixture.state.storedGroups["gemini"] = []map[string]any{sg[1], sg[0]}
+		slashFixture.state.geminiProviders = flattenGroups("gemini", slashFixture.state.storedGroups["gemini"], []map[string]any{
+			{"api-key": "sk-slash", "auth-index": "shared-slash"},
+		})
+		slashFixture.state.mu.Unlock()
+		writesBefore := countProviderWrites(slashFixture.state)
+		resp, body = doJSON(t, slashFixture.client, http.MethodDelete, slashFixture.baseURL+providersEndpoint+"/gemini-0?connection=true&expected_auth_index=shared-slash&expected_auth_indexes="+sTok0, "")
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("stale delete after trailing-slash reorder = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		if after := countProviderWrites(slashFixture.state); after != writesBefore {
+			t.Fatalf("refused trailing-slash stale delete wrote to CPA: before=%d after=%d", writesBefore, after)
+		}
+
+		// 2. Claude siblings sharing identical credential & routing fields but differing in
+		// priority/models keep distinct membership tokens and refuse stale delete after reorder.
+		claudeFixture := newProviderTestFixture(t)
+		claudeFixture.state.mu.Lock()
+		claudeFixture.state.storedGroups = map[string][]map[string]any{
+			"claude": {
+				{
+					"name":     "claude-primary",
+					"base-url": "https://api.anthropic.com",
+					"priority": 1,
+					"models":   []any{map[string]any{"name": "claude-sonnet-4"}},
+					"keys":     []any{map[string]any{"api-key": "sk-ant-shared", "auth_index": "shared-claude"}},
+				},
+				{
+					"name":     "claude-backup",
+					"base-url": "https://api.anthropic.com",
+					"priority": 5,
+					"models":   []any{map[string]any{"name": "claude-opus-4"}},
+					"keys":     []any{map[string]any{"api-key": "sk-ant-shared", "auth_index": "shared-claude"}},
+				},
+			},
+		}
+		claudeFixture.state.claudeProviders = flattenGroups("claude", claudeFixture.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "sk-ant-shared", "auth-index": "shared-claude"},
+		})
+		claudeFixture.state.mu.Unlock()
+
+		resp, body = getJSON(t, claudeFixture.client, claudeFixture.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET claude connections = %d %s", resp.StatusCode, body)
+		}
+		var claudeList ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &claudeList); err != nil {
+			t.Fatal(err)
+		}
+		var cTok0, cTok1 string
+		for _, item := range claudeList.Providers {
+			switch item.ID {
+			case "claude-0":
+				if len(item.MembershipTokens) == 1 {
+					cTok0 = item.MembershipTokens[0]
+				}
+			case "claude-1":
+				if len(item.MembershipTokens) == 1 {
+					cTok1 = item.MembershipTokens[0]
+				}
+			}
+		}
+		if !strings.HasPrefix(cTok0, "hmac:") || !strings.HasPrefix(cTok1, "hmac:") || cTok0 == cTok1 {
+			t.Fatalf("priority/model-distinct claude siblings must get distinct hmac tokens, got %q vs %q", cTok0, cTok1)
+		}
+		claudeFixture.state.mu.Lock()
+		cg := claudeFixture.state.storedGroups["claude"]
+		claudeFixture.state.storedGroups["claude"] = []map[string]any{cg[1], cg[0]}
+		claudeFixture.state.claudeProviders = flattenGroups("claude", claudeFixture.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "sk-ant-shared", "auth-index": "shared-claude"},
+		})
+		claudeFixture.state.mu.Unlock()
+		claudeWritesBefore := countProviderWrites(claudeFixture.state)
+		resp, body = doJSON(t, claudeFixture.client, http.MethodDelete, claudeFixture.baseURL+providersEndpoint+"/claude-0?connection=true&expected_auth_index=shared-claude&expected_auth_indexes="+cTok0, "")
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("stale delete after claude sibling reorder = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		if after := countProviderWrites(claudeFixture.state); after != claudeWritesBefore {
+			t.Fatalf("refused claude stale delete wrote to CPA: before=%d after=%d", claudeWritesBefore, after)
 		}
 	})
 

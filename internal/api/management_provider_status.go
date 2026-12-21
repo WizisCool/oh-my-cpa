@@ -212,6 +212,36 @@ func (h *Handler) writeProviderStatus(ctx context.Context, client *management.Cl
 	}
 }
 
+// verifyFlatNativeStatusIdentity guards single-credential (non-connection)
+// status toggles for native config API-key families. When the targeted entry
+// shares its runtime auth_index or toggle selector with another sibling in the
+// same family, raw expected_auth_index alone is ambiguous after sibling
+// reorders, so full routing-bound expected_auth_indexes confirmation is
+// required.
+func (h *Handler) verifyFlatNativeStatusIdentity(
+	family management.ConfigKeyFamily,
+	entries []management.ConfigAPIKey,
+	index int,
+	expectedAuthIndex string,
+	expectedAuthIndexes []string,
+) error {
+	others := make([]management.ConfigAPIKey, 0, len(entries)-1)
+	others = append(others, entries[:index]...)
+	others = append(others, entries[index+1:]...)
+	actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex := h.configKeysMemberTokens(family, entries[index:index+1], others)
+	requireFullList := hasSharedAuthIndex
+	if !requireFullList {
+		selector := familyToggleSelector(index, entries[index].AuthIndex, entries[index].APIKey)
+		for idx := range entries {
+			if idx != index && familyToggleSelector(idx, entries[idx].AuthIndex, entries[idx].APIKey) == selector {
+				requireFullList = true
+				break
+			}
+		}
+	}
+	return verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, expectedAuthIndex, expectedAuthIndexes, requireFullList)
+}
+
 // writeConfigKeyProviderStatus flips one config API-key credential's enable state.
 //
 // These entries have no disabled field in CPA's schema, so the gateway cannot see
@@ -235,7 +265,7 @@ func (h *Handler) writeConfigKeyProviderStatus(ctx context.Context, client *mana
 			if req.Index >= len(*list) {
 				return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 			}
-			if err := req.verifyAuthIndex((*list)[req.Index].AuthIndex); err != nil {
+			if err := h.verifyFlatNativeStatusIdentity(spec.Family, *list, req.Index, req.ExpectedAuthIndex, req.ExpectedAuthIndexes); err != nil {
 				return err
 			}
 			(*list)[req.Index].ExcludedModels = management.SetExcludedAll((*list)[req.Index].ExcludedModels, req.Disabled)
@@ -262,7 +292,7 @@ func (h *Handler) mutateProviderStatusOptimistic(request *http.Request, req patc
 			if req.Index >= len(entries) {
 				return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 			}
-			if err := req.verifyAuthIndex(entries[req.Index].AuthIndex); err != nil {
+			if err := h.verifyFlatNativeStatusIdentity(spec.Family, entries, req.Index, req.ExpectedAuthIndex, req.ExpectedAuthIndexes); err != nil {
 				return err
 			}
 			selector := familyToggleSelector(req.Index, entries[req.Index].AuthIndex, entries[req.Index].APIKey)

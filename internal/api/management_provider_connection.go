@@ -42,13 +42,16 @@ const (
 // pendingRemapKeySpec matches one committed credential on readback using only
 // keyed-HMAC fingerprints, so no raw API keys or endpoint credentials are ever
 // stored in SQLite. IdentityFingerprint hashes the full normalized routing
-// identity (including prefix, proxy, headers, and connection pool) so sibling
-// groups sharing an API key and endpoint with distinct routing attributes stay
-// distinguishable during delete/update readback.
+// identity (including prefix, proxy, headers, and connection pool), while
+// MemberIdentityFingerprint hashes the exact runtime-distinguishing member
+// scope (raw trimmed base-url, priority, weight, models) for unchanged delete
+// or resize successors so lagged readback cannot mistake a deleted sibling for
+// its successor even when routing fields match.
 type pendingRemapKeySpec struct {
-	KeyFingerprint      string `json:"key_fingerprint"`
-	EndpointFingerprint string `json:"endpoint_fingerprint,omitempty"`
-	IdentityFingerprint string `json:"identity_fingerprint,omitempty"`
+	KeyFingerprint            string `json:"key_fingerprint"`
+	EndpointFingerprint       string `json:"endpoint_fingerprint,omitempty"`
+	IdentityFingerprint       string `json:"identity_fingerprint,omitempty"`
+	MemberIdentityFingerprint string `json:"member_identity_fingerprint,omitempty"`
 }
 
 type pendingVertexModelExpectation struct {
@@ -180,19 +183,19 @@ func providerConnectionError(err error) error {
 
 // providerNativeScopedMemberToken derives one secret-free membership identity
 // token for a native config API-key credential: CPA's live runtime auth_index
-// when present and unique within its family, or a routing-scoped keyed-HMAC
-// fingerprint (binding live auth_index plus full normalized routing identity)
+// when present and unique within its family, or a keyed-HMAC fingerprint
+// (binding live auth_index plus exact runtime-distinguishing member scope)
 // when CPA omits a live auth_index or assigns the same auth_index to multiple
 // sibling credentials in the same family.
-func providerNativeScopedMemberToken(cipher security.Fingerprinter, family management.ConfigKeyFamily, liveAuthIndex, readbackScope string, disambiguateShared bool) string {
+func providerNativeScopedMemberToken(cipher security.Fingerprinter, family management.ConfigKeyFamily, liveAuthIndex, memberScope string, disambiguateShared bool) string {
 	trimmedIdx := strings.TrimSpace(liveAuthIndex)
 	if trimmedIdx != "" && !disambiguateShared {
 		return trimmedIdx
 	}
-	if cipher == nil || readbackScope == "" {
+	if cipher == nil || memberScope == "" {
 		return ""
 	}
-	scope := strings.ToLower(strings.TrimSpace(string(family))) + "\x00" + trimmedIdx + "\x00" + readbackScope
+	scope := strings.ToLower(strings.TrimSpace(string(family))) + "\x00" + trimmedIdx + "\x00" + memberScope
 	fp, err := security.Fingerprint(cipher, "provider-native-member-identity", scope)
 	if err != nil || !strings.HasPrefix(fp, "hmac:") {
 		return ""
@@ -281,12 +284,41 @@ func providerNativeIdentityFingerprint(cipher security.Fingerprinter, family man
 	return fp
 }
 
+func providerNativeMemberIdentityFingerprint(cipher security.Fingerprinter, family management.ConfigKeyFamily, entry management.ConfigAPIKey) string {
+	if cipher == nil {
+		return ""
+	}
+	scope := management.ConfigKeyMemberIdentityScope(family, entry)
+	if scope == "" {
+		return ""
+	}
+	fp, err := security.Fingerprint(cipher, "provider-native-member-readback", string(family)+"\x00"+scope)
+	if err != nil || !strings.HasPrefix(fp, "hmac:") {
+		return ""
+	}
+	return fp
+}
+
 func buildPendingRemapKeySpecForNative(cipher security.Fingerprinter, family management.ConfigKeyFamily, entry management.ConfigAPIKey) pendingRemapKeySpec {
 	return pendingRemapKeySpec{
 		KeyFingerprint:      providerKeyFingerprint(cipher, string(family), "", entry.APIKey),
 		EndpointFingerprint: providerEndpointFingerprint(cipher, family, entry.BaseURL),
 		IdentityFingerprint: providerNativeIdentityFingerprint(cipher, family, entry),
 	}
+}
+
+func buildPendingRemapExactKeySpecForNative(cipher security.Fingerprinter, family management.ConfigKeyFamily, entry management.ConfigAPIKey) pendingRemapKeySpec {
+	spec := buildPendingRemapKeySpecForNative(cipher, family, entry)
+	spec.MemberIdentityFingerprint = providerNativeMemberIdentityFingerprint(cipher, family, entry)
+	return spec
+}
+
+func buildPendingRemapExactKeysForNative(cipher security.Fingerprinter, family management.ConfigKeyFamily, entries []management.ConfigAPIKey) []pendingRemapKeySpec {
+	out := make([]pendingRemapKeySpec, len(entries))
+	for i, entry := range entries {
+		out[i] = buildPendingRemapExactKeySpecForNative(cipher, family, entry)
+	}
+	return out
 }
 
 func storedConfigKeyGroupFingerprint(cipher security.Fingerprinter, group management.StoredConfigKeyGroup) string {
@@ -510,7 +542,7 @@ func (h *Handler) configKeysMemberTokens(family management.ConfigKeyFamily, live
 		if shared {
 			hasSharedAuthIndex = true
 		}
-		scope := management.ConfigKeyReadbackScope(family, key)
+		scope := management.ConfigKeyMemberIdentityScope(family, key)
 		liveAuthIndexes[i] = idx
 		scopedTokens[i] = providerNativeScopedMemberToken(cipher, family, idx, scope, true)
 		tokens[i] = providerNativeScopedMemberToken(cipher, family, idx, scope, shared)
@@ -667,7 +699,7 @@ func (h *Handler) updateConfigKeyConnection(
 		var expectedNext *pendingRemapKeySpec
 		wasTailGroup := false
 		if nextNeighbor != nil {
-			specNext := buildPendingRemapKeySpecForNative(h.cipher, spec.Family, *nextNeighbor)
+			specNext := buildPendingRemapExactKeySpecForNative(h.cipher, spec.Family, *nextNeighbor)
 			expectedNext = &specNext
 		} else {
 			wasTailGroup = true
@@ -768,7 +800,7 @@ func (h *Handler) deleteConfigKeyConnection(
 		var expectedNext *pendingRemapKeySpec
 		wasTailGroup := false
 		if nextNeighbor != nil {
-			specNext := buildPendingRemapKeySpecForNative(h.cipher, spec.Family, *nextNeighbor)
+			specNext := buildPendingRemapExactKeySpecForNative(h.cipher, spec.Family, *nextNeighbor)
 			expectedNext = &specNext
 		} else {
 			wasTailGroup = true
@@ -783,7 +815,7 @@ func (h *Handler) deleteConfigKeyConnection(
 			OldSize:                len(liveGroup),
 			ExpectedNextKey:        expectedNext,
 			WasTailGroup:           wasTailGroup,
-			ExpectedKeys:           buildPendingRemapKeysForNative(h.cipher, spec.Family, liveGroup),
+			ExpectedKeys:           buildPendingRemapExactKeysForNative(h.cipher, spec.Family, liveGroup),
 		}
 		if err := h.preparePendingConnectionRemap(ctx, &candidate); err != nil {
 			return nil, err
@@ -916,11 +948,18 @@ func matchesPendingVertexExpectation(actual management.ConfigAPIKey, expected pe
 
 func matchesPendingKeySpec(cipher security.Fingerprinter, family management.ConfigKeyFamily, entry management.ConfigAPIKey, want pendingRemapKeySpec) bool {
 	if want.KeyFingerprint == "" {
-		return false
-	}
-	keyFP := providerKeyFingerprint(cipher, string(family), "", entry.APIKey)
-	if keyFP == "" || keyFP != want.KeyFingerprint {
-		return false
+		// Keyless URL-only credentials (e.g. Gemini/Interactions/Claude groups
+		// with base-url and no api-key) have no key fingerprint; require a
+		// nonempty routing/member identity fingerprint and confirm the candidate
+		// is also keyless.
+		if (want.IdentityFingerprint == "" && want.MemberIdentityFingerprint == "") || strings.TrimSpace(entry.APIKey) != "" {
+			return false
+		}
+	} else {
+		keyFP := providerKeyFingerprint(cipher, string(family), "", entry.APIKey)
+		if keyFP == "" || keyFP != want.KeyFingerprint {
+			return false
+		}
 	}
 	endpointFP := providerEndpointFingerprint(cipher, family, entry.BaseURL)
 	if endpointFP != want.EndpointFingerprint {
@@ -934,6 +973,11 @@ func matchesPendingKeySpec(cipher security.Fingerprinter, family management.Conf
 	}
 	if want.IdentityFingerprint != "" {
 		if providerNativeIdentityFingerprint(cipher, family, entry) != want.IdentityFingerprint {
+			return false
+		}
+	}
+	if want.MemberIdentityFingerprint != "" {
+		if providerNativeMemberIdentityFingerprint(cipher, family, entry) != want.MemberIdentityFingerprint {
 			return false
 		}
 	}
