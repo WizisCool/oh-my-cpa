@@ -224,23 +224,31 @@ accepted CPA write (`500 provider_commit_partial`), the intent remains durable a
 restarts, blocks conflicting positional writes on affected families (`503
 provider_metadata_unverified`), and reconciles automatically once CPA's v8
 configuration view confirms the new layout; uncommitted prepared intents stay pending while
-their `If-Match` patch could still land and are discarded only once CPA's config
-revision moves on or the write can no longer land (an uncommitted delete whose exact source
-disappeared while the family did not shrink or whose preceding prefix entries shifted stays
-pending rather than guessing between an external in-place edit and an applied delete with a
-concurrent tail append). Operators can inspect any blocked intent via
-`GET /api/v1/management/providers/pending-remaps` (which reports secret-free diagnostics,
-live CPA family count, strong `config_version`, and ordered `live_membership_tokens`) and
-resolve it explicitly under the provider write gate and audit trail via
+their `If-Match` patch could still land and are discarded only once the in-flight window
+(or post-restart grace window) elapses with the source still unchanged. An uncommitted
+delete whose exact source disappeared stays pending whenever the source was a same-key,
+keyless, or shared-auth-index sibling, whenever the family did not shrink, or whenever
+preceding prefix entries shifted, rather than guessing from post-hoc layout. Operators can
+inspect any blocked intent via `GET /api/v1/management/providers/pending-remaps` (which
+reports secret-free diagnostics, `manual_resolution_ready`, live CPA family count, strong
+`config_version`, `source_present`, `prefix_matches`, `next_matches`, and ordered
+group-identity-bound `live_membership_tokens`) and resolve it explicitly under the
+provider write gate and audit trail via
 `POST /api/v1/management/providers/pending-remaps/{id}/resolve` using `action: "reconcile"`,
-`"apply_shift"` (delete remaps only, once CPA no longer holds the source group), or
-`"discard"` — confirming the inspected layout with `expected_membership_tokens` (or
-`expected_config_version` when the family is empty or holds indistinguishable siblings) so
-stale operator decisions fail with `409 provider_stale_identity` and the overlay shift and
-intent removal commit atomically in SQLite. Because `providerWrites` serializes OMC's own
-writers and cannot lock independent external CPA clients, operators should avoid concurrent
-direct CPA edits to the affected family while inspecting and resolving a pending remap. Client access keys and upstream
-provider keys occupy different configuration trees.
+`"apply_shift"`, or `"discard"`. Both `"apply_shift"` and `"discard"` refuse uncommitted
+intents while the original gateway write may still be in flight (`409
+provider_metadata_unverified`) and require confirming the inspected layout with
+`expected_membership_tokens` (or `expected_config_version` when the family is empty or
+holds indistinguishable siblings) so stale or reordered operator decisions fail with `409
+provider_stale_identity`. For delete remaps, `"apply_shift"` requires both that CPA no
+longer holds the source group and that all recorded preceding positions still match
+(`prefix_matches: true`) — source absence alone is insufficient because an earlier removal
+or shift would misalign overlays; if preceding positions changed, verify overlay alignment
+manually and use `"discard"` instead of shifting at the recorded index. Verified overlay
+shifts and intent removals commit atomically in SQLite. Because `providerWrites` serializes
+OMC's own writers and cannot lock independent external CPA clients, operators should avoid
+concurrent direct CPA edits to the affected family while inspecting and resolving a pending
+remap. Client access keys and upstream provider keys occupy different configuration trees.
 
 API-key connection reuse is credential-scoped, not a global or OAuth policy.
 The API Connections editor keeps the group's connection-pool default separate from

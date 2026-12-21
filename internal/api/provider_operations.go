@@ -526,7 +526,9 @@ func (h *Handler) deleteProviderWithGuard(
 		var intent pendingConnectionRemap
 		var deletedCompat management.OpenAICompatibility
 		var deletedBeforeFP string
+		var beforeCompat []pendingCompatExpectation
 		var nextCompat *pendingCompatExpectation
+		var expectedCompatLen *int
 		var wasTailCompat bool
 		var readGuard management.OpenAICompatibilityGuard
 		if err := gatedProviderListWrite(h, ctx, []string{openAICompatibilityFamily},
@@ -550,6 +552,8 @@ func (h *Handler) deleteProviderWithGuard(
 						TargetFamily:                      openAICompatibilityFamily,
 						ExpectedIndex:                     index,
 						OldSize:                           1,
+						ExpectedFamilyLen:                 expectedCompatLen,
+						ExpectedBeforeCompat:              beforeCompat,
 						ExpectedNextCompat:                nextCompat,
 						WasTailGroup:                      wasTailCompat,
 						ExpectedCompatName:                compatName,
@@ -589,6 +593,20 @@ func (h *Handler) deleteProviderWithGuard(
 					entry := (*list)[index]
 					deletedCompat = entry
 					deletedBeforeFP = openAICompatGroupFingerprint(h.cipher, entry)
+					remainingLen := len(*list) - 1
+					expectedCompatLen = &remainingLen
+					if index > 0 {
+						beforeCompat = make([]pendingCompatExpectation, index)
+						for pos := 0; pos < index; pos++ {
+							prevEntry := (*list)[pos]
+							prevName := strings.TrimSpace(prevEntry.Name)
+							beforeCompat[pos] = pendingCompatExpectation{
+								Name:                prevName,
+								EndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), prevEntry.BaseURL),
+								Keys:                buildPendingRemapKeysForCompat(h.cipher, prevName, prevEntry),
+							}
+						}
+					}
 					if index+1 < len(*list) {
 						nextEntry := (*list)[index+1]
 						nextName := strings.TrimSpace(nextEntry.Name)
@@ -609,9 +627,9 @@ func (h *Handler) deleteProviderWithGuard(
 					return h.shiftProviderMetadataAfterDelete(ctx, idPrefixForFamily(family), index)
 				}
 				readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
-				isReadErr, matched := h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedNextCompat, intent.WasTailGroup)
+				isReadErr, matched := h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedBeforeCompat, intent.ExpectedNextCompat, intent.WasTailGroup)
 				if !matched && isReadErr {
-					_, matched = h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedNextCompat, intent.WasTailGroup)
+					_, matched = h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedBeforeCompat, intent.ExpectedNextCompat, intent.WasTailGroup)
 				}
 				readCancel()
 				if !matched {

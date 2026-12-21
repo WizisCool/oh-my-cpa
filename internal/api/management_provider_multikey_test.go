@@ -3906,11 +3906,22 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
 			t.Fatalf("discard with wrong tokens = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
 		}
-		// Discard with live membership tokens + config_version succeeds and preserves overlays.
 		tokJSON, err := json.Marshal(rem0.LiveMembershipTokens)
 		if err != nil {
 			t.Fatal(err)
 		}
+		// apply_shift must reject when preceding prefix positions no longer match,
+		// even when the source is absent and live membership tokens + config_version match.
+		resp, body = doJSON(t, prefixDelFixture.client, http.MethodPost, pendingRemapsURL+"/"+rem0.ID+"/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, rem0.ConfigVersion, tokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("apply_shift with changed preceding prefix = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		prefixNamesAfterRejectedShift := prefixDelFixture.handler.loadProviderNames(ctx)
+		if prefixNamesAfterRejectedShift["claude-0"] != "Prefix X" || prefixNamesAfterRejectedShift["claude-1"] != "Target A" || prefixNamesAfterRejectedShift["claude-2"] != "Successor B" {
+			t.Fatalf("rejected apply_shift mutated overlays: %#v", prefixNamesAfterRejectedShift)
+		}
+		// Discard with live membership tokens + config_version succeeds and preserves overlays.
 		resp, body = doJSON(t, prefixDelFixture.client, http.MethodPost, pendingRemapsURL+"/"+rem0.ID+"/resolve",
 			fmt.Sprintf(`{"action":"discard","expected_config_version":%q,"expected_membership_tokens":%s}`, rem0.ConfigVersion, tokJSON))
 		if resp.StatusCode != http.StatusOK {
@@ -4054,6 +4065,310 @@ func TestGroupedConnectionsRound3HardeningRegressions(t *testing.T) {
 			fmt.Sprintf(`{"action":"apply_shift","expected_membership_tokens":%s}`, preSwapCompatTokJSON))
 		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
 			t.Fatalf("pre-swap keyless compat apply_shift = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+
+		// 14b. Keyed openai-compatibility siblings sharing name, API key, proxy, and weight
+		// with different endpoints must produce distinct group-bound confirmation tokens:
+		// swapping them rejects stale tokens with 409, while unchanged layout passes;
+		// indistinguishable compat siblings require expected_config_version confirmation.
+		compatKeyed := newProviderTestFixture(t)
+		compatKeyed.state.mu.Lock()
+		compatKeyed.state.storedGroups = map[string][]map[string]any{
+			openAICompatibilityFamily: {
+				{"name": "shared-relay", "base-url": "https://one.example.test/v1", "keys": []any{map[string]any{"api-key": "sk-shared-compat", "proxy-url": "http://proxy.test:8080", "weight": 2}}},
+				{"name": "shared-relay", "base-url": "https://two.example.test/v1", "keys": []any{map[string]any{"api-key": "sk-shared-compat", "proxy-url": "http://proxy.test:8080", "weight": 2}}},
+			},
+		}
+		compatKeyed.state.oaiProviders = []map[string]any{
+			{"name": "shared-relay", "base-url": "https://one.example.test/v1", "api-key-entries": []any{map[string]any{"api-key": "sk-shared-compat", "proxy-url": "http://proxy.test:8080", "weight": 2}}},
+			{"name": "shared-relay", "base-url": "https://two.example.test/v1", "api-key-entries": []any{map[string]any{"api-key": "sk-shared-compat", "proxy-url": "http://proxy.test:8080", "weight": 2}}},
+		}
+		compatKeyed.state.mu.Unlock()
+		compatKeyedIntent := pendingConnectionRemap{
+			ID:                 "compat-keyed-del",
+			Kind:               pendingRemapDelete,
+			Committed:          true,
+			TargetFamily:       openAICompatibilityFamily,
+			ExpectedIndex:      0,
+			OldSize:            1,
+			ExpectedCompatName: "compat-deleted",
+		}
+		if err := compatKeyed.handler.preparePendingConnectionRemap(ctx, &compatKeyedIntent); err != nil {
+			t.Fatal(err)
+		}
+		compatKeyedURL := compatKeyed.baseURL + providersEndpoint + "/pending-remaps"
+		resp, body = getJSON(t, compatKeyed.client, compatKeyedURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET keyed compat pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		var compatKeyedPending PendingProviderRemapListResponseDTO
+		if err := json.Unmarshal(body, &compatKeyedPending); err != nil {
+			t.Fatal(err)
+		}
+		if compatKeyedPending.Total != 1 || len(compatKeyedPending.Remaps[0].LiveMembershipTokens) != 2 {
+			t.Fatalf("unexpected keyed compat pending-remaps: %#v", compatKeyedPending)
+		}
+		ktoks := compatKeyedPending.Remaps[0].LiveMembershipTokens
+		if ktoks[0] == "" || ktoks[1] == "" || ktoks[0] == ktoks[1] {
+			t.Fatalf("expected distinct non-empty group-bound compat tokens for different endpoints, got %#v", ktoks)
+		}
+		preSwapKeyedTokJSON, err := json.Marshal(ktoks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Reorder the two same-name/same-key compat groups -> pre-swap tokens must fail with 409.
+		compatKeyed.state.mu.Lock()
+		compatKeyed.state.storedGroups[openAICompatibilityFamily][0], compatKeyed.state.storedGroups[openAICompatibilityFamily][1] =
+			compatKeyed.state.storedGroups[openAICompatibilityFamily][1], compatKeyed.state.storedGroups[openAICompatibilityFamily][0]
+		compatKeyed.state.mu.Unlock()
+		resp, body = doJSON(t, compatKeyed.client, http.MethodPost, compatKeyedURL+"/compat-keyed-del/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_membership_tokens":%s}`, preSwapKeyedTokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("reordered keyed compat apply_shift = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		// Re-inspecting the unchanged reordered layout and submitting its current tokens succeeds.
+		resp, body = getJSON(t, compatKeyed.client, compatKeyedURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("re-GET keyed compat pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		if err := json.Unmarshal(body, &compatKeyedPending); err != nil {
+			t.Fatal(err)
+		}
+		curKeyedTokJSON, err := json.Marshal(compatKeyedPending.Remaps[0].LiveMembershipTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, body = doJSON(t, compatKeyed.client, http.MethodPost, compatKeyedURL+"/compat-keyed-del/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_membership_tokens":%s}`, curKeyedTokJSON))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("unchanged keyed compat apply_shift = %d %s, want 200", resp.StatusCode, body)
+		}
+		// Indistinguishable compat groups must emit blank tokens and require expected_config_version.
+		compatDupIntent := compatKeyedIntent
+		compatDupIntent.ID = "compat-indistinguishable-del"
+		compatKeyed.state.mu.Lock()
+		compatKeyed.state.storedGroups[openAICompatibilityFamily] = []map[string]any{
+			{"name": "twin-relay", "base-url": "https://twin.example.test/v1", "keys": []any{map[string]any{"api-key": "sk-twin"}}},
+			{"name": "twin-relay", "base-url": "https://twin.example.test/v1", "keys": []any{map[string]any{"api-key": "sk-twin"}}},
+		}
+		compatKeyed.state.mu.Unlock()
+		if err := compatKeyed.handler.preparePendingConnectionRemap(ctx, &compatDupIntent); err != nil {
+			t.Fatal(err)
+		}
+		resp, body = getJSON(t, compatKeyed.client, compatKeyedURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET indistinguishable compat pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		if err := json.Unmarshal(body, &compatKeyedPending); err != nil {
+			t.Fatal(err)
+		}
+		if len(compatKeyedPending.Remaps) != 1 || len(compatKeyedPending.Remaps[0].LiveMembershipTokens) != 2 ||
+			compatKeyedPending.Remaps[0].LiveMembershipTokens[0] != "" || compatKeyedPending.Remaps[0].LiveMembershipTokens[1] != "" {
+			t.Fatalf("expected blank tokens for indistinguishable compat groups, got %#v", compatKeyedPending.Remaps)
+		}
+		resp, body = doJSON(t, compatKeyed.client, http.MethodPost, compatKeyedURL+"/compat-indistinguishable-del/resolve",
+			`{"action":"apply_shift","expected_membership_tokens":["",""]}`)
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerStaleIdentityCode) {
+			t.Fatalf("token-only apply_shift on indistinguishable compat groups = %d %s, want 409 %s", resp.StatusCode, body, providerStaleIdentityCode)
+		}
+		resp, body = doJSON(t, compatKeyed.client, http.MethodPost, compatKeyedURL+"/compat-indistinguishable-del/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q}`, compatKeyedPending.Remaps[0].ConfigVersion))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("config-version-confirmed apply_shift on indistinguishable compat groups = %d %s, want 200", resp.StatusCode, body)
+		}
+		// Deleting a later compat connection preceded by a blank-key compat predecessor
+		// (keys:[{"api-key":""}]) must verify prefix readback cleanly instead of failing with 502.
+		compatBlankPrefix := newProviderTestFixture(t)
+		compatBlankPrefix.state.mu.Lock()
+		compatBlankPrefix.state.storedGroups = map[string][]map[string]any{
+			openAICompatibilityFamily: {
+				{"name": "local-ollama", "base-url": "http://127.0.0.1:11434/v1", "keys": []any{map[string]any{"api-key": ""}}},
+				{"name": "tail-relay", "base-url": "https://tail.example.test/v1", "keys": []any{map[string]any{"api-key": "sk-tail-compat", "auth_index": "idx-tail-c"}}},
+			},
+		}
+		compatBlankPrefix.state.oaiProviders = []map[string]any{
+			{"name": "local-ollama", "base-url": "http://127.0.0.1:11434/v1", "api-key-entries": []any{map[string]any{"api-key": ""}}},
+			{"name": "tail-relay", "base-url": "https://tail.example.test/v1", "api-key-entries": []any{map[string]any{"api-key": "sk-tail-compat", "auth-index": "idx-tail-c"}}},
+		}
+		compatBlankPrefix.state.mu.Unlock()
+		resp, body = doJSON(t, compatBlankPrefix.client, http.MethodDelete, compatBlankPrefix.baseURL+providersEndpoint+"/openai-compat-1?connection=true&expected_auth_index=idx-tail-c&expected_auth_indexes=idx-tail-c", "")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("delete compat tail after blank-key predecessor = %d %s, want 200", resp.StatusCode, body)
+		}
+		if compatBlankPrefix.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("delete compat tail after blank-key predecessor left pending remap behind")
+		}
+
+		// 14c. Manual discard/apply_shift MUST refuse uncommitted intents while the original
+		// gateway PATCH may still be in flight, and succeed once the in-flight window elapses.
+		inFlightManual := newProviderTestFixture(t)
+		nowTime := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+		inFlightManual.handler.nowFn = func() time.Time { return nowTime }
+		inFlightManual.state.mu.Lock()
+		inFlightManual.state.storedGroups = map[string][]map[string]any{
+			"claude": {
+				{"name": "c-live", "base-url": "https://api.anthropic.com", "priority": 1, "keys": []any{map[string]any{"api-key": "sk-inflight"}}},
+			},
+		}
+		inFlightManual.state.claudeProviders = flattenGroups("claude", inFlightManual.state.storedGroups["claude"], nil)
+		inFlightManual.state.mu.Unlock()
+		inFlightManualIntent := pendingConnectionRemap{
+			ID:               "manual-inflight-guard",
+			Kind:             pendingRemapDelete,
+			Committed:        false,
+			BootID:           inFlightManual.handler.instanceBootID(),
+			PreparedAtUnixMS: nowTime.UnixMilli(),
+			TargetFamily:     string(management.ConfigFamilyClaude),
+			ExpectedIndex:    0,
+			OldSize:          1,
+			ExpectedKeys:     buildPendingRemapExactKeysForNative(inFlightManual.handler.cipher, management.ConfigFamilyClaude, []management.ConfigAPIKey{{APIKey: "sk-other-gone", BaseURL: "https://api.anthropic.com", Priority: &p1}}),
+		}
+		if err := inFlightManual.handler.preparePendingConnectionRemap(ctx, &inFlightManualIntent); err != nil {
+			t.Fatal(err)
+		}
+		inFlightURL := inFlightManual.baseURL + providersEndpoint + "/pending-remaps"
+		resp, body = getJSON(t, inFlightManual.client, inFlightURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET in-flight pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		var inFlightList PendingProviderRemapListResponseDTO
+		if err := json.Unmarshal(body, &inFlightList); err != nil {
+			t.Fatal(err)
+		}
+		if len(inFlightList.Remaps) != 1 || inFlightList.Remaps[0].ManualResolutionReady || inFlightList.Remaps[0].ManualResolutionAllowedAtUnixMS <= nowTime.UnixMilli() {
+			t.Fatalf("expected manual_resolution_ready=false while in flight, got %#v", inFlightList.Remaps)
+		}
+		inFlightTokJSON, err := json.Marshal(inFlightList.Remaps[0].LiveMembershipTokens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Both discard and apply_shift must reject with 409 provider_metadata_unverified while in flight.
+		resp, body = doJSON(t, inFlightManual.client, http.MethodPost, inFlightURL+"/manual-inflight-guard/resolve",
+			fmt.Sprintf(`{"action":"discard","expected_config_version":%q,"expected_membership_tokens":%s}`, inFlightList.Remaps[0].ConfigVersion, inFlightTokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("in-flight manual discard = %d %s, want 409 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
+		}
+		resp, body = doJSON(t, inFlightManual.client, http.MethodPost, inFlightURL+"/manual-inflight-guard/resolve",
+			fmt.Sprintf(`{"action":"apply_shift","expected_config_version":%q,"expected_membership_tokens":%s}`, inFlightList.Remaps[0].ConfigVersion, inFlightTokJSON))
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), providerMetadataUnverifiedCode) {
+			t.Fatalf("in-flight manual apply_shift = %d %s, want 409 %s", resp.StatusCode, body, providerMetadataUnverifiedCode)
+		}
+		if !inFlightManual.handler.hasPendingConnectionRemaps(ctx) {
+			t.Fatal("in-flight manual resolve unexpectedly removed pending remap")
+		}
+		// Advance clock past the in-flight window -> manual_resolution_ready becomes true and discard succeeds.
+		nowTime = nowTime.Add(inFlightManual.handler.pendingPreparedInFlightWindow() + time.Second)
+		resp, body = getJSON(t, inFlightManual.client, inFlightURL)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET expired in-flight pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		if err := json.Unmarshal(body, &inFlightList); err != nil {
+			t.Fatal(err)
+		}
+		if len(inFlightList.Remaps) != 1 || !inFlightList.Remaps[0].ManualResolutionReady {
+			t.Fatalf("expected manual_resolution_ready=true after in-flight window, got %#v", inFlightList.Remaps)
+		}
+		resp, body = doJSON(t, inFlightManual.client, http.MethodPost, inFlightURL+"/manual-inflight-guard/resolve",
+			fmt.Sprintf(`{"action":"discard","expected_config_version":%q,"expected_membership_tokens":%s}`, inFlightList.Remaps[0].ConfigVersion, inFlightTokJSON))
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("post-window manual discard = %d %s, want 200", resp.StatusCode, body)
+		}
+
+		// 14d. Newly admitted same-key uncommitted delete: even if an external editor removes
+		// predecessor P and edits surviving target S to match P's exact saved configuration
+		// (so source S is absent, count matches, prefix P matches, and successor N matches),
+		// automatic recovery MUST hold pending (never auto-shifting overlays) until an operator
+		// explicitly resolves it after the in-flight window.
+		sameKeyShift := newProviderTestFixture(t)
+		sameKeyShift.state.mu.Lock()
+		sameKeyShift.state.storedGroups = map[string][]map[string]any{
+			"claude": {
+				{"name": "c-p", "base-url": "https://api.anthropic.com", "priority": 1, "keys": []any{map[string]any{"api-key": "sk-same-rec", "auth_index": "idx-same"}}},
+				{"name": "c-s", "base-url": "https://api.anthropic.com", "priority": 2, "keys": []any{map[string]any{"api-key": "sk-same-rec", "auth_index": "idx-same"}}},
+				{"name": "c-n", "base-url": "https://other.example.test/v1", "priority": 5, "keys": []any{map[string]any{"api-key": "sk-next-rec", "auth_index": "idx-next"}}},
+			},
+		}
+		sameKeyShift.state.claudeProviders = flattenGroups("claude", sameKeyShift.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "sk-same-rec", "auth-index": "idx-same"},
+			{"api-key": "sk-same-rec", "auth-index": "idx-same"},
+			{"api-key": "sk-next-rec", "auth-index": "idx-next"},
+		})
+		sameKeyShift.state.mu.Unlock()
+		if err := sameKeyShift.handler.repo.PutPreference(ctx, repository.PreferenceProviderNames, `{"claude-0":"Pred P","claude-1":"Target S","claude-2":"Succ N"}`); err != nil {
+			t.Fatal(err)
+		}
+		// Read scoped token for claude-1 and inject a 502 on the PATCH so deleteConfigKeyConnection
+		// persists an uncommitted write-ahead delete intent with RequireManualUncommittedDeleteConfirm=true.
+		resp, body = getJSON(t, sameKeyShift.client, sameKeyShift.baseURL+providersEndpoint+"?connection=true")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET same-key providers = %d %s", resp.StatusCode, body)
+		}
+		var sameKeyList ManagementProviderListResponseDTO
+		if err := json.Unmarshal(body, &sameKeyList); err != nil {
+			t.Fatal(err)
+		}
+		var targetSToken string
+		for _, item := range sameKeyList.Providers {
+			if item.ID == "claude-1" && len(item.MembershipTokens) == 1 {
+				targetSToken = item.MembershipTokens[0]
+				break
+			}
+		}
+		if targetSToken == "" {
+			t.Fatalf("missing membership token for claude-1: %#v", sameKeyList.Providers)
+		}
+		sameKeyShift.state.mu.Lock()
+		sameKeyShift.state.patchStatusOverride = http.StatusBadGateway
+		sameKeyShift.state.mu.Unlock()
+		resp, body = doJSON(t, sameKeyShift.client, http.MethodDelete, sameKeyShift.baseURL+providersEndpoint+"/claude-1?connection=true&expected_auth_index=idx-same&expected_auth_indexes="+targetSToken, "")
+		if resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("ambiguous same-key delete = %d %s, want 502", resp.StatusCode, body)
+		}
+		sameKeyShift.state.mu.Lock()
+		sameKeyShift.state.patchStatusOverride = 0
+		// External CPA writer deletes predecessor P and edits surviving S's priority 2 -> 1
+		// so the remaining layout [P-copy, N] matches ExpectedBeforeKeys=[P], ExpectedNextKey=N,
+		// ExpectedFamilyLen=2, with S absent!
+		sameKeyShift.state.storedGroups["claude"] = []map[string]any{
+			{"name": "c-p", "base-url": "https://api.anthropic.com", "priority": 1, "keys": []any{map[string]any{"api-key": "sk-same-rec", "auth_index": "idx-same"}}},
+			{"name": "c-n", "base-url": "https://other.example.test/v1", "priority": 5, "keys": []any{map[string]any{"api-key": "sk-next-rec", "auth_index": "idx-next"}}},
+		}
+		sameKeyShift.state.claudeProviders = flattenGroups("claude", sameKeyShift.state.storedGroups["claude"], []map[string]any{
+			{"api-key": "sk-same-rec", "auth-index": "idx-same"},
+			{"api-key": "sk-next-rec", "auth-index": "idx-next"},
+		})
+		sameKeyShift.state.mu.Unlock()
+		sameKeyShift.handler.pendingRemapMu.Lock()
+		if len(sameKeyShift.handler.pendingRemaps) != 1 || !sameKeyShift.handler.pendingRemaps[0].RequireManualUncommittedDeleteConfirm {
+			t.Fatalf("expected persisted same-key delete intent with RequireManualUncommittedDeleteConfirm=true, got %#v", sameKeyShift.handler.pendingRemaps)
+		}
+		sameKeyShift.handler.pendingRemaps[0].BootID = "crashed-boot"
+		sameKeyShift.handler.pendingRemaps[0].PreparedAtUnixMS = time.Now().Add(-time.Minute).UnixMilli()
+		sameKeyShift.handler.pendingRemapMu.Unlock()
+		sameKeyClient, err := sameKeyShift.handler.capabilityClient(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sameKeyShift.handler.reconcilePendingConnectionRemapsWithClient(ctx, sameKeyClient) {
+			t.Fatal("automatic recovery unexpectedly shifted overlays for uncommitted same-key delete")
+		}
+		if !sameKeyShift.handler.hasPendingConnectionRemapsFor(ctx, "claude") {
+			t.Fatal("automatic recovery unexpectedly cleared uncommitted same-key delete intent")
+		}
+		sameKeyNames := sameKeyShift.handler.loadProviderNames(ctx)
+		if sameKeyNames["claude-0"] != "Pred P" || sameKeyNames["claude-1"] != "Target S" || sameKeyNames["claude-2"] != "Succ N" {
+			t.Fatalf("uncommitted same-key delete recovery mutated overlays: %#v", sameKeyNames)
+		}
+		resp, body = getJSON(t, sameKeyShift.client, sameKeyShift.baseURL+providersEndpoint+"/pending-remaps")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET same-key pending-remaps = %d %s", resp.StatusCode, body)
+		}
+		var sameKeyRemaps PendingProviderRemapListResponseDTO
+		if err := json.Unmarshal(body, &sameKeyRemaps); err != nil {
+			t.Fatal(err)
+		}
+		if len(sameKeyRemaps.Remaps) != 1 || sameKeyRemaps.Remaps[0].Status != pendingRemapStatusAmbiguousDelete || !sameKeyRemaps.Remaps[0].ManualResolutionReady {
+			t.Fatalf("expected ambiguous_delete with manual_resolution_ready=true, got %#v", sameKeyRemaps.Remaps)
 		}
 
 		// 15. Per-member StateCoordinator partial flush: when two codex toggles are batched and

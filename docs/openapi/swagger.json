@@ -18344,6 +18344,12 @@
             "type": "string"
           }
         },
+        "manual_resolution_allowed_at_unix_ms": {
+          "type": "integer"
+        },
+        "manual_resolution_ready": {
+          "type": "boolean"
+        },
         "next_matches": {
           "type": "boolean"
         },
@@ -25624,15 +25630,15 @@
       "type": "object",
       "properties": {
         "action": {
-          "description": "Action chooses how the operator resolves the pending metadata remap:\n\"reconcile\" runs automatic readback verification; \"apply_shift\" (delete\nintents only) confirms CPA removed the source and atomically shifts local\noverlays while removing the intent; \"discard\" removes the intent without\nshifting local overlays.",
+          "description": "Action chooses how the operator resolves the pending metadata remap:\n\"reconcile\" runs automatic readback verification; \"apply_shift\" (delete\nintents only, once any uncommitted write is terminal, the source is\nabsent, and preceding positions match) atomically shifts local overlays\nwhile removing the intent; \"discard\" (once any uncommitted write is\nterminal) removes the intent without shifting local overlays.",
           "type": "string"
         },
         "expected_config_version": {
-          "description": "ExpectedConfigVersion optionally pins CPA's current strong config ETag\nreported by GET /v1/management/providers/pending-remaps (required for\napply_shift and discard when the target family is empty or contains\nindistinguishable siblings).",
+          "description": "ExpectedConfigVersion optionally pins CPA's current strong config ETag\nreported by GET /v1/management/providers/pending-remaps (required for\napply_shift and discard when the target family is empty or contains\nindistinguishable siblings whose live_membership_tokens entry is empty).",
           "type": "string"
         },
         "expected_membership_tokens": {
-          "description": "ExpectedMembershipTokens confirms the ordered remaining membership tokens\nin the target family reported by GET /v1/management/providers/pending-remaps\n(required for apply_shift and discard when the target family has\ndistinguishable live credentials; optional for reconcile).",
+          "description": "ExpectedMembershipTokens confirms the ordered remaining membership tokens\nin the target family reported by GET /v1/management/providers/pending-remaps\n(required for apply_shift and discard when the target family has\ndistinguishable live credentials; omit when live_membership_tokens\ncontains empty entries and confirm via expected_config_version instead).",
           "type": "array",
           "items": {
             "type": "string"

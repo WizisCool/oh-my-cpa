@@ -40,6 +40,9 @@ type providerFakeServerState struct {
 	// groupsReadErrors makes the stored v8 group read fail for a family while
 	// its v0 runtime endpoint stays available.
 	groupsReadErrors map[string]int
+	// patchStatusOverride makes PATCH /v8/management/config fail with the given
+	// HTTP status code without mutating storedGroups.
+	patchStatusOverride int
 	// hooksMu guards the hooks below, which a test installs before issuing any
 	// request and the serving goroutines read per request.
 	hooksMu sync.Mutex
@@ -211,6 +214,11 @@ func newProviderTestFixture(t *testing.T) providerTestFixture {
 				_, _ = writer.Write([]byte(`{"error":"stored groups unavailable"}`))
 				return
 			}
+		}
+		if request.Method == http.MethodPatch && request.URL.Path == "/v8/management/config" && state.patchStatusOverride != 0 {
+			writer.WriteHeader(state.patchStatusOverride)
+			_, _ = writer.Write([]byte(`{"error":"simulated gateway patch failure"}`))
+			return
 		}
 		if serveProviderGroups(writer, request, state.providerList, func(family string) {
 			state.putCount++

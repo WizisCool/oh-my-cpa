@@ -116,34 +116,36 @@ type pendingCompatExpectation struct {
 }
 
 type pendingConnectionRemap struct {
-	ID                                string                        `json:"id"`
-	Kind                              pendingRemapKind              `json:"kind"`
-	Committed                         bool                          `json:"committed,omitempty"`
-	BootID                            string                        `json:"boot_id,omitempty"`
-	BaseConfigVersion                 string                        `json:"base_config_version,omitempty"`
-	PreparedAtUnixMS                  int64                         `json:"prepared_at_unix_ms,omitempty"`
-	BeforeGroupFingerprint            string                        `json:"before_group_fingerprint,omitempty"`
-	BeforeSourceGroupFingerprint      string                        `json:"before_source_group_fingerprint,omitempty"`
-	AfterGroupFingerprint             string                        `json:"after_group_fingerprint,omitempty"`
-	SourceFamily                      string                        `json:"source_family,omitempty"`
-	SourceID                          string                        `json:"source_id,omitempty"`
-	SourceCount                       int                           `json:"source_count,omitempty"`
-	TargetFamily                      string                        `json:"target_family"`
-	ExpectedIndex                     int                           `json:"expected_index,omitempty"`
-	OldSize                           int                           `json:"old_size,omitempty"`
-	ExpectedFamilyLen                 *int                          `json:"expected_family_len,omitempty"`
-	ExpectedBeforeKeys                []pendingRemapKeySpec         `json:"expected_before_keys,omitempty"`
-	ExpectedNextKey                   *pendingRemapKeySpec          `json:"expected_next_key,omitempty"`
-	ExpectedNextCompat                *pendingCompatExpectation     `json:"expected_next_compat,omitempty"`
-	WasTailGroup                      bool                          `json:"was_tail_group,omitempty"`
-	ExpectedCompatName                string                        `json:"expected_compat_name,omitempty"`
-	ExpectedCompatEndpointFingerprint string                        `json:"expected_compat_endpoint_fingerprint,omitempty"`
-	ExpectedKeys                      []pendingRemapKeySpec         `json:"expected_keys"`
-	ExpectedVertex                    []pendingVertexKeyExpectation `json:"expected_vertex,omitempty"`
-	IsGroupedMove                     bool                          `json:"is_grouped_move,omitempty"`
-	HasKeyEdits                       bool                          `json:"has_key_edits,omitempty"`
-	Positions                         map[int]int                   `json:"positions,omitempty"`
-	Edit                              persistedMetadataEdit         `json:"edit"`
+	ID                                    string                        `json:"id"`
+	Kind                                  pendingRemapKind              `json:"kind"`
+	Committed                             bool                          `json:"committed,omitempty"`
+	BootID                                string                        `json:"boot_id,omitempty"`
+	BaseConfigVersion                     string                        `json:"base_config_version,omitempty"`
+	PreparedAtUnixMS                      int64                         `json:"prepared_at_unix_ms,omitempty"`
+	BeforeGroupFingerprint                string                        `json:"before_group_fingerprint,omitempty"`
+	BeforeSourceGroupFingerprint          string                        `json:"before_source_group_fingerprint,omitempty"`
+	AfterGroupFingerprint                 string                        `json:"after_group_fingerprint,omitempty"`
+	SourceFamily                          string                        `json:"source_family,omitempty"`
+	SourceID                              string                        `json:"source_id,omitempty"`
+	SourceCount                           int                           `json:"source_count,omitempty"`
+	TargetFamily                          string                        `json:"target_family"`
+	ExpectedIndex                         int                           `json:"expected_index,omitempty"`
+	OldSize                               int                           `json:"old_size,omitempty"`
+	ExpectedFamilyLen                     *int                          `json:"expected_family_len,omitempty"`
+	ExpectedBeforeKeys                    []pendingRemapKeySpec         `json:"expected_before_keys,omitempty"`
+	ExpectedBeforeCompat                  []pendingCompatExpectation    `json:"expected_before_compat,omitempty"`
+	ExpectedNextKey                       *pendingRemapKeySpec          `json:"expected_next_key,omitempty"`
+	ExpectedNextCompat                    *pendingCompatExpectation     `json:"expected_next_compat,omitempty"`
+	WasTailGroup                          bool                          `json:"was_tail_group,omitempty"`
+	RequireManualUncommittedDeleteConfirm bool                          `json:"require_manual_uncommitted_delete_confirm,omitempty"`
+	ExpectedCompatName                    string                        `json:"expected_compat_name,omitempty"`
+	ExpectedCompatEndpointFingerprint     string                        `json:"expected_compat_endpoint_fingerprint,omitempty"`
+	ExpectedKeys                          []pendingRemapKeySpec         `json:"expected_keys"`
+	ExpectedVertex                        []pendingVertexKeyExpectation `json:"expected_vertex,omitempty"`
+	IsGroupedMove                         bool                          `json:"is_grouped_move,omitempty"`
+	HasKeyEdits                           bool                          `json:"has_key_edits,omitempty"`
+	Positions                             map[int]int                   `json:"positions,omitempty"`
+	Edit                                  persistedMetadataEdit         `json:"edit"`
 }
 
 func (r pendingConnectionRemap) affectsFamily(family string) bool {
@@ -1082,19 +1084,40 @@ func (h *Handler) deleteConfigKeyConnection(
 			}
 		}
 		expectedFamilyLen := len(others)
+		requireManualUncommittedDelete := hasSharedAuthIndex
+		if !requireManualUncommittedDelete {
+			otherKeySet := make(map[string]struct{}, len(others))
+			for _, other := range others {
+				if k := strings.TrimSpace(other.APIKey); k != "" {
+					otherKeySet[k] = struct{}{}
+				}
+			}
+			for _, member := range liveGroup {
+				k := strings.TrimSpace(member.APIKey)
+				if k == "" {
+					requireManualUncommittedDelete = true
+					break
+				}
+				if _, shared := otherKeySet[k]; shared {
+					requireManualUncommittedDelete = true
+					break
+				}
+			}
+		}
 		candidate := pendingConnectionRemap{
-			Kind:                   pendingRemapDelete,
-			Committed:              false,
-			BaseConfigVersion:      baseConfigVersion,
-			BeforeGroupFingerprint: storedConfigKeyGroupFingerprint(h.cipher, storedGroup),
-			TargetFamily:           string(spec.Family),
-			ExpectedIndex:          index,
-			OldSize:                len(liveGroup),
-			ExpectedFamilyLen:      &expectedFamilyLen,
-			ExpectedBeforeKeys:     expectedBefore,
-			ExpectedNextKey:        expectedNext,
-			WasTailGroup:           wasTailGroup,
-			ExpectedKeys:           buildPendingRemapExactKeysForNative(h.cipher, spec.Family, liveGroup),
+			Kind:                                  pendingRemapDelete,
+			Committed:                             false,
+			BaseConfigVersion:                     baseConfigVersion,
+			BeforeGroupFingerprint:                storedConfigKeyGroupFingerprint(h.cipher, storedGroup),
+			TargetFamily:                          string(spec.Family),
+			ExpectedIndex:                         index,
+			OldSize:                               len(liveGroup),
+			ExpectedFamilyLen:                     &expectedFamilyLen,
+			ExpectedBeforeKeys:                    expectedBefore,
+			ExpectedNextKey:                       expectedNext,
+			WasTailGroup:                          wasTailGroup,
+			RequireManualUncommittedDeleteConfirm: requireManualUncommittedDelete,
+			ExpectedKeys:                          buildPendingRemapExactKeysForNative(h.cipher, spec.Family, liveGroup),
 		}
 		if err := h.preparePendingConnectionRemap(ctx, &candidate); err != nil {
 			return nil, err
@@ -1161,17 +1184,41 @@ func buildPendingRemapKeysForNative(cipher security.Fingerprinter, family manage
 	return out
 }
 
+func buildPendingRemapKeyForCompatKey(cipher security.Fingerprinter, compatName, apiKey, proxyURL string, weight *int) pendingRemapKeySpec {
+	if strings.TrimSpace(apiKey) != "" {
+		return pendingRemapKeySpec{
+			KeyFingerprint: providerCompatStoredKeyFingerprint(cipher, compatName, apiKey, proxyURL, weight),
+		}
+	}
+	if cipher == nil {
+		return pendingRemapKeySpec{}
+	}
+	weightPart := ""
+	if weight != nil {
+		weightPart = strconv.Itoa(*weight)
+	}
+	scope := strings.ToLower(strings.TrimSpace(compatName)) + "\x00" + strings.TrimSpace(proxyURL) + "\x00" + weightPart
+	fp, err := security.Fingerprint(cipher, "provider-compat-keyless-member", scope)
+	if err != nil || !strings.HasPrefix(fp, "hmac:") {
+		return pendingRemapKeySpec{}
+	}
+	return pendingRemapKeySpec{IdentityFingerprint: fp}
+}
+
+func compatKeySpecMatches(got, want pendingRemapKeySpec) bool {
+	if want.KeyFingerprint != "" {
+		return got.KeyFingerprint != "" && got.KeyFingerprint == want.KeyFingerprint
+	}
+	return got.KeyFingerprint == "" && want.IdentityFingerprint != "" && got.IdentityFingerprint == want.IdentityFingerprint
+}
+
 func buildPendingRemapKeysForCompat(cipher security.Fingerprinter, compatName string, entry management.OpenAICompatibility) []pendingRemapKeySpec {
 	out := make([]pendingRemapKeySpec, 0, len(entry.APIKeyEntries)+len(entry.LegacyAPIKeys))
 	for _, k := range entry.APIKeyEntries {
-		out = append(out, pendingRemapKeySpec{
-			KeyFingerprint: providerCompatStoredKeyFingerprint(cipher, compatName, k.APIKey, k.ProxyURL, k.Weight),
-		})
+		out = append(out, buildPendingRemapKeyForCompatKey(cipher, compatName, k.APIKey, k.ProxyURL, k.Weight))
 	}
 	for _, k := range entry.LegacyAPIKeys {
-		out = append(out, pendingRemapKeySpec{
-			KeyFingerprint: providerCompatStoredKeyFingerprint(cipher, compatName, k, "", nil),
-		})
+		out = append(out, buildPendingRemapKeyForCompatKey(cipher, compatName, k, "", nil))
 	}
 	return out
 }
@@ -1381,16 +1428,38 @@ func (h *Handler) verifyDeleteConnectionReadback(
 	return false, true
 }
 
+func (h *Handler) matchesCompatPrefixSpecs(
+	entries []management.OpenAICompatibility,
+	expectedBefore []pendingCompatExpectation,
+) bool {
+	if len(expectedBefore) == 0 {
+		return true
+	}
+	if len(entries) < len(expectedBefore) {
+		return false
+	}
+	for pos, want := range expectedBefore {
+		if _, ok := h.matchCompatRuntimeEntry(entries[pos], want.Name, want.EndpointFingerprint, want.Keys, true); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func (h *Handler) verifyCompatDeleteReadback(
 	ctx context.Context,
 	client *management.Client,
 	index int,
+	expectedBefore []pendingCompatExpectation,
 	expectedNext *pendingCompatExpectation,
 	wasTailGroup bool,
 ) (isReadErr bool, matched bool) {
 	entries, err := client.EditableOpenAICompatibility(ctx)
 	if err != nil {
 		return true, false
+	}
+	if !h.matchesCompatPrefixSpecs(entries, expectedBefore) {
+		return false, false
 	}
 	if expectedNext != nil {
 		if index < 0 || index >= len(entries) {
@@ -1432,7 +1501,7 @@ func (h *Handler) matchCompatRuntimeEntry(
 		// matching so a lagged runtime order [A,B] never finalizes [B,A].
 		for pos, got := range gotSpecs {
 			want := expectedKeys[pos]
-			if got.KeyFingerprint == "" || want.KeyFingerprint == "" || got.KeyFingerprint != want.KeyFingerprint {
+			if !compatKeySpecMatches(got, want) {
 				return nil, false
 			}
 			posMap[pos] = pos
@@ -1441,12 +1510,12 @@ func (h *Handler) matchCompatRuntimeEntry(
 	}
 	used := make([]bool, len(expectedKeys))
 	for pos, got := range gotSpecs {
-		if got.KeyFingerprint == "" {
+		if got.KeyFingerprint == "" && got.IdentityFingerprint == "" {
 			return nil, false
 		}
 		found := -1
 		for candidate, want := range expectedKeys {
-			if !used[candidate] && want.KeyFingerprint != "" && got.KeyFingerprint == want.KeyFingerprint {
+			if !used[candidate] && compatKeySpecMatches(got, want) {
 				found = candidate
 				used[candidate] = true
 				break
@@ -2078,8 +2147,8 @@ func (h *Handler) storedGroupsContainCompatEntry(groups []management.StoredConfi
 				v := w
 				weight = &v
 			}
-			fp := providerCompatStoredKeyFingerprint(h.cipher, wantName, apiKey, proxyURL, weight)
-			if fp == "" || expectedKeys[pos].KeyFingerprint == "" || fp != expectedKeys[pos].KeyFingerprint {
+			gotSpec := buildPendingRemapKeyForCompatKey(h.cipher, wantName, apiKey, proxyURL, weight)
+			if !compatKeySpecMatches(gotSpec, expectedKeys[pos]) {
 				allMatch = false
 				break
 			}
@@ -2091,25 +2160,52 @@ func (h *Handler) storedGroupsContainCompatEntry(groups []management.StoredConfi
 	return false
 }
 
+func (h *Handler) pendingPreparedInFlightWindow() time.Duration {
+	ttl := pendingPreparedInFlightTTL
+	if h != nil && h.cfg.RequestTimeout > 0 {
+		if reqBound := h.cfg.RequestTimeout + pendingPreparedRestartGrace; reqBound > ttl {
+			ttl = reqBound
+		}
+	}
+	return ttl
+}
+
+// pendingIntentTerminalAtUnixMS returns the Unix timestamp in milliseconds
+// after which an uncommitted write-ahead intent's original CPA PATCH is
+// considered terminal (no longer able to land). Returns 0 when the intent is
+// already committed or immediately terminal, and -1 when the intent has no
+// valid timestamp from the current process and cannot prove termination.
+func (h *Handler) pendingIntentTerminalAtUnixMS(item pendingConnectionRemap) int64 {
+	if item.Committed {
+		return 0
+	}
+	if item.BootID != "" && item.BootID != h.instanceBootID() {
+		if item.PreparedAtUnixMS <= 0 {
+			return 0
+		}
+		return item.PreparedAtUnixMS + pendingPreparedRestartGrace.Milliseconds()
+	}
+	if item.PreparedAtUnixMS <= 0 {
+		return -1
+	}
+	return item.PreparedAtUnixMS + h.pendingPreparedInFlightWindow().Milliseconds()
+}
+
 // canDiscardUncommittedIntent determines whether an uncommitted write-ahead
 // intent whose expected post-write state is absent in CPA is past its possible
 // in-flight window and safe to discard.
 func (h *Handler) canDiscardUncommittedIntent(item pendingConnectionRemap) bool {
-	nowMS := h.now().UnixMilli()
-	if item.BootID != "" && item.BootID != h.instanceBootID() {
-		// The process that opened the HTTP PATCH has exited (closing its TCP
-		// socket). After a short localhost grace window, an absent write will
-		// not arrive.
-		return item.PreparedAtUnixMS == 0 || nowMS-item.PreparedAtUnixMS >= pendingPreparedRestartGrace.Milliseconds()
+	if item.Committed {
+		return true
 	}
-	// Do not treat an observed CPA config-version change as proof that an
-	// ambiguous in-flight PATCH can never land: CPA hashes raw YAML bytes, so
-	// an external edit followed by a byte-identical restore recreates the old
-	// If-Match token, and reading groups and version in two separate requests
-	// could also straddle the commit itself. Keep same-process uncommitted
-	// intents pending until the in-flight window expires; synchronous CPA
-	// refusals discard immediately on the write error path.
-	return item.PreparedAtUnixMS > 0 && nowMS-item.PreparedAtUnixMS >= pendingPreparedInFlightTTL.Milliseconds()
+	terminalAt := h.pendingIntentTerminalAtUnixMS(item)
+	if terminalAt < 0 {
+		return false
+	}
+	if terminalAt == 0 {
+		return true
+	}
+	return h.now().UnixMilli() >= terminalAt
 }
 
 // resolvePreparedIntentStatus checks CPA's stored v8 configuration for a
@@ -2180,30 +2276,53 @@ func (h *Handler) resolvePreparedIntentStatus(ctx context.Context, client *manag
 		if item.BeforeGroupFingerprint != "" && h.storedGroupsMatchFingerprint(groups, item.BeforeGroupFingerprint) {
 			appliedInStored = false
 		} else if item.TargetFamily == openAICompatibilityFamily {
-			appliedInStored = !h.storedGroupsContainCompatEntry(groups, item.ExpectedCompatName, item.ExpectedCompatEndpointFingerprint, item.ExpectedKeys)
-		} else if spec, ok := lookupProviderConfigFamily(item.TargetFamily); ok {
-			sourceGone := !h.storedGroupsContainNativeKeys(spec.Family, groups, item.ExpectedKeys, true)
-			if sourceGone && (item.ExpectedFamilyLen != nil || len(item.ExpectedBeforeKeys) > 0) {
-				visible, visErr := management.EditableConfigAPIKeysFromStoredGroups(spec.Family, groups)
+			sourceGone := !h.storedGroupsContainCompatEntry(groups, item.ExpectedCompatName, item.ExpectedCompatEndpointFingerprint, item.ExpectedKeys)
+			if sourceGone && (item.ExpectedFamilyLen != nil || len(item.ExpectedBeforeCompat) > 0) {
+				visible, visErr := management.EditableOpenAICompatibilityFromStoredGroups(groups)
 				if visErr != nil {
 					return false, false
 				}
 				if item.ExpectedFamilyLen != nil && len(visible) > *item.ExpectedFamilyLen {
-					// The exact source is absent, yet the family did not shrink
-					// to the post-delete count. This is ambiguous between an
-					// unapplied delete with an external in-place edit to the
-					// source and an applied delete followed by an external tail
-					// append. Retain the pending record without shifting
-					// overlays or expiring the owed remap.
 					return false, false
 				}
-				if !matchesNativePrefixSpecs(h.cipher, spec.Family, visible, item.ExpectedBeforeKeys) {
-					// Earlier entries before ExpectedIndex changed or shifted
-					// (e.g. an external writer removed an earlier credential and
-					// edited the target in place). Hold pending for explicit
-					// operator inspection rather than shifting overlays at the
-					// wrong position.
+				if !h.matchesCompatPrefixSpecs(visible, item.ExpectedBeforeCompat) {
 					return false, false
+				}
+			}
+			appliedInStored = sourceGone
+		} else if spec, ok := lookupProviderConfigFamily(item.TargetFamily); ok {
+			sourceGone := !h.storedGroupsContainNativeKeys(spec.Family, groups, item.ExpectedKeys, true)
+			if sourceGone {
+				if item.RequireManualUncommittedDeleteConfirm {
+					// Newly admitted same-key or keyless sibling deletes cannot
+					// distinguish an applied delete from an external removal of
+					// another sibling plus an in-place edit of the surviving
+					// target purely from post-hoc layout. Hold pending for
+					// explicit audited operator inspection and resolution.
+					return false, false
+				}
+				if item.ExpectedFamilyLen != nil || len(item.ExpectedBeforeKeys) > 0 {
+					visible, visErr := management.EditableConfigAPIKeysFromStoredGroups(spec.Family, groups)
+					if visErr != nil {
+						return false, false
+					}
+					if item.ExpectedFamilyLen != nil && len(visible) > *item.ExpectedFamilyLen {
+						// The exact source is absent, yet the family did not shrink
+						// to the post-delete count. This is ambiguous between an
+						// unapplied delete with an external in-place edit to the
+						// source and an applied delete followed by an external tail
+						// append. Retain the pending record without shifting
+						// overlays or expiring the owed remap.
+						return false, false
+					}
+					if !matchesNativePrefixSpecs(h.cipher, spec.Family, visible, item.ExpectedBeforeKeys) {
+						// Earlier entries before ExpectedIndex changed or shifted
+						// (e.g. an external writer removed an earlier credential and
+						// edited the target in place). Hold pending for explicit
+						// operator inspection rather than shifting overlays at the
+						// wrong position.
+						return false, false
+					}
 				}
 			}
 			appliedInStored = sourceGone
@@ -2299,7 +2418,7 @@ func (h *Handler) tryCommitPendingRemap(
 
 	case pendingRemapDelete:
 		if item.TargetFamily == openAICompatibilityFamily {
-			_, matched := h.verifyCompatDeleteReadback(readCtx, client, item.ExpectedIndex, item.ExpectedNextCompat, item.WasTailGroup)
+			_, matched := h.verifyCompatDeleteReadback(readCtx, client, item.ExpectedIndex, item.ExpectedBeforeCompat, item.ExpectedNextCompat, item.WasTailGroup)
 			if !matched {
 				return remapKeepPending, nil
 			}

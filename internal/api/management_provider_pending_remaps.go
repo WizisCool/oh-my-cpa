@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -28,24 +29,26 @@ const (
 // gateway diagnostics for a pending provider metadata remap awaiting
 // reconciliation.
 type PendingProviderRemapDTO struct {
-	ID                   string   `json:"id"`
-	Kind                 string   `json:"kind"`
-	Committed            bool     `json:"committed"`
-	TargetFamily         string   `json:"target_family"`
-	SourceFamily         string   `json:"source_family,omitempty"`
-	SourceID             string   `json:"source_id,omitempty"`
-	ExpectedIndex        int      `json:"expected_index"`
-	OldSize              int      `json:"old_size,omitempty"`
-	ExpectedFamilyLen    *int     `json:"expected_family_len,omitempty"`
-	WasTailGroup         bool     `json:"was_tail_group,omitempty"`
-	PreparedAtUnixMS     int64    `json:"prepared_at_unix_ms,omitempty"`
-	Status               string   `json:"status"`
-	ConfigVersion        string   `json:"config_version,omitempty"`
-	LiveFamilyCount      *int     `json:"live_family_count,omitempty"`
-	SourcePresent        *bool    `json:"source_present,omitempty"`
-	PrefixMatches        *bool    `json:"prefix_matches,omitempty"`
-	NextMatches          *bool    `json:"next_matches,omitempty"`
-	LiveMembershipTokens []string `json:"live_membership_tokens,omitempty"`
+	ID                              string   `json:"id"`
+	Kind                            string   `json:"kind"`
+	Committed                       bool     `json:"committed"`
+	TargetFamily                    string   `json:"target_family"`
+	SourceFamily                    string   `json:"source_family,omitempty"`
+	SourceID                        string   `json:"source_id,omitempty"`
+	ExpectedIndex                   int      `json:"expected_index"`
+	OldSize                         int      `json:"old_size,omitempty"`
+	ExpectedFamilyLen               *int     `json:"expected_family_len,omitempty"`
+	WasTailGroup                    bool     `json:"was_tail_group,omitempty"`
+	PreparedAtUnixMS                int64    `json:"prepared_at_unix_ms,omitempty"`
+	ManualResolutionReady           bool     `json:"manual_resolution_ready"`
+	ManualResolutionAllowedAtUnixMS int64    `json:"manual_resolution_allowed_at_unix_ms,omitempty"`
+	Status                          string   `json:"status"`
+	ConfigVersion                   string   `json:"config_version,omitempty"`
+	LiveFamilyCount                 *int     `json:"live_family_count,omitempty"`
+	SourcePresent                   *bool    `json:"source_present,omitempty"`
+	PrefixMatches                   *bool    `json:"prefix_matches,omitempty"`
+	NextMatches                     *bool    `json:"next_matches,omitempty"`
+	LiveMembershipTokens            []string `json:"live_membership_tokens,omitempty"`
 }
 
 // PendingProviderRemapListResponseDTO lists pending provider metadata remaps
@@ -58,19 +61,21 @@ type PendingProviderRemapListResponseDTO struct {
 type resolvePendingProviderRemapRequest struct {
 	// Action chooses how the operator resolves the pending metadata remap:
 	// "reconcile" runs automatic readback verification; "apply_shift" (delete
-	// intents only) confirms CPA removed the source and atomically shifts local
-	// overlays while removing the intent; "discard" removes the intent without
-	// shifting local overlays.
+	// intents only, once any uncommitted write is terminal, the source is
+	// absent, and preceding positions match) atomically shifts local overlays
+	// while removing the intent; "discard" (once any uncommitted write is
+	// terminal) removes the intent without shifting local overlays.
 	Action string `json:"action"`
 	// ExpectedConfigVersion optionally pins CPA's current strong config ETag
 	// reported by GET /v1/management/providers/pending-remaps (required for
 	// apply_shift and discard when the target family is empty or contains
-	// indistinguishable siblings).
+	// indistinguishable siblings whose live_membership_tokens entry is empty).
 	ExpectedConfigVersion string `json:"expected_config_version,omitempty"`
 	// ExpectedMembershipTokens confirms the ordered remaining membership tokens
 	// in the target family reported by GET /v1/management/providers/pending-remaps
 	// (required for apply_shift and discard when the target family has
-	// distinguishable live credentials; optional for reconcile).
+	// distinguishable live credentials; omit when live_membership_tokens
+	// contains empty entries and confirm via expected_config_version instead).
 	ExpectedMembershipTokens []string `json:"expected_membership_tokens,omitempty"`
 }
 
@@ -102,6 +107,30 @@ func (s livePendingRemapFamilySnapshot) liveCount() int {
 	return len(s.nativeEntries)
 }
 
+// openAICompatPendingRemapGroupToken hashes the full canonical stored
+// OpenAI-compatible group (name, endpoint, prefix, headers, models, policies,
+// extras, and ordered keys) under the instance cipher so compatibility groups
+// sharing name/key/proxy/weight with distinct endpoints or routing fields
+// produce distinct secret-free confirmation tokens.
+func openAICompatPendingRemapGroupToken(cipher security.Fingerprinter, entry management.OpenAICompatibility) string {
+	if cipher == nil {
+		return ""
+	}
+	group, err := management.StoredOpenAICompatibilityGroup(entry)
+	if err != nil {
+		return ""
+	}
+	data, err := json.Marshal(group.ToMap())
+	if err != nil {
+		return ""
+	}
+	fp, err := security.Fingerprint(cipher, "provider-compat-group-identity", string(data))
+	if err != nil || !strings.HasPrefix(fp, "hmac:") {
+		return ""
+	}
+	return fp
+}
+
 func (h *Handler) readLivePendingRemapFamilySnapshot(
 	ctx context.Context,
 	client *management.Client,
@@ -129,42 +158,26 @@ func (h *Handler) readLivePendingRemapFamilySnapshot(
 			return livePendingRemapFamilySnapshot{}, projErr
 		}
 		snap.compatEntries = entries
-		keylessScopes := make([]string, len(entries))
-		keylessScopeCounts := make(map[string]int, len(entries))
+		rawTokens := make([]string, len(entries))
+		tokenCounts := make(map[string]int, len(entries))
 		for i, entry := range entries {
-			if len(entry.APIKeyEntries) == 0 && len(entry.LegacyAPIKeys) == 0 {
-				sc := strings.ToLower(strings.TrimSpace(entry.Name)) + "\x00" +
-					management.CanonicalFamilyEndpoint(management.ConfigKeyFamily(openAICompatibilityFamily), entry.BaseURL) + "\x00" +
-					strings.TrimSpace(entry.BaseURL) + "\x00" +
-					strings.TrimSpace(entry.Prefix)
-				keylessScopes[i] = sc
-				keylessScopeCounts[sc]++
+			tok := openAICompatPendingRemapGroupToken(h.cipher, entry)
+			rawTokens[i] = tok
+			if tok != "" {
+				tokenCounts[tok]++
 			}
 		}
-		for i, entry := range entries {
-			tokens := h.openAICompatMemberTokens(entry)
-			if len(tokens) == 0 {
-				var tok string
-				if keylessScopeCounts[keylessScopes[i]] == 1 && h.cipher != nil {
-					if fp, fpErr := security.Fingerprint(h.cipher, "provider-compat-keyless-identity", keylessScopes[i]+"\x00"+strings.TrimSpace(entry.AuthIndex)); fpErr == nil && strings.HasPrefix(fp, "hmac:") {
-						tok = fp
-					}
-				}
-				if tok == "" {
-					snap.hasBlankTokens = true
-				}
-				snap.liveTokens = append(snap.liveTokens, tok)
-				snap.scopedTokens = append(snap.scopedTokens, tok)
+		snap.liveTokens = make([]string, len(entries))
+		snap.scopedTokens = make([]string, len(entries))
+		for i, tok := range rawTokens {
+			if tok == "" || tokenCounts[tok] > 1 {
+				snap.liveTokens[i] = ""
+				snap.scopedTokens[i] = ""
+				snap.hasBlankTokens = true
 				continue
 			}
-			for _, tok := range tokens {
-				trimmed := strings.TrimSpace(tok)
-				if trimmed == "" {
-					snap.hasBlankTokens = true
-				}
-				snap.liveTokens = append(snap.liveTokens, trimmed)
-				snap.scopedTokens = append(snap.scopedTokens, trimmed)
-			}
+			snap.liveTokens[i] = tok
+			snap.scopedTokens[i] = tok
 		}
 		return snap, nil
 	}
@@ -224,7 +237,7 @@ func (h *Handler) inspectDeleteRemapAgainstSnapshot(
 	}
 
 	if item.TargetFamily == openAICompatibilityFamily {
-		prefixMatches = true
+		prefixMatches = h.matchesCompatPrefixSpecs(snap.compatEntries, item.ExpectedBeforeCompat)
 		if item.ExpectedNextCompat != nil {
 			if item.ExpectedIndex >= 0 && item.ExpectedIndex < len(snap.compatEntries) {
 				_, nextMatches = h.matchCompatRuntimeEntry(
@@ -372,19 +385,28 @@ func (h *Handler) listPendingProviderRemaps(writer http.ResponseWriter, request 
 			}
 		}
 
+		manualReady := item.Committed || h.canDiscardUncommittedIntent(item)
+		var manualAllowedAt int64
+		if !manualReady {
+			if ts := h.pendingIntentTerminalAtUnixMS(item); ts > 0 {
+				manualAllowedAt = ts
+			}
+		}
 		dto := PendingProviderRemapDTO{
-			ID:                item.ID,
-			Kind:              string(item.Kind),
-			Committed:         item.Committed,
-			TargetFamily:      item.TargetFamily,
-			SourceFamily:      item.SourceFamily,
-			SourceID:          item.SourceID,
-			ExpectedIndex:     item.ExpectedIndex,
-			OldSize:           item.OldSize,
-			ExpectedFamilyLen: item.ExpectedFamilyLen,
-			WasTailGroup:      item.WasTailGroup,
-			PreparedAtUnixMS:  item.PreparedAtUnixMS,
-			Status:            pendingRemapStatusPending,
+			ID:                              item.ID,
+			Kind:                            string(item.Kind),
+			Committed:                       item.Committed,
+			TargetFamily:                    item.TargetFamily,
+			SourceFamily:                    item.SourceFamily,
+			SourceID:                        item.SourceID,
+			ExpectedIndex:                   item.ExpectedIndex,
+			OldSize:                         item.OldSize,
+			ExpectedFamilyLen:               item.ExpectedFamilyLen,
+			WasTailGroup:                    item.WasTailGroup,
+			PreparedAtUnixMS:                item.PreparedAtUnixMS,
+			ManualResolutionReady:           manualReady,
+			ManualResolutionAllowedAtUnixMS: manualAllowedAt,
+			Status:                          pendingRemapStatusPending,
 		}
 		snap, ok := snapshots[famKey]
 		if !ok {
@@ -404,10 +426,11 @@ func (h *Handler) listPendingProviderRemaps(writer http.ResponseWriter, request 
 			dto.PrefixMatches = &prefixOK
 			dto.NextMatches = &nextOK
 			oversized := item.ExpectedFamilyLen != nil && liveCount > *item.ExpectedFamilyLen
+			requiresManual := !item.Committed && item.RequireManualUncommittedDeleteConfirm
 			switch {
-			case !srcPresent && prefixOK && nextOK && (item.Committed || !oversized):
+			case !srcPresent && !requiresManual && prefixOK && nextOK && (item.Committed || !oversized):
 				dto.Status = pendingRemapStatusReadyForReconcile
-			case !srcPresent && (oversized || !prefixOK || !nextOK):
+			case !srcPresent && (requiresManual || oversized || !prefixOK || !nextOK):
 				dto.Status = pendingRemapStatusAmbiguousDelete
 			default:
 				dto.Status = pendingRemapStatusPending
@@ -601,6 +624,15 @@ func (h *Handler) resolvePendingProviderRemap(writer http.ResponseWriter, reques
 			writeError(writer, http.StatusBadRequest, "pending delete remap has an invalid span")
 			return
 		}
+		if !item.Committed && !h.canDiscardUncommittedIntent(item) {
+			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
+			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
+				http.StatusConflict,
+				"cannot manually resolve an uncommitted pending remap while the original gateway write may still be in flight; wait until the in-flight window elapses and re-inspect CPA",
+				providerMetadataUnverifiedCode,
+			))
+			return
+		}
 		if !hasExplicitPendingRemapConfirmation(req, snap) {
 			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
 			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
@@ -610,12 +642,21 @@ func (h *Handler) resolvePendingProviderRemap(writer http.ResponseWriter, reques
 			))
 			return
 		}
-		sourcePresent, _, _ := h.inspectDeleteRemapAgainstSnapshot(item, snap)
+		sourcePresent, prefixMatches, _ := h.inspectDeleteRemapAgainstSnapshot(item, snap)
 		if sourcePresent {
 			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
 			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
 				http.StatusConflict,
 				"cannot apply delete overlay shift while the original credential group is still present in CPA",
+				providerStaleIdentityCode,
+			))
+			return
+		}
+		if !prefixMatches {
+			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
+			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
+				http.StatusConflict,
+				"preceding credentials before the recorded delete index changed or shifted; verify overlay alignment manually and discard this remap instead of shifting at the recorded index",
 				providerStaleIdentityCode,
 			))
 			return
@@ -648,6 +689,15 @@ func (h *Handler) resolvePendingProviderRemap(writer http.ResponseWriter, reques
 		outcome = "applied"
 
 	case pendingRemapActionDiscard:
+		if !item.Committed && !h.canDiscardUncommittedIntent(item) {
+			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
+			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
+				http.StatusConflict,
+				"cannot discard an uncommitted pending remap while the original gateway write may still be in flight; wait until the in-flight window elapses and re-inspect CPA",
+				providerMetadataUnverifiedCode,
+			))
+			return
+		}
 		if !hasExplicitPendingRemapConfirmation(req, snap) {
 			_ = h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "failure", auditDetails)
 			writeProviderWriteError(writer, newProviderWriteErrorWithCode(
