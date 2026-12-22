@@ -20,8 +20,10 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/configyaml"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
 )
 
 func TestStateCoordinatorHTTPProviderAndKeyWriteBehindCoalescing(t *testing.T) {
@@ -3934,6 +3936,7 @@ func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownCl
 	var (
 		mu            sync.Mutex
 		disabled      bool
+		includeAdded  bool
 		failCredRead  bool
 		credReads     atomic.Int64
 		blockNextCred atomic.Bool
@@ -3990,24 +3993,39 @@ func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownCl
 			time.Sleep(5 * time.Millisecond)
 			mu.Lock()
 			isDisabled := disabled
+			withAdded := includeAdded
 			mu.Unlock()
 			status := "active"
 			if isDisabled {
 				status = "disabled"
 			}
-			_ = json.NewEncoder(writer).Encode(map[string]any{
-				"files": []map[string]any{{
-					"id":           "cred-1",
-					"name":         "codex-1.json",
-					"auth_index":   "idx-1",
+			files := []map[string]any{{
+				"id":           "cred-1",
+				"name":         "codex-1.json",
+				"auth_index":   "idx-1",
+				"type":         "codex",
+				"provider":     "codex",
+				"account_type": "oauth",
+				"status":       status,
+				"disabled":     isDisabled,
+				"unavailable":  false,
+			}}
+			if withAdded {
+				files = append(files, map[string]any{
+					"id":           "cred-added",
+					"name":         "codex-added.json",
+					"auth_index":   "idx-added",
 					"type":         "codex",
 					"provider":     "codex",
 					"account_type": "oauth",
-					"status":       status,
-					"disabled":     isDisabled,
+					"status":       "active",
+					"disabled":     false,
 					"unavailable":  false,
-				}},
-			})
+				})
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"files": files})
+		case request.URL.Path == "/v8/management/routing/cooldown/reset" && request.Method == http.MethodPost:
+			_, _ = writer.Write([]byte(`{"status":"ok"}`))
 		case request.URL.Path == "/v8/management/credentials/status" && request.Method == http.MethodPatch:
 			mu.Lock()
 			disabled = true
@@ -4037,11 +4055,21 @@ func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownCl
 		appHandler.CloseStateCoordinator(context.Background())
 	})
 
-	// Seed an initial error event so maxErrorEventID > 0 on the shared snapshot.
+	// Seed an initial error event so maxErrorEventID > 0 on the shared snapshot,
+	// and a fresh quota snapshot so idle auto-refresh rounds have 0 due reads.
 	seedTime := currentNow.Add(-2 * time.Minute)
 	seedRaw := fmt.Sprintf(`{"timestamp":%q,"auth_index":"idx-other","auth_status":{"quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":%q,"backoff_level":1}}}`,
 		seedTime.Format(time.RFC3339), seedTime.Add(-time.Minute).Format(time.RFC3339))
 	if err := repo.CaptureErrorEvent(context.Background(), "default", seedRaw, seedTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveQuotaSnapshot(context.Background(), repository.QuotaSnapshotRecord{
+		AuthIndex:    "idx-1",
+		Provider:     "codex",
+		Status:       "healthy",
+		WindowsJSON:  fmt.Sprintf(`[{"id":"five_hour","scope":"standard","used_percent":10,"remaining_percent":90,"reset_at_ms":%d}]`, currentNow.Add(3*time.Hour).UnixMilli()),
+		ObservedAtMS: currentNow.UnixMilli(),
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -4247,5 +4275,66 @@ func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownCl
 	}
 	if len(afterMut.Files) != 1 || !afterMut.Files[0].Disabled {
 		t.Fatalf("post-mutation GET /auth-files returned stale state: %+v", afterMut.Files)
+	}
+
+	// 6. Header-signal auto-pause processing confirms a warm-cache miss against
+	// live CPA before marking a brand-new credential ineligible.
+	mu.Lock()
+	includeAdded = true
+	mu.Unlock()
+	appHandler.processAutoPauseSignals(context.Background(), map[string]quotaAutoPauseSignal{
+		"idx-added": {
+			timestampMS: currentNow.UnixMilli(),
+			signal: &usage.QuotaSignalSnapshot{
+				Provider: "codex",
+				Windows: []usage.QuotaSignalWindow{{
+					ID:          "five_hour",
+					UsedPercent: 25,
+					ResetAtMS:   currentNow.Add(time.Hour).UnixMilli(),
+					PeriodHours: 5,
+				}},
+			},
+		},
+	})
+	if appHandler.quotaAutoPause.isHeaderIneligible("idx-added", currentNow.UnixMilli()) {
+		t.Fatal("newly added CPA credential was falsely marked header-ineligible from warm cache miss")
+	}
+
+	// 7. Capacity-restored cooldown clear publishes both management-auth-files
+	// and management-quota so open consoles refresh overview & auth-files immediately.
+	frames := openSSEAndWaitReady(t, client, baseURL)
+	mgmtClient, err := appHandler.capabilityClient(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := appHandler.newQuotaService(mgmtClient)
+	usedZero, remFull := 0.0, 100.0
+	restoredReading := &quota.NormalizedQuota{
+		AuthIndex:    "idx-1",
+		Provider:     "codex",
+		Type:         "codex",
+		Status:       "healthy",
+		ObservedAtMS: currentNow.UnixMilli(),
+		Windows:      []quota.QuotaWindow{{ID: "five_hour", Scope: "standard", UsedPercent: &usedZero, RemainingPercent: &remFull}},
+	}
+	appHandler.releaseRestoredCooldown(context.Background(), svc, management.AuthFile{
+		Name:      "codex-1.json",
+		AuthIndex: "idx-1",
+		Type:      "codex",
+		Provider:  "codex",
+	}, restoredReading)
+	select {
+	case frame := <-frames:
+		var payload struct {
+			Scopes []string `json:"scopes"`
+		}
+		if err := json.Unmarshal([]byte(frame.data), &payload); err != nil {
+			t.Fatalf("decode capacity-restored SSE frame (%q): %v", frame.data, err)
+		}
+		if !slices.Contains(payload.Scopes, "management-auth-files") || !slices.Contains(payload.Scopes, "management-quota") {
+			t.Fatalf("capacity-restored cooldown clear scopes = %v, want both management-auth-files and management-quota", payload.Scopes)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for capacity-restored cooldown clear SSE broadcast")
 	}
 }

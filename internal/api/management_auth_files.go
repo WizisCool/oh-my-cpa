@@ -631,7 +631,7 @@ func (h *Handler) readManagementAuthFileSafeFields(ctx context.Context, client *
 }
 
 func findManagementAuthFileFromClient(ctx context.Context, client *management.Client, name, authIndex string) (management.AuthFile, error) {
-	files, err := client.AuthFiles(ctx)
+	files, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		return management.AuthFile{}, err
 	}

@@ -399,6 +399,10 @@ func (h *Handler) releaseRestoredCooldown(ctx context.Context, svc *quota.Servic
 	var evidenceErr error
 	if clearErr == nil {
 		evidenceErr = h.repo.ClearCooldownEvidence(ctx, authIndex)
+		// Notify open consoles immediately (including Dashboard overview and
+		// auth-files) whenever CPA's cooldown reset succeeded, even if local
+		// evidence cleanup fails.
+		h.publishStateSync("management-auth-files", "management-quota")
 	}
 	h.recordAutomaticCooldownClear(authIndex, "capacity_restored", clearErr, evidenceErr)
 	if clearErr != nil || evidenceErr != nil {
@@ -508,7 +512,10 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 	}
 
 	ctx := request.Context()
-	rawFiles, err := h.readCachedAuthFiles(ctx, client)
+	// Manual quota refreshes persist owner-fingerprinted observations (e.g.
+	// Claude reads dispatched by auth_index), so always confirm live CPA
+	// credential identity instead of reusing the short-TTL list cache.
+	filesResp, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		writeCPAFacadeError(writer, err)
 		return
@@ -518,32 +525,16 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 		return h.recordAudit(request, action, targetType, targetID, result, details)
 	}
 
-	buildFileMap := func(files []management.AuthFile) map[string]management.AuthFile {
-		m := make(map[string]management.AuthFile, len(files))
-		for _, f := range files {
-			if idx := strings.TrimSpace(f.AuthIndex); idx != "" {
-				m[idx] = f
-			}
+	fileMap := make(map[string]management.AuthFile, len(filesResp.Files))
+	for _, f := range filesResp.Files {
+		if idx := strings.TrimSpace(f.AuthIndex); idx != "" {
+			fileMap[idx] = f
 		}
-		return m
 	}
-	fileMap := buildFileMap(rawFiles)
 
 	targetIndex := strings.TrimSpace(req.AuthIndex)
 	if targetIndex != "" {
 		file, exists := fileMap[targetIndex]
-		if !exists && h.readCacheTTL(1500*time.Millisecond) > 0 {
-			// A brand-new credential added directly on CPA outside OMC might
-			// not yet be in the 1.5s read cache; confirm against live CPA
-			// before answering 404.
-			liveResp, liveErr := client.AuthFiles(management.WithFreshAuthFiles(ctx))
-			if liveErr != nil {
-				writeCPAFacadeError(writer, liveErr)
-				return
-			}
-			fileMap = buildFileMap(liveResp.Files)
-			file, exists = fileMap[targetIndex]
-		}
 		if !exists {
 			writeError(writer, http.StatusNotFound, fmt.Sprintf("credential with auth_index %q not found", targetIndex))
 			return
@@ -612,24 +603,6 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 	}
 	if len(targetIndexes) > 10 {
 		targetIndexes = targetIndexes[:10]
-	}
-
-	if h.readCacheTTL(1500*time.Millisecond) > 0 {
-		missingTarget := false
-		for _, idx := range targetIndexes {
-			if _, exists := fileMap[idx]; !exists {
-				missingTarget = true
-				break
-			}
-		}
-		if missingTarget {
-			liveResp, liveErr := client.AuthFiles(management.WithFreshAuthFiles(ctx))
-			if liveErr != nil {
-				writeCPAFacadeError(writer, liveErr)
-				return
-			}
-			fileMap = buildFileMap(liveResp.Files)
-		}
 	}
 
 	listPlugins := cachedPluginListFunc(client.Plugins)

@@ -297,6 +297,52 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 		due = due[:QUOTA_AUTO_REFRESH_ROUND_LIMIT]
 	}
 
+	// Idle rounds reuse the warm read cache; when a round is actually about to
+	// dispatch upstream quota reads, confirm live CPA credential identity once
+	// so replacement accounts at the same auth_index are never misattributed.
+	if len(due) > 0 && h.readCacheTTL(1500*time.Millisecond) > 0 {
+		hasQuotaRead := false
+		for _, item := range due {
+			if item.trigger != quota.AutoRefreshTriggerCooldownExpired {
+				hasQuotaRead = true
+				break
+			}
+		}
+		if hasQuotaRead {
+			liveResp, liveErr := client.AuthFiles(management.WithFreshAuthFiles(ctx))
+			if liveErr != nil {
+				return round, liveErr
+			}
+			liveByIndex, liveClaims := indexAuthFilesByAuthIndex(liveResp.Files)
+			verified := make([]dueCredential, 0, len(due))
+			for _, item := range due {
+				if item.trigger == quota.AutoRefreshTriggerCooldownExpired {
+					verified = append(verified, item)
+					continue
+				}
+				idx := strings.TrimSpace(item.file.AuthIndex)
+				liveFile, ok := liveByIndex[idx]
+				if !ok || liveClaims[idx] != 1 || liveFile.Disabled {
+					continue
+				}
+				if headerCredentialIdentity(liveFile) != headerCredentialIdentity(item.file) {
+					item.prior = nil
+					if snapshot, hasSnap := snapshots[idx]; hasSnap && snapshotMatchesFile(liveFile, snapshot) {
+						item.prior = normalizedQuotaFromSnapshot(idx, snapshot)
+					}
+					item.route = h.resolvePluginQuotaRoute(ctx, listPlugins, liveFile)
+					if !quota.CapabilitiesForFile(liveFile).RefreshSupported {
+						continue
+					}
+				}
+				item.file = liveFile
+				verified = append(verified, item)
+			}
+			due = verified
+			round.Due = len(due)
+		}
+	}
+
 	svc := h.newQuotaService(client)
 	var wg sync.WaitGroup
 	var countMu sync.Mutex

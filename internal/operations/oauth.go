@@ -92,7 +92,7 @@ func (s *Service) authFile(ctx context.Context, target CredentialTarget) (manage
 	if err != nil {
 		return management.AuthFile{}, err
 	}
-	files, err := client.AuthFiles(ctx)
+	files, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		return management.AuthFile{}, err
 	}

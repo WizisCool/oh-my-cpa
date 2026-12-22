@@ -3474,3 +3474,64 @@ func TestWarmupSummaryDoesNotJoinMaskedArchivedEmailCollisions(t *testing.T) {
 		t.Fatalf("expected unmasked discovered_resources fallback to resolve alice tasks, got next=%+v", resolved.Next)
 	}
 }
+
+func TestWarmupScheduledDispatchRefreshesExternallyEnabledCredential(t *testing.T) {
+	t.Parallel()
+	fixture := &warmupFixture{provider: "codex", isDisabled: true}
+	handler := newWarmupHandler(t, fixture)
+	// Activate a coordinator so handler.readCacheTTL enables the 1.5s authFiles cache.
+	handler.stateCoord = statecoord.New(statecoord.Options[projectedConfigState]{
+		Load:  func(context.Context) (projectedConfigState, error) { return projectedConfigState{}, nil },
+		Clone: cloneProjectedConfigState,
+	})
+	t.Cleanup(func() { _ = handler.stateCoord.Close(context.Background()) })
+
+	ctx := context.Background()
+	now := time.Date(2026, 10, 13, 6, 0, 0, 0, time.UTC)
+	handler.nowFn = func() time.Time { return now }
+
+	state, err := handler.saveWarmupTask(ctx, "", warmup.TaskInput{
+		Enabled:   true,
+		Provider:  "codex",
+		AuthIndex: "exact-codex",
+		Trigger:   warmup.Trigger{Kind: "daily", Time: "08:00", TimeZone: "UTC"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID := state.Tasks[0].ID
+
+	// Advance to due time and prime the 1.5s authFiles read cache while CPA still
+	// reports the credential disabled.
+	now = time.Date(2026, 10, 13, 8, 1, 0, 0, time.UTC)
+	client, err := handler.capabilityClient(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cachedFiles := handler.warmupCatalogWithFiles(ctx, client)
+	if !cachedFiles["exact-codex"].Disabled {
+		t.Fatalf("expected warm catalog snapshot to record exact-codex disabled")
+	}
+
+	// Re-enable directly on CPA while the 1.5s read cache is still warm.
+	fixture.mu.Lock()
+	fixture.isDisabled = false
+	fixture.mu.Unlock()
+
+	if err := handler.runCredentialWarmupRound(ctx); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := handler.repo.ListWarmupRuns(ctx, warmupInstanceID)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("expected 1 scheduled warmup run, got %+v (err=%v)", runs, err)
+	}
+	if runs[0].TaskID != taskID || runs[0].Outcome != "ok" {
+		t.Fatalf("scheduled slot consumed with stale disabled snapshot: %+v", runs[0])
+	}
+	fixture.mu.Lock()
+	sends := fixture.sends
+	fixture.mu.Unlock()
+	if sends != 1 {
+		t.Fatalf("expected 1 live warmup send after external CPA enable, got %d", sends)
+	}
+}
