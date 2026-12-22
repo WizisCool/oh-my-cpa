@@ -2176,14 +2176,13 @@ test('skeleton breathing, sidebar selection highlight, and request stream avoid 
   assert.match(appContentRule, /will-change:\s*scroll-position;/);
   assert.match(workspaceContentRule, /will-change:\s*auto;/);
 
-  const modelSquareCss = readStrippedSource('features/modelSquare/ModelSquarePage.module.css');
-  assert.doesNotMatch(modelSquareCss, /:has\(/);
-  assert.match(modelSquareCss, /\.model-row\s*\{[^}]*contain:\s*layout style;/);
-  assert.match(modelSquareCss, /\.group-list:not\(\.is-scrolling\)\s+\.model-row:hover/);
-  assert.match(modelSquareCss, /\.group-list:not\(\.is-scrolling\)\s+\.model-details:hover/);
-  assert.match(modelSquareCss, /\.is-scrolling\s+\.model-row[^{]*\{[^}]*transition:\s*none;/);
-  assert.match(modelSquareCss, /\.model-details:focus-visible::after\s*\{[^}]*outline:/);
-  assert.match(modelSquareCss, /@media\s*\(min-width:\s*641px\)\s*\{[^}]*\.maker-strip:global\(\.scroll-fade-x\)\s*\{[^}]*mask:\s*none;[^}]*animation:\s*none;/);
+  // Model Square's rows come and go under a scrolling hand: each is a layout of its own, and none
+  // answers the pointer until the scroll has settled.
+  const modelListCss = readStrippedSource('features/modelSquare/ModelList.module.css');
+  assert.doesNotMatch(modelListCss, /:has\(/);
+  assert.match(modelListCss, /\.row\s*\{[^}]*contain:\s*size layout style;/);
+  assert.doesNotMatch(modelListCss, /(?<!\.list:not\(\[data-scrolling\]\) )\.row:hover/);
+  assert.match(modelListCss, /\.list:not\(\[data-scrolling\]\) \.row:hover\s*\{/);
 });
 
 /*

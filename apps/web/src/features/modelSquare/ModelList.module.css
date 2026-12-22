@@ -1,0 +1,168 @@
+/* One line per call name on one grid, so a figure is compared by running an eye down its column. No
+   frame, band or rule: alignment holds the rows together, and the makers' headings part them. */
+.list {
+  --list-dock: var(--square-dock, 0px);
+  --list-pad: 10px;
+  --list-columns: 20px minmax(0, 1fr) 64px 92px 92px 76px 144px;
+  --list-gap: 14px;
+  /* The console's own copy, check and chevron glyphs. A row draws them only under the hand, so they are
+     masks on it rather than drawings mounted in every row. */
+  --glyph-copy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E");
+  --glyph-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  --glyph-open: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E");
+  position: relative;
+  min-width: 0;
+  /* A row's wash runs past its words, which keep the page's edge. */
+  margin-inline: calc(-1 * var(--list-pad));
+  overflow-anchor: none;
+}
+
+.columns, .row {
+  display: grid;
+  grid-template-columns: var(--list-columns);
+  align-items: center;
+  column-gap: var(--list-gap);
+  padding-inline: var(--list-pad);
+}
+
+/* The column names stand once, over the docked heading's empty half: every maker's heading arrives
+   under them as the one before it is pushed away. */
+.columns {
+  position: sticky;
+  top: var(--list-dock);
+  z-index: 3;
+  height: 40px;
+  margin-bottom: -40px;
+  pointer-events: none;
+}
+.column { display: flex; justify-content: flex-end; grid-row: 1; color: var(--muted); font-size: var(--text-caption); line-height: 28px; white-space: nowrap; }
+.column[data-column='context'] { grid-column: 3; }
+.column[data-column='input'] { grid-column: 4; }
+.column[data-column='output'] { grid-column: 5; }
+.column[data-column='requests'] { grid-column: 6; }
+.column[data-column='connections'] { grid-column: 7; justify-content: flex-start; padding-inline-start: 8px; }
+.column > button {
+  position: relative; display: inline-flex; align-items: center; height: 28px; margin-inline-end: -6px; padding: 0 6px;
+  border: 0; border-radius: var(--radius-md); background: transparent; color: inherit; font: inherit; cursor: pointer; pointer-events: auto;
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+.column > button:hover, .column[aria-sort] > button { color: var(--fg); }
+.column[aria-sort] > button { font-weight: 500; }
+.column > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The arrow hangs outside the label, so a column's name keeps the figures' edge whether or not it sorts. */
+.column > button > :global(.omc-icon) {
+  position: absolute; inset-inline-end: calc(100% - 4px); font-size: var(--text-caption); opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard), transform var(--motion-base) var(--ease-out);
+}
+.column > button:is(:hover, :focus-visible) > :global(.omc-icon) { opacity: 0.5; }
+.column[aria-sort] > button > :global(.omc-icon) { opacity: 1; }
+.column > button[data-ascending] > :global(.omc-icon) { transform: rotate(180deg); }
+:global(:root[data-reduced-motion='true']) .column > button > :global(.omc-icon) { transition: none; }
+
+.heading {
+  position: sticky; top: var(--list-dock); z-index: 2; display: flex; align-items: center; gap: 8px; height: 40px; padding-inline: var(--list-pad);
+  background: linear-gradient(var(--border-soft), var(--border-soft)) var(--list-pad) 100% / calc(100% - 2 * var(--list-pad)) 1px no-repeat var(--bg);
+}
+.title { display: flex; align-items: center; gap: var(--list-gap); min-width: 0; margin: 0; color: var(--fg); font-size: var(--text-body); font-weight: 600; white-space: nowrap; }
+.unsort { padding: 0; }
+.rows { position: relative; contain: layout style; }
+
+.row {
+  position: absolute; inset-inline: 0; height: 40px; contain: size layout style; border-radius: var(--radius-md); cursor: pointer;
+  scroll-margin-block: calc(var(--list-dock) + 44px) 12px;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+.list:not([data-scrolling]) .row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.list .row[data-open], .list .row[data-open]:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.list .row[data-selected], .list .row[data-selected]:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+/* Rows chosen in a run are one block. */
+.row:is([data-joined='above'], [data-joined='both']) { border-start-start-radius: 0; border-start-end-radius: 0; }
+.row:is([data-joined='below'], [data-joined='both']) { border-end-start-radius: 0; border-end-end-radius: 0; }
+.row:focus { outline: none; }
+.row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.mark { display: inline-flex; align-items: center; justify-content: center; width: 20px; }
+.check { animation: check-in var(--motion-base) var(--ease-out); }
+@keyframes check-in { from { opacity: 0; transform: scale(0.6); } }
+:global(:root[data-reduced-motion='true']) .check { animation: none; }
+
+.name { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.identity { min-width: 0; color: var(--fg); font-family: var(--font-mono); font-size: var(--text-body); white-space: nowrap; }
+/* Words of three sizes and two faces share the row with marks, so each centres by its own capitals. */
+.identity, .upstream, .figure, .connection-name, .more { text-box: trim-both cap alphabetic; }
+/* A clip is a layer to compose on every scrolled frame, so only a text that may need one has it. */
+.identity[data-long], .connection-name[data-long] { overflow: hidden; text-overflow: ellipsis; }
+/* Under this width even a short name may meet its edge; a phone gives it the whole line. */
+@media (width > 640px) { @container model-list (width < 860px) { .identity { overflow: hidden; text-overflow: ellipsis; } } }
+/* The trimmed box would cut the descenders with the overflow. */
+@supports (text-box: trim-both cap alphabetic) { .identity, .connection-name[data-long], .upstream { padding-block: 0.35em; } }
+/* Whose name it is and which variant step back, so the models themselves read down one column. */
+.aside { color: var(--muted); }
+.copy {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 28px; margin-inline-start: -6px; padding: 0 6px;
+  border: 0; border-radius: var(--radius-md); background: transparent; color: var(--muted); font: inherit; text-align: start;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+button.copy { cursor: pointer; }
+button.copy:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg-2); }
+.copy:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.copy { --glyph: var(--glyph-copy); --glyph-ink: currentColor; }
+.copy[data-copied] { --glyph: var(--glyph-check); --glyph-ink: var(--success); }
+.copy::after { content: ''; flex: none; width: 12px; height: 12px; }
+.list:not([data-scrolling]) .row:hover button.copy::after, .row:focus-visible button.copy::after, .copy:is(:focus-visible, [data-copied])::after { background: var(--glyph-ink); mask: var(--glyph) center / contain no-repeat; }
+/* It gives way entirely before the name it explains gives up a letter. */
+.upstream { flex: 0 999 auto; min-width: 0; overflow: hidden; color: var(--muted); font-family: var(--font-mono); font-size: var(--text-caption); text-overflow: ellipsis; white-space: nowrap; }
+.upstream > :global(.omc-icon) { margin-inline-end: 8px; color: var(--meta); vertical-align: -1px; }
+
+.figure { color: var(--fg-2); font-size: var(--text-body); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.requests { color: var(--fg); }
+.requests[data-idle] { color: var(--meta); }
+/* A model's further names repeat its figures; in the quiet ink the models read down the list once each. */
+.row[data-echo] :is(.identity, .figure:not(.requests)) { color: var(--muted); }
+.unpriced { grid-column: span 2; display: flex; justify-content: flex-end; }
+.set-price { padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; font: inherit; cursor: pointer; }
+.set-price:hover :global(.status-label-text) { text-decoration: underline; text-underline-offset: 3px; }
+.set-price:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.connections { display: flex; align-items: center; gap: 5px; min-width: 0; padding-inline-start: 8px; color: var(--muted); font-size: var(--text-caption); white-space: nowrap; }
+.connections > :not(.connection-name) { flex: none; }
+.connection-name { min-width: 0; margin-inline-start: 3px; }
+.more { flex: none; margin-inline-start: 1px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* The keyboard's and the screen reader's way in; the pointer has the whole row. */
+.details { position: absolute; inset-inline-end: 4px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-md); background: transparent; pointer-events: none; }
+.details:focus-visible { background: var(--bg); outline: 2px solid var(--accent); outline-offset: -2px; }
+.details:focus-visible::after { content: ''; position: absolute; inset: 6px; background: var(--fg); mask: var(--glyph-open) center / contain no-repeat; }
+
+/* Room to spare is shared out along the line, so a name never stands a screen away from its figures. */
+@container model-list (width >= 1080px) {
+  .list { --list-columns: 20px minmax(0, 1.7fr) 88px 112px 112px 96px minmax(180px, 1fr); --list-gap: 20px; }
+}
+
+/* Where the list is short of room a connection is its mark alone, and the name takes what that frees. */
+@container model-list (width < 780px) {
+  .list { --list-columns: 20px minmax(0, 1fr) 56px 80px 80px 60px 88px; --list-gap: 10px; }
+  .connection-name { display: none; }
+}
+
+@media (width <= 640px) {
+  .columns { display: none; }
+  /* Two lines and one way to copy: the name, then what it holds and costs. */
+  .row {
+    grid-template: 'mark name copy' 20px 'mark facts copy' 18px / 20px minmax(0, 1fr) 44px;
+    align-content: center; row-gap: 2px; height: 56px; column-gap: 10px;
+  }
+  .mark { grid-area: mark; }
+  .name { grid-area: name; }
+  .copy::after { display: none; }
+  .facts { grid-area: facts; overflow: hidden; font-variant-numeric: tabular-nums; }
+  /* The row is a fixed height, so its facts keep one line and a span of prices gives way at its end. */
+  .facts > :global(.meta-line) { display: flex; flex-wrap: nowrap; white-space: nowrap; }
+  .facts :global(.meta-line-item) { flex: none; }
+  .facts :global(.meta-line-item:last-child) { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  .phone-copy { grid-area: copy; }
+  .phone-copy > button { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--radius-md); background: transparent; cursor: pointer; }
+  .phone-copy > button::after { content: ''; width: 16px; height: 16px; background: var(--muted); mask: var(--glyph-copy) center / contain no-repeat; }
+  .phone-copy > button[data-copied]::after { background: var(--success); mask-image: var(--glyph-check); }
+  .title { gap: 10px; }
+}

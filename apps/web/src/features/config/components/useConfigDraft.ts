@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { parseDocument, type Document } from 'yaml';
 
 import { api, ApiError, apiErrorCode, describeError } from '../../../shared/api/client';
+import { QUERY_KEYS } from '../../../shared/api/queryKeys';
 import { GITHUB_TOKEN_QUERY_KEY } from '../../../shared/types/githubToken';
 import { useT } from '../../../shared/i18n';
 import { getFieldSemanticValue, updateFieldWithBaseline, isConfigSemanticallyEqual } from './configDirty';
@@ -649,7 +650,7 @@ export function useConfigDraft() {
       void queryClient.invalidateQueries({ queryKey: ['management-system-info'] });
       void queryClient.invalidateQueries({ queryKey: GITHUB_TOKEN_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ['management-config-backups'] });
-      void queryClient.invalidateQueries({ queryKey: ['model-square'] });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.modelSquare });
       void queryClient.invalidateQueries({ queryKey: ['auth-file-models'] });
       void queryClient.invalidateQueries({ queryKey: ['management-oauth-provider-models'] });
     },

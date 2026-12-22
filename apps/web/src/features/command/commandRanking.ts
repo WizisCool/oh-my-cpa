@@ -1,7 +1,7 @@
 import type React from 'react';
 
 /** What a command leads to, which is also the group it is listed under. */
-export type CommandKind = 'page' | 'setting' | 'credential' | 'connection' | 'action';
+export type CommandKind = 'page' | 'setting' | 'credential' | 'connection' | 'model' | 'action';
 
 export interface Command {
   id: string;
@@ -25,9 +25,9 @@ export interface CommandGroup {
 }
 
 /** Enough of a kind to find the one meant; typing one more letter is quicker than reading more. */
-const LIMITS: Readonly<Record<CommandKind, number>> = { page: 6, credential: 6, connection: 6, action: 5, setting: 8 };
+const LIMITS: Readonly<Record<CommandKind, number>> = { page: 6, credential: 6, connection: 6, model: 6, action: 5, setting: 8 };
 /** Settings come last among equals: there are far more of them than of anything else. */
-const KIND_ORDER: readonly CommandKind[] = ['page', 'credential', 'connection', 'action', 'setting'];
+const KIND_ORDER: readonly CommandKind[] = ['page', 'credential', 'connection', 'model', 'action', 'setting'];
 
 const LABEL_START = 8;
 const WORD_START = 5;

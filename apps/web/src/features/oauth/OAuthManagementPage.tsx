@@ -26,7 +26,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { api } from '../../shared/api/client';
 import { QUERY_KEYS } from '../../shared/api/queryKeys';
 import { useT } from '../../shared/i18n';
-import { useDebouncedSearch } from '../usage/components/useDebouncedSearch';
+import { useDebouncedSearch } from '../../shared/hooks/useDebouncedSearch';
 import { useOAuthManagementViewState } from './useOAuthManagementViewState';
 import { useVisibleNow } from '../../shared/hooks/useVisibleNow';
 import { useIsRouteCommittedActive, useIsRoutePollingActive } from '../../shared/performance/routeContract';
@@ -1053,7 +1053,7 @@ export const OAuthManagementPage: React.FC = () => {
 
           {isPending ? (
             <LoadingRegion>
-              {queryState.layout === 'cards' ? <CardsPlaceholder count={6} variant="entity" /> : <ListPlaceholder rows={6} isFramed />}
+              {queryState.layout === 'cards' ? <CardsPlaceholder count={6} /> : <ListPlaceholder rows={6} isFramed />}
             </LoadingRegion>
           ) : visibleRecords.length === 0 ? (
             <div className={styles.empty}>
@@ -1222,7 +1222,7 @@ export const OAuthManagementPage: React.FC = () => {
               onSaved={() => {
                 void Promise.all([
                   invalidateQueriesSilently(queryClient, { queryKey: ['auth-file-models'] }),
-                  invalidateQueriesSilently(queryClient, { queryKey: ['model-square'] }),
+                  invalidateQueriesSilently(queryClient, { queryKey: QUERY_KEYS.modelSquare }),
                   invalidateQueriesSilently(queryClient, { queryKey: ['management-overview'] }),
                 ]);
               }}

@@ -29,7 +29,7 @@ import {
   type UsageEventsViewPreference,
 } from '../../../shared/types/usageEventViewPreference';
 import type { UsageResultFilter } from '../../../shared/types/usageEvents';
-import { useDebouncedSearch } from './useDebouncedSearch';
+import { useDebouncedSearch } from '../../../shared/hooks/useDebouncedSearch';
 
 /**
  * The request console's view state: the URL the filters and the window live in,

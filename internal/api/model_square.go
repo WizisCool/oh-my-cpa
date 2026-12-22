@@ -3,14 +3,18 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/config"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/gateway"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
 // modelSquareCache retains only projected provenance, never credential material.
@@ -61,8 +65,72 @@ func (h *Handler) requestModelSquareProvenanceRefresh() {
 	}
 }
 
-// cachedModelSquareProvenance gives callers their own slices for filtering and branding.
+// notifyModelCatalogChanged tells both readers of the configured catalog, the price book and
+// Model Square, that a write may have changed which models exist or who serves them.
+func (h *Handler) notifyModelCatalogChanged() {
+	if h.pricing != nil {
+		h.pricing.NotifyModelsChanged()
+	}
+	h.requestModelSquareProvenanceRefresh()
+}
+
+// modelSquareConnectionKey names a connection by what CPA knows it by. An id is a place in CPA's
+// configuration, which a neighbour moves into when an earlier connection is deleted, so it names
+// only a connection that has nothing else to go by.
+func modelSquareConnectionKey(id, family, knownBy, prefix string) string {
+	if knownBy == "" {
+		return id
+	}
+	return strings.Join([]string{family, knownBy, prefix}, "\x00")
+}
+
+// switchedOffModelSquareConnections names the connections that are off right now. The published
+// sweep trails a switch by its debounce and cooldown, while the coordinator holds the new state as
+// soon as the write is accepted. It is only read here, never loaded: a page request must not wait
+// for the gateway's whole configuration, and a sweep follows whatever made the coordinator reload.
+func (h *Handler) switchedOffModelSquareConnections() map[string]bool {
+	if h.stateCoord == nil {
+		return nil
+	}
+	envelope, isLoaded, err := statecoord.PeekTyped(h.stateCoord, func(state projectedConfigState, _ uint64) (map[string]bool, error) {
+		return switchedOffConnections(state), nil
+	})
+	if err != nil || !isLoaded {
+		return nil
+	}
+	return envelope.Data
+}
+
+// switchedOffConnections spells each connection the way the provenance sweep does. What shares a
+// key, such as the accounts of one OAuth family, is one connection there, so it is off only when
+// all of it is.
+func switchedOffConnections(state projectedConfigState) map[string]bool {
+	isOff := map[string]bool{}
+	note := func(key string, isDisabled bool) {
+		isRestOff, isKnown := isOff[key]
+		isOff[key] = isDisabled && (isRestOff || !isKnown)
+	}
+	for family, entries := range state.ConfigFamilies {
+		for index, entry := range entries {
+			note(modelSquareConnectionKey(fmt.Sprintf("%s-%d", family, index), string(family), entry.AuthIndex, entry.Prefix), management.IsExcludedAll(entry.ExcludedModels))
+		}
+	}
+	for index, entry := range state.OpenAICompat {
+		note(modelSquareConnectionKey(fmt.Sprintf("openai-compat-%d", index), openAICompatibilityFamily, entry.Name, entry.Prefix), entry.Disabled)
+	}
+	if !state.AuthFilesUnavailable {
+		for _, file := range state.AuthFiles {
+			note("oauth:"+management.ModelAliasFamily(file), file.Disabled)
+		}
+	}
+	return isOff
+}
+
+// cachedModelSquareProvenance gives callers their own slices for filtering and branding, less the
+// routes of connections that have been switched off since the sweep. A provider left without a
+// route is dropped with them once the advertised models are matched.
 func (h *Handler) cachedModelSquareProvenance(baseURL string) operations.ModelSquareDirectory {
+	switchedOff := h.switchedOffModelSquareConnections()
 	h.modelSquare.mu.RLock()
 	defer h.modelSquare.mu.RUnlock()
 	if h.modelSquare.baseURL != baseURL {
@@ -70,7 +138,21 @@ func (h *Handler) cachedModelSquareProvenance(baseURL string) operations.ModelSq
 	}
 	directory := h.modelSquare.directory
 	directory.Providers = append([]operations.ModelSquareProvider{}, directory.Providers...)
-	directory.Routes = append([]operations.ModelSquareRoute{}, directory.Routes...)
+	isOff := map[string]bool{}
+	for _, provider := range directory.Providers {
+		knownBy := provider.AuthIndex
+		if provider.Family == openAICompatibilityFamily {
+			knownBy = provider.Name
+		}
+		isOff[provider.ID] = switchedOff[modelSquareConnectionKey(provider.ID, provider.Family, knownBy, provider.Prefix)]
+	}
+	routes := make([]operations.ModelSquareRoute, 0, len(directory.Routes))
+	for _, route := range directory.Routes {
+		if !isOff[route.ProviderID] {
+			routes = append(routes, route)
+		}
+	}
+	directory.Routes = routes
 	directory.Partial = append([]string{}, directory.Partial...)
 	if h.modelSquare.isIncomplete {
 		directory.Partial = append(directory.Partial, "routes")

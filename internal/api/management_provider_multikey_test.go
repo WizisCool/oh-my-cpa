@@ -410,12 +410,23 @@ func TestGroupedNativeConnectionsLifecycleSecurityAndMetadata(t *testing.T) {
 		})
 		fixture.state.mu.Unlock()
 
+		select {
+		case <-fixture.handler.modelSquareRefreshSignal():
+		default:
+		}
+
 		// Toggle enabled via connection=true: k1 must keep explicit [] (NOT inherit legacy-*),
 		// k2 must keep explicit ["legacy-*"], and group priority + proxy stay untouched.
 		resp, body := doJSON(t, fixture.client, http.MethodPatch, fixture.baseURL+providersEndpoint+"/status?connection=true",
 			`{"family":"codex","index":0,"disabled":false,"expected_auth_index":"ax-1","expected_auth_indexes":["ax-1","ax-2"]}`)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("toggle status=%d body=%s", resp.StatusCode, body)
+		}
+		// Who serves a model just changed, so Model Square has to hear of it without its own timer.
+		select {
+		case <-fixture.handler.modelSquareRefreshSignal():
+		default:
+			t.Fatal("switching a connection must queue a Model Square provenance refresh")
 		}
 		fixture.state.mu.Lock()
 		g := fixture.state.storedGroups["codex"][0]

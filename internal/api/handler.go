@@ -948,9 +948,7 @@ func (h *Handler) discoverDefault(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	unclaimed := len(unclaimedResources)
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
+	h.notifyModelCatalogChanged()
 	writeJSON(writer, http.StatusOK, DiscoverResourcesResponseDTO{
 		Status:          "ok",
 		InstanceID:      instance.ID,

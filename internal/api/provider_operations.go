@@ -100,7 +100,7 @@ func (h *Handler) createProvider(ctx context.Context, client *management.Client,
 			return h.applyProviderMetadata(ctx, targetID, meta)
 		})
 		if err != nil {
-			h.notifyPricingAfterPartialCommit(err)
+			h.notifyModelCatalogAfterPartialCommit(err)
 			_ = audit("provider.create", "provider", family, "failure", map[string]any{"error": err.Error()})
 			return nil, err
 		}
@@ -122,7 +122,7 @@ func (h *Handler) createProvider(ctx context.Context, client *management.Client,
 		}
 		createdIDs, err = h.appendConfigKeyProviders(ctx, client, spec, group, newEntries, meta)
 		if err != nil {
-			h.notifyPricingAfterPartialCommit(err)
+			h.notifyModelCatalogAfterPartialCommit(err)
 			_ = audit("provider.create", "provider", family, "failure", map[string]any{"error": err.Error()})
 			return nil, err
 		}
@@ -133,9 +133,7 @@ func (h *Handler) createProvider(ctx context.Context, client *management.Client,
 
 	_ = audit("provider.create", "provider", family, "success", map[string]any{"name": name})
 
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
+	h.notifyModelCatalogChanged()
 
 	result := map[string]any{"status": "ok", "family": family, "id": createdID}
 	if len(createdIDs) > 1 {
@@ -484,7 +482,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 				h.removePendingConnectionRemapInMemory(intent.ID)
 				return nil
 			}); err != nil {
-			h.notifyPricingAfterPartialCommit(err)
+			h.notifyModelCatalogAfterPartialCommit(err)
 			_ = audit("provider.update", "provider", id, "failure", map[string]any{"error": err.Error()})
 			return nil, err
 		}
@@ -500,7 +498,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 			var err error
 			updatedIDs, err = h.updateConfigKeyConnection(ctx, client, spec, index, req, meta, models, policyEdit)
 			if err != nil {
-				h.notifyPricingAfterPartialCommit(err)
+				h.notifyModelCatalogAfterPartialCommit(err)
 				_ = audit("provider.update", "provider", id, "failure", map[string]any{"error": err.Error()})
 				return nil, err
 			}
@@ -517,7 +515,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 			}
 			return h.applyProviderMetadataForIDs(ctx, id, updatedIDs, meta)
 		}); err != nil {
-			h.notifyPricingAfterPartialCommit(err)
+			h.notifyModelCatalogAfterPartialCommit(err)
 			_ = audit("provider.update", "provider", id, "failure", map[string]any{"error": err.Error()})
 			return nil, err
 		}
@@ -525,9 +523,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 
 	_ = audit("provider.update", "provider", id, "success", map[string]any{"name": name})
 
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
+	h.notifyModelCatalogChanged()
 
 	result := map[string]any{"status": "ok", "id": id}
 	if len(updatedIDs) > 1 {
@@ -735,7 +731,7 @@ func (h *Handler) deleteProviderWithGuard(
 				h.removePendingConnectionRemapInMemory(intent.ID)
 				return nil
 			}); err != nil {
-			h.notifyPricingAfterPartialCommit(err)
+			h.notifyModelCatalogAfterPartialCommit(err)
 			_ = audit("provider.delete", "provider", id, "failure", map[string]any{"error": err.Error()})
 			return nil, err
 		}
@@ -747,7 +743,7 @@ func (h *Handler) deleteProviderWithGuard(
 		if err := h.deleteConfigKeyProvider(ctx, client, spec, index, expectedAuthIndex, expectedAuthIndexes, func(ctx context.Context, _ []management.ConfigAPIKey) error {
 			return h.shiftProviderMetadataAfterDelete(ctx, idPrefixForFamily(family), index)
 		}); err != nil {
-			h.notifyPricingAfterPartialCommit(err)
+			h.notifyModelCatalogAfterPartialCommit(err)
 			_ = audit("provider.delete", "provider", id, "failure", map[string]any{"error": err.Error()})
 			return nil, err
 		}
@@ -755,9 +751,7 @@ func (h *Handler) deleteProviderWithGuard(
 
 	_ = audit("provider.delete", "provider", id, "success", nil)
 
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
+	h.notifyModelCatalogChanged()
 
 	return map[string]any{
 		"status":  "ok",

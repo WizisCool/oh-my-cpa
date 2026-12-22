@@ -27,6 +27,9 @@ type ModelSquareProvider struct {
 	EndpointHost string `json:"endpoint_host,omitempty"`
 	IsOAuth      bool   `json:"is_oauth"`
 	IconID       string `json:"icon_id,omitempty"`
+	// AuthIndex and Prefix tell an API key from the one that takes its place in the configuration.
+	AuthIndex string `json:"-"`
+	Prefix    string `json:"-"`
 }
 
 var ErrClientKeyRequired = errors.New("client_key_required")
@@ -113,7 +116,7 @@ func ProjectModelSquare(snapshot management.ConfiguredModelSnapshot, aliases map
 		}
 	}
 	for _, provider := range snapshot.Providers {
-		directory.Providers = append(directory.Providers, ModelSquareProvider{ID: provider.ID, Family: provider.Family, Name: provider.Name, EndpointHost: provider.EndpointHost, IsOAuth: provider.IsOAuth})
+		directory.Providers = append(directory.Providers, ModelSquareProvider{ID: provider.ID, Family: provider.Family, Name: provider.Name, EndpointHost: provider.EndpointHost, IsOAuth: provider.IsOAuth, AuthIndex: provider.AuthIndex, Prefix: provider.Prefix})
 		if !provider.IsOAuth {
 			for _, route := range provider.Routes {
 				if IsModelExcluded(route.UpstreamModel, provider.ExcludedModels) {
@@ -191,8 +194,8 @@ func (s *Service) ListModelSquare(ctx context.Context, input ModelSquareQuery) (
 	if err != nil {
 		return ModelSquareDirectory{}, err
 	}
-	// Live availability remains authoritative; provenance never performs gateway
-	// reads on the page request, including while the first background sweep runs.
+	// Live availability remains authoritative; provenance never sweeps the gateway
+	// on the page request, including while the first background sweep runs.
 	directory := ModelSquareDirectory{Providers: []ModelSquareProvider{}, Routes: []ModelSquareRoute{}, Partial: []string{"routes"}}
 	if s.ModelSquareProvenance != nil {
 		directory = s.ModelSquareProvenance(client.BaseURL())

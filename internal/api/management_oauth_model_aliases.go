@@ -139,9 +139,7 @@ func (h *Handler) applyManagementOAuthModelAliases(ctx context.Context, client *
 	} else if !exists || !managementOAuthModelAliasesEqual(current, aliases) {
 		return nil, errOAuthModelAliasMismatch
 	}
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
+	h.notifyModelCatalogChanged()
 	return current, nil
 }
 

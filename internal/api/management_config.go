@@ -330,10 +330,7 @@ func (h *Handler) currentConfigAtRevision(writer http.ResponseWriter, request *h
 
 func (h *Handler) afterConfigWriteSideEffects() {
 	h.releaseToken.invalidate()
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
-	h.requestModelSquareProvenanceRefresh()
+	h.notifyModelCatalogChanged()
 	// The saved document may have re-keyed a provider, so the masks resolved from
 	// the credential lists it contains are no longer known to be current.
 	h.providerKeyMasks.invalidate()
@@ -450,9 +447,7 @@ func (h *Handler) managementConfigPutScalar(writer http.ResponseWriter, request 
 		}
 		return
 	}
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
+	h.notifyModelCatalogChanged()
 	if auditErr := h.recordAudit(request, "config.save_scalar", "config", key, "success", map[string]any{"key": key}); auditErr != nil {
 		writeError(writer, http.StatusInternalServerError, "audit log failure; operation aborted")
 		return

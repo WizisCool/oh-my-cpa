@@ -201,7 +201,7 @@ async function prefetchUsageEventsData(ctx: RoutePrefetchContext): Promise<void>
 async function prefetchModelSquareData(ctx: RoutePrefetchContext): Promise<void> {
   await Promise.allSettled([
     ctx.queryClient.prefetchQuery({
-      queryKey: ['model-square'],
+      queryKey: QUERY_KEYS.modelSquare,
       queryFn: ({ signal }) => api.getModelSquare(signal),
       staleTime: DEFAULT_SWR_STALE_TIME_MS,
       meta: { silent: true },

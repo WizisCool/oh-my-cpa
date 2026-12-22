@@ -122,6 +122,8 @@ const MODEL_MANUFACTURERS: Record<string, ModelManufacturer> = {
 };
 const AUTHOR_ALIASES: Record<string, string> = { 'x-ai': 'xai', qwen: 'alibaba', 'z-ai': 'zai', zhipuai: 'zai', 'zai-org': 'zai', mistralai: 'mistral', 'meta-llama': 'meta', 'moonshotai-cn': 'moonshotai', 'deepseek-ai': 'deepseek', inceptionlabs: 'inception', 'amazon-nova': 'amazon', bytedance: 'bytedance-seed' };
 const UNKNOWN_MANUFACTURER: ModelManufacturer = { id: 'unknown', name: '' };
+/** One call name in front of several makers' models; it belongs to none of them. */
+const MULTIPLE_MANUFACTURERS: ModelManufacturer = { id: 'multiple', name: '' };
 const COPILOT_FALLBACK_MANUFACTURER: ModelManufacturer = {
   id: 'copilot',
   name: 'GitHub Copilot',
@@ -213,7 +215,8 @@ export interface ModelSquareEntry {
   profiles: { identity: string; metadata?: ModelReference }[];
 }
 
-export function buildModelSquareEntries(directory: ModelSquareDirectory, search: string): ModelSquareEntry[] {
+/** Every advertised call name with the connections that answer it and the models behind it, in the directory's order. */
+export function buildModelSquareEntries(directory: ModelSquareDirectory): ModelSquareEntry[] {
   const advertised = new Set(directory.models.map(model => model.id));
   const routesByIdentity = new Map<string, ModelSquareRoute[]>();
   for (const route of directory.routes) {
@@ -222,7 +225,6 @@ export function buildModelSquareEntries(directory: ModelSquareDirectory, search:
     if (!routes.some(item => item.provider_id === route.provider_id && item.upstream_model === route.upstream_model)) routes.push(route);
     routesByIdentity.set(route.call_point, routes);
   }
-  const needle = search.trim().toLowerCase();
   return directory.models.map(model => {
     const routes = routesByIdentity.get(model.id) ?? [{ provider_id: '', upstream_model: '', call_point: model.id }];
     // A profile is a distinct model, not a distinct route: two connections reaching the same
@@ -233,56 +235,18 @@ export function buildModelSquareEntries(directory: ModelSquareDirectory, search:
       if (metadata && profiles.some(profile => profile.metadata?.id === metadata.id)) continue;
       profiles.push({ identity, metadata });
     }
-    // A described model leads, so the details and the card caption open on what is known about it.
+    // A described model leads, so the details open on what is known about it.
     profiles.sort((left, right) => Number(!left.metadata) - Number(!right.metadata));
     const makers = profiles.map(profile => resolveModelManufacturer(profile.identity, profile.metadata));
-    const manufacturer = makers.every(maker => maker.id === makers[0].id) ? makers[0] : { id: 'multiple', name: '' };
+    const manufacturer = makers.every(maker => maker.id === makers[0].id) ? makers[0] : MULTIPLE_MANUFACTURERS;
     return { identity: model.id, manufacturer, routes, profiles };
-  }).filter(entry => !needle || [entry.identity, entry.manufacturer.name, ...entry.profiles.flatMap(profile => [profile.identity, profile.metadata?.name ?? '', profile.metadata?.id ?? '', profile.metadata?.author ?? '', resolveModelManufacturer(profile.identity, profile.metadata).name])].some(value => value.toLowerCase().includes(needle)))
-    .sort((left, right) => manufacturerRank(left.manufacturer) - manufacturerRank(right.manufacturer)
-      || manufacturerSortName(left.manufacturer).localeCompare(manufacturerSortName(right.manufacturer))
-      || left.identity.localeCompare(right.identity));
+  });
 }
 
-// Named makers read alphabetically by the name the heading shows; the two groups that are not a
-// maker follow them, so "Multiple" and "Unidentified" never interrupt the alphabet.
-function manufacturerRank(manufacturer: ModelManufacturer): number {
-  return manufacturer.id === 'unknown' ? 2 : manufacturer.id === 'multiple' ? 1 : 0;
-}
-function manufacturerSortName(manufacturer: ModelManufacturer): string {
-  return (manufacturer.name || manufacturer.id).toLowerCase();
-}
-
-export function filterModelSquareEntries(entries: readonly ModelSquareEntry[], manufacturerId: string): ModelSquareEntry[] {
-  return manufacturerId ? entries.filter(entry => entry.manufacturer.id === manufacturerId) : [...entries];
-}
-
-export interface ModelManufacturerCount {
-  manufacturer: ModelManufacturer;
-  count: number;
-}
-
-/** Makers in the order their sections appear, each with the number of client names it holds. */
-export function countModelManufacturers(entries: readonly ModelSquareEntry[]): ModelManufacturerCount[] {
-  const counts = new Map<string, ModelManufacturerCount>();
-  for (const entry of entries) {
-    const current = counts.get(entry.manufacturer.id);
-    if (current) current.count += 1;
-    else counts.set(entry.manufacturer.id, { manufacturer: entry.manufacturer, count: 1 });
-  }
-  return [...counts.values()];
-}
-
-/**
- * The reference a row may name.
- *
- * A client name that fans out to different models has no single reference, and naming one
- * target's would state it for the others.
- */
-export function resolveEntryReference(entry: ModelSquareEntry): ModelReference | undefined {
-  const [first, ...rest] = entry.profiles;
-  if (!first?.metadata) return undefined;
-  return rest.every(profile => profile.metadata?.id === first.metadata?.id) ? first.metadata : undefined;
+/** The maker as the console knows it, before one of its models brings a mark of its own (Codex, Gemma). */
+export function knownManufacturer(id: string): ModelManufacturer | undefined {
+  if (id === COPILOT_FALLBACK_MANUFACTURER.id) return COPILOT_FALLBACK_MANUFACTURER;
+  return Object.prototype.hasOwnProperty.call(MODEL_MANUFACTURERS, id) ? MODEL_MANUFACTURERS[id] : undefined;
 }
 
 /** Where to read more about a model: its own OpenRouter page when the catalog matched it, else a search. */
