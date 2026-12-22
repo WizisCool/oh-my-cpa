@@ -117,7 +117,7 @@ test('a model only a later key of a connection lists keeps its channel price', (
   // The one row the two keys share still finds both.
   assert.deepEqual(mergeConnectionKeys(directory, pricing.providers).routes.map(merged => routePricingTarget(merged, pricing, pricingTargets)?.model), ['first', 'second']);
 });
-test('entries that read alike are one connection unless the price book bills them apart', () => {
+test('entries that read alike are one connection once the price book bills them alike', () => {
   const ids = ['openai-compat-0', 'openai-compat-1'];
   const routes = ids.map(provider_id => ({ provider_id, upstream_model: 'gpt-5', call_point: 'gpt-5' }));
   const directory = { models: [], model_info: {}, partial: [], providers: ids.map(id => ({ id, family: 'openai-compatibility', name: 'Relay', endpoint_host: 'relay.example', is_oauth: false })), routes };
@@ -129,5 +129,6 @@ test('entries that read alike are one connection unless the price book bills the
   };
   assert.deepEqual(channelsShown('openai-compatible-relay', 'openai-compatible-relay'), ['openai-compatible-relay']);
   assert.deepEqual(channelsShown('openai-compatible-north', 'openai-compatible-south'), ['openai-compatible-north', 'openai-compatible-south']);
-  assert.equal(mergeConnectionKeys(directory).providers.length, 1);
+  // Unread, the price book settles nothing, and an address that names either still finds it.
+  assert.equal(mergeConnectionKeys(directory), directory);
 });

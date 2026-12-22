@@ -30,14 +30,14 @@ export function describeConnection(provider: ModelSquareProvider, branding: Prov
  * The directory with each connection once. The gateway lists one per key, and keys of a connection
  * differ in nothing a reader is shown, so the first stands for them all. A price is one of the things
  * shown: an OpenAI-compatible entry is priced by its configured name, so two the console was told to
- * call alike stay apart where the price book bills them apart. Other families have one channel each.
+ * call alike are one only once the price book bills them alike. Other families have one channel each.
  */
 export function mergeConnectionKeys(directory: ModelSquareDirectory, priced: readonly PricingProvider[] = []): ModelSquareDirectory {
   const channelOf = new Map(priced.map(provider => [provider.id, provider.channel]));
   const firstOf = new Map<string, string>();
   const standIn = new Map<string, string>();
   for (const { id, family, name, endpoint_host, is_oauth, icon_id } of directory.providers) {
-    const face = JSON.stringify([family, name, endpoint_host, is_oauth, icon_id, family === 'openai-compatibility' ? channelOf.get(id) : undefined]);
+    const face = JSON.stringify([family, name, endpoint_host, is_oauth, icon_id, family === 'openai-compatibility' ? channelOf.get(id) ?? id : undefined]);
     if (!firstOf.has(face)) firstOf.set(face, id);
     standIn.set(id, firstOf.get(face)!);
   }
