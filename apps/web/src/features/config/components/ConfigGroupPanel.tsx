@@ -89,6 +89,7 @@ export function ConfigGroupPanel({ group, draft, visibleFieldIds, query = '', on
       isChanged={draft.changedFieldIds.has(field.id)}
       scalarIssue={draft.scalarFieldIssues[field.id]}
       isDisabled={isDisabled}
+      isSaving={draft.saveMutation.isPending}
       query={query}
       actions={draft.fieldActions}
       numberDraft={draft.numberDrafts[field.id]}

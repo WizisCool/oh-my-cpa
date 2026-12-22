@@ -1306,6 +1306,64 @@ describe('Config setting rows', () => {
     }
   });
 
+  it('hands focus to something usable after an undo, and undoes nothing a save already carries', async () => {
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], {
+      ...TEST_SCALARS_STUB,
+      revision: 'fixture-r1',
+      safe_yaml: 'oauth:\n  providers:\n    google-ultra:\n      client-id: stored-id\n      client-secret: __OMCPA_UNCHANGED__\n',
+    });
+    let finishSave: (value: Awaited<ReturnType<typeof api.patchConfig>>) => void = () => undefined;
+    const patchSpy = vi.spyOn(api, 'patchConfig').mockImplementation(() => new Promise((resolve) => { finishSave = resolve; }));
+    const saveRef: { current?: () => Promise<void> } = {};
+    function Harness() {
+      const draft = useConfigDraft();
+      saveRef.current = async () => { await draft.prepareSave()?.confirm(); };
+      return (
+        <>
+          {['grp_google_ultra', 'grp_codex_live_relay'].map((id) => (
+            <ConfigGroupPanel key={id} group={CONFIG_GROUPS.find((item) => item.id === id)!} draft={draft} onManageApiKeys={() => undefined} />
+          ))}
+          {draft.changes.length > 0 && <ConfigChangesButton changes={draft.changes} onOpen={() => undefined} onRevert={draft.revertField} isSaving={draft.saveMutation.isPending} />}
+          <output data-testid="draft">{draft.rawYaml}</output>
+        </>
+      );
+    }
+    try {
+      renderWithOmc(<Harness />, { client, isStrict: true });
+      // An emptied list has no box to return to, only the button that starts one.
+      fireEvent.click(await screen.findByRole('button', { name: /Add server/i }));
+      fireEvent.click(screen.getByTestId('cfg-revert-codexLiveIceServers'));
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: /Add server/i }));
+
+      // A stored secret shows a masked box that takes no caret, so its Replace button does.
+      fireEvent.click(screen.getByTestId('cfg-secret-replace-googleUltraClientSecret'));
+      fireEvent.change(screen.getByTestId('cfg-secret-input-googleUltraClientSecret'), { target: { value: 'typed-secret' } });
+      fireEvent.click(screen.getByTestId('cfg-revert-googleUltraClientSecret'));
+      expect(document.activeElement).toBe(screen.getByTestId('cfg-secret-replace-googleUltraClientSecret'));
+
+      // In the list, focus goes on to the undo that takes the undone entry's place.
+      fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'other-id' } });
+      fireEvent.change(screen.getByLabelText('Client version'), { target: { value: '9.9.9' } });
+      fireEvent.click(screen.getByTestId('cfg-changes'));
+      const undos = await screen.findAllByRole('button', { name: /^Undo change: Client/ });
+      fireEvent.click(undos.find((button) => button.hasAttribute('data-undo'))!);
+      expect(document.activeElement?.hasAttribute('data-undo')).toBe(true);
+
+      // The write cannot be recalled, and a replaced secret would read back as if it never happened.
+      act(() => { void saveRef.current?.(); });
+      await waitFor(() => expect(patchSpy).toHaveBeenCalled());
+      await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>('cfg-revert-googleUltraClientVersion').disabled).toBe(true));
+      const sent = screen.getByTestId('draft').textContent;
+      fireEvent.click(screen.getByTestId('cfg-revert-googleUltraClientVersion'));
+      expect(screen.getByTestId('draft').textContent).toBe(sent);
+      await act(async () => finishSave({ safe_yaml: sent, revision: 'fixture-r2' } as Awaited<ReturnType<typeof api.patchConfig>>));
+    } finally {
+      patchSpy.mockRestore();
+      client.clear();
+    }
+  });
+
   it('manages Google AI Ultra client-secret keep/replace/clear transitions and rejects HTTP control chars in client-version', async () => {
     const patchSpy = vi.spyOn(api, 'patchConfig');
     const getScalarsSpy = vi.spyOn(api, 'getConfigScalars');

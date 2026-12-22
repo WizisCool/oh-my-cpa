@@ -16,6 +16,7 @@ import {
   isSameConfigValue,
   isStackedField,
 } from './configFields';
+import { focusFieldControl } from './fieldFocus';
 import { formatConfigScalarIssue, type ConfigScalarIssue } from './goDuration';
 
 export interface ConfigFieldRowProps extends ConfigFieldDrafts {
@@ -25,6 +26,8 @@ export interface ConfigFieldRowProps extends ConfigFieldDrafts {
   isChanged: boolean;
   scalarIssue?: ConfigScalarIssue;
   isDisabled?: boolean;
+  /** A save is on its way: what it carries can no longer be taken back by an undo. */
+  isSaving?: boolean;
   /** The search in force, whose words are marked in the name. */
   query: string;
   actions: ConfigFieldActions;
@@ -51,6 +54,7 @@ export const ConfigFieldRow = React.memo(function ConfigFieldRow({
   isChanged,
   scalarIssue,
   isDisabled = false,
+  isSaving = false,
   query,
   actions,
   ...drafts
@@ -90,12 +94,13 @@ export const ConfigFieldRow = React.memo(function ConfigFieldRow({
             icon={<UndoOutlined />}
             label={t('common.action_on', { action: t('cfg.revert'), target: label })}
             tooltip={t('cfg.revert_to', { value: describeConfigValue(field, storedValue, t) })}
+            disabled={isSaving}
             onClick={() => {
               // The restored value is drawn before the caret arrives: a number box takes up the text
               // it shows on focus and writes it back on leaving, which would redo the edit.
               flushSync(() => actions.revert(field));
               // The button leaves with the edit it undoes; the caret goes to the setting it undid.
-              document.getElementById(fieldControlId(field.id))?.focus({ preventScroll: true });
+              focusFieldControl(field.id);
             }}
             data-testid={`cfg-revert-${field.id}`}
           />

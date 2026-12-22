@@ -36,7 +36,8 @@ import { resolveSourceWrap, type SourceWrap } from './components/sourceWrap';
 import { ActionMenu } from '../../shared/components/common/ActionMenu';
 import { ConfigChangesButton } from './components/ConfigChangesButton';
 import { ConfigGroupPanel } from './components/ConfigGroupPanel';
-import { configField, configGroupOf, fieldControlId, fieldRowId, groupAnchorId, searchConfigFields } from './components/configFields';
+import { focusFieldControl, isDrawn } from './components/fieldFocus';
+import { configField, configGroupOf, fieldRowId, groupAnchorId, searchConfigFields } from './components/configFields';
 
 const YamlSourceEditor = React.lazy(() => import('./components/YamlSourceEditor'));
 import { parseDocument } from 'yaml';
@@ -74,8 +75,8 @@ interface ConfigDestination {
   elementId: string;
   /** Where to land when that is folded away, as the settings under a switch that is off are. */
   fallbackId?: string;
-  /** The control to put the caret in, for a jump to one setting. */
-  controlId?: string;
+  /** The setting to put the caret in, for a jump to one. */
+  fieldId?: string;
 }
 
 export const ConfigPage: React.FC = () => {
@@ -178,7 +179,7 @@ export const ConfigPage: React.FC = () => {
     // The payload rules are drawn as rule cards and the keys live on their own page: the group is
     // as close as a link can land.
     if (group && group.variant !== 'rows' && group.variant !== 'switched') goToGroup(group);
-    else void goTo({ sectionId: field.sectionId, elementId: fieldRowId(field.id), fallbackId: group && groupAnchorId(group.id), controlId: fieldControlId(field.id) });
+    else void goTo({ sectionId: field.sectionId, elementId: fieldRowId(field.id), fallbackId: group && groupAnchorId(group.id), fieldId: field.id });
   }, [goTo, goToGroup]);
 
   const requestedSection = searchParams.get('section');
@@ -231,15 +232,16 @@ export const ConfigPage: React.FC = () => {
     if (configQuery.isPending && !rawYaml) return;
     setDestination(null);
     if (viewMode !== 'visual' || activeSection !== destination.sectionId || searchQuery.trim() !== '') return;
-    const target = document.getElementById(destination.elementId);
+    const row = document.getElementById(destination.elementId);
+    const target = row && isDrawn(row) ? row : null;
     const element = target ?? (destination.fallbackId ? document.getElementById(destination.fallbackId) : null);
     if (!element) return;
     element.scrollIntoView({
       behavior: isMotionReduced() ? 'auto' : 'smooth',
-      block: target && destination.controlId ? 'center' : 'start',
+      block: target && destination.fieldId ? 'center' : 'start',
     });
-    if (target && destination.controlId) {
-      document.getElementById(destination.controlId)?.focus({ preventScroll: true });
+    if (target && destination.fieldId) {
+      focusFieldControl(destination.fieldId);
       element.toggleAttribute('data-arrived', true);
       const settle = () => element.removeAttribute('data-arrived');
       element.addEventListener('animationend', settle, { once: true });
@@ -605,7 +607,7 @@ export const ConfigPage: React.FC = () => {
         onHeightChange={updateDirtyHeight}
         viewportBottom={isPhone && !isSourceFocused ? visibleViewport.bottom : 0}
         isDirty={isDirty}
-        label={changes.length > 0 ? <ConfigChangesButton changes={changes} onOpen={goToField} onRevert={revertField} /> : undefined}
+        label={changes.length > 0 ? <ConfigChangesButton changes={changes} onOpen={goToField} onRevert={revertField} isSaving={saveMutation.isPending} /> : undefined}
         isSaving={saveMutation.isPending}
         yamlError={hasYamlErrors}
         payloadIssuesCount={blockingPayloadIssuesCount}

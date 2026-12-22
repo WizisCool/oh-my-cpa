@@ -526,8 +526,13 @@ export function useConfigDraft() {
   /**
    * revertField puts one setting back to what CPA stores and leaves every other edit alone. Text
    * that never became a value goes with it, since it is what the setting would otherwise still show.
+   *
+   * Once a save is on its way it does nothing. The write cannot be recalled, and a replaced secret
+   * reads back as the same placeholder it had before: undone here, the draft would look clean while
+   * CPA already runs on the new one.
    */
   const revertField = React.useCallback((field: ConfigFieldDefinition) => {
+    if (saveInFlightRef.current) return;
     setStringMapDraft(field.id, null);
     setStringMapIssue(field.id, null);
     setPatternRulesDraft(field.id, null);
