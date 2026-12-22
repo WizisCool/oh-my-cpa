@@ -2127,15 +2127,14 @@ test('ButtonGroup tolerates Base UI focus-guard and portal-owner siblings when a
   assert.equal(cn(...requiredClasses), requiredClasses.join(' '));
 });
 
-test('deferred settings paint keeps the surface shadow outside its own containment', () => {
+test('shared settings groups keep surface shadows outside paint containment', () => {
   const css = readStrippedSource('index.css');
-  const groupSource = readSource('features/settings/components/SettingsGroup.tsx');
-  assert.match(groupSource, /className="settings-group omc-settings-card"/);
+  const groupSource = readSource('shared/components/common/SettingsGroup.tsx');
+  assert.match(groupSource, /className="settings-group"/);
   assert.match(css, /\.settings-group\s*\{[^}]*box-shadow:\s*var\(--shadow-edge\)/);
   const deferred = [...css.matchAll(/([^{}]+)\{([^{}]*content-visibility:\s*auto;[^{}]*)\}/g)]
-    .filter(([, selector]) => selector.includes('.omc-settings-group'));
-  assert.equal(deferred.length, 1, 'below-the-fold settings retain deferred rendering');
-  assert.match(deferred[0]![1]!.trim(), />\s*\.omc-settings-card$/, 'paint containment belongs to the shadowed surface, not its enclosing wrapper');
+    .filter(([, selector]) => /\.(?:settings-section|settings-group|omc-settings-group)/.test(selector!));
+  assert.equal(deferred.length, 0, 'the shared settings layout does not contain descendant edge shadows');
 });
 
 test('skeleton breathing, sidebar selection highlight, and request stream avoid animation and invalidation storms', () => {
