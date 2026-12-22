@@ -212,9 +212,11 @@ export const ModelList = React.memo(React.forwardRef<ModelListHandle, ModelListP
     const target = hasPointed.current ? pointed ?? focused : focused ?? pointed;
     const identity = target ? rowOf(target) : undefined;
     if (identity === undefined) return;
-    // Over plain HTTP a copy borrows the focus and hands it back, which is not the reader moving.
+    // Over plain HTTP a copy borrows the focus and hands it back, which is not the reader moving;
+    // focus that has since gone elsewhere is.
     const wasPointed = hasPointed.current;
-    void copy(identity).then(() => { hasPointed.current = wasPointed; });
+    const focusedBefore = document.activeElement;
+    void copy(identity).then(() => { if (wasPointed && document.activeElement === focusedBefore) hasPointed.current = true; });
   }, isActive);
 
   const view = React.useMemo<RowView>(() => ({ isSorted: sort !== undefined, isByRequests, ledger, connections, modelIcons, highlight, isPhone, isSelecting, canPrice: onSetPrice !== undefined, onPick }), [connections, highlight, isByRequests, isPhone, isSelecting, ledger, modelIcons, onPick, onSetPrice, sort]);

@@ -97,6 +97,12 @@ test('each connection of a name priced apart finds its own channel target and pr
     modelPricingTargets('team/fast', duplicatePricing, routes),
   );
 });
+test('a name left without a connection keeps its price and offers no target to edit', () => {
+  // The directory answers such a name with a route to nobody, as when its only connection is switched off.
+  const { price, pricingTargets } = buildModelLedger(['gpt-5'], PRICING, undefined, [{ provider_id: '', upstream_model: '', call_point: 'gpt-5' }]).entryFor('gpt-5');
+  assert.equal(price.status, 'priced');
+  assert.deepEqual(pricingTargets, []);
+});
 test('a model only a later key of a connection lists keeps its channel price', () => {
   const key = (id: string) => ({ id, family: 'claude', name: 'claude', endpoint_host: 'api.example', is_oauth: false });
   const route = (provider_id: string, upstream_model: string) => ({ provider_id, upstream_model, call_point: 'gpt-5' });

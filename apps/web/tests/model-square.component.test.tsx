@@ -213,6 +213,24 @@ it('opens a row anywhere but on its name, which copies, and pages through the li
     await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(model));
   }
 
+  // A copy still being written does not undo the move made while it was.
+  let finishCopy = () => {};
+  vi.spyOn(clipboard, 'copyText').mockImplementation(text => { writeText(text); return new Promise(resolve => { finishCopy = () => resolve(true); }); });
+  const list = first.closest<HTMLElement>('[role="table"]')!;
+  const query = list.querySelector.bind(list);
+  vi.spyOn(list, 'querySelector').mockImplementation((selector: string) => (selector.endsWith(':hover') ? second : query(selector)));
+  first.focus();
+  fireEvent.pointerMove(second);
+  writeText.mockClear();
+  fireEvent.keyDown(first, { key: 'c' });
+  expect(writeText).toHaveBeenCalledExactlyOnceWith('gpt-8');
+  const third = await row('gpt-7');
+  third.focus();
+  await act(async () => finishCopy());
+  writeText.mockClear();
+  fireEvent.keyDown(third, { key: 'c' });
+  expect(writeText).toHaveBeenCalledExactlyOnceWith('gpt-7');
+
   fireEvent.click(first.querySelector('[role="cell"]:last-child')!);
   const title = () => document.querySelector('[data-slot="sheet-title"]')?.textContent;
   await waitFor(() => expect(title()).toBe('gpt-9'));
