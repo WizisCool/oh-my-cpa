@@ -46,6 +46,25 @@ it('a debounced search keeps the first text typed into a page that has not drawn
   vi.useRealTimers();
 });
 
+it('a debounced search typed just before leaving the page is dropped, not written where the reader went', () => {
+  vi.useFakeTimers();
+  const start = window.location.href;
+  const commit = vi.fn();
+  const Search = () => {
+    const [value, setValue] = useDebouncedSearch('gpt', commit, 0);
+    return <SearchInput label="Search" value={value} onChange={setValue} />;
+  };
+  render(<Search />);
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Search' });
+  typeInto(input, 'gpt-6', false);
+  window.history.pushState({}, '', '/elsewhere');
+  act(() => { vi.advanceTimersByTime(EVENT_SEARCH_DEBOUNCE_MS); });
+  expect(commit).not.toHaveBeenCalled();
+  expect(input.value).toBe('gpt');
+  window.history.replaceState({}, '', start);
+  vi.useRealTimers();
+});
+
 describe('SearchInput', () => {
   it('hears the text an input method commits, not the draft it composes', () => {
     const onChange = vi.fn();

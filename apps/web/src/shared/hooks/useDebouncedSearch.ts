@@ -83,10 +83,16 @@ export function useDebouncedSearch(
   const change = React.useCallback(
     (next: string) => {
       setValue(next);
+      const typedAt = window.location.pathname;
       // Read through the slot rather than closing over the controller: a StrictMode
       // remount replaces the instance, and a handler captured against the old one
       // would write into a controller nobody is draining.
-      slot.current()?.change(next, (value_) => commitRef.current(value_));
+      slot.current()?.change(next, (text) => {
+        // A page left inside the window stays mounted, and its commit would write this
+        // search into the address of the page that took its place.
+        if (window.location.pathname === typedAt) commitRef.current(text);
+        else setValue(slot.current()?.committed() ?? '');
+      });
     },
     [slot],
   );
