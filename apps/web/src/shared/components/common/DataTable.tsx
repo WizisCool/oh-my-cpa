@@ -27,6 +27,18 @@ export interface ColumnDef<T> {
   render?: (value: any, record: T, index: number) => React.ReactNode | { children?: React.ReactNode; props?: React.TdHTMLAttributes<HTMLTableCellElement> };
 }
 
+/** A row that opens something is a record: J and K reach it (`useRecordKeys`) and Enter opens it. */
+function recordRowProps(key: React.Key, onOpen: React.MouseEventHandler<HTMLTableRowElement> | undefined): React.HTMLAttributes<HTMLTableRowElement> {
+  if (!onOpen) return {};
+  return {
+    'data-record': String(key),
+    tabIndex: -1,
+    onKeyDown: (event: React.KeyboardEvent<HTMLTableRowElement>) => {
+      if (event.key === 'Enter' && event.target === event.currentTarget) event.currentTarget.click();
+    },
+  } as React.HTMLAttributes<HTMLTableRowElement>;
+}
+
 export type ColumnsType<T> = readonly ColumnDef<T>[];
 
 export interface DataTablePagination {
@@ -179,7 +191,8 @@ export function DataTable<T extends object>({
               rows.map((record, localIdx) => {
                 const absIdx = pagination ? (currentPage - 1) * pageSize + localIdx : localIdx;
                 const key = resolveKey(record, rowKey, absIdx);
-                const extraRowProps = onRow?.(record, absIdx) ?? {};
+                const callerRowProps = onRow?.(record, absIdx) ?? {};
+                const extraRowProps = { ...recordRowProps(key, callerRowProps.onClick), ...callerRowProps };
                 const cells = columns.map((col, colIdx) => {
                   const colKey = col.key ?? (typeof col.dataIndex === 'string' ? col.dataIndex : colIdx);
                   const rawValue = readDataPath(record, col.dataIndex);

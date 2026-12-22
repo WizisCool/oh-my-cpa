@@ -78,7 +78,11 @@ export function SheetContent({
   ...props
 }: SheetContentProps) {
   const contextPopupRef = React.useContext(SheetPopupRefContext);
+  // The panel itself takes focus rather than its first control: the reader came for what it shows,
+  // and a ring on the close button is the first thing they would otherwise see.
+  const ownPopupRef = React.useRef<HTMLDivElement | null>(null);
   const setPopupRef = React.useCallback((node: HTMLDivElement | null) => {
+    ownPopupRef.current = node;
     if (contextPopupRef) contextPopupRef.current = node;
     if (typeof ref === 'function') {
       const cleanup = ref(node);
@@ -111,6 +115,7 @@ export function SheetContent({
         data-slot="sheet-content"
         data-side={side}
         data-floating-desktop={floatingDesktop ? '' : undefined}
+        initialFocus={ownPopupRef}
         style={{ zIndex: zIndex + 1, ...style }}
         className={cn(
           'omc-sheet-surface fixed flex flex-col outline-none',

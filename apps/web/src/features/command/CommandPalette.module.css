@@ -1,0 +1,94 @@
+.field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  padding: 0 18px;
+  border-bottom: var(--hairline) solid var(--float-rule);
+}
+.field-icon { flex: none; color: var(--muted); font-size: var(--text-title); }
+.input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-title);
+}
+.input::placeholder { color: var(--muted); }
+
+.list {
+  max-height: min(440px, 58dvh);
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 6px;
+}
+.list > [role='group'] + [role='group'] { margin-top: 6px; }
+
+.caption { padding: 8px 12px 4px; color: var(--muted); font-size: var(--text-caption); }
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  font-size: var(--text-body);
+  cursor: pointer;
+}
+/* The one row Enter would run. The list has no hover of its own: pointing at a row makes it that row. */
+.option[data-active] { background: var(--selected-inset); }
+
+.icon { display: inline-flex; flex: none; width: 16px; justify-content: center; color: var(--muted); font-size: var(--text-title); }
+.option[data-active] .icon { color: var(--fg); }
+.label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail { flex: none; color: var(--muted); font-size: var(--text-caption); white-space: nowrap; }
+.code {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-inline-start: auto;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.empty { margin: 0; padding: 28px 12px; color: var(--muted); font-size: var(--text-body); text-align: center; }
+
+@media (max-width: 640px) {
+  .list { max-height: 50dvh; }
+  .option { min-height: 44px; }
+  .code { display: none; }
+}
+
+/* The way in from the top bar: a field at rest, since what it opens is one. */
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 232px;
+  height: 32px;
+  margin-inline-end: 4px;
+  padding: 0 7px 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--thread-field);
+  box-shadow: var(--shadow-well);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-body);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.trigger:hover { background: var(--thread-field-hover); color: var(--fg-2); }
+.trigger:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.trigger-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }

@@ -80,6 +80,8 @@ import { LoadFailure, Notice, useToast } from '../../shared/components/feedback'
 import { EmptyState } from '../../shared/components/common/EmptyState';
 import { ActionMenu } from '../../shared/components/common/ActionMenu';
 import { DepartureGuard } from '../../shared/components/common/DepartureGuard';
+import { recordPager } from '../../shared/components/common/DrawerPager';
+import { focusRecord } from '../../shared/keyboard/useRecordKeys';
 import { Pager } from '../../shared/components/common/Pager';
 import { DeferredMount } from '../../shared/components/common/DeferredMount';
 import { createRouteLoader } from '../../shared/utils/routeLoader';
@@ -570,6 +572,29 @@ export const OAuthManagementPage: React.FC = () => {
     setDrawerSection(section);
     setSelectedIdentity({ key: record.key, name: record.fileName, authIndex: record.authIndex });
   };
+
+  // The drawer pages through everything the filters let through, in the order on screen, and the list
+  // behind it follows to the page the record is on.
+  const credentialPager = recordPager(visibleRecords.map((record) => record.key), selectedRecord?.key, (key) => {
+    const index = visibleRecords.findIndex((record) => record.key === key);
+    const record = visibleRecords[index];
+    setSelectedIdentity({ key: record.key, name: record.fileName, authIndex: record.authIndex });
+    const target = Math.floor(index / pageSize) + 1;
+    if (target !== page) setSearch({ page: target === 1 ? null : target }, { replace: true });
+  });
+  const requestedCredential = searchParams.get('credential');
+  React.useEffect(() => {
+    if (!requestedCredential || !filesQuery.data || !isRouteActive) return;
+    const record = records.find((entry) => entry.authIndex === requestedCredential);
+    setSearchParams(consumeOneShotIntent(searchParams), { replace: true });
+    if (!record) return;
+    setDrawerSection('overview');
+    setSelectedIdentity({ key: record.key, name: record.fileName, authIndex: record.authIndex });
+  }, [filesQuery.data, isRouteActive, records, requestedCredential, searchParams, setSearchParams]);
+  // The reader may have paged on from the credential they opened: the list takes up where they are.
+  const lastRecordKey = React.useRef<string>(undefined);
+  if (selectedRecord) lastRecordKey.current = selectedRecord.key;
+  const returnToRecord = React.useCallback(() => { focusRecord(lastRecordKey.current); }, []);
 
   const openConnectForRecord = (record: OAuthWorkspaceRecord) => {
     const providerId = record.authorizationProviderId;
@@ -1125,6 +1150,8 @@ export const OAuthManagementPage: React.FC = () => {
           <DeferredMount isActive={Boolean(selectedRecord)}>
             <AuthFileDetailDrawer
               file={selectedRecord?.file ?? null}
+              pager={credentialPager}
+              onReturnFocus={returnToRecord}
               open={Boolean(selectedRecord)}
               onClose={() => setSelectedIdentity(undefined)}
               onSaved={() => {

@@ -1,26 +1,3 @@
-.req-drawer-title-wrapper {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  width: 100%;
-  padding-right: 12px;
-}
-.req-drawer-title-text {
-  font-size: var(--text-title);
-  font-weight: 600;
-}
-.req-drawer-nav {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.req-drawer-nav-counter {
-  font-size: var(--text-caption);
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  margin-right: 4px;
-}
 .request-detail [data-slot='sheet-body'] {
   padding: 24px;
 }

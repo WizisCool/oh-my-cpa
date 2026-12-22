@@ -114,6 +114,10 @@ function CredentialCard({ record, providerName, isSelected, isSelecting, nowMS, 
         else if (record.canSelectForFileBatch && !facts.isBusy) actions.onPick(record, intent === 'range');
       }}
       data-rename-host
+      data-record={record.key}
+      aria-label={maskedCredentialLabel(record)}
+      tabIndex={-1}
+      onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) actions.onOpen(record, 'overview'); }}
       data-testid="oauth-credential-record"
       data-identity={record.key}
       data-file-name={file.name}

@@ -87,6 +87,7 @@ import { SectionHeading } from '../../../shared/components/common/SectionHeading
 import { SettingRow } from '../../../shared/components/common/SettingRow';
 import { ToolButton } from '../../../shared/components/common/ToolButton';
 import { AppDrawer } from '../../../shared/components/common/AppDrawer';
+import type { RecordPager } from '../../../shared/components/common/DrawerPager';
 import { Tag } from '../../../shared/components/common/Tag';
 import { FactList } from '../../../shared/components/common/FactList';
 import { CredentialMark } from '../../../shared/components/LobeIcon';
@@ -95,8 +96,14 @@ import { getCredentialProviderMetadata } from '../../../shared/types/providerMet
 import { successRateTone } from '../../../shared/types/usageEventMetrics';
 
 
+/** How long paging has to pause on a credential before its fields are read. */
+const PAGING_REST_MS = 300;
+
 interface AuthFileDetailDrawerProps {
   file: ManagementAuthFile | null;
+  /** The credentials it can page through; a step asks about an unsaved draft as closing does. */
+  pager?: RecordPager;
+  onReturnFocus?: () => void;
   open: boolean;
   onClose: () => void;
   onSaved: (file?: ManagementAuthFile) => void;
@@ -210,6 +217,8 @@ function sameFormValues(left: FormValues, right: FormValues): boolean {
 
 export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   file,
+  pager,
+  onReturnFocus,
   open,
   onClose,
   onSaved,
@@ -288,9 +297,17 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     };
   }, []);
 
+  // Paging stays on the tab in hand: the reader is comparing one thing across credentials.
+  const isPaging = useRef(false);
+  // Reading a credential's fields is an audited act, so a credential only passed on the way to
+  // another is not read: paging waits until it has come to rest.
+  const [isPassing, setIsPassing] = useState(false);
   useEffect(() => {
     setModelFilter('');
-    if (open) setActiveSection(initialTab);
+    if (open && !isPaging.current) setActiveSection(initialTab);
+    isPaging.current = false;
+    const timer = setTimeout(() => setIsPassing(false), PAGING_REST_MS);
+    return () => clearTimeout(timer);
   }, [file?.name, file?.auth_index, initialTab, open]);
 
   useEffect(() => {
@@ -462,13 +479,22 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
 
   const handleAttemptClose = useCallback(() => confirmDiscardFor(onClose), [confirmDiscardFor, onClose]);
 
+  const guardedPager = pager && {
+    ...pager,
+    onStep: (direction: -1 | 1) => confirmDiscardFor(() => {
+      isPaging.current = true;
+      setIsPassing(true);
+      pager.onStep(direction);
+    }),
+  };
+
   const savedNumber = (value: number | undefined) => (Number.isSafeInteger(value) ? value : undefined);
   const safeFieldsQuery = useQuery({
     queryKey: ['auth-file-safe-fields', file?.name, file?.auth_index],
     queryFn: () => api.getManagementAuthFileSafeFields(file!.name, file!.auth_index),
     // Read on open rather than on reaching the configuration tab: the head reads the saved
     // priority and weight from these fields too, and the list's file carries them only sometimes.
-    enabled: Boolean(file?.name && open && !file?.runtime_only),
+    enabled: Boolean(file?.name && open && !file?.runtime_only && !isPassing),
     staleTime: 60_000,
     retry: false,
   });
@@ -769,9 +795,32 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   return (
     <AppDrawer
       widthKey="auth_file_detail"
-      title={t('af.drawer_title')}
+      // The head is the credential itself, and stays while the reader pages or scrolls: which one it
+      // is, whether it serves, and the account and file behind a name of the operator's own.
+      title={file && (
+        <span className={styles.head}>
+          <BrandTile size={36} aria-hidden>
+            <CredentialMark credential={{ provider: providerKey, hint: file.name }} pluginLogos={pluginLogos} size={20} />
+          </BrandTile>
+          <span className={styles['head-names']}>
+            <span className={styles['head-title']} data-tip={heroTitle} data-tip-overflow="">{heroTitle}</span>
+            <MetaLine className={styles['head-meta']}>
+              {verdict && (
+                <span data-testid="auth-file-verdict">
+                  <StatusLabel size="small" tone={verdict.status.tone}>{verdict.title}</StatusLabel>
+                </span>
+              )}
+              {verdict?.cause && verdict.cause !== reason && verdict.cause}
+              {getCredentialProviderMetadata(providerKey).label}
+              {heroSubtitle && <span className="terminal-mono">{heroSubtitle}</span>}
+            </MetaLine>
+          </span>
+        </span>
+      )}
       width="wide"
       open={open}
+      pager={guardedPager}
+      onReturnFocus={onReturnFocus}
       onClose={handleAttemptClose}
       // The configuration tab finishes with a save, so its footer is that save: it stays in reach
       // however far down the form an edit was made. The other tabs keep the credential's actions.
@@ -808,50 +857,30 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     >
       {file ? (
         <div className={styles['drawer-content']}>
-          <header className={styles.hero}>
-            <div className={styles['hero-heading']}>
-              <BrandTile size={40} aria-hidden>
-                <CredentialMark credential={{ provider: providerKey, hint: file.name }} pluginLogos={pluginLogos} size={22} />
-              </BrandTile>
-              <div className={styles['hero-names']}>
-                <h2 className={styles['hero-title']}>{heroTitle}</h2>
-                <MetaLine className={styles['hero-subtitle']}>
-                  {getCredentialProviderMetadata(providerKey).label}
-                  {heroSubtitle && <span className="terminal-mono">{heroSubtitle}</span>}
-                </MetaLine>
-              </div>
-              {verdict && (
-                <div className={styles['hero-status']} data-testid="auth-file-verdict">
-                  <StatusLabel tone={verdict.status.tone}>{verdict.title}</StatusLabel>
-                  {verdict.cause && verdict.cause !== reason && <span className={styles['hero-cause']} data-tip={verdict.cause} data-tip-overflow="">{verdict.cause}</span>}
-                </div>
-              )}
+          <dl className={styles['hero-metrics']}>
+            <div>
+              <dt>{t('af.detail_total_requests')}</dt>
+              <dd>{totalRequests.toLocaleString()}</dd>
             </div>
-            <dl className={styles['hero-metrics']}>
-              <div>
-                <dt>{t('af.detail_total_requests')}</dt>
-                <dd>{totalRequests.toLocaleString()}</dd>
-              </div>
-              <div>
-                <dt>{t('dash.success_rate_short')}</dt>
-                {/* The console's one success-rate band (`successRateTone`), so this rate reads the
-                    same colour here as on the dashboard and the provider rows. */}
-                <dd className={styles[`rate-${successRateTone(successRate)}`]}>
-                  {successRate === null ? '—' : `${successRate.toFixed(successRate === 100 ? 0 : 1)}%`}
-                </dd>
-              </div>
-              <div>
-                <dt>{t('af.metric_priority')}</dt>
-                {/* The saved value, never the draft being typed nor the form's default: a value
-                    the console has not read is a dash, not a zero. */}
-                <dd>{savedPriority ?? '—'}</dd>
-              </div>
-              <div>
-                <dt>{t('af.metric_weight')}</dt>
-                <dd>{savedWeight ?? '—'}</dd>
-              </div>
-            </dl>
-          </header>
+            <div>
+              <dt>{t('dash.success_rate_short')}</dt>
+              {/* The console's one success-rate band (`successRateTone`), so this rate reads the
+                  same colour here as on the dashboard and the provider rows. */}
+              <dd className={styles[`rate-${successRateTone(successRate)}`]}>
+                {successRate === null ? '—' : `${successRate.toFixed(successRate === 100 ? 0 : 1)}%`}
+              </dd>
+            </div>
+            <div>
+              <dt>{t('af.metric_priority')}</dt>
+              {/* The saved value, never the draft being typed nor the form's default: a value
+                  the console has not read is a dash, not a zero. */}
+              <dd>{savedPriority ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>{t('af.metric_weight')}</dt>
+              <dd>{savedWeight ?? '—'}</dd>
+            </div>
+          </dl>
           <DeclarativeTabs
             className={styles.tabs}
             activeKey={activeSection}
@@ -869,10 +898,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
                       </section>
                     )}
                     {quotaContent && (
-                      <section className={styles['drawer-section']}>
-                        <SectionHeading level="label" className={styles['section-header']} title={t('omc.tab_quota')} />
-                        {quotaContent}
-                      </section>
+                      <section className={styles['drawer-section']} aria-label={t('omc.tab_quota')}>{quotaContent}</section>
                     )}
                     {/* The record's own facts are for checking against CPA, not for the first read. */}
                     <details className={styles['credential-metadata']}>

@@ -673,6 +673,7 @@ export const RequestRowView = React.memo<RequestRowViewProps>(
 
     return (
       <div
+        data-record={event.id}
         role="button"
         tabIndex={0}
         data-request-event-id={event.id}

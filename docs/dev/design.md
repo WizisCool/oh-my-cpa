@@ -377,7 +377,10 @@ leading edge drags to resize it and a click restores the opening width. Its open
 is one of three steps by role: `narrow` for a short form or filter, `medium` for a record's
 detail, `wide` for an editor, a log or long text. `narrow` is also the floor a drag can reach. The width is a
 server preference per `widthKey`, so panels that show the same kind of thing share one.
-Keep semantic HTML, labels,
+A drawer opened from a list pages through it (`AppDrawer`'s `pager`, built by `recordPager`), in the
+order on screen, keeps the tab in hand, asks about an unsaved draft first, and returns focus to the
+record it ended on. The drawer's head is the record itself: its mark, name, verdict and what tells it
+apart, never the name of the drawer. Keep semantic HTML, labels,
 focus management and accessible names when adapting a library component. Number fields
 use [`NumberInput`](../../apps/web/src/shared/components/common/NumberInput.tsx): once it holds the
 caret, the wheel steps the field by its own step and bounds. A value never changes for a
@@ -785,6 +788,35 @@ A field a hand types into with an input method composes before it commits: pinyi
 accented letter is drawn as a draft that may become different text. The field draws that draft and
 commits only the finished text to the page, so a half-typed romanisation never filters a list or
 redraws the field under the hand.
+
+## Keyboard and commands
+
+Keys are a faster way to what the page already offers, never the only way. They are bound through
+[`shared/keyboard`](../../apps/web/src/shared/keyboard/shortcuts.ts), which decides once when a key
+belongs to the console: a bare key acts only while nothing is being typed and no overlay is open, a
+key with a modifier acts anywhere, and a key an input method is composing with never counts.
+The palette opens over a page, never over a drawer or a dialog: a command would leave the page from
+under a draft whose own way out asks first.
+
+| Key | Does |
+| --- | --- |
+| `⌘K` / `Ctrl K` | Opens the command palette |
+| `/` | Puts the caret in the page's search |
+| `J`, `K` | Next and previous record, in a list and in the drawer it opens (`[`, `]` and `Alt` with the arrows page a drawer too) |
+| `Enter` | Opens the record the keys are on |
+| `⌘S` / `Ctrl S` | Saves the configuration draft |
+
+A shortcut is printed with [`Kbd`](../../apps/web/src/shared/components/common/Kbd.tsx) where its action
+is named: in the tooltip of the button that does the same. The shell binds the record keys once; a list takes
+them by giving its rows `data-record` and `tabIndex={-1}`, and a `DataTable` row that opens something
+already has them.
+
+The [command palette](../../apps/web/src/features/command/CommandPalette.tsx) finds pages, CPA settings,
+credentials, connections and actions by name, in the console's language, in English and by YAML path.
+It holds no destination of its own. Every result is an address: `/config?field=`,
+`/oauth-management?credential=` and `/api-connections?provider=` open one record, and the parameter is
+consumed as it is used. An address names a credential by its `auth_index`, never by an account or a
+file name. A new kind of record joins the palette by gaining such an address first.
 
 ## Finishing a UI change
 

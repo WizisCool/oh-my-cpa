@@ -1,0 +1,10 @@
+/* The palette hangs from a fixed line near the top rather than centring, so its field stays still
+   while the list under it grows and shrinks with each letter. */
+.viewport { align-items: flex-start; padding-top: min(14vh, 140px); overflow: hidden; }
+.backdrop { background: color-mix(in srgb, var(--shade) 28%, transparent); }
+.palette { width: min(640px, calc(100vw - 32px)); overflow: hidden; }
+
+@media (max-width: 640px) {
+  .viewport { padding: max(12px, env(safe-area-inset-top)) 12px 0; }
+  .palette { width: 100%; }
+}

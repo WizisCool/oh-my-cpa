@@ -136,6 +136,7 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
       {/* The plan's own facts lead, with the tools that act on the reading at the end of their line.
           Whether the credential serves, and what is in its way, is the drawer head's to say. */}
       <div className={styles['quota-status-row']}>
+        <span className={styles['quota-title']}>{t('omc.tab_quota')}</span>
         {hasMeta && (
           <div className={styles['meta-row']}>
             {!item.capabilities?.refresh_supported && <Tag size="small">{t('omc.quota_unsupported')}</Tag>}

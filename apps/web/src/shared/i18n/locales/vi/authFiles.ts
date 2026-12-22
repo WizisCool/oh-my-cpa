@@ -56,7 +56,6 @@ export default {
   'af.identity_missing': 'Không có thông tin danh tính',
   'af.download_credential': 'Tải xuống thông tin xác thực',
   'af.delete_credential': 'Xóa thông tin xác thực',
-  'af.drawer_title': 'Chi tiết và cấu hình tệp xác thực',
   'af.fields_title': 'Thông tin chung',
   'af.field_priority': 'Mức ưu tiên',
   'af.field_weight': 'Trọng số',

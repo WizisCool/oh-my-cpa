@@ -1652,6 +1652,19 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   color: var(--muted);
   font-size: var(--text-body);
 }
+/* On a wide page the row that narrows a list stays in reach however far down the list is. It is a
+   little wider than the cards it covers, so their edge rings do not show beside it. */
+@media (width > 900px) {
+  .toolbar.is-ruled,
+  .list-tools {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    margin-inline: -4px;
+    padding-inline: 4px;
+    background: var(--bg);
+  }
+}
 .toolbar-end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-inline-start: auto; }
 
 /* SelectionBar (components/common/SelectionBar.tsx): an elevated slab docked over the foot of the
@@ -3323,6 +3336,17 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 
 /* ── logs: a tail, not a table ────────────────────────────────────────────── */
 .logs-page .terminal-page-head { margin-bottom: 12px; }
+
+/* A record the J and K keys are on (shared/keyboard/useRecordKeys.ts). Its ring is drawn inside, since
+   rows meet edge to edge and a card clips what spills over its corner. */
+[data-record]:focus { outline: none; }
+[data-record]:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* The drawer's place in its list (components/common/DrawerPager.tsx). The figures hold their width, so
+   the arrows stay under the pointer while the reader pages. */
+.drawer-pager { display: inline-flex; align-items: center; gap: 2px; }
+.drawer-pager-position { margin-inline-end: 4px; color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tip-shortcut { display: inline-flex; align-items: center; gap: 8px; }
 
 /* What a search matched inside a name (components/common/MatchText.tsx). */
 .match-text { background: transparent; color: var(--fg); font-weight: 600; }

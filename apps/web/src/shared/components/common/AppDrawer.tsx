@@ -10,7 +10,9 @@ import {
 import { useT } from '../../i18n';
 import { useIsNarrowViewport } from '../../hooks/useIsNarrowViewport';
 import { usePreference } from '../../hooks/usePreference';
+import { DrawerPager, type RecordPager } from './DrawerPager';
 import { PanelResizeHandle } from './PanelResizeHandle';
+import { isTypingTarget, matchesShortcut, type Shortcut } from '../../keyboard/shortcuts';
 import type { ElasticEdgeBounds } from './elasticEdge';
 
 // One scale in 120px steps. The narrow width is the floor: below it a short form's prose wraps
@@ -28,6 +30,11 @@ const NO_SAVED_WIDTHS: Readonly<Record<string, number>> = Object.freeze({});
 const MIN_DRAWER_WIDTH = DRAWER_WIDTHS.narrow;
 const PAGE_LEFT_VISIBLE = 248;
 const PANEL_INSET = 8;
+
+/** J and K, as in the list behind; the brackets and Alt with the arrows page the same way. */
+const PAGER_KEYS: readonly (readonly [Shortcut, -1 | 1])[] = [
+  ['j', 1], ['k', -1], [']', 1], ['[', -1], ['alt+arrowdown', 1], ['alt+arrowup', -1],
+];
 
 function parseDrawerWidths(raw: unknown): Record<string, number> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
@@ -53,6 +60,13 @@ export interface AppDrawerProps {
   onClose?: () => void;
   title?: React.ReactNode;
   extra?: React.ReactNode;
+  /** The record's place in the list it was opened from; the drawer then pages through that list. */
+  pager?: RecordPager;
+  /**
+   * Puts focus back when the drawer closes, for a drawer whose record may have changed since it
+   * opened. Without it, focus returns to what opened the drawer.
+   */
+  onReturnFocus?: () => void;
   width?: AppDrawerWidth;
   widthKey: string;
   footer?: React.ReactNode;
@@ -71,6 +85,8 @@ export function AppDrawer({
   width = 'medium',
   widthKey,
   extra,
+  pager,
+  onReturnFocus,
   footer,
   footerStart,
   destroyOnHidden = false,
@@ -114,8 +130,8 @@ export function AppDrawer({
   const defaultWidth = React.useCallback(() => Math.min(preset, window.innerWidth), [preset]);
   const describeWidth = React.useCallback((px: number) => t('common.drawer_width', { px }), [t]);
 
-  const lastOpen = React.useRef({ children, title, extra, footer, footerStart });
-  if (open) lastOpen.current = { children, title, extra, footer, footerStart };
+  const lastOpen = React.useRef({ children, title, extra, pager, footer, footerStart });
+  if (open) lastOpen.current = { children, title, extra, pager, footer, footerStart };
   const shown = lastOpen.current;
   const hasFooter = isRendered(shown.footer) || isRendered(shown.footerStart);
 
@@ -137,10 +153,31 @@ export function AppDrawer({
         data-testid={testId}
         style={{ width: size }}
         className={cn('app-drawer', className)}
+        finalFocus={onReturnFocus ? () => {
+          // The page behind is inert until the panel has let go of it.
+          requestAnimationFrame(onReturnFocus);
+          return false;
+        } : undefined}
+        onKeyDown={(event) => {
+          // A dialog or a menu opened from here is portalled out of the panel but still bubbles to it.
+          if (!pager || event.defaultPrevented || event.nativeEvent.isComposing) return;
+          if (!event.currentTarget.contains(event.target as Node) || isTypingTarget(event.target)) return;
+          const direction = PAGER_KEYS.find(([shortcut]) => matchesShortcut(event, shortcut))?.[1];
+          if (!direction) return;
+          event.preventDefault();
+          // At either end there is nowhere to go, as the buttons say.
+          const next = pager.position + direction;
+          if (next >= 1 && next <= pager.total) pager.onStep(direction);
+        }}
       >
         <SheetHeader
           title={shown.title}
-          extra={shown.extra}
+          extra={shown.pager || isRendered(shown.extra) ? (
+            <>
+              {shown.extra}
+              {shown.pager && <DrawerPager {...shown.pager} />}
+            </>
+          ) : undefined}
           closeLabel={t('common.close')}
         />
         <SheetBody className="app-drawer-body">

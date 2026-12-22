@@ -236,14 +236,23 @@ export const ApiConnectionsPage: React.FC = () => {
     handleOpenCreate();
   }, [handleOpenCreate]);
 
-  // A drill-down link names the connection it wants opened. The effect resolves it
-  // against the loaded list rather than reopening on every render, so a closed
-  // drawer stays closed while the same link is still in the address bar.
-  const [searchParams] = useSearchParams();
+  // A drill-down link names the connection it wants opened. The effect resolves it against the
+  // loaded list and takes it out of the address as it opens, so a closed drawer stays closed and
+  // the same link opens it again.
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Consumed as it opens, so closing the editor or coming back does not open it again.
+  React.useEffect(() => {
+    if (searchParams.get('action') !== 'add') return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('action');
+    setSearchParams(next, { replace: true });
+    handleOpenCreateOwned();
+  }, [handleOpenCreateOwned, searchParams, setSearchParams]);
   const targetApiConnectionParam = searchParams.get('provider');
   const handledTargetRef = useRef<string | null>(null);
 
   React.useEffect(() => {
+    if (!targetApiConnectionParam) handledTargetRef.current = null;
     if (!targetApiConnectionParam || !isPlaintextReady || apiConnections.length === 0) return;
     if (handledTargetRef.current === targetApiConnectionParam) return;
     handledTargetRef.current = targetApiConnectionParam;
@@ -257,6 +266,9 @@ export const ApiConnectionsPage: React.FC = () => {
         p.family?.toLowerCase() === norm
     );
     if (matched) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('provider');
+      setSearchParams(next, { replace: true });
       handleOpenEdit(matched);
     }
   }, [targetApiConnectionParam, isPlaintextReady, apiConnections]);

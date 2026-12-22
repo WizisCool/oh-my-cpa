@@ -663,6 +663,7 @@ export function consumeOneShotIntent(params: URLSearchParams): URLSearchParams {
   next.delete('action');
   next.delete('connect_provider');
   next.delete('focus');
+  next.delete('credential');
   return next;
 }
 

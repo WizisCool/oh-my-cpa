@@ -291,6 +291,11 @@ function CredentialRow({ record, isSelected, isSelecting, hasHandle, nowMS, acti
       <div
         className={styles.line}
         data-rename-host
+        data-record={record.key}
+        role="group"
+        aria-label={maskedCredentialLabel(record)}
+        tabIndex={-1}
+        onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) actions.onOpen(record, 'overview'); }}
         // Shift extends a selection, so it must not also start a text selection across the rows.
         onMouseDown={(event) => { if (event.shiftKey) event.preventDefault(); }}
         onClick={(event) => {

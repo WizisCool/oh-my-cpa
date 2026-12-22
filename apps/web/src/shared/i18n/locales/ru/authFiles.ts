@@ -56,7 +56,6 @@ export default {
   'af.identity_missing': 'Информация об идентификации не предоставлена',
   'af.download_credential': 'Скачать учётные данные',
   'af.delete_credential': 'Удалить учётные данные',
-  'af.drawer_title': 'Детали файла аутентификации и конфигурация',
   'af.fields_title': 'Основные настройки',
   'af.field_priority': 'Приоритет',
   'af.field_weight': 'Вес',
