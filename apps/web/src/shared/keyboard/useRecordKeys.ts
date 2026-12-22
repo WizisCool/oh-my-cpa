@@ -30,12 +30,23 @@ function reach(record: HTMLElement): void {
   record.scrollIntoView({ block: 'nearest' });
 }
 
-/** Puts focus on one record of the page, where a drawer that paged on from it should return. */
-export function focusRecord(key: string | undefined): void {
-  // A drawer that closed by opening another surface has handed focus on already.
-  if (hasOpenOverlay()) return;
-  const record = key === undefined ? undefined : visibleRecords().find((entry) => entry.getAttribute(RECORD_ATTRIBUTE) === key);
-  if (record) reach(record);
+function findRecord(key: React.Key): HTMLElement | undefined {
+  return visibleRecords().find((record) => record.getAttribute(RECORD_ATTRIBUTE) === String(key));
+}
+
+/**
+ * Hands focus to the record a closing drawer showed, which may not be the one it was opened from.
+ * False where the page does not draw that record, so focus can go back to what opened the drawer.
+ */
+export function returnToRecord(key: React.Key): boolean {
+  if (!findRecord(key)) return false;
+  // The page behind is inert until the drawer has let go of it.
+  requestAnimationFrame(() => {
+    // A drawer that closed by opening another surface has handed focus on already.
+    const record = hasOpenOverlay() ? undefined : findRecord(key);
+    if (record) reach(record);
+  });
+  return true;
 }
 
 /**

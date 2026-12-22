@@ -379,7 +379,7 @@ detail, `wide` for an editor, a log or long text. `narrow` is also the floor a d
 server preference per `widthKey`, so panels that show the same kind of thing share one.
 A drawer opened from a list pages through it (`AppDrawer`'s `pager`, built by `recordPager`), in the
 order on screen, keeps the tab in hand, asks about an unsaved draft first, and returns focus to the
-record it ended on. The drawer's head is the record itself: its mark, name, verdict and what tells it
+record it ended on (`record`, the key its row carries). The drawer's head is the record itself: its mark, name, verdict and what tells it
 apart, never the name of the drawer. Keep semantic HTML, labels,
 focus management and accessible names when adapting a library component. Number fields
 use [`NumberInput`](../../apps/web/src/shared/components/common/NumberInput.tsx): once it holds the

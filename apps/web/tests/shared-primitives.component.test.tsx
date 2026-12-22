@@ -15,6 +15,7 @@ import { resetHintWarmup } from '../src/shared/components/common/tooltipIntent';
 import { progressTasks } from '../src/shared/utils/progressTasks';
 import { AppDrawer } from '../src/shared/components/common/AppDrawer';
 import { recordPager } from '../src/shared/components/common/DrawerPager';
+import { recordProps } from '../src/shared/keyboard/useRecordKeys';
 import { buildNavGroups } from '../src/shared/components/common/navigation';
 import { CommandLauncher } from '../src/features/command/CommandLauncher';
 import { DataTable } from '../src/shared/components/common/DataTable';
@@ -240,6 +241,26 @@ describe('AppDrawer', () => {
     expect(title()).toBe('Record a');
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(title()).toBe('Record b');
+  });
+
+  it('returns focus to the record it last showed, not the one it was opened from', async () => {
+    installOmcApi();
+    const Host = () => {
+      const [record, setRecord] = React.useState<string | null>(null);
+      return (
+        <main>
+          {['a', 'b'].map((key) => <div key={key} {...recordProps(key, () => setRecord(key))}>{key}</div>)}
+          <AppDrawer open={record !== null} widthKey="record" title={record} pager={recordPager(['a', 'b'], record, setRecord)} record={record ?? undefined} onClose={() => setRecord(null)} />
+        </main>
+      );
+    };
+    const { container } = renderWithOmc(<Host />);
+    const row = container.querySelector<HTMLElement>('[data-record="a"]')!;
+    act(() => row.focus());
+    fireEvent.keyDown(row, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-record')).toBe('b'));
   });
 
   it('remembers a dragged width per panel within the window\'s bounds, and forgets it on a click', async () => {

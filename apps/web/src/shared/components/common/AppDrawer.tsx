@@ -13,6 +13,7 @@ import { usePreference } from '../../hooks/usePreference';
 import { DrawerPager, type RecordPager } from './DrawerPager';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import { isTypingTarget, matchesShortcut, type Shortcut } from '../../keyboard/shortcuts';
+import { returnToRecord } from '../../keyboard/useRecordKeys';
 import type { ElasticEdgeBounds } from './elasticEdge';
 
 // One scale in 120px steps. The narrow width is the floor: below it a short form's prose wraps
@@ -62,11 +63,8 @@ export interface AppDrawerProps {
   extra?: React.ReactNode;
   /** The record's place in the list it was opened from; the drawer then pages through that list. */
   pager?: RecordPager;
-  /**
-   * Puts focus back when the drawer closes, for a drawer whose record may have changed since it
-   * opened. Without it, focus returns to what opened the drawer.
-   */
-  onReturnFocus?: () => void;
+  /** The record shown, by the key its list marks it with: closing the drawer returns focus to it. */
+  record?: React.Key;
   width?: AppDrawerWidth;
   widthKey: string;
   footer?: React.ReactNode;
@@ -86,7 +84,7 @@ export function AppDrawer({
   widthKey,
   extra,
   pager,
-  onReturnFocus,
+  record,
   footer,
   footerStart,
   destroyOnHidden = false,
@@ -130,8 +128,8 @@ export function AppDrawer({
   const defaultWidth = React.useCallback(() => Math.min(preset, window.innerWidth), [preset]);
   const describeWidth = React.useCallback((px: number) => t('common.drawer_width', { px }), [t]);
 
-  const lastOpen = React.useRef({ children, title, extra, pager, footer, footerStart });
-  if (open) lastOpen.current = { children, title, extra, pager, footer, footerStart };
+  const lastOpen = React.useRef({ children, title, extra, pager, record, footer, footerStart });
+  if (open) lastOpen.current = { children, title, extra, pager, record, footer, footerStart };
   const shown = lastOpen.current;
   const hasFooter = isRendered(shown.footer) || isRendered(shown.footerStart);
 
@@ -153,11 +151,7 @@ export function AppDrawer({
         data-testid={testId}
         style={{ width: size }}
         className={cn('app-drawer', className)}
-        finalFocus={onReturnFocus ? () => {
-          // The page behind is inert until the panel has let go of it.
-          requestAnimationFrame(onReturnFocus);
-          return false;
-        } : undefined}
+        finalFocus={() => shown.record === undefined || !returnToRecord(shown.record)}
         onKeyDown={(event) => {
           // A dialog or a menu opened from here is portalled out of the panel but still bubbles to it.
           if (!pager || event.defaultPrevented || event.nativeEvent.isComposing) return;

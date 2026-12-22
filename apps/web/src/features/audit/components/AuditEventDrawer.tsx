@@ -86,6 +86,7 @@ export const AuditEventDrawer: React.FC<AuditEventDrawerProps> = ({ event, pager
       widthKey="audit_event"
       title={event ? auditActionLabel(event.action, t) : t('common.details')}
       pager={pager}
+      record={event?.id}
       open={isOpen}
       onClose={onClose}
       footerStart={event && (targetId || requestId) ? (

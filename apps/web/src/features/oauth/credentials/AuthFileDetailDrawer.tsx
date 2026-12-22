@@ -103,7 +103,8 @@ interface AuthFileDetailDrawerProps {
   file: ManagementAuthFile | null;
   /** The credentials it can page through; a step asks about an unsaved draft as closing does. */
   pager?: RecordPager;
-  onReturnFocus?: () => void;
+  /** Its key in the list, which closing returns focus to. */
+  record?: React.Key;
   open: boolean;
   onClose: () => void;
   onSaved: (file?: ManagementAuthFile) => void;
@@ -218,7 +219,7 @@ function sameFormValues(left: FormValues, right: FormValues): boolean {
 export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   file,
   pager,
-  onReturnFocus,
+  record,
   open,
   onClose,
   onSaved,
@@ -820,7 +821,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       width="wide"
       open={open}
       pager={guardedPager}
-      onReturnFocus={onReturnFocus}
+      record={record}
       onClose={handleAttemptClose}
       // The configuration tab finishes with a save, so its footer is that save: it stays in reach
       // however far down the form an edit was made. The other tabs keep the credential's actions.

@@ -82,7 +82,6 @@ import { EmptyState } from '../../shared/components/common/EmptyState';
 import { ActionMenu } from '../../shared/components/common/ActionMenu';
 import { DepartureGuard } from '../../shared/components/common/DepartureGuard';
 import { recordPager } from '../../shared/components/common/DrawerPager';
-import { focusRecord } from '../../shared/keyboard/useRecordKeys';
 import { Pager } from '../../shared/components/common/Pager';
 import { DeferredMount } from '../../shared/components/common/DeferredMount';
 import { createRouteLoader } from '../../shared/utils/routeLoader';
@@ -599,10 +598,6 @@ export const OAuthManagementPage: React.FC = () => {
     setDrawerSection('overview');
     setSelectedIdentity({ key: record.key, name: record.fileName, authIndex: record.authIndex });
   }, [filesQuery.data, isRouteActive, isViewLoaded, pageSize, records, requestedCredential, searchParams, setSearchParams, visibleRecords]);
-  // The reader may have paged on from the credential they opened: the list takes up where they are.
-  const lastRecordKey = React.useRef<string>(undefined);
-  if (selectedRecord) lastRecordKey.current = selectedRecord.key;
-  const returnToRecord = React.useCallback(() => { focusRecord(lastRecordKey.current); }, []);
 
   const openConnectForRecord = (record: OAuthWorkspaceRecord) => {
     const providerId = record.authorizationProviderId;
@@ -1158,7 +1153,7 @@ export const OAuthManagementPage: React.FC = () => {
             <AuthFileDetailDrawer
               file={selectedRecord?.file ?? null}
               pager={credentialPager}
-              onReturnFocus={returnToRecord}
+              record={selectedRecord?.key}
               open={Boolean(selectedRecord)}
               onClose={() => setSelectedIdentity(undefined)}
               onSaved={() => {

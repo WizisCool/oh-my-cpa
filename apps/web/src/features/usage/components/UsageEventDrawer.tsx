@@ -328,6 +328,7 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
       widthKey="request_detail"
       title={t('events.details_title')}
       pager={pager}
+      record={recordId ?? undefined}
       width="wide"
       open={eventId != null}
       onClose={onClose}
