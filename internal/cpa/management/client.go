@@ -92,6 +92,7 @@ func (c *Client) DoJSON(ctx context.Context, method, endpoint string, output any
 type ResponseMeta struct {
 	StatusCode int
 	Header     http.Header
+	Duration   time.Duration
 }
 
 // DoJSONWithMeta is kept as a typed internal escape hatch for response metadata
@@ -214,11 +215,16 @@ func (c *Client) send(request *http.Request) (*http.Response, ResponseMeta, erro
 // must decode that answer rather than discard the successful catalog outcomes.
 func (c *Client) sendAccepting(request *http.Request, acceptedStatus int) (*http.Response, ResponseMeta, error) {
 	request.Header.Set("Authorization", "Bearer "+c.management)
+	start := time.Now()
 	response, err := c.httpClient.Do(request)
 	if err != nil {
 		return nil, ResponseMeta{}, fmt.Errorf("CPA request failed: %w", err)
 	}
-	meta := ResponseMeta{StatusCode: response.StatusCode, Header: response.Header.Clone()}
+	meta := ResponseMeta{
+		StatusCode: response.StatusCode,
+		Header:     response.Header.Clone(),
+		Duration:   time.Since(start),
+	}
 	if (response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices) || response.StatusCode == acceptedStatus {
 		return response, meta, nil
 	}
@@ -228,12 +234,8 @@ func (c *Client) sendAccepting(request *http.Request, acceptedStatus int) (*http
 	if httpErr.StatusCode == http.StatusUnauthorized || httpErr.StatusCode == http.StatusForbidden {
 		c.invalidateAllCredentialCache()
 	}
-	if IsMissingCapability(httpErr) && strings.Contains(request.URL.Path, managementV8Prefix+"/") {
-		// Refusal of a conditional If-None-Match probe (405/501) does not indicate
-		// that the v8 management tree disappeared; keep 404 eviction intact for rollback detection.
-		if request.Header.Get("If-None-Match") == "" || httpErr.StatusCode == http.StatusNotFound {
-			c.forgetManagementV8()
-		}
+	if shouldForgetManagementV8(request, httpErr) {
+		c.forgetManagementV8()
 	}
 	return nil, meta, httpErr
 }

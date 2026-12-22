@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -251,5 +253,305 @@ func TestNoManagementClientRequestsUseV0(t *testing.T) {
 		if !strings.Contains(path, " /v8/management/") {
 			t.Errorf("%s left the v8 tree", path)
 		}
+	}
+}
+
+func TestV8GateCoalescesConcurrentProbesAndPreservesKeyIsolation(t *testing.T) {
+	t.Parallel()
+	var (
+		probeStarted = make(chan struct{})
+		releaseProbe = make(chan struct{})
+		releaseOnce  sync.Once
+		once         sync.Once
+		validProbes  atomic.Int64
+		otherProbes  atomic.Int64
+	)
+	unblockProbe := func() { releaseOnce.Do(func() { close(releaseProbe) }) }
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/v8/management/config/config-version" {
+			http.NotFound(writer, request)
+			return
+		}
+		if request.Header.Get("Authorization") == "Bearer key-valid" {
+			validProbes.Add(1)
+			once.Do(func() { close(probeStarted) })
+			select {
+			case <-releaseProbe:
+			case <-request.Context().Done():
+				return
+			}
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte("8"))
+			return
+		}
+		otherProbes.Add(1)
+		writer.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(unblockProbe)
+
+	validClientA, err := NewClient(server.URL, "key-valid", 2*time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validClientB, err := NewClient(server.URL, "key-valid", 2*time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongClient, err := NewClient(server.URL, "key-wrong", 2*time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isolateManagementCache(t, validClientA)
+
+	// Start 6 concurrent probes sharing the same gateway + key, plus 1 caller
+	// that cancels mid-flight (must not cancel the shared probe for the rest).
+	cancelCtx, cancelWaiter := context.WithCancel(context.Background())
+	cancelErrCh := make(chan error, 1)
+	go func() {
+		_, err := validClientA.SupportsManagementV8(cancelCtx)
+		cancelErrCh <- err
+	}()
+	select {
+	case <-probeStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial v8 probe")
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 6)
+	for i := range 6 {
+		wg.Add(1)
+		c := validClientA
+		if i%2 == 1 {
+			c = validClientB
+		}
+		go func(client *Client) {
+			defer wg.Done()
+			ok, err := client.SupportsManagementV8(context.Background())
+			if err != nil {
+				errs <- err
+				return
+			}
+			if !ok {
+				errs <- errors.New("expected v8 support")
+			}
+		}(c)
+	}
+
+	// Wait deterministically until all 7 callers (1 cancelled + 6 coalesced) have
+	// joined the in-flight probe before cancelling the initiator or releasing CPA.
+	flightKey := validClientA.cacheScope() + "\x00" + strconv.FormatUint(validClientA.managementV8Gen(), 10)
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for {
+		apiSupportCache.flights.mu.Lock()
+		waiters := 0
+		if call := apiSupportCache.flights.calls[flightKey]; call != nil {
+			waiters = call.waiters
+		}
+		apiSupportCache.flights.mu.Unlock()
+		if waiters == 7 {
+			break
+		}
+		if time.Now().After(waitDeadline) {
+			t.Fatalf("timed out waiting for coalesced v8 probe waiters: got %d, want 7", waiters)
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Distinct management key must not share the valid key's in-flight probe.
+	otherDone := make(chan ManagementAPIStatus, 1)
+	go func() {
+		otherDone <- wrongClient.ManagementAPI(context.Background())
+	}()
+	select {
+	case status := <-otherDone:
+		if status != ManagementAPIUnknown {
+			t.Fatalf("wrong-key probe status = %s, want unknown", status)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("wrong-key probe blocked on valid-key in-flight probe")
+	}
+	if got := otherProbes.Load(); got != 1 {
+		t.Fatalf("wrong-key probe count = %d, want 1", got)
+	}
+
+	// Cancel the first waiter while the other 6 remain waiting.
+	cancelWaiter()
+	select {
+	case err := <-cancelErrCh:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled waiter err = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled waiter did not return")
+	}
+
+	unblockProbe()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("coalesced v8 probe failed: %v", err)
+	}
+	if got := validProbes.Load(); got != 1 {
+		t.Fatalf("valid-key config-version probes = %d, want 1", got)
+	}
+}
+
+func TestV8GateDoesNotEvictOnExpectedV8DomainNotFound(t *testing.T) {
+	t.Parallel()
+	var (
+		mu             sync.Mutex
+		configVerCalls int
+		dropV8Tree     bool
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		mu.Lock()
+		isDropped := dropV8Tree
+		if request.URL.Path == "/v8/management/config/config-version" {
+			configVerCalls++
+		}
+		mu.Unlock()
+		if isDropped {
+			http.NotFound(writer, request)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case request.URL.Path == "/v8/management/config/config-version":
+			_, _ = writer.Write([]byte("8"))
+		case strings.HasPrefix(request.URL.Path, "/v8/management/config/"):
+			// CPA v8 normal unset optional config path response.
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte(`{"error":"not_found"}`))
+		case request.URL.Path == "/v8/management/routing/session-affinity":
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte(`{"error":"auth not found"}`))
+		case request.URL.Path == "/v8/management/plugins":
+			_, _ = writer.Write([]byte(`{"plugins":[]}`))
+		case strings.HasPrefix(request.URL.Path, "/v8/management/plugins/"):
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte(`{"error":"plugin_not_found"}`))
+		case request.URL.Path == "/v8/management/observability/usage/queue":
+			_, _ = writer.Write([]byte(`[]`))
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := NewClient(server.URL, "management-secret", time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isolateManagementCache(t, client)
+
+	// Initial probe caches ManagementAPIV8.
+	if ok, err := client.SupportsManagementV8(context.Background()); err != nil || !ok {
+		t.Fatalf("SupportsManagementV8 = (%t, %v), want (true, nil)", ok, err)
+	}
+
+	// Expected v8 404 responses for unset config sections, unknown credentials,
+	// and unknown plugins must NOT evict the cached v8 probe.
+	for _, family := range ConfigKeyFamilies {
+		if entries, err := client.EditableConfigAPIKeys(context.Background(), family); err != nil || len(entries) != 0 {
+			t.Fatalf("EditableConfigAPIKeys(%s) = (%v, %v), want empty nil", family, entries, err)
+		}
+	}
+	if _, err := client.EditableOpenAICompatibility(context.Background()); err != nil {
+		t.Fatalf("EditableOpenAICompatibility failed: %v", err)
+	}
+	if _, err := client.OAuthModelAliases(context.Background()); err != nil {
+		t.Fatalf("OAuthModelAliases failed: %v", err)
+	}
+	if _, err := client.OAuthExcludedModels(context.Background()); err != nil {
+		t.Fatalf("OAuthExcludedModels failed: %v", err)
+	}
+	if _, err := client.OAuthRequestScopedErrors(context.Background()); err != nil {
+		t.Fatalf("OAuthRequestScopedErrors failed: %v", err)
+	}
+	if _, err := client.ReleaseSessionAffinity(context.Background(), SessionAffinityReleaseSelector{AuthIndex: "missing"}); !errors.Is(err, ErrSessionAffinityCredentialNotFound) {
+		t.Fatalf("ReleaseSessionAffinity err = %v, want ErrSessionAffinityCredentialNotFound", err)
+	}
+	if _, err := client.FetchPluginQuota(context.Background(), "missing-plugin", "idx-1"); !IsMissingCapability(err) {
+		t.Fatalf("FetchPluginQuota err = %v, want missing capability", err)
+	}
+	if _, _, err := client.UsageQueue(context.Background(), 1); err != nil {
+		t.Fatalf("UsageQueue failed: %v", err)
+	}
+	mu.Lock()
+	afterExpected404s := configVerCalls
+	mu.Unlock()
+	if afterExpected404s != 1 {
+		t.Fatalf("expected v8 domain 404s triggered re-probe: config-version calls = %d, want 1", afterExpected404s)
+	}
+
+	// Real rollback (plain 404 on a v8 route) MUST still evict and force a re-probe.
+	mu.Lock()
+	dropV8Tree = true
+	mu.Unlock()
+	if _, _, err := client.UsageQueue(context.Background(), 1); !IsMissingCapability(err) {
+		t.Fatalf("first call after v8 removal = %v, want missing capability", err)
+	}
+	if _, _, err := client.UsageQueue(context.Background(), 1); !errors.Is(err, ErrManagementDisabled) {
+		t.Fatalf("second call after v8 removal = %v, want ErrManagementDisabled", err)
+	}
+	mu.Lock()
+	afterRollback := configVerCalls
+	mu.Unlock()
+	if afterRollback != 2 {
+		t.Fatalf("expected rollback to trigger one re-probe: config-version calls = %d, want 2", afterRollback)
+	}
+}
+
+func TestV8GateConfigETagCheckExtendsSupportTTL(t *testing.T) {
+	t.Parallel()
+	const strongTag = `"1111111111111111111111111111111111111111111111111111111111111111"`
+	var configVerCalls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/v8/management/config/config-version" {
+			http.NotFound(writer, request)
+			return
+		}
+		configVerCalls.Add(1)
+		if request.Header.Get("If-None-Match") == strongTag {
+			writer.Header().Set("ETag", strongTag)
+			writer.WriteHeader(http.StatusNotModified)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		writer.Header().Set("ETag", strongTag)
+		_, _ = writer.Write([]byte("8"))
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := NewClient(server.URL, "management-secret", time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isolateManagementCache(t, client)
+
+	if ok, err := client.SupportsManagementV8(context.Background()); err != nil || !ok {
+		t.Fatalf("SupportsManagementV8 = (%t, %v), want (true, nil)", ok, err)
+	}
+	// Backdate cached expiry to near-expiry, then run ConfigETagCheck -> 304
+	// should slide expiresAt forward without issuing a separate probe.
+	nearExpiry := time.Now().Add(time.Second)
+	apiSupportCache.Lock()
+	apiSupportCache.entries[client.baseURL] = apiSupportEntry{status: ManagementAPIV8, expiresAt: nearExpiry}
+	apiSupportCache.Unlock()
+
+	res, err := client.ConfigETagCheck(context.Background(), strongTag)
+	if err != nil || !res.Reliable || res.Changed {
+		t.Fatalf("ConfigETagCheck = (%+v, %v), want reliable unchanged", res, err)
+	}
+	apiSupportCache.Lock()
+	extended := apiSupportCache.entries[client.baseURL].expiresAt
+	apiSupportCache.Unlock()
+	if !extended.After(nearExpiry.Add(time.Minute)) {
+		t.Fatalf("ConfigETagCheck 304 did not extend v8 TTL: before=%v after=%v", nearExpiry, extended)
+	}
+	if got := configVerCalls.Load(); got != 2 {
+		t.Fatalf("config-version calls = %d, want 2 (initial probe + conditional check)", got)
 	}
 }

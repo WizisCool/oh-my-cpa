@@ -181,7 +181,7 @@ func runtimeIdentityChanged(ctx context.Context, client *management.Client, prob
 		openAICompat = entries
 	})
 	wg.Go(func() {
-		resp, err := client.AuthFiles(ctx)
+		resp, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 		if err != nil {
 			recordErr(err)
 			return
@@ -1413,7 +1413,7 @@ func (h *Handler) loadUpstreamProjectedState(ctx context.Context) (projectedConf
 	})
 
 	wg.Go(func() {
-		filesResp, errFiles := client.AuthFiles(ctx)
+		filesResp, errFiles := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 		if errFiles != nil {
 			authFilesUnavailable = true
 			return

@@ -194,27 +194,27 @@ func (h *Handler) trendsQuota(writer http.ResponseWriter, request *http.Request)
 	writeJSON(writer, http.StatusOK, result)
 }
 
-func (h *Handler) trendsOAuthFiles(ctx context.Context) (map[string]management.AuthFile, []management.AuthFile, bool) {
+func (h *Handler) trendsOAuthFiles(ctx context.Context) (map[string]management.AuthFile, []management.AuthFile, int64, bool, bool) {
 	if h.cipher == nil {
-		return nil, nil, false
+		return nil, nil, 0, false, false
 	}
 	// Leave enough of the handler's deadline to read snapshots if CPA is offline.
 	liveCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	instance, err := h.repo.GetInstance(liveCtx, defaultInstanceID())
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, 0, false, false
 	}
 	client, err := h.clientForInstance(liveCtx, instance)
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, 0, false, false
 	}
-	response, err := client.AuthFiles(liveCtx)
+	authSnap, err := h.readCachedAuthFilesSnapshot(liveCtx, client)
 	if err != nil {
-		return nil, nil, false
+		return nil, nil, 0, false, false
 	}
-	files := make(map[string]management.AuthFile, len(response.Files))
-	for _, file := range response.Files {
+	files := make(map[string]management.AuthFile, len(authSnap.files))
+	for _, file := range authSnap.files {
 		index := strings.TrimSpace(file.AuthIndex)
 		if index == "" || file.Disabled || isAPIKeyAuthFile(file) {
 			continue
@@ -223,7 +223,7 @@ func (h *Handler) trendsOAuthFiles(ctx context.Context) (map[string]management.A
 			files[index] = file
 		}
 	}
-	return files, response.Files, true
+	return files, authSnap.files, authSnap.maxErrorEventID, authSnap.hasMaxErrorEvent, true
 }
 
 func trendsMatches(values []string, value string) bool {
@@ -293,8 +293,7 @@ func trendsQuotaAccount(file management.AuthFile, archived repository.ArchivedCr
 
 func (h *Handler) readTrendsQuota(ctx context.Context, providers, indexes []string, nowMS int64) (TrendsQuotaResponseDTO, error) {
 	result := TrendsQuotaResponseDTO{AsOfMS: nowMS, Items: []TrendsQuotaCredentialDTO{}}
-	snapshotMaxEventID, hasSnapshotWatermark := h.latestErrorEventID(ctx)
-	files, liveFiles, isLive := h.trendsOAuthFiles(ctx)
+	files, liveFiles, snapshotMaxEventID, hasSnapshotWatermark, isLive := h.trendsOAuthFiles(ctx)
 	var authIndexes []string
 	if isLive {
 		for index := range files {

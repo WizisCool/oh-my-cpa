@@ -92,7 +92,7 @@ func (s *Service) authFile(ctx context.Context, target CredentialTarget) (manage
 	if err != nil {
 		return management.AuthFile{}, err
 	}
-	files, err := client.AuthFiles(ctx)
+	files, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		return management.AuthFile{}, err
 	}
@@ -115,7 +115,7 @@ func (s *Service) credentialPreview(ctx context.Context, target CredentialTarget
 }
 
 func resolveAuthFileForStatus(ctx context.Context, client *management.Client, target CredentialTarget, isExact bool) (management.AuthFile, error) {
-	files, err := client.AuthFiles(ctx)
+	files, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		return management.AuthFile{}, err
 	}
@@ -391,7 +391,7 @@ func (s *Service) registerOAuth(registry *capability.Registry) error {
 		if err != nil {
 			return Done{}, errors.New("operation_outcome_unknown")
 		}
-		remaining, err := client.AuthFiles(ctx)
+		remaining, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 		if err != nil {
 			return Done{}, errors.New("operation_outcome_unknown")
 		}

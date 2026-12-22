@@ -235,7 +235,7 @@ func (h *Handler) loadManagementAuthFiles(
 		// inspect live CPA inventory rather than the short-lived list cache or a
 		// stale coordinator snapshot.
 		var resp management.AuthFilesResponse
-		resp, err = client.AuthFiles(ctx)
+		resp, err = client.AuthFiles(management.WithFreshAuthFiles(ctx))
 		if err == nil {
 			files = resp.Files
 		}
@@ -631,7 +631,7 @@ func (h *Handler) readManagementAuthFileSafeFields(ctx context.Context, client *
 }
 
 func findManagementAuthFileFromClient(ctx context.Context, client *management.Client, name, authIndex string) (management.AuthFile, error) {
-	files, err := client.AuthFiles(ctx)
+	files, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		return management.AuthFile{}, err
 	}

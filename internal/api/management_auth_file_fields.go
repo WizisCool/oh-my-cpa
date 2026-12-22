@@ -35,7 +35,7 @@ var errAuthFileIdentityStale = errors.New("auth file changed; reload and try aga
 // mismatch afterwards.
 func (h *Handler) applyManagementAuthFileFields(ctx context.Context, client *management.Client, name, authIndex string, fields map[string]any) (map[string]any, error) {
 	if strings.TrimSpace(authIndex) != "" || hasVertexOpenAPIField(fields) || hasCredentialScopedPolicyField(fields) {
-		current, err := client.AuthFiles(ctx)
+		current, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 		if err != nil {
 			return nil, err
 		}
@@ -64,7 +64,7 @@ func (h *Handler) applyManagementAuthFileFields(ctx context.Context, client *man
 			return nil, errAuthFileFieldsNotVerified
 		}
 	}
-	files, err := client.AuthFiles(ctx)
+	files, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		return nil, errAuthFileFieldsNotVerified
 	}

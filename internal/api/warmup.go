@@ -1072,9 +1072,34 @@ func (h *Handler) executeTaskRun(
 	}
 	task = *current
 
+	// Catalog display and idle scheduler rounds share the short-TTL read cache,
+	// but actual manual or scheduled dispatch verifies live CPA credential state
+	// so a credential enabled directly on CPA never consumes its slot as disabled.
+	if client != nil && h.readCacheTTL(1500*time.Millisecond) > 0 {
+		liveResp, liveErr := client.AuthFiles(management.WithFreshAuthFiles(ctx))
+		if liveErr != nil {
+			if source != "manual" {
+				return warmup.Run{}, fmt.Errorf("%w: %w", errWarmupPreDispatchRefused, liveErr)
+			}
+		} else {
+			liveByIndex := make(map[string]management.AuthFile, len(liveResp.Files))
+			for _, f := range liveResp.Files {
+				idx := strings.TrimSpace(f.AuthIndex)
+				if idx == "" || f.RuntimeOnly {
+					continue
+				}
+				liveByIndex[idx] = f
+			}
+			filesByIndex = liveByIndex
+		}
+	}
+
 	started := h.now().UTC()
 	account := findCatalogAccount(catalog, task)
 	file := warmupTaskFile(task, account, filesByIndex)
+	if account != nil && file != nil && (account.Disabled != (file.Disabled || file.Unavailable) || account.Name != firstNonEmpty(strings.TrimSpace(file.Name), strings.TrimSpace(file.AuthIndex))) {
+		account = nil
+	}
 	if source != "manual" && !isWindowWarmupEligibleTask(task, account, filesByIndex) {
 		return warmup.Run{}, errWarmupPreDispatchRefused
 	}
@@ -1522,7 +1547,7 @@ func (h *Handler) warmupCatalogForTasks(ctx context.Context, client *management.
 	if client == nil {
 		return catalog, filesByIndex
 	}
-	filesResp, err := client.AuthFiles(ctx)
+	rawFiles, err := h.readCachedAuthFiles(ctx, client)
 	if err != nil {
 		return catalog, filesByIndex
 	}
@@ -1557,9 +1582,9 @@ func (h *Handler) warmupCatalogForTasks(ctx context.Context, client *management.
 		idx      string
 		provider string
 	}
-	targets := make([]catalogTarget, 0, len(filesResp.Files))
-	authIndices := make([]string, 0, len(filesResp.Files))
-	for _, file := range filesResp.Files {
+	targets := make([]catalogTarget, 0, len(rawFiles))
+	authIndices := make([]string, 0, len(rawFiles))
+	for _, file := range rawFiles {
 		idx := strings.TrimSpace(file.AuthIndex)
 		if idx == "" || file.RuntimeOnly {
 			continue
@@ -1597,7 +1622,7 @@ func (h *Handler) warmupCatalogForTasks(ctx context.Context, client *management.
 		workerCount := min(4, len(targets))
 		if workerCount <= 1 {
 			for i, target := range targets {
-				accounts[i] = h.buildWarmupCatalogAccount(ctx, client, target.provider, target.file, filesResp.Files, snapshots)
+				accounts[i] = h.buildWarmupCatalogAccount(ctx, client, target.provider, target.file, rawFiles, snapshots)
 			}
 		} else {
 			jobs := make(chan int, len(targets))
@@ -1612,7 +1637,7 @@ func (h *Handler) warmupCatalogForTasks(ctx context.Context, client *management.
 					defer wg.Done()
 					for i := range jobs {
 						target := targets[i]
-						accounts[i] = h.buildWarmupCatalogAccount(ctx, client, target.provider, target.file, filesResp.Files, snapshots)
+						accounts[i] = h.buildWarmupCatalogAccount(ctx, client, target.provider, target.file, rawFiles, snapshots)
 					}
 				}()
 			}

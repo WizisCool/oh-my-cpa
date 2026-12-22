@@ -34,7 +34,7 @@ func (s *Service) recoveryAuthFile(ctx context.Context, target CredentialTarget)
 	if err != nil {
 		return management.AuthFile{}, err
 	}
-	files, err := client.AuthFiles(ctx)
+	files, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		return management.AuthFile{}, err
 	}
@@ -137,7 +137,7 @@ func (s *Service) VerifyCredential(ctx context.Context, target CredentialTarget,
 // returning confirmed=false prevents clearing sibling evidence or refreshing a
 // replacement credential's quota under the old index.
 func (s *Service) verifyReadbackAuthFile(ctx context.Context, client *management.Client, target management.AuthFile) (management.AuthFile, bool, error) {
-	files, err := client.AuthFiles(ctx)
+	files, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		return management.AuthFile{}, false, err
 	}

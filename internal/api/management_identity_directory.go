@@ -640,7 +640,7 @@ func (h *Handler) snapshotAuthFilesBeforeDelete(ctx context.Context, client *man
 	if h == nil || h.repo == nil || h.cfg.IsDemoMode || client == nil {
 		return nil
 	}
-	files, err := client.AuthFiles(ctx)
+	files, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		return err
 	}
@@ -728,7 +728,7 @@ func (h *Handler) getIdentityDirectory(writer http.ResponseWriter, request *http
 		if h.repo != nil {
 			metaRev = h.repo.AnalyticsMetaRevision()
 		}
-		key := h.readCacheStateKey(metaRev, h.readCaches.prefGen.Load(), h.readCaches.pluginGen.Load())
+		key := h.readCacheStateKey(metaRev, h.readCaches.authFilesGen.Load(), h.readCaches.prefGen.Load(), h.readCaches.pluginGen.Load())
 		if resp, err := h.readCaches.identityDir.GetOrLoad(ctx, key, h.readCacheTTL(2*time.Second), h.computeIdentityDirectory); err == nil {
 			writeJSON(writer, http.StatusOK, resp)
 			return

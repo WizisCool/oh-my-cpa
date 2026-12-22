@@ -945,6 +945,10 @@ func (c *Client) sendPluginHost(ctx context.Context, method, cleanedPath, rawQue
 	// The client never follows a redirect, so one a plugin issues is passed on as its
 	// answer to the browser rather than somewhere this process goes.
 	response, err := c.httpClient.Do(request)
+	if authentication == pluginHostManagementAuth && method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions {
+		// Plugin management mutations can create, remove, or modify credentials on CPA.
+		c.invalidateAuthFilesCache()
+	}
 	if err != nil {
 		return PluginHostResponse{}, fmt.Errorf("CPA request failed: %w", err)
 	}

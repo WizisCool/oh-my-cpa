@@ -12,7 +12,7 @@ import (
 )
 
 func (h *Handler) clearQuotaCooldown(ctx context.Context, client *management.Client, authIndex string, action string, audit providerAudit) (map[string]any, error) {
-	filesResp, err := client.AuthFiles(ctx)
+	filesResp, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +56,7 @@ const (
 )
 
 func (h *Handler) redeemQuotaCredit(ctx context.Context, client *management.Client, authIndex string, creditID string, audit providerAudit) (map[string]any, error) {
-	filesResp, err := client.AuthFiles(ctx)
+	filesResp, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		return nil, err
 	}

@@ -22,13 +22,53 @@ func (c *Client) AuthFiles(ctx context.Context) (AuthFilesResponse, error) {
 	return response, err
 }
 
-func (c *Client) AuthFilesWithMeta(ctx context.Context) (AuthFilesResponse, ResponseMeta, error) {
+func (c *Client) fetchAuthFilesWithMeta(ctx context.Context) (AuthFilesResponse, ResponseMeta, error) {
+	start := time.Now()
 	var response AuthFilesResponse
 	meta, err := c.DoJSONWithMeta(ctx, http.MethodGet, "/credentials", &response)
+	meta.Duration = time.Since(start)
 	if err != nil {
 		return AuthFilesResponse{}, meta, safeCredentialError(err)
 	}
 	return response, meta, nil
+}
+
+// AuthFilesWithMeta reads CPA's /v8/management/credentials list and response
+// metadata. Concurrent callers sharing the same gateway URL, management key,
+// and mutation generation coalesce onto one in-flight request (returning deep
+// clones so callers stay isolated), unless ctx carries WithFreshAuthFiles.
+func (c *Client) AuthFilesWithMeta(ctx context.Context) (AuthFilesResponse, ResponseMeta, error) {
+	resp, meta, _, err := c.AuthFilesWithMetaShared(ctx)
+	return resp, meta, err
+}
+
+// AuthFilesWithMetaShared behaves like AuthFilesWithMeta and additionally
+// reports whether this call joined an already-running in-flight request
+// started before this call began.
+func (c *Client) AuthFilesWithMetaShared(ctx context.Context) (AuthFilesResponse, ResponseMeta, bool, error) {
+	if c == nil || isFreshAuthFilesRequested(ctx) {
+		resp, meta, err := c.fetchAuthFilesWithMeta(ctx)
+		return resp, meta, false, err
+	}
+	scope := c.cacheScope()
+	gw, gen := c.credentialCache().gatewayAndAuthFilesGen(scope)
+	if gw == nil {
+		resp, meta, err := c.fetchAuthFilesWithMeta(ctx)
+		return resp, meta, false, err
+	}
+
+	flightKey := strconv.FormatUint(gen, 10)
+	res, shared, err := gw.authFilesFlight.DoShared(ctx, flightKey, func(callCtx context.Context) (authFilesFetchResult, error) {
+		resp, meta, fetchErr := c.fetchAuthFilesWithMeta(callCtx)
+		if fetchErr != nil {
+			return authFilesFetchResult{meta: meta}, fetchErr
+		}
+		return authFilesFetchResult{response: resp, meta: meta}, nil
+	})
+	if err != nil {
+		return AuthFilesResponse{}, cloneResponseMeta(res.meta), shared, err
+	}
+	return AuthFilesResponse{Files: CloneAuthFiles(res.response.Files)}, cloneResponseMeta(res.meta), shared, nil
 }
 
 func (c *Client) ResetQuota(ctx context.Context, authIndex string) error {
@@ -37,7 +77,14 @@ func (c *Client) ResetQuota(ctx context.Context, authIndex string) error {
 		return errors.New("auth_index is required")
 	}
 	payload := map[string]string{"auth_index": authIndex}
-	return c.doJSONBody(ctx, http.MethodPost, "/routing/cooldown/reset", payload, nil)
+	if err := c.doJSONBody(ctx, http.MethodPost, "/routing/cooldown/reset", payload, nil); err != nil {
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateAuthFilesCache()
+		}
+		return err
+	}
+	c.invalidateAuthFilesCache()
+	return nil
 }
 
 // PatchAuthFileStatus changes only the disabled state of a named auth file.

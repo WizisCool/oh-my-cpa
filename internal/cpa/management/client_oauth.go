@@ -182,7 +182,14 @@ func (c *Client) BindSIWC(ctx context.Context, name string) (OAuthAuthURLRespons
 // SubmitSIWCCallback preserves CPA's conflicts instead of reconciling them as
 // ordinary login's automatic-loopback callback race.
 func (c *Client) SubmitSIWCCallback(ctx context.Context, redirectURL string) error {
-	return c.doJSONBody(ctx, http.MethodPost, "/oauth/callback", map[string]string{"provider": "codex", "redirect_url": redirectURL}, nil)
+	if err := c.doJSONBody(ctx, http.MethodPost, "/oauth/callback", map[string]string{"provider": "codex", "redirect_url": redirectURL}, nil); err != nil {
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateAuthFilesCache()
+		}
+		return err
+	}
+	c.invalidateAuthFilesCache()
+	return nil
 }
 
 type OAuthStatusResponse struct {
@@ -200,6 +207,9 @@ func (c *Client) OAuthStatus(ctx context.Context, sessionID string) (OAuthStatus
 	}
 	if err := c.DoJSON(ctx, http.MethodGet, endpoint, &response); err != nil {
 		return OAuthStatusResponse{}, safeCredentialError(err)
+	}
+	if isOAuthCompletedStatus(response.Status) {
+		c.invalidateAuthFilesCache()
 	}
 	return response, nil
 }
@@ -250,8 +260,12 @@ func (c *Client) OAuthCallbackRedirect(ctx context.Context, provider, redirectUR
 				}
 			}
 		}
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateAuthFilesCache()
+		}
 		return OAuthCallbackResult{}, safeCredentialError(err)
 	}
+	c.invalidateAuthFilesCache()
 	return OAuthCallbackResult{}, nil
 }
 

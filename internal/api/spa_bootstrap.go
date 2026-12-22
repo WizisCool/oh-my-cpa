@@ -214,7 +214,7 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 			)
 			if h.readCaches != nil {
 				metaRev := h.repo.AnalyticsMetaRevision()
-				key := h.readCacheStateKey(metaRev, h.readCaches.prefGen.Load(), h.readCaches.pluginGen.Load())
+				key := h.readCacheStateKey(metaRev, h.readCaches.authFilesGen.Load(), h.readCaches.prefGen.Load(), h.readCaches.pluginGen.Load())
 				resp, err = h.readCaches.identityDir.GetOrLoad(ctx, key, h.readCacheTTL(2*time.Second), h.computeIdentityDirectory)
 			} else {
 				resp, err = h.computeIdentityDirectory(ctx)
