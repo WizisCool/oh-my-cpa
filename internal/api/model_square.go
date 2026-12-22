@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,72 +74,63 @@ func (h *Handler) notifyModelCatalogChanged() {
 	h.requestModelSquareProvenanceRefresh()
 }
 
-// disabledModelSquareProviders names the connections that are switched off right now. The
-// published sweep trails a switch by its debounce and cooldown, while the coordinator holds the
-// new state as soon as the write is accepted.
-func (h *Handler) disabledModelSquareProviders(ctx context.Context) map[string]string {
+// modelSquareConnectionKey names a connection by what CPA knows it by. An id is a place in CPA's
+// configuration, which a neighbour moves into when an earlier connection is deleted, so it names
+// only a connection that has nothing else to go by.
+func modelSquareConnectionKey(id, family, knownBy, prefix string) string {
+	if knownBy == "" {
+		return id
+	}
+	return strings.Join([]string{family, knownBy, prefix}, "\x00")
+}
+
+// switchedOffModelSquareConnections names the connections that are off right now. The published
+// sweep trails a switch by its debounce and cooldown, while the coordinator holds the new state as
+// soon as the write is accepted. It is only read here, never loaded: a page request must not wait
+// for the gateway's whole configuration, and a sweep follows whatever made the coordinator reload.
+func (h *Handler) switchedOffModelSquareConnections() map[string]bool {
 	if h.stateCoord == nil {
 		return nil
 	}
-	envelope, err := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) (map[string]string, error) {
-		return disabledProviderIDs(state), nil
+	envelope, isLoaded, err := statecoord.PeekTyped(h.stateCoord, func(state projectedConfigState, _ uint64) (map[string]bool, error) {
+		return switchedOffConnections(state), nil
 	})
-	if err != nil {
+	if err != nil || !isLoaded {
 		return nil
 	}
 	return envelope.Data
 }
 
-// disabledProviderIDs spells each connection the way the provenance sweep does, with what else it
-// is known by. An OAuth family is one connection however many accounts it has, so it is off only
-// when every account is.
-func disabledProviderIDs(state projectedConfigState) map[string]string {
-	disabled := map[string]string{}
+// switchedOffConnections spells each connection the way the provenance sweep does. What shares a
+// key, such as the accounts of one OAuth family, is one connection there, so it is off only when
+// all of it is.
+func switchedOffConnections(state projectedConfigState) map[string]bool {
+	isOff := map[string]bool{}
+	note := func(key string, isDisabled bool) {
+		isRestOff, isKnown := isOff[key]
+		isOff[key] = isDisabled && (isRestOff || !isKnown)
+	}
 	for family, entries := range state.ConfigFamilies {
 		for index, entry := range entries {
-			if management.IsExcludedAll(entry.ExcludedModels) {
-				disabled[fmt.Sprintf("%s-%d", family, index)] = entry.AuthIndex
-			}
+			note(modelSquareConnectionKey(fmt.Sprintf("%s-%d", family, index), string(family), entry.AuthIndex, entry.Prefix), management.IsExcludedAll(entry.ExcludedModels))
 		}
 	}
 	for index, entry := range state.OpenAICompat {
-		if entry.Disabled {
-			disabled[fmt.Sprintf("openai-compat-%d", index)] = entry.Name
+		note(modelSquareConnectionKey(fmt.Sprintf("openai-compat-%d", index), openAICompatibilityFamily, entry.Name, entry.Prefix), entry.Disabled)
+	}
+	if !state.AuthFilesUnavailable {
+		for _, file := range state.AuthFiles {
+			note("oauth:"+management.ModelAliasFamily(file), file.Disabled)
 		}
 	}
-	if state.AuthFilesUnavailable {
-		return disabled
-	}
-	enabledFamilies := map[string]bool{}
-	for _, file := range state.AuthFiles {
-		family := management.ModelAliasFamily(file)
-		enabledFamilies[family] = enabledFamilies[family] || !file.Disabled
-	}
-	for family, isEnabled := range enabledFamilies {
-		if !isEnabled {
-			disabled["oauth:"+family] = family
-		}
-	}
-	return disabled
-}
-
-// isDisabledModelSquareProvider matches a swept connection with the live ones. An id is a place in
-// CPA's configuration, which a neighbour moves into when an earlier connection is deleted, so the
-// one now standing there has to be known by the same auth index or name where both sides give one.
-func isDisabledModelSquareProvider(provider operations.ModelSquareProvider, disabled map[string]string) bool {
-	live, isDisabled := disabled[provider.ID]
-	swept := provider.AuthIndex
-	if swept == "" {
-		swept = provider.Name
-	}
-	return isDisabled && (live == "" || swept == "" || live == swept)
+	return isOff
 }
 
 // cachedModelSquareProvenance gives callers their own slices for filtering and branding, less the
 // routes of connections that have been switched off since the sweep. A provider left without a
 // route is dropped with them once the advertised models are matched.
-func (h *Handler) cachedModelSquareProvenance(ctx context.Context, baseURL string) operations.ModelSquareDirectory {
-	disabled := h.disabledModelSquareProviders(ctx)
+func (h *Handler) cachedModelSquareProvenance(baseURL string) operations.ModelSquareDirectory {
+	switchedOff := h.switchedOffModelSquareConnections()
 	h.modelSquare.mu.RLock()
 	defer h.modelSquare.mu.RUnlock()
 	if h.modelSquare.baseURL != baseURL {
@@ -148,7 +140,11 @@ func (h *Handler) cachedModelSquareProvenance(ctx context.Context, baseURL strin
 	directory.Providers = append([]operations.ModelSquareProvider{}, directory.Providers...)
 	isOff := map[string]bool{}
 	for _, provider := range directory.Providers {
-		isOff[provider.ID] = isDisabledModelSquareProvider(provider, disabled)
+		knownBy := provider.AuthIndex
+		if provider.Family == openAICompatibilityFamily {
+			knownBy = provider.Name
+		}
+		isOff[provider.ID] = switchedOff[modelSquareConnectionKey(provider.ID, provider.Family, knownBy, provider.Prefix)]
 	}
 	routes := make([]operations.ModelSquareRoute, 0, len(directory.Routes))
 	for _, route := range directory.Routes {

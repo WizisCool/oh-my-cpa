@@ -487,13 +487,15 @@ func TestModelSquareHidesConnectionsSwitchedOffSinceTheSweep(t *testing.T) {
 		case "/v8/management/config":
 			io.WriteString(writer, `{"access":{"api-keys":["directory-switch-off-fixture"]}}`)
 		case "/v1/models":
-			io.WriteString(writer, `{"data":[{"id":"shared-model"}]}`)
+			io.WriteString(writer, `{"data":[{"id":"shared-model"},{"id":"team/shared-model"}]}`)
 		case "/v8/management/credentials":
 			io.WriteString(writer, `{"files":[{"name":"one.json","provider":"grok","models":[{"id":"shared-model"}]},{"name":"two.json","provider":"grok","models":[{"id":"shared-model"}]}]}`)
 		case "/v8/management/config/api-keys/openai-compatibility":
 			io.WriteString(writer, `[{"name":"first","base-url":"https://first.example.test/v1","models":[{"name":"shared-model"}]},{"name":"second","base-url":"https://second.example.test/v1","models":[{"name":"shared-model"}]}]`)
 		case "/v8/management/config/api-keys/claude":
 			io.WriteString(writer, `[{"name":"native","keys":[{"api-key":"native-fixture","auth_index":"native-key"}],"models":[{"name":"shared-model"}]}]`)
+		case "/v8/management/config/api-keys/gemini":
+			io.WriteString(writer, `[{"name":"gone","keys":[{"api-key":"gone-fixture","auth_index":"gone-key"}],"models":[{"name":"shared-model"}]},{"name":"plain","keys":[{"api-key":"twin-fixture","auth_index":"twin-key"}],"models":[{"name":"shared-model"}]},{"name":"team","prefix":"team","keys":[{"api-key":"twin-fixture","auth_index":"twin-key"}],"models":[{"name":"shared-model"}]}]`)
 		default:
 			if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
 				io.WriteString(writer, `[]`)
@@ -508,19 +510,22 @@ func TestModelSquareHidesConnectionsSwitchedOffSinceTheSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := projectedConfigState{
-		ConfigFamilies: map[management.ConfigKeyFamily][]management.ConfigAPIKey{"claude": {{AuthIndex: "native-key"}}},
-		OpenAICompat:   []management.OpenAICompatibility{{Name: "first"}, {Name: "second"}},
-		AuthFiles:      []management.AuthFile{{Name: "one.json", Provider: "grok"}, {Name: "two.json", Provider: "grok"}},
+		ConfigFamilies: map[management.ConfigKeyFamily][]management.ConfigAPIKey{
+			"claude": {{AuthIndex: "native-key"}},
+			"gemini": {{AuthIndex: "gone-key"}, {AuthIndex: "twin-key"}, {AuthIndex: "twin-key", Prefix: "team"}},
+		},
+		OpenAICompat: []management.OpenAICompatibility{{Name: "first"}, {Name: "second"}},
+		AuthFiles:    []management.AuthFile{{Name: "one.json", Provider: "grok"}, {Name: "two.json", Provider: "grok"}},
 	}
+	loads := 0
 	coord := statecoord.New(statecoord.Options[projectedConfigState]{
-		Load:  func(context.Context) (projectedConfigState, error) { return live, nil },
+		Load:  func(context.Context) (projectedConfigState, error) { loads++; return live, nil },
 		Clone: cloneProjectedConfigState,
 	})
 	t.Cleanup(func() { _ = coord.Close(context.Background()) })
 	fixture.handler.stateCoord = coord
-	serving := func() []string {
+	listed := func() []string {
 		t.Helper()
-		coord.Invalidate()
 		_, body := getJSON(t, fixture.client, fixture.baseURL+"/omc/api/v1/management/model-square")
 		var directory operations.ModelSquareDirectory
 		if err := json.Unmarshal(body, &directory); err != nil {
@@ -532,24 +537,42 @@ func TestModelSquareHidesConnectionsSwitchedOffSinceTheSweep(t *testing.T) {
 		}
 		return ids
 	}
-	if got := serving(); !slices.Equal(got, []string{"claude-0", "oauth:grok", "openai-compat-0", "openai-compat-1"}) {
+	serving := func() []string {
+		t.Helper()
+		coord.Invalidate()
+		if err := coord.Bootstrap(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return listed()
+	}
+	keys := []string{"gemini-0", "gemini-1", "gemini-2"}
+	if got := serving(); !slices.Equal(got, append([]string{"claude-0"}, append(keys, "oauth:grok", "openai-compat-0", "openai-compat-1")...)) {
 		t.Fatalf("enabled connections = %v", got)
 	}
 	live.ConfigFamilies["claude"][0].ExcludedModels = []string{"*"}
 	live.OpenAICompat[1].Disabled = true
 	live.AuthFiles[0].Disabled = true
-	if got := serving(); !slices.Equal(got, []string{"oauth:grok", "openai-compat-0"}) {
+	if got := serving(); !slices.Equal(got, append(slices.Clone(keys), "oauth:grok", "openai-compat-0")) {
 		t.Fatalf("after switching off a key, a relay and one of two accounts = %v", got)
 	}
 	live.AuthFiles[1].Disabled = true
-	if got := serving(); !slices.Equal(got, []string{"openai-compat-0"}) {
+	if got := serving(); !slices.Equal(got, append(slices.Clone(keys), "openai-compat-0")) {
 		t.Fatalf("after switching off the last account = %v", got)
 	}
-	// Deleting an earlier connection moves its neighbours up a place while the sweep still counts it.
+	// Deleting the first connection of a list moves its neighbours up a place while the sweep still
+	// counts it. The one now off is known by its own key and prefix, not by where it stands or by the
+	// key it shares with a sibling.
 	live.OpenAICompat = []management.OpenAICompatibility{{Name: "second"}, {Name: "third", Disabled: true}}
 	live.ConfigFamilies["claude"][0].AuthIndex = "another-key"
-	if got := serving(); !slices.Equal(got, []string{"claude-0", "openai-compat-0", "openai-compat-1"}) {
-		t.Fatalf("a connection took the state of the one now standing in its place: %v", got)
+	live.ConfigFamilies["gemini"] = []management.ConfigAPIKey{{AuthIndex: "twin-key"}, {AuthIndex: "twin-key", Prefix: "team", ExcludedModels: []string{"*"}}}
+	if got := serving(); !slices.Equal(got, []string{"claude-0", "gemini-0", "gemini-1", "openai-compat-0", "openai-compat-1"}) {
+		t.Fatalf("after connections moved up a place = %v", got)
+	}
+	// A structural write leaves the coordinator unread, and a page never waits for it to read CPA again.
+	coord.Invalidate()
+	before := loads
+	if got := listed(); len(got) != 7 || loads != before {
+		t.Fatalf("a page request read the configuration (%d loads) or lost the sweep: %v", loads-before, got)
 	}
 }
 

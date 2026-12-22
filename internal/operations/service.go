@@ -34,7 +34,7 @@ type Service struct {
 
 	// ModelSquareProvenance reads the background cache for the current gateway, without the
 	// connections that are switched off.
-	ModelSquareProvenance func(context.Context, string) ModelSquareDirectory
+	ModelSquareProvenance func(string) ModelSquareDirectory
 
 	// Existing normalized projections remain shared while HTTP adapters are narrowed.
 	SaveProvider               func(context.Context, ProviderMutation, string, string) (ProviderMutationResult, error)
