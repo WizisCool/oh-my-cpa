@@ -76,6 +76,24 @@ function rtlLanguageForTest(id: Lang, registry: readonly LanguageOption[] = LANG
 }
 
 describe('effective reading direction', () => {
+  it.each(LANGUAGES.flatMap(language => (['ltr', 'rtl'] as const).map(direction => ({ language, direction }))))(
+    'loads $language.id with a $direction override without changing the reading language',
+    async ({ language, direction }) => {
+      localStorage.removeItem('omc-lang');
+      localStorage.setItem(DIRECTION_STORAGE_KEY, JSON.stringify({ [language.id]: direction }));
+      window.__OMCPA_CONFIG__ = { defaultLanguage: language.id };
+      function CompatibilityProbe() {
+        const { lang } = useI18n();
+        return <output aria-label="Language and direction">{lang}:{useDirection()}</output>;
+      }
+      render(<I18nProvider><ConsoleDirectionProvider><CompatibilityProbe /></ConsoleDirectionProvider></I18nProvider>);
+      await waitFor(() => expect(screen.getByLabelText('Language and direction').textContent).toBe(`${language.id}:${direction}`));
+      expect(document.documentElement.lang).toBe(language.locale);
+      expect(document.documentElement.dir).toBe(direction);
+      expect(localStorage.getItem('omc-lang')).toBeNull();
+    },
+  );
+
   it('changes the real setting immediately, preserves focus and drafts, and remembers each language independently', async () => {
     function PreferenceProbe() {
       const { lang, setLang, setDirection } = useI18n();
