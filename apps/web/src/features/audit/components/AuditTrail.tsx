@@ -112,6 +112,7 @@ const AuditPhoneEntry: React.FC<AuditPhoneEntryProps> = ({ event, isOpen, onOpen
     <li>
       <button
         type="button"
+        data-record={event.id}
         className={cn(styles['phone-entry'], isOpen && styles['phone-entry-open'])}
         onClick={() => onOpen(event)}
         aria-label={`${t('common.details')}: ${action}`}

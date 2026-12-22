@@ -120,6 +120,24 @@ describe('CommandLauncher', () => {
     await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Search and commands' })).toBeNull());
   });
 
+  it('answers to English names in any language, and hands focus back after a command that acts in place', async () => {
+    window.localStorage.setItem('omc-lang', 'zh');
+    installOmcApi();
+    const onRefresh = vi.fn();
+    renderWithOmc(<ThemeProvider><button type="button">before</button><CommandLauncher navGroups={navGroups} isGatewayReady onNavigate={vi.fn()} onRefresh={onRefresh} /></ThemeProvider>);
+    const before = screen.getByRole('button', { name: 'before' });
+    act(() => before.focus());
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const field = await screen.findByRole('combobox');
+    fireEvent.change(field, { target: { value: 'request records' } });
+    await waitFor(() => expect(screen.getAllByRole('option')[0].textContent).toContain('请求记录'));
+
+    fireEvent.change(field, { target: { value: 'refresh' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(onRefresh).toHaveBeenCalledOnce();
+    await waitFor(() => expect(document.activeElement).toBe(before));
+  });
+
   it('offers nothing that needs the gateway while CPA cannot be managed', async () => {
     installOmcApi();
     renderWithOmc(<ThemeProvider><CommandLauncher navGroups={navGroups} isGatewayReady={false} onNavigate={vi.fn()} onRefresh={vi.fn()} /></ThemeProvider>);

@@ -7,6 +7,7 @@ import { useIsNarrowViewport } from '../../shared/hooks/useIsNarrowViewport';
 import { useT } from '../../shared/i18n';
 import { hasOpenOverlay, useShortcut } from '../../shared/keyboard/shortcuts';
 import { useRecordKeys } from '../../shared/keyboard/useRecordKeys';
+import { suppressChunkReload } from '../../shared/utils/chunkRecovery';
 import { createRouteLoader } from '../../shared/utils/routeLoader';
 import type { CommandPaletteProps } from './CommandPalette';
 import styles from './CommandPalette.module.css';
@@ -45,7 +46,9 @@ export function CommandLauncher(props: Omit<CommandPaletteProps, 'isOpen' | 'onC
     if (focusPageSearch()) event.preventDefault();
   });
   useRecordKeys();
-  const warm = () => { void loadPalette(); };
+  // Reaching for the button is not yet asking for the palette, so a chunk that fails to arrive here
+  // must not reload the page, as it may once the palette is opened.
+  const warm = () => { void suppressChunkReload(loadPalette).catch(() => undefined); };
 
   return (
     <>

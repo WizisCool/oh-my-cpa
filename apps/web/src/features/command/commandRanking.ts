@@ -14,6 +14,8 @@ export interface Command {
   icon?: React.ReactNode;
   /** Words it also answers to that are not printed: an address, an English name. */
   keywords?: string;
+  /** Acts where the reader is, so focus goes back there; any other command moves them on. */
+  isInPlace?: boolean;
   run: () => void;
 }
 

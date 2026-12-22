@@ -815,8 +815,8 @@ The [command palette](../../apps/web/src/features/command/CommandPalette.tsx) fi
 credentials, connections and actions by name, in the console's language, in English and by YAML path.
 It holds no destination of its own. Every result is an address: `/config?field=`,
 `/oauth-management?credential=` and `/api-connections?provider=` open one record, and the parameter is
-consumed as it is used. An address names a credential by its `auth_index`, never by an account or a
-file name. A new kind of record joins the palette by gaining such an address first.
+consumed as it is used. An address names a credential or a connection by its `auth_index`, never by an
+account, a file name or a place in a list, which another record can take. A new kind of record joins the palette by gaining such an address first.
 
 ## Finishing a UI change
 

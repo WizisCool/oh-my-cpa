@@ -17,7 +17,7 @@ import {
 } from '../../shared/components/icons';
 import { CredentialMark, ProviderMark } from '../../shared/components/LobeIcon';
 import { useProviderBranding } from '../../shared/hooks/useProviderBranding';
-import { useT } from '../../shared/i18n';
+import { loadTranslator, useI18n, useT, type TFunc } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n/catalog';
 import { useTheme } from '../../shared/theme/ThemeContext';
 import type { ThemeModePreference } from '../../shared/theme/themePreference';
@@ -25,6 +25,7 @@ import { ALL_CONFIG_FIELDS, CONFIG_SECTIONS } from '../../shared/types/configSch
 import { formatCredentialAccount } from '../../shared/types/credentialIdentity';
 import { providerDisplayName } from '../../shared/types/providerMetadata';
 import { navEntryLabel, type NavGroup } from '../../shared/types/sidebarNav';
+import { suppressChunkReload } from '../../shared/utils/chunkRecovery';
 import { ACCOUNT_MASK, maskAccountIn } from '../../shared/utils/maskAccount';
 import styles from './CommandPalette.module.css';
 import { rankCommands, type Command, type CommandKind } from './commandRanking';
@@ -55,10 +56,23 @@ const THEME_MODES: readonly { mode: ThemeModePreference; labelKey: MessageKey; i
   { mode: 'system', labelKey: 'omc.theme_mode_system', icon: <DesktopOutlined /> },
 ];
 
+/** The English names, which every reader can search by. Without them the palette still finds the rest. */
+function useEnglish(isWanted: boolean): TFunc | undefined {
+  const { lang } = useI18n();
+  const [english, setEnglish] = React.useState<TFunc>();
+  const isNeeded = isWanted && lang !== 'en' && !english;
+  React.useEffect(() => {
+    if (!isNeeded) return;
+    suppressChunkReload(() => loadTranslator('en')).then((translate) => setEnglish(() => translate), () => undefined);
+  }, [isNeeded]);
+  return english;
+}
+
 function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh, onToggleSidebar }: Omit<CommandPaletteProps, 'onClose'>): Command[] {
   const t = useT();
   const { setModePreference } = useTheme();
   const branding = useProviderBranding();
+  const english = useEnglish(isOpen);
   const { data: directory } = useQuery({
     queryKey: QUERY_KEYS.identityDirectory,
     queryFn: ({ signal }) => api.getIdentityDirectory({ signal }),
@@ -73,8 +87,7 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
       label: navEntryLabel(entry, t),
       detail: t(group.labelKey),
       icon: entry.icon,
-      // The address names the page in English whatever language the console is read in.
-      keywords: entry.key.replace(/[/-]/g, ' '),
+      keywords: `${entry.key.replace(/[/-]/g, ' ')} ${english ? navEntryLabel(entry, english) : ''}`,
       run: () => onNavigate(entry.key),
     })));
     if (isGatewayReady) {
@@ -87,7 +100,7 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
           detail: sections.get(field.sectionId),
           code: field.yamlPath.join('.'),
           icon: <ControlOutlined />,
-          keywords: (field.keywords ?? []).join(' '),
+          keywords: [...(field.keywords ?? []), english?.(field.labelKey)].join(' '),
           run: () => onNavigate(`/config?field=${encodeURIComponent(field.id)}`),
         });
       }
@@ -111,6 +124,8 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
         });
       }
       for (const provider of directory?.providers ?? []) {
+        // An id is a place in CPA's list, which another connection takes when the list changes.
+        const target = provider.auth_index || provider.auth_indexes?.[0] || provider.id;
         commands.push({
           id: `connection:${provider.id}`,
           kind: 'connection',
@@ -118,7 +133,7 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
           code: provider.prefix,
           icon: <ProviderMark provider={provider} sources={{ providerIcons: directory?.provider_icons, pluginLogos: branding.pluginLogos }} size={16} />,
           keywords: `${provider.family} ${provider.base_url ?? ''}`,
-          run: () => onNavigate(`/api-connections?provider=${encodeURIComponent(provider.id)}`),
+          run: () => onNavigate(`/api-connections?provider=${encodeURIComponent(target)}`),
         });
       }
       commands.push(
@@ -126,7 +141,7 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
         { id: 'action:connections', kind: 'action', label: t('command.add_connection'), icon: <CloudOutlined />, keywords: 'add api connection provider key', run: () => onNavigate('/api-connections?action=add') },
       );
     }
-    commands.push({ id: 'action:refresh', kind: 'action', label: t('header.refresh_all'), icon: <ReloadOutlined />, keywords: 'refresh reload', run: onRefresh });
+    commands.push({ id: 'action:refresh', kind: 'action', label: t('header.refresh_all'), icon: <ReloadOutlined />, keywords: 'refresh reload', isInPlace: true, run: onRefresh });
     for (const { mode, labelKey, icon } of THEME_MODES) {
       commands.push({
         id: `action:theme-${mode}`,
@@ -134,14 +149,15 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
         label: t('common.action_on', { action: t('header.theme'), target: t(labelKey) }),
         icon,
         keywords: `theme appearance ${mode}`,
+        isInPlace: true,
         run: () => setModePreference(mode),
       });
     }
     if (onToggleSidebar) {
-      commands.push({ id: 'action:sidebar', kind: 'action', label: t('command.toggle_sidebar'), icon: <MenuFoldOutlined />, keywords: 'sidebar navigation collapse', run: onToggleSidebar });
+      commands.push({ id: 'action:sidebar', kind: 'action', label: t('command.toggle_sidebar'), icon: <MenuFoldOutlined />, keywords: 'sidebar navigation collapse', isInPlace: true, run: onToggleSidebar });
     }
     return commands;
-  }, [branding, directory, isGatewayReady, navGroups, onNavigate, onRefresh, onToggleSidebar, setModePreference, t]);
+  }, [branding, directory, english, isGatewayReady, navGroups, onNavigate, onRefresh, onToggleSidebar, setModePreference, t]);
 }
 
 /**
@@ -161,9 +177,9 @@ export function CommandPalette({ isOpen, onClose, ...sources }: CommandPalettePr
   const listRef = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const listId = React.useId();
-  // A command moves the reader on, so focus belongs to where it led; only leaving empty-handed
-  // returns it to where they were.
-  const hasRun = React.useRef(false);
+  // A command that moves the reader on hands focus to where it led; one that acts in place, and
+  // leaving empty-handed, return it to where they were.
+  const hasMovedOn = React.useRef(false);
 
   const [wasOpen, setWasOpen] = React.useState(isOpen);
   if (wasOpen !== isOpen) {
@@ -175,7 +191,7 @@ export function CommandPalette({ isOpen, onClose, ...sources }: CommandPalettePr
     }
   }
   React.useEffect(() => {
-    if (isOpen) hasRun.current = false;
+    if (isOpen) hasMovedOn.current = false;
   }, [isOpen]);
 
   const groups = React.useMemo(() => rankCommands(commands, query), [commands, query]);
@@ -203,7 +219,7 @@ export function CommandPalette({ isOpen, onClose, ...sources }: CommandPalettePr
   };
   const run = (command: Command | undefined) => {
     if (!command) return;
-    hasRun.current = true;
+    hasMovedOn.current = !command.isInPlace;
     onClose();
     command.run();
   };
@@ -214,7 +230,7 @@ export function CommandPalette({ isOpen, onClose, ...sources }: CommandPalettePr
       onClose={onClose}
       title={t('command.title')}
       initialFocus={inputRef}
-      shouldReturnFocus={() => !hasRun.current}
+      shouldReturnFocus={() => !hasMovedOn.current}
       data-testid="command-palette"
     >
       <div className={styles.field}>

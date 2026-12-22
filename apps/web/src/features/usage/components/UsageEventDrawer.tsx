@@ -131,11 +131,14 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
 
   const [downloading, setDownloading] = React.useState(false);
   const [tab, setTab] = React.useState('overview');
+  const wasOpen = React.useRef(false);
   React.useEffect(() => {
     setDownloadModalOpen(false);
     setRawLogTarget(null);
-    // A record opens on its overview; a panel on its way out keeps the tab it was showing.
-    if (eventId != null) setTab('overview');
+    // A record opens on its overview. Paging on to the next keeps the tab in hand, and so does a
+    // panel on its way out.
+    if (eventId != null && !wasOpen.current) setTab('overview');
+    wasOpen.current = eventId != null;
   }, [eventId]);
   // The panel is still on screen while it slides out, after `eventId` has cleared. It keeps
   // drawing the record it held, so what leaves is the record rather than an emptied sheet.

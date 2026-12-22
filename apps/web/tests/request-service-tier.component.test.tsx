@@ -1,3 +1,4 @@
+import React from 'react';
 import { useState, type ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -196,12 +197,11 @@ it('downloads OMC record logs (.log and .json) for any event and previews CPA ra
     client.setQueryData(['usage-event', 302], { event: eventWithRaw, related_errors: [] });
     api.on('GET', '/usage/events/302/request-log', () => new Response('=== CPA RAW TRACE ===\nPOST /v1/responses\n', { status: 200 }));
 
-    renderWithOmc(
-      <TokenDisplayProvider>
-        <UsageEventDrawer eventId={302} credentials={new Map()} onClose={() => undefined} />
-      </TokenDisplayProvider>,
-      { client },
-    );
+    const PagedDrawer = () => {
+      const [eventId, setEventId] = React.useState(302);
+      return <UsageEventDrawer eventId={eventId} events={[eventWithRaw, eventWithoutRaw]} onSelectEvent={setEventId} credentials={new Map()} onClose={() => undefined} />;
+    };
+    renderWithOmc(<TokenDisplayProvider><PagedDrawer /></TokenDisplayProvider>, { client });
 
     fireEvent.click(await screen.findByTestId('drawer-view-raw-log'));
     expect((await screen.findByText(/=== CPA RAW TRACE ===/)).tagName).toBe('PRE');
@@ -217,6 +217,11 @@ it('downloads OMC record logs (.log and .json) for any event and previews CPA ra
     await waitFor(() => expect(api.writes('/management/config/request_log')).toHaveLength(1));
     expect(api.writes('/management/config/request_log')[0].body).toEqual({ value: true });
     await waitFor(() => expect(screen.queryByTestId('enable-cpa-request-log')).toBeNull());
+
+    // Paging on compares the same tab from one request to the next.
+    fireEvent.click(screen.getByTestId('drawer-next'));
+    await waitFor(() => expect(screen.getByRole('group', { name: /^2/ })).toBeTruthy());
+    expect(screen.getByRole('tab', { name: /^(?:Diagnostics|诊断)$/ }).getAttribute('aria-selected')).toBe('true');
   } finally {
     saveSpy.mockRestore();
   }

@@ -15,6 +15,7 @@ import {
 } from '../../src/shared/types/providerIcons.ts';
 import {
   DEFAULT_API_CONNECTION_FILTERS,
+  findAddressedConnection,
   matchesApiConnectionSearch,
   needsAttention,
   apiConnectionAccountIDs,
@@ -1382,4 +1383,20 @@ test('mergeApiConnectionBalancesResponse preserves distinct official providers s
 
   const enabledMap = filterEnabledConnectionBalances(merged.providers, new Set(['codex-0']));
   assert.equal(enabledMap.get('codex-0')?.official_provider, 'deepseek');
+});
+
+test('an address opens the connection it was made for, not the one that took its place', () => {
+  const connection = (id: string, rest: Partial<ProviderItem> = {}) => ({ id, name: '', family: 'openai-compatibility', ...rest }) as ProviderItem;
+  const first = connection('openai-compatibility:0', { name: 'First', auth_index: 'auth-first' });
+  const second = connection('openai-compatibility:1', { name: 'Second', auth_index: 'auth-second', auth_indexes: ['auth-second', 'auth-spare'] });
+  assert.equal(findAddressedConnection([first, second], 'auth-second'), second);
+  assert.equal(findAddressedConnection([first, second], 'AUTH-SPARE'), second);
+  // The first one is removed, and the second moves up into its id.
+  const moved = { ...second, id: first.id };
+  assert.equal(findAddressedConnection([moved], 'auth-first'), undefined);
+  assert.equal(findAddressedConnection([moved], 'auth-second'), moved);
+  // An exact id wins over an earlier connection that merely shares the word as its name.
+  const namesake = connection('claude:0', { name: 'openai-compatibility:1' });
+  assert.equal(findAddressedConnection([namesake, second], 'openai-compatibility:1'), second);
+  assert.equal(findAddressedConnection([first, second], 'openai-compatibility'), first);
 });

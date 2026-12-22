@@ -657,6 +657,11 @@ export function updateWorkspaceSearch(
   return next;
 }
 
+/** The same address with every credential listed. `all` is written out, or the saved view would fill it in. */
+export function withoutListFilters(current: URLSearchParams): URLSearchParams {
+  return updateWorkspaceSearch(current, { provider: 'all', status: 'all', quota: 'all', q: null, health: null, notice: null });
+}
+
 /** Consume a one-shot action so a later render cannot reopen the panel it requested. */
 export function consumeOneShotIntent(params: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(params);

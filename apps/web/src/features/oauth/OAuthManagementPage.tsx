@@ -66,6 +66,7 @@ import {
   sortOAuthWorkspaceRecords,
   DEFAULT_OAUTH_SORT,
   workspaceProviderOptions,
+  withoutListFilters,
   type OAuthWorkspaceRecord,
 } from './oauthWorkspaceLogic';
 import { healthCounts, matchesHealthLens, providerSummaries } from './fleetPresentation';
@@ -587,6 +588,14 @@ export const OAuthManagementPage: React.FC = () => {
     // The saved view decides which page the credential is on.
     if (!requestedCredential || !filesQuery.data || !isViewLoaded || !isRouteActive) return;
     const record = records.find((entry) => entry.authIndex === requestedCredential);
+    // The palette may know a credential this list is only now reading.
+    if (!record && filesQuery.isFetching) return;
+    if (record && visibleRecords.length < records.length && !visibleRecords.includes(record)) {
+      // Hidden by a filter, it would open over a list it is not in. The filters open for this visit;
+      // the saved view keeps them.
+      setSearchParams(withoutListFilters(searchParams), { replace: true });
+      return;
+    }
     const next = consumeOneShotIntent(searchParams);
     if (record) {
       const target = pageOfRecord(visibleRecords, record.key, pageSize);
@@ -597,7 +606,7 @@ export const OAuthManagementPage: React.FC = () => {
     if (!record) return;
     setDrawerSection('overview');
     setSelectedIdentity({ key: record.key, name: record.fileName, authIndex: record.authIndex });
-  }, [filesQuery.data, isRouteActive, isViewLoaded, pageSize, records, requestedCredential, searchParams, setSearchParams, visibleRecords]);
+  }, [filesQuery.data, filesQuery.isFetching, isRouteActive, isViewLoaded, pageSize, records, requestedCredential, searchParams, setSearchParams, visibleRecords]);
 
   const openConnectForRecord = (record: OAuthWorkspaceRecord) => {
     const providerId = record.authorizationProviderId;

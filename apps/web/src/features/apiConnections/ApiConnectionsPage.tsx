@@ -33,6 +33,7 @@ import { useApiConnectionOrder } from './components/useApiConnectionOrder';
 import { useApiConnectionBalancePins } from './components/useApiConnectionBalancePins';
 import styles from './ApiConnectionsPage.module.css';
 import {
+  findAddressedConnection,
   DEFAULT_API_CONNECTION_FILTERS,
   needsAttention,
   apiConnectionTrafficById,
@@ -256,15 +257,7 @@ export const ApiConnectionsPage: React.FC = () => {
     if (!targetApiConnectionParam || !isPlaintextReady || apiConnections.length === 0) return;
     if (handledTargetRef.current === targetApiConnectionParam) return;
     handledTargetRef.current = targetApiConnectionParam;
-    const norm = targetApiConnectionParam.toLowerCase().trim();
-    const matched = apiConnections.find(
-      (p) =>
-        p.id.toLowerCase() === norm ||
-        p.connection_member_ids?.some((memberId) => memberId.toLowerCase() === norm) ||
-        p.name?.toLowerCase() === norm ||
-        p.upstream_name?.toLowerCase() === norm ||
-        p.family?.toLowerCase() === norm
-    );
+    const matched = findAddressedConnection(apiConnections, targetApiConnectionParam);
     if (matched) {
       const next = new URLSearchParams(searchParams);
       next.delete('provider');
