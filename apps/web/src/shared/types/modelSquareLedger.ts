@@ -72,13 +72,9 @@ export function modelPricingTargets(identity: string, pricing: PricingResponse, 
   return [...targets.values()];
 }
 
-/**
- * The pricing target one connection's route edits, among those its call name already has. Which
- * models a channel lists was settled when those were made; one key of a connection need not list
- * what another does, though both are priced in its channel.
- */
+/** The pricing target one connection's route edits, among those its call name already has. */
 export function routePricingTarget(route: ModelSquareRoute, pricing: PricingResponse | undefined, targets: readonly ModelPricingTarget[]): ModelPricingTarget | undefined {
-  const channel = pricing?.providers?.find(provider => provider.id === route.provider_id)?.channel;
+  const channel = pricing && routeChannel(route, pricing)?.channel;
   return channel ? targets.find(target => target.channel === channel && target.model === route.upstream_model) : undefined;
 }
 
