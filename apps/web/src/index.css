@@ -1037,7 +1037,7 @@ h1, h2, h3, h4 { font-family: inherit; }
 .terminal-page {
   max-width: calc(var(--page-max) + var(--page-gutter) * 2);
   margin: 0 auto;
-  padding: 32px var(--page-gutter) 48px;
+  padding: 20px var(--page-gutter) 48px;
 }
 .terminal-page.is-form { --page-max: var(--page-form-max); }
 .terminal-page.is-wide { --page-max: var(--page-wide-max); }
@@ -3085,7 +3085,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   background: var(--bg);
   box-shadow: var(--shadow-control);
 }
-.placeholder-settings-card { padding: 10px 18px; }
+.placeholder-settings-card { padding: 4px 20px; }
 /* The versions card's two products, side by side where the card is wide (`.product-list` in
    SystemPage.module.css), stacked otherwise. */
 .placeholder-system-products { container: placeholder-products / inline-size; display: flex; flex-wrap: wrap; }
@@ -3324,6 +3324,9 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 /* ── logs: a tail, not a table ────────────────────────────────────────────── */
 .logs-page .terminal-page-head { margin-bottom: 12px; }
 
+/* What a search matched inside a name (components/common/MatchText.tsx). */
+.match-text { background: transparent; color: var(--fg); font-weight: 600; }
+
 /* ── config page ─────────────────────────────────────────────────────────── */
 .config-page {
   container: config-page / inline-size;
@@ -3336,8 +3339,8 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   --config-gap: 32px;
   --config-nav-row: 36px;
   --config-column: var(--page-form-max);
-  /* With the toolbar's own 14px, the title lands on the 32px line every other page's does. */
-  padding: 18px var(--page-gutter) 48px;
+  /* With the toolbar's own 14px, the title lands on the 20px line every other page's does. */
+  padding: 6px var(--page-gutter) 48px;
 }
 @media (max-width: 1100px) {
   .config-page { --config-rail: 200px; --config-gap: 24px; }
@@ -3347,8 +3350,9 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   position: sticky;
   top: 0;
   z-index: 10;
-  width: 100%;
-  padding: 14px 0 0;
+  /* A little wider than the cards that pass under it, so their edge rings do not show beside it. */
+  margin-inline: -4px;
+  padding: 14px 4px 0;
   margin-bottom: 24px;
   background: var(--bg);
   box-sizing: border-box;
@@ -3379,14 +3383,6 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   flex-wrap: nowrap;
 }
 
-/* The field count sits beside the sync status as its own quiet figure, not inside the status tag. */
-.config-field-count {
-  color: var(--muted);
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 .config-toolbar-divider {
   flex: none;
   width: 1px;
@@ -3403,70 +3399,44 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   letter-spacing: var(--tracking-tight);
 }
 
-/* A settings group is one enclosure on the panel's own ground: the edge shadow and the large corner
-   group its rows, and the rows inside it are divided by a dashed rule inset from the edge, which
-   reads as "the same group, the next setting" rather than as a new box. */
+/* A settings group is a caption on the page's ground and one enclosure below it. The caption names
+   the group; the enclosure holds only its settings, divided by a hairline inset from the edge, which
+   reads as "the same group, the next setting" rather than as a new box. CPA's configuration and the
+   console's own settings are both drawn this way. */
+.settings-section { margin-bottom: 28px; }
+/* A jump gives the group focus so the keyboard goes on from it; the caption it lands on says so. */
+.settings-section:focus,
+.payload-builder-group:focus,
+.config-main:focus { outline: none; }
+.settings-section-head { padding-bottom: 10px; }
+.settings-section-head .section-head-title { font-size: var(--text-body); font-weight: 500; }
+.settings-section-head .section-head-description { font-size: var(--text-caption); }
 .settings-group {
+  container: settings-group / inline-size;
   border: 0;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-xl);
   background: var(--bg);
   overflow: hidden;
 }
+/* A group whose rows are still loading draws no empty enclosure. */
+.settings-group:empty { display: none; }
 
-.settings-group-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 20px;
-  border-bottom: var(--hairline) solid var(--border-soft);
-}
-
-
-
-.settings-group-body {
-  padding: 20px;
-}
-
-.settings-group-body + .settings-list-rows {
-  border-top: var(--hairline) solid var(--border-soft);
-}
-
-.settings-field-control {
-  width: 100%;
-  margin-top: 2px;
-}
-
-/* Host + Port side by side in form-grid */
-.settings-field-host-port {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 144px;
-  gap: 16px;
-  align-items: start;
-}
-
-.settings-field-host-port .settings-number-control {
-  width: 100%;
-}
-
-.settings-field-host-port .settings-number-control [data-slot="number-input"] {
-  width: 100%;
-  flex: 1 1 100%;
-}
-
-.settings-toggle-row {
+/* One setting: its name at the leading edge, its control at the trailing one, both centred on one
+   line. A control is as wide as its value needs (`is-short`, `is-medium`, `is-long`), so controls of
+   one kind share both edges down the page and a duration never sits in a box made for a URL. */
+.setting-row {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 24px;
-  padding: 16px 20px;
+  min-height: 52px;
+  padding: 10px 20px;
 }
-
-.settings-toggle-row + .settings-toggle-row::before,
-.settings-inline-notice + .settings-toggle-row::before {
+.setting-row + .setting-row::before,
+.settings-fold > .setting-row:first-child::before,
+.settings-inline-notice + .setting-row::before {
   content: '';
   position: absolute;
   top: 0;
@@ -3477,141 +3447,110 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 /* A notice belongs to the row above it rather than becoming a second setting. */
 .settings-inline-notice { padding: 0 20px 16px; }
 
-.settings-toggle-info {
+.setting-info {
   min-width: 0;
 }
 
-.settings-toggle-row.is-stacked { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.settings-toggle-row.is-stacked .settings-toggle-control { width: 100%; min-width: 0; justify-content: flex-start; }
-.settings-toggle-row.is-stacked .theme-preset-grid { width: 100%; }
+.setting-row.is-stacked { grid-template-columns: minmax(0, 1fr); gap: 10px; padding-block: 14px; }
+.setting-row.is-stacked .setting-control { width: 100%; min-width: 0; justify-content: flex-start; }
+.setting-row.is-stacked .theme-preset-grid { width: 100%; }
 
-.settings-toggle-title {
+.setting-title {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
   font-size: var(--text-body);
   font-weight: 400;
   color: var(--fg);
 }
 
-label.settings-toggle-title,
-.settings-toggle-title label {
+label.setting-title,
+.setting-title label {
   cursor: pointer;
 }
 
-.settings-toggle-desc {
+/* An unsaved edit is marked on the setting itself, followed by its undo. The pair is taller than the
+   name's line and gives the difference back, so an edit never changes the row's height. */
+.setting-change {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-block: -6px;
+  margin-inline-start: 6px;
+}
+
+.setting-desc {
   font-size: var(--text-body);
   color: var(--muted);
   margin-top: 4px;
   line-height: var(--leading-normal);
   overflow-wrap: break-word;
 }
+.setting-note { display: block; font-size: var(--text-caption); line-height: var(--leading-normal); }
+.setting-note.is-warn { color: var(--warn); }
+.setting-note.is-error { color: var(--danger); }
 
-.settings-toggle-control {
+.setting-control {
   width: min(380px, 100%);
   display: flex;
   justify-content: flex-end;
   align-items: center;
 }
-
-.settings-toggle-control.is-switch {
-  width: auto;
+.setting-control.is-fit { width: auto; }
+.setting-control.is-short { width: 148px; }
+.setting-control.is-medium { width: 240px; }
+.setting-control.is-long { width: min(440px, 52cqi); }
+.setting-control:is(.is-short, .is-medium, .is-long) > :not(input[aria-hidden='true']) {
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+}
+/* A free-form list wraps its tags over as many lines as they need. */
+.setting-control :is([data-slot="combobox-trigger"], [data-slot="combobox-inline-tags"]) {
+  max-width: none;
+  min-height: 32px;
+  height: auto;
 }
 
-.settings-toggle-control.is-string,
-.settings-toggle-control.is-string_list,
-.settings-toggle-control.is-select,
-.settings-toggle-control.is-textarea,
-.settings-toggle-control.is-json_editor {
-  width: min(380px, 52cqi);
-}
-
-.settings-toggle-control.is-string_map,
-.settings-toggle-control.is-pattern_rules,
-.settings-toggle-control.is-ice_servers {
-  width: auto;
-}
-
-.settings-toggle-row:has(:is(.string-map-editor, .pattern-rules-editor, .ice-servers-editor).has-rows) {
+/* An editor with entries of its own needs the row's width; empty, it is one button at the edge. */
+.setting-row:has(:is(.string-map-editor, .pattern-rules-editor, .ice-servers-editor).has-rows) {
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   align-items: start;
+  padding-block: 14px;
 }
-
-.settings-toggle-row:has(:is(.string-map-editor, .pattern-rules-editor, .ice-servers-editor).has-rows) > .settings-toggle-control {
+.setting-row:has(:is(.string-map-editor, .pattern-rules-editor, .ice-servers-editor).has-rows) > .setting-control {
   width: 100%;
   max-width: 100%;
   min-width: 0;
   justify-content: flex-start;
 }
 
-.settings-toggle-control.is-number {
-  width: auto;
+/* A setting that a link, a search result or a listed change led to is lit for a moment, so the eye
+   lands on the row the caret is already in. */
+.setting-row[data-arrived] { animation: setting-arrived 1.4s var(--ease-out); }
+@keyframes setting-arrived {
+  0%, 35% { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 }
+:root[data-reduced-motion='true'] .setting-row[data-arrived] { animation-duration: 1ms; }
 
-/* The config panel's select rows size their own picker to match sibling text inputs. `Select` sizes
-   to its content width by default, so long options would otherwise spill out of the column that
-   owns their fill. Scoped by the `is-select` modifier the config renderer emits, which the OMC
-   settings page's rows do not carry: that page's own pickers size themselves (the timezone picker is
-   440px) and are measured by their own browser scenario. */
-.settings-toggle-control.is-select :is([data-slot="select-trigger"], [data-slot="combobox-trigger"]) {
-  width: 100%;
-}
-
-/* Form Controls */
-.settings-field-control {
-  display: flex;
-  align-items: center;
-}
-
-.settings-field-control > [data-slot="input"] {
-  width: 100%;
-  height: 32px;
-}
-
-/* Number inputs: compact semantic width 132px + unit */
-.settings-number-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  width: auto;
-}
-
-.settings-number-control [data-slot="number-input"] {
-  flex: 0 0 132px;
-  width: 132px;
-  height: 32px;
-}
-
-/* Select dropdowns match their form-grid column width and standard 32px control height. */
-.settings-field-control :is([data-slot="select-trigger"], [data-slot="combobox-trigger"]) {
-  width: 100%;
-  max-width: none;
-  height: 32px;
-}
-
-/* Free-form list fields wrap tags across lines across the full column width. */
-.settings-field-control.is-string_list :is([data-slot="combobox-trigger"], [data-slot="combobox-inline-tags"]),
-.settings-toggle-control.is-string_list :is([data-slot="combobox-trigger"], [data-slot="combobox-inline-tags"]) {
-  width: 100%;
-  max-width: none;
-  min-height: 32px;
-  height: auto;
+/* Where the card is narrow - a phone, or a desktop window with both rails beside it - a wide control
+   takes the line under its name. One no wider than a few characters stays beside it. */
+@container settings-group (max-width: 560px) {
+  .setting-row:has(> .setting-control:is(.is-medium, .is-long)) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding-block: 12px;
+  }
+  .setting-control:is(.is-medium, .is-long) { width: 100%; min-width: 0; }
 }
 
 .config-mono-input {
   font-family: var(--font-mono);
 }
 
-@media (max-width: 900px) {
-  .settings-field-host-port {
-    grid-template-columns: 1fr;
-    gap: 14px;
-  }
-}
-
-/* The configuration workbench on a phone: its toolbar stacks and its paired host/port fields
-   become one column. At the console's phone breakpoint, not a number of its own. */
 /* At the shell's narrow width the toolbar stacks: the title row above, the search and its tools
    below. The title and the status pills wrap rather than share one squeezed line, and the title does
    not shrink below its own text. It was shrinking to its min-content width, which for a CJK title
@@ -3642,43 +3581,30 @@ label.settings-toggle-title,
   }
 }
 @media (max-width: 640px) {
-  .settings-toggle-row {
-    /* `minmax(0, 1fr)` rather than `1fr`: a bare `1fr` is `minmax(auto, 1fr)`, and `auto` is the
-       track's *min-content* width - which for a segmented control is the sum of its labels. A
-       three-item picker measured 456px inside a 358px card here, so the track stayed that wide and
-       the control spilled past the card's edge instead of shrinking with it. The zero minimum lets
-       the track take the width the card actually has. */
+  /* A row whose control declares no width is a picker or a gallery of its own size, so on a phone it
+     takes the line under its name. `minmax(0, 1fr)` rather than `1fr`: a bare `1fr` is
+     `minmax(auto, 1fr)`, and `auto` is the track's *min-content* width - which for a segmented
+     control is the sum of its labels, so the track stayed that wide and the control spilled past the
+     card's edge. The control's own `min-width` is zero for the same reason. `:where()` keeps the
+     rule as weak as the row's own class, so a surface that lays its rows out itself still can. */
+  .setting-row:where(:not(:has(> .setting-control:is(.is-fit, .is-short)))) {
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: 10px;
   }
-  .settings-toggle-control {
+  .setting-control:where(:not(.is-fit, .is-short)) {
     width: 100%;
     justify-content: flex-start;
-    /* A flex item's default `min-width: auto` refuses to shrink below its content, so the picker
-       kept its 456px and overhung the card even once the grid track fitted. The control has to be
-       allowed to be narrower than its content for the picker's own wrapping to apply. */
     min-width: 0;
-  }
-  .settings-toggle-control.is-string,
-  .settings-toggle-control.is-string_list,
-  .settings-toggle-control.is-string_map,
-  .settings-toggle-control.is-pattern_rules,
-  .settings-toggle-control.is-ice_servers,
-  .settings-toggle-control.is-select,
-  .settings-toggle-control.is-textarea,
-  .settings-toggle-control.is-json_editor {
-    width: 100%;
-    max-width: 100%;
   }
   /* A lone switch is narrow enough to stay beside its name at any width, where a phone reader
      expects it; dropped under the description it read as a second, unlabelled control.
      Base UI's Switch emits a visually hidden sibling <input>, so match lone switches by excluding
      any other visible child instead of relying on `:only-child`. */
-  .settings-toggle-row:has(> .settings-toggle-control > [role='switch']):not(:has(> .settings-toggle-control > :not([role='switch'], input[aria-hidden='true'], input[type='hidden']))) {
+  .setting-row:has(> .setting-control > [role='switch']):not(:has(> .setting-control > :not([role='switch'], input[aria-hidden='true'], input[type='hidden']))) {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: start;
   }
-  .settings-toggle-row:has(> .settings-toggle-control > [role='switch']):not(:has(> .settings-toggle-control > :not([role='switch'], input[aria-hidden='true'], input[type='hidden']))) > .settings-toggle-control {
+  .setting-row:has(> .setting-control > [role='switch']):not(:has(> .setting-control > :not([role='switch'], input[aria-hidden='true'], input[type='hidden']))) > .setting-control {
     width: auto;
     padding-top: 2px;
   }
@@ -3689,33 +3615,17 @@ label.settings-toggle-title,
 }
 
 /* ── Payload rules builder (rule builder) ───────────────────── */
-/* The section header above the panel already names it and carries the
-   description, so the group shell contributes no head of its own: it is a bare
-   container for the accordion, not a card. The `.settings-group-head` rule below
-   only applies when the panel is rendered under search results, where the header
-   names the search rather than the section. */
+/* The section header above the panel already names it, so the group contributes no caption and no
+   card of its own: it is a bare container for the accordion. Under search results, where the header
+   names the search rather than the section, it takes the caption every group has. */
 .payload-builder-group {
   scroll-margin-top: calc(var(--config-toolbar-height) + 20px);
-}
-
-.payload-builder-group .settings-group-head {
-  padding: 0 0 16px 0;
-  border-bottom: 1px solid var(--border-soft);
-  margin-bottom: 16px;
 }
 
 /* ── OMC settings page ─────────────────────────────────────────────────────
    A page of one-line preferences is read top to bottom like a form, so it is one column at the
    form measure (`is-form`) rather than the frame: across a wide row a label and its control sat a
-   screen apart, and two columns of groups turned one downward read into a zigzag. The groups are
-   the config panel's own, with the group's name lifted out of the enclosure into a caption above
-   it - the caption names the section, the enclosure holds its settings, and nothing inside the
-   card competes with the rows. */
-.omc-settings-group { margin-bottom: 28px; }
-.omc-settings-group > .settings-group-head { padding: 0 2px 8px; border: 0; }
-.omc-settings-group > .settings-group-head .section-head-title { color: var(--fg-2); font-size: var(--text-body); font-weight: 500; }
-/* A group whose rows are still loading draws no empty enclosure. */
-.omc-settings-card:empty { display: none; }
+   screen apart, and two columns of groups turned one downward read into a zigzag. */
 .theme-preset-grid {
   display: grid;
   /* Four columns: three registered palettes for the mode plus the operator's own. `minmax(0, 1fr)`
@@ -3955,7 +3865,7 @@ label.settings-toggle-title,
    label and sat in a narrow column beside empty space, so it is given the row's whole width here:
    the options are the row's content at this width, not a control beside a description. */
 @media (max-width: 900px) {
-  .omc-settings-group .settings-toggle-control [data-slot="segmented"] { width: 100%; }
+  .omc-settings-page .setting-control [data-slot="segmented"] { width: 100%; }
   .theme-preset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* The editor's three columns become a stack: a 132px colour control beside a fixed ratio column
      cannot also hold a token name on a phone, and the ratio belongs under the colour it measures. */
@@ -3972,7 +3882,7 @@ label.settings-toggle-title,
    vertical list, and a `width: auto` there would shrink it back to a narrow column beside empty
    space. */
 @media (min-width: 901px) {
-  .omc-settings-group .settings-toggle-control { width: auto; }
+  .omc-settings-page .setting-control { width: auto; }
 }
 
 @media (pointer: coarse) {
@@ -4193,7 +4103,7 @@ button.menu-row:disabled,
   .config-toolbar-phone [data-slot="segmented"] { flex-shrink: 0; }
   .settings-group-head, .settings-group-body { padding: 12px; }
   .settings-group-head { gap: 8px; }
-  .settings-toggle-row { gap: 8px; padding-block: 12px; }
+  .setting-row { gap: 8px; padding-block: 12px; }
   .settings-inline-notice { padding: 0 20px 12px; }
   .config-page.has-dirty-bar { padding-bottom: calc(var(--config-dirty-height, 0px) + max(12px, env(safe-area-inset-bottom)) + 24px) !important; }
   [data-slot="sheet-body"] { min-width: 0; }

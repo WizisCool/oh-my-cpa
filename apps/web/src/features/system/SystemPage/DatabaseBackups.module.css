@@ -353,10 +353,10 @@
 
 /* ── schedule: a settings group, as on every settings page ── */
 /* Short controls stay beside their label even on a phone; the row does not need two lines. */
-.group > :global(.settings-toggle-row) { grid-template-columns: minmax(0, 1fr) auto; gap: 16px; padding: 12px 18px; }
-.group > :global(.settings-toggle-row + .settings-toggle-row)::before { inset-inline: 18px; }
-.group :global(.settings-toggle-desc) { margin-top: 2px; font-size: var(--text-caption); }
-.group > :global(.settings-toggle-row) :global(.settings-toggle-control) { width: auto; justify-content: flex-end; }
+.group > :global(.setting-row) { grid-template-columns: minmax(0, 1fr) auto; gap: 16px; padding: 12px 18px; }
+.group > :global(.setting-row + .setting-row)::before { inset-inline: 18px; }
+.group :global(.setting-desc) { margin-top: 2px; font-size: var(--text-caption); }
+.group > :global(.setting-row) :global(.setting-control) { width: auto; justify-content: flex-end; }
 
 .time-picker { width: 132px; }
 .keep-select { width: 132px; }

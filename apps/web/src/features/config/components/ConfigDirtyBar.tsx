@@ -2,7 +2,9 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/shared/components/ui/button';
 import { CheckOutlined, CloseOutlined } from '../../../shared/components/icons';
+import { useIsPhoneViewport } from '../../../shared/hooks/useIsPhoneViewport';
 import { useT } from '../../../shared/i18n';
+import { ToolButton } from '../../../shared/components/common/ToolButton';
 import { ConfirmAction } from '../../../shared/components/common/ConfirmAction';
 import './config.css';
 
@@ -54,6 +56,7 @@ export const ConfigDirtyBar: React.FC<ConfigDirtyBarProps> = ({
   extra,
 }) => {
   const t = useT();
+  const isPhone = useIsPhoneViewport();
   const barRef = React.useRef<HTMLDivElement>(null);
   const [isConfirmOpen, setIsConfirmOpen] = React.useState(false);
   const saveRef = React.useRef<HTMLButtonElement>(null);
@@ -121,16 +124,22 @@ export const ConfigDirtyBar: React.FC<ConfigDirtyBarProps> = ({
           {extra}
         </div>
 
-        <div className="config-dirty-bar-actions inline-flex items-center gap-2.5">
+        <div className="config-dirty-bar-actions inline-flex items-center gap-1.5">
           {/* Discard needs no confirmation, invoking the rollback directly. */}
-          <Button
-            variant="ghost"
-            icon={<CloseOutlined />}
-            disabled={isSaving || isDiscardDisabled}
-            onClick={onDiscard}
-          >
-            {t('cfg.dirty_bar_discard')}
-          </Button>
+          {isPhone ? (
+            // One line on a phone: the way out is its glyph, and the save keeps its words.
+            <ToolButton
+              variant="ghost"
+              icon={<CloseOutlined />}
+              label={t('cfg.dirty_bar_discard')}
+              disabled={isSaving || isDiscardDisabled}
+              onClick={onDiscard}
+            />
+          ) : (
+            <Button variant="ghost" icon={<CloseOutlined />} disabled={isSaving || isDiscardDisabled} onClick={onDiscard}>
+              {t('cfg.dirty_bar_discard')}
+            </Button>
+          )}
 
           {confirmTitle ? (
             <ConfirmAction

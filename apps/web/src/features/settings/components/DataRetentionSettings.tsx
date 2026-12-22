@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, apiErrorCode, describeError } from '../../../shared/api/client';
 import { useT } from '../../../shared/i18n';
 import { DATA_RETENTION_QUERY_KEY, formatRetentionDays, useDataRetention } from '../../../shared/hooks/useDataRetention';
-import { SettingsGroup } from './SettingsGroup';
+import { SettingsGroup } from '../../../shared/components/common/SettingsGroup';
 import { SettingRow } from '../../../shared/components/common/SettingRow';
 import { useConfirmModal, useToast } from '../../../shared/components/feedback';
 

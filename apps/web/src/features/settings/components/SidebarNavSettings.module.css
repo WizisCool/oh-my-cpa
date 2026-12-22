@@ -7,7 +7,7 @@
   flex-direction: column;
 }
 
-.dialog :global(.settings-toggle-row) {
+.dialog :global(.setting-row) {
   padding-inline: 0;
 }
 
@@ -37,7 +37,7 @@
 
 /* An entry that is out of the rail is dimmed but keeps its place: it is still a row the operator
    can order, and its position here is where it returns when it is shown again. */
-.is-hidden :global(.settings-toggle-title) {
+.is-hidden :global(.setting-title) {
   color: var(--muted);
 }
 
@@ -95,11 +95,11 @@
 /* A phone stacks a setting's control under its label so a wide picker has room. These controls are
    two arrows and a switch, which fit beside the entry name, and the rail has sixteen of them. */
 @media (max-width: 640px) {
-  .dialog :global(.settings-toggle-row) {
+  .dialog :global(.setting-row) {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .dialog :global(.settings-toggle-control) {
+  .dialog :global(.setting-control) {
     width: auto;
   }
 }

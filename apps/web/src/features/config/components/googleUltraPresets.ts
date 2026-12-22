@@ -1,4 +1,4 @@
-import { CONFIG_UNCHANGED_SENTINEL } from './SecretConfigField';
+import { CONFIG_UNCHANGED_SENTINEL } from './configRedaction';
 
 export type GoogleUltraPresetId = 'opencode' | 'openclaw' | 'hermes' | 'oh-my-pi' | 'pi';
 

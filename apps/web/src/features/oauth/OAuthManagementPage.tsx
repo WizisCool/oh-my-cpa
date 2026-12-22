@@ -1,6 +1,5 @@
 import type { OAuthRecoveryTarget } from '../../shared/types/oauth';
 import React from 'react';
-import { useBlocker } from 'react-router-dom';
 import { Select } from '@/shared/components/ui/select';
 import { Button } from '@/shared/components/ui/button';
 import { ButtonGroup } from '@/shared/components/ui/button-group';
@@ -77,9 +76,10 @@ import { credentialFacts, credentialNoticeIds, noticeNames, type CredentialActio
 import styles from './OAuthManagementPage.module.css';
 import { CredentialMark } from '../../shared/components/LobeIcon';
 import { PageHeader } from '../../shared/components/common/PageHeader';
-import { LoadFailure, Notice, useConfirmModal, useToast } from '../../shared/components/feedback';
+import { LoadFailure, Notice, useToast } from '../../shared/components/feedback';
 import { EmptyState } from '../../shared/components/common/EmptyState';
 import { ActionMenu } from '../../shared/components/common/ActionMenu';
+import { DepartureGuard } from '../../shared/components/common/DepartureGuard';
 import { Pager } from '../../shared/components/common/Pager';
 import { DeferredMount } from '../../shared/components/common/DeferredMount';
 import { createRouteLoader } from '../../shared/utils/routeLoader';
@@ -121,7 +121,6 @@ interface SelectedIdentity {
 
 export const OAuthManagementPage: React.FC = () => {
   const t = useT();
-  const modal = useConfirmModal();
   const toast = useToast();
   const queryClient = useQueryClient();
   const visibleNow = useVisibleNow();
@@ -1080,10 +1079,11 @@ export const OAuthManagementPage: React.FC = () => {
       )}
 
       {isRouteActive && (hasPendingAuthorization || isBlockingDeparture) && (
-        <OAuthDepartureBlocker
+        <DepartureGuard
           when={hasPendingAuthorization}
-          modal={modal}
-          t={t}
+          title={t('omc.leave_active_auth_title')}
+          description={t('omc.leave_active_auth_desc')}
+          confirmLabel={t('omc.leave_anyway')}
           onBlockedChange={setIsBlockingDeparture}
         />
       )}
@@ -1191,41 +1191,3 @@ export const OAuthManagementPage: React.FC = () => {
     </div>
   );
 };
-
-function OAuthDepartureBlocker({
-  when,
-  modal,
-  t,
-  onBlockedChange,
-}: {
-  when: boolean;
-  modal: ReturnType<typeof useConfirmModal>;
-  t: ReturnType<typeof useT>;
-  onBlockedChange: (blocked: boolean) => void;
-}) {
-  const dismissedRef = React.useRef(false);
-  const routeBlocker = useBlocker(({ currentLocation, nextLocation }) => (
-    when && !dismissedRef.current && currentLocation.pathname !== nextLocation.pathname
-  ));
-  const isBlocked = routeBlocker.state === 'blocked';
-  React.useEffect(() => {
-    onBlockedChange(isBlocked);
-    return () => onBlockedChange(false);
-  }, [isBlocked, onBlockedChange]);
-  React.useEffect(() => {
-    if (routeBlocker.state !== 'blocked') return;
-    const confirmation = modal.confirm({
-      title: t('omc.leave_active_auth_title'),
-      content: t('omc.leave_active_auth_desc'),
-      okText: t('omc.leave_anyway'),
-      cancelText: t('common.cancel'),
-      onOk: () => {
-        dismissedRef.current = true;
-        routeBlocker.proceed();
-      },
-      onCancel: () => routeBlocker.reset(),
-    });
-    return () => confirmation.destroy();
-  }, [modal, routeBlocker, t]);
-  return null;
-}

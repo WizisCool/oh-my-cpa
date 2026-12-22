@@ -27,7 +27,7 @@ import {
   parseExchangeRateRefresh,
   type ExchangeRateRefreshSettings,
 } from '../../../shared/types/exchangeRateRefresh';
-import { SettingsGroup } from './SettingsGroup';
+import { SettingsGroup } from '../../../shared/components/common/SettingsGroup';
 import { SettingRow } from '../../../shared/components/common/SettingRow';
 import { Switch } from '../../../shared/components/common/Switch';
 import { LoadFailure, useToast } from '../../../shared/components/feedback';

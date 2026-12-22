@@ -38,7 +38,14 @@ import {
   validateServerIdInput,
 } from '../../src/features/config/components/ServerIdField.tsx';
 import { writePayloadCategory } from '../../src/features/config/components/payloadRules.ts';
-import { CONFIG_UNCHANGED_SENTINEL } from '../../src/features/config/components/SecretConfigField.tsx';
+import { CONFIG_UNCHANGED_SENTINEL } from '../../src/features/config/components/configRedaction.ts';
+import {
+  configControlWidth,
+  configField,
+  configFieldChanges,
+  describeConfigValue,
+  searchConfigFields,
+} from '../../src/features/config/components/configFields.ts';
 import {
   GOOGLE_ULTRA_PRESETS,
   getGoogleUltraPreset,
@@ -1606,7 +1613,7 @@ test('shutdownTimeout sits in grp_service, preserves omitted defaults, writes po
   const serviceGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_service');
   assert.ok(serviceGroup);
   assert.equal(serviceGroup.sectionId, 'connectivity');
-  assert.equal(serviceGroup.variant, 'form-grid');
+  assert.equal(serviceGroup.variant, 'rows');
   assert.ok(serviceGroup.fieldIds.includes('shutdownTimeout'));
 
   // Omitted default stays absent through default confirmation, cleared input, and unrelated saves.
@@ -1868,7 +1875,7 @@ test('model catalog source fields preserve absent default, emit canonical patche
   const catalogGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_model_catalogs');
   assert.ok(catalogGroup);
   assert.equal(catalogGroup.sectionId, 'providers');
-  assert.equal(catalogGroup.variant, 'form-grid');
+  assert.equal(catalogGroup.variant, 'rows');
   assert.deepEqual(catalogGroup.fieldIds, ['modelsCatalog', 'modelsCodexCatalog', 'modelsDevinCatalog']);
 
   const specs = [
@@ -3041,4 +3048,81 @@ test('routing.cooldown.status-code schema, validation, patching, and rebasing ma
   assert.equal(rebasedDoc.getIn(['routing', 'cooldown', 'transient-error-cooldown-seconds']), 45);
   assert.equal(rebasedDoc.getIn(['routing', 'cooldown', 'status-code']), 529);
   assert.ok(rebasedYaml.includes('# keep comment'));
+});
+
+test('a setting is found by its name, explanation or YAML path, in any order of words', () => {
+  const t = ((key: string) => key) as Parameters<typeof searchConfigFields>[1];
+  const found = (query: string) => searchConfigFields(query, t).flatMap((result) => result.matchedFieldIds);
+  assert.ok(found('request-retry').includes('requestRetry'));
+  assert.deepEqual(found('retry routing').sort(), found('routing retry').sort());
+  assert.deepEqual(found('   '), []);
+  assert.deepEqual(found('requestRetry nothing-is-called-this'), []);
+});
+
+test('the list of changes names each edited setting with what it replaces, and never a secret', () => {
+  const t = ((key: string, params?: { n?: number }) => (params?.n === undefined ? key : `${key}:${params.n}`)) as Parameters<typeof describeConfigValue>[2];
+  const stored = parseDocument('server:\n  port: 8317\n  trusted-proxies: [10.0.0.1]\n');
+  const draft = parseDocument('server:\n  port: 9000\n  trusted-proxies: [10.0.0.1]\n');
+  const changes = configFieldChanges(draft, stored, new Set(['serverId']));
+  assert.deepEqual(changes.map(({ field, isSettled, before, after }) => [field.id, isSettled, before, after]), [
+    ['port', true, 8317, 9000],
+    // Text that is not a value yet still stops a save, so it is listed.
+    ['serverId', false, undefined, undefined],
+  ]);
+  const secret = configField('googleUltraClientSecret')!;
+  for (const value of [CONFIG_UNCHANGED_SENTINEL, 'GOCSPX-typed-just-now']) {
+    assert.equal(describeConfigValue(secret, value, t), '••••••••');
+    // Edited in a plain text box, but as secret here as the save dialog treats it.
+    assert.equal(describeConfigValue(configField('githubToken')!, value, t), '••••••••');
+  }
+  assert.equal(describeConfigValue(configField('githubToken')!, '', t), 'cfg.value_unset');
+  assert.equal(describeConfigValue(configField('proxyUrl')!, 'socks5://user:pass@10.0.0.2:1080', t), 'socks5://••••••••@10.0.0.2:1080');
+  assert.equal(describeConfigValue(configField('proxyUrl')!, 'http://127.0.0.1:7890', t), 'http://127.0.0.1:7890');
+  assert.equal(describeConfigValue(configField('trustedProxies')!, [], t), 'cfg.value_unset');
+  assert.equal(describeConfigValue(configField('codexVideo')!, true, t), 'cfg.value_on');
+});
+
+test('a control is as wide as its value, so a duration never gets a box made for a URL', () => {
+  assert.equal(configControlWidth(configField('routingSessionAffinityTTL')!), 'short');
+  assert.equal(configControlWidth(configField('requestRetry')!), 'short');
+  assert.equal(configControlWidth(configField('proxyUrl')!), 'long');
+  assert.equal(configControlWidth(configField('routingStrategy')!), 'medium');
+  assert.equal(configControlWidth(configField('wsAuth')!), 'fit');
+});
+
+test('a setting put back and edited again never writes through to the stored document', () => {
+  const yaml = 'server:\n  host: 0.0.0.0\n  port: 8317 # keep me\n  trusted-proxies: [10.0.0.1]\n';
+  const stored = parseDocument(yaml);
+  const draft = parseDocument(yaml);
+  const storedBefore = stored.toString();
+  const port = configField('port')!;
+  const proxies = configField('trustedProxies')!;
+  updateFieldWithBaseline(draft, stored, configField('host')!, '127.0.0.1');
+  for (const [field, first, original, second] of [[port, 9000, 8317, 9001], [proxies, ['10.0.0.2'], ['10.0.0.1'], ['10.0.0.3']]] as const) {
+    updateFieldWithBaseline(draft, stored, field, first);
+    updateFieldWithBaseline(draft, stored, field, original);
+    updateFieldWithBaseline(draft, stored, field, second);
+  }
+  assert.equal(stored.toString(), storedBefore);
+  assert.deepEqual(configFieldChanges(draft, stored, new Set()).map((change) => change.field.id), ['host', 'port', 'trustedProxies']);
+  // The restored spelling still carries the comment the server had.
+  updateFieldWithBaseline(draft, stored, port, 8317);
+  assert.match(draft.toString(), /port: 8317 # keep me/);
+});
+
+test('no setting shows in the list of changes what the save dialog hides', () => {
+  const t = ((key: string) => key) as Parameters<typeof describeConfigValue>[2];
+  const secret = 'S3CR3T-value';
+  const hidden: string[] = [];
+  for (const field of ALL_CONFIG_FIELDS) {
+    if (!['string', 'secret', 'textarea'].includes(field.type)) continue;
+    for (const value of [secret, `http://${secret}:${secret}@10.0.0.2:1080/?token=${secret}`]) {
+      const dialog = visualDiff(parseDocument('{}'), [{ path: field.yamlPath, value }]).hunks.flat().map((line) => line.text).join('\n');
+      if (dialog.includes(secret)) continue;
+      hidden.push(field.id);
+      assert.equal(describeConfigValue(field, value, t).includes(secret), false, `${field.id} is masked in the save dialog but not in the list`);
+    }
+  }
+  // The rule is worth something only while the dialog does hide the settings that hold secrets.
+  for (const id of ['githubToken', 'googleUltraClientSecret', 'rmSecretKey', 'proxyUrl']) assert.ok(hidden.includes(id), id);
 });

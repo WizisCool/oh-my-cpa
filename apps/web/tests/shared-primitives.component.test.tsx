@@ -2307,7 +2307,7 @@ describe('InfoHint and SettingRow', () => {
       />,
     );
 
-    expect(container.querySelector('.settings-toggle-desc')).toBeNull();
+    expect(container.querySelector('.setting-desc')).toBeNull();
     const trigger = screen.getByRole('button', { name: 'More info: Time zone' });
 
     // Touch tap opens and closes the tooltip via Tooltip's `isTapReadable` contract.

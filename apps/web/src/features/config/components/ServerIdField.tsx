@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
+import { ToolButton } from '../../../shared/components/common/ToolButton';
 import { CopyButton } from '../../../shared/components/common/CopyButton';
 import { EditOutlined, ReloadOutlined } from '../../../shared/components/icons';
 import type { useT } from '../../../shared/i18n';
@@ -214,14 +215,13 @@ export const ServerIdField: React.FC<ServerIdFieldProps> = ({
             data-testid="cfg-server-id-input"
           />
           <div className="server-id-actions">
-            <Button
+            <ToolButton
               icon={<ReloadOutlined />}
+              label={t('cfg.f_server_id_regenerate')}
               disabled={disabled}
               onClick={handleRegenerate}
               data-testid="cfg-server-id-regenerate"
-            >
-              {t('cfg.f_server_id_regenerate')}
-            </Button>
+            />
             <Button
               variant="ghost"
               disabled={disabled}
@@ -269,25 +269,23 @@ export const ServerIdField: React.FC<ServerIdFieldProps> = ({
           )}
         </div>
         <div className="server-id-actions">
-          <Button
+          <ToolButton
             ref={editButtonRef}
             id={`cfg-${field.id}`}
             aria-describedby={ariaDescribedBy}
             icon={<EditOutlined />}
+            label={currentValue ? t('cfg.f_server_id_edit') : t('cfg.f_server_id_set')}
             disabled={disabled}
             onClick={handleStartEdit}
             data-testid="cfg-server-id-edit"
-          >
-            {currentValue ? t('cfg.f_server_id_edit') : t('cfg.f_server_id_set')}
-          </Button>
-          <Button
+          />
+          <ToolButton
             icon={<ReloadOutlined />}
+            label={t('cfg.f_server_id_regenerate')}
             disabled={disabled}
             onClick={handleRegenerate}
             data-testid="cfg-server-id-regenerate"
-          >
-            {t('cfg.f_server_id_regenerate')}
-          </Button>
+          />
         </div>
       </div>
     </div>

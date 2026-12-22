@@ -1290,14 +1290,13 @@ test('foldable panels, Collapse variants, and payload builder do not clip edge s
   const accordionTsx = readStrippedSource('shared/components/ui/accordion.tsx');
   const collapseTsx = readStrippedSource('shared/components/common/Collapse.tsx');
   const payloadEditorTsx = readStrippedSource('features/config/components/PayloadRulesEditor.tsx');
-  const configRenderersTsx = readStrippedSource('features/config/components/configSectionRenderers.tsx');
+  const configPanelTsx = readStrippedSource('features/config/components/ConfigGroupPanel.tsx');
 
   assert.match(indexCss, /\.omc-fold-panel\[data-open\]:not\(\[data-starting-style\]\):not\(\[data-ending-style\]\)\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(foldCss, /\.fold\[data-open\]\s*>\s*\.fold-inner\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(foldCss, /--fold-bleed:/);
   assert.match(agentCss, /\.fold\[data-open\]\s*>\s*\.fold-inner\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(agentCss, /--fold-bleed:/);
-  assert.match(configCss, /\.settings-tls-body\.is-open\s*>\s*\.settings-tls-inner\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(configCss, /\.payload-collapse\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(configCss, /\.payload-collapse\s*>\s*\[data-slot="accordion-item"\]\s*\{[^}]*overflow:\s*visible\s*;/);
 
@@ -1315,11 +1314,10 @@ test('foldable panels, Collapse variants, and payload builder do not clip edge s
   assert.match(payloadEditorTsx, /<Collapse[\s\S]*?\bvariant="cards"/);
 
   // The payload-builder wrapper does not nest inside a clipping .settings-group shell.
-  const payloadBranch = configRenderersTsx.match(/grp\.variant === 'payload-builder'[\s\S]*?return\s*\([\s\S]*?\);\s*\}/)?.[0] ?? '';
+  const payloadBranch = configPanelTsx.match(/group\.variant === 'payload-builder'[\s\S]*?return\s*\([\s\S]*?\);\s*\}/)?.[0] ?? '';
   assert.ok(payloadBranch.length > 0);
   assert.match(payloadBranch, /className="payload-builder-group"/);
   assert.equal(/settings-group(?!-head)/.test(payloadBranch), false);
-  assert.equal(/settings-group-body/.test(payloadBranch), false);
 
   // Toast item lists sit inside the toast's scrollable body on an elevated surface, so they use an
   // inset well on a recessed surface fill rather than an outset edge shadow that scroll clipping cuts off.
@@ -1338,7 +1336,7 @@ test('foldable panels, Collapse variants, and payload builder do not clip edge s
  * Paint containment (`content-visibility: auto`, `contain: paint|strict|content`) clips all
  * descendant painting strictly to the element's padding-box, silently slicing off the outset 1px
  * `--shadow-edge` / `--shadow-selected` / `--shadow-focus` rings of any child card flush with its
- * edges (the exact failure mode that repeatedly clipped `.omc-settings-card` and
+ * edges (the exact failure mode that repeatedly clipped `.settings-group` and
  * `.provider-list-panel`). Every stylesheet rule activating paint containment is therefore gated
  * behind an explicit leaf-surface allowlist and paired with the runtime `auditShadowClipping`
  * browser check.
@@ -1400,7 +1398,7 @@ test('paint containment and scrollable card containers never clip descendant out
   const iconLibraryCss = readStrippedSource('shared/components/CustomIconLibrary.module.css');
   const requestListCss = readStrippedSource('features/usage/components/RequestList.css');
 
-  assert.doesNotMatch(indexCss, /\.omc-settings-group[^{]*\{[^}]*(?:content-visibility:\s*auto|contain:\s*[^;]*\b(?:paint|strict|content)\b)/);
+  assert.doesNotMatch(indexCss, /\.settings-section[^{]*\{[^}]*(?:content-visibility:\s*auto|contain:\s*[^;]*\b(?:paint|strict|content)\b)/);
   assert.doesNotMatch(dashboardCss, /\.(?:dashboard-providers-section|heatmap-panel|credential-quota-panel)[^{]*\{[^}]*(?:content-visibility:\s*auto|contain:\s*[^;]*\b(?:paint|strict|content)\b)/);
 
   const questionBodyRule = agentCss.match(/\.question-body\s*\{([^}]*)\}/)?.[1] ?? '';
@@ -1431,27 +1429,20 @@ test('no retired input-wrapper slot selectors remain and alignment invariants ho
   assert.deepEqual(retiredInputWrapper, []);
 
   const indexCss = readStrippedSource('index.css');
-  const configCss = readStrippedSource('features/config/components/config.css');
   const dashboardCss = readStrippedSource('features/dashboard/components/dashboard.css');
 
   assert.match(
     indexCss,
-    /\.settings-field-control\.is-string_list\s+:is\(\[data-slot="combobox-trigger"\],\s*\[data-slot="combobox-inline-tags"\]\)/,
+    /\.setting-control\s+:is\(\[data-slot="combobox-trigger"\],\s*\[data-slot="combobox-inline-tags"\]\)\s*\{[^}]*height:\s*auto;/,
   );
   assert.match(
     indexCss,
-    /\.settings-group-body\s*\+\s*\.settings-list-rows\s*\{[^}]*border-top:\s*var\(--hairline\)\s+solid\s+var\(--border-soft\);/,
-  );
-  assert.match(
-    indexCss,
-    /\.settings-toggle-row:has\(:is\(\.string-map-editor,\s*\.pattern-rules-editor,\s*\.ice-servers-editor\)\.has-rows\)\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+    /\.setting-row:has\(:is\(\.string-map-editor,\s*\.pattern-rules-editor,\s*\.ice-servers-editor\)\.has-rows\)\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
   );
   assert.match(
     indexCss,
     /\[data-slot="panel"\]:has\(>\s*\[data-slot="panel-body"\]\s*>\s*\.empty-state:only-child\)\s*>\s*\[data-slot="panel-body"\]/,
   );
-  assert.equal(/\.settings-field-switch-header/.test(configCss), false);
-  assert.match(configCss, /\.settings-field-heading\s*\{[^}]*min-height:\s*20px;/);
   assert.match(dashboardCss, /\.model-trend-legend\s*\{\s*margin:\s*0 0 8px;/);
   assert.match(dashboardCss, /\.heatmap-head,\s*\.quota-head\s*\{\s*min-height:\s*28px;/);
   assert.match(
@@ -2103,12 +2094,15 @@ test('Combobox keeps caller layout classes on its outer control box and Switch l
       /\[role=['"]switch['"]\]:only-child/,
       `${rel} must not use [role='switch']:only-child after Base UI Switch migration`,
     );
-    assert.match(
-      css,
-      /input\[aria-hidden=['"]true['"]\],\s*input\[type=['"]hidden['"]\]/,
-      `${rel} must ignore Base UI Switch hidden inputs when detecting lone switches`,
-    );
   }
+  assert.match(
+    readFileSync(path.join(sourceRoot, 'index.css'), 'utf8'),
+    /input\[aria-hidden=['"]true['"]\],\s*input\[type=['"]hidden['"]\]/,
+    'the lone-switch row must ignore Base UI Switch hidden inputs',
+  );
+  // The phone rule that drops a control under its name stays as weak as the row's own class, or it
+  // would overrule the dialogs and panels that keep short controls beside theirs.
+  assert.doesNotMatch(readStrippedSource('index.css'), /\.setting-(?:row|control):not\(/);
 });
 
 test('ButtonGroup tolerates Base UI focus-guard and portal-owner siblings when a split trigger opens', () => {

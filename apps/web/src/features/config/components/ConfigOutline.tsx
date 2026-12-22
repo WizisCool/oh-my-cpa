@@ -2,7 +2,7 @@ import React from 'react';
 
 import { useT } from '../../../shared/i18n';
 import { isMotionReduced } from '../../../shared/utils/motionPreference';
-import { groupAnchorId } from './configSectionRenderers';
+import { groupAnchorId } from './configFields';
 import { readOutline } from './outlineReading';
 
 export interface ConfigOutlineEntry {

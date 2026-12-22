@@ -2,7 +2,6 @@ import React from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/shared/components/ui/popover';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
-import { useBlocker } from 'react-router-dom';
 import { cn } from '@/shared/lib/utils';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, apiErrorCode, describeError } from '../../shared/api/client';
@@ -11,6 +10,7 @@ import { useIsRouteActive, useIsRoutePollingActive } from '../../shared/performa
 import { useT } from '../../shared/i18n';
 import type { MessageKey, TFunc } from '../../shared/i18n/catalog';
 import { AppModal } from '../../shared/components/common/AppModal';
+import { DepartureGuard } from '../../shared/components/common/DepartureGuard';
 import { PageHeader } from '../../shared/components/common/PageHeader';
 import { RoutingSkeleton } from '../../shared/components/common/PageLoading';
 import { SearchSelect } from '../../shared/components/common/SearchSelect';
@@ -18,7 +18,7 @@ import { EmptyState } from '../../shared/components/common/EmptyState';
 import { ConfigDirtyBar } from '../config/components/ConfigDirtyBar';
 import { ModelMark } from '../../shared/components/ModelMark';
 import { renderFacetOption } from '../usage/components/RequestFacetMark';
-import { LoadFailure, Notice, useConfirmModal, useToast } from '../../shared/components/feedback';
+import { LoadFailure, Notice, useToast } from '../../shared/components/feedback';
 import { useProviderBranding } from '../../shared/hooks/useProviderBranding';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import {
@@ -110,7 +110,6 @@ export function RoutingPage() {
   const branding = useProviderBranding();
   const t = useT();
   const toast = useToast();
-  const modal = useConfirmModal();
   const queryClient = useQueryClient();
   const isPhone = useIsPhoneViewport();
   const isRouteActive = useIsRouteActive();
@@ -576,57 +575,17 @@ export function RoutingPage() {
         onDiscard={() => latest && adopt(latest)}
       />
       {isRouteActive && (shouldProtectDraft || isBlockingDeparture) && (
-        <RoutingDepartureBlocker
+        <DepartureGuard
           when={shouldProtectDraft}
-          modal={modal}
-          t={t}
-          onConfirmLeave={handleConfirmLeave}
+          title={t('orch.leave_title')}
+          description={t('orch.leave_desc')}
+          confirmLabel={t('orch.leave_confirm')}
+          onLeave={handleConfirmLeave}
           onBlockedChange={setIsBlockingDeparture}
         />
       )}
     </div>
   );
-}
-
-function RoutingDepartureBlocker({
-  when,
-  modal,
-  t,
-  onConfirmLeave,
-  onBlockedChange,
-}: {
-  when: boolean;
-  modal: ReturnType<typeof useConfirmModal>;
-  t: ReturnType<typeof useT>;
-  onConfirmLeave: () => void;
-  onBlockedChange: (blocked: boolean) => void;
-}) {
-  const dismissedRef = React.useRef(false);
-  const routeBlocker = useBlocker(({ currentLocation, nextLocation }) => (
-    when && !dismissedRef.current && currentLocation.pathname !== nextLocation.pathname
-  ));
-  const isBlocked = routeBlocker.state === 'blocked';
-  React.useEffect(() => {
-    onBlockedChange(isBlocked);
-    return () => onBlockedChange(false);
-  }, [isBlocked, onBlockedChange]);
-  React.useEffect(() => {
-    if (routeBlocker.state !== 'blocked') return;
-    const confirmation = modal.confirm({
-      title: t('orch.leave_title'),
-      content: t('orch.leave_desc'),
-      okText: t('orch.leave_confirm'),
-      cancelText: t('common.cancel'),
-      onOk: () => {
-        onConfirmLeave();
-        dismissedRef.current = true;
-        routeBlocker.proceed();
-      },
-      onCancel: () => routeBlocker.reset(),
-    });
-    return () => confirmation.destroy();
-  }, [modal, onConfirmLeave, routeBlocker, t]);
-  return null;
 }
 
 export default RoutingPage;
