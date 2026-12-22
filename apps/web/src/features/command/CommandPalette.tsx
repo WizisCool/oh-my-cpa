@@ -1,5 +1,6 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useLocation } from 'react-router-dom';
 import { api } from '../../shared/api/client';
 import { DEFAULT_SWR_STALE_TIME_MS, QUERY_KEYS } from '../../shared/api/queryKeys';
 import { MatchText } from '../../shared/components/common/MatchText';
@@ -72,6 +73,7 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
   const t = useT();
   const { setModePreference } = useTheme();
   const branding = useProviderBranding();
+  const { pathname, search } = useLocation();
   const english = useEnglish(isOpen);
   const { data: directory } = useQuery({
     queryKey: QUERY_KEYS.identityDirectory,
@@ -88,6 +90,7 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
       detail: t(group.labelKey),
       icon: entry.icon,
       keywords: `${entry.key.replace(/[/-]/g, ' ')} ${english ? navEntryLabel(entry, english) : ''}`,
+      isInPlace: entry.key === `${pathname}${search}`,
       run: () => onNavigate(entry.key),
     })));
     if (isGatewayReady) {
@@ -124,8 +127,9 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
         });
       }
       for (const provider of directory?.providers ?? []) {
-        // An id is a place in CPA's list, which another connection takes when the list changes.
-        const target = provider.auth_index || provider.auth_indexes?.[0] || provider.id;
+        // An id is a place in CPA's list, which another connection takes when the list changes. One
+        // without an auth index cannot be told from its successor, so the palette leads to the list.
+        const target = provider.auth_index || provider.auth_indexes?.[0];
         commands.push({
           id: `connection:${provider.id}`,
           kind: 'connection',
@@ -133,7 +137,7 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
           code: provider.prefix,
           icon: <ProviderMark provider={provider} sources={{ providerIcons: directory?.provider_icons, pluginLogos: branding.pluginLogos }} size={16} />,
           keywords: `${provider.family} ${provider.base_url ?? ''}`,
-          run: () => onNavigate(`/api-connections?provider=${encodeURIComponent(target)}`),
+          run: () => onNavigate(target ? `/api-connections?provider=${encodeURIComponent(target)}` : '/api-connections'),
         });
       }
       commands.push(
@@ -157,7 +161,7 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
       commands.push({ id: 'action:sidebar', kind: 'action', label: t('command.toggle_sidebar'), icon: <MenuFoldOutlined />, keywords: 'sidebar navigation collapse', isInPlace: true, run: onToggleSidebar });
     }
     return commands;
-  }, [branding, directory, english, isGatewayReady, navGroups, onNavigate, onRefresh, onToggleSidebar, setModePreference, t]);
+  }, [branding, directory, english, isGatewayReady, navGroups, onNavigate, onRefresh, onToggleSidebar, pathname, search, setModePreference, t]);
 }
 
 /**

@@ -103,6 +103,7 @@ export const ApiConnectionsPage: React.FC = () => {
     apiConnections,
     isApiConnectionsLoading,
     isPlaintextReady,
+    isFetchingApiConnections,
     hasApiConnectionsError,
     apiConnectionsErr,
     refetchApiConnections,
@@ -249,22 +250,18 @@ export const ApiConnectionsPage: React.FC = () => {
     setSearchParams(next, { replace: true });
     handleOpenCreateOwned();
   }, [handleOpenCreateOwned, searchParams, setSearchParams]);
-  const targetApiConnectionParam = searchParams.get('provider');
-  const handledTargetRef = useRef<string | null>(null);
-
+  const addressedConnection = searchParams.get('provider');
   React.useEffect(() => {
-    if (!targetApiConnectionParam) handledTargetRef.current = null;
-    if (!targetApiConnectionParam || !isPlaintextReady || apiConnections.length === 0) return;
-    if (handledTargetRef.current === targetApiConnectionParam) return;
-    handledTargetRef.current = targetApiConnectionParam;
-    const matched = findAddressedConnection(apiConnections, targetApiConnectionParam);
-    if (matched) {
-      const next = new URLSearchParams(searchParams);
-      next.delete('provider');
-      setSearchParams(next, { replace: true });
-      handleOpenEdit(matched);
-    }
-  }, [targetApiConnectionParam, isPlaintextReady, apiConnections]);
+    if (!addressedConnection || !isPlaintextReady || apiConnections.length === 0) return;
+    // An address still being looked up gives way to an editor opened meanwhile, and to its draft.
+    const matched = isApiConnectionDrawerOpen ? undefined : findAddressedConnection(apiConnections, addressedConnection);
+    // The palette may know a connection this list is only now reading.
+    if (!matched && !isApiConnectionDrawerOpen && isFetchingApiConnections) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('provider');
+    setSearchParams(next, { replace: true });
+    if (matched) handleOpenEdit(matched);
+  }, [addressedConnection, apiConnections, handleOpenEdit, isApiConnectionDrawerOpen, isFetchingApiConnections, isPlaintextReady, searchParams, setSearchParams]);
 
   // Family labels and the picker's options both come from the family registry, so a
   // family the console manages cannot appear in one and not the other.

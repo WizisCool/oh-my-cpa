@@ -102,7 +102,7 @@ describe('CommandLauncher', () => {
   it('opens on its key, lists what was typed and goes where Enter points', async () => {
     installOmcApi();
     const onNavigate = vi.fn();
-    renderWithOmc(<ThemeProvider><CommandLauncher navGroups={navGroups} isGatewayReady onNavigate={onNavigate} onRefresh={vi.fn()} /></ThemeProvider>);
+    renderWithOmc(<ThemeProvider><CommandLauncher navGroups={navGroups} isGatewayReady onNavigate={onNavigate} onRefresh={vi.fn()} /></ThemeProvider>, { route: '/' });
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     const field = await screen.findByRole('combobox', { name: 'Search and commands' });
     expect(screen.getAllByRole('option')[0].textContent).toBe('Dashboard');
@@ -124,23 +124,28 @@ describe('CommandLauncher', () => {
     window.localStorage.setItem('omc-lang', 'zh');
     installOmcApi();
     const onRefresh = vi.fn();
-    renderWithOmc(<ThemeProvider><button type="button">before</button><CommandLauncher navGroups={navGroups} isGatewayReady onNavigate={vi.fn()} onRefresh={onRefresh} /></ThemeProvider>);
+    renderWithOmc(<ThemeProvider><button type="button">before</button><CommandLauncher navGroups={navGroups} isGatewayReady onNavigate={vi.fn()} onRefresh={onRefresh} /></ThemeProvider>, { route: '/usage/events' });
     const before = screen.getByRole('button', { name: 'before' });
     act(() => before.focus());
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     const field = await screen.findByRole('combobox');
     fireEvent.change(field, { target: { value: 'request records' } });
     await waitFor(() => expect(screen.getAllByRole('option')[0].textContent).toContain('请求记录'));
-
-    fireEvent.change(field, { target: { value: 'refresh' } });
+    // It is the page already on screen, so there is nowhere to move on to.
     fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(document.activeElement).toBe(before));
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const again = await screen.findByRole('combobox');
+    fireEvent.change(again, { target: { value: 'refresh' } });
+    fireEvent.keyDown(again, { key: 'Enter' });
     expect(onRefresh).toHaveBeenCalledOnce();
     await waitFor(() => expect(document.activeElement).toBe(before));
   });
 
   it('offers nothing that needs the gateway while CPA cannot be managed', async () => {
     installOmcApi();
-    renderWithOmc(<ThemeProvider><CommandLauncher navGroups={navGroups} isGatewayReady={false} onNavigate={vi.fn()} onRefresh={vi.fn()} /></ThemeProvider>);
+    renderWithOmc(<ThemeProvider><CommandLauncher navGroups={navGroups} isGatewayReady={false} onNavigate={vi.fn()} onRefresh={vi.fn()} /></ThemeProvider>, { route: '/' });
     fireEvent.click(screen.getByTestId('command-open'));
     fireEvent.change(await screen.findByRole('combobox', { name: 'Search and commands' }), { target: { value: 'request-retry' } });
     expect(screen.queryByRole('option')).toBeNull();
@@ -154,6 +159,7 @@ describe('CommandLauncher', () => {
         <AppDrawer open widthKey="record" title="Record">draft</AppDrawer>
         <CommandLauncher navGroups={navGroups} isGatewayReady={false} onNavigate={vi.fn()} onRefresh={vi.fn()} />
       </ThemeProvider>,
+      { route: '/' },
     );
     await waitFor(() => expect(document.querySelector('[data-slot="sheet-content"][data-open]')).toBeTruthy());
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });

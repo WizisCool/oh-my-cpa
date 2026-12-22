@@ -587,9 +587,10 @@ export const OAuthManagementPage: React.FC = () => {
   React.useEffect(() => {
     // The saved view decides which page the credential is on.
     if (!requestedCredential || !filesQuery.data || !isViewLoaded || !isRouteActive) return;
-    const record = records.find((entry) => entry.authIndex === requestedCredential);
+    // An address still being looked up gives way to what was opened meanwhile, and to its draft.
+    const record = hasActiveOverlay ? undefined : records.find((entry) => entry.authIndex === requestedCredential);
     // The palette may know a credential this list is only now reading.
-    if (!record && filesQuery.isFetching) return;
+    if (!record && !hasActiveOverlay && filesQuery.isFetching) return;
     if (record && visibleRecords.length < records.length && !visibleRecords.includes(record)) {
       // Hidden by a filter, it would open over a list it is not in. The filters open for this visit;
       // the saved view keeps them.
@@ -606,7 +607,7 @@ export const OAuthManagementPage: React.FC = () => {
     if (!record) return;
     setDrawerSection('overview');
     setSelectedIdentity({ key: record.key, name: record.fileName, authIndex: record.authIndex });
-  }, [filesQuery.data, filesQuery.isFetching, isRouteActive, isViewLoaded, pageSize, records, requestedCredential, searchParams, setSearchParams, visibleRecords]);
+  }, [filesQuery.data, filesQuery.isFetching, hasActiveOverlay, isRouteActive, isViewLoaded, pageSize, records, requestedCredential, searchParams, setSearchParams, visibleRecords]);
 
   const openConnectForRecord = (record: OAuthWorkspaceRecord) => {
     const providerId = record.authorizationProviderId;
