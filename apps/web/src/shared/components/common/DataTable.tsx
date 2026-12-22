@@ -8,6 +8,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/shared/components/ui/table';
+import { recordProps } from '@/shared/keyboard/useRecordKeys';
 import { Pager } from './Pager';
 import { cn } from '@/shared/lib/utils';
 
@@ -179,7 +180,11 @@ export function DataTable<T extends object>({
               rows.map((record, localIdx) => {
                 const absIdx = pagination ? (currentPage - 1) * pageSize + localIdx : localIdx;
                 const key = resolveKey(record, rowKey, absIdx);
-                const extraRowProps = onRow?.(record, absIdx) ?? {};
+                const callerRowProps = onRow?.(record, absIdx) ?? {};
+                // A row that opens something is a record, which Enter opens the way a click does.
+                const extraRowProps = callerRowProps.onClick
+                  ? { ...recordProps(key, (row) => row.click()), ...callerRowProps }
+                  : callerRowProps;
                 const cells = columns.map((col, colIdx) => {
                   const colKey = col.key ?? (typeof col.dataIndex === 'string' ? col.dataIndex : colIdx);
                   const rawValue = readDataPath(record, col.dataIndex);

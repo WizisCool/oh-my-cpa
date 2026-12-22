@@ -3,6 +3,10 @@
   container: fleet-toolbar / inline-size;
   min-width: 0;
 }
+/* Stuck, the row needs air of its own above and below; at rest the workspace's gap already gives it. */
+@media (width > 900px) {
+  .frame { margin-block: -8px; padding-block: 8px; }
+}
 
 .toolbar {
   display: grid;

@@ -48,6 +48,7 @@ import { useIsPhoneViewport } from '../../../shared/hooks/useIsPhoneViewport';
 import { StatTiles } from '../../../shared/components/common/StatTiles';
 import { saveBlob } from '../../../shared/utils/download';
 import { auditActionLabel, auditResultLabel } from './auditText';
+import { recordPager } from '../../../shared/components/common/DrawerPager';
 import { AuditEventDrawer } from './AuditEventDrawer';
 import styles from './Audit.module.css';
 import { useToast } from '../../../shared/components/feedback';
@@ -111,6 +112,7 @@ const AuditPhoneEntry: React.FC<AuditPhoneEntryProps> = ({ event, isOpen, onOpen
     <li>
       <button
         type="button"
+        data-record={event.id}
         className={cn(styles['phone-entry'], isOpen && styles['phone-entry-open'])}
         onClick={() => onOpen(event)}
         aria-label={`${t('common.details')}: ${action}`}
@@ -513,9 +515,7 @@ export const AuditTrail: React.FC<AuditTrailProps> = ({ title, filters, onFilter
 
       <AuditEventDrawer
         event={isRouteActive ? openEvent : undefined}
-        newer={openIndex > 0 ? events[openIndex - 1] : undefined}
-        older={openIndex >= 0 && openIndex < events.length - 1 ? events[openIndex + 1] : undefined}
-        onNavigate={navigateDetail}
+        pager={recordPager(events, openEvent, navigateDetail)}
         onClose={closeDetail}
         onSearch={searchFromDetail}
       />

@@ -56,7 +56,6 @@ export default {
   "af.identity_missing": "Tiada maklumat identiti diberikan",
   "af.download_credential": "Muat turun kelayakan",
   "af.delete_credential": "Padam kelayakan",
-  "af.drawer_title": "Butiran & konfigurasi fail pengesahan",
   "af.fields_title": "Umum",
   "af.field_priority": "Keutamaan",
   "af.field_weight": "Pemberat",

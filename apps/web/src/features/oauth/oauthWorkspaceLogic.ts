@@ -657,13 +657,24 @@ export function updateWorkspaceSearch(
   return next;
 }
 
+/** The same address with every credential listed. `all` is written out, or the saved view would fill it in. */
+export function withoutListFilters(current: URLSearchParams): URLSearchParams {
+  return updateWorkspaceSearch(current, { provider: 'all', status: 'all', quota: 'all', q: null, health: null, notice: null });
+}
+
 /** Consume a one-shot action so a later render cannot reopen the panel it requested. */
 export function consumeOneShotIntent(params: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(params);
   next.delete('action');
   next.delete('connect_provider');
   next.delete('focus');
+  next.delete('credential');
   return next;
+}
+
+/** The page of a list its record is on, or the first where the list does not hold it. */
+export function pageOfRecord(records: readonly { key: string }[], key: string, pageSize: number): number {
+  return Math.floor(Math.max(0, records.findIndex((record) => record.key === key)) / pageSize) + 1;
 }
 
 export function legacyOAuthManagementRedirect(

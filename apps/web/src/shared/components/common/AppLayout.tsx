@@ -32,6 +32,7 @@ import { BrandArtwork } from './BrandArtwork';
 import { AttentionDot, FlaggedMark } from './AttentionDot';
 import { OverlayScrollArea } from './OverlayScrollArea';
 import { useT } from '../../i18n';
+import { CommandLauncher } from '../../../features/command/CommandLauncher';
 import { PricingEditorProvider } from '../../../features/pricing/components/PricingEditorContext';
 import { useToast } from '../feedback';
 import { consoleRouteRegistry, warmRouteIntent } from '../../../routePreload';
@@ -672,6 +673,8 @@ export const AppLayout: React.FC = () => {
       cancelPendingNav();
       const targetPath = key.split('?')[0] || key;
       const targetViewKey = routeViewKey(targetPath);
+      // A link to one record of a page marks that page's entry, which has no such address of its own.
+      const railKey = navEntries.some((entry) => entry.key === key) ? key : targetPath;
       const isHotMounted = hotSlotKeysRef.current.has(targetViewKey);
       const isChunkReady = isHotMounted || consoleRouteRegistry.isChunkLoaded(targetPath);
       if (key === currentAddress) {
@@ -682,18 +685,18 @@ export const AppLayout: React.FC = () => {
         // Already mounted in a cached HotRouteSlot: skip chunk/data prewarming and
         // commit through `navigateTo` so `isNavigationPending` holds `intendedKey`
         // until React Router commits either the destination or a departure blocker.
-        setIntendedKey(key);
+        setIntendedKey(railKey);
         navigateTo(key);
         return;
       }
       warmRouteIntent(targetPath, { queryClient, pathname: targetPath, timeZone });
       if (isChunkReady) {
         // Preloaded route chunk commits immediately with zero artificial frame delay.
-        setIntendedKey(key);
+        setIntendedKey(railKey);
         navigateTo(key);
         return;
       }
-      setIntendedKey(key);
+      setIntendedKey(railKey);
       // Let the rail's urgent click frame paint and hand `.app-menu-highlight`'s transform/opacity
       // transition to the GPU compositor before React starts downloading a cold destination chunk.
       const pending: { raf: number | null; timer: number | null } = { raf: null, timer: null };
@@ -711,6 +714,16 @@ export const AppLayout: React.FC = () => {
   };
 
   const goToDashboard = () => navigateToKey('/dashboard');
+
+  // The palette's commands are rebuilt only when what they lead to changes, not on every render.
+  const latestActions = React.useRef({ navigateToKey, setIsCollapsed, isCollapsed });
+  latestActions.current = { navigateToKey, setIsCollapsed, isCollapsed };
+  const runNavigate = React.useCallback((path: string) => latestActions.current.navigateToKey(path), []);
+  const runToggleSidebar = React.useCallback(() => latestActions.current.setIsCollapsed(!latestActions.current.isCollapsed), []);
+  const refreshAll = React.useCallback(() => {
+    void queryClient.invalidateQueries();
+    toast.success(t('common.refresh'));
+  }, [queryClient, t, toast]);
 
   // Which groups are folded is the operator's, per account. Arriving on a page in a folded group -
   // by a link, the address bar or the collapsed rail's flyout - opens that group once so the rail
@@ -1049,8 +1062,17 @@ export const AppLayout: React.FC = () => {
               </nav>
             </div>
             <HeaderNav
+              launcher={(
+                <CommandLauncher
+                  navGroups={navGroups}
+                  isGatewayReady={isCpaManageable}
+                  onNavigate={runNavigate}
+                  onRefresh={refreshAll}
+                  onToggleSidebar={isMobile ? undefined : runToggleSidebar}
+                />
+              )}
               isDiscovering={false}
-              onDiscover={() => { void queryClient.invalidateQueries(); toast.success(t('common.refresh')); }}
+              onDiscover={refreshAll}
               onLogout={() => logoutMutation.mutate()}
               isLoggingOut={logoutMutation.isPending}
             />

@@ -3,7 +3,7 @@ import { useTimeZone } from '../../../shared/utils/TimeZoneProvider';
 import React from 'react';
 import { Button } from '@/shared/components/ui/button';
 import dayjs from '../../../shared/utils/time';
-import { DownOutlined, FilterOutlined, UpOutlined } from '../../../shared/components/icons';
+import { FilterOutlined } from '../../../shared/components/icons';
 import { useT } from '../../../shared/i18n';
 import {
   categoryOf,
@@ -19,14 +19,13 @@ import { auditActionLabel, auditResultLabel } from './auditText';
 import styles from './Audit.module.css';
 import { SectionHeading } from '../../../shared/components/common/SectionHeading';
 import { AppDrawer } from '../../../shared/components/common/AppDrawer';
+import type { RecordPager } from '../../../shared/components/common/DrawerPager';
 
 export interface AuditEventDrawerProps {
   /** The entry on display; undefined closes the drawer. */
   event: AuditEvent | undefined;
-  /** Neighbours in the loaded trail, newest first; undefined at either end. */
-  newer?: AuditEvent;
-  older?: AuditEvent;
-  onNavigate: (event: AuditEvent) => void;
+  /** Its place in the loaded trail, newest first. */
+  pager?: RecordPager;
   onClose: () => void;
   /** Narrows the trail to one identifier from the entry, and closes the drawer on it. */
   onSearch: (needle: string) => void;
@@ -40,23 +39,10 @@ export interface AuditEventDrawerProps {
  * detail it recorded - lives here, with the two questions an entry raises one click away:
  * what else happened to this target, and what else did this request do.
  */
-export const AuditEventDrawer: React.FC<AuditEventDrawerProps> = ({ event, newer, older, onNavigate, onClose, onSearch }) => {
+export const AuditEventDrawer: React.FC<AuditEventDrawerProps> = ({ event, pager, onClose, onSearch }) => {
   useTimeZone();
   const t = useT();
   const isOpen = event !== undefined;
-
-  // `[` and `]` step through the loaded trail, as they do in the request drawer.
-  React.useEffect(() => {
-    if (!isOpen) return undefined;
-    const onKeyDown = (keyEvent: KeyboardEvent) => {
-      const target = keyEvent.target as HTMLElement | null;
-      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
-      if (keyEvent.key === '[' && newer) onNavigate(newer);
-      if (keyEvent.key === ']' && older) onNavigate(older);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, newer, older, onNavigate]);
 
   const facts: Fact[] = [];
   const details: Fact[] = [];
@@ -95,36 +81,12 @@ export const AuditEventDrawer: React.FC<AuditEventDrawerProps> = ({ event, newer
   const targetId = event?.target_id.trim() ?? '';
   const requestId = event?.request_id ?? '';
 
-  const title = (
-    <div className={styles['drawer-title']}>
-      <span className={styles['drawer-title-text']}>{event ? auditActionLabel(event.action, t) : t('common.details')}</span>
-      <span className={styles['drawer-nav']}>
-        <Button
-          size="sm"
-          variant="ghost"
-          icon={<UpOutlined />}
-          disabled={!newer}
-          onClick={() => newer && onNavigate(newer)}
-          data-tip={`${t('events.prev_item')} ([)`}
-          aria-label={t('events.prev_item')}
-        />
-        <Button
-          size="sm"
-          variant="ghost"
-          icon={<DownOutlined />}
-          disabled={!older}
-          onClick={() => older && onNavigate(older)}
-          data-tip={`${t('events.next_item')} (])`}
-          aria-label={t('events.next_item')}
-        />
-      </span>
-    </div>
-  );
-
   return (
     <AppDrawer
       widthKey="audit_event"
-      title={title}
+      title={event ? auditActionLabel(event.action, t) : t('common.details')}
+      pager={pager}
+      record={event?.id}
       open={isOpen}
       onClose={onClose}
       footerStart={event && (targetId || requestId) ? (

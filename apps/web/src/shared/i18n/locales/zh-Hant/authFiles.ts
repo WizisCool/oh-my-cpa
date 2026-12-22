@@ -56,7 +56,6 @@ export default {
   "af.identity_missing": "身分資訊未提供",
   "af.download_credential": "下載憑證",
   "af.delete_credential": "刪除憑證",
-  "af.drawer_title": "認證檔案詳情與設定",
   "af.fields_title": "基本資料",
   "af.field_priority": "優先順序",
   "af.field_weight": "排程權重",
