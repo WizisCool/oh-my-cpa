@@ -1264,12 +1264,13 @@ describe('Config setting rows', () => {
     const stored = 'server:\n  port: 8317 # keep me\nrequests:\n  retry:\n    attempts: 2\n';
     client.setQueryData(['management-config'], { ...TEST_SCALARS_STUB, revision: 'fixture-r1', safe_yaml: stored });
     const opened = vi.fn();
+    const emptied = vi.fn();
     function Harness() {
       const draft = useConfigDraft();
       return (
         <>
           <ConfigGroupPanel group={CONFIG_GROUPS.find((item) => item.id === 'grp_service')!} draft={draft} onManageApiKeys={() => undefined} />
-          {draft.changes.length > 0 && <ConfigChangesButton changes={draft.changes} onOpen={(field) => opened(field.id)} onRevert={draft.revertField} />}
+          {draft.changes.length > 0 && <ConfigChangesButton changes={draft.changes} onOpen={(field) => opened(field.id)} onRevert={draft.revertField} onEmptied={(field) => emptied(field.id)} />}
           <output data-testid="draft">{draft.rawYaml}</output>
         </>
       );
@@ -1298,7 +1299,11 @@ describe('Config setting rows', () => {
       const entry = await screen.findByRole('button', { name: /^Host.*Not set.*127\.0\.0\.1/ });
       fireEvent.click(entry);
       expect(opened).toHaveBeenCalledWith('host');
-      fireEvent.click(screen.getByTestId('cfg-revert-host'));
+      // Undone from the list, the last edit takes the list with it, so the page says where focus goes.
+      fireEvent.click(screen.getByTestId('cfg-changes'));
+      await screen.findByRole('button', { name: /^Host.*Not set/ });
+      fireEvent.click(document.querySelector<HTMLElement>('[data-undo]')!);
+      expect(emptied).toHaveBeenCalledExactlyOnceWith('host');
       expect(screen.getByTestId('draft').textContent).toBe(stored);
       expect(screen.queryByTestId('cfg-changes')).toBeNull();
     } finally {

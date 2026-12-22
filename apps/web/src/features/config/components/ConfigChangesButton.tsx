@@ -14,6 +14,8 @@ export interface ConfigChangesButtonProps {
   changes: readonly ConfigFieldChange[];
   onOpen: (field: ConfigFieldDefinition) => void;
   onRevert: (field: ConfigFieldDefinition) => void;
+  /** The last edit was undone here, and the bar goes with it: focus needs somewhere to land. */
+  onEmptied?: (field: ConfigFieldDefinition) => void;
   /** A save is on its way, so no edit it carries can be undone. */
   isSaving?: boolean;
 }
@@ -23,7 +25,7 @@ export interface ConfigChangesButtonProps {
  * what it replaces, leads to its setting and can be undone alone, so a draft spread over several
  * sections is reviewed without walking through them.
  */
-export function ConfigChangesButton({ changes, onOpen, onRevert, isSaving = false }: ConfigChangesButtonProps) {
+export function ConfigChangesButton({ changes, onOpen, onRevert, onEmptied, isSaving = false }: ConfigChangesButtonProps) {
   const t = useT();
   const [isOpen, setIsOpen] = React.useState(false);
   const listRef = React.useRef<HTMLUListElement>(null);
@@ -33,7 +35,8 @@ export function ConfigChangesButton({ changes, onOpen, onRevert, isSaving = fals
     const index = undos().indexOf(button);
     flushSync(() => onRevert(field));
     const left = undos();
-    left[Math.min(index, left.length - 1)]?.focus();
+    if (left.length > 0) left[Math.min(index, left.length - 1)].focus();
+    else onEmptied?.(field);
   };
   return (
     <Popover open={isOpen} onOpenChange={setIsOpen}>

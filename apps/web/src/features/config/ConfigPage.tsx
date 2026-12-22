@@ -295,6 +295,13 @@ export const ConfigPage: React.FC = () => {
       .filter((entry) => entry.count > 0);
   }, [searchQuery, searchMatchedGroups, sectionGroups, changedFieldIds, t]);
 
+  const mainRef = React.useRef<HTMLElement>(null);
+  /** On to the setting that was put back, or to the settings on screen where it is in another section. */
+  const focusAfterLastUndo = React.useCallback((field: ConfigFieldDefinition) => {
+    if (document.getElementById(fieldRowId(field.id))) focusFieldControl(field.id);
+    else if (mainRef.current) focusGroup(mainRef.current);
+  }, []);
+
   const manageApiKeys = React.useCallback(() => navigate('/api-keys'), [navigate]);
 
   const sourceTools = (
@@ -482,7 +489,7 @@ export const ConfigPage: React.FC = () => {
           </aside>
 
           {/* The settings column, centred between the rails once the frame outgrows its measure */}
-          <main className="config-main">
+          <main ref={mainRef} className="config-main">
             <SectionHeading
               level="section"
               as="h2"
@@ -609,7 +616,7 @@ export const ConfigPage: React.FC = () => {
         onHeightChange={updateDirtyHeight}
         viewportBottom={isPhone && !isSourceFocused ? visibleViewport.bottom : 0}
         isDirty={isDirty}
-        label={changes.length > 0 ? <ConfigChangesButton changes={changes} onOpen={goToField} onRevert={revertField} isSaving={saveMutation.isPending} /> : undefined}
+        label={changes.length > 0 ? <ConfigChangesButton changes={changes} onOpen={goToField} onRevert={revertField} onEmptied={focusAfterLastUndo} isSaving={saveMutation.isPending} /> : undefined}
         isSaving={saveMutation.isPending}
         yamlError={hasYamlErrors}
         payloadIssuesCount={blockingPayloadIssuesCount}

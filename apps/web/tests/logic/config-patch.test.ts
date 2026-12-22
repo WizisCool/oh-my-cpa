@@ -3109,3 +3109,20 @@ test('a setting put back and edited again never writes through to the stored doc
   updateFieldWithBaseline(draft, stored, port, 8317);
   assert.match(draft.toString(), /port: 8317 # keep me/);
 });
+
+test('no setting shows in the list of changes what the save dialog hides', () => {
+  const t = ((key: string) => key) as Parameters<typeof describeConfigValue>[2];
+  const secret = 'S3CR3T-value';
+  const hidden: string[] = [];
+  for (const field of ALL_CONFIG_FIELDS) {
+    if (!['string', 'secret', 'textarea'].includes(field.type)) continue;
+    for (const value of [secret, `http://${secret}:${secret}@10.0.0.2:1080/?token=${secret}`]) {
+      const dialog = visualDiff(parseDocument('{}'), [{ path: field.yamlPath, value }]).hunks.flat().map((line) => line.text).join('\n');
+      if (dialog.includes(secret)) continue;
+      hidden.push(field.id);
+      assert.equal(describeConfigValue(field, value, t).includes(secret), false, `${field.id} is masked in the save dialog but not in the list`);
+    }
+  }
+  // The rule is worth something only while the dialog does hide the settings that hold secrets.
+  for (const id of ['githubToken', 'googleUltraClientSecret', 'rmSecretKey', 'proxyUrl']) assert.ok(hidden.includes(id), id);
+});
