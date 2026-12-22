@@ -1408,6 +1408,56 @@ describe('Config setting rows', () => {
     }
   });
 
+  it.each(['before', 'after'])('drops a source read that resolves %s the save it overlaps', async (order) => {
+    const client = createTestQueryClient();
+    const before = 'server:\n  port: 8317\n';
+    const after = 'server:\n  port: 9000\n';
+    const stored = { ...TEST_SCALARS_STUB, revision: 'fixture-r1', safe_yaml: before };
+    client.setQueryData(['management-config'], stored);
+    type Source = Awaited<ReturnType<typeof api.getConfigSource>>;
+    type Saved = Awaited<ReturnType<typeof api.patchConfig>>;
+    let finishRead: (value: Source) => void = () => undefined;
+    let finishSave: (value: Saved) => void = () => undefined;
+    const scalarsSpy = vi.spyOn(api, 'getConfigScalars').mockResolvedValue({ ...stored, revision: 'fixture-r2', safe_yaml: after } as ConfigScalarsResponse);
+    const sourceSpy = vi.spyOn(api, 'getConfigSource').mockImplementation(() => new Promise((resolve) => { finishRead = resolve; }));
+    const patchSpy = vi.spyOn(api, 'patchConfig').mockImplementation(() => new Promise((resolve) => { finishSave = resolve; }));
+    const draftRef: { current?: ReturnType<typeof useConfigDraft> } = {};
+    function Harness() {
+      const draft = useConfigDraft();
+      draftRef.current = draft;
+      return <output data-testid="draft">{`${draft.viewMode} ${draft.isDirty} ${draft.rawYaml}`}</output>;
+    }
+    try {
+      renderWithOmc(<Harness />, { client, isStrict: true });
+      let switched: Promise<boolean> | undefined;
+      act(() => { switched = draftRef.current!.handleViewModeChange('source'); });
+      await waitFor(() => expect(sourceSpy).toHaveBeenCalled());
+      act(() => {
+        draftRef.current!.docRef.current = parseDocument(after);
+        draftRef.current!.setRawYaml(after);
+      });
+      let saved: Promise<void> | undefined;
+      act(() => { saved = draftRef.current!.prepareSave()!.confirm(); });
+      await waitFor(() => expect(patchSpy).toHaveBeenCalled());
+
+      const settleRead = () => act(async () => {
+        finishRead({ yaml: before, revision: 'fixture-r1' } as Source);
+        expect(await switched).toBe(false);
+      });
+      const settleSave = () => act(async () => {
+        finishSave({ safe_yaml: after, revision: 'fixture-r2' } as Saved);
+        await saved;
+      });
+      for (const settle of order === 'before' ? [settleRead, settleSave] : [settleSave, settleRead]) await settle();
+      expect(screen.getByTestId('draft').textContent).toBe(`visual false ${after}`);
+    } finally {
+      scalarsSpy.mockRestore();
+      sourceSpy.mockRestore();
+      patchSpy.mockRestore();
+      client.clear();
+    }
+  });
+
   it('manages Google AI Ultra client-secret keep/replace/clear transitions and rejects HTTP control chars in client-version', async () => {
     const patchSpy = vi.spyOn(api, 'patchConfig');
     const getScalarsSpy = vi.spyOn(api, 'getConfigScalars');

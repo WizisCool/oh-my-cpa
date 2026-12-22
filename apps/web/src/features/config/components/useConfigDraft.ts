@@ -139,6 +139,17 @@ export function useConfigDraft() {
   const firstFieldErrorMessageRef = React.useRef<string | undefined>(undefined);
   /** Guards against a second save starting before isPending propagates. */
   const saveInFlightRef = React.useRef(false);
+  const savesStartedRef = React.useRef(0);
+
+  /**
+   * watchSaves starts before a read of the stored document. The check it returns says whether a save
+   * has started since, finished or not: the document read may then predate it, and adopting it would
+   * put the old values back.
+   */
+  const watchSaves = React.useCallback(() => {
+    const startedBefore = savesStartedRef.current;
+    return () => savesStartedRef.current !== startedBefore;
+  }, []);
 
   const setActiveSection = React.useCallback((next: React.SetStateAction<ConfigSectionId>) => {
     flushPendingPayloadRef.current?.();
@@ -619,8 +630,12 @@ export function useConfigDraft() {
         // unknown: the sent text stands in until a reload replaces it.
         didRebase = adoptBaseline(variables.yamlToSave, '', savedDraft, hasNewerDraft);
         if (!variables.changes) {
+          const hasSaveStarted = watchSaves();
           void api.getConfigSource().then(
-            (source) => adoptBaseline(source.yaml, source.revision, serverDocRef.current, rawYamlRef.current !== serverYamlRef.current),
+            (source) => {
+              if (hasSaveStarted()) return;
+              adoptBaseline(source.yaml, source.revision, serverDocRef.current, rawYamlRef.current !== serverYamlRef.current);
+            },
             () => undefined,
           );
         }
@@ -804,6 +819,7 @@ export function useConfigDraft() {
       confirm: async () => {
         if (saveInFlightRef.current) return;
         saveInFlightRef.current = true;
+        savesStartedRef.current += 1;
         setSaveReview(null);
         try {
           await saveConfig({ yamlToSave, revision, changes });
@@ -872,13 +888,15 @@ export function useConfigDraft() {
     if (saveInFlightRef.current) return false;
     // Disposition comes first: loading the other view and only then asking would
     // either discard silently or apply a stale response over a newer draft.
-    if (!(await confirmDiscardDraft())) return false;
+    const hasSaveStarted = watchSaves();
+    if (!(await confirmDiscardDraft()) || hasSaveStarted()) return false;
     if (targetMode === 'source') {
       // Reading the raw source no longer demands the management key again: this
       // page is already behind the authenticated session, and the backend keeps
       // the audit and no-store boundary. A failure here is a real read failure.
       try {
         const src = await api.getConfigSource();
+        if (hasSaveStarted()) return false;
         clearPendingPayloadState();
         payloadIssuesRef.current = [];
         setPayloadIssues([]);
@@ -935,12 +953,13 @@ export function useConfigDraft() {
     }
     void queryClient.invalidateQueries({ queryKey: ['management-config'] });
     try {
+      const hasSaveStarted = watchSaves();
       const source = await api.getConfigSource();
-      adoptBaseline(source.yaml, source.revision, null, false);
+      if (!hasSaveStarted()) adoptBaseline(source.yaml, source.revision, null, false);
     } catch (err) {
       toast.error(t('cfg.source_load_failed', { msg: describeError(err) }));
     }
-  }, [adoptBaseline, configQuery, queryClient, toast, t]);
+  }, [adoptBaseline, configQuery, queryClient, toast, t, watchSaves]);
 
   const reloadAfterConflict = React.useCallback(async () => {
     setConflictState(null);
