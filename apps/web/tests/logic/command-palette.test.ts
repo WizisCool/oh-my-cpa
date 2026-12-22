@@ -39,6 +39,17 @@ test('the best match leads, and the many settings give way to a record that matc
   assert.ok(commandScore({ label: 'Port' }, ['port']) > commandScore({ label: 'Port range' }, ['port']));
 });
 
+test('a model is found as people say it, and behind the records an operator manages', () => {
+  const commands = [
+    command('model', 'claude-opus-5-6', { keywords: 'Anthropic: Claude Opus 5.6' }),
+    command('model', 'coding-best', { keywords: 'Anthropic: Claude Opus 5.6 claude-opus-5-6' }),
+    command('credential', 'Claude Pro main'),
+  ];
+  assert.deepEqual(labels(rankCommands(commands, 'opus 5.6')), [['model', 'claude-opus-5-6', 'coding-best']]);
+  assert.deepEqual(labels(rankCommands(commands, 'claude')), [['credential', 'Claude Pro main'], ['model', 'claude-opus-5-6', 'coding-best']]);
+  assert.deepEqual(rankCommands(commands, ''), []);
+});
+
 test('a shortcut matches its own modifiers and prints the platform keys', () => {
   const press = (key: string, held: Partial<Record<'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey', boolean>> = {}) => (
     { key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...held } as KeyboardEvent

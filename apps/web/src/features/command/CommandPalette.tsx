@@ -17,6 +17,7 @@ import {
   SunOutlined,
 } from '../../shared/components/icons';
 import { CredentialMark, ProviderMark } from '../../shared/components/LobeIcon';
+import { ModelMark } from '../../shared/components/ModelMark';
 import { useProviderBranding } from '../../shared/hooks/useProviderBranding';
 import { loadTranslator, useI18n, useT, type TFunc } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n/catalog';
@@ -24,6 +25,7 @@ import { useTheme } from '../../shared/theme/ThemeContext';
 import type { ThemeModePreference } from '../../shared/theme/themePreference';
 import { ALL_CONFIG_FIELDS, CONFIG_SECTIONS } from '../../shared/types/configSchema';
 import { formatCredentialAccount } from '../../shared/types/credentialIdentity';
+import { buildModelSquareEntries } from '../../shared/types/modelSquare';
 import { providerDisplayName } from '../../shared/types/providerMetadata';
 import { navEntryLabel, type NavGroup } from '../../shared/types/sidebarNav';
 import { suppressChunkReload } from '../../shared/utils/chunkRecovery';
@@ -48,6 +50,7 @@ const KIND_LABELS: Readonly<Record<CommandKind, MessageKey>> = {
   setting: 'nav.config',
   credential: 'nav.auth_files',
   connection: 'nav.api_connections',
+  model: 'command.models',
   action: 'command.actions',
 };
 
@@ -81,6 +84,16 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
     staleTime: DEFAULT_SWR_STALE_TIME_MS,
     enabled: isGatewayReady && isOpen,
   });
+  const { data: models } = useQuery({
+    queryKey: QUERY_KEYS.modelSquare,
+    queryFn: ({ signal }) => api.getModelSquare(signal),
+    staleTime: DEFAULT_SWR_STALE_TIME_MS,
+    enabled: isGatewayReady && isOpen,
+    // The palette finds everything else without it.
+    meta: { silent: true },
+    retry: false,
+  });
+  const modelEntries = React.useMemo(() => (models ? buildModelSquareEntries(models) : []), [models]);
 
   return React.useMemo(() => {
     const commands: Command[] = navGroups.flatMap((group) => group.items.map((entry): Command => ({
@@ -142,6 +155,20 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
           run: () => onNavigate(address),
         });
       }
+      for (const { identity, manufacturer, profiles } of modelEntries) {
+        // Only a name that stands for one model can wear that model's mark.
+        const sole = profiles.length === 1 ? profiles[0] : undefined;
+        commands.push({
+          id: `model:${identity}`,
+          kind: 'model',
+          label: identity,
+          detail: manufacturer.name,
+          icon: <ModelMark model={identity} fallbackModel={sole?.identity} metadata={sole?.metadata} size={16} />,
+          // Found by the name people say and by the models behind an alias, not only as it is called.
+          keywords: profiles.map(({ identity: upstream, metadata }) => `${metadata?.name ?? ''} ${metadata?.id ?? ''} ${upstream}`).join(' '),
+          run: () => onNavigate(`/model-square?model=${encodeURIComponent(identity)}`),
+        });
+      }
       commands.push(
         { id: 'action:sign-in', kind: 'action', label: t('command.sign_in'), icon: <LoginOutlined />, keywords: 'oauth login sign in connect', run: () => onNavigate('/oauth-management?action=connect') },
         { id: 'action:connections', kind: 'action', label: t('command.add_connection'), icon: <CloudOutlined />, keywords: 'add api connection provider key', run: () => onNavigate('/api-connections?action=add') },
@@ -163,12 +190,12 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
       commands.push({ id: 'action:sidebar', kind: 'action', label: t('command.toggle_sidebar'), icon: <MenuFoldOutlined />, keywords: 'sidebar navigation collapse', isInPlace: true, run: onToggleSidebar });
     }
     return commands;
-  }, [branding, directory, english, isGatewayReady, navGroups, onNavigate, onRefresh, onToggleSidebar, pathname, search, setModePreference, t]);
+  }, [branding, directory, english, isGatewayReady, modelEntries, navGroups, onNavigate, onRefresh, onToggleSidebar, pathname, search, setModePreference, t]);
 }
 
 /**
  * Finds anything in the console by name and goes there: a page, one CPA setting, a credential, a
- * connection, or something that can be done from anywhere. It adds no destination of its own - each
+ * connection, a model, or something that can be done from anywhere. It adds no destination of its own - each
  * result is an address the console already has - so it is a shorter way to what is known, not one
  * more place to learn.
  */
