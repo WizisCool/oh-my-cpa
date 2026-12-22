@@ -1,7 +1,7 @@
 import { structuredPatch } from 'diff';
 import { Document } from 'yaml';
 import type { ConfigChange } from '../../../shared/types/configManagement';
-import { CONFIG_UNCHANGED_SENTINEL } from './SecretConfigField';
+import { CONFIG_UNCHANGED_SENTINEL } from './configFields';
 
 const REDACTED_MASK = '••••••••';
 

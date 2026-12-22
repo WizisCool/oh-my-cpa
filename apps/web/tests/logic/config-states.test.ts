@@ -160,7 +160,7 @@ test('Meta behavior exposes connection pool fields under upstream.meta.connectio
   assert.equal(metaIdx, antigravityIdx + 1);
 
   const group = CONFIG_GROUPS.find((item) => item.id === 'grp_meta_behavior');
-  assert.equal(group?.variant, 'settings-list');
+  assert.equal(group?.variant, 'rows');
   assert.equal(group?.labelKey, 'cfg.grp_meta_behavior');
   assert.equal(group?.descKey, 'cfg.grp_meta_behavior_desc');
   assert.deepEqual(group?.fieldIds, [

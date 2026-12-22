@@ -47,7 +47,7 @@ async function readyButton(accessibilityName: string) {
 }
 
 const rowOrder = (dialog: HTMLElement) =>
-  [...dialog.querySelectorAll('.settings-toggle-title')].map((node) => node.textContent);
+  [...dialog.querySelectorAll('.setting-title')].map((node) => node.textContent);
 
 beforeEach(() => {
   api = installOmcApi();
@@ -70,7 +70,7 @@ describe('sidebar layout panel', () => {
     const railKeys = retainVisibleGroups(buildNavGroups([]), new Set(['/agent']))
       .flatMap((group) => group.items.map((item) => item.key));
     expect(railKeys).not.toContain('/agent');
-    expect(container.querySelector('[data-testid="sidebar-nav-settings"] .settings-toggle-desc')?.textContent).toBe('1 hidden');
+    expect(container.querySelector('[data-testid="sidebar-nav-settings"] .setting-desc')?.textContent).toBe('1 hidden');
 
     fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
     await waitFor(() => expect(api.preferenceWrites()).toHaveLength(2));

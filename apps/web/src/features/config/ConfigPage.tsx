@@ -6,13 +6,18 @@ import { Segmented } from '@/shared/components/ui/segmented';
 import { CodeLinesPlaceholder } from '../../shared/components/common/ContentPlaceholder';
 import { SuspenseFallback, WorkbenchSkeleton } from '../../shared/components/common/PageLoading';
 import {
+  ApiOutlined,
   AppstoreOutlined,
   ArrowLeftOutlined,
+  ExperimentOutlined,
   FullscreenOutlined,
   CodeOutlined,
   FormatPainterOutlined,
+  GlobalOutlined,
+  KeyOutlined,
+  NodeIndexOutlined,
+  ProfileOutlined,
   ReloadOutlined,
-  SaveOutlined,
   SearchOutlined,
   WrapTextOutlined,
 } from '../../shared/components/icons';
@@ -23,26 +28,23 @@ import { ConfigSaveDialog } from './components/ConfigSaveDialog';
 import { useConfigDraft } from './components/useConfigDraft';
 import { ConfigBackupsButton } from './components/ConfigBackupsButton';
 import { ConfigOutline, type ConfigOutlineEntry } from './components/ConfigOutline';
-import { areValuesSemanticallyEqual, getFieldSemanticValue } from './components/configDirty';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
+import { isMotionReduced } from '../../shared/utils/motionPreference';
 import { useVisibleViewport } from '../../shared/hooks/useVisibleViewport';
 import { useFocusedRegion } from '../../shared/hooks/useFocusedRegion';
 import { resolveSourceWrap, type SourceWrap } from './components/sourceWrap';
 import { ActionMenu } from '../../shared/components/common/ActionMenu';
-import {
-  groupAnchorId,
-  renderGroupPanel,
-  sectionIcon,
-  type ConfigSectionContext,
-} from './components/configSectionRenderers';
+import { ConfigChangesButton } from './components/ConfigChangesButton';
+import { ConfigGroupPanel } from './components/ConfigGroupPanel';
+import { configField, configGroupOf, fieldControlId, fieldRowId, groupAnchorId, searchConfigFields } from './components/configFields';
 
 const YamlSourceEditor = React.lazy(() => import('./components/YamlSourceEditor'));
 import { parseDocument } from 'yaml';
 import {
-  ALL_CONFIG_FIELDS,
   CONFIG_SECTIONS,
   CONFIG_GROUPS,
   getGroupsForSection,
+  type ConfigFieldDefinition,
   type ConfigGroupDefinition,
   type ConfigSectionId,
 } from '../../shared/types/configSchema';
@@ -54,7 +56,27 @@ import { CopyButton } from '../../shared/components/common/CopyButton';
 import { ToolButton } from '../../shared/components/common/ToolButton';
 import './components/config.css';
 import { AppModal } from '../../shared/components/common/AppModal';
+import { DepartureGuard } from '../../shared/components/common/DepartureGuard';
 
+const SECTION_ICONS: Readonly<Record<ConfigSectionId, React.ReactNode>> = {
+  connectivity: <KeyOutlined />,
+  network: <GlobalOutlined />,
+  logging: <ProfileOutlined />,
+  streaming: <NodeIndexOutlined />,
+  providers: <ApiOutlined />,
+  advanced: <ExperimentOutlined />,
+  payload: <CodeOutlined />,
+};
+
+/** Where a link, a search result or a listed change leads: a group's caption, or one setting. */
+interface ConfigDestination {
+  sectionId: ConfigSectionId;
+  elementId: string;
+  /** Where to land when that is folded away, as the settings under a switch that is off are. */
+  fallbackId?: string;
+  /** The control to put the caret in, for a jump to one setting. */
+  controlId?: string;
+}
 
 export const ConfigPage: React.FC = () => {
   const t = useT();
@@ -85,9 +107,10 @@ export const ConfigPage: React.FC = () => {
     conflictState,
     setConflictState,
     docRef,
-    serverDocRef,
     isDirty,
-    getFieldValue,
+    changes,
+    changedFieldIds,
+    revertField,
     storedLayout,
     reloadAfterConflict,
     reloadBaseline,
@@ -95,13 +118,8 @@ export const ConfigPage: React.FC = () => {
     showErrorFeedback,
     handleDiscardChanges,
     blockingPayloadIssuesCount,
-    stringMapIssues,
-    patternRulesIssues,
-    serverIdIssues,
-    numberDrafts,
     firstFieldErrorMessage,
     hasYamlErrors,
-    hasPendingPayloadEdits,
     saveReview,
     cancelSaveReview,
     requestSaveConfirmation,
@@ -140,49 +158,68 @@ export const ConfigPage: React.FC = () => {
     }
   }, []);
 
+  const [destination, setDestination] = React.useState<ConfigDestination | null>(null);
+  const goTo = React.useCallback((next: ConfigDestination) => {
+    setSearchQuery('');
+    setActiveSection(next.sectionId);
+    setDestination({ ...next });
+  }, [setActiveSection, setSearchQuery]);
+  const goToGroup = React.useCallback((group: ConfigGroupDefinition) => {
+    goTo({ sectionId: group.sectionId, elementId: groupAnchorId(group.id) });
+  }, [goTo]);
+  const goToField = React.useCallback((field: ConfigFieldDefinition) => {
+    const group = configGroupOf(field.id);
+    // The payload rules are drawn as rule cards and the keys live on their own page: the group is
+    // as close as a link can land.
+    if (group && group.variant !== 'rows' && group.variant !== 'switched') goToGroup(group);
+    else goTo({ sectionId: field.sectionId, elementId: fieldRowId(field.id), fallbackId: group && groupAnchorId(group.id), controlId: fieldControlId(field.id) });
+  }, [goTo, goToGroup]);
+
   const requestedSection = searchParams.get('section');
   const requestedGroup = searchParams.get('group');
-  const [pendingScrollGroup, setPendingScrollGroup] = React.useState<{
-    id: string;
-    sectionId: ConfigSectionId;
-    seq: number;
-  } | null>(null);
-
+  const requestedField = searchParams.get('field');
   React.useEffect(() => {
-    if (!requestedSection && !requestedGroup) return;
-    const validGroup = CONFIG_GROUPS.find((grp) => grp.id === requestedGroup);
-    const validSection = CONFIG_SECTIONS.find((sec) => sec.id === requestedSection)?.id
-      ?? validGroup?.sectionId;
-    if (validSection) {
-      setActiveSection(validSection);
+    if (!requestedSection && !requestedGroup && !requestedField) return;
+    const field = requestedField ? configField(requestedField) : undefined;
+    const group = CONFIG_GROUPS.find((entry) => entry.id === requestedGroup);
+    const section = CONFIG_SECTIONS.find((entry) => entry.id === requestedSection);
+    if (field) goToField(field);
+    else if (group) goToGroup(group);
+    else if (section) {
+      setActiveSection(section.id);
       setSearchQuery('');
     }
-    if (validGroup) {
-      setPendingScrollGroup((prev) => ({
-        id: validGroup.id,
-        sectionId: validGroup.sectionId,
-        seq: (prev?.seq ?? 0) + 1,
-      }));
-    }
     const next = new URLSearchParams(searchParams);
-    next.delete('section');
-    next.delete('group');
+    for (const key of ['section', 'group', 'field']) next.delete(key);
     setSearchParams(next, { replace: true });
-  }, [requestedSection, requestedGroup, searchParams, setActiveSection, setSearchParams, setSearchQuery]);
+  }, [requestedSection, requestedGroup, requestedField, searchParams, setActiveSection, setSearchParams, setSearchQuery, goToField, goToGroup]);
 
   React.useEffect(() => {
-    if (!pendingScrollGroup) return;
+    if (!destination) return;
     if (configQuery.isPending && !rawYaml) return;
-    if (viewMode !== 'visual' || activeSection !== pendingScrollGroup.sectionId || searchQuery.trim() !== '') {
-      setPendingScrollGroup(null);
-      return;
-    }
-    const element = document.getElementById(groupAnchorId(pendingScrollGroup.id));
-    setPendingScrollGroup(null);
+    setDestination(null);
+    if (viewMode !== 'visual' || activeSection !== destination.sectionId || searchQuery.trim() !== '') return;
+    const target = document.getElementById(destination.elementId);
+    const element = target ?? (destination.fallbackId ? document.getElementById(destination.fallbackId) : null);
     if (!element) return;
-    const isReduced = document.documentElement.dataset.reducedMotion === 'true';
-    element.scrollIntoView({ behavior: isReduced ? 'auto' : 'smooth', block: 'start' });
-  }, [pendingScrollGroup, activeSection, configQuery.isPending, rawYaml, searchQuery, viewMode]);
+    element.scrollIntoView({
+      behavior: isMotionReduced() ? 'auto' : 'smooth',
+      block: target && destination.controlId ? 'center' : 'start',
+    });
+    if (target && destination.controlId) {
+      document.getElementById(destination.controlId)?.focus({ preventScroll: true });
+      element.toggleAttribute('data-arrived', true);
+      const settle = () => element.removeAttribute('data-arrived');
+      element.addEventListener('animationend', settle, { once: true });
+    }
+  }, [destination, activeSection, configQuery.isPending, rawYaml, searchQuery, viewMode]);
+
+  React.useEffect(() => {
+    if (!isDirty) return undefined;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isDirty]);
 
   const wasSearchEmpty = React.useRef(true);
   React.useEffect(() => {
@@ -220,96 +257,17 @@ export const ConfigPage: React.FC = () => {
     wasSourceFocused.current = isSourceFocused;
   }, [isSourceFocused, editorRef]);
 
-  // ── API Keys ────────────────────────────────────────────
-  // The key list is edited on its own page (/api-keys), which is the only editor
-  // of that field. What the configuration panel owns is the pointer to
-  // it: a group that names the field, states how many keys are configured, and
-  // leads there. Hiding the group instead - what this page did before - left the
-  // panel silent about a field it owns. The `apiKeys` schema field itself stays:
-  // the source view still renders the whole document, and semantic comparison of
-  // that document still has to account for `api-keys`.
-  const apiKeysField = React.useMemo(
-    () => ALL_CONFIG_FIELDS.find((field) => field.id === 'apiKeys'),
-    [],
-  );
-
-  const configuredKeyCount = React.useMemo(() => {
-    if (!apiKeysField) return 0;
-    if (!docRef.current) {
-      try {
-        docRef.current = parseDocument(rawYaml || '');
-      } catch {
-        return 0;
-      }
-    }
-    const value = getFieldValue(apiKeysField);
-    if (Array.isArray(value)) return value.length;
-    return typeof value === 'string' && value ? 1 : 0;
-  }, [apiKeysField, rawYaml, getFieldValue]);
-
-
   const currentSectionDef = React.useMemo(() => {
     return CONFIG_SECTIONS.find((s) => s.id === activeSection) ?? CONFIG_SECTIONS[0];
   }, [activeSection]);
 
-  // Matching fields grouped by semantic group for search view
-  const searchMatchedGroups = React.useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    const results: { group: ConfigGroupDefinition; matchedFieldIds: string[] }[] = [];
-    for (const grp of CONFIG_GROUPS) {
-      const matched = grp.fieldIds.filter((fid) => {
-        const f = ALL_CONFIG_FIELDS.find((item) => item.id === fid);
-        if (!f) return false;
-        const label = t(f.labelKey).toLowerCase();
-        const desc = f.descKey ? t(f.descKey).toLowerCase() : '';
-        const yamlKey = f.yamlPath.join('.').toLowerCase();
-        const keywords = (f.keywords ?? []).join(' ').toLowerCase();
-        return label.includes(q) || desc.includes(q) || yamlKey.includes(q) || keywords.includes(q);
-      });
-      if (matched.length > 0) {
-        results.push({ group: grp, matchedFieldIds: matched });
-      }
-    }
-    return results;
-  }, [searchQuery, t]);
+  const searchMatchedGroups = React.useMemo(() => searchConfigFields(searchQuery, t), [searchQuery, t]);
 
   const totalSearchMatches = React.useMemo(() => {
     return searchMatchedGroups.reduce((acc, g) => acc + g.matchedFieldIds.length, 0);
   }, [searchMatchedGroups]);
 
-  // Which settings differ from the server, so both rails can point at the edits a save would send.
-  const changedFieldIds = React.useMemo(() => {
-    const changed = new Set<string>();
-    if (!isDirty) return changed;
-    for (const field of ALL_CONFIG_FIELDS) {
-      const current = getFieldSemanticValue(docRef.current, field);
-      const baseline = getFieldSemanticValue(serverDocRef.current, field);
-      if (!areValuesSemanticallyEqual(current, baseline)) changed.add(field.id);
-    }
-    for (const fieldId of Object.keys(stringMapIssues)) {
-      changed.add(fieldId);
-    }
-    for (const fieldId of Object.keys(patternRulesIssues)) {
-      changed.add(fieldId);
-    }
-    for (const fieldId of Object.keys(serverIdIssues)) {
-      changed.add(fieldId);
-    }
-    for (const fieldId of Object.keys(numberDrafts)) {
-      changed.add(fieldId);
-    }
-    if (hasPendingPayloadEdits) {
-      changed.add('payloadReplaceRules');
-    }
-    return changed;
-    // rawYaml is the draft's revision: the refs are rewritten before it changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isDirty, rawYaml, docRef, serverDocRef, stringMapIssues, patternRulesIssues, serverIdIssues, numberDrafts, hasPendingPayloadEdits]);
-  const changedSectionIds = React.useMemo(
-    () => new Set(ALL_CONFIG_FIELDS.filter((field) => changedFieldIds.has(field.id)).map((field) => field.sectionId)),
-    [changedFieldIds],
-  );
+  const changedSectionIds = React.useMemo(() => new Set(changes.map((change) => change.sectionId)), [changes]);
 
   const sectionGroups = React.useMemo(() => getGroupsForSection(activeSection), [activeSection]);
   const outlineEntries = React.useMemo<ConfigOutlineEntry[]>(() => {
@@ -321,20 +279,11 @@ export const ConfigPage: React.FC = () => {
     });
     if (searchQuery) return searchMatchedGroups.map((sg) => toEntry(sg.group, sg.matchedFieldIds));
     return sectionGroups
-      .map((grp) => toEntry(grp, grp.fieldIds.filter((fid) => ALL_CONFIG_FIELDS.some((f) => f.id === fid))))
+      .map((grp) => toEntry(grp, grp.fieldIds.filter((fid) => configField(fid) !== undefined)))
       .filter((entry) => entry.count > 0);
   }, [searchQuery, searchMatchedGroups, sectionGroups, changedFieldIds, t]);
 
-  // Render individual input/select/switch control
-  const sectionContext: ConfigSectionContext = {
-    ...draft,
-    doc: docRef.current,
-    configuredKeyCount,
-    navigate,
-    searchQuery,
-    searchMatchedGroups,
-    t,
-  };
+  const manageApiKeys = React.useCallback(() => navigate('/api-keys'), [navigate]);
 
   const sourceTools = (
     <>
@@ -392,10 +341,7 @@ export const ConfigPage: React.FC = () => {
               <ConfigBackupsButton isDirty={isDirty} onRestored={reloadBaseline} />
               <ToolButton icon={<ReloadOutlined />} label={t('cfg.reload')} disabled={isDirty || configQuery.isFetching} onClick={() => void configQuery.refetch()} />
               <span className="menu-label">
-                <MetaLine>
-                  <b>{isDirty ? t('cfg.source_dirty') : t('cfg.source_clean')}</b>
-                  {t('cfg.items_count', { n: ALL_CONFIG_FIELDS.length })}
-                </MetaLine>
+                {isDirty ? t('cfg.source_dirty') : t('cfg.source_clean')}
               </span>
             </ActionMenu>
           </div>
@@ -425,7 +371,6 @@ export const ConfigPage: React.FC = () => {
                 ) : (
                   <StatusLabel tone="success">{t('cfg.source_clean')}</StatusLabel>
                 )}
-                <span className="config-field-count">{t('cfg.items_count', { n: ALL_CONFIG_FIELDS.length })}</span>
               </div>
             </div>
 
@@ -459,16 +404,6 @@ export const ConfigPage: React.FC = () => {
                 loading={configQuery.isFetching}
                 disabled={isDirty}
               />
-
-              <Button
-                variant="primary"
-                icon={<SaveOutlined />}
-                loading={saveMutation.isPending}
-                disabled={!isDirty}
-                onClick={requestSaveConfirmation}
-              >
-                {t('cfg.source_save')}
-              </Button>
             </div>
           </div>
         </div>
@@ -521,7 +456,7 @@ export const ConfigPage: React.FC = () => {
                   }}
                 >
                   <span className="config-nav-btn-left">
-                    {sectionIcon(sectionContext, sec.id)}
+                    {SECTION_ICONS[sec.id]}
                     <span className="config-nav-btn-label glyph-label is-clipped" data-tip={t(sec.labelKey)} data-tip-overflow="">
                       {t(sec.labelKey)}
                     </span>
@@ -543,18 +478,29 @@ export const ConfigPage: React.FC = () => {
               title={searchQuery
                 ? t('cfg.search_results', { n: totalSearchMatches, q: searchQuery })
                 : t(currentSectionDef.labelKey)}
-              description={searchQuery ? t('cfg.search_placeholder') : t(currentSectionDef.descKey)}
             />
 
             {searchQuery ? (
               /* Search Results: Grouped by semantic Setting Group Panels */
-              <div className="settings-stack" key="search">
-                {searchMatchedGroups.map((sg) => renderGroupPanel(sectionContext, sg.group, sg.matchedFieldIds, 'search'))}
+              <div key="search">
+                {searchMatchedGroups.map(({ group, matchedFieldIds }) => (
+                  <ConfigGroupPanel
+                    key={group.id}
+                    group={group}
+                    draft={draft}
+                    visibleFieldIds={matchedFieldIds}
+                    query={searchQuery}
+                    onOpenGroup={goToGroup}
+                    onManageApiKeys={manageApiKeys}
+                  />
+                ))}
               </div>
             ) : (
               /* Standard Section Group Panels. */
-              <div className="settings-stack" key={activeSection}>
-                {sectionGroups.map((grp) => renderGroupPanel(sectionContext, grp))}
+              <div key={activeSection}>
+                {sectionGroups.map((group) => (
+                  <ConfigGroupPanel key={group.id} group={group} draft={draft} onManageApiKeys={manageApiKeys} />
+                ))}
               </div>
             )}
 
@@ -651,6 +597,7 @@ export const ConfigPage: React.FC = () => {
         onHeightChange={updateDirtyHeight}
         viewportBottom={isPhone && !isSourceFocused ? visibleViewport.bottom : 0}
         isDirty={isDirty}
+        label={changes.length > 0 ? <ConfigChangesButton changes={changes} onOpen={goToField} onRevert={revertField} /> : undefined}
         isSaving={saveMutation.isPending}
         yamlError={hasYamlErrors}
         payloadIssuesCount={blockingPayloadIssuesCount}
@@ -661,6 +608,14 @@ export const ConfigPage: React.FC = () => {
       />
 
       <ConfigSaveDialog review={saveReview} onCancel={cancelSaveReview} />
+      {isDirty && (
+        <DepartureGuard
+          when={isDirty}
+          title={t('cfg.leave_title')}
+          description={t('cfg.leave_desc')}
+          confirmLabel={t('cfg.dirty_bar_discard')}
+        />
+      )}
 
       {/* ── Conflict Modal ────────────────────────────────────────────── */}
       <AppModal

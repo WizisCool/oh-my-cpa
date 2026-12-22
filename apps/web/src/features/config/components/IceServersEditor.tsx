@@ -332,8 +332,8 @@ export const IceServersEditor: React.FC<IceServersEditorProps> = ({
                   aria-label={t('cfg.ice_urls')}
                   onChange={(event) => patchRow(row.key, { urlsText: event.target.value })}
                 />
-                {emptyUrls && <div className="settings-field-error">{t('cfg.ice_urls_required')}</div>}
-                {badUrl && <div className="settings-field-error">{t('cfg.ice_bad_url', { url: badUrl })}</div>}
+                {emptyUrls && <div className="setting-note is-error">{t('cfg.ice_urls_required')}</div>}
+                {badUrl && <div className="setting-note is-error">{t('cfg.ice_bad_url', { url: badUrl })}</div>}
               </div>
               <div className="ice-server-secrets">
                 {renderSecret(row, 'username')}

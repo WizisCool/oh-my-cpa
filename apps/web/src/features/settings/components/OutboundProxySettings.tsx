@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, describeError } from '../../../shared/api/client';
 import { useT } from '../../../shared/i18n';
 import type { OutboundProxyInput, OutboundProxyMode, OutboundProxySettings as Settings } from '../../../shared/types/outboundProxy';
-import { SettingsGroup } from './SettingsGroup';
+import { SettingsGroup } from '../../../shared/components/common/SettingsGroup';
 import { SecretInput } from '../../../shared/components/common/SecretInput';
 import { SettingRow } from '../../../shared/components/common/SettingRow';
 import { LoadFailure, Notice, useToast } from '../../../shared/components/feedback';

@@ -8,6 +8,8 @@ import { GITHUB_TOKEN_QUERY_KEY } from '../../../shared/types/githubToken';
 import { useT } from '../../../shared/i18n';
 import { getFieldSemanticValue, updateFieldWithBaseline, isConfigSemanticallyEqual } from './configDirty';
 import { computeConfigChanges, rebaseDraft } from './configPatch';
+import type { ConfigFieldActions } from './ConfigFieldControl';
+import { configFieldChanges, type ConfigFieldChange } from './configFields';
 import { sourceDiff, visualDiff, type ConfigSaveReview } from './configDiff';
 import { describeConfigSaveError } from './configSaveErrors';
 import { ALL_CONFIG_FIELDS, type ConfigFieldDefinition, type ConfigSectionId } from '../../../shared/types/configSchema';
@@ -521,6 +523,45 @@ export function useConfigDraft() {
     [updateFieldsInDoc],
   );
 
+  /**
+   * revertField puts one setting back to what CPA stores and leaves every other edit alone. Text
+   * that never became a value goes with it, since it is what the setting would otherwise still show.
+   */
+  const revertField = React.useCallback((field: ConfigFieldDefinition) => {
+    setStringMapDraft(field.id, null);
+    setStringMapIssue(field.id, null);
+    setPatternRulesDraft(field.id, null);
+    setPatternRulesIssue(field.id, null);
+    setServerIdDraft(field.id, null);
+    setServerIdIssue(field.id, null);
+    setNumberDraft(field.id, null);
+    updateFieldInDoc(field, getFieldSemanticValue(serverDocRef.current, field));
+  }, [setNumberDraft, setPatternRulesDraft, setPatternRulesIssue, setServerIdDraft, setServerIdIssue, setStringMapDraft, setStringMapIssue, updateFieldInDoc]);
+
+  // One object for the life of the panel, so a row whose own setting did not move is not redrawn.
+  const fieldActions = React.useMemo<ConfigFieldActions>(() => ({
+    update: updateFieldInDoc,
+    revert: revertField,
+    setNumberDraft,
+    setStringMapDraft,
+    setStringMapIssue,
+    setPatternRulesDraft,
+    setPatternRulesIssue,
+    setServerIdDraft,
+    setServerIdIssue,
+  }), [revertField, setNumberDraft, setPatternRulesDraft, setPatternRulesIssue, setServerIdDraft, setServerIdIssue, setStringMapDraft, setStringMapIssue, updateFieldInDoc]);
+
+  // The settings a save would write. The source view edits text rather than settings, so it has none.
+  const changes = React.useMemo<ConfigFieldChange[]>(() => {
+    if (!isDirty || viewMode !== 'visual') return [];
+    const unsettled = new Set([stringMapIssues, patternRulesIssues, serverIdIssues, numberDrafts].flatMap(Object.keys));
+    if (hasPendingPayloadEdits) unsettled.add('payloadReplaceRules');
+    return configFieldChanges(docRef.current, serverDocRef.current, unsettled);
+    // rawYaml is the draft's revision: the refs are rewritten before it changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDirty, viewMode, rawYaml, serverYaml, stringMapIssues, patternRulesIssues, serverIdIssues, numberDrafts, hasPendingPayloadEdits]);
+  const changedFieldIds = React.useMemo<ReadonlySet<string>>(() => new Set(changes.map((change) => change.field.id)), [changes]);
+
   const getFieldValue = React.useCallback(
     (field: ConfigFieldDefinition): unknown => {
       if (!docRef.current) {
@@ -681,7 +722,13 @@ export function useConfigDraft() {
     [],
   );
 
-  const hasYamlErrors = React.useMemo(() => !parseDraft(rawYaml), [rawYaml]);
+  // The visual view's text is printed from the parsed draft on every keystroke, so it is as sound as
+  // that document and parsing it again would be most of what a keystroke costs. Only text typed in
+  // the source view has to be read to know.
+  const hasYamlErrors = React.useMemo(() => {
+    const doc = docRef.current;
+    return viewMode === 'visual' && doc ? doc.errors.length > 0 : !parseDraft(rawYaml);
+  }, [rawYaml, viewMode]);
 
   const blockingPayloadIssuesCount = React.useMemo(
     () => payloadIssues.filter(isBlockingPayloadIssue).length,
@@ -917,6 +964,10 @@ export function useConfigDraft() {
     syncDocChanges,
     updateFieldInDoc,
     updateFieldsInDoc,
+    revertField,
+    fieldActions,
+    changes,
+    changedFieldIds,
     getFieldValue,
     saveMutation,
     validateTrigger,

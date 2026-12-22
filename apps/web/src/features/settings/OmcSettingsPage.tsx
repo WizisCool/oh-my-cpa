@@ -39,7 +39,7 @@ import { TOKEN_NUMBER_STYLES } from '../../shared/types/tokenDisplay';
 import { PageHeader } from '../../shared/components/common/PageHeader';
 import { useReducedMotionPreference } from '../../shared/hooks/useReducedMotionPreference';
 import { REDUCED_MOTION_PREFERENCES, type ReducedMotionPreference } from '../../shared/utils/motionPreference';
-import { SettingsGroup } from './components/SettingsGroup';
+import { SettingsGroup } from '../../shared/components/common/SettingsGroup';
 import { SettingRow } from '../../shared/components/common/SettingRow';
 import { FontSettings } from './components/FontSettings';
 import { AutoRefreshSettings } from './components/AutoRefreshSettings';

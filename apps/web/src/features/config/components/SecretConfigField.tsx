@@ -4,11 +4,8 @@ import { Input } from '@/shared/components/ui/input';
 import { SecretInput } from '../../../shared/components/common/SecretInput';
 import type { useT } from '../../../shared/i18n';
 import type { ConfigFieldDefinition } from '../../../shared/types/configSchema';
+import { CONFIG_UNCHANGED_SENTINEL } from './configFields';
 
-// Placeholder the redacted safe YAML carries for a stored secret, mirrored from
-// UnchangedSentinel in internal/cpa/configyaml/configyaml.go. Leaving it untouched
-// instructs the server to restore the stored secret on save.
-export const CONFIG_UNCHANGED_SENTINEL = '__OMCPA_UNCHANGED__';
 
 export interface SecretConfigFieldProps {
   field: ConfigFieldDefinition;

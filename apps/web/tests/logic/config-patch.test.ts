@@ -38,7 +38,14 @@ import {
   validateServerIdInput,
 } from '../../src/features/config/components/ServerIdField.tsx';
 import { writePayloadCategory } from '../../src/features/config/components/payloadRules.ts';
-import { CONFIG_UNCHANGED_SENTINEL } from '../../src/features/config/components/SecretConfigField.tsx';
+import {
+  CONFIG_UNCHANGED_SENTINEL,
+  configControlWidth,
+  configField,
+  configFieldChanges,
+  describeConfigValue,
+  searchConfigFields,
+} from '../../src/features/config/components/configFields.ts';
 import {
   GOOGLE_ULTRA_PRESETS,
   getGoogleUltraPreset,
@@ -1606,7 +1613,7 @@ test('shutdownTimeout sits in grp_service, preserves omitted defaults, writes po
   const serviceGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_service');
   assert.ok(serviceGroup);
   assert.equal(serviceGroup.sectionId, 'connectivity');
-  assert.equal(serviceGroup.variant, 'form-grid');
+  assert.equal(serviceGroup.variant, 'rows');
   assert.ok(serviceGroup.fieldIds.includes('shutdownTimeout'));
 
   // Omitted default stays absent through default confirmation, cleared input, and unrelated saves.
@@ -1868,7 +1875,7 @@ test('model catalog source fields preserve absent default, emit canonical patche
   const catalogGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_model_catalogs');
   assert.ok(catalogGroup);
   assert.equal(catalogGroup.sectionId, 'providers');
-  assert.equal(catalogGroup.variant, 'form-grid');
+  assert.equal(catalogGroup.variant, 'rows');
   assert.deepEqual(catalogGroup.fieldIds, ['modelsCatalog', 'modelsCodexCatalog', 'modelsDevinCatalog']);
 
   const specs = [
@@ -3041,4 +3048,39 @@ test('routing.cooldown.status-code schema, validation, patching, and rebasing ma
   assert.equal(rebasedDoc.getIn(['routing', 'cooldown', 'transient-error-cooldown-seconds']), 45);
   assert.equal(rebasedDoc.getIn(['routing', 'cooldown', 'status-code']), 529);
   assert.ok(rebasedYaml.includes('# keep comment'));
+});
+
+test('a setting is found by its name, explanation or YAML path, in any order of words', () => {
+  const t = ((key: string) => key) as Parameters<typeof searchConfigFields>[1];
+  const found = (query: string) => searchConfigFields(query, t).flatMap((result) => result.matchedFieldIds);
+  assert.ok(found('request-retry').includes('requestRetry'));
+  assert.deepEqual(found('retry routing').sort(), found('routing retry').sort());
+  assert.deepEqual(found('   '), []);
+  assert.deepEqual(found('requestRetry nothing-is-called-this'), []);
+});
+
+test('the list of changes names each edited setting with what it replaces, and never a secret', () => {
+  const t = ((key: string, params?: { n?: number }) => (params?.n === undefined ? key : `${key}:${params.n}`)) as Parameters<typeof describeConfigValue>[2];
+  const stored = parseDocument('server:\n  port: 8317\n  trusted-proxies: [10.0.0.1]\n');
+  const draft = parseDocument('server:\n  port: 9000\n  trusted-proxies: [10.0.0.1]\n');
+  const changes = configFieldChanges(draft, stored, new Set(['serverId']));
+  assert.deepEqual(changes.map(({ field, isSettled, before, after }) => [field.id, isSettled, before, after]), [
+    ['port', true, 8317, 9000],
+    // Text that is not a value yet still stops a save, so it is listed.
+    ['serverId', false, undefined, undefined],
+  ]);
+  const secret = configField('googleUltraClientSecret')!;
+  for (const value of [CONFIG_UNCHANGED_SENTINEL, 'GOCSPX-typed-just-now']) {
+    assert.equal(describeConfigValue(secret, value, t), 'cfg.value_secret');
+  }
+  assert.equal(describeConfigValue(configField('trustedProxies')!, [], t), 'cfg.value_unset');
+  assert.equal(describeConfigValue(configField('codexVideo')!, true, t), 'cfg.value_on');
+});
+
+test('a control is as wide as its value, so a duration never gets a box made for a URL', () => {
+  assert.equal(configControlWidth(configField('routingSessionAffinityTTL')!), 'short');
+  assert.equal(configControlWidth(configField('requestRetry')!), 'short');
+  assert.equal(configControlWidth(configField('proxyUrl')!), 'long');
+  assert.equal(configControlWidth(configField('routingStrategy')!), 'medium');
+  assert.equal(configControlWidth(configField('wsAuth')!), 'fit');
 });

@@ -1,0 +1,78 @@
+import React from 'react';
+import { Button } from '@/shared/components/ui/button';
+import { DropdownCaret } from '@/shared/components/ui/dropdown-caret';
+import { Popover, PopoverContent, PopoverTrigger } from '@/shared/components/ui/popover';
+import { ToolButton } from '../../../shared/components/common/ToolButton';
+import { ArrowRightOutlined, UndoOutlined } from '../../../shared/components/icons';
+import { useT } from '../../../shared/i18n';
+import type { ConfigFieldDefinition } from '../../../shared/types/configSchema';
+import styles from './ConfigChangesButton.module.css';
+import { configGroupOf, describeConfigValue, type ConfigFieldChange } from './configFields';
+
+export interface ConfigChangesButtonProps {
+  changes: readonly ConfigFieldChange[];
+  onOpen: (field: ConfigFieldDefinition) => void;
+  onRevert: (field: ConfigFieldDefinition) => void;
+}
+
+/**
+ * How many settings are waiting to be saved, and which. The count opens the list: each edit says
+ * what it replaces, leads to its setting and can be undone alone, so a draft spread over several
+ * sections is reviewed without walking through them.
+ */
+export function ConfigChangesButton({ changes, onOpen, onRevert }: ConfigChangesButtonProps) {
+  const t = useT();
+  const [isOpen, setIsOpen] = React.useState(false);
+  return (
+    <Popover open={isOpen} onOpenChange={setIsOpen}>
+      <PopoverTrigger
+        render={(
+          <Button variant="ghost" className={styles.trigger} data-testid="cfg-changes">
+            {t('cfg.changes_count', { n: changes.length })}
+            <DropdownCaret />
+          </Button>
+        )}
+      />
+      <PopoverContent placement="topLeft" sideOffset={12} className={styles.panel} aria-label={t('cfg.dirty_bar_unsaved')}>
+        <ul className={styles.list}>
+          {changes.map(({ field, before, after, isSettled }) => {
+            const label = t(field.labelKey);
+            // The payload rules are one document edited as a whole; a single part of it is not undone here.
+            const canRevert = configGroupOf(field.id)?.variant !== 'payload-builder';
+            return (
+              <li key={field.id} className={styles.row}>
+                <button
+                  type="button"
+                  className={styles.open}
+                  onClick={() => {
+                    setIsOpen(false);
+                    onOpen(field);
+                  }}
+                >
+                  <span className={styles.name}>{label}</span>
+                  {canRevert && (
+                    <span className={styles.values}>
+                      <span className={styles.before}>{describeConfigValue(field, before, t)}</span>
+                      <ArrowRightOutlined aria-hidden="true" className={styles.arrow} />
+                      <span className={styles.after}>{isSettled ? describeConfigValue(field, after, t) : t('cfg.value_incomplete')}</span>
+                    </span>
+                  )}
+                </button>
+                {canRevert && (
+                  <ToolButton
+                    size="sm"
+                    variant="ghost"
+                    icon={<UndoOutlined />}
+                    label={t('common.action_on', { action: t('cfg.revert'), target: label })}
+                    tooltip={t('cfg.revert')}
+                    onClick={() => onRevert(field)}
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}

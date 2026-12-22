@@ -3,13 +3,14 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useConfigDraft } from '../src/features/config/components/useConfigDraft';
-import { renderGroupPanel } from '../src/features/config/components/configSectionRenderers';
+import { ConfigGroupPanel } from '../src/features/config/components/ConfigGroupPanel';
+import { ConfigChangesButton } from '../src/features/config/components/ConfigChangesButton';
 import { ConfigDirtyBar } from '../src/features/config/components/ConfigDirtyBar';
 import { ConfigSaveDialog } from '../src/features/config/components/ConfigSaveDialog';
 import { ConfigOutline } from '../src/features/config/components/ConfigOutline';
 import { CONFIG_GROUPS } from '../src/shared/types/configSchema';
 import { getGoogleUltraPreset } from '../src/features/config/components/googleUltraPresets';
-import { I18nProvider, useT } from '../src/shared/i18n';
+import { I18nProvider } from '../src/shared/i18n';
 import { ApiError, api } from '../src/shared/api/client';
 import type { ConfigScalarsResponse } from '../src/shared/types/configManagement';
 import { createTestQueryClient, renderWithOmc } from './support/render';
@@ -39,10 +40,9 @@ beforeEach(() => {
 
 function ConfigPayloadDraft() {
   const draft = useConfigDraft();
-  const t = useT();
   const group = CONFIG_GROUPS.find(group => group.variant === 'payload-builder')!;
   return <>
-    {renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)}
+    <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
     <output data-testid="payload-draft">{draft.rawYaml}</output>
     <ConfigSaveDialog review={draft.saveReview} onCancel={draft.cancelSaveReview} />
     <ConfigDirtyBar
@@ -81,11 +81,10 @@ function typeComposing(input: HTMLInputElement | HTMLTextAreaElement, value: str
 
 function ConfigProviderMapDraft({ saveRef }: { saveRef: React.MutableRefObject<(() => Promise<unknown>) | null> }) {
   const draft = useConfigDraft();
-  const t = useT();
   const group = CONFIG_GROUPS.find((item) => item.id === 'grp_antigravity_behavior')!;
   saveRef.current = async () => draft.prepareSave()?.confirm();
   return <>
-    {renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)}
+    <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
     <output data-testid="provider-map-draft">{draft.rawYaml}</output>
     <output data-testid="provider-map-errors">{String(draft.hasConfigErrors)}</output>
     <button type="button" data-testid="provider-map-discard" onClick={draft.handleDiscardChanges}>discard</button>
@@ -343,25 +342,13 @@ function ConfigServiceDraft({
   groupId?: string;
 }) {
   const draft = useConfigDraft();
-  const t = useT();
   const serviceGroup = CONFIG_GROUPS.find((group) => group.id === groupId)!;
   return (
     <div>
       <output data-testid="service-draft">{draft.rawYaml}</output>
       <output data-testid="service-dirty">{String(draft.isDirty)}</output>
       <output data-testid="service-errors">{String(draft.hasConfigErrors)}</output>
-      {renderGroupPanel(
-        {
-          ...draft,
-          doc: draft.docRef.current,
-          configuredKeyCount: 0,
-          navigate: () => undefined,
-          searchQuery,
-          searchMatchedGroups: [],
-          t,
-        },
-        serviceGroup,
-      )}
+      <ConfigGroupPanel group={serviceGroup} draft={draft} query={searchQuery} onManageApiKeys={() => undefined} />
       <ConfigSaveDialog review={draft.saveReview} onCancel={draft.cancelSaveReview} />
       <ConfigDirtyBar
         isDirty={draft.isDirty}
@@ -1111,7 +1098,7 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
       await screen.findByRole('combobox', { name: 'Local KV sync mode' });
 
       // Query matches description ("bbolt") but not label: shown inline without repeating InfoHint.
-      const matchedDesc = document.getElementById('desc-kvStoreSyncMode');
+      const matchedDesc = document.getElementById('match-kvStoreSyncMode');
       expect(matchedDesc?.textContent).toContain('bbolt');
       expect(matchedDesc?.classList.contains('is-warn')).toBe(false);
       expect(screen.queryByRole('button', { name: 'More info: Local KV sync mode' })).toBeNull();
@@ -1245,75 +1232,72 @@ it('blocks an invalid Antigravity refresh lead and saves only the accepted lead 
   }
 });
 
-describe('Config form-grid layout separation', () => {
-  it('separates switches into .settings-list-rows below .settings-form-grid across every mixed form-grid group, handles switch-only search matches, and toggles .has-rows on IceServersEditor', async () => {
+describe('Config setting rows', () => {
+  it('draws every setting of a group as one row in schema order, whatever its type', async () => {
     const client = createTestQueryClient();
-    client.setQueryData(['management-config'], {
-      ...TEST_SCALARS_STUB,
-      revision: 'fixture-r1',
-      safe_yaml: 'server:\n  host: 0.0.0.0\n  port: 8317\nrouting:\n  strategy: round-robin\n',
-      stored_layout: 'v8',
-    });
-
-    function MixedGroupsHarness() {
+    client.setQueryData(['management-config'], { ...TEST_SCALARS_STUB, revision: 'fixture-r1', safe_yaml: 'server:\n  port: 8317\n' });
+    const groups = ['grp_service', 'grp_routing_affinity', 'grp_codex_live_relay'].map((id) => CONFIG_GROUPS.find((item) => item.id === id)!);
+    function Harness() {
       const draft = useConfigDraft();
-      const t = useT();
-      const [visibleOnlySwitch, setVisibleOnlySwitch] = React.useState(false);
-      const view = {
-        ...draft,
-        doc: draft.docRef.current,
-        configuredKeyCount: 0,
-        navigate: () => undefined,
-        searchMatchedGroups: [],
-        t,
-      };
-      const groupIds = ['grp_service', 'grp_routing_affinity', 'grp_streaming_transport', 'grp_claude_headers', 'grp_codex_live_relay'];
+      return <>{groups.map((group) => <ConfigGroupPanel key={group.id} group={group} draft={draft} onManageApiKeys={() => undefined} />)}</>;
+    }
+    try {
+      const { container } = renderWithOmc(<Harness />, { client, isStrict: true });
+      await screen.findByLabelText('Host');
+      for (const group of groups) {
+        const rows = [...container.querySelectorAll(`#cfg-group-${group.id} .setting-row`)];
+        expect(rows.map((row) => row.id)).toEqual(group.fieldIds.map((id) => `cfg-row-${id}`));
+      }
+
+      // An editor with entries of its own takes the row's width once it holds one.
+      const relayCard = container.querySelector<HTMLElement>('#cfg-group-grp_codex_live_relay')!;
+      expect(relayCard.querySelector('.ice-servers-editor')?.classList.contains('has-rows')).toBe(false);
+      fireEvent.click(within(relayCard).getByRole('button', { name: /Add server/i }));
+      expect(relayCard.querySelector('.ice-servers-editor')?.classList.contains('has-rows')).toBe(true);
+    } finally {
+      client.clear();
+    }
+  });
+
+  it('undoes one setting from its row or from the list of changes and leaves the other edits alone', async () => {
+    const client = createTestQueryClient();
+    const stored = 'server:\n  port: 8317 # keep me\nrequests:\n  retry:\n    attempts: 2\n';
+    client.setQueryData(['management-config'], { ...TEST_SCALARS_STUB, revision: 'fixture-r1', safe_yaml: stored });
+    const opened = vi.fn();
+    function Harness() {
+      const draft = useConfigDraft();
       return (
         <>
-          <button type="button" onClick={() => setVisibleOnlySwitch((prev) => !prev)}>
-            Toggle switch-only filter
-          </button>
-          {groupIds.map((id) => {
-            const group = CONFIG_GROUPS.find((item) => item.id === id)!;
-            return renderGroupPanel(
-              view,
-              group,
-              visibleOnlySwitch && id === 'grp_service' ? ['kvStoreDisabled'] : undefined,
-              visibleOnlySwitch ? 'search' : 'section',
-            );
-          })}
+          <ConfigGroupPanel group={CONFIG_GROUPS.find((item) => item.id === 'grp_service')!} draft={draft} onManageApiKeys={() => undefined} />
+          {draft.changes.length > 0 && <ConfigChangesButton changes={draft.changes} onOpen={(field) => opened(field.id)} onRevert={draft.revertField} />}
+          <output data-testid="draft">{draft.rawYaml}</output>
         </>
       );
     }
-
     try {
-      const { container } = renderWithOmc(<MixedGroupsHarness />, { client, isStrict: true });
-      await screen.findByLabelText('Host');
+      renderWithOmc(<Harness />, { client, isStrict: true });
+      const port = await screen.findByLabelText<HTMLInputElement>('Port');
+      const host = screen.getByLabelText<HTMLInputElement>('Host');
+      expect(screen.queryByTestId('cfg-revert-port')).toBeNull();
+      fireEvent.focus(port);
+      fireEvent.change(port, { target: { value: '9000' } });
+      fireEvent.blur(port);
+      fireEvent.change(host, { target: { value: '127.0.0.1' } });
+      expect(screen.getByTestId('cfg-changes').textContent).toContain('2 unsaved changes');
 
-      for (const id of ['grp_service', 'grp_routing_affinity', 'grp_streaming_transport', 'grp_claude_headers']) {
-        const card = container.querySelector(`#cfg-group-${id}`)!;
-        expect(card).toBeTruthy();
-        const formGrid = card.querySelector('.settings-form-grid')!;
-        const toggleList = card.querySelector('.settings-list-rows')!;
-        expect(formGrid).toBeTruthy();
-        expect(toggleList).toBeTruthy();
-        // No switch ever renders inside the 2-column form grid.
-        expect(formGrid.querySelectorAll('[role="switch"]')).toHaveLength(0);
-        // Every switch for the group lives in the separated toggle-list band below the grid.
-        expect(toggleList.querySelectorAll('[role="switch"]').length).toBeGreaterThan(0);
-      }
+      fireEvent.click(screen.getByTestId('cfg-revert-port'));
+      expect(screen.getByTestId('draft').textContent).toContain('port: 8317 # keep me');
+      expect(screen.getByTestId('draft').textContent).toContain('host: 127.0.0.1');
+      expect(screen.queryByTestId('cfg-revert-port')).toBeNull();
+      expect(document.activeElement).toBe(port);
 
-      // IceServersEditor starts compact (without .has-rows) and stacks (.has-rows) once a server is added.
-      const relayCard = container.querySelector('#cfg-group-grp_codex_live_relay')!;
-      expect(relayCard.querySelector('.ice-servers-editor')?.classList.contains('has-rows')).toBe(false);
-      fireEvent.click(within(relayCard as HTMLElement).getByRole('button', { name: /Add server/i }));
-      expect(relayCard.querySelector('.ice-servers-editor')?.classList.contains('has-rows')).toBe(true);
-
-      // When a search matches only a switch in a form-grid group, the empty grid body is omitted.
-      fireEvent.click(screen.getByRole('button', { name: 'Toggle switch-only filter' }));
-      const serviceCard = container.querySelector('#cfg-group-grp_service')!;
-      expect(serviceCard.querySelector('.settings-group-body')).toBeNull();
-      expect(serviceCard.querySelectorAll('.settings-list-rows [role="switch"]')).toHaveLength(1);
+      fireEvent.click(screen.getByTestId('cfg-changes'));
+      const entry = await screen.findByRole('button', { name: /^Host.*Not set.*127\.0\.0\.1/ });
+      fireEvent.click(entry);
+      expect(opened).toHaveBeenCalledWith('host');
+      fireEvent.click(screen.getByTestId('cfg-revert-host'));
+      expect(screen.getByTestId('draft').textContent).toBe(stored);
+      expect(screen.queryByTestId('cfg-changes')).toBeNull();
     } finally {
       client.clear();
     }
@@ -1341,15 +1325,11 @@ describe('Config form-grid layout separation', () => {
 
     function GoogleUltraHarness() {
       const draft = useConfigDraft();
-      const t = useT();
       const group = CONFIG_GROUPS.find((item) => item.id === 'grp_google_ultra')!;
       return (
         <>
           <ConfigSaveDialog review={draft.saveReview} onCancel={draft.cancelSaveReview} />
-          {renderGroupPanel(
-            { ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => undefined, searchMatchedGroups: [], t },
-            group,
-          )}
+          <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
           <output data-testid="ultra-dirty">{String(draft.isDirty)}</output>
           <output data-testid="ultra-errors">{String(draft.hasConfigErrors)}</output>
         </>
@@ -1443,7 +1423,6 @@ describe('Config form-grid layout separation', () => {
 
     function PresetHarness() {
       const draft = useConfigDraft();
-      const t = useT();
       const [partialFilter, setPartialFilter] = React.useState(false);
       const group = CONFIG_GROUPS.find((item) => item.id === 'grp_google_ultra')!;
       saveRef.current = async () => draft.prepareSave()?.confirm();
@@ -1453,11 +1432,7 @@ describe('Config form-grid layout separation', () => {
           <button type="button" onClick={() => setPartialFilter((prev) => !prev)}>
             Toggle partial search
           </button>
-          {renderGroupPanel(
-            { ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => undefined, searchMatchedGroups: [], t },
-            group,
-            partialFilter ? ['googleUltraClientVersion'] : undefined,
-          )}
+          <ConfigGroupPanel group={group} draft={draft} visibleFieldIds={partialFilter ? ['googleUltraClientVersion'] : undefined} onManageApiKeys={() => undefined} />
           <output data-testid="preset-dirty">{String(draft.isDirty)}</output>
         </>
       );
@@ -1559,14 +1534,10 @@ describe('Config form-grid layout separation', () => {
   it('preserves pre-existing negative or >100 Meta max-idle values on focus/blur without dirtying the draft', async () => {
     function MetaPoolHarness() {
       const draft = useConfigDraft();
-      const t = useT();
       const group = CONFIG_GROUPS.find((item) => item.id === 'grp_meta_behavior')!;
       return (
         <>
-          {renderGroupPanel(
-            { ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => undefined, searchMatchedGroups: [], t },
-            group,
-          )}
+          <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
           <output data-testid="meta-dirty">{String(draft.isDirty)}</output>
           <output data-testid="meta-errors">{String(draft.hasConfigErrors)}</output>
         </>

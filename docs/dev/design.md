@@ -383,16 +383,22 @@ use [`NumberInput`](../../apps/web/src/shared/components/common/NumberInput.tsx)
 caret, the wheel steps the field by its own step and bounds. A value never changes for a
 pointer that merely crosses the control, so a wheel scrolls the page it was meant for.
 
-In form grids (such as `.settings-form-grid`), controls must maintain consistent horizontal
-alignment across columns. Field labels sit at the top of each cell (with any optional `InfoHint`
-immediately beside the label), input controls sit directly below their labels at the console's
-standard 32px control height across selects, number inputs, tag lists, and text fields, and inline
-validation errors, active risk warnings, or search-matched descriptions sit underneath the control,
-never between the label and the control. Boolean switches in mixed form-grid groups never share a
-grid row with stacked inputs or sit sandwiched between input rows; they render below the grid in a
-hairline-separated `.settings-list-rows` toggle band. Combos (such as host/port) align at the start
-(`align-items: start`) so both labels and control baselines align horizontally. Whether a control
-carries a hint or inline copy follows [Interface copy](#interface-copy).
+A setting is one row, [`SettingRow`](../../apps/web/src/shared/components/common/SettingRow.tsx): its
+name at the leading edge, its control at the trailing one, both on one line. Every kind of value
+takes the same row, and rows are read straight down; a settings page has no grid of stacked fields,
+which turns one downward read into a zigzag. A control is as wide as its value needs
+(`controlWidth`: `fit`, `short`, `medium`, `long`), so controls of one kind share both edges down the
+page and a duration never sits in a box made for a URL. A unit stands inside its box. An editor with
+entries of its own takes the row's full width once it holds one. In a narrow card only `medium` and
+`long` controls drop under their name. Validation errors and active warnings stand under the name.
+Rows belong to a [`SettingsGroup`](../../apps/web/src/shared/components/common/SettingsGroup.tsx): a
+caption on the page's ground and one enclosure that holds nothing but rows. A field that turns others
+on is the first row, and they unfold beneath it.
+
+Settings that are saved together say what is waiting. An unsaved edit is marked on its own row beside
+an undo that puts back that setting alone, and on the group and section it is in; the docked bar
+counts the edits, lists each with what it replaces, leads to it and holds the only Save. Short forms
+in dialogs and drawers keep stacked labels through `Field`.
 
 Put the primary action where the task finishes. Destructive actions need an explicit
 confirmation that names the affected resource. Preserve edits during background
