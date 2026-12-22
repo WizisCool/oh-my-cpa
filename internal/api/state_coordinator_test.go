@@ -3934,19 +3934,21 @@ func TestAuthFileTargetedLookupBypassesCacheAndUploadErrorInvalidatesCache(t *te
 
 func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownClear(t *testing.T) {
 	var (
-		mu            sync.Mutex
-		disabled      bool
-		includeAdded  bool
-		failCredRead  bool
-		credReads     atomic.Int64
-		blockNextCred atomic.Bool
-		credEntered   = make(chan struct{})
-		releaseCred   = make(chan struct{})
-		releaseOnce   sync.Once
-		credEnterOnce sync.Once
-		appHandler    *Handler
-		nowMu         sync.Mutex
-		currentNow    = time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+		mu             sync.Mutex
+		disabled       bool
+		credName       = "codex-1.json"
+		includeAdded   bool
+		failCredRead   bool
+		credReads      atomic.Int64
+		cooldownResets atomic.Int64
+		blockNextCred  atomic.Bool
+		credEntered    = make(chan struct{})
+		releaseCred    = make(chan struct{})
+		releaseOnce    sync.Once
+		credEnterOnce  sync.Once
+		appHandler     *Handler
+		nowMu          sync.Mutex
+		currentNow     = time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	)
 	unblockCred := func() { releaseOnce.Do(func() { close(releaseCred) }) }
 	t.Cleanup(unblockCred)
@@ -3993,6 +3995,7 @@ func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownCl
 			time.Sleep(5 * time.Millisecond)
 			mu.Lock()
 			isDisabled := disabled
+			curName := credName
 			withAdded := includeAdded
 			mu.Unlock()
 			status := "active"
@@ -4001,7 +4004,7 @@ func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownCl
 			}
 			files := []map[string]any{{
 				"id":           "cred-1",
-				"name":         "codex-1.json",
+				"name":         curName,
 				"auth_index":   "idx-1",
 				"type":         "codex",
 				"provider":     "codex",
@@ -4025,6 +4028,7 @@ func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownCl
 			}
 			_ = json.NewEncoder(writer).Encode(map[string]any{"files": files})
 		case request.URL.Path == "/v8/management/routing/cooldown/reset" && request.Method == http.MethodPost:
+			cooldownResets.Add(1)
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
 		case request.URL.Path == "/v8/management/credentials/status" && request.Method == http.MethodPatch:
 			mu.Lock()
@@ -4277,10 +4281,11 @@ func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownCl
 		t.Fatalf("post-mutation GET /auth-files returned stale state: %+v", afterMut.Files)
 	}
 
-	// 6. Header-signal auto-pause processing confirms a warm-cache miss against
-	// live CPA before marking a brand-new credential ineligible.
+	// 6. Header-signal auto-pause processing confirms both warm-cache misses AND
+	// cached disabled matches against live CPA before marking an index ineligible.
 	mu.Lock()
 	includeAdded = true
+	disabled = false // Re-enable idx-1 directly on CPA while warm cache still has disabled=true.
 	mu.Unlock()
 	appHandler.processAutoPauseSignals(context.Background(), map[string]quotaAutoPauseSignal{
 		"idx-added": {
@@ -4295,9 +4300,24 @@ func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownCl
 				}},
 			},
 		},
+		"idx-1": {
+			timestampMS: currentNow.UnixMilli(),
+			signal: &usage.QuotaSignalSnapshot{
+				Provider: "codex",
+				Windows: []usage.QuotaSignalWindow{{
+					ID:          "five_hour",
+					UsedPercent: 30,
+					ResetAtMS:   currentNow.Add(time.Hour).UnixMilli(),
+					PeriodHours: 5,
+				}},
+			},
+		},
 	})
 	if appHandler.quotaAutoPause.isHeaderIneligible("idx-added", currentNow.UnixMilli()) {
 		t.Fatal("newly added CPA credential was falsely marked header-ineligible from warm cache miss")
+	}
+	if appHandler.quotaAutoPause.isHeaderIneligible("idx-1", currentNow.UnixMilli()) {
+		t.Fatal("externally re-enabled CPA credential was falsely marked header-ineligible from warm disabled snapshot")
 	}
 
 	// 7. Capacity-restored cooldown clear publishes both management-auth-files
@@ -4336,5 +4356,31 @@ func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownCl
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for capacity-restored cooldown clear SSE broadcast")
+	}
+
+	// 8. Scheduled expired-cooldown clear refuses to clear a replaced credential
+	// at the same auth_index when live identity diverges from the warm snapshot.
+	nowMu.Lock()
+	currentNow = currentNow.Add(10 * time.Second)
+	nowMu.Unlock()
+	// Prime warm snapshot with enabled codex-1.json at idx-1.
+	if resp, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("prime warm /auth-files status = %d body = %s", resp.StatusCode, raw)
+	}
+	expiredEventRaw := fmt.Sprintf(`{"timestamp":%q,"auth_index":"idx-1","auth_status":{"quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":%q,"backoff_level":1}}}`,
+		currentNow.Add(-2*time.Minute).Format(time.RFC3339), currentNow.Add(-time.Minute).Format(time.RFC3339))
+	if err := repo.CaptureErrorEvent(context.Background(), "default", expiredEventRaw, currentNow.Add(-2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// Replace credential at idx-1 directly on CPA while the 1.5s read cache is warm.
+	mu.Lock()
+	credName = "codex-replacement.json"
+	mu.Unlock()
+	resetsBefore := cooldownResets.Load()
+	if _, err := appHandler.runQuotaAutoRefreshRound(context.Background()); err != nil {
+		t.Fatalf("runQuotaAutoRefreshRound with replaced credential failed: %v", err)
+	}
+	if got := cooldownResets.Load(); got != resetsBefore {
+		t.Fatalf("scheduled expired-cooldown clear sent %d CPA resets for replaced credential, want 0", got-resetsBefore)
 	}
 }

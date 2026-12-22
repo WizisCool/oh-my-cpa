@@ -47,6 +47,7 @@ type warmupFixture struct {
 	isSlidingWhenIdle bool
 	isDisabled        bool
 	isUnavailable     bool
+	failCredReads     bool
 	usageHTTPStatus   int
 	agFiveRemaining   float64
 	agWeeklyRemaining float64
@@ -109,7 +110,13 @@ func newWarmupHandler(t *testing.T, fixture *warmupFixture) *Handler {
 			fixture.mu.Lock()
 			isDisabled := fixture.isDisabled
 			isUnavailable := fixture.isUnavailable
+			failCred := fixture.failCredReads
 			fixture.mu.Unlock()
+			if failCred {
+				writer.WriteHeader(http.StatusBadGateway)
+				_, _ = writer.Write([]byte(`{"error":"upstream_down"}`))
+				return
+			}
 			projectField := ""
 			if provider == "antigravity" {
 				projectField = `,"project_id":"ag-test-project"`
@@ -3513,8 +3520,23 @@ func TestWarmupScheduledDispatchRefreshesExternallyEnabledCredential(t *testing.
 		t.Fatalf("expected warm catalog snapshot to record exact-codex disabled")
 	}
 
-	// Re-enable directly on CPA while the 1.5s read cache is still warm.
+	// First: if the pre-dispatch fresh read fails while the disabled snapshot is
+	// warm, the scheduled run must refuse pre-dispatch and release its LastDue
+	// reservation instead of recording credential_disabled and burning the slot.
 	fixture.mu.Lock()
+	fixture.failCredReads = true
+	fixture.mu.Unlock()
+	if err := handler.runCredentialWarmupRound(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if runs, err := handler.repo.ListWarmupRuns(ctx, warmupInstanceID); err != nil || len(runs) != 0 {
+		t.Fatalf("failed fresh read burned scheduled warmup slot: runs=%+v err=%v", runs, err)
+	}
+
+	// Second: once CPA recovers and reports the credential enabled while the 1.5s
+	// read cache still holds the disabled snapshot, the next round dispatches cleanly.
+	fixture.mu.Lock()
+	fixture.failCredReads = false
 	fixture.isDisabled = false
 	fixture.mu.Unlock()
 

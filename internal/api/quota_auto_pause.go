@@ -632,17 +632,18 @@ func (h *Handler) processAutoPauseSignals(ctx context.Context, batch map[string]
 	}
 	filesByIndex, claims := indexAuthFilesByAuthIndex(rawFiles)
 	if h.readCacheTTL(1500*time.Millisecond) > 0 {
-		missingIndex := false
+		needsLiveConfirm := false
 		for authIndex := range batch {
-			if claims[authIndex] == 0 {
-				missingIndex = true
+			if claims[authIndex] != 1 || filesByIndex[authIndex].Disabled {
+				needsLiveConfirm = true
 				break
 			}
 		}
-		if missingIndex {
-			// A newly added CPA credential can emit live response headers while
-			// the 1.5s read cache still holds the prior listing. Confirm against
-			// live CPA before discarding the signal or marking the index ineligible.
+		if needsLiveConfirm {
+			// A credential added or re-enabled directly on CPA can emit live
+			// response headers while the 1.5s read cache still holds the prior
+			// listing. Confirm cached negative/disabled matches against live CPA
+			// before discarding signals or marking the index header-ineligible.
 			liveResp, liveErr := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 			if liveErr != nil {
 				if hasAutoPauseCandidate {

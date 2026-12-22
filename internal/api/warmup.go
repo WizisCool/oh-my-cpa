@@ -1076,7 +1076,12 @@ func (h *Handler) executeTaskRun(
 	// but actual manual or scheduled dispatch verifies live CPA credential state
 	// so a credential enabled directly on CPA never consumes its slot as disabled.
 	if client != nil && h.readCacheTTL(1500*time.Millisecond) > 0 {
-		if liveResp, liveErr := client.AuthFiles(management.WithFreshAuthFiles(ctx)); liveErr == nil {
+		liveResp, liveErr := client.AuthFiles(management.WithFreshAuthFiles(ctx))
+		if liveErr != nil {
+			if source != "manual" {
+				return warmup.Run{}, fmt.Errorf("%w: %w", errWarmupPreDispatchRefused, liveErr)
+			}
+		} else {
 			liveByIndex := make(map[string]management.AuthFile, len(liveResp.Files))
 			for _, f := range liveResp.Files {
 				idx := strings.TrimSpace(f.AuthIndex)
