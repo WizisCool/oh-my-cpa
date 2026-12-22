@@ -32,8 +32,9 @@ type Service struct {
 	SkipQuotaAutoPause   bool
 	OnQuotaAutoPauseSync func(authIndex string, isDisabled bool, syncErr error)
 
-	// ModelSquareProvenance reads the background cache for the current gateway.
-	ModelSquareProvenance func(string) ModelSquareDirectory
+	// ModelSquareProvenance reads the background cache for the current gateway, without the
+	// connections that are switched off.
+	ModelSquareProvenance func(context.Context, string) ModelSquareDirectory
 
 	// Existing normalized projections remain shared while HTTP adapters are narrowed.
 	SaveProvider               func(context.Context, ProviderMutation, string, string) (ProviderMutationResult, error)

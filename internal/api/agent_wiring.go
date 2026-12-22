@@ -129,10 +129,7 @@ func (h *Handler) operationsService() *operations.Service {
 		}
 		return nil
 	}, Release: h.providerWrites.release, Notify: func() {
-		h.requestModelSquareProvenanceRefresh()
-		if h.pricing != nil {
-			h.pricing.NotifyModelsChanged()
-		}
+		h.notifyModelCatalogChanged()
 		h.invalidateCoordinator(
 			"management-config",
 			"management-providers",

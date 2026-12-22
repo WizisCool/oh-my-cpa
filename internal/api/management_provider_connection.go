@@ -1225,14 +1225,12 @@ func (h *Handler) deleteConfigKeyConnection(
 		return nil
 	})
 	if err != nil {
-		h.notifyPricingAfterPartialCommit(err)
+		h.notifyModelCatalogAfterPartialCommit(err)
 		_ = audit("provider.delete", "provider", id, "failure", map[string]any{"error": err.Error()})
 		return nil, err
 	}
 	_ = audit("provider.delete", "provider", id, "success", nil)
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
+	h.notifyModelCatalogChanged()
 	ids := make([]string, count)
 	for offset := range ids {
 		ids[offset] = fmt.Sprintf("%s%d", spec.IDPrefix, index+offset)
@@ -2195,9 +2193,7 @@ func (h *Handler) reconcilePendingConnectionRemapsWithClient(ctx context.Context
 		h.providerKeyMasks.invalidate()
 		h.identityArchive.reset()
 		h.invalidateCoordinator("management-providers", "management-providers-sanitized", "management-routing", "management-config", stateScopeIdentityDirectory)
-		if h.pricing != nil {
-			h.pricing.NotifyModelsChanged()
-		}
+		h.notifyModelCatalogChanged()
 	}
 	return appliedAny
 }

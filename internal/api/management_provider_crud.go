@@ -8,17 +8,14 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// notifyPricingAfterPartialCommit keeps the pricing catalogue in step with a
-// provider write that CPA accepted even though the local overlay failed. The
+// notifyModelCatalogAfterPartialCommit keeps the model catalogue's readers in step with
+// a provider write that CPA accepted even though the local overlay failed. The
 // normal success path notifies once after the gated write returns; this branch
 // covers the partial-commit return before that point.
-func (h *Handler) notifyPricingAfterPartialCommit(err error) {
-	if h.pricing == nil {
-		return
-	}
+func (h *Handler) notifyModelCatalogAfterPartialCommit(err error) {
 	var partialErr *providerPartialCommitError
 	if errors.As(err, &partialErr) {
-		h.pricing.NotifyModelsChanged()
+		h.notifyModelCatalogChanged()
 	}
 }
 

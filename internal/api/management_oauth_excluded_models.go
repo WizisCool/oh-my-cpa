@@ -134,9 +134,7 @@ func (h *Handler) applyManagementOAuthExcludedModels(ctx context.Context, client
 		return nil, errOAuthExcludedModelsMismatch
 	}
 	// The set of models a provider serves is what pricing membership is read from.
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
+	h.notifyModelCatalogChanged()
 	return current, nil
 }
 

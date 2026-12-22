@@ -115,10 +115,7 @@ func (h *Handler) uploadManagementAuthFiles(writer http.ResponseWriter, request 
 		writeCPAFacadeError(writer, err)
 		return
 	}
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
-	h.requestModelSquareProvenanceRefresh()
+	h.notifyModelCatalogChanged()
 	h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 	writeJSON(writer, http.StatusOK, AuthFileUploadResponseDTO{Status: "ok", Uploaded: 1, Files: []string{name}})
 }
@@ -178,10 +175,7 @@ func (h *Handler) handleUploadResults(writer http.ResponseWriter, ctx context.Co
 		}
 	}
 	if len(uploaded) > 0 {
-		if h.pricing != nil {
-			h.pricing.NotifyModelsChanged()
-		}
-		h.requestModelSquareProvenanceRefresh()
+		h.notifyModelCatalogChanged()
 		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 	} else if len(prepared) > 0 {
 		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")

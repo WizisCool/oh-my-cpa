@@ -264,9 +264,7 @@ func (h *Handler) getOAuthStatus(writer http.ResponseWriter, request *http.Reque
 
 	status := normalizeOAuthStatus(resp.Status)
 	if status == "ok" {
-		if h.pricing != nil {
-			h.pricing.NotifyModelsChanged()
-		}
+		h.notifyModelCatalogChanged()
 		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 	}
 	payload := OAuthStatusResponseDTO{Status: status}

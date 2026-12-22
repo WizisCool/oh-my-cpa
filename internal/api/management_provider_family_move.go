@@ -200,14 +200,12 @@ func (h *Handler) moveProviderFamily(ctx context.Context, client *management.Cli
 			return nil
 		})
 	if err != nil {
-		h.notifyPricingAfterPartialCommit(err)
+		h.notifyModelCatalogAfterPartialCommit(err)
 		_ = audit("provider.update", "provider", id, "failure", details)
 		return nil, err
 	}
 	_ = audit("provider.update", "provider", id, "success", details)
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
+	h.notifyModelCatalogChanged()
 	return map[string]any{"status": "ok", "id": ids[0], "ids": ids, "family": targetFamily}, nil
 }
 
