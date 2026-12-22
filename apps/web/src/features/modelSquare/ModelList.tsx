@@ -373,7 +373,13 @@ const ModelRow = React.memo(function ModelRow({ rowIndex, top, listing, view, is
   const copyLabel = hasCopied ? t('common.copied') : t('models.copy_named', { model: identity });
   // A phone has no pointer to rest on a name; there the details carry all of this.
   const specs = isPhone ? undefined : specCard(listing, t);
-  const nameTip = specs && { ...tipCard({ ...specs, heading: identity.length >= LONG_NAME ? identity : undefined }), 'data-tip-side': 'right' };
+  const nameTip = specs && {
+    ...tipCard({
+      heading: identity.length >= LONG_NAME ? identity : undefined,
+      rows: [...specs.rows ?? [], ...(isSelecting ? [] : [{ label: t('models.copy_model'), value: 'C', keys: 'c' }])],
+    }),
+    'data-tip-side': 'right',
+  };
   const name = <CallName listing={listing} highlight={highlight} hasOwnTip={!specs} />;
 
   return (

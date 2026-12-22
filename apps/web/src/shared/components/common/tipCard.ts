@@ -1,3 +1,4 @@
+import type { Shortcut } from '../../keyboard/shortcuts';
 import type { BrandMark } from '../../types/brandMark';
 
 /**
@@ -22,6 +23,8 @@ export interface TipRow {
   mark?: BrandMark;
   /** Reasoning efforts, drawn as their own tags in place of `value`, which stays their plain reading. */
   efforts?: readonly string[];
+  /** The shortcut that does what the label names, drawn as key caps in place of `value`. */
+  keys?: Shortcut;
   /** The row's part of the whole, beside its value. */
   share?: string;
   /** A compact single-line reading (count, measure, timestamp or status): drawn with tabular numerals, on one line. */

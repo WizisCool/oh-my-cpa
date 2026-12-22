@@ -561,6 +561,8 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
 // This layer is part of the console's first script and the icon catalogue is not. A page that hands
 // over a mark has drawn it already, so by then the catalogue is there.
 const CardMark = React.lazy(() => import('@/shared/components/LobeIcon').then((icons) => ({ default: icons.ProviderBrandIcon })));
+// The caps come with the shell for the same reason.
+const CardKeys = React.lazy(() => import('@/shared/components/common/Kbd').then(({ Kbd }) => ({ default: Kbd })));
 
 /** Draws a serialised `TipCard` (see `shared/components/common/tipCard.ts`) with the shared readout. */
 function TipCardView({ card, leadingRow, heading, footer }: {
@@ -577,7 +579,8 @@ function TipCardView({ card, leadingRow, heading, footer }: {
       // than run past the popup; a row that says it is a figure is short enough never to.
       rows={[...(leadingRow ? [leadingRow] : []), ...(card.rows ?? []).map((row) => ({
         name: row.label,
-        value: row.efforts ? <span className="inline-flex flex-wrap justify-end gap-1">{row.efforts.map((effort) => <EffortTag key={effort} effort={effort} />)}</span> : row.value,
+        value: row.keys ? <React.Suspense fallback={row.value}><CardKeys keys={row.keys} /></React.Suspense>
+          : row.efforts ? <span className="inline-flex flex-wrap justify-end gap-1">{row.efforts.map((effort) => <EffortTag key={effort} effort={effort} />)}</span> : row.value,
         tone: row.tone,
         color: row.color,
         mark: row.mark && (
