@@ -106,7 +106,7 @@ export const ModelSquarePage: React.FC = () => {
 
   // A connection is listed once however many keys it has. Its prices are joined key by key, since
   // what a channel is known to serve is what each of its keys lists.
-  const served = React.useMemo(() => directory.data && mergeConnectionKeys(directory.data), [directory.data]);
+  const served = React.useMemo(() => directory.data && mergeConnectionKeys(directory.data, pricing.data?.providers), [directory.data, pricing.data?.providers]);
   const listings = React.useMemo(() => (served ? buildModelListings(served) : []), [served]);
   const byIdentity = React.useMemo(() => new Map(listings.map(listing => [listing.identity, listing])), [listings]);
   const makers = React.useMemo(() => countMakers(listings), [listings]);

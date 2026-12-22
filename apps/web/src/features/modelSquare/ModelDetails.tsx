@@ -19,8 +19,8 @@ import { useT } from '../../shared/i18n';
 import type { PricingResponse } from '../../shared/types/pricing';
 import { formatRatePer1M } from '../../shared/types/pricingDisplay';
 import { buildModelReferenceLinks, isSafeReferenceURL, type ModelReference } from '../../shared/types/modelSquare';
-import { modelRequestsLink, type ModelLedgerEntry, type ModelPricingTarget } from '../../shared/types/modelSquareLedger';
-import { connectionPricingTarget, type ModelConnections } from './modelConnections';
+import { modelRequestsLink, routePricingTarget, type ModelLedgerEntry, type ModelPricingTarget } from '../../shared/types/modelSquareLedger';
+import type { ModelConnections } from './modelConnections';
 import { formatContextWindow, formatCount, formatPriceSpan, readModelPrice, type ModelListing } from './modelListing';
 import { ModelGlyph } from './ModelMarks';
 import { modelDisplayName, readSpecs } from './modelSpecs';
@@ -174,7 +174,7 @@ const Connections: React.FC<Pick<ModelDetailsProps, 'listing' | 'ledger' | 'conn
   const isPricedApart = pricingTargets.length > 1;
   const rows = listing.entry.routes.flatMap(route => {
     const connection = connections.get(route.provider_id);
-    return connection ? [{ route, connection, target: isPricedApart ? connectionPricingTarget(route, connection, pricing, pricingTargets) : undefined }] : [];
+    return connection ? [{ route, connection, target: isPricedApart ? routePricingTarget(route, pricing, pricingTargets) : undefined }] : [];
   });
   const onRows = new Set(rows.flatMap(row => row.target ? [targetKey(row.target)] : []));
   // A target no listed connection carries still needs a way to be priced.

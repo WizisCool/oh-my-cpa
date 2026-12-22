@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { connectionPricingTarget, describeConnection, mergeConnectionKeys } from '../../src/features/modelSquare/modelConnections.ts';
+import { mergeConnectionKeys } from '../../src/features/modelSquare/modelConnections.ts';
 import { buildModelLedger, modelPricingTargets, modelRequestsLink, routePricingTarget, MODEL_REQUEST_FACET_QUERY } from '../../src/shared/types/modelSquareLedger.ts';
 import { readEventQuery } from '../../src/shared/types/usageEventQuery.ts';
 import { USAGE_MULTI_FILTER_KEYS, type UsageFacetsResponse } from '../../src/shared/types/usageEvents.ts';
@@ -115,17 +115,19 @@ test('a model only a later key of a connection lists keeps its channel price', (
   const { pricingTargets } = buildModelLedger(['gpt-5'], pricing, undefined, directory.routes).entryFor('gpt-5');
   assert.deepEqual(pricingTargets.map(target => [target.model, target.price?.prompt_price_per_1m]), [['first', 1.25], ['second', 7]]);
   // The one row the two keys share still finds both.
-  const { providers: [only, ...others], routes } = mergeConnectionKeys(directory);
-  assert.equal(others.length, 0);
-  assert.deepEqual(routes.map(merged => connectionPricingTarget(merged, describeConnection(only, {}), pricing, pricingTargets)?.model), ['first', 'second']);
+  assert.deepEqual(mergeConnectionKeys(directory, pricing.providers).routes.map(merged => routePricingTarget(merged, pricing, pricingTargets)?.model), ['first', 'second']);
 });
-test('two OpenAI-compatible entries shown under one name each keep the row of their own price channel', () => {
-  // A channel is spelled from the configured name; the directory sends the name the console gave both.
-  const channels = ['openai-compatible-north', 'openai-compatible-south'];
+test('entries that read alike are one connection unless the price book bills them apart', () => {
   const ids = ['openai-compat-0', 'openai-compat-1'];
   const routes = ids.map(provider_id => ({ provider_id, upstream_model: 'gpt-5', call_point: 'gpt-5' }));
-  const pricing = { ...PRICING, providers: ids.map((id, index) => ({ id, name: 'Relay', channel: channels[index], models: ['gpt-5'] })) } as unknown as PricingResponse;
-  const { pricingTargets } = buildModelLedger(['gpt-5'], pricing, undefined, routes).entryFor('gpt-5');
-  const shown = mergeConnectionKeys({ models: [], model_info: {}, partial: [], providers: ids.map(id => ({ id, family: 'openai-compatibility', name: 'Relay', endpoint_host: 'relay.example', is_oauth: false })), routes });
-  assert.deepEqual(shown.routes.map(route => routePricingTarget(route, pricing, pricingTargets)?.channel), channels);
+  const directory = { models: [], model_info: {}, partial: [], providers: ids.map(id => ({ id, family: 'openai-compatibility', name: 'Relay', endpoint_host: 'relay.example', is_oauth: false })), routes };
+  // A channel is spelled from the configured name; the directory sends the name the console shows.
+  const channelsShown = (...channels: string[]) => {
+    const pricing = { ...PRICING, providers: ids.map((id, index) => ({ id, name: 'Relay', channel: channels[index], models: ['gpt-5'] })) } as unknown as PricingResponse;
+    const { pricingTargets } = buildModelLedger(['gpt-5'], pricing, undefined, routes).entryFor('gpt-5');
+    return mergeConnectionKeys(directory, pricing.providers).routes.map(route => routePricingTarget(route, pricing, pricingTargets)?.channel);
+  };
+  assert.deepEqual(channelsShown('openai-compatible-relay', 'openai-compatible-relay'), ['openai-compatible-relay']);
+  assert.deepEqual(channelsShown('openai-compatible-north', 'openai-compatible-south'), ['openai-compatible-north', 'openai-compatible-south']);
+  assert.equal(mergeConnectionKeys(directory).providers.length, 1);
 });
