@@ -61,6 +61,7 @@ import {
   consumeOneShotIntent,
   filterOAuthWorkspaceRecords,
   maskedCredentialLabel,
+  pageOfRecord,
   resolveAuthorizationProviderId,
   sortOAuthWorkspaceRecords,
   DEFAULT_OAUTH_SORT,
@@ -576,21 +577,28 @@ export const OAuthManagementPage: React.FC = () => {
   // The drawer pages through everything the filters let through, in the order on screen, and the list
   // behind it follows to the page the record is on.
   const credentialPager = recordPager(visibleRecords.map((record) => record.key), selectedRecord?.key, (key) => {
-    const index = visibleRecords.findIndex((record) => record.key === key);
-    const record = visibleRecords[index];
+    const record = visibleRecords.find((entry) => entry.key === key);
+    if (!record) return;
     setSelectedIdentity({ key: record.key, name: record.fileName, authIndex: record.authIndex });
-    const target = Math.floor(index / pageSize) + 1;
+    const target = pageOfRecord(visibleRecords, key, pageSize);
     if (target !== page) setSearch({ page: target === 1 ? null : target }, { replace: true });
   });
   const requestedCredential = searchParams.get('credential');
   React.useEffect(() => {
-    if (!requestedCredential || !filesQuery.data || !isRouteActive) return;
+    // The saved view decides which page the credential is on.
+    if (!requestedCredential || !filesQuery.data || !isViewLoaded || !isRouteActive) return;
     const record = records.find((entry) => entry.authIndex === requestedCredential);
-    setSearchParams(consumeOneShotIntent(searchParams), { replace: true });
+    const next = consumeOneShotIntent(searchParams);
+    if (record) {
+      const target = pageOfRecord(visibleRecords, record.key, pageSize);
+      if (target > 1) next.set('page', String(target));
+      else next.delete('page');
+    }
+    setSearchParams(next, { replace: true });
     if (!record) return;
     setDrawerSection('overview');
     setSelectedIdentity({ key: record.key, name: record.fileName, authIndex: record.authIndex });
-  }, [filesQuery.data, isRouteActive, records, requestedCredential, searchParams, setSearchParams]);
+  }, [filesQuery.data, isRouteActive, isViewLoaded, pageSize, records, requestedCredential, searchParams, setSearchParams, visibleRecords]);
   // The reader may have paged on from the credential they opened: the list takes up where they are.
   const lastRecordKey = React.useRef<string>(undefined);
   if (selectedRecord) lastRecordKey.current = selectedRecord.key;
@@ -654,8 +662,7 @@ export const OAuthManagementPage: React.FC = () => {
         isCustomOrder ? credentialOrder.value : undefined,
         sectionOrder.ordered,
       );
-      const index = providerRecords.findIndex((record) => record.key === recordKey);
-      const targetPage = index >= 0 ? Math.floor(index / pageSize) + 1 : 1;
+      const targetPage = pageOfRecord(providerRecords, recordKey, pageSize);
       setResetSearchToken((value) => value + 1);
       setSearch({
         provider: displayProvider,

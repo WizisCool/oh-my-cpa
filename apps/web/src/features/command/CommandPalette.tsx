@@ -154,6 +154,9 @@ export function CommandPalette({ isOpen, onClose, ...sources }: CommandPalettePr
   const t = useT();
   const commands = useCommands({ isOpen, ...sources });
   const [query, setQuery] = React.useState('');
+  // What an input method is still composing, shown in the box but not searched: half a syllable
+  // matches nothing, and the list would empty and fill again under every character.
+  const [composing, setComposing] = React.useState<string>();
   const [activeId, setActiveId] = React.useState<string>();
   const listRef = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -167,6 +170,7 @@ export function CommandPalette({ isOpen, onClose, ...sources }: CommandPalettePr
     setWasOpen(isOpen);
     if (isOpen) {
       setQuery('');
+      setComposing(undefined);
       setActiveId(undefined);
     }
   }
@@ -189,6 +193,13 @@ export function CommandPalette({ isOpen, onClose, ...sources }: CommandPalettePr
     // The first row brings its group's caption with it.
     if (flat[0] === next) scrollToTop();
     else element?.scrollIntoView({ block: 'nearest' });
+  };
+  const search = (text: string) => {
+    setComposing(undefined);
+    if (text === query) return;
+    setQuery(text);
+    setActiveId(undefined);
+    scrollToTop();
   };
   const run = (command: Command | undefined) => {
     if (!command) return;
@@ -220,12 +231,12 @@ export function CommandPalette({ isOpen, onClose, ...sources }: CommandPalettePr
           autoCorrect="off"
           spellCheck={false}
           placeholder={t('command.placeholder')}
-          value={query}
+          value={composing ?? query}
           onChange={(event) => {
-            setQuery(event.target.value);
-            setActiveId(undefined);
-            scrollToTop();
+            if ((event.nativeEvent as InputEvent).isComposing) setComposing(event.target.value);
+            else search(event.target.value);
           }}
+          onCompositionEnd={(event) => search(event.currentTarget.value)}
           onKeyDown={(event) => {
             // While an input method composes, the arrows and Enter are its own.
             if (event.nativeEvent.isComposing) return;

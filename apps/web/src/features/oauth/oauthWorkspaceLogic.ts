@@ -667,6 +667,11 @@ export function consumeOneShotIntent(params: URLSearchParams): URLSearchParams {
   return next;
 }
 
+/** The page of a list its record is on, or the first where the list does not hold it. */
+export function pageOfRecord(records: readonly { key: string }[], key: string, pageSize: number): number {
+  return Math.floor(Math.max(0, records.findIndex((record) => record.key === key)) / pageSize) + 1;
+}
+
 export function legacyOAuthManagementRedirect(
   from: '/oauth' | '/auth-files' | '/quota',
   search: URLSearchParams,
