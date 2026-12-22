@@ -345,7 +345,7 @@ export const QuotaBurnPanel: React.FC<QuotaBurnPanelProps> = ({
           {window.burn_rate_per_hour !== undefined && (
             <div className={styles['quota-figure']}>
               <dt>{t('trends.quota.fact.burn')}</dt>
-              <dd>{t('trends.quota.fact.burn_value', { rate: formatPercent(window.burn_rate_per_hour, 2) })}</dd>
+              <dd><bdi dir="ltr">{t('trends.quota.fact.burn_value', { rate: formatPercent(window.burn_rate_per_hour, 2) })}</bdi></dd>
             </div>
           )}
         </dl>

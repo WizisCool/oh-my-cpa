@@ -151,6 +151,7 @@ export function PluginInstallModal({ entry, isPluginSystemEnabled, onClose, onOp
                 status={version.trim() && !isVersionValid ? 'error' : undefined}
                 aria-label={t('plugin.version_pinned')}
                 className={styles['version-input']}
+                dir='ltr'
               />
             </div>
           )}

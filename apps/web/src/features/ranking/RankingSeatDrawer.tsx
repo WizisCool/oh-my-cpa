@@ -268,7 +268,7 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = React.memo(({
                           <span className={styles['seat-card-unranked']}>{t('ranking.seat.unranked')}</span>
                         )}
                       </span>
-                      <span className={styles['seat-card-bar']} aria-hidden="true">
+                      <span className={`rtl-mirror ${styles['seat-card-bar']}`} aria-hidden="true">
                         <span style={{ transform: `scaleX(${ratio})` }} />
                       </span>
                       <span className={styles['seat-card-foot']}>

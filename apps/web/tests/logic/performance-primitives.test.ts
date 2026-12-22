@@ -1304,6 +1304,17 @@ test('buildMonotoneSparkline produces overshoot-free monotone paths and maps poi
   assert.equal(sparklineViewBoxToHostX(6, 480, 240), 12);
   assert.equal(sparklineViewBoxToHostX(234, 480, 240), 468);
 
+  const samples = [{ t: 1, value: 2 }, { t: 2, value: 8 }, { t: 3, value: 4 }];
+  const ltr = buildMonotoneSparkline(samples, 240, 64);
+  const rtl = buildMonotoneSparkline(samples, 240, 64, undefined, undefined, 'rtl');
+  for (let i = 0; i < samples.length; i += 1) {
+    assert.equal(rtl.points[i]!.x, 240 - ltr.points[i]!.x);
+    assert.equal(rtl.points[i]!.y, ltr.points[i]!.y);
+    const picked = resolveSparklineIndex(rtl.points[i]!.x, 240, samples.length, undefined, 240, 'rtl');
+    assert.equal(rtl.points[picked!]!.t, samples[i]!.t);
+  }
+  assert.deepEqual(samples.map((sample) => sample.t), [1, 2, 3]);
+
   // A null sample (a ratio over an idle bucket) keeps its slot and readout, and the curve runs on
   // between its measured neighbours instead of breaking or dropping to 0%.
   const allNull = buildMonotoneSparkline(

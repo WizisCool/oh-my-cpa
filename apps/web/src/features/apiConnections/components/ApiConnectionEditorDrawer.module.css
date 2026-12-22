@@ -153,12 +153,14 @@
 }
 
 .section-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
   font-size: var(--text-body);
   font-weight: 600;
 }
 
 .section-count {
-  margin-inline-start: 8px;
   font-weight: 400;
 }
 

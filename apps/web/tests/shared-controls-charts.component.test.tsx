@@ -42,6 +42,17 @@ import { createTestQueryClient, openSelect, renderWithOmc } from './support/rend
 import { installOmcApi, json } from './support/omcApi';
 
 describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
+  it('inherits input direction by default and accepts explicit direction changes', () => {
+    const view = renderWithOmc(<AutoComplete aria-label="Direction" />);
+    const direction = () => screen.getByRole('combobox', { name: 'Direction' }).getAttribute('dir');
+    expect(direction()).toBeNull();
+    view.rerender(<AutoComplete aria-label="Direction" dir="ltr" />);
+    expect(direction()).toBe('ltr');
+    view.rerender(<AutoComplete aria-label="Direction" dir="rtl" />);
+    expect(direction()).toBe('rtl');
+    view.rerender(<AutoComplete aria-label="Direction" dir={null} />);
+    expect(direction()).toBeNull();
+  });
   it('keeps an initially empty controlled Select synchronized across external updates and clear', () => {
     function Harness() {
       const [val, setVal] = React.useState<string | undefined>(undefined);

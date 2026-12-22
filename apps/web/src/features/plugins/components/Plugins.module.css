@@ -109,8 +109,13 @@
   font-size: var(--text-caption);
 }
 
+.status-strip > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
 .status-strip-value {
-  margin-inline-start: 6px;
   color: var(--fg);
   font-variant-numeric: tabular-nums;
 }
@@ -118,7 +123,6 @@
 .status-strip-path {
   direction: ltr;
   unicode-bidi: isolate;
-  margin-inline-start: 6px;
   color: var(--fg-2);
   font-family: var(--font-mono);
 }

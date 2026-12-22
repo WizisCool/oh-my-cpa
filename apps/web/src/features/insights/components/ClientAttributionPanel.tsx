@@ -123,7 +123,7 @@ export const ClientAttributionPanel: React.FC<ClientAttributionPanelProps> = ({
                     {formatMetric(ranking, group.value, style)}
                   </span>
                   <span className={styles['ranking-share']}>
-                    <span className={styles['ranking-bar']} aria-hidden="true">
+                    <span className={`rtl-mirror ${styles['ranking-bar']}`} aria-hidden="true">
                       <span style={{ transform: `scaleX(${width / 100})` }} />
                     </span>
                     {formatShare(group.share)}

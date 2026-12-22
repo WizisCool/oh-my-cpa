@@ -1,6 +1,7 @@
 import React from 'react';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/shared/components/ui/chart';
+import { useDirection } from '@/shared/components/ui/direction';
 import { useMorphedProps } from '../../../shared/charts/useChartMorph';
 import dayjs from '../../../shared/utils/time';
 import { useTimeZone } from '../../../shared/utils/TimeZoneProvider';
@@ -24,6 +25,7 @@ export interface QuotaCyclesChartProps {
  */
 const QuotaCyclesChartView: React.FC<QuotaCyclesChartProps> = ({ cycles, measure, label, height = 260 }) => {
   useTimeZone();
+  const direction = useDirection();
   const t = useT();
   const { theme } = useTheme();
   const { style } = useTokenDisplayStyle();
@@ -49,6 +51,7 @@ const QuotaCyclesChartView: React.FC<QuotaCyclesChartProps> = ({ cycles, measure
       <BarChart data={data} margin={{ top: 14, right: 12, bottom: 4, left: 4 }} barGap={2}>
         <CartesianGrid vertical={false} />
         <XAxis
+          reversed={direction === 'rtl'}
           dataKey="index"
           tickLine={false}
           axisLine={false}
@@ -58,7 +61,7 @@ const QuotaCyclesChartView: React.FC<QuotaCyclesChartProps> = ({ cycles, measure
             return cycle ? dayjs(cycle.start).format('MM-DD') : '';
           }}
         />
-        <YAxis width={56} tickCount={4} tickLine={false} axisLine={false} tickFormatter={(value: number) => format(value)} />
+        <YAxis orientation={direction === 'rtl' ? 'right' : 'left'} width={56} tickCount={4} tickLine={false} axisLine={false} tickFormatter={(value: number) => format(value)} />
         <ChartTooltip
           isPinnedTop
           content={(
@@ -67,7 +70,7 @@ const QuotaCyclesChartView: React.FC<QuotaCyclesChartProps> = ({ cycles, measure
                 const cycle = payload[0]?.payload as (QuotaCycleBar & { index: number }) | undefined;
                 if (!cycle) return null;
                 return {
-                  heading: `${dayjs(cycle.start).format('MM-DD HH:mm')} – ${dayjs(cycle.reset).format('MM-DD HH:mm')}`,
+                  heading: <bdi dir="ltr">{`${dayjs(cycle.start).format('MM-DD HH:mm')} – ${dayjs(cycle.reset).format('MM-DD HH:mm')}`}</bdi>,
                   rows: [
                     { key: 'used', name: t('trends.quota.used'), value: formatPercent(cycle.usedPercent) },
                     { key: 'actual', name: t('trends.quota.cycle_actual'), color: theme.palette.series[0], value: format(cycle.actual) },

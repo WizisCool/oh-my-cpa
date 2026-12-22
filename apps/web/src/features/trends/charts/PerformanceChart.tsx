@@ -1,6 +1,7 @@
 import React from 'react';
 import { Area, CartesianGrid, ComposedChart, Line, Scatter, ScatterChart, XAxis, YAxis, ZAxis } from 'recharts';
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/shared/components/ui/chart';
+import { useDirection } from '@/shared/components/ui/direction';
 import type { TooltipReadoutRow } from '../../../shared/components/common/Tooltip';
 import { useMorphedProps } from '../../../shared/charts/useChartMorph';
 import dayjs from '../../../shared/utils/time';
@@ -46,6 +47,7 @@ const PerformanceChartView: React.FC<PerformanceChartProps> = ({
   focusedKey = null, onFocusGroup, onClearFocus,
 }) => {
   useTimeZone();
+  const direction = useDirection();
   const t = useT();
   const { theme } = useTheme();
   const { timingGreen, timingOrange } = theme.palette;
@@ -130,7 +132,7 @@ const PerformanceChartView: React.FC<PerformanceChartProps> = ({
         <ScatterChart margin={{ top: 14, right: 12, bottom: 4, left: 4 }}>
           <CartesianGrid />
           <XAxis dataKey="ttft_ms" type="number" name="TTFT" tickLine={false} axisLine={false} tickMargin={6} tickFormatter={(value: number) => formatLatency(value)} />
-          <YAxis dataKey="latency_ms" type="number" width={56} tickLine={false} axisLine={false} tickFormatter={(value: number) => formatLatency(value)} />
+          <YAxis orientation={direction === 'rtl' ? 'right' : 'left'} dataKey="latency_ms" type="number" width={56} tickLine={false} axisLine={false} tickFormatter={(value: number) => formatLatency(value)} />
           <ZAxis range={[18, 18]} />
           <ChartTooltip
             content={(
@@ -199,8 +201,9 @@ const PerformanceChartView: React.FC<PerformanceChartProps> = ({
     >
       <ComposedChart data={lineData} margin={{ top: 14, right: 12, bottom: 4, left: 4 }}>
         <CartesianGrid vertical={false} />
-        <XAxis dataKey="bucketIndex" scale="band" tickLine={false} axisLine={false} tickMargin={6} minTickGap={24} tickFormatter={tick} />
+        <XAxis reversed={direction === 'rtl'} dataKey="bucketIndex" scale="band" tickLine={false} axisLine={false} tickMargin={6} minTickGap={24} tickFormatter={tick} />
         <YAxis
+          orientation={direction === 'rtl' ? 'right' : 'left'}
           width={56}
           tickCount={4}
           tickLine={false}

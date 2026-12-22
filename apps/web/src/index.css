@@ -1964,6 +1964,12 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
 }
 pre { text-align: left; }
 
+/* The placeholder follows the interface; entered technical values keep their explicit LTR direction. */
+html[dir='rtl'] [dir='ltr'].rtl-placeholder:placeholder-shown {
+  direction: rtl;
+  text-align: right;
+}
+
 /* Only semantic navigation glyphs opt in; brands, status and technical drawings never mirror. */
 :root[dir='rtl'] .rtl-mirror { scale: -1 1; }
 

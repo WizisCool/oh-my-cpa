@@ -19,6 +19,7 @@ export interface AutoCompleteProps {
   defaultValue?: string;
   options?: AutoCompleteOption[];
   placeholder?: string;
+  dir?: 'ltr' | 'rtl' | null;
   disabled?: boolean;
   size?: 'sm' | 'default' | 'lg';
   status?: 'error' | 'warning';
@@ -275,6 +276,7 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
     defaultValue = '',
     options = [],
     placeholder,
+    dir = null,
     disabled,
     size = 'default',
     status,
@@ -429,6 +431,7 @@ export function AutoComplete(rawProps: AutoCompleteProps) {
           data-alias-field={aliasField}
           disabled={disabled}
           placeholder={placeholder}
+          dir={dir ?? undefined}
           onCompositionStart={() => {
             isComposingRef.current = true;
           }}

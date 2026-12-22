@@ -108,11 +108,13 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  text-align: start;
 }
 
 .upstream-id {
   direction: ltr;
   unicode-bidi: isolate;
+  text-align: match-parent;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

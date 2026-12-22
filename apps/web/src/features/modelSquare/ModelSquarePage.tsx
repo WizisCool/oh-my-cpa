@@ -696,7 +696,7 @@ export const ModelSquarePage: React.FC = () => {
   });
 
   return <div ref={pageRef} className={cn(styles['page'], 'terminal-page', 'model-square-page')}>
-    <PageHeader title={t('nav.model_square')} subtitle={subtitle} actions={<CatalogRefreshButton onReread={reread} />} />
+    <PageHeader title={t('nav.model_square')} subtitle={subtitle ? <bdi dir="auto">{subtitle}</bdi> : undefined} actions={<CatalogRefreshButton onReread={reread} />} />
     {directory.isError && <LoadFailure title={t(needsKey ? 'models.key_required' : 'models.load_failed')} error={directory.error} onRetry={() => void directory.refetch()} />}
     {needsKey && <Link to="/api-keys">{t('models.manage_keys')}</Link>}
     {directory.isPending ? <CatalogSkeleton hasHeader={false} /> : directory.data && <>
