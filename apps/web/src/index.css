@@ -2073,8 +2073,8 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
    wiping over still rows. */
 :root:not([data-reduced-motion='true']) .app-menu-group-list.omc-fold-panel > .app-menu-item {
   transition:
-    background-color var(--motion-base) var(--ease-standard),
-    color var(--motion-base) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
     transform var(--motion-slow) var(--ease-out);
 }
 .app-menu-group-list.omc-fold-panel:is([data-starting-style], [data-ending-style]) > .app-menu-item {
@@ -2170,8 +2170,8 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .app-menu-flyout .app-menu-item { padding-inline: 10px; }
 .app-menu-flyout .app-menu-item-selected { background: var(--select-surface); box-shadow: var(--shadow-selected); }
 /* An entry is a soft row: hover lifts it with a quiet foreground wash, and the selected
-   wash lives on `NavSelectionHighlight`'s layer under the menu so it can slide within a
-   group and cross-fade between groups. Entries sit indented under their group's caption, so the
+   wash lives on `NavSelectionHighlight`'s layer under the menu so it can glide to the next
+   page, whichever group that is in. Entries sit indented under their group's caption, so the
    rail reads as sections of pages rather than one flush column of labels. */
 .app-menu-item {
   border: 0;
@@ -2192,7 +2192,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   text-align: start;
   cursor: pointer;
   user-select: none;
-  transition: background-color var(--motion-base) var(--ease-standard), color var(--motion-base) var(--ease-standard);
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
 }
 .app-menu-item-icon {
   display: inline-flex;
@@ -2203,7 +2203,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   height: 16px;
   font-size: var(--text-title);
   color: var(--muted);
-  transition: color var(--motion-base) var(--ease-standard);
+  transition: color var(--motion-fast) var(--ease-standard);
 }
 .app-menu-item-label {
   flex: 1 1 auto;
@@ -2228,7 +2228,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   background: var(--bg);
   box-shadow: var(--shadow-control);
   will-change: transform, opacity;
-  transition: transform var(--motion-slow) var(--ease-out), opacity var(--motion-base) var(--ease-standard);
+  transition: transform var(--motion-glide) var(--ease-glide), opacity var(--motion-base) var(--ease-standard);
 }
 .app-menu-item-selected,
 .app-menu-item-selected:hover { color: var(--fg); font-weight: 500; background: transparent; }
