@@ -163,14 +163,14 @@ export interface ConfigFieldDefinition {
   keywords?: string[];
 }
 
-export const CONFIG_SECTIONS: { id: ConfigSectionId; labelKey: MessageKey; icon: string; descKey: MessageKey }[] = [
-  { id: 'connectivity', labelKey: 'cfg.sec_connectivity', icon: 'KeyOutlined', descKey: 'cfg.sec_connectivity_desc' },
-  { id: 'network', labelKey: 'cfg.sec_network', icon: 'GlobalOutlined', descKey: 'cfg.sec_network_desc' },
-  { id: 'logging', labelKey: 'cfg.sec_logging', icon: 'ProfileOutlined', descKey: 'cfg.sec_logging_desc' },
-  { id: 'streaming', labelKey: 'cfg.sec_streaming', icon: 'NodeIndexOutlined', descKey: 'cfg.sec_streaming_desc' },
-  { id: 'providers', labelKey: 'cfg.sec_providers', icon: 'ApiOutlined', descKey: 'cfg.sec_providers_desc' },
-  { id: 'advanced', labelKey: 'cfg.sec_advanced', icon: 'ExperimentOutlined', descKey: 'cfg.sec_advanced_desc' },
-  { id: 'payload', labelKey: 'cfg.sec_payload', icon: 'CodeOutlined', descKey: 'cfg.sec_payload_desc' },
+export const CONFIG_SECTIONS: { id: ConfigSectionId; labelKey: MessageKey }[] = [
+  { id: 'connectivity', labelKey: 'cfg.sec_connectivity' },
+  { id: 'network', labelKey: 'cfg.sec_network' },
+  { id: 'logging', labelKey: 'cfg.sec_logging' },
+  { id: 'streaming', labelKey: 'cfg.sec_streaming' },
+  { id: 'providers', labelKey: 'cfg.sec_providers' },
+  { id: 'advanced', labelKey: 'cfg.sec_advanced' },
+  { id: 'payload', labelKey: 'cfg.sec_payload' },
 ];
 
 export interface ConfigGroupDefinition {
@@ -178,7 +178,12 @@ export interface ConfigGroupDefinition {
   sectionId: ConfigSectionId;
   labelKey: MessageKey;
   descKey?: MessageKey;
-  variant: 'form-grid' | 'settings-list' | 'managed-elsewhere' | 'tls-accordion' | 'payload-builder';
+  /**
+   * `rows` draws every setting as one row. `switched` is a group whose first field turns the rest
+   * on: they unfold under it. `managed-elsewhere` points at the page that edits the field, and
+   * `payload-builder` is the rule editor.
+   */
+  variant: 'rows' | 'switched' | 'managed-elsewhere' | 'payload-builder';
   fieldIds: string[];
 }
 
@@ -189,7 +194,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'connectivity',
     labelKey: 'cfg.grp_service',
     descKey: 'cfg.grp_service_desc',
-    variant: 'form-grid',
+    variant: 'rows',
     fieldIds: [
       'host',
       'port',
@@ -220,7 +225,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'connectivity',
     labelKey: 'cfg.grp_tls',
     descKey: 'cfg.grp_tls_desc',
-    variant: 'tls-accordion',
+    variant: 'switched',
     fieldIds: ['tlsEnable', 'tlsCert', 'tlsKey'],
   },
   {
@@ -228,7 +233,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'connectivity',
     labelKey: 'cfg.grp_remote',
     descKey: 'cfg.grp_remote_desc',
-    variant: 'settings-list',
+    variant: 'rows',
     fieldIds: ['rmAllowRemote', 'rmSecretKey', 'rmDisableControlPanel', 'rmDisableAutoUpdatePanel', 'rmPanelRepo', 'rmBaseUrl'],
   },
 
@@ -238,7 +243,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'network',
     labelKey: 'cfg.grp_proxy_retry',
     descKey: 'cfg.grp_proxy_retry_desc',
-    variant: 'form-grid',
+    variant: 'rows',
     fieldIds: ['proxyUrl', 'tlsHandshakeTimeoutSeconds', 'requestRetry', 'maxRetryCredentials', 'maxRetryInterval', 'transientErrorCooldownSeconds', 'cooldownStatusCode', 'authAutoRefreshWorkers'],
   },
   {
@@ -246,7 +251,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'network',
     labelKey: 'cfg.grp_routing_affinity',
     descKey: 'cfg.grp_routing_affinity_desc',
-    variant: 'form-grid',
+    variant: 'rows',
     fieldIds: [
       'routingStrategy',
       'routingSessionAffinityTTL',
@@ -261,7 +266,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'network',
     labelKey: 'cfg.grp_response_compression',
     descKey: 'cfg.grp_response_compression_desc',
-    variant: 'settings-list',
+    variant: 'rows',
     fieldIds: ['responseCompressionEnabled', 'responseCompressionMinBytes'],
   },
   {
@@ -269,7 +274,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'network',
     labelKey: 'cfg.grp_network_flags',
     descKey: 'cfg.grp_network_flags_desc',
-    variant: 'settings-list',
+    variant: 'rows',
     fieldIds: ['disableImageGeneration', 'gptImage2BaseModel', 'videoResultAuthCacheTTL', 'codexVideo', 'forceModelPrefix', 'passthroughHeaders', 'disableCooling', 'saveCooldownStatus', 'wsAuth'],
   },
 
@@ -279,7 +284,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'logging',
     labelKey: 'cfg.grp_logging_mode',
     descKey: 'cfg.grp_logging_mode_desc',
-    variant: 'settings-list',
+    variant: 'rows',
     fieldIds: ['debug', 'commercialMode', 'requestLog', 'loggingToFile', 'usageStatisticsEnabled'],
   },
   {
@@ -287,7 +292,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'logging',
     labelKey: 'cfg.grp_logging_storage',
     descKey: 'cfg.grp_logging_storage_desc',
-    variant: 'form-grid',
+    variant: 'rows',
     fieldIds: ['logsMaxTotalSizeMb', 'errorLogsMaxFiles', 'redisUsageQueueRetentionSeconds'],
   },
 
@@ -297,7 +302,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'streaming',
     labelKey: 'cfg.grp_streaming_transport',
     descKey: 'cfg.grp_streaming_transport_desc',
-    variant: 'form-grid',
+    variant: 'rows',
     fieldIds: ['streamingKeepaliveSeconds', 'streamingBootstrapRetries', 'streamingNonstreamKeepalive', 'streamingSendKeepaliveBeforeFt'],
   },
 
@@ -307,7 +312,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'providers',
     labelKey: 'cfg.grp_model_catalogs',
     descKey: 'cfg.grp_model_catalogs_desc',
-    variant: 'form-grid',
+    variant: 'rows',
     fieldIds: ['modelsCatalog', 'modelsCodexCatalog', 'modelsDevinCatalog'],
   },
   {
@@ -315,7 +320,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'providers',
     labelKey: 'cfg.grp_google_ultra',
     descKey: 'cfg.grp_google_ultra_desc',
-    variant: 'form-grid',
+    variant: 'rows',
     fieldIds: [
       'googleUltraClientId',
       'googleUltraClientVersion',
@@ -327,7 +332,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'providers',
     labelKey: 'cfg.grp_codex_behavior',
     descKey: 'cfg.grp_codex_behavior_desc',
-    variant: 'settings-list',
+    variant: 'rows',
     fieldIds: [
       'codexResponseSteering',
       'codexUpstreamRequestCompression',
@@ -352,7 +357,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'providers',
     labelKey: 'cfg.grp_codex_live_relay',
     descKey: 'cfg.grp_codex_live_relay_desc',
-    variant: 'settings-list',
+    variant: 'rows',
     fieldIds: ['codexLiveEnabled', 'codexLiveMaxSessions', 'codexLiveDisablePrivateRemoteIps', 'codexLivePublicIp', 'codexLiveUdpPortMin', 'codexLiveUdpPortMax', 'codexLiveIceServers'],
   },
   {
@@ -360,7 +365,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'providers',
     labelKey: 'cfg.grp_codex_headers',
     descKey: 'cfg.grp_codex_headers_desc',
-    variant: 'form-grid',
+    variant: 'rows',
     fieldIds: ['codexHeaderUserAgent', 'codexHeaderBetaFeatures', 'codexSigninWithChatgptIdentifier'],
   },
   {
@@ -368,7 +373,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'providers',
     labelKey: 'cfg.grp_claude_behavior',
     descKey: 'cfg.grp_claude_behavior_desc',
-    variant: 'settings-list',
+    variant: 'rows',
     fieldIds: [
       'claudeOAuthIncludeCreateAPIKey',
       'claudeModelLevelCooling',
@@ -391,7 +396,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'providers',
     labelKey: 'cfg.grp_claude_headers',
     descKey: 'cfg.grp_claude_headers_desc',
-    variant: 'form-grid',
+    variant: 'rows',
     fieldIds: [
       'claudeHeaderUserAgent',
       'claudeHeaderPackageVersion',
@@ -413,7 +418,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'providers',
     labelKey: 'cfg.grp_signature_cache',
     descKey: 'cfg.grp_signature_cache_desc',
-    variant: 'settings-list',
+    variant: 'rows',
     fieldIds: ['antigravitySignatureCacheEnabled', 'antigravitySignatureBypassStrict'],
   },
   {
@@ -421,7 +426,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'providers',
     labelKey: 'cfg.grp_antigravity_behavior',
     descKey: 'cfg.grp_antigravity_behavior_desc',
-    variant: 'settings-list',
+    variant: 'rows',
     fieldIds: [
       'antigravityCredits',
       'antigravityAICodeEndpointMode',
@@ -448,7 +453,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'providers',
     labelKey: 'cfg.grp_meta_behavior',
     descKey: 'cfg.grp_meta_behavior_desc',
-    variant: 'settings-list',
+    variant: 'rows',
     fieldIds: [
       'metaPoolEnabled',
       'metaPoolIdleConnTimeout',
@@ -460,7 +465,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'providers',
     labelKey: 'cfg.grp_other_providers',
     descKey: 'cfg.grp_other_providers_desc',
-    variant: 'settings-list',
+    variant: 'rows',
     fieldIds: [
       'xaiInjectXSearch',
       'devinModelLevelCooling',
@@ -476,7 +481,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'advanced',
     labelKey: 'cfg.grp_discovery',
     descKey: 'cfg.grp_discovery_desc',
-    variant: 'settings-list',
+    variant: 'rows',
     fieldIds: ['discoveryEnabled', 'discoveryServiceName', 'discoveryAuthRequired'],
   },
   {
@@ -484,7 +489,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'advanced',
     labelKey: 'cfg.grp_pprof',
     descKey: 'cfg.grp_pprof_desc',
-    variant: 'settings-list',
+    variant: 'rows',
     fieldIds: ['pprofEnable', 'pprofAddr'],
   },
 
@@ -511,7 +516,7 @@ export function getGroupsForSection(sectionId: ConfigSectionId): ConfigGroupDefi
       sectionId,
       labelKey: 'cfg.grp_other',
       descKey: 'cfg.grp_other_desc',
-      variant: 'form-grid',
+      variant: 'rows',
       fieldIds: remainingFields.map((f) => f.id),
     });
   }

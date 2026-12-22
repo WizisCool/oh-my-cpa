@@ -1,3 +1,4 @@
+import React from 'react';
 import { useState, type ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -196,12 +197,11 @@ it('downloads OMC record logs (.log and .json) for any event and previews CPA ra
     client.setQueryData(['usage-event', 302], { event: eventWithRaw, related_errors: [] });
     api.on('GET', '/usage/events/302/request-log', () => new Response('=== CPA RAW TRACE ===\nPOST /v1/responses\n', { status: 200 }));
 
-    renderWithOmc(
-      <TokenDisplayProvider>
-        <UsageEventDrawer eventId={302} credentials={new Map()} onClose={() => undefined} />
-      </TokenDisplayProvider>,
-      { client },
-    );
+    const PagedDrawer = () => {
+      const [eventId, setEventId] = React.useState(302);
+      return <UsageEventDrawer eventId={eventId} events={[eventWithRaw, eventWithoutRaw]} onSelectEvent={setEventId} credentials={new Map()} onClose={() => undefined} />;
+    };
+    renderWithOmc(<TokenDisplayProvider><PagedDrawer /></TokenDisplayProvider>, { client });
 
     fireEvent.click(await screen.findByTestId('drawer-view-raw-log'));
     expect((await screen.findByText(/=== CPA RAW TRACE ===/)).tagName).toBe('PRE');
@@ -217,6 +217,11 @@ it('downloads OMC record logs (.log and .json) for any event and previews CPA ra
     await waitFor(() => expect(api.writes('/management/config/request_log')).toHaveLength(1));
     expect(api.writes('/management/config/request_log')[0].body).toEqual({ value: true });
     await waitFor(() => expect(screen.queryByTestId('enable-cpa-request-log')).toBeNull());
+
+    // Paging on compares the same tab from one request to the next.
+    fireEvent.click(screen.getByTestId('drawer-next'));
+    await waitFor(() => expect(screen.getByRole('group', { name: /^2/ })).toBeTruthy());
+    expect(screen.getByRole('tab', { name: /^(?:Diagnostics|诊断)$/ }).getAttribute('aria-selected')).toBe('true');
   } finally {
     saveSpy.mockRestore();
   }
@@ -973,5 +978,76 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
       scrollArea.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true }));
     });
     expect(header.classList.contains('is-collapsed')).toBe(false);
+  });
+
+  it('surfaces account_id on API-key request rows and drawer details while omitting it for legacy records', async () => {
+    const withAccount: UsageEvent = {
+      ...makeSyntheticEvents(1)[0],
+      id: 801,
+      event_key: 'evt-acct',
+      request_id: 'req-acct',
+      provider: 'codex',
+      auth_type: 'apikey',
+      auth_index: 'cx-1',
+      account_id: 'team-prod',
+      provider_key_mask: 'sk-proj••••••••9999',
+    };
+    const legacyEvent: UsageEvent = {
+      ...makeSyntheticEvents(1)[0],
+      id: 802,
+      event_key: 'evt-legacy',
+      request_id: 'req-legacy',
+      provider: 'codex',
+      auth_type: 'apikey',
+      auth_index: 'cx-2',
+    };
+
+    const api = installOmcApi({
+      preferences: {
+        usage_events_view: { preset: '24h', limit: 100, grouping: 'time' },
+      },
+    });
+    api.on('GET', '/usage/ingest-status', () => ({ enabled: true, healthy: true, collector: { mode: 'subscribe', running: true, captured: 2 }, stats: { pending: 0 } }));
+    api.on('GET', '/usage/facets', () => ({
+      facets: {
+        ...Object.fromEntries(USAGE_FACET_KEYS.map(key => [key, []])),
+        account_ids: [{ value: 'team-prod', requests: 1 }],
+      },
+    }));
+    api.on('GET', '/usage/events', () => ({ items: [withAccount, legacyEvent], has_more: false }));
+    api.on('GET', '/usage/events/801', () => ({ event: withAccount }));
+    api.on('GET', '/usage/events/802', () => ({ event: legacyEvent }));
+
+    const client = createTestQueryClient();
+    const router = createMemoryRouter([{ path: '/usage/events', element: <UsageEventsPage /> }], { initialEntries: ['/usage/events?preset=24h'] });
+    const { container } = renderWithOmc(
+      <ThemeProvider>
+        <CurrencyDisplayProvider>
+          <TokenDisplayProvider>
+            <RouterProvider router={router} />
+          </TokenDisplayProvider>
+        </CurrencyDisplayProvider>
+      </ThemeProvider>,
+      { client },
+    );
+
+    await waitFor(() => expect(container.querySelectorAll('.request-row')).toHaveLength(2));
+    const rows = container.querySelectorAll<HTMLElement>('.request-row');
+    expect(within(rows[0]).getByTestId('request-account-id').textContent).toBe('team-prod');
+    expect(within(rows[1]).queryByTestId('request-account-id')).toBeNull();
+
+    // Open detail drawer on the v8.1.34+ record -> Account ID appears in overview route badge (with accessible tooltip label) and Raw fields.
+    fireEvent.click(rows[0]);
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(dialog.querySelector<HTMLElement>('.req-route-badge[aria-label="Account ID: team-prod"]')).not.toBeNull());
+    expect(dialog.querySelector<HTMLElement>('.req-route-badge[aria-label="Account ID: team-prod"]')?.getAttribute('tabindex')).toBe('0');
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Raw fields' }));
+    expect(await within(dialog).findByText('Account ID')).toBeTruthy();
+
+    // Switch to the legacy record -> Account ID row is absent in Raw fields.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(within(dialog).getByText('req-legacy')).toBeTruthy());
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Raw fields' }));
+    expect(within(dialog).queryByText('Account ID')).toBeNull();
   });
 });

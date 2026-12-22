@@ -120,6 +120,9 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 	if err := h.reconcilePendingConnectionRemapsLocked(ctx, family); err != nil {
 		return err
 	}
+	if err := h.ensureSharedProviderAuthIndexesLoaded(); err != nil {
+		return newProviderWriteError(http.StatusInternalServerError, "failed to load shared provider auth index tracking")
+	}
 
 	ids := []string{id}
 	if spec, ok := lookupProviderConfigFamily(family); ok {
@@ -135,13 +138,17 @@ func (h *Handler) writeProviderName(ctx context.Context, client *management.Clie
 			if start != index || !complete {
 				return providerConnectionError(management.ErrProviderSourceConflict)
 			}
-			if err := verifyConnectionMembership(h.configKeysMemberTokens(spec.Family, entries[start:end]), precondition.ExpectedAuthIndex, precondition.ExpectedAuthIndexes, false); err != nil {
+			others := make([]management.ConfigAPIKey, 0, len(entries)-(end-start))
+			others = append(others, entries[:start]...)
+			others = append(others, entries[end:]...)
+			actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling := h.configKeysMemberTokens(spec.Family, entries[start:end], others)
+			if err := verifyNativeConnectionMembership(actualTokens, scopedTokens, liveAuthIndexes, hasSharedAuthIndex, hasIndistinguishableSibling, precondition.ExpectedAuthIndex, precondition.ExpectedAuthIndexes, false); err != nil {
 				return err
 			}
 			for pos := start + 1; pos < end; pos++ {
 				ids = append(ids, fmt.Sprintf("%s%d", spec.IDPrefix, pos))
 			}
-		} else if err := precondition.verifyAuthIndex(entries[index].AuthIndex); err != nil {
+		} else if err := h.verifyFlatNativeIdentity(spec.Family, entries, index, precondition.ExpectedAuthIndex, precondition.ExpectedAuthIndexes); err != nil {
 			return err
 		}
 	} else {

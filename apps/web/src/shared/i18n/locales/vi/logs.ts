@@ -138,6 +138,7 @@ export default {
   'audit.action.provider.reveal_keys': 'Hiện khóa của nhà cung cấp',
   'audit.action.provider.probe': 'Kiểm tra kết nối nhà cung cấp',
   'audit.action.provider.balance_check': 'Kiểm tra số dư và hạn mức nhà cung cấp',
+  'audit.action.provider.pending_remap.resolve': 'Xử lý ánh xạ lại siêu dữ liệu nhà cung cấp đang chờ',
   'audit.action.auth_file.delete': 'Xóa tệp thông tin xác thực',
   'audit.action.auth_file.download': 'Tải xuống tệp thông tin xác thực',
   'audit.action.auth_file.fields_read': 'Đọc trường thông tin xác thực',

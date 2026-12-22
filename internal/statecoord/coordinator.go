@@ -40,6 +40,31 @@ var ErrCoordinatorClosed = errors.New("state coordinator is closed")
 // loading a clean baseline for an optimistic mutation.
 var ErrCoordinatorUnready = errors.New("state coordinator projection is temporarily unready")
 
+// PartialFlushError reports that a domain's Flush persisted a subset of its
+// queued mutations to upstream while rejecting others. Each PendingAuditRecord
+// carrying a MemberKey in FailedMembers receives that member's error; records
+// whose MemberKey is in SucceededMembers receive nil (success); untagged or
+// unmatched records fail closed with Err.
+type PartialFlushError struct {
+	Err              error
+	SucceededMembers map[string]bool
+	FailedMembers    map[string]error
+}
+
+func (e *PartialFlushError) Error() string {
+	if e == nil || e.Err == nil {
+		return "partial state flush error"
+	}
+	return e.Err.Error()
+}
+
+func (e *PartialFlushError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
 // DomainKey identifies an independent flushable slice of the projected state
 // (e.g. "scalars", "client_keys", "provider_family:codex", "oauth_aliases:claude").
 type DomainKey string
@@ -149,6 +174,7 @@ type PendingAuditRecord struct {
 	Action        string
 	TargetType    string
 	TargetID      string
+	MemberKey     string
 	RequestID     string
 	SourceSummary string
 	Details       map[string]any
@@ -916,6 +942,10 @@ func (c *Coordinator[S]) flushUngatedLocked(ctx context.Context) error {
 			if firstFlushErr == nil {
 				firstFlushErr = err
 			}
+			var partial *PartialFlushError
+			if errors.As(err, &partial) && len(partial.SucceededMembers) > 0 {
+				flushedKeys = append(flushedKeys, item.key)
+			}
 			failedItems = append(failedItems, failedDomainFlush{item: item, err: err})
 			continue
 		}
@@ -947,8 +977,18 @@ func (c *Coordinator[S]) flushUngatedLocked(ctx context.Context) error {
 				}
 			}
 			for _, failed := range failedItems {
+				var partial *PartialFlushError
+				hasPartial := errors.As(failed.err, &partial) && partial != nil
 				for _, rec := range failed.item.audits {
-					c.opts.OnDomainOutcome(rec, failed.err, snapshot)
+					recErr := failed.err
+					if hasPartial && rec.MemberKey != "" {
+						if memberErr, isFailed := partial.FailedMembers[rec.MemberKey]; isFailed {
+							recErr = memberErr
+						} else if partial.SucceededMembers[rec.MemberKey] {
+							recErr = nil
+						}
+					}
+					c.opts.OnDomainOutcome(rec, recErr, snapshot)
 				}
 			}
 		}

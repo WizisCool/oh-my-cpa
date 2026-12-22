@@ -31,6 +31,8 @@ interface ConfigBackupsButtonProps {
    * withheld while the operator has unsaved edits instead of discarding them.
    */
   isDirty: boolean;
+  /** The editor is reading the document a restore would replace. */
+  isDisabled?: boolean;
   /** Reloads the editor onto the document CPA stores after a restore. */
   onRestored: () => Promise<void> | void;
 }
@@ -41,7 +43,7 @@ interface ConfigBackupsButtonProps {
  * can be undone: a restore writes the chosen copy back on the server, after
  * keeping the file it replaces like any other write.
  */
-export const ConfigBackupsButton: React.FC<ConfigBackupsButtonProps> = ({ isDirty, onRestored }) => {
+export const ConfigBackupsButton: React.FC<ConfigBackupsButtonProps> = ({ isDirty, isDisabled = false, onRestored }) => {
   const t = useT();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -125,7 +127,7 @@ export const ConfigBackupsButton: React.FC<ConfigBackupsButtonProps> = ({ isDirt
 
   return (
     <>
-      <ToolButton icon={<HistoryOutlined />} label={t('cfg.backups')} onClick={() => setIsOpen(true)} />
+      <ToolButton icon={<HistoryOutlined />} label={t('cfg.backups')} disabled={isDisabled} onClick={() => setIsOpen(true)} />
       <AppModal
         open={isOpen}
         title={t('cfg.backups_title')}

@@ -4,11 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseDocument } from 'yaml';
 import { notifyManager, type QueryClient } from '@tanstack/react-query';
 import { useConfigDraft } from '../src/features/config/components/useConfigDraft';
-import { renderGroupPanel } from '../src/features/config/components/configSectionRenderers';
+import { ConfigGroupPanel } from '../src/features/config/components/ConfigGroupPanel';
 import { ConfigDirtyBar } from '../src/features/config/components/ConfigDirtyBar';
 import { ConfigSaveDialog } from '../src/features/config/components/ConfigSaveDialog';
 import { ALL_CONFIG_FIELDS, CONFIG_GROUPS } from '../src/shared/types/configSchema';
-import { I18nProvider, useT } from '../src/shared/i18n';
+import { I18nProvider } from '../src/shared/i18n';
 import { PayloadRulesEditor, type PayloadRulesEditorProps } from '../src/features/config/components/PayloadRulesEditor';
 import { readPayloadCategory } from '../src/features/config/components/payloadRules';
 import { api } from '../src/shared/api/client';
@@ -316,14 +316,13 @@ requests:
     const portUpdateRef: React.MutableRefObject<((port: number) => void) | null> = { current: null };
     function RefreshablePayloadDraft() {
       const draft = useConfigDraft();
-      const t = useT();
       const group = CONFIG_GROUPS.find((g) => g.variant === 'payload-builder')!;
       const portField = ALL_CONFIG_FIELDS.find((f) => f.id === 'port')!;
       saveRef.current = async () => draft.prepareSave()?.confirm();
       portUpdateRef.current = (port) => draft.updateFieldInDoc(portField, port);
       return (
         <>
-          {renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)}
+          <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
           <output data-testid="payload-draft">{draft.rawYaml}</output>
           <button type="button" data-testid="payload-discard" onClick={draft.handleDiscardChanges}>discard</button>
           <ConfigDirtyBar isDirty={draft.isDirty} isSaving={false} onSave={draft.requestSaveConfirmation} onDiscard={draft.handleDiscardChanges} />
@@ -441,12 +440,11 @@ requests:
     const saveRef: React.MutableRefObject<(() => Promise<unknown>) | null> = { current: null };
     function UnresolvedDraftHost() {
       const draft = useConfigDraft();
-      const t = useT();
       const group = CONFIG_GROUPS.find((g) => g.variant === 'payload-builder')!;
       saveRef.current = async () => draft.prepareSave()?.confirm();
       return (
         <>
-          {renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)}
+          <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
           <output data-testid="payload-draft">{draft.rawYaml}</output>
           <ConfigDirtyBar isDirty={draft.isDirty} isSaving={false} onSave={draft.requestSaveConfirmation} onDiscard={draft.handleDiscardChanges} />
         </>
@@ -517,7 +515,6 @@ requests:
     client.setQueryData(['management-config'], { scalars: {}, revision: 'fixture-r1', safe_yaml: initialRoleYaml });
     function HandoffHost() {
       const draft = useConfigDraft();
-      const t = useT();
       const group = CONFIG_GROUPS.find((g) => g.variant === 'payload-builder')!;
       const firedAtHandoffRef = React.useRef(false);
       // Fires after render with the refreshed doc, before child useEffect reconciles replaceRulesRef.
@@ -529,7 +526,7 @@ requests:
       }, [draft.rawYaml]);
       return (
         <>
-          {renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)}
+          <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
           <output data-testid="payload-draft">{draft.rawYaml}</output>
           <ConfigSaveDialog review={draft.saveReview} onCancel={draft.cancelSaveReview} />
           <ConfigDirtyBar
@@ -919,16 +916,12 @@ requests:
 
     function UnrelatedSaveHost() {
       const draft = useConfigDraft();
-      const t = useT();
       const payloadGroup = CONFIG_GROUPS.find((g) => g.variant === 'payload-builder')!;
       const portField = ALL_CONFIG_FIELDS.find((f) => f.id === 'port')!;
       return (
         <>
           {draft.activeSection === 'payload' ? (
-            renderGroupPanel(
-              { ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t },
-              payloadGroup,
-            )
+            <ConfigGroupPanel group={payloadGroup} draft={draft} onManageApiKeys={() => undefined} />
           ) : (
             <button
               type="button"
@@ -1053,7 +1046,6 @@ requests:
 
     function UnmountedSaveHost() {
       const draft = useConfigDraft();
-      const t = useT();
       const group = CONFIG_GROUPS.find((g) => g.variant === 'payload-builder')!;
       const portField = ALL_CONFIG_FIELDS.find((f) => f.id === 'port')!;
       saveRef.current = async () => draft.prepareSave()?.confirm();
@@ -1062,10 +1054,7 @@ requests:
       return (
         <>
           {draft.activeSection === 'payload' ? (
-            renderGroupPanel(
-              { ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t },
-              group,
-            )
+            <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
           ) : (
             <div data-testid="connectivity-view" />
           )}
@@ -1173,19 +1162,18 @@ requests:
       safe_yaml: refreshedYaml.replace('8318', '8320'),
     });
 
-    const switchRef: React.MutableRefObject<((m: 'visual' | 'source') => Promise<void>) | null> = { current: null };
+    const switchRef: React.MutableRefObject<((m: 'visual' | 'source') => Promise<unknown>) | null> = { current: null };
     const setRawRef: React.MutableRefObject<((y: string) => void) | null> = { current: null };
 
     function SourceSwitchHost() {
       const draft = useConfigDraft();
-      const t = useT();
       const group = CONFIG_GROUPS.find((g) => g.variant === 'payload-builder')!;
       switchRef.current = draft.handleViewModeChange;
       setRawRef.current = draft.setRawYaml;
       return (
         <>
           {draft.viewMode === 'visual' ? (
-            renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)
+            <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
           ) : (
             <div data-testid="source-mode-view">
               <ConfigSaveDialog review={draft.saveReview} onCancel={draft.cancelSaveReview} />
@@ -1212,7 +1200,7 @@ requests:
       await screen.findByTestId('payload-replace-unresolved-notice');
       await waitFor(() => expect(Number(screen.getByTestId('payload-issue-count').textContent)).toBeGreaterThan(0));
 
-      let switchPromise: Promise<void> = Promise.resolve();
+      let switchPromise: Promise<unknown> = Promise.resolve();
       act(() => {
         switchPromise = switchRef.current?.('source') ?? Promise.resolve();
       });
@@ -1297,7 +1285,7 @@ requests:
     });
 
     const saveRef: React.MutableRefObject<(() => Promise<unknown>) | null> = { current: null };
-    const switchRef: React.MutableRefObject<((m: 'visual' | 'source') => Promise<void>) | null> = { current: null };
+    const switchRef: React.MutableRefObject<((m: 'visual' | 'source') => Promise<unknown>) | null> = { current: null };
     const setRawRef: React.MutableRefObject<((y: string) => void) | null> = { current: null };
 
     function SourceInFlightHost() {
@@ -1399,11 +1387,10 @@ requests:
 
     function CleanComposeHost() {
       const draft = useConfigDraft();
-      const t = useT();
       const group = CONFIG_GROUPS.find((g) => g.variant === 'payload-builder')!;
       return (
         <>
-          {renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)}
+          <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
           <output data-testid="payload-draft">{draft.rawYaml}</output>
         </>
       );
@@ -1502,16 +1489,12 @@ requests:
 `;
     function TransitionHost() {
       const draft = useConfigDraft();
-      const t = useT();
       const group = CONFIG_GROUPS.find((g) => g.variant === 'payload-builder')!;
       const showPayload = draft.searchQuery ? false : draft.activeSection === 'payload';
       return (
         <>
           {showPayload ? (
-            renderGroupPanel(
-              { ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t },
-              group,
-            )
+            <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
           ) : (
             <div data-testid="other-view" />
           )}
@@ -1606,13 +1589,12 @@ requests:
     const portUpdateRef: React.MutableRefObject<((port: number) => void) | null> = { current: null };
     function ModalRebaseDraft() {
       const draft = useConfigDraft();
-      const t = useT();
       const group = CONFIG_GROUPS.find((g) => g.variant === 'payload-builder')!;
       const portField = ALL_CONFIG_FIELDS.find((f) => f.id === 'port')!;
       portUpdateRef.current = (port) => draft.updateFieldInDoc(portField, port);
       return (
         <>
-          {renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)}
+          <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
           <output data-testid="payload-draft">{draft.rawYaml}</output>
         </>
       );
@@ -1716,13 +1698,12 @@ requests:
     const portUpdateRef: React.MutableRefObject<((port: number) => void) | null> = { current: null };
     function ModalDisappearDraft() {
       const draft = useConfigDraft();
-      const t = useT();
       const group = CONFIG_GROUPS.find((g) => g.variant === 'payload-builder')!;
       const portField = ALL_CONFIG_FIELDS.find((f) => f.id === 'port')!;
       portUpdateRef.current = (port) => draft.updateFieldInDoc(portField, port);
       return (
         <>
-          {renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)}
+          <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
           <output data-testid="payload-draft">{draft.rawYaml}</output>
         </>
       );
@@ -1856,10 +1837,9 @@ requests:
 
 function ConfigPayloadDraft() {
   const draft = useConfigDraft();
-  const t = useT();
   const group = CONFIG_GROUPS.find(group => group.variant === 'payload-builder')!;
   return <>
-    {renderGroupPanel({ ...draft, doc: draft.docRef.current, configuredKeyCount: 0, navigate: () => {}, searchMatchedGroups: [], t }, group)}
+    <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
     <output data-testid="payload-draft">{draft.rawYaml}</output>
     <ConfigSaveDialog review={draft.saveReview} onCancel={draft.cancelSaveReview} />
     <ConfigDirtyBar

@@ -252,7 +252,12 @@ be found at a glance. A semantic state colours the ring in its own tone and keep
 `0 0 0 1px var(--danger), var(--edge-drop)` for an invalid surface, the warning tone for a
 warning. A shape whose rows stack into one card wraps them in a single element that carries the
 shadow, since a drop drawn per row bleeds across the seams. Where a container clips its content
-(the request list slides inside a clipping slot), the ring is drawn inside the clip instead.
+(the request list slides inside a clipping slot), the ring is drawn inside the clip instead. Never
+put paint containment (`content-visibility: auto`, `contain: paint|strict|content`) on a wrapper
+around shadowed cards, and give any scrollable container holding outset-shadowed cards or rows a
+compensating bleed gutter (`margin` + matching `padding`) so its overflow clip never slices off the
+1px edge ring; both `theme-boot.test.ts` and browser acceptance (`auditShadowClipping`) enforce
+this across the console.
 
 A long stream of records (the request list) separates its rows by tone instead of rules: the zebra
 bands described under composition and shared controls. Hundreds of ruled rows read as a ledger of
@@ -372,22 +377,31 @@ leading edge drags to resize it and a click restores the opening width. Its open
 is one of three steps by role: `narrow` for a short form or filter, `medium` for a record's
 detail, `wide` for an editor, a log or long text. `narrow` is also the floor a drag can reach. The width is a
 server preference per `widthKey`, so panels that show the same kind of thing share one.
-Keep semantic HTML, labels,
+A drawer opened from a list pages through it (`AppDrawer`'s `pager`, built by `recordPager`), in the
+order on screen, keeps the tab in hand, asks about an unsaved draft first, and returns focus to the
+record it ended on (`record`, the key its row carries). The drawer's head is the record itself: its mark, name, verdict and what tells it
+apart, never the name of the drawer. Keep semantic HTML, labels,
 focus management and accessible names when adapting a library component. Number fields
 use [`NumberInput`](../../apps/web/src/shared/components/common/NumberInput.tsx): once it holds the
 caret, the wheel steps the field by its own step and bounds. A value never changes for a
 pointer that merely crosses the control, so a wheel scrolls the page it was meant for.
 
-In form grids (such as `.settings-form-grid`), controls must maintain consistent horizontal
-alignment across columns. Field labels sit at the top of each cell (with any optional `InfoHint`
-immediately beside the label), input controls sit directly below their labels at the console's
-standard 32px control height across selects, number inputs, tag lists, and text fields, and inline
-validation errors, active risk warnings, or search-matched descriptions sit underneath the control,
-never between the label and the control. Boolean switches in mixed form-grid groups never share a
-grid row with stacked inputs or sit sandwiched between input rows; they render below the grid in a
-hairline-separated `.settings-list-rows` toggle band. Combos (such as host/port) align at the start
-(`align-items: start`) so both labels and control baselines align horizontally. Whether a control
-carries a hint or inline copy follows [Interface copy](#interface-copy).
+A setting is one row, [`SettingRow`](../../apps/web/src/shared/components/common/SettingRow.tsx): its
+name at the leading edge, its control at the trailing one, both on one line. Every kind of value
+takes the same row, and rows are read straight down; a settings page has no grid of stacked fields,
+which turns one downward read into a zigzag. A control is as wide as its value needs
+(`controlWidth`: `fit`, `short`, `medium`, `long`), so controls of one kind share both edges down the
+page and a duration never sits in a box made for a URL. A unit stands inside its box. An editor with
+entries of its own takes the row's full width once it holds one. In a narrow card only `medium` and
+`long` controls drop under their name. Validation errors and active warnings stand under the name.
+Rows belong to a [`SettingsGroup`](../../apps/web/src/shared/components/common/SettingsGroup.tsx): a
+caption on the page's ground and one enclosure that holds nothing but rows. A field that turns others
+on is the first row, and they unfold beneath it.
+
+Settings that are saved together say what is waiting. An unsaved edit is marked on its own row beside
+an undo that puts back that setting alone, and on the group and section it is in; the docked bar
+counts the edits, lists each with what it replaces, leads to it and holds the only Save. Short forms
+in dialogs and drawers keep stacked labels through `Field`.
 
 Put the primary action where the task finishes. Destructive actions need an explicit
 confirmation that names the affected resource. Preserve edits during background
@@ -774,6 +788,35 @@ A field a hand types into with an input method composes before it commits: pinyi
 accented letter is drawn as a draft that may become different text. The field draws that draft and
 commits only the finished text to the page, so a half-typed romanisation never filters a list or
 redraws the field under the hand.
+
+## Keyboard and commands
+
+Keys are a faster way to what the page already offers, never the only way. They are bound through
+[`shared/keyboard`](../../apps/web/src/shared/keyboard/shortcuts.ts), which decides once when a key
+belongs to the console: a bare key acts only while nothing is being typed and no overlay is open, a
+key with a modifier acts anywhere, and a key an input method is composing with never counts.
+The palette opens over a page, never over a drawer or a dialog: a command would leave the page from
+under a draft whose own way out asks first.
+
+| Key | Does |
+| --- | --- |
+| `⌘K` / `Ctrl K` | Opens the command palette |
+| `/` | Puts the caret in the page's search |
+| `J`, `K` | Next and previous record, in a list and in the drawer it opens (`[`, `]` and `Alt` with the arrows page a drawer too) |
+| `Enter` | Opens the record the keys are on |
+| `⌘S` / `Ctrl S` | Saves the configuration draft |
+
+A shortcut is printed with [`Kbd`](../../apps/web/src/shared/components/common/Kbd.tsx) where its action
+is named: in the tooltip of the button that does the same. The shell binds the record keys once; a list takes
+them by spreading `recordProps` on its rows, and a `DataTable` row that opens something already has
+them.
+
+The [command palette](../../apps/web/src/features/command/CommandPalette.tsx) finds pages, CPA settings,
+credentials, connections and actions by name, in the console's language, in English and by YAML path.
+It holds no destination of its own. Every result is an address: `/config?field=`,
+`/oauth-management?credential=` and `/api-connections?provider=` open one record, and the parameter is
+consumed as it is used. An address names a credential or a connection by its `auth_index`, never by an
+account, a file name or a place in a list, which another record can take. A new kind of record joins the palette by gaining such an address first.
 
 ## Finishing a UI change
 

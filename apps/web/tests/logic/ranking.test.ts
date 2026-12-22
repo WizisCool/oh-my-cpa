@@ -3,8 +3,11 @@ import { test } from 'vitest';
 import {
   BOARD_METRIC_KIND,
   RANKING_PAGE_SIZE,
+  RANKING_VIRTUAL_OVERSCAN_ROWS,
+  RANKING_VIRTUAL_STRIDE_ROWS,
   computePreviewModelShares,
   computeRankingMetricRatio,
+  computeRankingVirtualWindow,
   createRankingMetricRatioFn,
   describeRankingRollover,
   describeRankingWindow,
@@ -21,6 +24,7 @@ import {
   hasRankingSnapshotMismatch,
   indexRankingReadings,
   isRankingBoard,
+  isRankingScrollInsideBand,
   mergeRankingLeaderboardPages,
   mergeRefreshedRankingPages,
   nextRankingPageOffset,
@@ -394,4 +398,62 @@ test('nextRankingPageOffset and mergeRankingLeaderboardPages handle paged infini
   assert.deepEqual(refreshedChanged.pageParams, [0]);
   assert.equal(refreshedChanged.pages.length, 1);
   assert.equal(refreshedChanged.pages[0]?.snapshot_version, 'snap-v2');
+});
+
+test('computeRankingVirtualWindow quantizes row ranges into invariant stride bands with full overscan coverage', () => {
+  const empty = computeRankingVirtualWindow({
+    count: 0,
+    rowHeight: 44,
+    scrollTop: 0,
+    scrollMargin: 400,
+    viewportHeight: 800,
+  });
+  assert.equal(empty.startIndex, 0);
+  assert.equal(empty.endIndex, -1);
+  assert.equal(empty.totalHeight, 0);
+  assert.equal(isRankingScrollInsideBand(empty.band, { count: 0, rowHeight: 44, scrollTop: 500, scrollMargin: 400, viewportHeight: 800 }), true);
+
+  const count = 200;
+  const rowHeight = 44;
+  const scrollMargin = 480;
+  const viewportHeight = 880;
+  const overscan = RANKING_VIRTUAL_OVERSCAN_ROWS;
+  const stride = RANKING_VIRTUAL_STRIDE_ROWS;
+
+  const first = computeRankingVirtualWindow({ count, rowHeight, scrollTop: 0, scrollMargin, viewportHeight });
+  assert.equal(first.startIndex, 0);
+  assert.equal(first.totalHeight, count * rowHeight);
+  assert.equal(first.band.minScrollTop, Number.NEGATIVE_INFINITY);
+  assert.equal(first.band.maxScrollTop, scrollMargin + (stride + overscan) * rowHeight);
+
+  // Every scrollTop strictly inside the active stride band keeps the exact same (startIndex, endIndex)
+  // and keeps at least `overscan` rows rendered above and below the visible viewport.
+  for (let scrollTop = 0; scrollTop <= count * rowHeight + scrollMargin; scrollTop += 37) {
+    const win = computeRankingVirtualWindow({ count, rowHeight, scrollTop, scrollMargin, viewportHeight });
+    const visibleFirst = Math.max(0, Math.floor((scrollTop - scrollMargin) / rowHeight));
+    const visibleLast = Math.min(count - 1, Math.ceil((scrollTop - scrollMargin + viewportHeight) / rowHeight) - 1);
+    if (visibleLast >= 0 && visibleFirst < count) {
+      assert.ok(win.startIndex <= Math.max(0, visibleFirst - overscan), `top overscan at scrollTop=${scrollTop}`);
+      assert.ok(win.endIndex >= Math.min(count - 1, visibleLast + overscan), `bottom overscan at scrollTop=${scrollTop}`);
+    }
+    const probeOffsets = [
+      Number.isFinite(win.band.minScrollTop) ? win.band.minScrollTop + 1 : 0,
+      Number.isFinite(win.band.maxScrollTop) ? win.band.maxScrollTop - 1 : scrollTop + 1000,
+    ];
+    for (const probe of probeOffsets) {
+      assert.equal(
+        isRankingScrollInsideBand(win.band, { count, rowHeight, scrollTop: probe, scrollMargin, viewportHeight }),
+        true,
+      );
+      const recomputed = computeRankingVirtualWindow({ count, rowHeight, scrollTop: probe, scrollMargin, viewportHeight });
+      assert.equal(recomputed.startIndex, win.startIndex);
+      assert.equal(recomputed.endIndex, win.endIndex);
+    }
+  }
+
+  // Changing count, rowHeight, scrollMargin, or viewportHeight invalidates the cached stride band.
+  assert.equal(isRankingScrollInsideBand(first.band, { count: count + 50, rowHeight, scrollTop: 100, scrollMargin, viewportHeight }), false);
+  assert.equal(isRankingScrollInsideBand(first.band, { count, rowHeight: 48, scrollTop: 100, scrollMargin, viewportHeight }), false);
+  assert.equal(isRankingScrollInsideBand(first.band, { count, rowHeight, scrollTop: 100, scrollMargin: scrollMargin + 20, viewportHeight }), false);
+  assert.equal(isRankingScrollInsideBand(first.band, { count, rowHeight, scrollTop: 100, scrollMargin, viewportHeight: 720 }), false);
 });

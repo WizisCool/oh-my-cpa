@@ -26,6 +26,9 @@ func (h *Handler) createProvider(ctx context.Context, client *management.Client,
 
 	// Validated before any CPA write: refusing a bad value after the gateway had
 	// already been changed would leave the console and CPA disagreeing.
+	if err := validateProviderAccountIDs(req); err != nil {
+		return nil, err
+	}
 	meta, err := h.resolveProviderMetadataEdit(name, req)
 	if err != nil {
 		return nil, err
@@ -54,14 +57,16 @@ func (h *Handler) createProvider(ctx context.Context, client *management.Client,
 
 	switch family {
 	case openAICompatibilityFamily:
+		providerAccountID, _, _ := resolveProviderAccountID(req.AccountID)
 		newEntry := management.OpenAICompatibility{
-			Name:     name,
-			BaseURL:  baseURL,
-			Prefix:   strings.TrimSpace(req.Prefix),
-			Priority: req.Priority,
-			Disabled: req.Disabled,
-			Models:   newProviderModels(models),
-			Headers:  req.Headers,
+			Name:      name,
+			AccountID: providerAccountID,
+			BaseURL:   baseURL,
+			Prefix:    strings.TrimSpace(req.Prefix),
+			Priority:  req.Priority,
+			Disabled:  req.Disabled,
+			Models:    newProviderModels(models),
+			Headers:   req.Headers,
 		}
 		if err := policyEdit.applyToOpenAICompatibility(&newEntry, req.DisableCooling); err != nil {
 			_ = audit("provider.create", "provider", family, "failure", map[string]any{"error": err.Error()})
@@ -73,10 +78,12 @@ func (h *Handler) createProvider(ctx context.Context, client *management.Client,
 		if len(req.Keys) > 0 {
 			for _, k := range req.Keys {
 				if strings.TrimSpace(k.APIKey) != "" {
+					keyAccountID, _, _ := resolveProviderAccountID(k.AccountID)
 					key := management.APIKeyEntry{
-						APIKey:   strings.TrimSpace(k.APIKey),
-						ProxyURL: strings.TrimSpace(k.ProxyURL),
-						Weight:   k.Weight,
+						APIKey:    strings.TrimSpace(k.APIKey),
+						AccountID: keyAccountID,
+						ProxyURL:  strings.TrimSpace(k.ProxyURL),
+						Weight:    k.Weight,
 					}
 					if err := applyProviderPoolEdit(&key.ConnectionPool, k.ConnectionPool); err != nil {
 						return nil, err
@@ -141,6 +148,9 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 	family, index, err := parseProviderID(id)
 	if err != nil || index < 0 {
 		return nil, newProviderWriteError(400, "invalid provider id")
+	}
+	if err := validateProviderAccountIDs(req); err != nil {
+		return nil, err
 	}
 	targetFamily := strings.ToLower(strings.TrimSpace(req.Family))
 	if targetFamily != "" && targetFamily != family {
@@ -251,6 +261,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 				var nextMoves map[int]int
 				replaceKeys := false
 				requiresConfirmation := false
+				requiresPositionalAccountConfirmation := false
 
 				if len(req.Keys) > 0 {
 					replaceKeys = true
@@ -272,7 +283,8 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 							}
 							sourceIdx = *k.SourceIndex
 						}
-						kVal := strings.TrimSpace(k.APIKey)
+						submittedSecret := strings.TrimSpace(k.APIKey)
+						kVal := submittedSecret
 						if kVal == "" {
 							if sourceIdx >= 0 {
 								kVal = strings.TrimSpace(matchedEntry.APIKey)
@@ -311,9 +323,11 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 								}
 							}
 						}
+						keySecretRotated := false
 						if sourceIdx >= 0 {
 							if strings.TrimSpace(updated.APIKey) != kVal {
 								secretRotated = true
+								keySecretRotated = true
 							}
 							if !usedSources[sourceIdx] {
 								usedSources[sourceIdx] = true
@@ -321,6 +335,24 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 							}
 						}
 						updated.APIKey = kVal
+						if keySecretRotated {
+							updated.AuthIndex = ""
+						}
+						if k.AccountID != nil {
+							nextAccountID := strings.TrimSpace(*k.AccountID)
+							if submittedSecret == "" && sourceIdx >= 0 && nextAccountID != strings.TrimSpace(updated.AccountID) {
+								// Relabeling a credential addressed solely by position (without
+								// submitting its secret) requires membership confirmation so a
+								// stale positional draft cannot stamp a label onto another key.
+								requiresPositionalAccountConfirmation = true
+							}
+							updated.AccountID = nextAccountID
+						} else if keySecretRotated && !req.isConnection && len(req.ExpectedAuthIndexes) == 0 {
+							// Unconfirmed legacy positional rotation cannot prove source_index
+							// still points to the caller's original key; do not inherit a
+							// potentially unrelated credential's account label onto a new secret.
+							updated.AccountID = ""
+						}
 						updated.ProxyURL = strings.TrimSpace(k.ProxyURL)
 						updated.Weight = k.Weight
 						if err := applyProviderPoolEdit(&updated.ConnectionPool, k.ConnectionPool); err != nil {
@@ -333,10 +365,12 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 					requiresConfirmation = len(usedSources) < originalKeyCount || secretRotated
 				} else if apiKey != "" {
 					replaceKeys = true
-					nextKeys = []management.APIKeyEntry{{APIKey: apiKey}}
+					singleKey := management.APIKeyEntry{APIKey: apiKey}
 					nextMoves = map[int]int{}
 					for oi, old := range entry.APIKeyEntries {
 						if strings.TrimSpace(old.APIKey) == apiKey {
+							singleKey = old
+							singleKey.APIKey = apiKey
 							nextMoves[oi] = 0
 							break
 						}
@@ -355,13 +389,27 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 						firstStored, _ := openAICompatibilityKeyEntry(*entry, 0)
 						if strings.TrimSpace(firstStored.APIKey) != apiKey {
 							requiresConfirmation = true
+							// Copy the sole stored key's per-key settings only when membership
+							// confirmation will run (connection mode) or has already succeeded;
+							// an unconfirmed legacy replacement stays key-only so a stale caller
+							// cannot inherit another key's proxy, pool, weight, or account label.
+							if req.isConnection || len(req.ExpectedAuthIndexes) > 0 {
+								singleKey = firstStored
+								singleKey.APIKey = apiKey
+								singleKey.AuthIndex = ""
+							}
 						}
 					}
+					nextKeys = []management.APIKeyEntry{singleKey}
 				}
-				if req.isConnection && requiresConfirmation {
+				if (req.isConnection && requiresConfirmation) || requiresPositionalAccountConfirmation {
 					if err := verifyConnectionMembership(actualTokens, "", req.ExpectedAuthIndexes, true); err != nil {
 						return err
 					}
+					if err := verifyDistinctUnindexedMembers(actualTokens); err != nil {
+						return err
+					}
+				} else if requiresConfirmation && len(req.ExpectedAuthIndexes) > 0 {
 					if err := verifyDistinctUnindexedMembers(actualTokens); err != nil {
 						return err
 					}
@@ -369,6 +417,9 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 
 				if name != "" {
 					entry.Name = name
+				}
+				if req.AccountID != nil {
+					entry.AccountID = strings.TrimSpace(*req.AccountID)
 				}
 				entry.BaseURL = baseURL
 				entry.Prefix = strings.TrimSpace(req.Prefix)
@@ -455,10 +506,7 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 			}
 			break
 		}
-		if err := h.mutateConfigKeyProviders(ctx, client, spec, index, func(entry management.ConfigAPIKey) ([]management.ConfigAPIKey, error) {
-			if err := (patchProviderStatusRequest{ExpectedAuthIndex: req.ExpectedAuthIndex}).verifyAuthIndex(entry.AuthIndex); err != nil {
-				return nil, err
-			}
+		if err := h.mutateConfigKeyProviders(ctx, client, spec, index, req.ExpectedAuthIndex, req.ExpectedAuthIndexes, func(entry management.ConfigAPIKey) ([]management.ConfigAPIKey, error) {
 			return editedConfigProviderKeys(req, entry, true, models, policyEdit)
 		}, func(ctx context.Context, entries []management.ConfigAPIKey, added int) error {
 			for position := len(entries) - added; position < len(entries); position++ {
@@ -486,10 +534,6 @@ func (h *Handler) updateProvider(ctx context.Context, client *management.Client,
 		result["ids"] = updatedIDs
 	}
 	return result, nil
-}
-
-func (h *Handler) deleteProvider(ctx context.Context, client *management.Client, id string, audit providerAudit) (map[string]any, error) {
-	return h.deleteProviderWithGuard(ctx, client, id, false, "", "", nil, audit)
 }
 
 func (h *Handler) deleteOpenAICompatibilityConnection(
@@ -533,7 +577,12 @@ func (h *Handler) deleteProviderWithGuard(
 		var intent pendingConnectionRemap
 		var deletedCompat management.OpenAICompatibility
 		var deletedBeforeFP string
+		var deletedGroupFP string
+		var requireManualCompatDelete bool
+		var beforeCompat []pendingCompatExpectation
+		var afterCompat []pendingCompatExpectation
 		var nextCompat *pendingCompatExpectation
+		var expectedCompatLen *int
 		var wasTailCompat bool
 		var readGuard management.OpenAICompatibilityGuard
 		if err := gatedProviderListWrite(h, ctx, []string{openAICompatibilityFamily},
@@ -550,18 +599,23 @@ func (h *Handler) deleteProviderWithGuard(
 				err := client.UpdateOpenAICompatibilityWithReadGuard(ctx, list, readGuard, func(baseConfigVersion string) error {
 					compatName := strings.TrimSpace(deletedCompat.Name)
 					candidate := pendingConnectionRemap{
-						Kind:                              pendingRemapDelete,
-						Committed:                         false,
-						BaseConfigVersion:                 baseConfigVersion,
-						BeforeGroupFingerprint:            deletedBeforeFP,
-						TargetFamily:                      openAICompatibilityFamily,
-						ExpectedIndex:                     index,
-						OldSize:                           1,
-						ExpectedNextCompat:                nextCompat,
-						WasTailGroup:                      wasTailCompat,
-						ExpectedCompatName:                compatName,
-						ExpectedCompatEndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), deletedCompat.BaseURL),
-						ExpectedKeys:                      buildPendingRemapKeysForCompat(h.cipher, compatName, deletedCompat),
+						Kind:                                  pendingRemapDelete,
+						Committed:                             false,
+						BaseConfigVersion:                     baseConfigVersion,
+						BeforeGroupFingerprint:                deletedBeforeFP,
+						TargetFamily:                          openAICompatibilityFamily,
+						ExpectedIndex:                         index,
+						OldSize:                               1,
+						ExpectedFamilyLen:                     expectedCompatLen,
+						ExpectedBeforeCompat:                  beforeCompat,
+						ExpectedAfterCompat:                   afterCompat,
+						ExpectedNextCompat:                    nextCompat,
+						WasTailGroup:                          wasTailCompat,
+						RequireManualUncommittedDeleteConfirm: requireManualCompatDelete,
+						ExpectedCompatName:                    compatName,
+						ExpectedCompatEndpointFingerprint:     providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), deletedCompat.BaseURL),
+						ExpectedCompatGroupFingerprint:        deletedGroupFP,
+						ExpectedKeys:                          buildPendingRemapKeysForCompat(h.cipher, compatName, deletedCompat),
 					}
 					if err := h.preparePendingConnectionRemap(ctx, &candidate); err != nil {
 						return err
@@ -583,24 +637,70 @@ func (h *Handler) deleteProviderWithGuard(
 					return newProviderWriteError(http.StatusNotFound, "provider index out of bounds")
 				}
 				readGuard = management.ExtractOpenAICompatibilityGuard(*list)
-				if isConnection {
+				if isConnection || expectedName != "" || expectedAuthIndex != "" || len(expectedAuthIndexes) > 0 {
 					entry := (*list)[index]
 					if err := (patchProviderStatusRequest{ExpectedName: expectedName}).verifyName(entry.Name); err != nil {
 						return err
 					}
-					if err := verifyConnectionMembership(h.openAICompatMemberTokens(entry), expectedAuthIndex, expectedAuthIndexes, true); err != nil {
+					if err := verifyConnectionMembership(h.openAICompatMemberTokens(entry), expectedAuthIndex, expectedAuthIndexes, isConnection); err != nil {
 						return err
 					}
+				}
+				if isConnection {
+					entry := (*list)[index]
 					deletedCompat = entry
 					deletedBeforeFP = openAICompatGroupFingerprint(h.cipher, entry)
-					if index+1 < len(*list) {
-						nextEntry := (*list)[index+1]
-						nextName := strings.TrimSpace(nextEntry.Name)
-						nextCompat = &pendingCompatExpectation{
-							Name:                nextName,
-							EndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), nextEntry.BaseURL),
-							Keys:                buildPendingRemapKeysForCompat(h.cipher, nextName, nextEntry),
+					deletedGroupFP = openAICompatPendingRemapGroupToken(h.cipher, entry)
+					deletedName := strings.TrimSpace(entry.Name)
+					deletedEndpointFP := providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), entry.BaseURL)
+					requireManualCompatDelete = len(entry.APIKeyEntries) == 0 && len(entry.LegacyAPIKeys) == 0
+					for _, k := range entry.APIKeyEntries {
+						if strings.TrimSpace(k.APIKey) == "" {
+							requireManualCompatDelete = true
+							break
 						}
+					}
+					for pos, other := range *list {
+						if pos == index {
+							continue
+						}
+						otherGroupFP := openAICompatPendingRemapGroupToken(h.cipher, other)
+						if (deletedGroupFP != "" && otherGroupFP == deletedGroupFP) ||
+							(strings.TrimSpace(other.Name) == deletedName &&
+								providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), other.BaseURL) == deletedEndpointFP) {
+							requireManualCompatDelete = true
+							break
+						}
+					}
+					remainingLen := len(*list) - 1
+					expectedCompatLen = &remainingLen
+					if index > 0 {
+						beforeCompat = make([]pendingCompatExpectation, index)
+						for pos := 0; pos < index; pos++ {
+							prevEntry := (*list)[pos]
+							prevName := strings.TrimSpace(prevEntry.Name)
+							beforeCompat[pos] = pendingCompatExpectation{
+								Name:                prevName,
+								EndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), prevEntry.BaseURL),
+								GroupFingerprint:    openAICompatPendingRemapGroupToken(h.cipher, prevEntry),
+								Keys:                buildPendingRemapKeysForCompat(h.cipher, prevName, prevEntry),
+							}
+						}
+					}
+					if index+1 < len(*list) {
+						afterCompat = make([]pendingCompatExpectation, len(*list)-(index+1))
+						for pos := index + 1; pos < len(*list); pos++ {
+							afterEntry := (*list)[pos]
+							afterName := strings.TrimSpace(afterEntry.Name)
+							afterCompat[pos-(index+1)] = pendingCompatExpectation{
+								Name:                afterName,
+								EndpointFingerprint: providerEndpointFingerprint(h.cipher, management.ConfigKeyFamily(openAICompatibilityFamily), afterEntry.BaseURL),
+								GroupFingerprint:    openAICompatPendingRemapGroupToken(h.cipher, afterEntry),
+								Keys:                buildPendingRemapKeysForCompat(h.cipher, afterName, afterEntry),
+							}
+						}
+						nextCopy := afterCompat[0]
+						nextCompat = &nextCopy
 					} else {
 						wasTailCompat = true
 					}
@@ -613,9 +713,9 @@ func (h *Handler) deleteProviderWithGuard(
 					return h.shiftProviderMetadataAfterDelete(ctx, idPrefixForFamily(family), index)
 				}
 				readCtx, readCancel := context.WithTimeout(ctx, providerReconcileReadTimeout)
-				isReadErr, matched := h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedNextCompat, intent.WasTailGroup)
+				isReadErr, matched := h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedBeforeCompat, intent.ExpectedAfterCompat, intent.ExpectedNextCompat, intent.WasTailGroup)
 				if !matched && isReadErr {
-					_, matched = h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedNextCompat, intent.WasTailGroup)
+					_, matched = h.verifyCompatDeleteReadback(readCtx, client, index, intent.ExpectedBeforeCompat, intent.ExpectedAfterCompat, intent.ExpectedNextCompat, intent.WasTailGroup)
 				}
 				readCancel()
 				if !matched {
@@ -644,7 +744,7 @@ func (h *Handler) deleteProviderWithGuard(
 		if !isConfigFamily {
 			return nil, newProviderWriteError(http.StatusBadRequest, "unsupported provider family")
 		}
-		if err := h.deleteConfigKeyProvider(ctx, client, spec, index, func(ctx context.Context, _ []management.ConfigAPIKey) error {
+		if err := h.deleteConfigKeyProvider(ctx, client, spec, index, expectedAuthIndex, expectedAuthIndexes, func(ctx context.Context, _ []management.ConfigAPIKey) error {
 			return h.shiftProviderMetadataAfterDelete(ctx, idPrefixForFamily(family), index)
 		}); err != nil {
 			h.notifyPricingAfterPartialCommit(err)

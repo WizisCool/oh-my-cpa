@@ -71,6 +71,12 @@ export function makeT(lang: Lang): TFunc {
   );
 }
 
+/** The translator of a language other than the one being read, once its catalog has arrived. */
+export async function loadTranslator(lang: Lang): Promise<TFunc> {
+  await loadCatalog(lang);
+  return makeT(lang);
+}
+
 function isDeferredLanguage(lang: Lang): boolean {
   return typeof CATALOGS[lang] === 'function';
 }

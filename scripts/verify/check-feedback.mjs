@@ -9,7 +9,8 @@
  * - toasts go through `useToast` (`shared/components/feedback`), never raw `@/shared/components/ui/toast`;
  * - confirmation dialogs go through `ConfirmAction` or `shared/components/feedback`, never raw `alert-dialog`;
  * - drawers and sheets go through `AppDrawer` or the designated mobile/navigation sheets;
- * - modal dialogs go through `AppModal` (plus the Agent full-screen canvas lightbox);
+ * - modal dialogs go through `AppModal`, and a summoned search palette through `PaletteDialog`
+ *   (plus the Agent full-screen canvas lightbox);
  * - tooltips go through `Tooltip`, `DelegatedTooltipLayer`, or the dedicated chart/list/heatmap layers;
  * - no middle dot (`\u00b7`) separates information in web source, styles or catalogs
  *   (docs/dev/design.md, Information expression). Facts take a layout (`MetaLine`, label/value rows,
@@ -46,6 +47,7 @@ const MODULE_OWNERS = {
   ],
   '@/shared/components/ui/dialog': [
     'apps/web/src/shared/components/common/AppModal.tsx',
+    'apps/web/src/shared/components/common/PaletteDialog.tsx',
     'apps/web/src/features/agent/AgentMessage.tsx',
     FEEDBACK_LAYER,
     UI_LAYER,

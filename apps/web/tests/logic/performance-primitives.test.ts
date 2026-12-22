@@ -15,7 +15,14 @@ import {
 } from '../../src/shared/api/stateLive.ts';
 import { buildOptimisticMutationOptions, defineOptimisticTarget } from '../../src/shared/hooks/optimisticMutation.ts';
 import { reconcileStateSyncEvent, type StateVersionTracker } from '../../src/shared/hooks/useEventSource.ts';
-import { invalidateQueriesSilently, queryProgressSource } from '../../src/shared/utils/progressSources.ts';
+import {
+  createRouteScopedQueryClient,
+  invalidateQueriesSilently,
+  isQueryProgressWork,
+  queryProgressSource,
+} from '../../src/shared/utils/progressSources.ts';
+import { createProgressController, type ProgressPresentation } from '../../src/shared/utils/progressController.ts';
+import type { ProgressSource } from '../../src/shared/utils/progressTasks.ts';
 
 import {
   HOT_ACTIVITY_ROUTES,
@@ -1031,6 +1038,188 @@ test('invalidateQueriesSilently keeps DataProgress bar idle when cached data rec
   cacheSubUnsub();
   observerUnsub();
   queryClient.clear();
+});
+
+test('route-scoped progress ignores zero-observer prefetches, parked hot slots, and shared-key meta collisions', async () => {
+  const queryClient = new QueryClient();
+  let activeRoute: string | undefined = '/usage/events';
+  const routeListeners = new Set<() => void>();
+  const setRoute = (next: string) => {
+    activeRoute = next;
+    for (const listener of routeListeners) listener();
+  };
+  const progress = queryProgressSource(queryClient.getQueryCache() as never, {
+    getActiveRouteKey: () => activeRoute,
+    subscribeRouteChange: (listener) => {
+      routeListeners.add(listener);
+      return () => { routeListeners.delete(listener); };
+    },
+  });
+
+  // 1. Zero-observer speculative prefetch must never raise DataProgress even without meta.silent.
+  let resolvePrefetch!: (value: string) => void;
+  const prefetchPromise = queryClient.prefetchQuery({
+    queryKey: ['speculative-facets'],
+    queryFn: () => new Promise<string>((resolve) => { resolvePrefetch = resolve; }),
+  });
+  assert.equal(progress.read().size, 0, 'zero-observer prefetch must not count as foreground work');
+  resolvePrefetch('done');
+  await prefetchPromise;
+
+  // 2. A slow query inside /usage/events counts on /usage/events and drops out immediately upon switching to /dashboard.
+  const eventsClient = createRouteScopedQueryClient(queryClient, '/usage/events');
+  let resolveFacets!: (value: string) => void;
+  const eventsObserver = new QueryObserver(eventsClient, {
+    queryKey: ['usage-facets', '1h'],
+    queryFn: () => new Promise<string>((resolve) => { resolveFacets = resolve; }),
+  });
+  const unsubEvents = eventsObserver.subscribe(() => undefined);
+  assert.equal(progress.read().size, 1, 'active route query counts while on /usage/events');
+
+  setRoute('/dashboard');
+  assert.equal(progress.read().size, 0, 'parked /usage/events query drops out immediately on /dashboard');
+
+  // 3. Shared key observed silently on /dashboard and non-silently on parked /oauth-management:
+  //    last-writer-wins on query.meta must not leak /oauth-management non-silent state onto /dashboard.
+  const dashClient = createRouteScopedQueryClient(queryClient, '/dashboard');
+  const oauthClient = createRouteScopedQueryClient(queryClient, '/oauth-management');
+  let resolveFiles!: (value: { files: unknown[] }) => void;
+  const dashFilesObserver = new QueryObserver(dashClient, {
+    queryKey: ['management-auth-files'],
+    queryFn: () => new Promise<{ files: unknown[] }>((resolve) => { resolveFiles = resolve; }),
+    meta: { silent: true },
+  });
+  const oauthFilesObserver = new QueryObserver(oauthClient, {
+    queryKey: ['management-auth-files'],
+    queryFn: () => new Promise<{ files: unknown[] }>((resolve) => { resolveFiles = resolve; }),
+  });
+  const unsubDashFiles = dashFilesObserver.subscribe(() => undefined);
+  const unsubOauthFiles = oauthFilesObserver.subscribe(() => undefined);
+  assert.equal(progress.read().size, 0, 'silent observer on /dashboard keeps shared key silent despite non-silent observer on parked /oauth-management');
+
+  setRoute('/oauth-management');
+  assert.equal(progress.read().size, 1, 'non-silent observer on /oauth-management reports progress when active');
+
+  // 4. Unsubscribing all observers while a fetch is still settling drops it immediately (never tripped by !isPolled).
+  unsubDashFiles();
+  unsubOauthFiles();
+  assert.equal(progress.read().size, 0, 'unsubscribed in-flight query must not light up DataProgress');
+
+  // 5. Direct policy check: disabled active observer never raises the bar.
+  assert.equal(
+    isQueryProgressWork(
+      {
+        queryHash: '["disabled"]',
+        state: { status: 'pending', fetchStatus: 'fetching', data: undefined, isInvalidated: false },
+        observers: [{ options: { enabled: false, meta: { routeKey: '/dashboard' } } }],
+      },
+      '/dashboard',
+    ),
+    false,
+  );
+
+  resolveFacets('ok');
+  resolveFiles({ files: [] });
+  unsubEvents();
+  queryClient.clear();
+});
+
+test('progressController clears abandoned route bars immediately and enforces a fade-out failsafe', () => {
+  let now = 0;
+  let nextTimerId = 1;
+  let nextFrameId = 1;
+  const timers = new Map<number, { at: number; cb: () => void }>();
+  const frames = new Map<number, (ts: number) => void>();
+  let tasks = new Set<string>(['query:events-facets']);
+  const listeners = new Set<() => void>();
+  const routeListeners = new Set<() => void>();
+  const snapshots: ProgressPresentation[] = [];
+
+  const source: ProgressSource = {
+    read: () => tasks,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    subscribeRouteChange: (listener) => {
+      routeListeners.add(listener);
+      return () => { routeListeners.delete(listener); };
+    },
+  };
+
+  const advanceTime = (ms: number) => {
+    now += ms;
+    for (const [id, entry] of [...timers.entries()]) {
+      if (entry.at <= now) {
+        timers.delete(id);
+        entry.cb();
+      }
+    }
+    const pendingFrames = [...frames.entries()];
+    frames.clear();
+    for (const [, cb] of pendingFrames) cb(now);
+  };
+
+  const controller = createProgressController(source, {
+    now: () => now,
+    isHidden: () => false,
+    isReducedMotion: () => false,
+    completionDuration: 180,
+    render: (presentation) => snapshots.push({ ...presentation }),
+    requestFrame: (cb) => {
+      const id = nextFrameId++;
+      frames.set(id, cb);
+      return id;
+    },
+    cancelFrame: (id) => { frames.delete(id); },
+    setTimer: (cb, delay) => {
+      const id = nextTimerId++;
+      timers.set(id, { at: now + Math.max(0, delay), cb });
+      return id;
+    },
+    clearTimer: (id) => { timers.delete(id); },
+  });
+
+  // 1. After 200ms show delay, Route A's slow task paints as running.
+  advanceTime(220);
+  assert.equal(snapshots.at(-1)?.state, 'running');
+
+  // 2. Switching to an instant cached Route B (0 tasks) clears Route A's bar immediately.
+  tasks = new Set();
+  for (const listener of routeListeners) listener();
+  assert.equal(snapshots.at(-1)?.state, 'hidden');
+  assert.equal(snapshots.at(-1)?.value, 0);
+
+  // 3. Starting Route B's own task later runs cleanly, continues smoothly if a same-route
+  //    handover arrives mid-finishing (e.g. Suspense chunk -> page queries), finishes on
+  //    settlement, and hides via the fade failsafe even if CSS transitionend never fires.
+  tasks = new Set(['task:chunk']);
+  for (const listener of listeners) listener();
+  advanceTime(220);
+  assert.equal(snapshots.at(-1)?.state, 'running');
+
+  tasks = new Set();
+  for (const listener of listeners) listener();
+  assert.equal(snapshots.at(-1)?.state, 'finishing');
+
+  // Same-route handover mid-finishing resumes running without blinking to hidden.
+  tasks = new Set(['query:insights-cube']);
+  for (const listener of listeners) listener();
+  assert.equal(snapshots.at(-1)?.state, 'running');
+
+  tasks = new Set();
+  for (const listener of listeners) listener();
+  assert.equal(snapshots.at(-1)?.state, 'finishing');
+
+  advanceTime(200);
+  assert.equal(snapshots.at(-1)?.state, 'done');
+  assert.equal(snapshots.at(-1)?.value, 1);
+
+  // Without calling controller.finishFade(), the failsafe timer resolves done -> hidden cleanly.
+  advanceTime(500);
+  assert.equal(snapshots.at(-1)?.state, 'hidden');
+
+  controller.dispose();
 });
 
 test('a chart redraws for a new dataset, not for a parent re-render that only renews its handlers', () => {

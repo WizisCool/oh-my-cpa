@@ -1290,14 +1290,13 @@ test('foldable panels, Collapse variants, and payload builder do not clip edge s
   const accordionTsx = readStrippedSource('shared/components/ui/accordion.tsx');
   const collapseTsx = readStrippedSource('shared/components/common/Collapse.tsx');
   const payloadEditorTsx = readStrippedSource('features/config/components/PayloadRulesEditor.tsx');
-  const configRenderersTsx = readStrippedSource('features/config/components/configSectionRenderers.tsx');
+  const configPanelTsx = readStrippedSource('features/config/components/ConfigGroupPanel.tsx');
 
   assert.match(indexCss, /\.omc-fold-panel\[data-open\]:not\(\[data-starting-style\]\):not\(\[data-ending-style\]\)\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(foldCss, /\.fold\[data-open\]\s*>\s*\.fold-inner\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(foldCss, /--fold-bleed:/);
   assert.match(agentCss, /\.fold\[data-open\]\s*>\s*\.fold-inner\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(agentCss, /--fold-bleed:/);
-  assert.match(configCss, /\.settings-tls-body\.is-open\s*>\s*\.settings-tls-inner\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(configCss, /\.payload-collapse\s*\{[^}]*overflow:\s*visible\s*;/);
   assert.match(configCss, /\.payload-collapse\s*>\s*\[data-slot="accordion-item"\]\s*\{[^}]*overflow:\s*visible\s*;/);
 
@@ -1315,11 +1314,10 @@ test('foldable panels, Collapse variants, and payload builder do not clip edge s
   assert.match(payloadEditorTsx, /<Collapse[\s\S]*?\bvariant="cards"/);
 
   // The payload-builder wrapper does not nest inside a clipping .settings-group shell.
-  const payloadBranch = configRenderersTsx.match(/grp\.variant === 'payload-builder'[\s\S]*?return\s*\([\s\S]*?\);\s*\}/)?.[0] ?? '';
+  const payloadBranch = configPanelTsx.match(/group\.variant === 'payload-builder'[\s\S]*?return\s*\([\s\S]*?\);\s*\}/)?.[0] ?? '';
   assert.ok(payloadBranch.length > 0);
   assert.match(payloadBranch, /className="payload-builder-group"/);
   assert.equal(/settings-group(?!-head)/.test(payloadBranch), false);
-  assert.equal(/settings-group-body/.test(payloadBranch), false);
 
   // Toast item lists sit inside the toast's scrollable body on an elevated surface, so they use an
   // inset well on a recessed surface fill rather than an outset edge shadow that scroll clipping cuts off.
@@ -1334,6 +1332,92 @@ test('foldable panels, Collapse variants, and payload builder do not clip edge s
   assert.doesNotMatch(toastItemsRule, /\b--shadow-edge\b/);
 });
 
+/*
+ * Paint containment (`content-visibility: auto`, `contain: paint|strict|content`) clips all
+ * descendant painting strictly to the element's padding-box, silently slicing off the outset 1px
+ * `--shadow-edge` / `--shadow-selected` / `--shadow-focus` rings of any child card flush with its
+ * edges (the exact failure mode that repeatedly clipped `.settings-group` and
+ * `.provider-list-panel`). Every stylesheet rule activating paint containment is therefore gated
+ * behind an explicit leaf-surface allowlist and paired with the runtime `auditShadowClipping`
+ * browser check.
+ */
+const ALLOWED_PAINT_CONTAINMENT = new Set([
+  // Sidebar rail; `.app-body` carries `isolation: isolate` so the panel's leading ring paints above it.
+  'index.css :: .app-sider',
+  // Virtualized request stream viewport inside `.request-stream`; rows paint flat zebra bands.
+  'features/usage/components/RequestVirtualList.css :: .request-list',
+  // Leaf `<EntityCard>` surfaces below the initial fold; each owns its own box-shadow with 12–14px inner padding.
+  'features/oauth/CredentialCards.module.css :: .card:is(.cards *):nth-child(n + 7)',
+]);
+
+function findPaintContainmentSelectors(css: string): string[] {
+  const hits: string[] = [];
+  for (const [, selectors, body] of css.matchAll(/(?<=^|[{}])\s*([^{}@]+?)\s*\{([^{}]*)\}/g)) {
+    const hasAutoVisibility = /\bcontent-visibility\s*:\s*auto\b/.test(body ?? '');
+    const hasPaintContain = /\bcontain\s*:\s*[^;]*\b(?:paint|strict|content)\b/.test(body ?? '');
+    if (!hasAutoVisibility && !hasPaintContain) continue;
+    hits.push((selectors ?? '').trim().replace(/\s+/g, ' '));
+  }
+  return hits;
+}
+
+test('paint containment and scrollable card containers never clip descendant outset shadows', () => {
+  // Verify the CSS scanner detects every paint-containment spelling and ignores layout/style-only containment.
+  assert.deepEqual(
+    findPaintContainmentSelectors(`
+      .wrapper { content-visibility: auto; contain-intrinsic-size: auto 260px; }
+      .painted { contain: layout style paint; }
+      .strict { contain: strict; }
+      .content { contain: content; }
+      .safe-layout { contain: layout style; }
+      .safe-size { contain: layout style size; }
+      .hidden-route { content-visibility: hidden; }
+    `),
+    ['.wrapper', '.painted', '.strict', '.content'],
+  );
+
+  const unexpected: string[] = [];
+  for (const entry of getSourceEntries().filter((candidate) => candidate.isCss)) {
+    const normalizedPath = entry.relative.split(path.sep).join('/');
+    for (const selector of findPaintContainmentSelectors(strippedSource(entry))) {
+      const key = `${normalizedPath} :: ${selector}`;
+      if (!ALLOWED_PAINT_CONTAINMENT.has(key)) unexpected.push(key);
+    }
+  }
+  assert.deepEqual(
+    unexpected,
+    [],
+    `Unexpected paint containment (clips descendant outset --shadow-* rings): ${unexpected.join(', ')}`,
+  );
+
+  // Regression guards for fixed wrapper and scrollable-card shadow clipping sites.
+  const indexCss = readStrippedSource('index.css');
+  const dashboardCss = readStrippedSource('features/dashboard/components/dashboard.css');
+  const agentCss = readStrippedSource('features/agent/AgentPage.module.css');
+  const insightsCss = readStrippedSource('features/insights/insights.module.css');
+  const iconLibraryCss = readStrippedSource('shared/components/CustomIconLibrary.module.css');
+  const requestListCss = readStrippedSource('features/usage/components/RequestList.css');
+
+  assert.doesNotMatch(indexCss, /\.settings-section[^{]*\{[^}]*(?:content-visibility:\s*auto|contain:\s*[^;]*\b(?:paint|strict|content)\b)/);
+  assert.doesNotMatch(dashboardCss, /\.(?:dashboard-providers-section|heatmap-panel|credential-quota-panel)[^{]*\{[^}]*(?:content-visibility:\s*auto|contain:\s*[^;]*\b(?:paint|strict|content)\b)/);
+
+  const questionBodyRule = agentCss.match(/\.question-body\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(questionBodyRule, /(?:^|[;\s])--question-bleed:\s*[1-9]\d*px\s*;/);
+  assert.match(questionBodyRule, /\boverflow-y:\s*auto\s*;/);
+  assert.match(questionBodyRule, /\bpadding:\s*[^;]*var\(--question-bleed\)/);
+
+  const rankingExpandedRule = insightsCss.match(/\.ranking-list-expanded\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(rankingExpandedRule, /\boverflow-y:\s*auto\s*;/);
+  assert.match(rankingExpandedRule, /\bpadding:\s*[1-9]\d*px\s+[1-9]\d*px\s+[1-9]\d*px\s*;/);
+
+  const iconEditorBodyRule = iconLibraryCss.match(/\.editor-body\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(iconEditorBodyRule, /\boverflow-y:\s*auto\s*;/);
+  assert.match(iconEditorBodyRule, /\bpadding:\s*[1-9]\d*px\s+[1-9]\d*px\s+[1-9]\d*px\s*;/);
+
+  const requestHeaderRule = requestListCss.match(/\.request-table-header\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(requestHeaderRule, /\bbox-shadow:\s*inset 0 -1px 0 var\(--edge-ring\),\s*var\(--edge-drop\)\s*;/);
+});
+
 test('no retired input-wrapper slot selectors remain and alignment invariants hold', () => {
   const retiredInputWrapper: string[] = [];
   for (const entry of getSourceEntries()) {
@@ -1345,27 +1429,20 @@ test('no retired input-wrapper slot selectors remain and alignment invariants ho
   assert.deepEqual(retiredInputWrapper, []);
 
   const indexCss = readStrippedSource('index.css');
-  const configCss = readStrippedSource('features/config/components/config.css');
   const dashboardCss = readStrippedSource('features/dashboard/components/dashboard.css');
 
   assert.match(
     indexCss,
-    /\.settings-field-control\.is-string_list\s+:is\(\[data-slot="combobox-trigger"\],\s*\[data-slot="combobox-inline-tags"\]\)/,
+    /\.setting-control\s+:is\(\[data-slot="combobox-trigger"\],\s*\[data-slot="combobox-inline-tags"\]\)\s*\{[^}]*height:\s*auto;/,
   );
   assert.match(
     indexCss,
-    /\.settings-group-body\s*\+\s*\.settings-list-rows\s*\{[^}]*border-top:\s*var\(--hairline\)\s+solid\s+var\(--border-soft\);/,
-  );
-  assert.match(
-    indexCss,
-    /\.settings-toggle-row:has\(:is\(\.string-map-editor,\s*\.pattern-rules-editor,\s*\.ice-servers-editor\)\.has-rows\)\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+    /\.setting-row:has\(:is\(\.string-map-editor,\s*\.pattern-rules-editor,\s*\.ice-servers-editor\)\.has-rows\)\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
   );
   assert.match(
     indexCss,
     /\[data-slot="panel"\]:has\(>\s*\[data-slot="panel-body"\]\s*>\s*\.empty-state:only-child\)\s*>\s*\[data-slot="panel-body"\]/,
   );
-  assert.equal(/\.settings-field-switch-header/.test(configCss), false);
-  assert.match(configCss, /\.settings-field-heading\s*\{[^}]*min-height:\s*20px;/);
   assert.match(dashboardCss, /\.model-trend-legend\s*\{\s*margin:\s*0 0 8px;/);
   assert.match(dashboardCss, /\.heatmap-head,\s*\.quota-head\s*\{\s*min-height:\s*28px;/);
   assert.match(
@@ -2017,12 +2094,15 @@ test('Combobox keeps caller layout classes on its outer control box and Switch l
       /\[role=['"]switch['"]\]:only-child/,
       `${rel} must not use [role='switch']:only-child after Base UI Switch migration`,
     );
-    assert.match(
-      css,
-      /input\[aria-hidden=['"]true['"]\],\s*input\[type=['"]hidden['"]\]/,
-      `${rel} must ignore Base UI Switch hidden inputs when detecting lone switches`,
-    );
   }
+  assert.match(
+    readFileSync(path.join(sourceRoot, 'index.css'), 'utf8'),
+    /input\[aria-hidden=['"]true['"]\],\s*input\[type=['"]hidden['"]\]/,
+    'the lone-switch row must ignore Base UI Switch hidden inputs',
+  );
+  // The phone rule that drops a control under its name stays as weak as the row's own class, or it
+  // would overrule the dialogs and panels that keep short controls beside theirs.
+  assert.doesNotMatch(readStrippedSource('index.css'), /\.setting-(?:row|control):not\(/);
 });
 
 test('ButtonGroup tolerates Base UI focus-guard and portal-owner siblings when a split trigger opens', () => {
@@ -2226,4 +2306,32 @@ test('every page stands on the page frame while shell top-bar chrome stays ancho
   }
   assert.ok(pages >= 20, `expected every console route's page root, found ${pages}`);
   assert.deepEqual([...new Set(offenders)], []);
+});
+
+test('ranking scroll pipeline and shared stylesheets avoid global Blink style-invalidation bombs', () => {
+  const rankingCss = readStrippedSource('features/ranking/RankingPage.module.css');
+  const rowsVirtualRule = rankingCss.match(/\.rows-virtual\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(rowsVirtualRule, /contain:\s*layout style size;/);
+  const virtualRowRule = rankingCss.match(/\.rows-virtual\s*>\s*\.row\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.doesNotMatch(virtualRowRule, /will-change:\s*transform/);
+  assert.match(rankingCss, /\.is-scrolling\s+\.rank\s*\{[^}]*transition:\s*none;/);
+
+  const modalCss = readStrippedSource('shared/components/common/AppModal.module.css');
+  assert.match(modalCss.match(/\.scroll\s*\{([^}]*)\}/)?.[1] ?? '', /will-change:\s*scroll-position;/);
+  assert.match(modalCss.match(/\.is-fixed\.scroll\s*\{([^}]*)\}/)?.[1] ?? '', /will-change:\s*auto;/);
+
+  // Unkeyed rightmost pseudo-classes/universal sibling selectors (`:has(...) > :first-child` or
+  // `* + *`) injected via idle route prewarming force Blink to re-evaluate rules on every DOM or
+  // text mutation across unrelated scrolling routes such as `/ranking`.
+  const badSelectors: string[] = [];
+  for (const entry of getSourceEntries().filter((candidate) => candidate.isCss)) {
+    const css = strippedSource(entry);
+    if (/:has\([^)]*\)\s*>\s*:first-child\b/.test(css)) {
+      badSelectors.push(`${entry.relative}: :has(...) > :first-child`);
+    }
+    if (/\*\s*\+\s*\*/.test(css)) {
+      badSelectors.push(`${entry.relative}: * + *`);
+    }
+  }
+  assert.deepEqual(badSelectors, []);
 });

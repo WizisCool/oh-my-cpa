@@ -903,7 +903,7 @@ func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 		}
 	})
 
-	t.Run("twin_check_compares_resolved_endpoints_not_implicit_wildcard", func(t *testing.T) {
+	t.Run("visible_siblings_sharing_key_and_endpoint_mutate_freely_while_hidden_twin_resurrection_refuses", func(t *testing.T) {
 		// Group 0 uses implicit Gemini default endpoint; group 1 uses same key on an explicit relay URL.
 		stored := `[{"name":"official","keys":[{"api-key":"shared-gem-key","auth_index":"g-off"}]},{"name":"relay","base-url":"https://relay.test/v1","keys":[{"api-key":"shared-gem-key","auth_index":"g-rel"}]}]`
 		gateway := &groupsGateway{family: "gemini", stored: stored}
@@ -917,16 +917,172 @@ func TestStoredConfigKeyGroupDisableAndRuntimeMembership(t *testing.T) {
 			t.Fatalf("implicit default group falsely blocked by explicit relay group: %v", err)
 		}
 
-		// True same-endpoint twin (explicit default URL matching implicit default) must still be refused.
-		storedTwin := `[{"name":"official","keys":[{"api-key":"shared-gem-key","auth_index":"g-off"}]},{"name":"official-dup","base-url":"https://generativelanguage.googleapis.com/","keys":[{"api-key":"shared-gem-key"}]}]`
+		// Two visible Gemini groups sharing the exact same (api-key, base-url) but
+		// distinguished by prefix (like "aistudio" vs "") can each be disabled and deleted.
+		storedDistinctPrefix := `[
+			{"name":"gemini-1","base-url":"https://generativelanguage.googleapis.com","prefix":"aistudio","keys":[{"api-key":"shared-gem-key","auth_index":"same-idx"}]},
+			{"name":"agy-compat","base-url":"https://generativelanguage.googleapis.com","keys":[{"api-key":"shared-gem-key","auth_index":"same-idx"}]}
+		]`
+		prefixGateway := &groupsGateway{family: "gemini", stored: storedDistinctPrefix}
+		prefixClient := newGroupsClient(t, prefixGateway)
+
+		// Disable second group (index 1).
+		err = prefixClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 1, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			ApplyGroupDisabledState(&group, true)
+			return &group, nil
+		})
+		if err != nil {
+			t.Fatalf("disabling distinct-prefix sibling failed: %v", err)
+		}
+		if len(prefixGateway.written) != 2 {
+			t.Fatalf("disabling sibling wrote %d groups, want 2", len(prefixGateway.written))
+		}
+
+		// Mutating group 1 to adopt group 0's prefix would cause CPA to hide group 1 -> must refuse.
+		err = prefixClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 1, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			group.RawGroup["prefix"] = "aistudio"
+			return &group, nil
+		})
+		if !errors.Is(err, ErrProviderSourceConflict) {
+			t.Fatalf("mutating sibling into duplicate dedup key err = %v, want ErrProviderSourceConflict", err)
+		}
+
+		// Delete second group (index 1).
+		err = prefixClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 1, func(_ []ConfigAPIKey, _ StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatalf("deleting distinct-prefix sibling failed: %v", err)
+		}
+		if len(prefixGateway.written) != 1 || prefixGateway.written[0]["name"] != "gemini-1" {
+			t.Fatalf("post-delete groups = %#v, want only gemini-1", prefixGateway.written)
+		}
+
+		// True runtime-hidden duplicate twin (same dedup key) allows non-identity
+		// status toggles while refusing deletes and identity-changing edits that
+		// would resurrect the hidden group.
+		storedTwin := `[
+			{"name":"official","base-url":"https://generativelanguage.googleapis.com","keys":[{"api-key":"shared-gem-key","auth_index":"g-off"}]},
+			{"name":"official-dup","base-url":"https://generativelanguage.googleapis.com","keys":[{"api-key":"shared-gem-key"}]}
+		]`
 		twinGateway := &groupsGateway{family: "gemini", stored: storedTwin}
 		twinClient := newGroupsClient(t, twinGateway)
 
 		err = twinClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			ApplyGroupDisabledState(&group, true)
 			return &group, nil
 		})
-		if !errors.Is(err, ErrProviderSourceConflict) {
-			t.Fatalf("true same-endpoint twin err = %v, want ErrProviderSourceConflict", err)
+		if err != nil {
+			t.Fatalf("disabling winner with hidden twin must succeed while twin stays shadowed: %v", err)
+		}
+		twinGateway.written = nil
+
+		err = twinClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, _ StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			return nil, nil
+		})
+		if !errors.Is(err, ErrProviderHiddenDuplicateConflict) {
+			t.Fatalf("deleting winner with hidden twin err = %v, want ErrProviderHiddenDuplicateConflict", err)
+		}
+		if twinGateway.written != nil || twinGateway.removed {
+			t.Fatalf("refused twin deletion mutated gateway: written=%#v removed=%v", twinGateway.written, twinGateway.removed)
+		}
+
+		err = twinClient.MutateConfigKeyGroup(context.Background(), ConfigFamilyGemini, 0, func(_ []ConfigAPIKey, group StoredConfigKeyGroup, _ []ConfigAPIKey, _ *ConfigAPIKey, _ string) (*StoredConfigKeyGroup, error) {
+			group.RawGroup["prefix"] = "changed"
+			return &group, nil
+		})
+		if !errors.Is(err, ErrProviderHiddenDuplicateConflict) {
+			t.Fatalf("changing winner dedup identity with hidden twin err = %v, want ErrProviderHiddenDuplicateConflict", err)
+		}
+
+		// Keyless URL-only Gemini credentials with distinct prefixes stay distinct,
+		// while matching prefixes collide.
+		keylessA := ConfigAPIKey{BaseURL: "https://relay.test/v1", Prefix: "one"}
+		keylessB := ConfigAPIKey{BaseURL: "https://relay.test/v1", Prefix: "two"}
+		keylessACopy := ConfigAPIKey{BaseURL: "https://relay.test/v1/", Prefix: "one"}
+		if ConfigKeysCollide(ConfigFamilyGemini, keylessA, keylessB) {
+			t.Fatal("keyless Gemini entries with distinct prefixes must not collide")
+		}
+		if !ConfigKeysCollide(ConfigFamilyGemini, keylessA, keylessACopy) {
+			t.Fatal("keyless Gemini entries with matching base-url and prefix must collide")
+		}
+		// Keyless Claude entries authenticated via distinct headers do not deduplicate in CPA.
+		claudeKeylessA := ConfigAPIKey{BaseURL: "https://relay.test/v1", Headers: map[string]string{"Authorization": "Bearer a"}}
+		claudeKeylessB := ConfigAPIKey{BaseURL: "https://relay.test/v1", Headers: map[string]string{"Authorization": "Bearer b"}}
+		if ConfigKeysCollide(ConfigFamilyClaude, claudeKeylessA, claudeKeylessB) {
+			t.Fatal("keyless Claude entries with distinct headers must not collide")
+		}
+		// Vertex deduplication ignores prefix, so identical (key, endpoint) collides even with distinct prefixes.
+		vertexA := ConfigAPIKey{APIKey: "vk-1", BaseURL: "https://vertex.test/v1", Prefix: "a"}
+		vertexB := ConfigAPIKey{APIKey: "vk-1", BaseURL: "https://vertex.test/v1", Prefix: "b"}
+		if !ConfigKeysCollide(ConfigFamilyVertex, vertexA, vertexB) {
+			t.Fatal("Vertex credentials with same key and endpoint must collide regardless of prefix")
+		}
+		// EffectiveConfigAPIKeyFromRaw inherits group connection-pool defaults for an empty key override {},
+		// matching EditableConfigAPIKeys readback and preserving explicit key-level enabled=false.
+		rawGroup := map[string]any{
+			"name":            "pooled",
+			"base-url":        "https://generativelanguage.googleapis.com",
+			"connection-pool": map[string]any{"enabled": true},
+		}
+		effEmptyOverride, err := EffectiveConfigAPIKeyFromRaw(rawGroup, map[string]any{"api-key": "k1", "connection-pool": map[string]any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if effEmptyOverride.ConnectionPool == nil || effEmptyOverride.ConnectionPool.Enabled == nil || !*effEmptyOverride.ConnectionPool.Enabled {
+			t.Fatalf("empty key pool override did not inherit group enabled=true: %+v", effEmptyOverride.ConnectionPool)
+		}
+		effFalseOverride, err := EffectiveConfigAPIKeyFromRaw(rawGroup, map[string]any{"api-key": "k2", "connection-pool": map[string]any{"enabled": false}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if effFalseOverride.ConnectionPool == nil || effFalseOverride.ConnectionPool.Enabled == nil || *effFalseOverride.ConnectionPool.Enabled {
+			t.Fatalf("explicit key pool enabled=false was not preserved: %+v", effFalseOverride.ConnectionPool)
+		}
+
+		// ConfigKeyMemberIdentityScope preserves raw trimmed endpoint distinctions
+		// (trailing slash, implicit vs explicit default) as well as priority,
+		// weight, and configured models so non-deduplicated or runtime-distinct
+		// siblings sharing one auth_index always receive distinct tokens.
+		p1, p2 := 1, 2
+		w1, w2 := 10, 20
+		sNoSlash := ConfigKeyMemberIdentityScope(ConfigFamilyGemini, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1"})
+		sSlash := ConfigKeyMemberIdentityScope(ConfigFamilyGemini, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1/"})
+		if sNoSlash == "" || sSlash == "" || sNoSlash == sSlash {
+			t.Fatalf("trailing-slash endpoints must yield distinct member scopes: %q vs %q", sNoSlash, sSlash)
+		}
+		sImplicit := ConfigKeyMemberIdentityScope(ConfigFamilyGemini, ConfigAPIKey{APIKey: "k"})
+		sExplicit := ConfigKeyMemberIdentityScope(ConfigFamilyGemini, ConfigAPIKey{APIKey: "k", BaseURL: "https://generativelanguage.googleapis.com"})
+		if sImplicit == sExplicit {
+			t.Fatalf("implicit and explicit default endpoints must yield distinct member scopes: %q", sImplicit)
+		}
+		sPrio1 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Priority: &p1})
+		sPrio2 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Priority: &p2})
+		if sPrio1 == sPrio2 {
+			t.Fatalf("different priorities must yield distinct member scopes: %q", sPrio1)
+		}
+		sWeight1 := ConfigKeyMemberIdentityScope(ConfigFamilyCodex, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Weight: &w1})
+		sWeight2 := ConfigKeyMemberIdentityScope(ConfigFamilyCodex, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Weight: &w2})
+		if sWeight1 == sWeight2 {
+			t.Fatalf("different weights must yield distinct member scopes: %q", sWeight1)
+		}
+		sMod1 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Models: []ModelAlias{{Name: "claude-sonnet-4"}}})
+		sMod2 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Models: []ModelAlias{{Name: "claude-opus-4"}}})
+		if sMod1 == sMod2 {
+			t.Fatalf("different models must yield distinct member scopes: %q", sMod1)
+		}
+		sThink1 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Models: []ModelAlias{{Name: "claude-sonnet-4", Thinking: &ThinkingSupport{Levels: []string{"low"}}}}})
+		sThink2 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", Models: []ModelAlias{{Name: "claude-sonnet-4", Thinking: &ThinkingSupport{Levels: []string{"high"}}}}})
+		if sThink1 == sThink2 {
+			t.Fatalf("different model thinking settings must yield distinct member scopes: %q", sThink1)
+		}
+		sExcl1 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1"})
+		sExcl2 := ConfigKeyMemberIdentityScope(ConfigFamilyClaude, ConfigAPIKey{APIKey: "k", BaseURL: "https://relay.test/v1", ExcludedModels: []string{"*"}})
+		if sExcl1 == sExcl2 {
+			t.Fatalf("different excluded-models must yield distinct member scopes: %q", sExcl1)
+		}
+		if blank := ConfigKeyMemberIdentityScope(ConfigFamilyCodex, ConfigAPIKey{}); blank != "" {
+			t.Fatalf("blank codex entry member scope = %q, want empty", blank)
 		}
 	})
 }
@@ -2117,4 +2273,85 @@ func TestStoredOpenAICompatibilityGroupIgnoresPrecedingHiddenGroups(t *testing.T
 	if !reflect.DeepEqual(change.Value, wantAll) {
 		t.Fatalf("OpenAICompatibilityChange lost preceding hidden group:\n got: %#v\nwant: %#v", change.Value, wantAll)
 	}
+}
+
+func TestAccountIDRoundTripAndIdentityInvariance(t *testing.T) {
+	t.Parallel()
+
+	t.Run("native_family_identity_scopes_ignore_account_id", func(t *testing.T) {
+		base := ConfigAPIKey{APIKey: "sk-same", BaseURL: "https://relay.test/v1", Prefix: "team"}
+		withAcctA := base
+		withAcctA.AccountID = "acct-alpha"
+		withAcctAPadded := base
+		withAcctAPadded.AccountID = "  acct-alpha  "
+		withAcctB := base
+		withAcctB.AccountID = "acct-beta"
+
+		for _, fam := range []ConfigKeyFamily{ConfigFamilyClaude, ConfigFamilyCodex, ConfigFamilyGemini, ConfigFamilyVertex, ConfigFamilyInteractions, ConfigFamilyMeta, ConfigFamilyXAI} {
+			if gotA, gotB := ConfigKeyIdentityScope(fam, withAcctA), ConfigKeyIdentityScope(fam, withAcctB); gotA != gotB || gotA != ConfigKeyIdentityScope(fam, base) {
+				t.Fatalf("%s ConfigKeyIdentityScope changed with account-id: base=%q a=%q b=%q", fam, ConfigKeyIdentityScope(fam, base), gotA, gotB)
+			}
+			if gotA, gotB := ConfigKeyReadbackScope(fam, withAcctA), ConfigKeyReadbackScope(fam, withAcctB); gotA != gotB || gotA != ConfigKeyReadbackScope(fam, base) {
+				t.Fatalf("%s ConfigKeyReadbackScope changed with account-id: base=%q a=%q b=%q", fam, ConfigKeyReadbackScope(fam, base), gotA, gotB)
+			}
+			if !ConfigKeysCollide(fam, withAcctA, withAcctB) {
+				t.Fatalf("%s ConfigKeysCollide returned false for keys differing only in account-id", fam)
+			}
+			// Member scope trims account-id and keeps distinct account-labeled sibling groups manageable.
+			if gotA, gotPadded := ConfigKeyMemberIdentityScope(fam, withAcctA), ConfigKeyMemberIdentityScope(fam, withAcctAPadded); gotA != gotPadded {
+				t.Fatalf("%s ConfigKeyMemberIdentityScope did not trim account-id: %q vs %q", fam, gotA, gotPadded)
+			}
+			if gotA, gotB := ConfigKeyMemberIdentityScope(fam, withAcctA), ConfigKeyMemberIdentityScope(fam, withAcctB); gotA == gotB {
+				t.Fatalf("%s ConfigKeyMemberIdentityScope collapsed distinct account-labeled siblings", fam)
+			}
+		}
+	})
+
+	t.Run("native_family_round_trips_per_key_account_id", func(t *testing.T) {
+		stored := `[{"name":"team","base-url":"https://relay.test/v1","keys":[{"api-key":"k1","account-id":"acct-one","auth_index":"a1"},{"api-key":"k2","auth_index":"a2"}]}]`
+		gateway := &groupsGateway{family: "claude", stored: stored}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableConfigAPIKeys(context.Background(), ConfigFamilyClaude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 2 || entries[0].AccountID != "acct-one" || entries[1].AccountID != "" {
+			t.Fatalf("entries account-ids = [%q, %q], want [\"acct-one\", \"\"]", entries[0].AccountID, entries[1].AccountID)
+		}
+		entries[1].AccountID = "acct-two"
+		if err := client.UpdateConfigAPIKeys(context.Background(), ConfigFamilyClaude, entries); err != nil {
+			t.Fatal(err)
+		}
+		want := decodeGroups(t, `[{"name":"team","base-url":"https://relay.test/v1","keys":[{"api-key":"k1","account-id":"acct-one"},{"api-key":"k2","account-id":"acct-two"}]}]`)
+		if !reflect.DeepEqual(gateway.written, want) {
+			t.Fatalf("written = %#v\nwant %#v", gateway.written, want)
+		}
+	})
+
+	t.Run("openai_compatibility_round_trips_provider_default_and_key_override", func(t *testing.T) {
+		stored := `[{"name":"relay","base-url":"https://relay.test/v1","account-id":"org-default","keys":[{"api-key":"k1","auth_index":"o1"},{"api-key":"k2","account-id":"org-override","auth_index":"o2"}]}]`
+		gateway := &groupsGateway{family: "openai-compatibility", stored: stored}
+		client := newGroupsClient(t, gateway)
+
+		entries, err := client.EditableOpenAICompatibility(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].AccountID != "org-default" {
+			t.Fatalf("provider account-id = %+v", entries)
+		}
+		if entries[0].APIKeyEntries[0].AccountID != "" || entries[0].APIKeyEntries[1].AccountID != "org-override" {
+			t.Fatalf("key account-ids = %+v", entries[0].APIKeyEntries)
+		}
+		entries[0].AccountID = "org-renamed"
+		entries[0].APIKeyEntries[1].AccountID = ""
+		if err := client.UpdateOpenAICompatibility(context.Background(), entries); err != nil {
+			t.Fatal(err)
+		}
+		want := decodeGroups(t, `[{"name":"relay","base-url":"https://relay.test/v1","account-id":"org-renamed","keys":[{"api-key":"k1"},{"api-key":"k2"}]}]`)
+		if !reflect.DeepEqual(gateway.written, want) {
+			t.Fatalf("written = %#v\nwant %#v", gateway.written, want)
+		}
+	})
 }

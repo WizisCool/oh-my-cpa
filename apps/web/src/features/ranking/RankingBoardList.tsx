@@ -1,5 +1,5 @@
 import React from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { flushSync } from 'react-dom';
 import { cn } from '@/shared/lib/utils';
 import { Button } from '@/shared/components/ui/button';
 import { Spinner } from '@/shared/components/ui/spinner';
@@ -8,12 +8,18 @@ import { RightOutlined } from '../../shared/components/icons';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { useI18n } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n/catalog';
+import { sharedResizeObserverHub } from '../../shared/performance/resizeObserverHub';
 import {
   RANKING_PAGE_SIZE,
   RANKING_VIRTUALIZE_THRESHOLD,
+  RANKING_VIRTUAL_OVERSCAN_ROWS,
+  RANKING_VIRTUAL_STRIDE_ROWS,
+  computeRankingVirtualWindow,
   createRankingMetricRatioFn,
+  isRankingScrollInsideBand,
   type RankingBoard,
   type RankingLeaderboardEntry,
+  type RankingVirtualBand,
 } from '../../shared/types/ranking';
 import { RankingAvatar } from './RankingAvatar';
 import { RankingClientList } from './rankingClients';
@@ -46,11 +52,13 @@ export const BOARD_METRIC_KEYS: Record<RankingBoard, MessageKey> = {
 
 const ROW_HEIGHT_DESKTOP = 44;
 const ROW_HEIGHT_PHONE = 48;
-/** How long after the last scroll event row hover styles stay quiet to prevent frame drops. */
-const SCROLL_IDLE_MS = 150;
+/**
+ * How long after the last scroll event row hover styles stay quiet and slot DOM order stays
+ * pinned (long enough not to flicker off between slow frames on throttled CPUs).
+ */
+const SCROLL_IDLE_MS = 250;
 const FLASH_DURATION_MS = 1600;
-const VIRTUAL_OVERSCAN = 10;
-const VIRTUAL_INITIAL_RECT = { width: 800, height: 600 };
+const INITIAL_VIEWPORT_HEIGHT = 600;
 /** Prefetch distance below the fold so scrolling into the next 50 standings feels seamless. */
 const INFINITE_SCROLL_ROOT_MARGIN = '320px 0px';
 const INFINITE_SCROLL_THRESHOLD_PX = 360;
@@ -60,11 +68,15 @@ function podiumOf(entry: RankingLeaderboardEntry): number | undefined {
   return entry.rank <= 3 ? entry.rank : undefined;
 }
 
-/** Finds the nearest scrollable ancestor (modal scroll body or console `[data-scroll-root]`). */
+/**
+ * Finds the nearest scrollable ancestor without forcing style recalculations on known console
+ * scroll containers (`[data-modal-scroll]` inside AppModal or `[data-scroll-root]` on AppLayout).
+ */
 function findScrollContainer(el: HTMLElement | null): HTMLElement | null {
+  const known = el?.closest<HTMLElement>('[data-modal-scroll], [data-scroll-root]');
+  if (known) return known;
   let node = el?.parentElement ?? null;
   while (node) {
-    if (node.hasAttribute('data-scroll-root')) return node;
     const overflowY = window.getComputedStyle(node).overflowY;
     if ((overflowY === 'auto' || overflowY === 'scroll') && node !== document.documentElement && node !== document.body) {
       return node;
@@ -72,6 +84,28 @@ function findScrollContainer(el: HTMLElement | null): HTMLElement | null {
     node = node.parentElement;
   }
   return document.querySelector<HTMLElement>('[data-scroll-root]') ?? (document.scrollingElement as HTMLElement | null);
+}
+
+function measureScrollMargin(el: HTMLElement, scroller: HTMLElement, fallback = 0): number {
+  const elRect = el.getBoundingClientRect();
+  const scrollerRect = scroller.getBoundingClientRect();
+  // Unlaid-out elements (hidden containers or jsdom without a layout engine) report an all-zero
+  // rect whose `top` never shifts with `scrollTop`, so adding `scrollTop` would corrupt the margin.
+  if (
+    (elRect.width === 0 && elRect.height === 0)
+    || (scrollerRect.width === 0 && scrollerRect.height === 0)
+  ) {
+    return fallback;
+  }
+  return Math.max(0, Math.round(elRect.top - scrollerRect.top + scroller.scrollTop));
+}
+
+function readViewportHeight(scroller: HTMLElement | null): number {
+  if (!scroller) return INITIAL_VIEWPORT_HEIGHT;
+  if (scroller === document.documentElement || scroller === document.body) {
+    return window.innerHeight > 0 ? window.innerHeight : INITIAL_VIEWPORT_HEIGHT;
+  }
+  return scroller.clientHeight > 0 ? scroller.clientHeight : INITIAL_VIEWPORT_HEIGHT;
 }
 
 type RankingFormatFn = ReturnType<typeof useRankingFormat>;
@@ -86,15 +120,17 @@ interface RankingRowProps {
   youTag: string;
   onOpenSeat?: (entry: RankingLeaderboardEntry) => void;
   rowRef?: React.Ref<HTMLDivElement>;
-  style?: React.CSSProperties;
+  /** Primitive positioning props keep `React.memo` shallow equality intact across scroll updates. */
+  topPx?: number;
+  rowHeight?: number;
   isFirstVirtual?: boolean;
   isAfterSelfVirtual?: boolean;
 }
 
 /**
  * One standing, drawn on the list's grid: the place, the seat, and its one reading with the bar
- * inside the row, so the list reads as a bar chart. Memoized with flat props and hoisted formatting
- * helpers so scrolling, expanding, or drawer toggles never re-render unchanged rows.
+ * inside the row, so the list reads as a bar chart. Memoized with flat primitive props and hoisted
+ * formatting helpers so scrolling, expanding, or drawer toggles never re-render unchanged rows.
  */
 const RankingRow = React.memo<RankingRowProps>(function RankingRow({
   entry,
@@ -105,12 +141,19 @@ const RankingRow = React.memo<RankingRowProps>(function RankingRow({
   youTag,
   onOpenSeat,
   rowRef,
-  style,
+  topPx,
+  rowHeight,
   isFirstVirtual,
   isAfterSelfVirtual,
 }) {
   const reading: RankingReading = format(board, entry.metric);
   const ratio = ratioOf(entry.metric);
+  const rowStyle = React.useMemo<React.CSSProperties | undefined>(
+    () => (topPx !== undefined && rowHeight !== undefined
+      ? { height: `${rowHeight}px`, transform: `translateY(${topPx}px)` }
+      : undefined),
+    [rowHeight, topPx],
+  );
   const name = (
     <span className={styles['who-name']} data-tip={entry.display_name} data-tip-overflow="">{entry.display_name}</span>
   );
@@ -120,7 +163,7 @@ const RankingRow = React.memo<RankingRowProps>(function RankingRow({
       ref={rowRef}
       role="row"
       className={styles['row']}
-      style={style}
+      style={rowStyle}
       data-ranking-client={entry.client_id}
       data-podium={podiumOf(entry)}
       data-self={isSelf ? 'true' : undefined}
@@ -158,6 +201,9 @@ const RankingRow = React.memo<RankingRowProps>(function RankingRow({
 
 interface VirtualizedRowsHandle {
   scrollToIndex: (index: number, behavior: 'auto' | 'smooth') => void;
+  syncScroll: (scrollTop: number) => void;
+  setScrollActive: (isActive: boolean) => void;
+  isNearBottom: (scrollTop: number, thresholdPx: number) => boolean;
 }
 
 interface VirtualizedRowsProps {
@@ -168,13 +214,21 @@ interface VirtualizedRowsProps {
   myClientId?: string;
   youTag: string;
   onOpenSeat?: (entry: RankingLeaderboardEntry) => void;
-  onSelfRowRef?: React.RefCallback<HTMLDivElement>;
+  onSelfRowMounted?: (node: HTMLDivElement) => void;
   isPhone: boolean;
   isSearching: boolean;
   rowsRef: React.RefObject<HTMLDivElement | null>;
   virtualRef: React.Ref<VirtualizedRowsHandle>;
 }
 
+/**
+ * Stride-quantized, slot-recycled fixed-height virtualizer for leaderboard rows.
+ *
+ * Unlike per-pixel `flushSync` virtualization, scrolling within a 352px stride band performs O(1)
+ * math with zero React renders or DOM writes, and crossing a stride boundary recycles departing
+ * row DOM slots in place while `React.memo(RankingRow)` bails out on every surviving row. Visual
+ * top-to-bottom DOM order is restored synchronously on Tab navigation or once scrolling settles.
+ */
 const VirtualizedRankingRows: React.FC<VirtualizedRowsProps> = ({
   entries,
   board,
@@ -183,132 +237,360 @@ const VirtualizedRankingRows: React.FC<VirtualizedRowsProps> = ({
   myClientId,
   youTag,
   onOpenSeat,
-  onSelfRowRef,
+  onSelfRowMounted,
   isPhone,
   isSearching,
   rowsRef,
   virtualRef,
 }) => {
-  const [scrollMargin, setScrollMargin] = React.useState(0);
   const rowHeight = isPhone ? ROW_HEIGHT_PHONE : ROW_HEIGHT_DESKTOP;
   const scrollerRef = React.useRef<HTMLElement | null>(null);
+  const scrollTopRef = React.useRef(0);
+  const scrollMarginRef = React.useRef(0);
+  const viewportHeightRef = React.useRef(INITIAL_VIEWPORT_HEIGHT);
+  const countRef = React.useRef(entries.length);
+  const rowHeightRef = React.useRef(rowHeight);
 
-  // Return the cached scroll container so TanStack Virtual's per-render _willUpdate never walks
-  // ancestors or calls getComputedStyle while scrolling.
-  const getScrollElement = React.useCallback(() => {
-    if (scrollerRef.current && scrollerRef.current.isConnected) return scrollerRef.current;
-    const resolved = findScrollContainer(rowsRef.current);
-    scrollerRef.current = resolved;
-    return resolved;
-  }, [rowsRef]);
+  const bandRef = React.useRef<RankingVirtualBand | null>(null);
+  const renderedRangeRef = React.useRef<{ start: number; end: number }>({ start: 0, end: -1 });
+  const precomputedWindowRef = React.useRef<{
+    count: number;
+    rowHeight: number;
+    scrollTop: number;
+    scrollMargin: number;
+    viewportHeight: number;
+    win: ReturnType<typeof computeRankingVirtualWindow>;
+  } | null>(null);
 
+  // Free-list DOM slot pool: surviving rows keep their exact slot & DOM subtree while entering
+  // rows reuse freed slots from departing rows instead of destroying/creating ~18 DOM nodes each.
+  const slotPoolRef = React.useRef<{ byItem: Map<string, number>; free: number[]; nextId: number }>({
+    byItem: new Map(),
+    free: [],
+    nextId: 0,
+  });
+  const slotElementsRef = React.useRef<Map<number, HTMLDivElement>>(new Map());
+  const slotRefCallbacksRef = React.useRef<Map<number, React.RefCallback<HTMLDivElement>>>(new Map());
+  const slotAssignedClientRef = React.useRef<WeakMap<HTMLDivElement, string>>(new WeakMap());
+  const isScrollActiveRef = React.useRef(false);
+  const hasOutOfOrderSlotsRef = React.useRef(false);
+  const keyboardRestoreCleanupRef = React.useRef<(() => void) | null>(null);
+
+  const [, setWindowTick] = React.useState(0);
+
+  const detachKeyboardRestore = React.useCallback(() => {
+    keyboardRestoreCleanupRef.current?.();
+    keyboardRestoreCleanupRef.current = null;
+  }, []);
+
+  const attachKeyboardRestore = React.useCallback(() => {
+    if (keyboardRestoreCleanupRef.current || typeof document === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || !hasOutOfOrderSlotsRef.current) return;
+      // Restore visual top-to-bottom DOM order synchronously before the browser resolves the next
+      // sequential Tab target so keyboard focus never jumps out of rank order mid-scroll.
+      isScrollActiveRef.current = false;
+      flushSync(() => setWindowTick((tick) => tick + 1));
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    keyboardRestoreCleanupRef.current = () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, []);
+
+  React.useEffect(() => detachKeyboardRestore, [detachKeyboardRestore]);
+
+  const syncWindowIfChanged = React.useCallback((nextScrollTop = scrollTopRef.current) => {
+    scrollTopRef.current = nextScrollTop;
+    const count = countRef.current;
+    const currentRowHeight = rowHeightRef.current;
+    const scrollMargin = scrollMarginRef.current;
+    const viewportHeight = viewportHeightRef.current;
+    if (
+      isRankingScrollInsideBand(bandRef.current, {
+        count,
+        rowHeight: currentRowHeight,
+        scrollTop: nextScrollTop,
+        scrollMargin,
+        viewportHeight,
+        overscanRows: RANKING_VIRTUAL_OVERSCAN_ROWS,
+        strideRows: RANKING_VIRTUAL_STRIDE_ROWS,
+      })
+    ) {
+      return;
+    }
+    const win = computeRankingVirtualWindow({
+      count,
+      rowHeight: currentRowHeight,
+      scrollTop: nextScrollTop,
+      scrollMargin,
+      viewportHeight,
+      overscanRows: RANKING_VIRTUAL_OVERSCAN_ROWS,
+      strideRows: RANKING_VIRTUAL_STRIDE_ROWS,
+    });
+    bandRef.current = win.band;
+    const prev = renderedRangeRef.current;
+    if (prev.start !== win.startIndex || prev.end !== win.endIndex) {
+      renderedRangeRef.current = { start: win.startIndex, end: win.endIndex };
+      precomputedWindowRef.current = {
+        count,
+        rowHeight: currentRowHeight,
+        scrollTop: nextScrollTop,
+        scrollMargin,
+        viewportHeight,
+        win,
+      };
+      setWindowTick((tick) => tick + 1);
+    }
+  }, []);
+
+  const refreshMarginAndViewport = React.useCallback(() => {
+    const el = rowsRef.current;
+    const scroller = scrollerRef.current?.isConnected ? scrollerRef.current : findScrollContainer(el);
+    scrollerRef.current = scroller;
+    if (!el || !scroller) return;
+    viewportHeightRef.current = readViewportHeight(scroller);
+    scrollMarginRef.current = measureScrollMargin(el, scroller, scrollMarginRef.current);
+    syncWindowIfChanged(scroller.scrollTop);
+  }, [rowsRef, syncWindowIfChanged]);
+
+  React.useImperativeHandle(virtualRef, () => ({
+    scrollToIndex: (index: number, behavior: 'auto' | 'smooth') => {
+      const el = rowsRef.current;
+      const scroller = scrollerRef.current?.isConnected ? scrollerRef.current : findScrollContainer(el);
+      scrollerRef.current = scroller;
+      if (!el || !scroller) return;
+      const viewportHeight = readViewportHeight(scroller);
+      viewportHeightRef.current = viewportHeight;
+      const margin = measureScrollMargin(el, scroller, scrollMarginRef.current);
+      scrollMarginRef.current = margin;
+      const currentRowHeight = rowHeightRef.current;
+      const clampedIndex = Math.max(0, Math.min(countRef.current - 1, index));
+      const rowTop = margin + clampedIndex * currentRowHeight;
+      const maxScroll = Math.max(0, scroller.scrollHeight - viewportHeight);
+      const target = Math.max(0, Math.min(maxScroll, Math.round(rowTop - (viewportHeight - currentRowHeight) / 2)));
+      const hasScrollTo = typeof scroller.scrollTo === 'function';
+      if (hasScrollTo) {
+        scroller.scrollTo({ top: target, behavior });
+      } else {
+        scroller.scrollTop = target;
+      }
+      // Sync synchronously when jumping instantly (or already at destination / jsdom); for smooth
+      // scroll let the scroll frames mount the destination row right as it enters the viewport.
+      if (behavior === 'auto' || !hasScrollTo || Math.abs(target - scroller.scrollTop) <= 1) {
+        syncWindowIfChanged(target);
+      }
+    },
+    syncScroll: (scrollTop: number) => {
+      syncWindowIfChanged(scrollTop);
+    },
+    setScrollActive: (isActive: boolean) => {
+      const wasActive = isScrollActiveRef.current;
+      isScrollActiveRef.current = isActive;
+      if (!wasActive && isActive) {
+        attachKeyboardRestore();
+        // Refresh scrollMargin once on scroll start while layout is clean so late notices or
+        // banners mounted above the board never leave scrollMargin stale.
+        const el = rowsRef.current;
+        const scroller = scrollerRef.current?.isConnected ? scrollerRef.current : findScrollContainer(el);
+        scrollerRef.current = scroller;
+        if (el && scroller) {
+          viewportHeightRef.current = readViewportHeight(scroller);
+          scrollMarginRef.current = measureScrollMargin(el, scroller, scrollMarginRef.current);
+        }
+      } else if (!isActive) {
+        if (wasActive && hasOutOfOrderSlotsRef.current) {
+          // Keep the Tab restore listener and `hasOutOfOrderSlotsRef` armed until the deferred
+          // transition actually commits visual DOM order in `useLayoutEffect`.
+          React.startTransition(() => setWindowTick((tick) => tick + 1));
+        } else if (!hasOutOfOrderSlotsRef.current) {
+          detachKeyboardRestore();
+        }
+      }
+    },
+    isNearBottom: (scrollTop: number, thresholdPx: number) => {
+      const totalHeight = countRef.current * rowHeightRef.current;
+      return scrollTop + viewportHeightRef.current >= scrollMarginRef.current + totalHeight - thresholdPx;
+    },
+  }), [attachKeyboardRestore, detachKeyboardRestore, rowsRef, syncWindowIfChanged]);
+
+  const getSlotRef = (slotId: number): React.RefCallback<HTMLDivElement> => {
+    let cb = slotRefCallbacksRef.current.get(slotId);
+    if (!cb) {
+      cb = (node: HTMLDivElement | null) => {
+        if (node) {
+          slotElementsRef.current.set(slotId, node);
+        } else {
+          slotElementsRef.current.delete(slotId);
+          slotRefCallbacksRef.current.delete(slotId);
+        }
+      };
+      slotRefCallbacksRef.current.set(slotId, cb);
+    }
+    return cb;
+  };
+
+  const pre = precomputedWindowRef.current;
+  const win = (
+    pre
+    && pre.count === entries.length
+    && pre.rowHeight === rowHeight
+    && pre.scrollTop === scrollTopRef.current
+    && pre.scrollMargin === scrollMarginRef.current
+    && pre.viewportHeight === viewportHeightRef.current
+  )
+    ? pre.win
+    : computeRankingVirtualWindow({
+        count: entries.length,
+        rowHeight,
+        scrollTop: scrollTopRef.current,
+        scrollMargin: scrollMarginRef.current,
+        viewportHeight: viewportHeightRef.current,
+        overscanRows: RANKING_VIRTUAL_OVERSCAN_ROWS,
+        strideRows: RANKING_VIRTUAL_STRIDE_ROWS,
+      });
+
+  const mountedCount = win.endIndex >= win.startIndex ? win.endIndex - win.startIndex + 1 : 0;
+  const pool = slotPoolRef.current;
+  const mountedIds = new Set<string>();
+  for (let i = 0; i < mountedCount; i += 1) {
+    mountedIds.add(entries[win.startIndex + i]!.client_id);
+  }
+  for (const [prevId, slotId] of pool.byItem) {
+    if (!mountedIds.has(prevId)) {
+      pool.byItem.delete(prevId);
+      pool.free.push(slotId);
+    }
+  }
+
+  // Assign recycled slots for the active window. While actively scrolling, emit slots in stable
+  // `slotId` order so React updates recycled rows in place without `insertBefore` DOM moves
+  // (which detach/reattach whole subtrees in Blink's layout tree). At rest (initial mount and
+  // once scroll settles), emit in visual top-to-bottom order for Tab and screen-reader order.
+  const assignments: Array<{ slotId: number; index: number; clientId: string; isSelf: boolean }> = new Array(mountedCount);
+  for (let i = 0; i < mountedCount; i += 1) {
+    const index = win.startIndex + i;
+    const entry = entries[index]!;
+    let slotId = pool.byItem.get(entry.client_id);
+    if (slotId === undefined) {
+      slotId = pool.free.length > 0 ? pool.free.pop()! : pool.nextId++;
+      pool.byItem.set(entry.client_id, slotId);
+    }
+    assignments[i] = {
+      slotId,
+      index,
+      clientId: entry.client_id,
+      isSelf: Boolean(myClientId && entry.client_id === myClientId),
+    };
+  }
+
+  let isVisualOrderMonotonic = true;
+  for (let i = 1; i < assignments.length; i += 1) {
+    if (assignments[i]!.slotId < assignments[i - 1]!.slotId) {
+      isVisualOrderMonotonic = false;
+      break;
+    }
+  }
+  const isOutOfOrder = isScrollActiveRef.current && !isVisualOrderMonotonic;
+  if (isOutOfOrder) {
+    assignments.sort((a, b) => a.slotId - b.slotId);
+  }
+
+  const renderedRows: React.ReactNode[] = new Array(mountedCount);
+  for (let i = 0; i < mountedCount; i += 1) {
+    const { slotId, index, isSelf } = assignments[i]!;
+    const entry = entries[index]!;
+    const prev = index > 0 ? entries[index - 1] : undefined;
+    const isAfterSelf = Boolean(myClientId && prev && prev.client_id === myClientId);
+    renderedRows[i] = (
+      <RankingRow
+        key={`slot-${slotId}`}
+        entry={entry}
+        board={board}
+        format={format}
+        ratioOf={ratioOf}
+        isSelf={isSelf}
+        youTag={youTag}
+        onOpenSeat={onOpenSeat}
+        rowRef={getSlotRef(slotId)}
+        topPx={index * rowHeight}
+        rowHeight={rowHeight}
+        isFirstVirtual={index === 0}
+        isAfterSelfVirtual={isAfterSelf}
+      />
+    );
+  }
+
+  // Commit window tracking refs and out-of-order state only after React commits this render,
+  // detach the Tab restore listener once visual DOM order is committed at rest, clear transient
+  // focus or locate-flash attributes if a DOM slot was recycled to another seat, and deliver any
+  // pending locateSelf flash once the self row mounts.
+  React.useLayoutEffect(() => {
+    countRef.current = entries.length;
+    rowHeightRef.current = rowHeight;
+    precomputedWindowRef.current = null;
+    bandRef.current = win.band;
+    renderedRangeRef.current = { start: win.startIndex, end: win.endIndex };
+    hasOutOfOrderSlotsRef.current = isOutOfOrder;
+    if (!isOutOfOrder && !isScrollActiveRef.current) {
+      detachKeyboardRestore();
+    }
+
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    for (let i = 0; i < assignments.length; i += 1) {
+      const { slotId, clientId, isSelf } = assignments[i]!;
+      const node = slotElementsRef.current.get(slotId);
+      if (!node) continue;
+      const prevClientId = slotAssignedClientRef.current.get(node);
+      if (prevClientId !== undefined && prevClientId !== clientId) {
+        if (activeEl && node.contains(activeEl)) {
+          (activeEl as HTMLElement).blur?.();
+        }
+        if (node.dataset.flash) delete node.dataset.flash;
+      }
+      slotAssignedClientRef.current.set(node, clientId);
+      if (isSelf) onSelfRowMounted?.(node);
+    }
+  });
+
+  // Measure initial scrollMargin & viewport height on mount / layout-mode switch, and watch only
+  // the scroll container's box via the shared ResizeObserver hub (never watching `rowsRef` or its
+  // parents whose height grows on every infinite-scroll page append). Declared after the commit
+  // ref sync above so `countRef` and `rowHeightRef` are always fresh before re-measuring.
   React.useLayoutEffect(() => {
     const el = rowsRef.current;
     const scroller = findScrollContainer(el);
     scrollerRef.current = scroller;
     if (!el || !scroller) return undefined;
-    const updateMargin = () => {
-      const next = Math.max(0, Math.round(el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop));
-      setScrollMargin((prev) => (prev === next ? prev : next));
-    };
-    updateMargin();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(updateMargin);
-    observer.observe(el);
-    if (el.parentElement) observer.observe(el.parentElement);
-    if (scroller !== document.documentElement && scroller !== document.body) {
-      observer.observe(scroller);
-      if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
+    refreshMarginAndViewport();
+
+    if (scroller === document.documentElement || scroller === document.body) {
+      const onResize = () => refreshMarginAndViewport();
+      window.addEventListener('resize', onResize, { passive: true });
+      return () => window.removeEventListener('resize', onResize);
     }
-    return () => observer.disconnect();
-  }, [rowsRef, entries.length, isPhone, isSearching]);
-
-  // Never let TanStack Virtual write scrollTop during passive mount/init — only our explicit
-  // imperative locateSelf() call may programmatically scroll the page container.
-  const allowProgrammaticScrollRef = React.useRef(false);
-  const scrollToFn = React.useCallback(
-    (offset: number, options: { adjustments?: number; behavior?: ScrollBehavior }, instance: { scrollElement: HTMLElement | null }) => {
-      if (!allowProgrammaticScrollRef.current) return;
-      const el = instance.scrollElement;
-      if (!el) return;
-      const target = offset + (options.adjustments ?? 0);
-      if (typeof el.scrollTo === 'function') {
-        el.scrollTo({ top: target, behavior: options.behavior });
-      } else {
-        el.scrollTop = target;
-      }
-    },
-    [],
-  );
-
-  const virtualizer = useVirtualizer({
-    count: entries.length,
-    getScrollElement,
-    estimateSize: () => rowHeight,
-    overscan: VIRTUAL_OVERSCAN,
-    scrollMargin,
-    initialRect: VIRTUAL_INITIAL_RECT,
-    // Preserve live scroll position if virtualization mounts while the container is already scrolled;
-    // TanStack Virtual defaults initialOffset to 0 and writes scrollTop = 0 on mount otherwise.
-    initialOffset: () => getScrollElement()?.scrollTop ?? 0,
-    scrollToFn,
-  });
-
-  // Invalidate cached item measurements when rowHeight changes across the 640px phone breakpoint
-  // so virtual row offsets and total height match the rendered row height without moving scrollTop.
-  const prevRowHeightRef = React.useRef(rowHeight);
-  React.useLayoutEffect(() => {
-    if (prevRowHeightRef.current !== rowHeight) {
-      prevRowHeightRef.current = rowHeight;
-      virtualizer.measure();
-    }
-  }, [rowHeight, virtualizer]);
-
-  React.useImperativeHandle(virtualRef, () => ({
-    scrollToIndex: (index: number, behavior: 'auto' | 'smooth') => {
-      allowProgrammaticScrollRef.current = true;
-      try {
-        virtualizer.scrollToIndex(index, { align: 'center', behavior });
-      } finally {
-        allowProgrammaticScrollRef.current = false;
-      }
-    },
-  }), [virtualizer]);
-
-  const virtualItems = virtualizer.getVirtualItems();
+    return sharedResizeObserverHub.observe(
+      scroller,
+      (size) => {
+        if (size.height > 0) viewportHeightRef.current = size.height;
+        const currentEl = rowsRef.current;
+        if (currentEl) {
+          scrollMarginRef.current = measureScrollMargin(currentEl, scroller, scrollMarginRef.current);
+        }
+        syncWindowIfChanged(scroller.scrollTop);
+      },
+      { freezeOnTransition: false, epsilonPx: 1 },
+    );
+  }, [isPhone, isSearching, refreshMarginAndViewport, rowsRef, syncWindowIfChanged]);
 
   return (
     <div
       ref={rowsRef}
       role="rowgroup"
       className={cn(styles['rows'], styles['rows-virtual'])}
-      style={{ height: `${virtualizer.getTotalSize()}px` }}
+      style={{ height: `${win.totalHeight}px` }}
     >
-      {virtualItems.map((vItem) => {
-        const entry = entries[vItem.index]!;
-        const isSelf = Boolean(myClientId && entry.client_id === myClientId);
-        const prev = vItem.index > 0 ? entries[vItem.index - 1] : undefined;
-        const isAfterSelf = Boolean(myClientId && prev && prev.client_id === myClientId);
-        return (
-          <RankingRow
-            key={entry.client_id}
-            entry={entry}
-            board={board}
-            format={format}
-            ratioOf={ratioOf}
-            isSelf={isSelf}
-            youTag={youTag}
-            onOpenSeat={onOpenSeat}
-            rowRef={isSelf ? onSelfRowRef : undefined}
-            isFirstVirtual={vItem.index === 0}
-            isAfterSelfVirtual={isAfterSelf}
-            style={{
-              height: `${rowHeight}px`,
-              transform: `translateY(${vItem.start - scrollMargin}px)`,
-            }}
-          />
-        );
-      })}
+      {renderedRows}
     </div>
   );
 };
@@ -468,47 +750,83 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
   const flashRafRef = React.useRef<number | undefined>(undefined);
   const pendingHighlightClientIdRef = React.useRef<string | null>(null);
   const requestMoreRef = React.useRef(requestMore);
+  const pagingStateRef = React.useRef({
+    hasMore,
+    isLoadingMore,
+    isLoadMoreError,
+    isRefreshing,
+  });
   React.useEffect(() => {
     requestMoreRef.current = requestMore;
-  }, [requestMore]);
+    pagingStateRef.current = { hasMore, isLoadingMore, isLoadMoreError, isRefreshing };
+  }, [hasMore, isLoadMoreError, isLoadingMore, isRefreshing, requestMore]);
 
-  // Suppress row hover repaints while actively scrolling without triggering React re-renders,
-  // and also check proximity to the bottom on scroll as a fallback alongside IntersectionObserver.
+  const hasVisibleEntries = visibleEntries.length > 0;
+
+  // Single passive, rAF-coalesced scroll driver:
+  // 1. Toggles `.is-scrolling` via a local boolean (never tearing down on page appends so hover
+  //    stays suppressed across infinite-scroll fetches and `findScrollContainer` runs once).
+  // 2. Advances the stride-quantized virtualizer window without `flushSync`.
+  // 3. Checks infinite-scroll bottom proximity from cached geometry with zero `getBoundingClientRect`
+  //    forced layouts inside scroll frames.
   React.useEffect(() => {
+    if (!hasVisibleEntries) return undefined;
     const rowsEl = rowsRef.current;
     const scroller = findScrollContainer(rowsEl);
     if (!rowsEl || !scroller) return undefined;
+
+    let isScrolling = false;
     let idleTimer: number | undefined;
+    let rafId = 0;
     const scrollingClass = styles['is-scrolling'];
-    const onScroll = () => {
-      if (!rowsEl.classList.contains(scrollingClass)) {
-        rowsEl.classList.add(scrollingClass);
-      }
-      if (idleTimer !== undefined) window.clearTimeout(idleTimer);
-      idleTimer = window.setTimeout(() => {
-        rowsEl.classList.remove(scrollingClass);
-        idleTimer = undefined;
-      }, SCROLL_IDLE_MS);
-      if (hasMore && !isLoadingMore && !isLoadMoreError && !isRefreshing) {
-        const sentinel = sentinelRef.current;
-        if (sentinel) {
-          const scrollerBottom = scroller === document.documentElement || scroller === document.body
-            ? window.innerHeight
-            : scroller.getBoundingClientRect().bottom;
-          const sentinelTop = sentinel.getBoundingClientRect().top;
-          if (sentinelTop - scrollerBottom <= INFINITE_SCROLL_THRESHOLD_PX) {
+
+    const onScrollFrame = () => {
+      rafId = 0;
+      const scrollTop = scroller.scrollTop;
+      const virt = virtualRef.current;
+      if (virt) virt.syncScroll(scrollTop);
+      const paging = pagingStateRef.current;
+      if (paging.hasMore && !paging.isLoadingMore && !paging.isLoadMoreError && !paging.isRefreshing) {
+        if (virt) {
+          if (virt.isNearBottom(scrollTop, INFINITE_SCROLL_THRESHOLD_PX)) {
+            requestMoreRef.current();
+          }
+        } else if (typeof IntersectionObserver === 'undefined') {
+          const viewportHeight = readViewportHeight(scroller);
+          if (scroller.scrollHeight - viewportHeight - scrollTop <= INFINITE_SCROLL_THRESHOLD_PX) {
             requestMoreRef.current();
           }
         }
       }
     };
+
+    const onScroll = () => {
+      if (!isScrolling) {
+        isScrolling = true;
+        virtualRef.current?.setScrollActive(true);
+        rowsEl.classList.add(scrollingClass);
+      }
+      if (idleTimer !== undefined) window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => {
+        isScrolling = false;
+        rowsEl.classList.remove(scrollingClass);
+        virtualRef.current?.setScrollActive(false);
+        idleTimer = undefined;
+      }, SCROLL_IDLE_MS);
+      if (rafId === 0) {
+        rafId = window.requestAnimationFrame(onScrollFrame);
+      }
+    };
+
     scroller.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       scroller.removeEventListener('scroll', onScroll);
       if (idleTimer !== undefined) window.clearTimeout(idleTimer);
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
       rowsEl.classList.remove(scrollingClass);
+      virtualRef.current?.setScrollActive(false);
     };
-  }, [hasMore, isLoadMoreError, isLoadingMore, isRefreshing, isVirtualized, totalCount]);
+  }, [hasVisibleEntries, isVirtualized]);
 
   // Infinite-scroll sentinel observer: triggers lazy loading as soon as the sentinel enters the
   // prefetch band below the scroll container's viewport, and re-subscribes once a refresh settles
@@ -555,9 +873,8 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
     }, FLASH_DURATION_MS);
   }, []);
 
-  const handleSelfRowRef = React.useCallback((node: HTMLDivElement | null) => {
-    if (!node || !myClientId) return;
-    if (pendingHighlightClientIdRef.current !== myClientId) return;
+  const handleSelfRowMounted = React.useCallback((node: HTMLDivElement) => {
+    if (!myClientId || pendingHighlightClientIdRef.current !== myClientId) return;
     pendingHighlightClientIdRef.current = null;
     applyFlashToRow(node, false, 'auto');
   }, [applyFlashToRow, myClientId]);
@@ -620,7 +937,7 @@ export const RankingBoardList: React.FC<RankingBoardListProps> = React.memo(({
             myClientId={myClientId}
             youTag={youTag}
             onOpenSeat={onOpenSeat}
-            onSelfRowRef={handleSelfRowRef}
+            onSelfRowMounted={handleSelfRowMounted}
             isPhone={isPhone}
             isSearching={isSearching}
             rowsRef={rowsRef}

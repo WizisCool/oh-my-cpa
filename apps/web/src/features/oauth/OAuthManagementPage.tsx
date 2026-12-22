@@ -1,6 +1,5 @@
 import type { OAuthRecoveryTarget } from '../../shared/types/oauth';
 import React from 'react';
-import { useBlocker } from 'react-router-dom';
 import { Select } from '@/shared/components/ui/select';
 import { Button } from '@/shared/components/ui/button';
 import { ButtonGroup } from '@/shared/components/ui/button-group';
@@ -62,10 +61,12 @@ import {
   consumeOneShotIntent,
   filterOAuthWorkspaceRecords,
   maskedCredentialLabel,
+  pageOfRecord,
   resolveAuthorizationProviderId,
   sortOAuthWorkspaceRecords,
   DEFAULT_OAUTH_SORT,
   workspaceProviderOptions,
+  withoutListFilters,
   type OAuthWorkspaceRecord,
 } from './oauthWorkspaceLogic';
 import { healthCounts, matchesHealthLens, providerSummaries } from './fleetPresentation';
@@ -77,9 +78,11 @@ import { credentialFacts, credentialNoticeIds, noticeNames, type CredentialActio
 import styles from './OAuthManagementPage.module.css';
 import { CredentialMark } from '../../shared/components/LobeIcon';
 import { PageHeader } from '../../shared/components/common/PageHeader';
-import { LoadFailure, Notice, useConfirmModal, useToast } from '../../shared/components/feedback';
+import { LoadFailure, Notice, useToast } from '../../shared/components/feedback';
 import { EmptyState } from '../../shared/components/common/EmptyState';
 import { ActionMenu } from '../../shared/components/common/ActionMenu';
+import { DepartureGuard } from '../../shared/components/common/DepartureGuard';
+import { recordPager } from '../../shared/components/common/DrawerPager';
 import { Pager } from '../../shared/components/common/Pager';
 import { DeferredMount } from '../../shared/components/common/DeferredMount';
 import { createRouteLoader } from '../../shared/utils/routeLoader';
@@ -121,7 +124,6 @@ interface SelectedIdentity {
 
 export const OAuthManagementPage: React.FC = () => {
   const t = useT();
-  const modal = useConfirmModal();
   const toast = useToast();
   const queryClient = useQueryClient();
   const visibleNow = useVisibleNow();
@@ -161,6 +163,7 @@ export const OAuthManagementPage: React.FC = () => {
   const pluginsQuery = useQuery({
     queryKey: ['management-plugins'],
     queryFn: api.getPlugins,
+    subscribed: isPollingActive,
     staleTime: 30_000,
   });
   // Which plugin published a sign-in is a store fact, so the login cards read the same
@@ -571,6 +574,47 @@ export const OAuthManagementPage: React.FC = () => {
     setSelectedIdentity({ key: record.key, name: record.fileName, authIndex: record.authIndex });
   };
 
+  // The drawer pages through everything the filters let through, in the order on screen, and the list
+  // behind it follows to the page the record is on.
+  const credentialPager = recordPager(visibleRecords.map((record) => record.key), selectedRecord?.key, (key) => {
+    const record = visibleRecords.find((entry) => entry.key === key);
+    if (!record) return;
+    setSelectedIdentity({ key: record.key, name: record.fileName, authIndex: record.authIndex });
+    const target = pageOfRecord(visibleRecords, key, pageSize);
+    if (target !== page) setSearch({ page: target === 1 ? null : target }, { replace: true });
+  });
+  const requestedCredential = searchParams.get('credential');
+  React.useEffect(() => {
+    if (!requestedCredential || !isRouteActive) return;
+    let record: OAuthWorkspaceRecord | undefined;
+    // An address still being looked up gives way to what was opened meanwhile, and to its draft.
+    if (!hasActiveOverlay) {
+      // The saved view decides which page the credential is on.
+      if (!filesQuery.data || !isViewLoaded) return;
+      record = records.find((entry) => entry.authIndex === requestedCredential && entry.hasUniqueAuthIndex);
+      // The palette may know a credential this list is only now reading.
+      if (!record && filesQuery.isFetching) return;
+      // A search typed just before would otherwise land after it and hide the credential again.
+      setResetSearchToken((value) => value + 1);
+    }
+    if (record && visibleRecords.length < records.length && !visibleRecords.includes(record)) {
+      // Hidden by a filter, it would open over a list it is not in. The filters open for this visit;
+      // the saved view keeps them.
+      setSearchParams(withoutListFilters(searchParams), { replace: true });
+      return;
+    }
+    const next = consumeOneShotIntent(searchParams);
+    if (record) {
+      const target = pageOfRecord(visibleRecords, record.key, pageSize);
+      if (target > 1) next.set('page', String(target));
+      else next.delete('page');
+    }
+    setSearchParams(next, { replace: true });
+    if (!record) return;
+    setDrawerSection('overview');
+    setSelectedIdentity({ key: record.key, name: record.fileName, authIndex: record.authIndex });
+  }, [filesQuery.data, filesQuery.isFetching, hasActiveOverlay, isRouteActive, isViewLoaded, pageSize, records, requestedCredential, searchParams, setSearchParams, visibleRecords]);
+
   const openConnectForRecord = (record: OAuthWorkspaceRecord) => {
     const providerId = record.authorizationProviderId;
     if (!providerId || choices.find((choice) => choice.id === providerId)?.pluginPageRoute) {
@@ -629,8 +673,7 @@ export const OAuthManagementPage: React.FC = () => {
         isCustomOrder ? credentialOrder.value : undefined,
         sectionOrder.ordered,
       );
-      const index = providerRecords.findIndex((record) => record.key === recordKey);
-      const targetPage = index >= 0 ? Math.floor(index / pageSize) + 1 : 1;
+      const targetPage = pageOfRecord(providerRecords, recordKey, pageSize);
       setResetSearchToken((value) => value + 1);
       setSearch({
         provider: displayProvider,
@@ -1079,10 +1122,11 @@ export const OAuthManagementPage: React.FC = () => {
       )}
 
       {isRouteActive && (hasPendingAuthorization || isBlockingDeparture) && (
-        <OAuthDepartureBlocker
+        <DepartureGuard
           when={hasPendingAuthorization}
-          modal={modal}
-          t={t}
+          title={t('omc.leave_active_auth_title')}
+          description={t('omc.leave_active_auth_desc')}
+          confirmLabel={t('omc.leave_anyway')}
           onBlockedChange={setIsBlockingDeparture}
         />
       )}
@@ -1124,6 +1168,8 @@ export const OAuthManagementPage: React.FC = () => {
           <DeferredMount isActive={Boolean(selectedRecord)}>
             <AuthFileDetailDrawer
               file={selectedRecord?.file ?? null}
+              pager={credentialPager}
+              record={selectedRecord?.key}
               open={Boolean(selectedRecord)}
               onClose={() => setSelectedIdentity(undefined)}
               onSaved={() => {
@@ -1190,41 +1236,3 @@ export const OAuthManagementPage: React.FC = () => {
     </div>
   );
 };
-
-function OAuthDepartureBlocker({
-  when,
-  modal,
-  t,
-  onBlockedChange,
-}: {
-  when: boolean;
-  modal: ReturnType<typeof useConfirmModal>;
-  t: ReturnType<typeof useT>;
-  onBlockedChange: (blocked: boolean) => void;
-}) {
-  const dismissedRef = React.useRef(false);
-  const routeBlocker = useBlocker(({ currentLocation, nextLocation }) => (
-    when && !dismissedRef.current && currentLocation.pathname !== nextLocation.pathname
-  ));
-  const isBlocked = routeBlocker.state === 'blocked';
-  React.useEffect(() => {
-    onBlockedChange(isBlocked);
-    return () => onBlockedChange(false);
-  }, [isBlocked, onBlockedChange]);
-  React.useEffect(() => {
-    if (routeBlocker.state !== 'blocked') return;
-    const confirmation = modal.confirm({
-      title: t('omc.leave_active_auth_title'),
-      content: t('omc.leave_active_auth_desc'),
-      okText: t('omc.leave_anyway'),
-      cancelText: t('common.cancel'),
-      onOk: () => {
-        dismissedRef.current = true;
-        routeBlocker.proceed();
-      },
-      onCancel: () => routeBlocker.reset(),
-    });
-    return () => confirmation.destroy();
-  }, [modal, routeBlocker, t]);
-  return null;
-}

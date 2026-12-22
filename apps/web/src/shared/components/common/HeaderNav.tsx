@@ -23,6 +23,8 @@ const STAR_COUNT_STALE_MS = 60 * 60 * 1000;
 const loadDemoSandbox = () => import('../../../features/demo/sandbox');
 
 interface HeaderNavProps {
+  /** The way into the command palette, first in the row. */
+  launcher?: React.ReactNode;
   isDiscovering?: boolean;
   onDiscover?: () => void;
   onLogout?: () => void;
@@ -58,6 +60,7 @@ interface HeaderNavProps {
  * desktop and authentication-gate controls aligned with those same stored values.
  */
 export const HeaderNav: React.FC<HeaderNavProps> = ({
+  launcher,
   isDiscovering = false,
   onDiscover,
   onLogout,
@@ -135,6 +138,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             <span className="demo-chip" role="note" data-testid="demo-sandbox-badge"><span className="glyph-label is-clipped">{demoBadgeLabel}</span></span>
           </Tooltip>
         )}
+        {launcher}
         <Button variant="ghost" icon={<ReloadOutlined />} loading={isDiscovering} onClick={onDiscover} aria-label={t('header.refresh_all')} />
         <ActionMenu label={t('header.tools')}>
           {isDemo && demoChangeCount > 0 && (
@@ -167,6 +171,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
 
   return (
     <div className="app-header-actions">
+      {launcher}
       {isDemo && (
         <>
           <Tooltip title={t('demo.badge_tooltip')}>

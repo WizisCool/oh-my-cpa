@@ -2518,3 +2518,108 @@ func TestMigration075BackfillsPeakTPSMilliAndClearsStaleLocalGrain(t *testing.T)
 		t.Fatalf("rebuilt usage_facts_local_daily.peak_tps_milli = %d (err=%v), want 500000", localPeak, err)
 	}
 }
+
+func TestMigration082UsageEventsAccountID(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cipher, err := crypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := t.TempDir()
+	db, err := Open(ctx, filepath.Join(directory, "account-id-upgrade.db"), withMigrationsUntil(81),
+		WithMigrationBackup(cipher, filepath.Join(directory, "backups"), 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	if _, err := db.SQL.ExecContext(ctx, `INSERT INTO cpa_instances
+		(id, name, base_url, usage_addr, management_key_ciphertext, management_key_nonce, created_at, updated_at)
+		VALUES ('default', 'Default', 'http://127.0.0.1:8317', '', x'00', x'00', 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	nowMS := time.Now().UTC().UnixMilli()
+	if _, err := db.SQL.ExecContext(ctx, `INSERT INTO usage_events
+		(instance_id, event_key, api_group_key, request_id, provider, model, auth_index, timestamp_ms, created_at_ms)
+		VALUES ('default', 'legacy-ev', '', 'req-legacy', 'codex', 'gpt-5', 'idx-1', ?, ?)`,
+		nowMS-2000, nowMS-2000); err != nil {
+		t.Fatal(err)
+	}
+
+	db.migrateUntil = 0
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate(081->082) failed: %v", err)
+	}
+	repo := New(db)
+
+	// Historical pre-082 row defaults cleanly to empty account_id.
+	legacyPage, err := repo.ListUsageEvents(ctx, UsageEventFilter{InstanceID: "default", Limit: 10})
+	if err != nil || len(legacyPage.Items) != 1 || legacyPage.Items[0].AccountID != "" {
+		t.Fatalf("legacy row after 082 = %+v (err=%v)", legacyPage.Items, err)
+	}
+
+	// Inserting a v8.1.34+ row persists account_id across Get, List filter, Search, and Facets.
+	newID, err := repo.InsertUsageEvents(ctx, []usage.Event{{
+		InstanceID:  "default",
+		EventKey:    "acct-ev",
+		RequestID:   "req-acct",
+		Provider:    "codex",
+		Model:       "gpt-5",
+		AuthIndex:   "idx-1",
+		AccountID:   "team-billing",
+		TimestampMS: nowMS - 1000,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := repo.GetUsageEvent(ctx, newID)
+	if err != nil || detail.AccountID != "team-billing" {
+		t.Fatalf("GetUsageEvent = %+v (err=%v)", detail, err)
+	}
+
+	// Verify page cache distinguishes unfiltered and account_id-filtered queries.
+	allPage, err := repo.ListUsageEvents(ctx, UsageEventFilter{InstanceID: "default", FromMS: nowMS - 60_000, ToMS: nowMS + 60_000, Limit: 10})
+	if err != nil || len(allPage.Items) != 2 {
+		t.Fatalf("unfiltered page = %+v (err=%v)", allPage.Items, err)
+	}
+	filteredPage, err := repo.ListUsageEvents(ctx, UsageEventFilter{InstanceID: "default", FromMS: nowMS - 60_000, ToMS: nowMS + 60_000, AccountIDs: []string{"team-billing"}, Limit: 10})
+	if err != nil || len(filteredPage.Items) != 1 || filteredPage.Items[0].RequestID != "req-acct" {
+		t.Fatalf("filtered page = %+v (err=%v)", filteredPage.Items, err)
+	}
+	searchPage, err := repo.ListUsageEvents(ctx, UsageEventFilter{InstanceID: "default", FromMS: nowMS - 60_000, ToMS: nowMS + 60_000, Search: "billing", Limit: 10})
+	if err != nil || len(searchPage.Items) != 1 || searchPage.Items[0].RequestID != "req-acct" {
+		t.Fatalf("search page = %+v (err=%v)", searchPage.Items, err)
+	}
+	facets, err := repo.GetUsageFacets(ctx, "default", nowMS-60_000, nowMS+60_000)
+	if err != nil || len(facets.AccountIDs) != 1 || facets.AccountIDs[0].Value != "team-billing" || facets.AccountIDs[0].Requests != 1 {
+		t.Fatalf("AccountIDs facet = %+v (err=%v)", facets.AccountIDs, err)
+	}
+
+	// Verify normal inbox -> decode -> CommitUsageDecoded ingestion also persists account_id.
+	raw := `{"request_id":"req-inbox-acct","provider":"claude","model":"claude-sonnet-4-5","auth_index":"idx-2","account_id":"  team-ingest  ","tokens":{"total_tokens":42}}`
+	if _, err := repo.AppendUsageInbox(ctx, "default", "http_pull", []string{raw}, time.UnixMilli(nowMS)); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err := repo.ClaimUsageInboxBatch(ctx, 1)
+	if err != nil || len(inbox) != 1 {
+		t.Fatalf("ClaimUsageInboxBatch = %+v (err=%v)", inbox, err)
+	}
+	decodedEvent, err := usage.DecodeEvent(inbox[0].RawMessage, "default", time.UnixMilli(nowMS))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CommitUsageDecoded(ctx, []UsageDecoded{{InboxID: inbox[0].ID, Event: decodedEvent}}); err != nil {
+		t.Fatalf("CommitUsageDecoded failed: %v", err)
+	}
+	ingestPage, err := repo.ListUsageEvents(ctx, UsageEventFilter{
+		InstanceID: "default",
+		FromMS:     nowMS - 60_000,
+		ToMS:       nowMS + 60_000,
+		AccountIDs: []string{"team-ingest"},
+		Limit:      10,
+	})
+	if err != nil || len(ingestPage.Items) != 1 || ingestPage.Items[0].RequestID != "req-inbox-acct" || ingestPage.Items[0].AccountID != "team-ingest" {
+		t.Fatalf("CommitUsageDecoded account_id page = %+v (err=%v)", ingestPage.Items, err)
+	}
+}

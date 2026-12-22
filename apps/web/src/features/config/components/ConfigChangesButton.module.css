@@ -1,0 +1,57 @@
+.trigger { margin-inline-start: -4px; padding-inline: 8px; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+.panel { width: min(440px, calc(100vw - 32px)); padding: 4px; }
+
+.list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(420px, 52dvh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+/* The row is a menu row that also holds an undo, so the wash covers both and the undo stays put. */
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline-end: 4px;
+  border-radius: var(--radius-md);
+}
+.row:hover,
+.row:focus-within { background: var(--hover); }
+
+.open {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 8px 8px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.open:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+
+.name { overflow: hidden; font-size: var(--text-body); text-overflow: ellipsis; white-space: nowrap; }
+
+.values {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.before,
+.after { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.before { flex: 0 1 auto; }
+.after { flex: 0 1 auto; color: var(--fg-2); }
+.arrow { flex: none; font-size: var(--text-caption); }

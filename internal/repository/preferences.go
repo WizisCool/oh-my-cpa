@@ -38,9 +38,15 @@ const (
 	// SQLite whenever a provider create, resize, move, or delete changes positional provider
 	// IDs, so stale positional preference PUTs can be rejected under the provider write gate.
 	PreferenceProviderLayoutRevision = "omc_provider_layout_revision"
-	PreferenceUsageEventsView        = "usage_events_view"
-	PreferenceUsageEventsColumns     = "usage_events_columns"
-	PreferenceOAuthManagementView    = "oauth_management_view_v1"
+	// PreferenceSharedProviderAuthIndexes remembers native CPA runtime auth_index values
+	// observed shared across multiple visible siblings in a family. Once an auth_index has
+	// been shared, raw expected_auth_index alone cannot disambiguate a surviving sibling
+	// after another sibling is deleted or moved, even across a restart. Never on the
+	// preferences API's allowlist.
+	PreferenceSharedProviderAuthIndexes = "omc_shared_provider_auth_indexes"
+	PreferenceUsageEventsView           = "usage_events_view"
+	PreferenceUsageEventsColumns        = "usage_events_columns"
+	PreferenceOAuthManagementView       = "oauth_management_view_v1"
 
 	// PreferenceProviderOrder is the API Connections list's display order: each provider's positional
 	// id mapped to a rank, as a decimal string so it shares the names', websites' and icons' shape

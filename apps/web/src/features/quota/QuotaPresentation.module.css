@@ -1,4 +1,5 @@
 .meta-row {
+  margin-inline-end: auto;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -80,6 +81,8 @@
   flex: 1;
   min-width: 0;
 }
+
+.quota-title { flex: none; color: var(--fg); font-size: var(--text-body); font-weight: 600; }
 
 .quota-status-row {
   display: flex;

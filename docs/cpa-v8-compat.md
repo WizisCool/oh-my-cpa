@@ -224,9 +224,49 @@ accepted CPA write (`500 provider_commit_partial`), the intent remains durable a
 restarts, blocks conflicting positional writes on affected families (`503
 provider_metadata_unverified`), and reconciles automatically once CPA's v8
 configuration view confirms the new layout; uncommitted prepared intents stay pending while
-their `If-Match` patch could still land and are discarded only once CPA's config
-revision moves on or the write can no longer land. Client access keys and upstream
-provider keys occupy different configuration trees.
+their `If-Match` patch could still land and are discarded automatically only once the
+in-flight window (or post-restart grace window measured from process startup) elapses with
+the source still unchanged (and, for uncommitted deletes, still sitting at its recorded
+index with an unshrunk family count). An uncommitted delete
+whose exact source disappeared stays pending whenever the source was a same-key, keyless,
+shared-auth-index, or same-name/same-endpoint compatibility sibling, whenever the family
+did not shrink, or whenever preceding prefix entries shifted, rather than guessing from
+post-hoc layout. Operators can inspect any blocked intent via
+`GET /api/v1/management/providers/pending-remaps` (which reports secret-free diagnostics,
+`manual_resolution_ready`, live CPA family count, strong `config_version`, `source_present`,
+`prefix_matches`, `next_matches`, and ordered group-identity-bound `live_membership_tokens`)
+and resolve it explicitly under the provider write gate and audit trail via
+`POST /api/v1/management/providers/pending-remaps/{id}/resolve` using `action: "reconcile"`,
+`"apply_shift"`, or `"discard"`. `"discard"` refuses uncommitted intents while the local
+waiting window has not elapsed or while CPA's live strong `config_version` still equals the
+intent's `BaseConfigVersion` `If-Match` precondition (`409 provider_metadata_unverified`),
+and both `"apply_shift"` and `"discard"` require confirming the inspected layout with
+`expected_membership_tokens` (or `expected_config_version` when the family is empty or
+holds indistinguishable siblings) so stale or reordered operator decisions fail with `409
+provider_stale_identity`. For delete remaps, `"apply_shift"` requires a CPA-acknowledged
+(`committed: true`) delete — refusing unacknowledged (`committed: false`) deletes with
+`409 provider_metadata_unverified` because a live CPA snapshot cannot prove whether OMC's
+delete or an external sibling removal/edit occurred — and additionally verifies that CPA no
+longer holds the source group, that all recorded preceding positions still match
+(`prefix_matches: true`), and that the entire surviving suffix whose overlays will shift
+still matches in order (or that a tail delete shrunk the family to the recorded index,
+`next_matches: true`). If a delete is unacknowledged or if preceding positions or any
+shifting survivor changed, use `"discard"` once `manual_resolution_ready: true` to clear
+the blocked intent without shifting overlays, and then inspect and re-save affected
+provider overlays (names, websites, icons, test models, and balance keys/pins) through
+the ordinary provider management endpoints while keeping concurrent edits paused. Both
+automatic reconciliation (`reconcile`) and `"apply_shift"` likewise hold pre-upgrade delete
+intents created before full prefix/suffix tracking whenever preceding positions
+(`expected_index > 0`) or multiple surviving positions beyond the single immediate
+successor cannot be proven; use `"discard"` to unblock the family and then inspect and
+re-save any affected provider overlays. Verified overlay
+shifts and intent removals commit atomically in SQLite. Because `providerWrites` serializes
+OMC's own writers and cannot lock independent external CPA clients, operators should avoid
+concurrent direct CPA edits to the affected family while inspecting and resolving a pending
+remap. Before downgrading OMC to an older release that predates keyless readback support,
+inspect `GET /api/v1/management/providers/pending-remaps` and drain all pending remaps on
+the current version first. Client access keys and upstream provider keys occupy different
+configuration trees.
 
 API-key connection reuse is credential-scoped, not a global or OAuth policy.
 The API Connections editor keeps the group's connection-pool default separate from

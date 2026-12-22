@@ -145,7 +145,7 @@ function SentImageGallery({ images }: { images: readonly string[] }) {
             <>
               <button
                 type="button"
-                aria-label={t('events.prev_item')}
+                aria-label={t('common.record_previous')}
                 onClick={() => setActiveIndex((activeIndex - 1 + count) % count)}
                 className="absolute start-3 inline-flex size-9 items-center justify-center rounded-md border-0 bg-elevated/90 text-foreground shadow-float hover:bg-elevated focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
               >
@@ -153,7 +153,7 @@ function SentImageGallery({ images }: { images: readonly string[] }) {
               </button>
               <button
                 type="button"
-                aria-label={t('events.next_item')}
+                aria-label={t('common.record_next')}
                 onClick={() => setActiveIndex((activeIndex + 1) % count)}
                 className="absolute end-3 inline-flex size-9 items-center justify-center rounded-md border-0 bg-elevated/90 text-foreground shadow-float hover:bg-elevated focus-visible:outline-none focus-visible:shadow-focus cursor-pointer"
               >

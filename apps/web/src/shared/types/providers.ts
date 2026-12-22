@@ -62,6 +62,7 @@ export interface ProviderKeyEntry {
   disable_image_generation?: DisableImageGenerationOverride;
   index: number;
   api_key: string;
+  account_id?: string;
   proxy_url?: string;
   weight?: number;
 }
@@ -171,6 +172,10 @@ export interface ProviderItem {
   upstream_name?: string;
   protocol: string;
   base_url?: string;
+  /** Provider-level default `account-id` on `openai-compatibility` connections. */
+  account_id?: string;
+  /** Distinct non-empty effective `account-id` values configured across this connection's keys. */
+  key_account_ids?: string[];
   /** The provider's own homepage. Oh My CPA management metadata rather than a CPA
    *  field, so it is stored beside the display name and always an absolute
    *  http/https URL or absent. */
@@ -208,6 +213,7 @@ export interface SaveProviderKeyItem {
   /** Codex-only: omit to keep, `'inherit'` to inherit group, or an explicit mode. */
   disable_image_generation?: DisableImageGenerationOverride;
   api_key?: string;
+  account_id?: string;
   proxy_url?: string;
   source_index?: number;
   weight?: number;
@@ -229,6 +235,8 @@ export interface SaveProviderPayload {
   expected_auth_indexes?: string[];
   expected_name?: string;
   name: string;
+  /** Provider-level default `account-id` for `openai-compatibility`; empty clears it. */
+  account_id?: string;
   base_url?: string;
   prefix?: string;
   priority?: number;

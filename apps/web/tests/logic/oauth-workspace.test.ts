@@ -34,6 +34,8 @@ import {
   buildOAuthWorkspaceProjection,
   buildQuotaRefreshTargets,
   consumeOneShotIntent,
+  pageOfRecord,
+  withoutListFilters,
   DEFAULT_OAUTH_MANAGEMENT_VIEW,
   filterOAuthWorkspaceRecords,
   legacyOAuthManagementRedirect,
@@ -611,6 +613,16 @@ test('query parsing clamps unknown state and keeps one-shot OAuth intent separat
   assert.equal(durable.has('action'), false);
   assert.equal(durable.has('connect_provider'), false);
   assert.equal(durable.has('focus'), false);
+});
+
+test('a credential opened by address brings the list to its page', () => {
+  const records = ['a', 'b', 'c', 'd', 'e'].map((key) => ({ key }));
+  assert.deepEqual(['a', 'b', 'c', 'e', 'missing'].map((key) => pageOfRecord(records, key, 2)), [1, 1, 2, 3, 1]);
+  // Where a filter hides it, every credential is listed; `all` stays in the address, over the saved view.
+  assert.equal(
+    withoutListFilters(new URLSearchParams('credential=auth-7&provider=codex&notice=expired&layout=cards')).toString(),
+    'credential=auth-7&provider=all&layout=cards&status=all&quota=all',
+  );
 });
 
 test('legacy redirects preserve only documented navigation intent', () => {

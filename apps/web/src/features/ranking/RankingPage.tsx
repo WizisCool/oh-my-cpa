@@ -28,6 +28,7 @@ import {
 import { useDocumentTitle } from '../../shared/hooks/useDocumentTitle';
 import { useVisibleNow } from '../../shared/hooks/useVisibleNow';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
+import { useIsRoutePollingActive } from '../../shared/performance/routeContract';
 import { useI18n } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n/catalog';
 import { isDemoMode } from '../../shared/types/demoMode';
@@ -85,6 +86,7 @@ import styles from './RankingPage.module.css';
 const DEFAULT_BOARD: RankingPrimaryBoard = 'usage';
 
 const EMPTY_FAILED_BOARDS: ReadonlySet<RankingBoard> = new Set();
+const EMPTY_ENTRIES: readonly RankingLeaderboardEntry[] = [];
 
 const PERIOD_LABEL_KEYS: Record<RankingPeriod, MessageKey> = {
   today: 'ranking.periods.today',
@@ -254,10 +256,12 @@ export const RankingPage: React.FC = () => {
   }, [board, openSpecialty, period, setParam]);
   const handleCloseSpecialty = React.useCallback(() => setParam('specialty', null, null), [setParam]);
 
+  const isPollingActive = useIsRoutePollingActive();
   const statusQuery = useQuery({
     queryKey: QUERY_KEYS.rankingStatus,
-    queryFn: () => api.getRankingStatus(),
+    queryFn: ({ signal }) => api.getRankingStatus(signal),
     staleTime: STATUS_STALE_TIME,
+    subscribed: isPollingActive,
   });
 
   const isSeatOpen = openSeat !== null;
@@ -269,10 +273,11 @@ export const RankingPage: React.FC = () => {
   const primaryPagesQuery = useInfiniteQuery({
     queryKey: QUERY_KEYS.rankingLeaderboardPages(board, period),
     initialPageParam: 0,
-    queryFn: ({ pageParam }) => api.getRankingLeaderboard(board, period, false, RANKING_PAGE_SIZE, pageParam),
+    queryFn: ({ pageParam, signal }) => api.getRankingLeaderboard(board, period, false, RANKING_PAGE_SIZE, pageParam, signal),
     getNextPageParam: (lastPage, allPages, lastPageParam) =>
       nextRankingPageOffset(lastPage, allPages, lastPageParam, RANKING_PAGE_SIZE),
     staleTime: LEADERBOARD_STALE_TIME,
+    subscribed: isPollingActive,
   });
   const {
     hasNextPage: hasMorePrimaryPages,
@@ -291,10 +296,11 @@ export const RankingPage: React.FC = () => {
   const boardQueries = useQueries({
     queries: RANKING_BOARDS.map((item) => ({
       queryKey: QUERY_KEYS.rankingLeaderboard(item, period),
-      queryFn: () => api.getRankingLeaderboard(item, period, false),
+      queryFn: ({ signal }) => api.getRankingLeaderboard(item, period, false, undefined, undefined, signal),
       staleTime: LEADERBOARD_STALE_TIME,
       enabled: isSeatOpen || (item === board && isFullBoardNeeded),
     })),
+    subscribed: isPollingActive,
   });
   const [usageQuery, costQuery, cacheQuery, successQuery, ttftQuery] = boardQueries;
   const fullLeaderboardQuery = board === 'cost' ? costQuery : usageQuery;
@@ -304,9 +310,10 @@ export const RankingPage: React.FC = () => {
   const specialtySummaryQueries = useQueries({
     queries: RANKING_SPECIALTY_BOARDS.map((item) => ({
       queryKey: QUERY_KEYS.rankingLeaderboardSummary(item, period),
-      queryFn: () => api.getRankingLeaderboard(item, period, false, SPECIALTY_CARD_LIMIT),
+      queryFn: ({ signal }) => api.getRankingLeaderboard(item, period, false, SPECIALTY_CARD_LIMIT, undefined, signal),
       staleTime: LEADERBOARD_STALE_TIME,
     })),
+    subscribed: isPollingActive,
   });
   const [cacheSummaryQuery, successSummaryQuery, ttftSummaryQuery] = specialtySummaryQueries;
 
@@ -475,7 +482,22 @@ export const RankingPage: React.FC = () => {
   const isReadOnly = isDemo || Boolean(status?.is_demo);
   const myClientId = leaderboard?.my_client_id || status?.client_id;
   const myEntry = leaderboard?.my_entry ?? null;
+  const myNeighbor = leaderboard?.my_neighbor ?? null;
   const allEntries = React.useMemo(() => leaderboard?.entries ?? [], [leaderboard?.entries]);
+  // Stabilize the top-3 podium reference across infinite-scroll page appends so loading ranks 51+
+  // never re-renders `RankingPodium`.
+  const podiumFirst = allEntries[0];
+  const podiumSecond = allEntries[1];
+  const podiumThird = allEntries[2];
+  const podiumEntries = React.useMemo<readonly RankingLeaderboardEntry[]>(() => {
+    if (!podiumFirst) return EMPTY_ENTRIES;
+    if (!podiumSecond) return [podiumFirst];
+    if (!podiumThird) return [podiumFirst, podiumSecond];
+    return [podiumFirst, podiumSecond, podiumThird];
+  }, [podiumFirst, podiumSecond, podiumThird]);
+  // When the server already provides `my_neighbor`, keep `RankingMyStanding`'s `entries` prop
+  // stably empty so appending pages 2..N never triggers redundant gap scans or banner re-renders.
+  const myStandingEntries = myNeighbor ? EMPTY_ENTRIES : allEntries;
   const trimmedSearch = deferredSearch.trim();
   const isSearching = trimmedSearch !== '';
   const filteredEntries = React.useMemo(
@@ -913,15 +935,15 @@ export const RankingPage: React.FC = () => {
                 podium and the list on a narrow one, so they never push the list below its fold. */}
             <div className={styles['board-main']}>
               {!isSearching && (
-                <RankingPodium board={board} entries={allEntries} myClientId={myClientId} onOpenSeat={openHeadlineSeat} />
+                <RankingPodium board={board} entries={podiumEntries} myClientId={myClientId} onOpenSeat={openHeadlineSeat} />
               )}
               {!isSearching && myEntry && (
                 <RankingMyStanding
                   board={board}
-                  entries={allEntries}
+                  entries={myStandingEntries}
                   totalEntries={leaderboard.total_entries}
                   entry={myEntry}
-                  neighbor={leaderboard.my_neighbor}
+                  neighbor={myNeighbor}
                   onLocate={locateMyRow}
                 />
               )}

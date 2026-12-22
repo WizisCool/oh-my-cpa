@@ -185,6 +185,7 @@ type ConfigAPIKey struct {
 	OpenAPILocation string            `json:"openapi-location,omitempty"`
 	APIKey          string            `json:"api-key"`
 	AuthIndex       string            `json:"auth-index,omitempty"`
+	AccountID       string            `json:"account-id,omitempty"`
 	BaseURL         string            `json:"base-url,omitempty"`
 	ProxyURL        string            `json:"proxy-url,omitempty"`
 	Headers         map[string]string `json:"headers,omitempty"`

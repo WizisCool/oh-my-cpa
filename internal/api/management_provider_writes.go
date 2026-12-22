@@ -133,6 +133,11 @@ func (g *providerWriteGate) tryAcquire() bool {
 	}
 }
 
+// isBusy reports whether a configuration write currently holds the gate.
+func (g *providerWriteGate) isBusy() bool {
+	return g != nil && len(g.permits) > 0
+}
+
 // release exits the write window. It is safe to call only after a successful
 // acquire or tryAcquire.
 func (g *providerWriteGate) release() {
@@ -263,6 +268,9 @@ func gatedProviderListWrite[T any](
 	}
 	if err := h.reconcilePendingConnectionRemapsLocked(ctx, families...); err != nil {
 		return err
+	}
+	if err := h.ensureSharedProviderAuthIndexesLoaded(); err != nil {
+		return newProviderWriteError(http.StatusInternalServerError, "failed to load shared provider auth index tracking")
 	}
 
 	if check, ok := ctx.Value(providerPreconditionKey{}).(func(context.Context) error); ok {

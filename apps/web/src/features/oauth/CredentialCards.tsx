@@ -8,6 +8,7 @@ import { isRecordBodyClick } from '../../shared/components/common/recordClick';
 import { useT, type TFunc } from '../../shared/i18n';
 import { FilterTransition, useFilterItemMotion } from '../../shared/motion/filter';
 import type { PluginOAuthLogos } from '../../shared/types/pluginOAuthProviders';
+import { recordProps } from '../../shared/keyboard/useRecordKeys';
 import { rowClickIntent } from '../../shared/types/rowSelection';
 import type { QuotaCapacityOwner } from '../quota/QuotaCapacityButton';
 import { quotaSubscriptionPeriodKey } from '../quota/quotaCapacity';
@@ -114,6 +115,8 @@ function CredentialCard({ record, providerName, isSelected, isSelecting, nowMS, 
         else if (record.canSelectForFileBatch && !facts.isBusy) actions.onPick(record, intent === 'range');
       }}
       data-rename-host
+      {...recordProps(record.key, () => actions.onOpen(record, 'overview'))}
+      aria-label={maskedCredentialLabel(record)}
       data-testid="oauth-credential-record"
       data-identity={record.key}
       data-file-name={file.name}
@@ -121,8 +124,8 @@ function CredentialCard({ record, providerName, isSelected, isSelecting, nowMS, 
       data-quota-focus-anchor={record.quota ? record.authIndex : undefined}
       mark={(
         // A choice draws the checkbox where the mark stands, so starting one moves nothing.
-        <span className={styles.mark}>
-          <BrandTile size={36} aria-hidden="true">
+        <span className={styles.mark} data-selecting={isSelecting ? 'true' : undefined}>
+          <BrandTile size={36} className={styles['mark-tile']} aria-hidden="true">
             <CredentialMark credential={{ provider: record.displayProvider, hint: file.name }} pluginLogos={pluginLogos} size={20} />
           </BrandTile>
           {isSelecting && <span className={styles.select}><SelectBox record={record} isSelected={isSelected} isBusy={facts.isBusy} actions={actions} /></span>}

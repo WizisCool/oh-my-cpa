@@ -95,7 +95,7 @@
   font-weight: 600;
 }
 
-.is-grouped :global(.responsive-list) > * + * {
+.is-grouped :global(.responsive-list) > :global([data-row-key]) + :global([data-row-key]) {
   border-top: 1px solid var(--border-soft);
 }
 

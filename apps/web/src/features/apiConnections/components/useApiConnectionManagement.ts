@@ -15,6 +15,7 @@ import { isSafeExternalURL } from '../../../shared/utils/externalUrl';
 import { lookupProviderFamily } from '../../../shared/types/providerFamilies';
 import { recognizeOfficialProvider } from '../../../shared/types/knownProviders';
 import { balanceKeyEdit } from './apiConnectionBalances';
+import { resolveKeyAccountIdEdit, resolveProviderAccountIdEdit } from './apiConnectionOverview';
 import { modelsToAdd } from '../../../shared/utils/modelOptions';
 import { isMotionReduced } from '../../../shared/utils/motionPreference';
 import { credentialNameProblem, MAX_CREDENTIAL_NAME_LENGTH } from '../../oauth/credentials/authFileLogic';
@@ -105,6 +106,7 @@ export function useApiConnectionManagement({
   const [editingApiConnection, setEditingApiConnection] = useState<ProviderItem | null>(null);
   const [formFamily, setFormFamily] = useState<string>('openai-compatibility');
   const [formName, setFormName] = useState<string>('');
+  const [formAccountID, setFormAccountID] = useState<string>('');
   const [formBaseURL, setFormBaseURL] = useState<string>('');
   /**
    * The connection homepage, which is console metadata rather than a CPA field.
@@ -372,7 +374,15 @@ export function useApiConnectionManagement({
     const newId = `key-${Date.now()}-${formKeys.length}`;
     setFormKeys((prev) => [
       ...prev,
-      { id: newId, apiKey: '', proxyUrl: '', weight: 1, isChanging: true },
+      {
+        id: newId,
+        apiKey: '',
+        accountId: '',
+        accountIdAction: formFamily === 'openai-compatibility' ? 'inherit' : 'unchanged',
+        proxyUrl: '',
+        weight: 1,
+        isChanging: true,
+      },
     ]);
     setExpandedKeyIds((prev) => {
       const next = new Set(prev);
@@ -794,6 +804,7 @@ export function useApiConnectionManagement({
     setEditingApiConnection(null);
     setFormFamily('openai-compatibility');
     setFormName('');
+    setFormAccountID('');
     setFormBaseURL('');
     setFormWebsite('');
     setFormBalanceKey('');
@@ -810,7 +821,7 @@ export function useApiConnectionManagement({
     setFormIcon('OpenAI');
     setIconManuallySelected(false);
     const initKeyId = 'key-init-1';
-    setFormKeys([{ id: initKeyId, apiKey: '', proxyUrl: '', weight: 1, isChanging: true }]);
+    setFormKeys([{ id: initKeyId, apiKey: '', accountId: '', proxyUrl: '', weight: 1, isChanging: true }]);
     setExpandedKeyIds(new Set([initKeyId]));
     setFormHeaders([]);
     modelFetchSeqRef.current++;
@@ -830,6 +841,7 @@ export function useApiConnectionManagement({
     setEditingApiConnection(apiConnection);
     setFormFamily(apiConnection.family);
     setFormName(apiConnection.name);
+    setFormAccountID(apiConnection.family === 'openai-compatibility' ? (apiConnection.account_id || '') : '');
     setFormBaseURL(apiConnection.base_url || '');
     setFormWebsite(apiConnection.website || '');
     setFormBalanceKey('');
@@ -860,6 +872,11 @@ export function useApiConnectionManagement({
             : undefined,
           storedIndex: k.index,
           apiKey: k.api_key || '',
+          accountId: k.account_id || '',
+          storedAccountId: (k.account_id || '').trim(),
+          accountIdAction: apiConnection.family === 'openai-compatibility' && !(k.account_id || '').trim()
+            ? 'inherit'
+            : 'unchanged',
           proxyUrl: k.proxy_url,
           weight: k.weight ?? 1,
           isChanging: false,
@@ -867,10 +884,18 @@ export function useApiConnectionManagement({
       );
       setExpandedKeyIds(new Set());
     } else if (apiConnection.api_key) {
+      const initialKeyAccountId = apiConnection.family === 'openai-compatibility'
+        ? ''
+        : (apiConnection.key_account_ids?.[0] || '');
       setFormKeys([
         {
           id: 'key-edit-0',
           apiKey: apiConnection.api_key,
+          accountId: initialKeyAccountId,
+          storedAccountId: initialKeyAccountId.trim(),
+          accountIdAction: apiConnection.family === 'openai-compatibility' && !initialKeyAccountId.trim()
+            ? 'inherit'
+            : 'unchanged',
           weight: 1,
           isChanging: false,
         },
@@ -878,7 +903,15 @@ export function useApiConnectionManagement({
       setExpandedKeyIds(new Set());
     } else {
       const initKeyId = 'key-new-0';
-      setFormKeys([{ id: initKeyId, apiKey: '', proxyUrl: '', weight: 1, isChanging: true }]);
+      setFormKeys([{
+        id: initKeyId,
+        apiKey: '',
+        accountId: '',
+        accountIdAction: apiConnection.family === 'openai-compatibility' ? 'inherit' : 'unchanged',
+        proxyUrl: '',
+        weight: 1,
+        isChanging: true,
+      }]);
       setExpandedKeyIds(new Set([initKeyId]));
     }
 
@@ -980,18 +1013,29 @@ export function useApiConnectionManagement({
     }
 
     const supportsDisableImageGeneration = family?.behaviorSwitches?.includes('disable_image_generation') ?? false;
-    const keysPayload: SaveProviderKeyItem[] = formKeys.map((k) => ({
-      api_key: k.apiKey || '',
-      connection_pool: k.connectionPool ? connectionPoolEdit(k.connectionPool, k.storedConnectionPool) : undefined,
-      disable_image_generation: keyDisableImageGenerationEdit(
-        k.disableImageGeneration,
-        k.storedDisableImageGeneration,
-        supportsDisableImageGeneration,
-      ),
-      proxy_url: k.proxyUrl || '',
-      source_index: k.storedIndex,
-      weight: k.weight,
-    }));
+    const isMovingFromCompatToNative = Boolean(
+      editingApiConnection?.family === 'openai-compatibility' && formFamily !== 'openai-compatibility',
+    );
+    const keysPayload: SaveProviderKeyItem[] = formKeys.map((k) => {
+      const accountIdEdit = resolveKeyAccountIdEdit(k, {
+        isEditing: Boolean(editingApiConnection),
+        targetFamily: formFamily,
+        isMovingFromCompatToNative,
+      });
+      return {
+        api_key: k.apiKey || '',
+        ...(accountIdEdit !== undefined ? { account_id: accountIdEdit } : {}),
+        connection_pool: k.connectionPool ? connectionPoolEdit(k.connectionPool, k.storedConnectionPool) : undefined,
+        disable_image_generation: keyDisableImageGenerationEdit(
+          k.disableImageGeneration,
+          k.storedDisableImageGeneration,
+          supportsDisableImageGeneration,
+        ),
+        proxy_url: k.proxyUrl || '',
+        source_index: k.storedIndex,
+        weight: k.weight,
+      };
+    });
 
     const supportsModelImage = lookupProviderFamily(formFamily)?.supportsModelImage ?? false;
     const modelsPayload: SaveProviderModelItem[] = formModels
@@ -1018,6 +1062,11 @@ export function useApiConnectionManagement({
     const previousBehavior = isSameFamilyEdit && editingApiConnection
       ? readBehaviorDraft(editingApiConnection)
       : undefined;
+    const providerAccountIdEdit = resolveProviderAccountIdEdit({
+      draftAccountId: formAccountID,
+      targetFamily: formFamily,
+      editingConnection: editingApiConnection,
+    });
     const payload: SaveProviderPayload = {
       family: formFamily,
       connection_pool: connectionPoolEdit(formConnectionPool, editingApiConnection?.connection_pool?.defaults),
@@ -1025,6 +1074,7 @@ export function useApiConnectionManagement({
       expected_auth_indexes: connectionExpectedAuthIndexes(editingApiConnection),
       expected_name: editingApiConnection?.upstream_name || editingApiConnection?.name,
       name: formName.trim() || 'Custom Provider',
+      ...(providerAccountIdEdit !== undefined ? { account_id: providerAccountIdEdit } : {}),
       base_url: formBaseURL.trim(),
       website: formWebsite.trim(),
       balance_key: balanceKeyEdit({
@@ -1075,6 +1125,8 @@ export function useApiConnectionManagement({
     setFormFamily,
     formName,
     setFormName,
+    formAccountID,
+    setFormAccountID,
     formBaseURL,
     setFormBaseURL,
     formWebsite,

@@ -330,15 +330,26 @@ func stringsToAnySlice(values []string) []any {
 // family (including "openai-compatibility"). An absent family returns an empty
 // slice and nil error.
 func (c *Client) StoredKeyGroups(ctx context.Context, family ConfigKeyFamily) ([]StoredConfigKeyGroup, error) {
-	raw, err := c.storedKeyGroups(ctx, family.GroupsPath())
+	groups, _, err := c.StoredKeyGroupsWithETag(ctx, family)
+	return groups, err
+}
+
+// StoredKeyGroupsWithETag returns the raw stored CPA v8 configuration groups
+// for family alongside the strong ETag reported by CPA (empty when absent).
+func (c *Client) StoredKeyGroupsWithETag(ctx context.Context, family ConfigKeyFamily) ([]StoredConfigKeyGroup, string, error) {
+	raw, _, meta, err := c.storedKeyGroupsWithMeta(ctx, family.GroupsPath())
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	out := make([]StoredConfigKeyGroup, len(raw))
 	for i, group := range raw {
 		out[i] = StoredConfigKeyGroupFromMap(group)
 	}
-	return out, nil
+	etag := strings.TrimSpace(meta.Header.Get("ETag"))
+	if !IsStrongETag(etag) {
+		etag = ""
+	}
+	return out, etag, nil
 }
 
 // AppendConfigKeyGroup appends one new v8 credential group to a native family
@@ -409,7 +420,7 @@ func (c *Client) MutateConfigKeyGroup(
 	if err != nil {
 		return err
 	}
-	entries, err := editableConfigAPIKeysFromGroups(family, groups)
+	entries, beforeSnapshot, err := splitStoredKeyGroups(family, groups)
 	if err != nil {
 		return err
 	}
@@ -421,9 +432,6 @@ func (c *Client) MutateConfigKeyGroup(
 		return ErrProviderSourceConflict
 	}
 	groupPos := entries[start].origin.index
-	if hasStoredKeyTwin(family, entries, groups, groupPos, entries[start:end]) {
-		return ErrProviderSourceConflict
-	}
 	storedGroup := StoredConfigKeyGroupFromMap(groups[groupPos])
 	originalName := stringField(storedGroup.RawGroup["name"])
 	others := append(slices.Clone(entries[:start]), entries[end:]...)
@@ -438,8 +446,10 @@ func (c *Client) MutateConfigKeyGroup(
 	if err != nil {
 		return err
 	}
+	var nextGroups []map[string]any
+	replacementLen := 0
 	if replacement == nil || len(replacement.RawKeys) == 0 {
-		groups = slices.Delete(groups, groupPos, groupPos+1)
+		nextGroups = slices.Delete(slices.Clone(groups), groupPos, groupPos+1)
 	} else {
 		nextGroup := replacement.ToMap()
 		if strings.TrimSpace(stringField(nextGroup["name"])) == "" {
@@ -449,9 +459,14 @@ func (c *Client) MutateConfigKeyGroup(
 				nextGroup["name"] = uniqueGroupName(groups, string(family), "")
 			}
 		}
-		groups[groupPos] = nextGroup
+		nextGroups = slices.Clone(groups)
+		nextGroups[groupPos] = nextGroup
+		replacementLen = len(replacement.RawKeys)
 	}
-	return c.writeProviderGroups(ctx, stored, family.GroupsPath(), groups)
+	if err := verifyGroupMutationProjection(family, entries, beforeSnapshot, start, end, groupPos, nextGroups, replacementLen); err != nil {
+		return err
+	}
+	return c.writeProviderGroups(ctx, stored, family.GroupsPath(), nextGroups)
 }
 
 func uniqueGroupName(existing []map[string]any, family, preferred string) string {
@@ -481,37 +496,82 @@ func stringField(value any) string {
 	return s
 }
 
-// hasStoredKeyTwin reports whether any other stored group holds a key with the
-// same (api-key, resolved endpoint) identity as one of keys. Deleting or
-// rotating a visible credential when a hidden duplicate exists in another group
-// would activate that hidden twin and silently shift positional IDs. Comparing
-// resolved effective endpoints prevents an implicit family default endpoint from
-// acting as a wildcard against a distinct explicit relay URL.
-func hasStoredKeyTwin(family ConfigKeyFamily, entries []ConfigAPIKey, groups []map[string]any, sourceGroupIndex int, keys []ConfigAPIKey) bool {
-	observedDefault := ""
-	for _, entry := range entries {
-		if strings.TrimSpace(entry.BaseURL) == "" {
-			if canonical := canonicalProviderEndpoint(entry.runtimeBaseURL); canonical != "" {
-				observedDefault = canonical
-				break
+// verifyGroupMutationProjection simulates CPA's runtime sanitization on
+// nextGroups and ensures mutating or deleting stored group groupPos:
+//  1. does not resurrect any previously runtime-hidden stored duplicate
+//     (ErrProviderHiddenDuplicateConflict);
+//  2. keeps every surviving visible entry before start at its exact position;
+//  3. projects every replacement key contiguously at [start, start+replacementLen);
+//  4. shifts every surviving visible entry after end cleanly without shadowing
+//     or dropping any sibling (ErrProviderSourceConflict).
+func verifyGroupMutationProjection(
+	family ConfigKeyFamily,
+	beforeEntries []ConfigAPIKey,
+	beforeSnapshot *storedFamilySnapshot,
+	start, end, groupPos int,
+	nextGroups []map[string]any,
+	replacementLen int,
+) error {
+	projected, _, err := splitStoredKeyGroups(family, nextGroups)
+	if err != nil {
+		return err
+	}
+	if beforeSnapshot.hasHiddenEntries() {
+		for _, entry := range projected {
+			if entry.origin == nil || !entry.origin.hasIndex {
+				continue
+			}
+			if replacementLen > 0 && entry.origin.index == groupPos {
+				continue
+			}
+			origGroupIdx := entry.origin.index
+			if replacementLen == 0 && origGroupIdx >= groupPos {
+				origGroupIdx++
+			}
+			if beforeSnapshot.hiddenGroups[origGroupIdx] {
+				return ErrProviderHiddenDuplicateConflict
+			}
+			keyIdx := entry.groupKeyIndexPlus1 - 1
+			for _, hk := range beforeSnapshot.hiddenKeys[origGroupIdx] {
+				if hk.keyIndex == keyIdx {
+					return ErrProviderHiddenDuplicateConflict
+				}
 			}
 		}
 	}
-	for _, other := range flattenKeyGroups(groups) {
-		if other.groupIndex == sourceGroupIndex {
-			continue
-		}
-		for _, key := range keys {
-			keyEndpoint := strings.TrimSpace(key.BaseURL)
-			if keyEndpoint == "" {
-				keyEndpoint = strings.TrimSpace(key.runtimeBaseURL)
-			}
-			if isSameResolvedStoredKey(family, other.fields, key.APIKey, keyEndpoint, observedDefault) {
-				return true
-			}
+	wantLen := len(beforeEntries) - (end - start) + replacementLen
+	if len(projected) != wantLen {
+		return ErrProviderSourceConflict
+	}
+	for i := 0; i < start; i++ {
+		if !sameProjectedOrigin(projected[i], beforeEntries[i].origin.index, beforeEntries[i].groupKeyIndexPlus1) {
+			return ErrProviderSourceConflict
 		}
 	}
-	return false
+	for k := 0; k < replacementLen; k++ {
+		if !sameProjectedOrigin(projected[start+k], groupPos, k+1) {
+			return ErrProviderSourceConflict
+		}
+	}
+	groupShift := 0
+	if replacementLen == 0 {
+		groupShift = -1
+	}
+	for i := end; i < len(beforeEntries); i++ {
+		dstPos := start + replacementLen + (i - end)
+		wantGroup := beforeEntries[i].origin.index + groupShift
+		if !sameProjectedOrigin(projected[dstPos], wantGroup, beforeEntries[i].groupKeyIndexPlus1) {
+			return ErrProviderSourceConflict
+		}
+	}
+	return nil
+}
+
+func sameProjectedOrigin(entry ConfigAPIKey, wantGroupIndex, wantKeyIndexPlus1 int) bool {
+	return entry.origin != nil &&
+		entry.origin.hasIndex &&
+		entry.origin.index == wantGroupIndex &&
+		entry.groupKeyIndexPlus1 == wantKeyIndexPlus1
 }
 
 func stripAuthIndexesFromGroups(groups []map[string]any) []map[string]any {

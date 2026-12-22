@@ -7664,6 +7664,137 @@
         }
       }
     },
+    "/v1/management/providers/pending-remaps": {
+      "get": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Inspect durable provider metadata remap intents awaiting gateway readback reconciliation, together with secret-free live CPA layout diagnostics so operators can verify state before resolving an ambiguous remap.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "Providers"
+        ],
+        "summary": "List pending provider metadata remaps",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/api.PendingProviderRemapListResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      }
+    },
+    "/v1/management/providers/pending-remaps/{id}/resolve": {
+      "post": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Operator-triggered audited resolution for a pending provider metadata remap. Re-reads CPA's stored groups and remaining membership under the provider write gate, validates optional config-version and membership-token preconditions, and either runs automatic reconciliation (`reconcile`), applies a delete overlay shift (`apply_shift`), or discards the intent (`discard`) atomically in SQLite.",
+        "consumes": [
+          "application/json"
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "Providers"
+        ],
+        "summary": "Resolve a pending provider metadata remap",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "Pending remap ID",
+            "name": "id",
+            "in": "path",
+            "required": true
+          },
+          {
+            "description": "Resolution action and optional preconditions",
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/api.resolvePendingProviderRemapRequest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/api.ResolvePendingProviderRemapResponseDTO"
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "413": {
+            "description": "Request Entity Too Large",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      }
+    },
     "/v1/management/providers/probe": {
       "post": {
         "security": [
@@ -7803,7 +7934,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Toggle the disabled status of a configured provider entry with optional stale-position guard.",
+        "description": "Toggle the disabled status of a configured provider entry. Stale-position guards are optional for unique targets, but native credentials sharing a runtime auth_index or toggle selector with another sibling require expected_auth_indexes carrying the returned membership_tokens (not raw shared auth_index values), failing with 409 provider_stale_identity otherwise.",
         "consumes": [
           "application/json"
         ],
@@ -8024,7 +8155,7 @@
           },
           {
             "type": "string",
-            "description": "Comma-separated or repeated credential membership tokens the connection was opened on; required when connection=true",
+            "description": "Comma-separated or repeated credential membership tokens the provider was read on; required when connection=true or when a native credential shares its runtime auth_index with a sibling",
             "name": "expected_auth_indexes",
             "in": "query"
           },
@@ -15590,6 +15721,16 @@
               "type": "string"
             },
             "collectionFormat": "multi",
+            "description": "Configured API-key account ID filters",
+            "name": "account_id",
+            "in": "query"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "collectionFormat": "multi",
             "description": "Normalized client agent or SDK family filters",
             "name": "client_agent",
             "in": "query"
@@ -18183,6 +18324,88 @@
         }
       }
     },
+    "api.PendingProviderRemapDTO": {
+      "type": "object",
+      "properties": {
+        "committed": {
+          "type": "boolean"
+        },
+        "config_version": {
+          "type": "string"
+        },
+        "expected_family_len": {
+          "type": "integer"
+        },
+        "expected_index": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "live_family_count": {
+          "type": "integer"
+        },
+        "live_membership_tokens": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "manual_resolution_allowed_at_unix_ms": {
+          "type": "integer"
+        },
+        "manual_resolution_ready": {
+          "type": "boolean"
+        },
+        "next_matches": {
+          "type": "boolean"
+        },
+        "old_size": {
+          "type": "integer"
+        },
+        "prefix_matches": {
+          "type": "boolean"
+        },
+        "prepared_at_unix_ms": {
+          "type": "integer"
+        },
+        "source_family": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "source_present": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string"
+        },
+        "target_family": {
+          "type": "string"
+        },
+        "was_tail_group": {
+          "type": "boolean"
+        }
+      }
+    },
+    "api.PendingProviderRemapListResponseDTO": {
+      "type": "object",
+      "properties": {
+        "remaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/api.PendingProviderRemapDTO"
+          }
+        },
+        "total": {
+          "type": "integer"
+        }
+      }
+    },
     "api.PlaygroundModelsResponseDTO": {
       "type": "object",
       "properties": {
@@ -18966,6 +19189,10 @@
     "api.ProviderItemDTO": {
       "type": "object",
       "properties": {
+        "account_id": {
+          "description": "AccountID is the openai-compatibility provider-level default account-id\ninherited by keys without their own override.",
+          "type": "string"
+        },
         "api_key": {
           "type": "string"
         },
@@ -19025,6 +19252,13 @@
         "id": {
           "type": "string"
         },
+        "key_account_ids": {
+          "description": "KeyAccountIDs lists the distinct non-empty effective account-ids configured\nacross this connection's keys. It is non-secret operator metadata so\nsanitized provider projections still render account attribution without\nexposing plaintext keys.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "key_configured": {
           "type": "boolean"
         },
@@ -19035,7 +19269,7 @@
           }
         },
         "membership_tokens": {
-          "description": "MembershipTokens carries one secret-free write-precondition identity per\nstored credential in order when queried with connection=true: the key's\nlive CPA runtime auth_index when present, or its keyed-HMAC stored-key\nfingerprint when CPA omits a live index (such as a disabled OpenAI-\ncompatible provider or an unindexed native key). Never populated with\narchived auth_indexes or plaintext secrets.",
+          "description": "MembershipTokens carries one secret-free write-precondition identity per\nstored credential in order: the key's live CPA runtime auth_index when\npresent and unique within its family, its keyed-HMAC identity fingerprint\nwhen CPA omits a live index or assigns the same runtime auth_index to\nmultiple sibling credentials, or an empty string in that credential's\nposition when the credential cannot provide an unambiguous write\nconfirmation (e.g. identical visible siblings or unavailable\nfingerprinting). Never populated with archived auth_indexes or plaintext\nsecrets.",
           "type": "array",
           "items": {
             "type": "string"
@@ -19119,6 +19353,9 @@
     "api.ProviderKeyEntryDTO": {
       "type": "object",
       "properties": {
+        "account_id": {
+          "type": "string"
+        },
         "api_key": {
           "type": "string"
         },
@@ -19961,6 +20198,26 @@
         }
       }
     },
+    "api.ResolvePendingProviderRemapResponseDTO": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "remaining": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string"
+        }
+      }
+    },
     "api.ResourceListResponseDTO": {
       "type": "object",
       "properties": {
@@ -20135,6 +20392,10 @@
     "api.SaveProviderKeyEntry": {
       "type": "object",
       "properties": {
+        "account_id": {
+          "description": "AccountID sets or clears the per-key account-id (trimmed, max 256 runes, no\nASCII control characters). nil preserves the stored value; an empty string\nclears it. Changing an existing key's account_id while omitting api_key\nrequires membership confirmation (expected_auth_indexes, or\nexpected_auth_index on single-key legacy native updates) or fails with HTTP\n409 provider_stale_identity; reload the provider and retry with current\nmembership tokens.",
+          "type": "string"
+        },
         "api_key": {
           "type": "string"
         },
@@ -20185,6 +20446,10 @@
     "api.SaveProviderRequest": {
       "type": "object",
       "properties": {
+        "account_id": {
+          "description": "AccountID is the openai-compatibility provider-level default account-id\ninherited by keys that omit their own account-id. nil preserves the stored\nvalue; a present empty string clears it.",
+          "type": "string"
+        },
         "api_key": {
           "type": "string"
         },
@@ -22142,6 +22407,10 @@
       "type": "object",
       "properties": {
         "access_provider": {
+          "type": "string"
+        },
+        "account_id": {
+          "description": "AccountID is the optional operator-configured API-key account-id\npropagated by CPA v8.1.34+. Empty for records written before v8.1.34 or\ncredentials without an account-id.",
           "type": "string"
         },
         "accounting_status": {
@@ -24728,9 +24997,11 @@
           "type": "boolean"
         },
         "expected_auth_index": {
+          "description": "ExpectedAuthIndex optionally guards unique native targets against stale\npositions. When a native credential shares its runtime auth_index or\ntoggle selector with another sibling, raw expected_auth_index alone is\ninsufficient and expected_auth_indexes must carry the returned\nmembership_tokens.",
           "type": "string"
         },
         "expected_auth_indexes": {
+          "description": "ExpectedAuthIndexes carries the ordered membership_tokens returned by\nGET /v1/management/providers (with or without connection=true). Optional\nfor unique targets, but required for ambiguous native targets whose\nruntime auth_index or toggle selector is shared with another sibling\n(otherwise returns 409 provider_stale_identity).",
           "type": "array",
           "items": {
             "type": "string"
@@ -25391,6 +25662,26 @@
         }
       }
     },
+    "api.resolvePendingProviderRemapRequest": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "description": "Action chooses how the operator resolves the pending metadata remap:\n\"reconcile\" runs automatic readback verification; \"apply_shift\" (CPA-\nacknowledged committed delete intents only, with the source absent and\nboth preceding positions and the entire surviving suffix matching in\norder) atomically shifts local overlays while removing the intent;\n\"discard\" (for committed intents, or for uncommitted intents once past\nthe waiting window and fenced by a newer CPA config revision) removes\nthe intent without shifting local overlays.",
+          "type": "string"
+        },
+        "expected_config_version": {
+          "description": "ExpectedConfigVersion optionally pins CPA's current strong config ETag\nreported by GET /v1/management/providers/pending-remaps (required for\napply_shift and discard when the target family is empty or contains\nindistinguishable siblings whose live_membership_tokens entry is empty).",
+          "type": "string"
+        },
+        "expected_membership_tokens": {
+          "description": "ExpectedMembershipTokens confirms the ordered remaining membership tokens\nin the target family reported by GET /v1/management/providers/pending-remaps\n(required for apply_shift and discard when the target family has\ndistinguishable live credentials; omit when live_membership_tokens\ncontains empty entries and confirm via expected_config_version instead).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "api.resourceDetailsResponse": {
       "type": "object",
       "properties": {
@@ -25960,6 +26251,10 @@
     "api.usageEventResponse": {
       "type": "object",
       "properties": {
+        "account_id": {
+          "description": "AccountID is the optional operator-configured API-key account-id\npropagated by CPA v8.1.34+. Empty for records written before v8.1.34 or\ncredentials without an account-id.",
+          "type": "string"
+        },
         "accounting_status": {
           "type": "string"
         },
@@ -27821,6 +28116,12 @@
     "repository.UsageFacets": {
       "type": "object",
       "properties": {
+        "account_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/repository.UsageFacetValue"
+          }
+        },
         "api_group_keys": {
           "type": "array",
           "items": {

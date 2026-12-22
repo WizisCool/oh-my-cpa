@@ -845,4 +845,69 @@ test('request sheet, JSON export, and record log handle file-backed API-key plug
     [{ kind: 'text', text: 'Z.ai', tone: 'fg', size: 13, weight: 500, isMono: false }],
     [{ kind: 'text', text: 'zai-old.json', tone: 'muted', size: 11, weight: 400, isMono: false }],
   ]);
+
+  // Configured API-key account_id flows into record log, JSON export, and sheet export,
+  // and respects provider_account redaction on shared exports.
+  const apiKeyWithAccount = {
+    ...event,
+    provider: 'codex',
+    auth_type: 'apikey',
+    auth_index: 'idx-cx-1',
+    account_id: 'team-prod',
+    provider_key_mask: 'sk-proj••••••••9999',
+  } as UsageEvent;
+  const acctRecordLog = buildRequestRecordLog({
+    detail: { event: apiKeyWithAccount },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  // Privacy-safe diagnostic exports always mask account_id (plain labels, short IDs, and emails)
+  // across JSON, text, and clipboard outputs so raw customer/account labels never leak unmasked.
+  assert.equal(acctRecordLog.routing.account_id, 'tea•••od');
+  assert.ok(!formatRequestRecordLog(acctRecordLog, (key) => key).includes('team-prod'));
+
+  const shortAcctRecordLog = buildRequestRecordLog({
+    detail: { event: { ...apiKeyWithAccount, account_id: 'acct-1' } as UsageEvent },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.equal(shortAcctRecordLog.routing.account_id, '•••');
+
+  // Email-valued account IDs are masked in diagnostic record logs (JSON and text) just like other identities.
+  const emailAccountEvent = {
+    ...apiKeyWithAccount,
+    account_id: 'billing-ops@corp.example.com',
+  } as UsageEvent;
+  const emailRecordLog = buildRequestRecordLog({
+    detail: { event: emailAccountEvent },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.ok(emailRecordLog.routing.account_id && !emailRecordLog.routing.account_id.includes('billing-ops@corp.example.com'));
+  assert.ok(emailRecordLog.routing.account_id.includes('•••'));
+  const emailRecordText = formatRequestRecordLog(emailRecordLog, (key) => key);
+  assert.ok(!emailRecordText.includes('billing-ops@corp.example.com'));
+  assert.equal(
+    buildRequestExport({
+      rows: [apiKeyWithAccount],
+      masks: effectiveMasks([], []),
+      exportedAt: new Date(0),
+      tpsMode: 'exclude_ttft',
+      credentials: indexCredentialFiles([]),
+    }).requests[0].account_id,
+    'team-prod',
+  );
+  assert.equal(
+    buildRequestExport({
+      rows: [apiKeyWithAccount],
+      masks: effectiveMasks(['account'], []),
+      exportedAt: new Date(0),
+      tpsMode: 'exclude_ttft',
+      credentials: indexCredentialFiles([]),
+    }).requests[0].account_id,
+    undefined,
+  );
 });

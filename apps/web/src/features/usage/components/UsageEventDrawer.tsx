@@ -24,12 +24,10 @@ import {
   NonStreamOutlined,
   WebsocketOutlined,
   DownloadOutlined,
-  DownOutlined,
   EyeOutlined,
   FileTextOutlined,
   SwapOutlined,
   ThunderboltFilled,
-  UpOutlined,
 } from '../../../shared/components/icons';
 import { useQuery } from '@tanstack/react-query';
 import { groupResponseHeaders, responseHeadersText } from '../../../shared/types/responseHeaderGroups';
@@ -79,6 +77,7 @@ import { useToast } from '../../../shared/components/feedback';
 import { LoadFailure, Notice } from '../../../shared/components/feedback';
 import { EmptyState } from '../../../shared/components/common/EmptyState';
 import { AppDrawer } from '../../../shared/components/common/AppDrawer';
+import { recordPager } from '../../../shared/components/common/DrawerPager';
 import { CopyButton } from '../../../shared/components/common/CopyButton';
 import { StatusLabel } from '../../../shared/components/common/StatusLabel';
 import './UsageEventDrawer.css';
@@ -132,11 +131,14 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
 
   const [downloading, setDownloading] = React.useState(false);
   const [tab, setTab] = React.useState('overview');
+  const wasOpen = React.useRef(false);
   React.useEffect(() => {
     setDownloadModalOpen(false);
     setRawLogTarget(null);
-    // A record opens on its overview; a panel on its way out keeps the tab it was showing.
-    if (eventId != null) setTab('overview');
+    // A record opens on its overview. Paging on to the next keeps the tab in hand, and so does a
+    // panel on its way out.
+    if (eventId != null && !wasOpen.current) setTab('overview');
+    wasOpen.current = eventId != null;
   }, [eventId]);
   // The panel is still on screen while it slides out, after `eventId` has cleared. It keeps
   // drawing the record it held, so what leaves is the record rather than an emptied sheet.
@@ -188,6 +190,10 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
   const providerKeyFields: Array<[string, React.ReactNode]> = providerKeyMask
     ? [[t('events.provider_key'), providerKeyMask]]
     : [];
+  const accountId = event?.account_id?.trim() || '';
+  const accountIdFields: Array<[string, React.ReactNode]> = accountId
+    ? [[t('events.account_id'), accountId]]
+    : [];
   const headerGroups = groupResponseHeaders(event?.response_headers);
   const errors = result.data?.related_errors || [];
   const isRelatedErrorsPartial = !!result.data?.partial_errors?.includes('related_errors');
@@ -207,7 +213,7 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
   // credential profile, else the provider key that answered, else whatever identifies the credential at all.
   const answeringCredential = providerInfo?.isOAuth || providerInfo?.isFileCredential
     ? providerInfo.credential || credentialLabel
-    : providerKeyMask || credentialLabel;
+    : providerKeyMask || accountId || credentialLabel;
   const section = (
     title: string,
     content: React.ReactNode,
@@ -302,74 +308,7 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
     }
   };
 
-  const currentIndex = events && recordId != null ? events.findIndex((e) => e.id === recordId) : -1;
-  const hasPrev = events != null && currentIndex > 0;
-  const hasNext = events != null && currentIndex >= 0 && currentIndex < events.length - 1;
-  const prevEvent = hasPrev ? events![currentIndex - 1] : null;
-  const nextEvent = hasNext ? events![currentIndex + 1] : null;
-
-  const handlePrev = React.useCallback(() => {
-    if (prevEvent && onSelectEvent) {
-      onSelectEvent(prevEvent.id);
-    }
-  }, [prevEvent, onSelectEvent]);
-
-  const handleNext = React.useCallback(() => {
-    if (nextEvent && onSelectEvent) {
-      onSelectEvent(nextEvent.id);
-    }
-  }, [nextEvent, onSelectEvent]);
-
-  React.useEffect(() => {
-    if (eventId == null || rawLogTarget !== null || downloadModalOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-      if (e.key === '[' || (e.altKey && e.key === 'ArrowUp')) {
-        e.preventDefault();
-        handlePrev();
-      } else if (e.key === ']' || (e.altKey && e.key === 'ArrowDown')) {
-        e.preventDefault();
-        handleNext();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [eventId, rawLogTarget, downloadModalOpen, handlePrev, handleNext]);
-
-  const drawerTitle = (
-    <div className="req-drawer-title-wrapper">
-      <span className="req-drawer-title-text">{t('events.details_title')}</span>
-      {events && events.length > 0 && currentIndex >= 0 && (
-        <div className="req-drawer-nav">
-          <span className="req-drawer-nav-counter">
-            {t('events.record_nav', {
-              current: currentIndex + 1,
-              total: events.length,
-            })}
-          </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<UpOutlined />}
-            disabled={!hasPrev}
-            onClick={handlePrev}
-            data-tip={`${t('events.prev_item')} ([)`}
-            aria-label={t('events.prev_item')}
-          />
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<DownOutlined />}
-            disabled={!hasNext}
-            onClick={handleNext}
-            data-tip={`${t('events.next_item')} (])`}
-            aria-label={t('events.next_item')}
-          />
-        </div>
-      )}
-    </div>
-  );
+  const pager = onSelectEvent && recordPager((events ?? []).map((entry) => entry.id), recordId, onSelectEvent);
 
   const rate = eventTokensPerSecond(event, tpsMode);
   // One duration reading, one ramp. The stops travel as custom properties and CSS mixes them,
@@ -390,7 +329,9 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
     <>
     <AppDrawer
       widthKey="request_detail"
-      title={drawerTitle}
+      title={t('events.details_title')}
+      pager={pager}
+      record={recordId ?? undefined}
       width="wide"
       open={eventId != null}
       onClose={onClose}
@@ -680,6 +621,7 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
                       t('events.routing'),
                       fields([
                         [t('events.provider'), value(event.provider)],
+                        ...accountIdFields,
                         ...providerKeyFields,
                         [t('events.credential'), value(credentialLabel)],
                         [

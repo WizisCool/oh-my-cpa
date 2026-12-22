@@ -56,7 +56,6 @@ export default {
   'af.identity_missing': 'No identity info provided',
   'af.download_credential': 'Download credential',
   'af.delete_credential': 'Delete credential',
-  'af.drawer_title': 'Auth file details & configuration',
   'af.fields_title': 'General',
   'af.field_priority': 'Priority',
   'af.field_weight': 'Weight',

@@ -53,7 +53,6 @@ export default {
   'af.identity_missing': '身份信息未提供',
   'af.download_credential': '下载凭据',
   'af.delete_credential': '删除凭据',
-  'af.drawer_title': '认证文件详情与配置',
   'af.fields_title': '基本信息',
   'af.field_priority': '优先级',
   'af.field_weight': '调度权重',

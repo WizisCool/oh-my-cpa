@@ -28,7 +28,10 @@ export async function runDirectionAcceptance({ browser, appURL, storageState, ch
       await registerLogoRoutes(context);
       await context.addInitScript(({ mode, origin }) => {
         if (window !== window.top || location.origin !== origin) return;
-        localStorage.setItem('omc-lang', 'en');
+        if (!sessionStorage.getItem('direction-acceptance-started')) {
+          localStorage.setItem('omc-lang', 'en');
+          sessionStorage.setItem('direction-acceptance-started', 'true');
+        }
         localStorage.setItem('omc-theme', JSON.stringify({
           mode, palettes: { dark: 'omc-dark', light: 'omc-light' }, custom: {}, riseHue: 'danger', dirty: true,
         }));
@@ -41,7 +44,7 @@ export async function runDirectionAcceptance({ browser, appURL, storageState, ch
       const ltr = direction.getByRole('radio', { name: 'Left to right', exact: true });
       await ltr.waitFor({ state: 'visible' });
       check(`direction defaults to LTR for English (${mode}, ${viewport.width})`, await ltr.getAttribute('aria-checked') === 'true');
-      const rows = await settings.locator('.settings-toggle-row').evaluateAll(rows => rows.map(row => row.querySelector('.settings-toggle-title')?.textContent));
+      const rows = await settings.locator('.setting-row').evaluateAll(rows => rows.map(row => row.querySelector('.setting-title > .glyph-label')?.textContent));
       const languageIndex = rows.indexOf('Language');
       check('Direction sits between Language and Reduce motion', rows[languageIndex + 1]?.startsWith('Direction') && rows[languageIndex + 2]?.startsWith('Reduce motion'));
       for (const [control, expected] of [[rtl, 'rtl'], [ltr, 'ltr'], [rtl, 'rtl']]) {

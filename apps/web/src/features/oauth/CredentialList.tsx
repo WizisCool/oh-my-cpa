@@ -8,6 +8,7 @@ import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { useT } from '../../shared/i18n';
 import { FilterTransition, useFilterItemMotion } from '../../shared/motion/filter';
 import { m } from '../../shared/motion';
+import { recordProps } from '../../shared/keyboard/useRecordKeys';
 import type { DropSide } from '../../shared/types/displayOrder';
 import type { PluginOAuthLogos } from '../../shared/types/pluginOAuthProviders';
 import type { QuotaCapacityOwner } from '../quota/QuotaCapacityButton';
@@ -291,6 +292,9 @@ function CredentialRow({ record, isSelected, isSelecting, hasHandle, nowMS, acti
       <div
         className={styles.line}
         data-rename-host
+        {...recordProps(record.key, () => actions.onOpen(record, 'overview'))}
+        role="group"
+        aria-label={maskedCredentialLabel(record)}
         // Shift extends a selection, so it must not also start a text selection across the rows.
         onMouseDown={(event) => { if (event.shiftKey) event.preventDefault(); }}
         onClick={(event) => {

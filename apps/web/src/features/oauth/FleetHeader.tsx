@@ -137,7 +137,7 @@ export function FleetToolbar({
   const canReset = isViewLoaded && (filterCount > 0 || lens !== 'all' || sort !== 'custom' || search.trim() !== '');
   const sortLabel = t(SORTS.find((entry) => entry.key === sort)?.label ?? 'omc.sort_custom');
   return (
-    <div className={styles.frame}>
+    <div className={cn(styles.frame, 'list-tools')}>
     <div className={styles.toolbar}>
       <div className={styles.search}>
         {pageSelection}

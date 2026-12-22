@@ -33,6 +33,7 @@ import { useApiConnectionOrder } from './components/useApiConnectionOrder';
 import { useApiConnectionBalancePins } from './components/useApiConnectionBalancePins';
 import styles from './ApiConnectionsPage.module.css';
 import {
+  findAddressedConnection,
   DEFAULT_API_CONNECTION_FILTERS,
   needsAttention,
   apiConnectionTrafficById,
@@ -102,6 +103,7 @@ export const ApiConnectionsPage: React.FC = () => {
     apiConnections,
     isApiConnectionsLoading,
     isPlaintextReady,
+    isFetchingApiConnections,
     hasApiConnectionsError,
     apiConnectionsErr,
     refetchApiConnections,
@@ -126,6 +128,8 @@ export const ApiConnectionsPage: React.FC = () => {
     setFormFamily,
     formName,
     setFormName,
+    formAccountID,
+    setFormAccountID,
     formBaseURL,
     setFormBaseURL,
     formWebsite,
@@ -234,30 +238,34 @@ export const ApiConnectionsPage: React.FC = () => {
     handleOpenCreate();
   }, [handleOpenCreate]);
 
-  // A drill-down link names the connection it wants opened. The effect resolves it
-  // against the loaded list rather than reopening on every render, so a closed
-  // drawer stays closed while the same link is still in the address bar.
-  const [searchParams] = useSearchParams();
-  const targetApiConnectionParam = searchParams.get('provider');
-  const handledTargetRef = useRef<string | null>(null);
-
+  // A drill-down link names the connection it wants opened. The effect resolves it against the
+  // loaded list and takes it out of the address as it opens, so a closed drawer stays closed and
+  // the same link opens it again.
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Consumed as it opens, so closing the editor or coming back does not open it again.
   React.useEffect(() => {
-    if (!targetApiConnectionParam || !isPlaintextReady || apiConnections.length === 0) return;
-    if (handledTargetRef.current === targetApiConnectionParam) return;
-    handledTargetRef.current = targetApiConnectionParam;
-    const norm = targetApiConnectionParam.toLowerCase().trim();
-    const matched = apiConnections.find(
-      (p) =>
-        p.id.toLowerCase() === norm ||
-        p.connection_member_ids?.some((memberId) => memberId.toLowerCase() === norm) ||
-        p.name?.toLowerCase() === norm ||
-        p.upstream_name?.toLowerCase() === norm ||
-        p.family?.toLowerCase() === norm
-    );
-    if (matched) {
-      handleOpenEdit(matched);
+    if (searchParams.get('action') !== 'add') return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('action');
+    setSearchParams(next, { replace: true });
+    handleOpenCreateOwned();
+  }, [handleOpenCreateOwned, searchParams, setSearchParams]);
+  const addressedConnection = searchParams.get('provider');
+  React.useEffect(() => {
+    if (!addressedConnection) return;
+    let matched: ProviderItem | undefined;
+    // An address still being looked up gives way to an editor opened meanwhile, and to its draft.
+    if (!isApiConnectionDrawerOpen) {
+      if (!isPlaintextReady) return;
+      matched = findAddressedConnection(apiConnections, addressedConnection);
+      // The palette may know a connection this list is only now reading.
+      if (!matched && isFetchingApiConnections) return;
     }
-  }, [targetApiConnectionParam, isPlaintextReady, apiConnections]);
+    const next = new URLSearchParams(searchParams);
+    next.delete('provider');
+    setSearchParams(next, { replace: true });
+    if (matched) handleOpenEdit(matched);
+  }, [addressedConnection, apiConnections, handleOpenEdit, isApiConnectionDrawerOpen, isFetchingApiConnections, isPlaintextReady, searchParams, setSearchParams]);
 
   // Family labels and the picker's options both come from the family registry, so a
   // family the console manages cannot appear in one and not the other.
@@ -679,6 +687,8 @@ export const ApiConnectionsPage: React.FC = () => {
           setFormFamily={setFormFamily}
           formName={formName}
           setFormName={setFormName}
+          formAccountID={formAccountID}
+          setFormAccountID={setFormAccountID}
           formBaseURL={formBaseURL}
           setFormBaseURL={setFormBaseURL}
           formWebsite={formWebsite}

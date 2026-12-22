@@ -233,10 +233,12 @@ export const RequestRowView = React.memo<RequestRowViewProps>(
 
     // File-backed credentials (OAuth and file-backed API-key plugins) name their
     // credential profile on the second line; configured API-key providers print
-    // the server-resolved key mask instead (re-rendered here so this surface can
-    // never print an unmasked secret even if a future response carried one).
+    // their configured account-id and/or server-resolved key mask instead
+    // (re-rendered here so this surface can never print an unmasked secret even
+    // if a future response carried one).
     const isFileBackedCredential = providerInfo.isOAuth || Boolean(providerInfo.isFileCredential);
     const providerKeyMask = isFileBackedCredential ? '' : maskKeyText(event.provider_key_mask);
+    const accountId = event.account_id?.trim() || '';
 
     // 2. Cache rate calculation, plus its stop on the 0–100% colour scale.
     //    The scale stops are design tokens; the badge mixes them in OKLCH via
@@ -380,14 +382,32 @@ export const RequestRowView = React.memo<RequestRowViewProps>(
                 {providerInfo.credential}
               </span>
             )}
-            {providerKeyMask && (
-              <span
-                className="req-provider-credential req-provider-key"
-                data-request-tooltip={providerKeyMask}
-                data-request-tooltip-overflow=""
-              >
-                {providerKeyMask}
-              </span>
+            {!isFileBackedCredential && (accountId || providerKeyMask) && (
+              accountId && providerKeyMask ? (
+                <span
+                  className="req-provider-credential req-provider-meta"
+                  data-request-tooltip={t('events.account_id_with_key_tip', { account: accountId, key: providerKeyMask })}
+                >
+                  <span className="req-provider-account" data-testid="request-account-id">{accountId}</span>
+                  <span className="req-provider-key">{providerKeyMask}</span>
+                </span>
+              ) : accountId ? (
+                <span
+                  className="req-provider-credential req-provider-account"
+                  data-testid="request-account-id"
+                  data-request-tooltip={t('events.account_id_tip', { account: accountId })}
+                >
+                  {accountId}
+                </span>
+              ) : (
+                <span
+                  className="req-provider-credential req-provider-key"
+                  data-request-tooltip={providerKeyMask}
+                  data-request-tooltip-overflow=""
+                >
+                  {providerKeyMask}
+                </span>
+              )
             )}
           </div>
         </div>
@@ -653,6 +673,7 @@ export const RequestRowView = React.memo<RequestRowViewProps>(
 
     return (
       <div
+        data-record={event.id}
         role="button"
         tabIndex={0}
         data-request-event-id={event.id}

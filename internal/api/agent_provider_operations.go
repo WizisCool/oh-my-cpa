@@ -4,11 +4,27 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
 )
+
+func (h *Handler) providerOperationRevision(item ProviderItemDTO) (string, error) {
+	raw, err := json.Marshal(item)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.Write(raw)
+	for _, rk := range item.runtimeKeys {
+		b.WriteByte(0)
+		b.WriteString(rk.memberScope)
+	}
+	return h.cipher.Fingerprint("provider-operation", b.String())
+}
 
 func (h *Handler) bindProviderOperations(service *operations.Service) {
 	check := func(id, revision string) func(context.Context) error {
@@ -33,15 +49,30 @@ func (h *Handler) bindProviderOperations(service *operations.Service) {
 		req := SaveProviderRequest{Family: input.Family, APIKey: secret}
 		if input.ID != "" {
 			found := false
-			for _, item := range h.readProviderItems(ctx, client) {
+			items := h.readProviderItems(ctx, client)
+			h.attachProviderMembershipTokens(items)
+			_ = h.persistSharedAuthIndexes(ctx)
+			for _, item := range items {
 				if item.ID == input.ID {
-					raw, _ := json.Marshal(item)
-					observed, _ := h.cipher.Fingerprint("provider-operation", string(raw))
+					observed, _ := h.providerOperationRevision(item)
 					if observed != revision {
 						return operations.ProviderMutationResult{}, errors.New("resource_conflict")
 					}
 					found = true
-					req = SaveProviderRequest{Family: item.Family, Name: item.UpstreamName, BaseURL: item.BaseURL, Prefix: item.Prefix, Priority: item.Priority, DisableCooling: item.DisableCooling, Disabled: item.Disabled, APIKey: item.APIKey, Headers: item.Headers}
+					req = SaveProviderRequest{
+						Family:              item.Family,
+						Name:                item.UpstreamName,
+						BaseURL:             item.BaseURL,
+						Prefix:              item.Prefix,
+						Priority:            item.Priority,
+						DisableCooling:      item.DisableCooling,
+						Disabled:            item.Disabled,
+						APIKey:              item.APIKey,
+						Headers:             item.Headers,
+						ExpectedAuthIndex:   item.AuthIndex,
+						ExpectedAuthIndexes: slices.Clone(item.MembershipTokens),
+						ExpectedName:        item.UpstreamName,
+					}
 					if req.Name == "" {
 						req.Name = item.Name
 					}
@@ -136,16 +167,40 @@ func (h *Handler) bindProviderOperations(service *operations.Service) {
 		if err != nil {
 			return err
 		}
+		items := h.readProviderItems(ctx, client)
+		h.attachProviderMembershipTokens(items)
+		_ = h.persistSharedAuthIndexes(ctx)
+		var matched *ProviderItemDTO
+		for i := range items {
+			if items[i].ID == id {
+				matched = &items[i]
+				break
+			}
+		}
+		if matched == nil {
+			return errors.New("resource_missing")
+		}
+		observed, err := h.providerOperationRevision(*matched)
+		if err != nil || observed != revision {
+			return errors.New("resource_conflict")
+		}
 		ctx = context.WithValue(ctx, providerPreconditionKey{}, check(id, revision))
-		_, err = h.deleteProvider(ctx, client, id, audited)
+		_, err = h.deleteProviderWithGuard(ctx, client, id, false, matched.UpstreamName, matched.AuthIndex, slices.Clone(matched.MembershipTokens), audited)
 		return mapAgentProviderError(err)
 	}
 	service.RenameProvider = func(ctx context.Context, id, name, revision string) error {
+		family, _, err := parseProviderID(id)
+		if err != nil {
+			return errors.New("invalid_parameters")
+		}
 		if err := h.providerWrites.acquire(ctx); err != nil {
 			return errors.New("write_busy")
 		}
 		defer h.providerWrites.release()
 		if err := h.flushCoordinatorUnderProviderGate(ctx); err != nil {
+			return mapAgentProviderError(err)
+		}
+		if err := h.reconcilePendingConnectionRemapsLocked(ctx, family); err != nil {
 			return mapAgentProviderError(err)
 		}
 		if err := check(id, revision)(ctx); err != nil {

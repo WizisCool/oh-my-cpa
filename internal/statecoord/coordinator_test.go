@@ -1393,3 +1393,89 @@ func TestRefreshCleanBaselinePublishesScopedStateSyncOnlyWhenAccepted(t *testing
 	default:
 	}
 }
+
+func TestCoordinatorPartialFlushErrorDeliversPerMemberAudits(t *testing.T) {
+	upstream := fakeConfigState{Keys: []string{"k-a", "k-b"}}
+	var (
+		mu             sync.Mutex
+		outcomes       = map[string]error{}
+		afterFlushKeys []DomainKey
+	)
+	memberErr := errors.New("stale member")
+	coord := New(Options[fakeConfigState]{
+		Load: func(context.Context) (fakeConfigState, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return cloneFakeConfigState(upstream), nil
+		},
+		Clone: cloneFakeConfigState,
+		OnDomainOutcome: func(rec PendingAuditRecord, flushErr error, _ fakeConfigState) {
+			mu.Lock()
+			outcomes[rec.TargetID] = flushErr
+			mu.Unlock()
+		},
+		AfterFlush: func(_ context.Context, domains []DomainKey) {
+			mu.Lock()
+			afterFlushKeys = append(afterFlushKeys, domains...)
+			mu.Unlock()
+		},
+	})
+	coord.RegisterDomain("provider_family:codex", DomainSpec[fakeConfigState]{
+		Order:  35,
+		Scopes: []string{"management-providers"},
+		Flush: func(_ context.Context, _ DomainKey, _ fakeConfigState) error {
+			mu.Lock()
+			upstream.Keys = []string{"k-a", "k-b-disabled"}
+			mu.Unlock()
+			return &PartialFlushError{
+				Err:              memberErr,
+				SucceededMembers: map[string]bool{"member:b": true},
+				FailedMembers:    map[string]error{"member:a": memberErr},
+			}
+		},
+	})
+	if err := coord.Bootstrap(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = coord.Close(context.Background()) }()
+
+	if _, err := coord.MutateWithAudit(t.Context(), "provider_family:codex", &PendingAuditRecord{
+		Action:    "provider.toggle_status",
+		TargetID:  "codex-0",
+		MemberKey: "member:a",
+	}, func(s *fakeConfigState) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coord.MutateWithAudit(t.Context(), "provider_family:codex", &PendingAuditRecord{
+		Action:    "provider.toggle_status",
+		TargetID:  "codex-1",
+		MemberKey: "member:b",
+	}, func(s *fakeConfigState) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := coord.FlushNow(t.Context()); !errors.Is(err, memberErr) {
+		t.Fatalf("FlushNow = %v, want %v", err, memberErr)
+	}
+	mu.Lock()
+	gotA, hasA := outcomes["codex-0"]
+	gotB, hasB := outcomes["codex-1"]
+	flushedCopy := slices.Clone(afterFlushKeys)
+	mu.Unlock()
+	if !hasA || !errors.Is(gotA, memberErr) {
+		t.Fatalf("expected codex-0 failure audit with %v, got (%t, %v)", memberErr, hasA, gotA)
+	}
+	if !hasB || gotB != nil {
+		t.Fatalf("expected codex-1 success audit (nil error), got (%t, %v)", hasB, gotB)
+	}
+	if !slices.Contains(flushedCopy, DomainKey("provider_family:codex")) {
+		t.Fatalf("expected AfterFlush to include partially flushed domain, got %v", flushedCopy)
+	}
+	reconciled, err := coord.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(reconciled.Data.Keys, []string{"k-a", "k-b-disabled"}) {
+		t.Fatalf("expected reloaded state to preserve applied member change, got %v", reconciled.Data.Keys)
+	}
+}

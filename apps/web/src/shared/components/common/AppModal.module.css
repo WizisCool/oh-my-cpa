@@ -104,12 +104,14 @@
   padding: 4px 24px 24px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  will-change: scroll-position;
 }
 
 .is-fixed.scroll {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  will-change: auto;
 }
 
 .footer.footer {

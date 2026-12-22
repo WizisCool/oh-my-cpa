@@ -25,13 +25,15 @@ import { DataProgress } from './DataProgress';
 import { RouteSkeleton, SuspenseFallback, type RouteLoadingHandle } from './PageLoading';
 import { CpaUpgradeRequired } from './CpaUpgradeRequired';
 import { CpaManagementDisabled } from './CpaManagementDisabled';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { QueryClientContext, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { createRouteScopedQueryClient } from '../../utils/progressSources';
 import { api } from '../../api/client';
 import { BrandArtwork } from './BrandArtwork';
 import { AttentionDot, FlaggedMark } from './AttentionDot';
 import { OverlayScrollArea } from './OverlayScrollArea';
 import { useT } from '../../i18n';
 import { useDirection } from '../ui/direction';
+import { CommandLauncher } from '../../../features/command/CommandLauncher';
 import { PricingEditorProvider } from '../../../features/pricing/components/PricingEditorContext';
 import { useToast } from '../feedback';
 import { consoleRouteRegistry, warmRouteIntent } from '../../../routePreload';
@@ -89,6 +91,7 @@ const WORKSPACE_ROUTES = new Set(['/playground', '/agent']);
 const DESKTOP_MAX_HOT_SLOTS = HOT_ACTIVITY_ROUTES.size;
 const MOBILE_MAX_HOT_SLOTS = 5;
 const MOBILE_DRAWER_PRELOAD_ROUTES = ['/usage/events', '/oauth-management', '/insights', '/routing'] as const;
+const NAV_HOVER_INTENT_MS = 100;
 
 /** A plugin page is a frame that fills the content area and scrolls inside itself. */
 function isWorkspaceRoute(pathname: string): boolean {
@@ -286,6 +289,13 @@ const HotRouteSlot = React.memo<HotRouteSlotProps>(function HotRouteSlot({
   outlet,
   routerSnapshot,
 }) {
+  const parentQueryClient = useQueryClient();
+  // Scope every query observer mounted inside this cached slot to `routeKey` with zero child
+  // re-renders so `DataProgress` immediately ignores parked off-screen routes on route switch.
+  const routeQueryClient = React.useMemo(
+    () => createRouteScopedQueryClient(parentQueryClient, routeKey),
+    [parentQueryClient, routeKey],
+  );
   return (
     <div
       data-hot-route={routeKey}
@@ -293,11 +303,13 @@ const HotRouteSlot = React.memo<HotRouteSlotProps>(function HotRouteSlot({
       inert={!SUPPORTS_CONTENT_VISIBILITY_HIDDEN && !isActive ? true : undefined}
       className={cn('route-transition', 'route-cached-view', isWorkspace && 'workspace-route', !isActive && 'is-inactive')}
     >
-      <HotRoutePollingBoundary
-        isActive={isActive}
-        outlet={outlet}
-        routerSnapshot={routerSnapshot}
-      />
+      <QueryClientContext.Provider value={routeQueryClient}>
+        <HotRoutePollingBoundary
+          isActive={isActive}
+          outlet={outlet}
+          routerSnapshot={routerSnapshot}
+        />
+      </QueryClientContext.Provider>
     </div>
   );
 });
@@ -600,6 +612,7 @@ export const AppLayout: React.FC = () => {
     queryFn: api.getPlugins,
     enabled: isCpaManageable,
     staleTime: 60_000,
+    meta: { silent: true },
   });
   const navGroups = React.useMemo(() => buildNavGroups(collectPluginPages(pluginList?.plugins)), [pluginList]);
   const navEntries = React.useMemo(() => navGroups.flatMap((group) => group.items), [navGroups]);
@@ -662,6 +675,8 @@ export const AppLayout: React.FC = () => {
       cancelPendingNav();
       const targetPath = key.split('?')[0] || key;
       const targetViewKey = routeViewKey(targetPath);
+      // A link to one record of a page marks that page's entry, which has no such address of its own.
+      const railKey = navEntries.some((entry) => entry.key === key) ? key : targetPath;
       const isHotMounted = hotSlotKeysRef.current.has(targetViewKey);
       const isChunkReady = isHotMounted || consoleRouteRegistry.isChunkLoaded(targetPath);
       if (key === currentAddress) {
@@ -672,18 +687,18 @@ export const AppLayout: React.FC = () => {
         // Already mounted in a cached HotRouteSlot: skip chunk/data prewarming and
         // commit through `navigateTo` so `isNavigationPending` holds `intendedKey`
         // until React Router commits either the destination or a departure blocker.
-        setIntendedKey(key);
+        setIntendedKey(railKey);
         navigateTo(key);
         return;
       }
       warmRouteIntent(targetPath, { queryClient, pathname: targetPath, timeZone });
       if (isChunkReady) {
         // Preloaded route chunk commits immediately with zero artificial frame delay.
-        setIntendedKey(key);
+        setIntendedKey(railKey);
         navigateTo(key);
         return;
       }
-      setIntendedKey(key);
+      setIntendedKey(railKey);
       // Let the rail's urgent click frame paint and hand `.app-menu-highlight`'s transform/opacity
       // transition to the GPU compositor before React starts downloading a cold destination chunk.
       const pending: { raf: number | null; timer: number | null } = { raf: null, timer: null };
@@ -701,6 +716,16 @@ export const AppLayout: React.FC = () => {
   };
 
   const goToDashboard = () => navigateToKey('/dashboard');
+
+  // The palette's commands are rebuilt only when what they lead to changes, not on every render.
+  const latestActions = React.useRef({ navigateToKey, setIsCollapsed, isCollapsed });
+  latestActions.current = { navigateToKey, setIsCollapsed, isCollapsed };
+  const runNavigate = React.useCallback((path: string) => latestActions.current.navigateToKey(path), []);
+  const runToggleSidebar = React.useCallback(() => latestActions.current.setIsCollapsed(!latestActions.current.isCollapsed), []);
+  const refreshAll = React.useCallback(() => {
+    void queryClient.invalidateQueries();
+    toast.success(t('common.refresh'));
+  }, [queryClient, t, toast]);
 
   // Which groups are folded is the operator's, per account. Arriving on a page in a folded group -
   // by a link, the address bar or the collapsed rail's flyout - opens that group once so the rail
@@ -744,10 +769,45 @@ export const AppLayout: React.FC = () => {
     }
   }, [isMobile, isMobileNavOpen, location.pathname]);
 
-  const preloadMenuTarget = (event: React.SyntheticEvent) => {
+  const hoverPreloadTimerRef = React.useRef<number | null>(null);
+  const hoverPreloadPathRef = React.useRef<string | null>(null);
+  const cancelHoverPreload = React.useCallback(() => {
+    if (hoverPreloadTimerRef.current !== null) {
+      window.clearTimeout(hoverPreloadTimerRef.current);
+      hoverPreloadTimerRef.current = null;
+    }
+    hoverPreloadPathRef.current = null;
+  }, []);
+  React.useEffect(() => cancelHoverPreload, [cancelHoverPreload]);
+
+  const warmMenuPath = React.useCallback((path: string) => {
+    if (path === location.pathname) return;
+    warmRouteIntent(path, { queryClient, pathname: path, timeZone, isSpeculative: true });
+  }, [location.pathname, queryClient, timeZone]);
+
+  const preloadMenuTargetImmediate = (event: React.SyntheticEvent) => {
+    cancelHoverPreload();
     const target = event.target;
     const path = target instanceof Element ? target.closest('[data-route-path]')?.getAttribute('data-route-path') : null;
-    if (path) warmRouteIntent(path, { queryClient, pathname: path, timeZone, isSpeculative: true });
+    if (path) warmMenuPath(path);
+  };
+
+  const preloadMenuTargetOnHover = (event: React.MouseEvent) => {
+    const target = event.target;
+    const path = target instanceof Element ? target.closest('[data-route-path]')?.getAttribute('data-route-path') : null;
+    if (!path || path === location.pathname) {
+      cancelHoverPreload();
+      return;
+    }
+    if (hoverPreloadPathRef.current === path && hoverPreloadTimerRef.current !== null) return;
+    cancelHoverPreload();
+    hoverPreloadPathRef.current = path;
+    hoverPreloadTimerRef.current = window.setTimeout(() => {
+      hoverPreloadTimerRef.current = null;
+      const targetPath = hoverPreloadPathRef.current;
+      hoverPreloadPathRef.current = null;
+      if (targetPath) warmMenuPath(targetPath);
+    }, NAV_HOVER_INTENT_MS);
   };
 
   const selectedGroupKey = visibleNavGroups.find((group) => group.items.some((entry) => entry.key === menuSelectedKey))?.key ?? null;
@@ -854,10 +914,11 @@ export const AppLayout: React.FC = () => {
   };
 
   const navTargets = {
-    onMouseOver: preloadMenuTarget,
-    onPointerDown: preloadMenuTarget,
-    onFocus: preloadMenuTarget,
-    onTouchStart: preloadMenuTarget,
+    onMouseOver: preloadMenuTargetOnHover,
+    onMouseLeave: cancelHoverPreload,
+    onPointerDown: preloadMenuTargetImmediate,
+    onFocus: preloadMenuTargetImmediate,
+    onTouchStart: preloadMenuTargetImmediate,
   };
 
   const menu = (
@@ -1003,8 +1064,17 @@ export const AppLayout: React.FC = () => {
               </nav>
             </div>
             <HeaderNav
+              launcher={(
+                <CommandLauncher
+                  navGroups={navGroups}
+                  isGatewayReady={isCpaManageable}
+                  onNavigate={runNavigate}
+                  onRefresh={refreshAll}
+                  onToggleSidebar={isMobile ? undefined : runToggleSidebar}
+                />
+              )}
               isDiscovering={false}
-              onDiscover={() => { void queryClient.invalidateQueries(); toast.success(t('common.refresh')); }}
+              onDiscover={refreshAll}
               onLogout={() => logoutMutation.mutate()}
               isLoggingOut={logoutMutation.isPending}
             />
@@ -1034,7 +1104,7 @@ export const AppLayout: React.FC = () => {
           }}
         >
           {/* App-wide in-flight indicator, so no page needs its own spinner swap. */}
-          <DataProgress />
+          <DataProgress activeRouteKey={activeRouteKey} />
           {isCpaUnsupported ? (
             <RouteView key={activeRouteKey} isWorkspace={isWorkspaceView}>
               <CpaUpgradeRequired />

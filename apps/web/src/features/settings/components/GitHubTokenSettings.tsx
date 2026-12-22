@@ -10,7 +10,7 @@ import {
   type GitHubTokenStatus,
   type GitHubTokenTestResult,
 } from '../../../shared/types/githubToken';
-import { SettingsGroup } from './SettingsGroup';
+import { SettingsGroup } from '../../../shared/components/common/SettingsGroup';
 import { SettingRow } from '../../../shared/components/common/SettingRow';
 import { SecretInput } from '../../../shared/components/common/SecretInput';
 import { StatusLabel } from '../../../shared/components/common/StatusLabel';

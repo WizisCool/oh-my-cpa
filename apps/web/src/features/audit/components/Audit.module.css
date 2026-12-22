@@ -153,27 +153,6 @@
 }
 
 /* ── the entry Drawer ─────────────────────────────────────────────────────── */
-.drawer-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-}
-
-.drawer-title-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.drawer-nav {
-  display: inline-flex;
-  flex-shrink: 0;
-  gap: 4px;
-}
-
 .drawer-body {
   display: flex;
   flex-direction: column;

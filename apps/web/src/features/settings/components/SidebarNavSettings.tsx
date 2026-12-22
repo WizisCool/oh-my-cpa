@@ -12,7 +12,7 @@ import { ReorderHandle, RowReorder, useReorderList, useReorderRow } from '../../
 import { collectPluginPages } from '../../plugins/components/pluginPages';
 import { buildNavGroups } from '../../../shared/components/common/navigation';
 import { SectionHeading } from '../../../shared/components/common/SectionHeading';
-import { SettingsGroup } from './SettingsGroup';
+import { SettingsGroup } from '../../../shared/components/common/SettingsGroup';
 import { SettingRow } from '../../../shared/components/common/SettingRow';
 import { Switch } from '../../../shared/components/common/Switch';
 import styles from './SidebarNavSettings.module.css';

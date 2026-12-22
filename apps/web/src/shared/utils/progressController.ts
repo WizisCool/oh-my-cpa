@@ -36,6 +36,7 @@ export function createProgressController(source: ProgressSource, host: ProgressH
   let drawn = 0;
   let frame = 0;
   let showTimer = 0;
+  let fadeTimer = 0;
   let lastFrameAt = 0;
   let finishingAt = 0;
   let finishingFrom = 0;
@@ -49,14 +50,33 @@ export function createProgressController(source: ProgressSource, host: ProgressH
     if (showTimer) host.clearTimer(showTimer);
     showTimer = 0;
   };
+  const clearFadeTimer = () => {
+    if (fadeTimer) host.clearTimer(fadeTimer);
+    fadeTimer = 0;
+  };
   const resetPresentation = () => {
     cancelFrame();
     clearShowTimer();
+    clearFadeTimer();
     state = 'hidden';
     drawn = 0;
     render();
   };
   const hide = () => { batch = null; resetPresentation(); };
+
+  const scheduleFadeFailsafe = () => {
+    clearFadeTimer();
+    // CSS fades out over `delay + duration = 2 * --motion-base`. A deterministic failsafe guarantees
+    // `done -> hidden` completes even if `transitionend` is suppressed (e.g. theme-switch transition
+    // suppression or hidden/detached ancestors).
+    const baseDuration = Number.isFinite(host.completionDuration) && host.completionDuration > 0
+      ? host.completionDuration
+      : 180;
+    fadeTimer = host.setTimer(() => {
+      fadeTimer = 0;
+      if (state === 'done') hide();
+    }, baseDuration * 2 + 120);
+  };
 
   const scheduleFrame = () => {
     if (!frame && !host.isHidden() && !host.isReducedMotion()) frame = host.requestFrame(drawFrame);
@@ -69,7 +89,11 @@ export function createProgressController(source: ProgressSource, host: ProgressH
       const fraction = host.completionDuration > 0
         ? Math.min(1, Math.max(0, (now - finishingAt) / host.completionDuration)) : 1;
       drawn = finishingFrom + (1 - finishingFrom) * (1 - (1 - fraction) ** 3);
-      if (fraction >= 1) { drawn = 1; state = 'done'; }
+      if (fraction >= 1) {
+        drawn = 1;
+        state = 'done';
+        scheduleFadeFailsafe();
+      }
     } else if (state === 'running') {
       drawn = advanceDrawnProgress(drawn, estimateProgress(batch, now), now - lastFrameAt);
     } else return;
@@ -80,6 +104,7 @@ export function createProgressController(source: ProgressSource, host: ProgressH
 
   const paint = (now: number) => {
     clearShowTimer();
+    clearFadeTimer();
     if (state === 'hidden') {
       drawn = PROGRESS_FLOOR;
       lastFrameAt = now;
@@ -104,6 +129,7 @@ export function createProgressController(source: ProgressSource, host: ProgressH
     if (host.isHidden()) {
       cancelFrame();
       clearShowTimer();
+      clearFadeTimer();
       if (isProgressBatchComplete(batch)) hide();
       else render();
       return;
@@ -120,8 +146,10 @@ export function createProgressController(source: ProgressSource, host: ProgressH
       }
       return;
     }
-    // A new episode must earn its own show delay even if the preceding bar is still fading.
-    if (previous && isProgressBatchComplete(previous)) resetPresentation();
+    // A new episode after the bar finished (`done` / fading) must earn its own show delay;
+    // work arriving mid-sweep (`finishing`, such as a lazy chunk handing over to its page's
+    // queries on the same route) continues smoothly from the current fill without blinking.
+    if (previous && isProgressBatchComplete(previous) && state === 'done') resetPresentation();
     if (state !== 'hidden' || shouldShowProgress(batch, now)) paint(now);
     else if (!showTimer) {
       showTimer = host.setTimer(() => {
@@ -131,12 +159,27 @@ export function createProgressController(source: ProgressSource, host: ProgressH
     }
   };
 
+  const onRouteChange = () => {
+    // Leaving a route abandons its in-flight progress episode so warm cached targets land
+    // without a stale bar from the previous page and cold targets open a fresh batch.
+    hide();
+    refresh();
+  };
+
   render();
   const unsubscribe = source.subscribe(refresh);
+  const unsubscribeRoute = source.subscribeRouteChange?.(onRouteChange);
   refresh();
   return {
     refresh,
+    onRouteChange,
     finishFade() { if (state === 'done') hide(); },
-    dispose() { unsubscribe(); cancelFrame(); clearShowTimer(); },
+    dispose() {
+      unsubscribe();
+      unsubscribeRoute?.();
+      cancelFrame();
+      clearShowTimer();
+      clearFadeTimer();
+    },
   };
 }

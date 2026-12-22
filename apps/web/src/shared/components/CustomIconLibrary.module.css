@@ -166,8 +166,12 @@
 .view-header > button {
   margin-inline-start: -8px;
 }
+/* Bleed gutter inside the scroll clip keeps `.preview-panel`'s outset `--shadow-edge` and field
+   focus rings intact without shifting alignment against the header and footer. */
 .editor-body {
   min-height: 0;
+  margin: -4px -6px -6px;
+  padding: 4px 6px 6px;
   overflow-y: auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 200px;
@@ -381,8 +385,6 @@
     gap: 16px;
   }
   .editor-body {
-  min-height: 0;
-  overflow-y: auto;
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
   }

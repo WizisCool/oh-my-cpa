@@ -22,7 +22,7 @@ import type {
   UsageEventTokens,
   UsageTransport,
 } from '../../../shared/types/usageEvents';
-import { maskEmailAddresses } from '../../../shared/utils/maskAccount';
+import { maskAccount, maskEmailAddresses } from '../../../shared/utils/maskAccount';
 import { maskKeyText } from '../../../shared/utils/maskKey';
 
 /** Bumped when a field is renamed or changes meaning so parsers know the document shape. */
@@ -94,6 +94,7 @@ export interface RequestRecordLogDocument {
     resource_name?: string;
     auth_type?: string;
     auth_index?: string;
+    account_id?: string;
     executor_type?: string;
     source?: string;
     provider_key_mask?: string;
@@ -200,6 +201,9 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
   const safeCredential = answeringCredential ? maskText(answeringCredential) : undefined;
   const resourceName = nonEmpty(event.resource_name) ? maskText(event.resource_name!) : undefined;
   const source = nonEmpty(event.source) ? maskText(event.source!) : undefined;
+  // Always mask configured account labels in privacy-safe diagnostic exports so raw customer or
+  // account identifiers never leave the console session unmasked across text, JSON, and clipboard.
+  const accountId = nonEmpty(event.account_id) ? maskAccount(nonEmpty(event.account_id)!) : undefined;
   const apiKeyMask = nonEmpty(maskKeyText(event.api_key_mask));
   const caller = nonEmpty(requestGroupName(event));
   const transport = requestTransport(event);
@@ -243,6 +247,7 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
     ...(resourceName ? { resource_name: resourceName } : {}),
     ...(nonEmpty(event.auth_type) ? { auth_type: nonEmpty(event.auth_type) } : {}),
     ...(nonEmpty(event.auth_index) ? { auth_index: nonEmpty(event.auth_index) } : {}),
+    ...(accountId ? { account_id: accountId } : {}),
     ...(nonEmpty(event.executor_type) ? { executor_type: nonEmpty(event.executor_type) } : {}),
     ...(source ? { source } : {}),
     ...(providerKeyMask ? { provider_key_mask: providerKeyMask } : {}),
@@ -420,6 +425,7 @@ export function formatRequestRecordLog(doc: RequestRecordLogDocument, t: TFunc):
     kv(t('events.record_log_provider_name'), providerNameLine),
     kv(t('events.auth_type'), doc.routing.auth_type),
     kv(t('events.auth_index'), doc.routing.auth_index),
+    kv(t('events.account_id'), doc.routing.account_id),
     kv(t('events.executor'), doc.routing.executor_type),
     kv(t('events.credential'), doc.routing.credential),
     kv(t('events.identity_basis'), doc.routing.identity_basis ? t(`events.credential_${doc.routing.identity_basis}`) : undefined),

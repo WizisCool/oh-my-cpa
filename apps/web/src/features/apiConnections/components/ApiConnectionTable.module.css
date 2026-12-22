@@ -120,6 +120,34 @@
   white-space: nowrap;
 }
 
+.account-presence {
+  flex: 0 1 116px;
+  min-width: 0;
+}
+
+.account-presence .account-chip {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.account-chip {
+  gap: 4px;
+  font-family: var(--font-mono);
+}
+
+.account-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-chip-more {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .protocol {
   display: flex;
   flex-wrap: wrap;
@@ -285,7 +313,7 @@
   background: var(--bg);
 }
 
-.api-connection-list :global(.responsive-list) > * + * {
+.api-connection-list :global(.responsive-list) > :global([data-reorder-key]) + :global([data-reorder-key]) {
   border-top: 1px solid var(--border-soft);
 }
 

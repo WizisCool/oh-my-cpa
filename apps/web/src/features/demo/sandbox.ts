@@ -1022,9 +1022,13 @@ function buildProviderFromPayload(
     const resolvedKey = !entry.api_key
       ? (prev?.api_key ?? '')
       : maskKeyText(entry.api_key) || '••••';
+    const resolvedAccountID = entry.account_id !== undefined
+      ? entry.account_id.trim()
+      : (retainedPrev?.account_id ?? '');
     return {
       index: idx,
       api_key: resolvedKey,
+      ...(resolvedAccountID ? { account_id: resolvedAccountID } : {}),
       proxy_url: entry.proxy_url,
       weight: entry.weight ?? 1,
       connection_pool: entry.connection_pool ?? retainedPrev?.connection_pool ?? null,
@@ -1054,6 +1058,15 @@ function buildProviderFromPayload(
   const upstreamName = payload.family === 'openai-compatibility'
     ? (existing?.upstream_name || payload.name)
     : existing?.upstream_name;
+  const providerAccountID = payload.family === 'openai-compatibility'
+    ? (payload.account_id !== undefined ? payload.account_id.trim() : (existing?.account_id ?? ''))
+    : '';
+  const keyAccountIDs = Array.from(new Set(
+    keyEntries
+      .map((entry) => entry.account_id?.trim() || providerAccountID)
+      .filter((value): value is string => Boolean(value)),
+  ));
+  if (keyAccountIDs.length === 0 && providerAccountID) keyAccountIDs.push(providerAccountID);
   return {
     id,
     family: payload.family,
@@ -1061,6 +1074,8 @@ function buildProviderFromPayload(
     upstream_name: upstreamName,
     protocol: existing?.protocol || payload.family || 'OpenAI Compatible',
     base_url: payload.base_url ?? existing?.base_url,
+    ...(providerAccountID ? { account_id: providerAccountID } : {}),
+    ...(keyAccountIDs.length > 0 ? { key_account_ids: keyAccountIDs } : {}),
     website: payload.website !== undefined ? payload.website : existing?.website,
     prefix: payload.prefix ?? existing?.prefix,
     priority: payload.priority ?? existing?.priority ?? 0,

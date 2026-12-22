@@ -135,6 +135,7 @@ export default {
   'audit.action.provider.reveal_keys': '查看提供商密钥明文',
   'audit.action.provider.probe': '测试提供商连通性',
   'audit.action.provider.balance_check': '查询提供商余额与额度',
+  'audit.action.provider.pending_remap.resolve': '处理挂起的提供商元数据重映射',
   'audit.action.auth_file.delete': '删除认证文件',
   'audit.action.auth_file.download': '下载认证文件',
   'audit.action.auth_file.fields_read': '查看凭据字段',

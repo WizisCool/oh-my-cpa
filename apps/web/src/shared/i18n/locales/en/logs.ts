@@ -138,6 +138,7 @@ export default {
   'audit.action.provider.reveal_keys': 'Revealed provider keys',
   'audit.action.provider.probe': 'Probed provider connectivity',
   'audit.action.provider.balance_check': 'Checked provider balance and limits',
+  'audit.action.provider.pending_remap.resolve': 'Resolved a pending provider remap',
   'audit.action.auth_file.delete': 'Deleted a credential file',
   'audit.action.auth_file.download': 'Downloaded a credential file',
   'audit.action.auth_file.fields_read': 'Read credential fields',

@@ -15,8 +15,15 @@ import {
 } from '../../src/shared/types/providerIcons.ts';
 import {
   DEFAULT_API_CONNECTION_FILTERS,
+  findAddressedConnection,
   matchesApiConnectionSearch,
   needsAttention,
+  apiConnectionAccountIDs,
+  apiConnectionKeyAccountItems,
+  editKeyAccountId,
+  transitionKeysAccountIDForFamily,
+  resolveProviderAccountIdEdit,
+  resolveKeyAccountIdEdit,
   apiConnectionHealth,
   apiConnectionCallPoints,
   apiConnectionTrafficById,
@@ -53,6 +60,7 @@ import { movedPin } from '../../src/features/apiConnections/components/useApiCon
 import { buildBehavior, EMPTY_BEHAVIOR_DRAFT } from '../../src/features/apiConnections/components/runtimePolicy.ts';
 import { applyAuthoritativeSafeSnapshot } from '../../src/shared/hooks/useEventSource.ts';
 import { reconcilePreferenceKeys } from '../../src/shared/hooks/usePreference.ts';
+import { createRouteScopedQueryClient } from '../../src/shared/utils/progressSources.ts';
 import { api } from '../../src/shared/api/client.ts';
 import { test } from 'vitest';
 import { deepSeekPricingPeriod } from '../../src/features/apiConnections/components/deepSeekPricingPeriod.ts';
@@ -1100,12 +1108,13 @@ test('reconcilePreferenceKeys reports honest completion across unloaded, failing
     api.getPreferences = async () => { throw new Error('network down'); };
     assert.equal(await reconcilePreferenceKeys(client, ['provider_icons']), false);
 
-    // Overlapping calls: first call waits for superseding call and returns true only after
-    // the newer response updates both keys.
+    // Overlapping calls across root client and a route-scoped proxy share QueryCache bookkeeping:
+    // first call waits for the superseding call and returns true only after the newer response lands.
+    const routeClient = createRouteScopedQueryClient(client, '/model-square');
     const resolvers: Array<(v: Record<string, unknown>) => void> = [];
     api.getPreferences = () => new Promise<Record<string, unknown>>((resolve) => { resolvers.push(resolve); });
     const first = reconcilePreferenceKeys(client, ['provider_icons']);
-    const second = reconcilePreferenceKeys(client, ['provider_balance_pins']);
+    const second = reconcilePreferenceKeys(routeClient, ['provider_balance_pins']);
     resolvers[0]({ provider_icons: { 'codex-0': 'Stale' }, provider_balance_pins: { 'codex-0': '9' } });
     resolvers[1]({ provider_icons: { 'codex-0': 'Fresh' }, provider_balance_pins: { 'codex-0': '1' } });
     assert.deepEqual(await Promise.all([first, second]), [true, true]);
@@ -1150,6 +1159,197 @@ test('reconcilePreferenceKeys honors requiredKeys so non-required retries do not
   }
 });
 
+test('apiConnectionAccountIDs, key tooltip items, and search handle provider default, key overrides, and sanitized summaries', () => {
+  const compat: ProviderItem = {
+    id: 'openai-compat-0',
+    family: 'openai-compatibility',
+    name: 'Relay',
+    protocol: 'OpenAI Chat Completions',
+    account_id: 'org-default',
+    disabled: false,
+    key_configured: true,
+    key_entries: [
+      { index: 0, api_key: 'sk-1' },
+      { index: 1, api_key: 'sk-2', account_id: 'org-override' },
+    ],
+  };
+  assert.deepEqual(apiConnectionAccountIDs(compat), ['org-default', 'org-override']);
+  assert.deepEqual(
+    apiConnectionKeyAccountItems(compat, (n) => `Key #${n}`),
+    ['Key #1: org-default', 'Key #2: org-override'],
+  );
+  assert.equal(matchesApiConnectionSearch(compat, 'override'), true);
+  assert.equal(matchesApiConnectionSearch(compat, 'org-default'), true);
+
+  const sanitizedNative: ProviderItem = {
+    id: 'claude-0',
+    family: 'claude',
+    name: 'Team Claude',
+    protocol: 'Anthropic Messages',
+    key_account_ids: ['acct-alpha', 'acct-beta'],
+    disabled: false,
+    key_configured: true,
+  };
+  assert.deepEqual(apiConnectionAccountIDs(sanitizedNative), ['acct-alpha', 'acct-beta']);
+  assert.deepEqual(apiConnectionKeyAccountItems(sanitizedNative, (n) => `Key #${n}`), ['acct-alpha', 'acct-beta']);
+  assert.equal(matchesApiConnectionSearch(sanitizedNative, 'beta'), true);
+
+  const noAccount: ProviderItem = {
+    id: 'codex-0',
+    family: 'codex',
+    name: 'Plain Codex',
+    protocol: 'OpenAI Responses',
+    disabled: false,
+    key_configured: true,
+    key_entries: [{ index: 0, api_key: 'sk-plain' }],
+  };
+  assert.deepEqual(apiConnectionAccountIDs(noAccount), []);
+  assert.equal(apiConnectionKeyAccountItems(noAccount, (n) => `Key #${n}`), undefined);
+
+  // Untouched account_id fields are omitted on save (preventing stale-editor overwrites),
+  // while compat -> native family changes preserve untouched inheritance and allow explicit clearing.
+  assert.equal(
+    resolveProviderAccountIdEdit({ draftAccountId: 'org-default', targetFamily: 'openai-compatibility', editingConnection: compat }),
+    undefined,
+  );
+  assert.equal(
+    resolveProviderAccountIdEdit({ draftAccountId: '  org-next  ', targetFamily: 'openai-compatibility', editingConnection: compat }),
+    'org-next',
+  );
+  assert.equal(
+    resolveProviderAccountIdEdit({ draftAccountId: '   ', targetFamily: 'openai-compatibility', editingConnection: compat }),
+    '',
+  );
+  assert.equal(
+    resolveProviderAccountIdEdit({ draftAccountId: 'org-default', targetFamily: 'claude', editingConnection: compat }),
+    undefined,
+  );
+  // Editing the compatibility default before switching to native sends the move-time default edit separately.
+  assert.equal(
+    resolveProviderAccountIdEdit({ draftAccountId: '  org-v2  ', targetFamily: 'claude', editingConnection: compat }),
+    'org-v2',
+  );
+  assert.equal(
+    resolveProviderAccountIdEdit({ draftAccountId: '', targetFamily: 'claude', editingConnection: compat }),
+    '',
+  );
+
+  const compatKeys = [
+    { id: 'k0', apiKey: 'sk-1', accountId: '', storedAccountId: '', accountIdAction: 'inherit' as const, storedIndex: 0 },
+    { id: 'k1', apiKey: 'sk-2', accountId: 'org-override', storedAccountId: 'org-override', accountIdAction: 'unchanged' as const, storedIndex: 1 },
+  ];
+  // Same-family unrelated edit omits both keys' account_id.
+  assert.equal(
+    resolveKeyAccountIdEdit(compatKeys[0], { isEditing: true, targetFamily: 'openai-compatibility', isMovingFromCompatToNative: false }),
+    undefined,
+  );
+  assert.equal(
+    resolveKeyAccountIdEdit(compatKeys[1], { isEditing: true, targetFamily: 'openai-compatibility', isMovingFromCompatToNative: false }),
+    undefined,
+  );
+
+  // Switching compat -> claude materializes provider default onto blank inherited keys.
+  const movedKeys = transitionKeysAccountIDForFamily(compatKeys, 'openai-compatibility', 'claude', 'org-default');
+  assert.equal(movedKeys[0].accountId, 'org-default');
+  assert.equal(movedKeys[0].accountIdAction, 'inherit');
+  assert.equal(movedKeys[1].accountId, 'org-override');
+  assert.equal(movedKeys[1].accountIdAction, 'unchanged');
+
+  // Saving compat -> claude untouched omits account_id so backend applies any default edit only to keys still inheriting.
+  assert.equal(
+    resolveKeyAccountIdEdit(movedKeys[0], { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
+    undefined,
+  );
+  const editedDefaultMoved = transitionKeysAccountIDForFamily(compatKeys, 'openai-compatibility', 'claude', 'org-v2');
+  assert.equal(
+    resolveKeyAccountIdEdit(editedDefaultMoved[0], { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
+    undefined,
+  );
+  // Explicitly clearing the materialized inherited label sends "" to clear it.
+  const clearedInherited = editKeyAccountId(movedKeys[0], '', 'claude');
+  assert.equal(clearedInherited.accountIdAction, 'clear');
+  assert.equal(
+    resolveKeyAccountIdEdit(clearedInherited, { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
+    '',
+  );
+  // Newly added keys inheriting on compat -> native moves omit account_id while untouched so live
+  // provider defaults govern, send "" when explicitly cleared, and stay "" if added after switching.
+  const newCompatKey = { id: 'k-new', apiKey: 'sk-new', accountId: '', accountIdAction: 'inherit' as const };
+  const newCompatKeyMoved = transitionKeysAccountIDForFamily([newCompatKey], 'openai-compatibility', 'claude', 'org-default')[0];
+  assert.equal(
+    resolveKeyAccountIdEdit(newCompatKeyMoved, { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
+    undefined,
+  );
+  assert.equal(
+    resolveKeyAccountIdEdit(editKeyAccountId(newCompatKeyMoved, '', 'claude'), { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
+    '',
+  );
+  assert.equal(
+    resolveKeyAccountIdEdit({ accountId: '', storedAccountId: undefined, accountIdAction: 'unchanged' }, { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
+    '',
+  );
+  assert.equal(
+    resolveKeyAccountIdEdit(editKeyAccountId({ id: 'k-native', apiKey: 'sk-n', accountId: '', accountIdAction: 'unchanged' }, 'acct-new', 'claude'), { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
+    'acct-new',
+  );
+  // Switching back claude -> compat without editing restores blank inheritance.
+  const restoredKeys = transitionKeysAccountIDForFamily(movedKeys, 'claude', 'openai-compatibility', 'org-default');
+  assert.equal(restoredKeys[0].accountId, '');
+  assert.equal(restoredKeys[0].accountIdAction, 'inherit');
+
+  // Clearing a materialized default on native, switching back to compat (even with blank compat default),
+  // and returning to native preserves the explicit clear independently of the provider default.
+  const backOnCompat = transitionKeysAccountIDForFamily([clearedInherited, movedKeys[1]], 'claude', 'openai-compatibility', 'org-default');
+  assert.equal(backOnCompat[0].accountId, '');
+  assert.equal(backOnCompat[0].accountIdAction, 'clear');
+  assert.equal(
+    resolveKeyAccountIdEdit(backOnCompat[0], { isEditing: true, targetFamily: 'openai-compatibility', isMovingFromCompatToNative: false }),
+    undefined,
+  );
+  const backToNativeNonEmpty = transitionKeysAccountIDForFamily(backOnCompat, 'openai-compatibility', 'claude', 'org-default');
+  assert.equal(backToNativeNonEmpty[0].accountId, '');
+  assert.equal(
+    resolveKeyAccountIdEdit(backToNativeNonEmpty[0], { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
+    '',
+  );
+  const backToNativeBlankDefault = transitionKeysAccountIDForFamily(backOnCompat, 'openai-compatibility', 'claude', '');
+  assert.equal(backToNativeBlankDefault[0].accountId, '');
+  assert.equal(
+    resolveKeyAccountIdEdit(backToNativeBlankDefault[0], { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
+    '',
+  );
+
+  // Clearing a stored per-key override on native, switching back to compat, and returning to native
+  // also preserves the explicit clear instead of refilling with the compatibility default.
+  const clearedOverride = editKeyAccountId(movedKeys[1], '', 'claude');
+  assert.equal(clearedOverride.accountIdAction, 'clear');
+  const overrideBackOnCompat = transitionKeysAccountIDForFamily([movedKeys[0], clearedOverride], 'claude', 'openai-compatibility', 'org-default');
+  assert.equal(
+    resolveKeyAccountIdEdit(overrideBackOnCompat[1], { isEditing: true, targetFamily: 'openai-compatibility', isMovingFromCompatToNative: false }),
+    '',
+  );
+  const overrideBackOnNative = transitionKeysAccountIDForFamily(overrideBackOnCompat, 'openai-compatibility', 'claude', 'org-default');
+  assert.equal(overrideBackOnNative[1].accountId, '');
+  assert.equal(
+    resolveKeyAccountIdEdit(overrideBackOnNative[1], { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: true }),
+    '',
+  );
+
+  // Native-origin round trip through openai-compatibility back to Claude submits the materialized
+  // default instead of omitting it, because persisted Claude config has no compatibility default.
+  const nativeKeys = [
+    { id: 'n0', apiKey: 'sk-cl-1', accountId: '', storedAccountId: '', accountIdAction: 'unchanged' as const, storedIndex: 0 },
+  ];
+  const nativeToCompat = transitionKeysAccountIDForFamily(nativeKeys, 'claude', 'openai-compatibility', '');
+  const backToClaude = transitionKeysAccountIDForFamily(nativeToCompat, 'openai-compatibility', 'claude', 'org-default');
+  assert.equal(backToClaude[0].accountId, 'org-default');
+  assert.equal(backToClaude[0].accountIdAction, 'inherit');
+  assert.equal(
+    resolveKeyAccountIdEdit(backToClaude[0], { isEditing: true, targetFamily: 'claude', isMovingFromCompatToNative: false }),
+    'org-default',
+  );
+});
+
 test('mergeApiConnectionBalancesResponse preserves distinct official providers sharing a grouped provider_id and filterEnabledConnectionBalances keeps anchor order', () => {
   const dsReading = {
     provider_id: 'codex-0',
@@ -1183,4 +1383,22 @@ test('mergeApiConnectionBalancesResponse preserves distinct official providers s
 
   const enabledMap = filterEnabledConnectionBalances(merged.providers, new Set(['codex-0']));
   assert.equal(enabledMap.get('codex-0')?.official_provider, 'deepseek');
+});
+
+test('an address opens the connection it was made for, not the one that took its place', () => {
+  const connection = (id: string, rest: Partial<ProviderItem> = {}) => ({ id, name: '', family: 'openai-compatibility', ...rest }) as ProviderItem;
+  const first = connection('openai-compatibility:0', { name: 'First', auth_index: 'auth-first' });
+  const second = connection('openai-compatibility:1', { name: 'Second', auth_index: 'auth-second', auth_indexes: ['auth-second', 'auth-spare'] });
+  assert.equal(findAddressedConnection([first, second], 'auth-second'), second);
+  assert.equal(findAddressedConnection([first, second], 'AUTH-SPARE'), second);
+  // The first one is removed, and the second moves up into its id.
+  const moved = { ...second, id: first.id };
+  assert.equal(findAddressedConnection([moved], 'auth-first'), undefined);
+  assert.equal(findAddressedConnection([moved], 'auth-second'), moved);
+  // A key two connections share tells neither from the other.
+  assert.equal(findAddressedConnection([first, { ...second, auth_index: 'auth-first' }], 'auth-first'), undefined);
+  // An exact id wins over an earlier connection that merely shares the word as its name.
+  const namesake = connection('claude:0', { name: 'openai-compatibility:1' });
+  assert.equal(findAddressedConnection([namesake, second], 'openai-compatibility:1'), second);
+  assert.equal(findAddressedConnection([first, second], 'openai-compatibility'), first);
 });

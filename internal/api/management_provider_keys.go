@@ -21,9 +21,11 @@ func editedConfigProviderKeys(req SaveProviderRequest, original management.Confi
 	keys := make([]management.ConfigAPIKey, 0, len(submitted))
 	seen := map[string]bool{}
 	for position, item := range submitted {
-		apiKey := strings.TrimSpace(item.APIKey)
+		submittedSecret := strings.TrimSpace(item.APIKey)
+		apiKey := submittedSecret
 		if position == 0 && apiKey == "" {
-			apiKey = strings.TrimSpace(req.APIKey)
+			submittedSecret = strings.TrimSpace(req.APIKey)
+			apiKey = submittedSecret
 			if apiKey == "" && isUpdate {
 				apiKey = original.APIKey
 			}
@@ -46,6 +48,21 @@ func editedConfigProviderKeys(req SaveProviderRequest, original management.Confi
 			return nil, err
 		}
 		entry.APIKey = apiKey
+		hasMembershipConfirmation := strings.TrimSpace(req.ExpectedAuthIndex) != "" || len(req.ExpectedAuthIndexes) > 0
+		unconfirmedRotation := position == 0 && isUpdate && apiKey != original.APIKey && !hasMembershipConfirmation
+		if item.AccountID != nil {
+			nextAccountID := strings.TrimSpace(*item.AccountID)
+			if position == 0 && isUpdate && submittedSecret == "" && !hasMembershipConfirmation && nextAccountID != strings.TrimSpace(original.AccountID) {
+				return nil, newProviderWriteErrorWithCode(
+					http.StatusConflict,
+					"credential membership confirmation is required before relabeling a credential by position without its API key",
+					providerStaleIdentityCode,
+				)
+			}
+			entry.AccountID = nextAccountID
+		} else if position > 0 || !isUpdate || unconfirmedRotation {
+			entry.AccountID = ""
+		}
 		entry.BaseURL = original.SubmittedBaseURL(strings.TrimSpace(req.BaseURL))
 		entry.ProxyURL = strings.TrimSpace(item.ProxyURL)
 		entry.Weight = item.Weight
@@ -84,21 +101,17 @@ func editedConfigProviderKeys(req SaveProviderRequest, original management.Confi
 
 // Refuse collisions before CPA normalizes its runtime list, otherwise a save
 // could report positional ids for credentials CPA silently deduplicated.
-// Comparing resolved family endpoints keeps an implicit family default from
-// acting as a wildcard against a distinct relay URL while still rejecting
-// collisions between implicit and explicit spellings of the official endpoint.
+// Comparing full effective routing identities (canonical endpoint plus family
+// routing discriminators such as prefix, proxy, headers, and connection pool)
+// allows distinct sibling groups that legitimately share an API key while
+// rejecting colliding credentials, including implicit vs explicit official URLs.
 func verifyConfigProviderKeys(family management.ConfigKeyFamily, existing, submitted []management.ConfigAPIKey, editedIndex int) error {
 	for index, entry := range existing {
 		if index == editedIndex {
 			continue
 		}
-		storedEndpoint := management.CanonicalFamilyEndpoint(family, entry.BaseURL)
 		for _, key := range submitted {
-			if strings.TrimSpace(entry.APIKey) != strings.TrimSpace(key.APIKey) {
-				continue
-			}
-			newEndpoint := management.CanonicalFamilyEndpoint(family, key.BaseURL)
-			if storedEndpoint == newEndpoint {
+			if management.ConfigKeysCollide(family, entry, key) {
 				return newProviderWriteErrorWithCode(http.StatusConflict, "this provider credential already exists", providerCredentialExistsCode)
 			}
 		}

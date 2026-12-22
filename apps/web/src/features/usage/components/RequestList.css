@@ -9,12 +9,11 @@
   padding: 0 var(--req-pad-inline);
   height: 40px;
   background: var(--surface);
-  /* The column names are a surface standing over the list, edged like any other. A record keeps its
-     band as it moves down the list, so the first row is either tone; the edge, not a band reserved
-     for that place, is what keeps it from running into the names. */
+  /* The column names are a surface standing over the list, casting a bottom edge and drop shadow
+     over scrolling rows without relying on an outset ring clipped by the stream's flush sides. */
   position: relative;
   z-index: 1;
-  box-shadow: var(--shadow-edge);
+  box-shadow: inset 0 -1px 0 var(--edge-ring), var(--edge-drop);
   font-size: var(--text-caption);
   font-weight: 500;
   color: var(--muted);
@@ -387,6 +386,35 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.req-provider-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.req-provider-account {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.req-provider-key {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.req-provider-meta .req-provider-account {
+  flex: 0 1 auto;
+}
+.req-provider-meta .req-provider-key {
+  flex: 0 1 auto;
+  color: var(--muted);
 }
 /* Column 4: Model - the name, and the served model when it was substituted */
 .req-col-model {
