@@ -43,6 +43,8 @@ export const ModelToolbar: React.FC<ModelToolbarProps> = ({
   const t = useT();
   const toggle = (capability: ModelCapability) => onCapabilities(capabilities.includes(capability) ? capabilities.filter(item => item !== capability) : [...capabilities, capability]);
   const isFiltered = capabilities.length > 0 || connection !== undefined;
+  // Two connections may go by one name; where each leads then tells them apart.
+  const nameOf = (item: ModelConnection) => (item.origin && connections.some(other => other !== item && other.name === item.name) ? `${item.name} (${item.origin})` : item.name);
   return (
     <div className={styles.toolbar} role="search">
       <SearchInput className={styles.search} label={t('models.search')} value={search} onChange={onSearch} spellCheck={false} autoComplete="off" />
@@ -51,11 +53,16 @@ export const ModelToolbar: React.FC<ModelToolbarProps> = ({
         <PopoverContent placement="bottomLeft" className={styles.panel} aria-label={t('models.filters')}>
           {sorting && (
             <FilterGroup label={t('models.sort_by')}>
-              {MODEL_SORT_KEYS.map(key => (
-                <ToggleTag key={key} checked={sorting.sort?.key === key} onChange={() => sorting.onSort(key)}>
-                  {t(SORT_LABELS[key])}{sorting.sort?.key === key && (sorting.sort.isDescending ? <ArrowDownOutlined aria-hidden="true" /> : <ArrowUpOutlined aria-hidden="true" />)}
-                </ToggleTag>
-              ))}
+              {MODEL_SORT_KEYS.map(key => {
+                const label = t(SORT_LABELS[key]);
+                if (sorting.sort?.key !== key) return <ToggleTag key={key} checked={false} onChange={() => sorting.onSort(key)}>{label}</ToggleTag>;
+                const { isDescending } = sorting.sort;
+                return (
+                  <ToggleTag key={key} checked onChange={() => sorting.onSort(key)} aria-label={t(isDescending ? 'insights.sort_status_desc' : 'insights.sort_status_asc', { column: label })}>
+                    {label}{isDescending ? <ArrowDownOutlined aria-hidden="true" /> : <ArrowUpOutlined aria-hidden="true" />}
+                  </ToggleTag>
+                );
+              })}
             </FilterGroup>
           )}
           <FilterGroup label={t('models.section_capabilities')}>
@@ -67,7 +74,7 @@ export const ModelToolbar: React.FC<ModelToolbarProps> = ({
             <FilterGroup label={t('models.col_connections')}>
               {connections.map(item => (
                 <ToggleTag key={item.id} checked={connection?.id === item.id} onChange={isOn => onConnection(isOn ? item.id : '')} data-connection={item.id}>
-                  <ProviderBrandIcon mark={item.mark} size={14} />{item.name}
+                  <ProviderBrandIcon mark={item.mark} size={14} />{nameOf(item)}
                 </ToggleTag>
               ))}
             </FilterGroup>
@@ -77,7 +84,7 @@ export const ModelToolbar: React.FC<ModelToolbarProps> = ({
       {isFiltered && (
         <div className={cn(styles.active, 'scroll-fade-x')}>
           {capabilities.map(capability => <ActiveFilter key={capability} label={t(`models.can.${capability}`)} onRemove={() => toggle(capability)} />)}
-          {connection && <ActiveFilter label={connection.name} mark={<ProviderBrandIcon mark={connection.mark} size={14} />} onRemove={() => onConnection('')} />}
+          {connection && <ActiveFilter label={nameOf(connection)} mark={<ProviderBrandIcon mark={connection.mark} size={14} />} onRemove={() => onConnection('')} />}
           <Button variant="link" size="sm" className={styles.clear} onClick={onClear}>{t('models.clear_filters')}</Button>
         </div>
       )}

@@ -5,11 +5,13 @@ import { Button } from '@/shared/components/ui/button';
 import { CopyButton } from '../../shared/components/common/CopyButton';
 import { Fold } from '../../shared/components/common/Fold';
 import { IconTileButton } from '../../shared/components/common/IconTileButton';
+import { InfoHint } from '../../shared/components/common/InfoHint';
 import { MetaLine } from '../../shared/components/common/MetaLine';
 import { SectionHeading } from '../../shared/components/common/SectionHeading';
 import { StatusLabel } from '../../shared/components/common/StatusLabel';
 import { EffortTag, Tag } from '../../shared/components/common/Tag';
 import { DropdownCaret } from '@/shared/components/ui/dropdown-caret';
+import { tipCard } from '../../shared/components/common/tipCard';
 import { Notice } from '../../shared/components/feedback';
 import { ExternalLinkOutlined, RightOutlined } from '../../shared/components/icons';
 import { ProviderBrandIcon } from '../../shared/components/LobeIcon';
@@ -105,7 +107,17 @@ const Figures: React.FC<{ listing: ModelListing; ledger: ModelLedgerEntry; metad
     ...(price.status === 'priced' ? [['cache-price', t('models.cache_price'), formatRatePer1M(price.price.cache_read_price_per_1m)] satisfies [string, string, React.ReactNode]] : []),
     ['requests', t('models.requests_24h'), recentRequests === undefined ? <NotGiven /> : <Link to={modelRequestsLink(listing.identity)} aria-label={t('common.action_on', { action: t('models.view_requests'), target: listing.identity })}>{formatCount(recentRequests)}<RightOutlined /></Link>],
   ];
-  return <dl className={styles.figures}>{figures.map(([key, label, value]) => <div key={key} data-figure={key}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
+  return (
+    <dl className={styles.figures}>
+      {figures.map(([key, label, value]) => (
+        <div key={key} data-figure={key}>
+          {/* The first price says what every price here is for. */}
+          <dt><span className="glyph-label">{label}</span>{key === 'input-price' && <InfoHint content={t('models.per_million')} target={label} />}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 };
 
 const Capabilities: React.FC<{ metadata: ModelReference; heading: string; isPartOfMany: boolean }> = ({ metadata, heading, isPartOfMany }) => {
@@ -125,7 +137,7 @@ const Capabilities: React.FC<{ metadata: ModelReference; heading: string; isPart
     { key: 'inputs', isWide: true, label: t('models.input_modalities'), value: <Modalities values={specs.inputs} /> },
     { key: 'outputs', isWide: true, label: t('models.output_modalities'), value: <Modalities values={specs.outputs} /> },
     ...(specs.efforts ? [{ key: 'efforts', isWide: true, label: t('models.reasoning_efforts'), value: <span className={styles.tags}>{specs.efforts.map(level => <EffortTag key={level} effort={level} />)}</span> }] : []),
-    ...(specs.efforts && specs.defaultEffort ? [{ key: 'default-effort', label: t('models.default_effort'), value: <EffortTag effort={specs.defaultEffort} /> }] : []),
+    ...(specs.defaultEffort ? [{ key: 'default-effort', label: t('models.default_effort'), value: <EffortTag effort={specs.defaultEffort} /> }] : []),
     { key: 'reasoning', label: t('models.reasoning'), value: <Reasoning mode={specs.reasoning} /> },
     { key: 'tools', label: t('models.tool_call'), value: <Support isSupported={specs.hasTools} /> },
     { key: 'structured', label: t('models.structured_output'), value: <Support isSupported={specs.hasStructuredOutput} /> },
@@ -193,7 +205,7 @@ const Connections: React.FC<Pick<ModelDetailsProps, 'listing' | 'ledger' | 'conn
             </span>
             {target && <span className={styles.price}>
               {target.price
-                ? <span data-tip={t('models.price_head')}>{formatRatePer1M(target.price.prompt_price_per_1m)} / {formatRatePer1M(target.price.completion_price_per_1m)}</span>
+                ? <span {...tipCard({ heading: t('models.price_head'), notes: [t('models.per_million')] })}>{formatRatePer1M(target.price.prompt_price_per_1m)} / {formatRatePer1M(target.price.completion_price_per_1m)}</span>
                 : <StatusLabel tone="warn">{t('models.unpriced')}</StatusLabel>}
               {edit(target)}
             </span>}

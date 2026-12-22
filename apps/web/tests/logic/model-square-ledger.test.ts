@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
+import { mergeConnectionKeys } from '../../src/features/modelSquare/modelConnections.ts';
 import { buildModelLedger, modelPricingTargets, modelRequestsLink, routePricingTarget, MODEL_REQUEST_FACET_QUERY } from '../../src/shared/types/modelSquareLedger.ts';
 import { readEventQuery } from '../../src/shared/types/usageEventQuery.ts';
 import { USAGE_MULTI_FILTER_KEYS, type UsageFacetsResponse } from '../../src/shared/types/usageEvents.ts';
@@ -95,4 +96,18 @@ test('each connection of a name priced apart finds its own channel target and pr
     ledgerEntry.entryFor('team/fast').pricingTargets,
     modelPricingTargets('team/fast', duplicatePricing, routes),
   );
+});
+test('a model only a later key of a connection lists keeps its channel price', () => {
+  const key = (id: string) => ({ id, family: 'claude', name: 'claude', endpoint_host: 'api.example', is_oauth: false });
+  const route = (provider_id: string, upstream_model: string) => ({ provider_id, upstream_model, call_point: 'gpt-5' });
+  const directory = { models: [], model_info: {}, partial: [], providers: [key('claude-0'), key('claude-1')], routes: [route('claude-0', 'first'), route('claude-1', 'second')] };
+  const pricing = {
+    ...PRICING,
+    providers: [{ id: 'claude-0', channel: 'claude', models: ['first'] }, { id: 'claude-1', channel: 'claude', models: ['second'] }],
+    channel_models: [{ ...PRICE, model: 'first', channel: 'claude' }, { ...PRICE, model: 'second', channel: 'claude', prompt_price_per_1m: 7 }],
+  } as unknown as PricingResponse;
+  const { pricingTargets } = buildModelLedger(['gpt-5'], pricing, undefined, directory.routes).entryFor('gpt-5');
+  assert.deepEqual(pricingTargets.map(target => [target.model, target.price?.prompt_price_per_1m]), [['first', 1.25], ['second', 7]]);
+  // The one row the two keys share still finds both.
+  assert.deepEqual(mergeConnectionKeys(directory).routes.map(merged => routePricingTarget(merged, pricing, pricingTargets)?.model), ['first', 'second']);
 });

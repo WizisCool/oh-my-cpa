@@ -11,8 +11,8 @@
   border-block: 1px solid var(--border-soft);
 }
 .figures > div { min-width: 0; }
-.figures dt { color: var(--muted); font-size: var(--text-caption); }
-.figures dd { margin: 4px 0 0; color: var(--fg); font-size: var(--text-title); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.figures dt { display: flex; align-items: center; gap: 2px; min-height: 20px; color: var(--muted); font-size: var(--text-caption); }
+.figures dd { margin: 2px 0 0; color: var(--fg); font-size: var(--text-title); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .figures dd :is(.missing, [data-absent]) { font-size: var(--text-body); font-weight: 400; }
 .figures a { display: inline-flex; align-items: center; gap: 4px; color: inherit; text-decoration: none; }
 .figures a > :global(.omc-icon) { color: var(--muted); font-size: var(--text-caption); }

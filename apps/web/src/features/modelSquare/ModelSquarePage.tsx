@@ -83,7 +83,6 @@ export const ModelSquarePage: React.FC = () => {
   const directory = useQuery({
     queryKey: QUERY_KEYS.modelSquare,
     queryFn: ({ signal }) => api.getModelSquare(signal),
-    select: mergeConnectionKeys,
     staleTime: 30_000,
     subscribed: isPollingActive,
     // Pick up the first background sweep promptly, then follow periodic cache refreshes.
@@ -105,7 +104,10 @@ export const ModelSquarePage: React.FC = () => {
     subscribed: isPollingActive,
   });
 
-  const listings = React.useMemo(() => (directory.data ? buildModelListings(directory.data) : []), [directory.data]);
+  // A connection is listed once however many keys it has. Its prices are joined key by key, since
+  // what a channel is known to serve is what each of its keys lists.
+  const served = React.useMemo(() => directory.data && mergeConnectionKeys(directory.data), [directory.data]);
+  const listings = React.useMemo(() => (served ? buildModelListings(served) : []), [served]);
   const byIdentity = React.useMemo(() => new Map(listings.map(listing => [listing.identity, listing])), [listings]);
   const makers = React.useMemo(() => countMakers(listings), [listings]);
   const ledger = React.useMemo(
@@ -113,8 +115,8 @@ export const ModelSquarePage: React.FC = () => {
     [listings, pricing.data, requests.data, directory.data?.routes],
   );
   const connections = React.useMemo(
-    () => new Map((directory.data?.providers ?? []).map(provider => [provider.id, describeConnection(provider, branding)])),
-    [directory.data, branding],
+    () => new Map((served?.providers ?? []).map(provider => [provider.id, describeConnection(provider, branding)])),
+    [served, branding],
   );
   const connectionList = React.useMemo(() => [...connections.values()], [connections]);
 
@@ -166,6 +168,7 @@ export const ModelSquarePage: React.FC = () => {
   }, [ledger, narrowed]);
   const countOf = React.useCallback((id: string) => tally.bySection.get(id) ?? 0, [tally]);
   const isGrouped = scope.kind !== 'maker' && scope.kind !== 'used' && !sort;
+  const isByRequests = sort ? sort.key === 'requests' : scope.kind === 'used';
   const groups = React.useMemo(() => {
     const current: ModelScope = scopeKey === 'all' || scopeKey === 'used' || scopeKey === 'unpriced' ? { kind: scopeKey } : { kind: 'maker', id: scopeKey };
     const inScope = current.kind === 'all' ? narrowed : narrowed.filter(listing => isInScope(listing, current, ledger.entryFor));
@@ -384,6 +387,7 @@ export const ModelSquarePage: React.FC = () => {
                       highlight={highlight}
                       sort={sort}
                       onSort={onSort}
+                      isByRequests={isByRequests}
                       openIdentity={openIdentity}
                       selected={selected}
                       isSelecting={isSelecting}

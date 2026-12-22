@@ -24,8 +24,9 @@ export function specCard(listing: ModelListing, t: TFunc, heading?: string): Tip
       tokens(t('models.context_window'), contextWindow),
       tokens(t('models.output_limit'), outputLimit),
       ...(efforts && efforts.length > 0
-        ? [effortsRow(t('models.reasoning_efforts'), efforts), ...(defaultEffort ? [effortsRow(t('models.default_effort'), [defaultEffort])] : [])]
+        ? [effortsRow(t('models.reasoning_efforts'), efforts)]
         : reasoning ? [{ label: t('models.reasoning'), value: t(REASONING_LABELS[reasoning]), tone: reasoning === 'none' ? 'muted' as const : undefined }] : []),
+      ...(defaultEffort ? [effortsRow(t('models.default_effort'), [defaultEffort])] : []),
     ],
   };
 }

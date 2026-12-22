@@ -92,8 +92,10 @@
 .identity, .upstream, .figure, .connection-name, .more { text-box: trim-both cap alphabetic; }
 /* A clip is a layer to compose on every scrolled frame, so only a text that may need one has it. */
 .identity[data-long], .connection-name[data-long] { overflow: hidden; text-overflow: ellipsis; }
+/* Under this width even a short name may meet its edge; a phone gives it the whole line. */
+@media (width > 640px) { @container model-list (width < 860px) { .identity { overflow: hidden; text-overflow: ellipsis; } } }
 /* The trimmed box would cut the descenders with the overflow. */
-@supports (text-box: trim-both cap alphabetic) { .identity[data-long], .connection-name[data-long], .upstream { padding-block: 0.35em; } }
+@supports (text-box: trim-both cap alphabetic) { .identity, .connection-name[data-long], .upstream { padding-block: 0.35em; } }
 /* Whose name it is and which variant step back, so the models themselves read down one column. */
 .aside { color: var(--muted); }
 .copy {

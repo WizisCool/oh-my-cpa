@@ -2843,7 +2843,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .placeholder-catalog-list { min-width: 0; }
 .placeholder-catalog-heading { display: flex; align-items: center; gap: 14px; height: 40px; margin-top: 8px; border-bottom: 1px solid var(--border-soft); }
 .placeholder-catalog-row { display: flex; align-items: center; gap: 56px; height: 40px; padding-inline-start: 34px; }
-.placeholder-catalog-row > :first-child { margin-inline-end: auto; }
+.placeholder-catalog-row > :first-child { flex: 0 1 auto; margin-inline-end: auto; }
 @container placeholder-catalog (width < 860px) {
   .placeholder-catalog-columns { grid-template-columns: minmax(0, 1fr); }
   .placeholder-catalog-rail { display: none; }

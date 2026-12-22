@@ -86,7 +86,7 @@ export type ComparisonKey = 'context' | 'output_limit' | 'input_price' | 'output
 export interface ComparisonCell {
   /** What the cell holds, `undefined` where nobody has said. */
   value: string | number | boolean | readonly string[] | PriceSpan | undefined;
-  /** The best of the row by this reading alone; never set where every model answers alike. */
+  /** The best of the row by this reading alone; never set where every model answers alike or one does not answer. */
   isBest: boolean;
 }
 
@@ -160,7 +160,7 @@ export function compareListings(listings: readonly ModelListing[], ledgerOf: (id
     const isSame = values.every(value => JSON.stringify(value) === JSON.stringify(values[0]));
     const wanted = WANTED[key];
     const spans = values.flatMap(value => spanOf(value) ?? []);
-    const canRank = !isSame && wanted !== undefined && spans.length >= 2;
+    const canRank = !isSame && wanted !== undefined && spans.length === values.length;
     // The best is no worse than any other whichever connection answers.
     const isBest = (span: PriceSpan) => spans.every(other => other === span || (wanted === 'most' ? span.min >= other.max : span.max <= other.min));
     return {

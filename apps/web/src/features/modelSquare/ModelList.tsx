@@ -64,6 +64,8 @@ export interface ModelListProps {
   onPick: (identity: string, isRange: boolean) => void;
   onSetPrice?: (identity: string) => void;
   isPhone: boolean;
+  /** The list runs by how much each name is called, which a phone's shorter line then has to say. */
+  isByRequests: boolean;
   label: string;
 }
 
@@ -131,7 +133,7 @@ function useListBand(listRef: React.RefObject<HTMLDivElement | null>, listHeight
 }
 
 export const ModelList = React.memo(React.forwardRef<ModelListHandle, ModelListProps>(function ModelList({
-  sections, ledger, connections, modelIcons, highlight, sort, onSort, openIdentity, selected, isSelecting, onOpen, onCopy, onPick, onSetPrice, isPhone, label,
+  sections, ledger, connections, modelIcons, highlight, sort, onSort, openIdentity, selected, isSelecting, onOpen, onCopy, onPick, onSetPrice, isPhone, isByRequests, label,
 }, ref) {
   const t = useT();
   const listRef = React.useRef<HTMLDivElement>(null);
@@ -201,7 +203,7 @@ export const ModelList = React.memo(React.forwardRef<ModelListHandle, ModelListP
     else if (matchesShortcut(event, 'c')) void copy(identity);
   };
 
-  const view = React.useMemo<RowView>(() => ({ isSorted: sort !== undefined, ledger, connections, modelIcons, highlight, isPhone, isSelecting, canPrice: onSetPrice !== undefined, onPick }), [connections, highlight, isPhone, isSelecting, ledger, modelIcons, onPick, onSetPrice, sort]);
+  const view = React.useMemo<RowView>(() => ({ isSorted: sort !== undefined, isByRequests, ledger, connections, modelIcons, highlight, isPhone, isSelecting, canPrice: onSetPrice !== undefined, onPick }), [connections, highlight, isByRequests, isPhone, isSelecting, ledger, modelIcons, onPick, onSetPrice, sort]);
   const starts = React.useMemo(() => {
     let before = 0;
     return sections.map(section => { const start = before; before += section.listings.length; return start; });
@@ -272,6 +274,7 @@ const NONE_SELECTED: ReadonlySet<string> = new Set();
 /** What every row of the list is drawn by; one object, so a row is redrawn only when some of it changes. */
 interface RowView {
   isSorted: boolean;
+  isByRequests: boolean;
   ledger: ModelLedger;
   connections: ModelConnections;
   modelIcons: Record<string, string>;
@@ -404,7 +407,7 @@ const ModelRow = React.memo(function ModelRow({ rowIndex, top, listing, view, is
         )}
         <button type="button" className={styles.details} data-row-action="open" data-model-identity={identity} aria-label={t('models.details_for', { model: identity })} />
       </span>
-      {isPhone ? <PhoneFacts identity={identity} contextWindow={contextWindow} entry={reading} canPrice={view.canPrice} /> : <>
+      {isPhone ? <PhoneFacts identity={identity} contextWindow={contextWindow} entry={reading} canPrice={view.canPrice} isByRequests={view.isByRequests} /> : <>
         <span role="cell" className={styles.figure} {...tipCard(specs)}>
           {contextWindow === undefined ? null : formatContextWindow(contextWindow)}
         </span>
@@ -463,12 +466,15 @@ const MissingPrice: React.FC<PriceProps & { isPartial: boolean }> = ({ identity,
   return <button type="button" className={styles['set-price']} data-row-action="price" data-tip={action} aria-label={t('common.action_on', { action, target: identity })}>{state}</button>;
 };
 
-/** What a phone's second line has room to say: how much fits, and what it costs. */
-const PhoneFacts: React.FC<PriceProps & { contextWindow?: number }> = ({ contextWindow, ...price }) => {
+/** What a phone's second line has room to say: how much fits and what it costs, after the count the list is ranked by. */
+const PhoneFacts: React.FC<PriceProps & { contextWindow?: number; isByRequests: boolean }> = ({ contextWindow, isByRequests, ...price }) => {
+  const t = useT();
   const reading = readModelPrice(price.entry);
+  const { recentRequests } = price.entry;
   return (
     <span role="cell" className={styles.facts}>
       <MetaLine>
+        {isByRequests && recentRequests !== undefined && t('pro.traffic_requests', { n: formatCount(recentRequests) })}
         {contextWindow !== undefined && formatContextWindow(contextWindow)}
         {reading.status === 'priced' && `${formatPriceSpan(reading.input)} / ${formatPriceSpan(reading.output)}`}
         {(reading.status === 'unpriced' || reading.status === 'partial') && <MissingPrice {...price} isPartial={reading.status === 'partial'} />}

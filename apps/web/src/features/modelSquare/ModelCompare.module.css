@@ -5,6 +5,7 @@
 .table tr:last-child > * { border-bottom: 0; }
 /* The names of the rows stay put while the models scroll past them. */
 .table tr > :first-child { position: sticky; inset-inline-start: 0; z-index: 1; width: 136px; padding-inline-start: 0; background: var(--elevated); color: var(--muted); }
+.label { display: inline-flex; align-items: center; gap: 2px; }
 .head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .head code { flex: 0 1 auto; min-width: 0; color: var(--fg); font-family: var(--font-mono); overflow-wrap: anywhere; }
 .table td { color: var(--fg); }
@@ -18,6 +19,6 @@
   .table { min-width: calc(84px + var(--compare-count) * 124px); }
   .table :is(th, td) { padding: 10px 8px; }
   .table tr > :first-child { width: 84px; }
-  .head { flex-direction: column; align-items: flex-start; gap: 4px; }
-  .head > button { display: none; }
+  .head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px; }
+  .head > code { grid-area: 2 / 1 / auto / -1; }
 }

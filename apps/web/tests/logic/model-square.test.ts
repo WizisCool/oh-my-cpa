@@ -217,6 +217,7 @@ test('a comparison marks what differs and the better figure, and never crowns a 
   assert.deepEqual(spread(priced(1), apart(charge(1), charge(20))).cells.map(cell => cell.isBest), [true, false]);
   const withGap = Object.fromEntries(compareListings(listings, () => UNREAD).map(row => [row.key, row]));
   assert.equal(withGap.tools.cells.at(-1)?.value, undefined);
+  assert.ok(withGap.context.cells.every(cell => !cell.isBest));
   assert.equal(modelDisplayName({ ...GPT, name: 'Anthropic: Claude Opus 5.6' }), 'Claude Opus 5.6');
 });
 test('the keys of one connection read as one, and a row names its connections in the directory\'s order', () => {
@@ -241,13 +242,16 @@ test('the keys of one connection read as one, and a row names its connections in
 test('a name tells its exact limits and efforts, lightest first, and an alias only what its models share', () => {
   const LIGHT: ModelReference = { ...GPT, id: 'openai/gpt-5-light', name: 'GPT-5 Light', context_length: 200_000, max_completion_tokens: 32_000, reasoning: { mandatory: true, default_enabled: true, supported_efforts: ['high', 'medium', 'low'], default_effort: 'low' } };
   const PLAIN: ModelReference = { ...GPT, id: 'openai/plain', name: 'Plain', max_completion_tokens: undefined, reasoning: undefined, supported_parameters: ['tools'] };
-  const listings = buildModelListings({ ...advertise('gpt-5-light', 'plain', 'both', 'mystery'), model_info: { 'gpt-5': GPT, 'gpt-5-light': LIGHT, plain: PLAIN }, routes: [
+  const FIXED: ModelReference = { ...LIGHT, id: 'openai/fixed', reasoning: { ...LIGHT.reasoning!, supported_efforts: [] } };
+  const listings = buildModelListings({ ...advertise('gpt-5-light', 'plain', 'fixed', 'both', 'mystery'), model_info: { 'gpt-5': GPT, 'gpt-5-light': LIGHT, plain: PLAIN, fixed: FIXED }, routes: [
     { provider_id: 'r', upstream_model: 'gpt-5', call_point: 'both' }, { provider_id: 'r', upstream_model: 'gpt-5-light', call_point: 'both' },
   ] });
   const readings = (identity: string) => specCard(listings.find(listing => listing.identity === identity)!, key => key)?.rows?.map(row => [row.label, row.value]);
   assert.deepEqual(readings('gpt-5-light'), [['models.context_window', '200,000'], ['models.output_limit', '32,000'], ['models.reasoning_efforts', 'Low, Medium, High'], ['models.default_effort', 'Low']]);
   assert.deepEqual(readings('both'), [['models.context_window', '200,000'], ['models.output_limit', '32,000'], ['models.reasoning_efforts', 'Low, Medium, High']]);
   assert.deepEqual(readings('plain'), [['models.context_window', '400,000'], ['models.output_limit', 'models.unknown'], ['models.reasoning', 'models.unsupported']]);
+  // A default is stated even where the catalog lists no efforts to choose from.
+  assert.deepEqual(readings('fixed')?.slice(2), [['models.reasoning', 'models.reasoning_mandatory'], ['models.default_effort', 'Low']]);
   assert.equal(readings('mystery'), undefined);
 });
 test('only the rows near the viewport are drawn, and every pixel of the list has its row', () => {

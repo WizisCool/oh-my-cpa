@@ -2,6 +2,7 @@ import React from 'react';
 import { cn } from '@/shared/lib/utils';
 import { AppModal } from '../../shared/components/common/AppModal';
 import { CopyButton } from '../../shared/components/common/CopyButton';
+import { InfoHint } from '../../shared/components/common/InfoHint';
 import { Switch } from '../../shared/components/common/Switch';
 import { useT } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n/catalog';
@@ -74,7 +75,9 @@ export const ModelCompare: React.FC<ModelCompareProps> = ({ open, listings, ledg
           <tbody>
             {shown.map(row => (
               <tr key={row.key} data-same={row.isSame || undefined}>
-                <th scope="row">{t(ROW_LABELS[row.key])}</th>
+                <th scope="row">
+                  <span className={styles.label}><span className="glyph-label">{t(ROW_LABELS[row.key])}</span>{(row.key === 'input_price' || row.key === 'output_price') && <InfoHint content={t('models.per_million')} target={t(ROW_LABELS[row.key])} />}</span>
+                </th>
                 {row.cells.map((cell, index) => (
                   <td key={listings[index].identity} className={cn(cell.isBest && styles.best)}><CellValue row={row.key} cell={cell} /></td>
                 ))}

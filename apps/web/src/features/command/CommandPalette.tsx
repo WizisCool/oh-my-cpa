@@ -155,7 +155,7 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
           run: () => onNavigate(address),
         });
       }
-      for (const { identity, manufacturer, profiles } of modelEntries) {
+      for (const { identity, manufacturer, profiles, routes } of modelEntries) {
         // Only a name that stands for one model can wear that model's mark.
         const sole = profiles.length === 1 ? profiles[0] : undefined;
         commands.push({
@@ -165,7 +165,7 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
           detail: manufacturer.name,
           icon: <ModelMark model={identity} fallbackModel={sole?.identity} metadata={sole?.metadata} size={16} />,
           // Found by the name people say and by the models behind an alias, not only as it is called.
-          keywords: profiles.map(({ identity: upstream, metadata }) => `${metadata?.name ?? ''} ${metadata?.id ?? ''} ${upstream}`).join(' '),
+          keywords: [...profiles.flatMap(({ metadata }) => [metadata?.name, metadata?.id]), ...routes.map(route => route.upstream_model)].filter(Boolean).join(' '),
           run: () => onNavigate(`/model-square?model=${encodeURIComponent(identity)}`),
         });
       }
