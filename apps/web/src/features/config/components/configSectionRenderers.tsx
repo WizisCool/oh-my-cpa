@@ -156,6 +156,16 @@ export function renderFieldControl(
   disabled = false,
   ariaDescribedBy?: string,
 ) {
+  const control = renderFieldControlContent(view, field, disabled, ariaDescribedBy);
+  return field.dir == null ? control : <div className="w-full" dir={field.dir}>{control}</div>;
+}
+
+function renderFieldControlContent(
+  view: ConfigSectionContext,
+  field: ConfigFieldDefinition,
+  disabled = false,
+  ariaDescribedBy?: string,
+) {
   disabled = disabled || field.isReadOnly === true;
   const {
     updateFieldInDoc,

@@ -3,11 +3,11 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useConfigDraft } from '../src/features/config/components/useConfigDraft';
-import { renderGroupPanel } from '../src/features/config/components/configSectionRenderers';
+import { renderGridField, renderGroupPanel, renderToggleRow, type ConfigSectionContext } from '../src/features/config/components/configSectionRenderers';
 import { ConfigDirtyBar } from '../src/features/config/components/ConfigDirtyBar';
 import { ConfigSaveDialog } from '../src/features/config/components/ConfigSaveDialog';
 import { ConfigOutline } from '../src/features/config/components/ConfigOutline';
-import { CONFIG_GROUPS } from '../src/shared/types/configSchema';
+import { CONFIG_GROUPS, type ConfigFieldDefinition } from '../src/shared/types/configSchema';
 import { getGoogleUltraPreset } from '../src/features/config/components/googleUltraPresets';
 import { I18nProvider, useT } from '../src/shared/i18n';
 import { ApiError, api } from '../src/shared/api/client';
@@ -35,6 +35,32 @@ const TEST_SCALARS_STUB: Pick<ConfigScalarsResponse, 'scalars' | 'supported_keys
 
 beforeEach(() => {
   window.localStorage.setItem('omc-lang', 'en');
+});
+
+it('inherits field direction by default and applies explicit direction to controls, not labels', () => {
+  const view = {
+    t: () => 'Field label',
+    searchQuery: '',
+    getFieldValue: () => 'value',
+    scalarFieldIssues: {},
+    updateFieldInDoc: () => {},
+  } as unknown as ConfigSectionContext;
+  const field: ConfigFieldDefinition = {
+    id: 'direction-test', sectionId: 'network', labelKey: 'cfg.sec_network', yamlPath: ['test'], type: 'string',
+  };
+  const { container, rerender } = render(<div dir="rtl">{renderGridField(view, field)}</div>);
+  let input = container.querySelector('input')!;
+  expect(input.closest('[dir]')?.getAttribute('dir')).toBe('rtl');
+
+  rerender(<div dir="rtl">{renderGridField(view, { ...field, dir: 'ltr' })}</div>);
+  input = container.querySelector('input')!;
+  expect(input.closest('[dir]')?.getAttribute('dir')).toBe('ltr');
+  expect(container.querySelector('label')?.closest('[dir]')?.getAttribute('dir')).toBe('rtl');
+
+  rerender(<div dir="ltr">{renderToggleRow(view, { ...field, dir: 'rtl' })}</div>);
+  expect(container.querySelector('input')?.closest('[dir]')?.getAttribute('dir')).toBe('rtl');
+  rerender(<div dir="ltr">{renderToggleRow(view, { ...field, dir: null })}</div>);
+  expect(container.querySelector('input')?.closest('[dir]')?.getAttribute('dir')).toBe('ltr');
 });
 
 function ConfigPayloadDraft() {
