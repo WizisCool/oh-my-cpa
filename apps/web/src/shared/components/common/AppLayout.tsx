@@ -922,7 +922,7 @@ export const AppLayout: React.FC = () => {
   const menu = (
     <nav aria-label={t('header.nav_sheet')} className="app-menu-nav" {...navTargets}>
       <OverlayScrollArea className="app-sider-scroll" viewportClassName="app-sider-viewport">
-        <NavSelectionHighlight selectedKey={highlightKey} groupKey={selectedGroupKey} layoutKey={navLayoutKey}>
+        <NavSelectionHighlight selectedKey={highlightKey} layoutKey={navLayoutKey}>
           <div className="app-menu">
             {isCollapsedRail ? (
               <CollapsedNavGroups

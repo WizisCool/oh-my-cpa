@@ -293,7 +293,7 @@ describe('sidebar selection highlight', () => {
   const mockBox = (top: number, height = 32): DOMRect =>
     ({ top, bottom: top + height, left: 0, right: 200, width: 200, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
 
-  it('answers brand logo clicks and preserves slide vs cross-fade in collapsed rail mode', async () => {
+  it('answers brand logo clicks and glides one highlight within and between groups', async () => {
     vi.spyOn(consoleRouteRegistry, 'scheduleIdlePrewarm').mockReturnValue(() => undefined);
     vi.spyOn(consoleRouteRegistry, 'preloadChunk').mockResolvedValue(undefined);
     vi.spyOn(consoleRouteRegistry, 'warmIntent').mockImplementation(() => undefined);
@@ -309,7 +309,7 @@ describe('sidebar selection highlight', () => {
       expect(surface.container.querySelector('[data-route-path="/dashboard"]')?.classList.contains('app-menu-item-selected')).toBe(true);
     });
 
-    // Collapse the rail: group headings disappear, while group identity still governs slide vs cross-fade.
+    // Collapse the rail: group headings disappear, and the highlight still travels the whole rail.
     fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
     await screen.findByRole('button', { name: 'Expand sidebar' });
     expect(surface.container.querySelector('.app-menu-group-title')).toBeNull();
@@ -324,20 +324,20 @@ describe('sidebar selection highlight', () => {
     modelSquare.getBoundingClientRect = () => mockBox(102);
     apiConnections.getBoundingClientRect = () => mockBox(136);
 
-    // Same-group move (/dashboard -> /model-square in Operate) slides the active layer.
+    // Same-group move (/dashboard -> /model-square in Operate) slides the layer.
     fireEvent.click(modelSquare);
     await waitFor(() => expect(modelSquare.classList.contains('app-menu-item-selected')).toBe(true));
-    const [layer0, layer1] = [...surface.container.querySelectorAll<HTMLElement>('.app-menu-highlight')];
-    expect(layer0?.style.opacity).toBe('1');
-    expect(layer0?.style.transform).toBe('translate3d(0, 102px, 0)');
-    expect(layer1?.style.opacity).toBe('0');
+    const layers = surface.container.querySelectorAll<HTMLElement>('.app-menu-highlight');
+    expect(layers).toHaveLength(1);
+    const layer = layers[0]!;
+    expect(layer.style.opacity).toBe('1');
+    expect(layer.style.transform).toBe('translate3d(0, 102px, 0)');
 
-    // Cross-group move (/model-square in Operate -> /api-connections in Gateway) cross-fades to the second layer.
+    // Cross-group move (/model-square in Operate -> /api-connections in Gateway) carries the same layer on.
     fireEvent.click(apiConnections);
     await waitFor(() => expect(apiConnections.classList.contains('app-menu-item-selected')).toBe(true));
-    expect(layer0?.style.opacity).toBe('0');
-    expect(layer1?.style.opacity).toBe('1');
-    expect(layer1?.style.transform).toBe('translate3d(0, 136px, 0)');
+    expect(layer.style.opacity).toBe('1');
+    expect(layer.style.transform).toBe('translate3d(0, 136px, 0)');
   });
 });
 

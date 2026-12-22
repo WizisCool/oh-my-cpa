@@ -6,17 +6,13 @@ interface Placement {
 }
 
 interface HighlightState {
-  /** The layer that currently marks the selection; the other one is resting or fading out. */
-  active: 0 | 1;
   key: string | null;
   /** Selection key whose scroll-into-view reveal actually executed (tracks StrictMode cancels separately). */
   revealedKey: string | null;
   /** True once at least one reveal callback has executed so StrictMode cleanup keeps first reveal instant. */
   hasCompletedReveal: boolean;
-  group: string | null;
   layoutKey: string | null;
   placement: Placement | null;
-  layerPlacements: [Placement | null, Placement | null];
 }
 
 /** A page row, or a mark standing in for one (a folded group's icon on the collapsed rail). */
@@ -82,52 +78,41 @@ function snap(layer: HTMLElement, placement: Placement, opacity: '0' | '1') {
   layer.style.transition = '';
 }
 
-function hideImmediate(layer: HTMLElement) {
-  layer.style.transition = 'none';
-  layer.style.opacity = '0';
-  void layer.offsetWidth;
-  layer.style.transition = '';
-}
-
 /**
  * The selected navigation row's wash, drawn as a layer under the menu so it can travel.
  *
- * Within a group the wash slides to the new row: the eye follows one mark down a short list.
- * Across groups it would have to cross a group caption and the rows of another section, which
- * reads as a jump through unrelated entries, so the old wash fades out where it stands while a
- * second layer fades in on the new row. Two layers make that a cross-fade rather than a
- * fade-out-then-in, which would leave the rail without a selection for a moment.
+ * It is one mark for the whole rail: wherever the next page is, in this group or past another's
+ * caption, the wash glides there on the selection thumb's spring (`--motion-glide`), and a second
+ * choice made on the way turns it from where it is. It differs from `useSelectionThumb` in what a
+ * rail needs: rows nested in folding groups, a scroll that follows the selection, and a transition
+ * of transform and opacity only, so a heavy page mounting never stutters the glide.
  *
  * Layout changes - collapsing the rail, a plugin page appearing, the sheet opening - move the
  * wash with no transition, since the selection itself did not change. A reorder can move the
  * selected row without resizing anything, so `layoutKey` names the rail's order for that case.
  */
-export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, children }: {
+export function NavSelectionHighlight({ selectedKey, layoutKey, children }: {
   selectedKey: string;
-  groupKey: string | null;
   layoutKey: string;
   children: React.ReactNode;
 }) {
   const frameRef = React.useRef<HTMLDivElement | null>(null);
-  const layerRefs = [React.useRef<HTMLSpanElement | null>(null), React.useRef<HTMLSpanElement | null>(null)] as const;
+  const layerRef = React.useRef<HTMLSpanElement | null>(null);
   const stateRef = React.useRef<HighlightState>({
-    active: 0,
     key: null,
     revealedKey: null,
     hasCompletedReveal: false,
-    group: null,
     layoutKey: null,
     placement: null,
-    layerPlacements: [null, null],
   });
   // Read by the resize observer, so it holds only the latest committed selection.
-  const selectionRef = React.useRef({ selectedKey, groupKey, layoutKey });
+  const selectionRef = React.useRef({ selectedKey, layoutKey });
 
   React.useLayoutEffect(() => {
-    selectionRef.current = { selectedKey, groupKey, layoutKey };
+    selectionRef.current = { selectedKey, layoutKey };
     const frame = frameRef.current;
-    const layers = [layerRefs[0].current, layerRefs[1].current];
-    if (!frame || !layers[0] || !layers[1]) return;
+    const layer = layerRef.current;
+    if (!frame || !layer) return;
     const state = stateRef.current;
     // Only a new selection, or its row appearing (the rail's first frame, its group opening), brings
     // the row into view. Defer scrolling to post-paint rAF so reading viewport geometry never forces
@@ -153,88 +138,54 @@ export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, childr
       }
     }
     const placement = measureRow(frame, selectedKey);
-    const currentIndex = state.active;
-    const otherIndex: 0 | 1 = currentIndex === 0 ? 1 : 0;
-    const current = layers[currentIndex]!;
-    const other = layers[otherIndex]!;
 
     if (!placement) {
       // The selected page is hidden, folded away, in another column or inside a closed sheet:
       // nothing to mark here, so the wash fades where it stood rather than blinking out.
-      current.style.opacity = '0';
-      hideImmediate(other);
+      layer.style.opacity = '0';
       state.placement = null;
       state.key = null;
       state.revealedKey = null;
-      state.group = null;
       state.layoutKey = layoutKey;
-      state.layerPlacements = [null, null];
       return cancelPendingReveal;
     }
 
     if (state.placement === null) {
       // A wash arriving from nowhere - the rail's first frame, or the current page's group opening
       // again - fades in on its row instead of appearing.
-      hideImmediate(other);
-      snap(current, placement, '0');
-      current.style.opacity = '1';
-      state.layerPlacements[otherIndex] = null;
-      state.layerPlacements[currentIndex] = placement;
+      snap(layer, placement, '0');
+      layer.style.opacity = '1';
     } else if (state.key === selectedKey || state.layoutKey !== layoutKey) {
-      hideImmediate(other);
-      snap(current, placement, '1');
-      state.layerPlacements[otherIndex] = null;
-      state.layerPlacements[currentIndex] = placement;
-    } else if (state.group === groupKey) {
-      applyPlacement(current, placement);
-      state.layerPlacements[currentIndex] = placement;
+      snap(layer, placement, '1');
     } else {
-      current.style.opacity = '0';
-      state.active = otherIndex;
-      if (samePlacement(state.layerPlacements[otherIndex], placement)) {
-        // Clicking back onto a row whose previous wash is still fading out reverses its fade cleanly.
-        other.style.opacity = '1';
-      } else {
-        snap(other, placement, '0');
-        other.style.opacity = '1';
-      }
-      state.layerPlacements[otherIndex] = placement;
+      applyPlacement(layer, placement);
     }
     state.placement = placement;
     state.key = selectedKey;
-    state.group = groupKey;
     state.layoutKey = layoutKey;
     return cancelPendingReveal;
-  }, [selectedKey, groupKey, layoutKey]);
+  }, [selectedKey, layoutKey]);
 
   React.useEffect(() => {
     const frame = frameRef.current;
     if (!frame || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       const state = stateRef.current;
-      const currentIndex = state.active;
-      const otherIndex: 0 | 1 = currentIndex === 0 ? 1 : 0;
-      const layer = layerRefs[currentIndex].current;
-      const other = layerRefs[otherIndex].current;
-      if (!layer || !other) return;
+      const layer = layerRef.current;
+      if (!layer) return;
       const placement = measureRow(frame, selectionRef.current.selectedKey);
       if (!placement) {
         if (state.placement !== null) {
           layer.style.opacity = '0';
-          hideImmediate(other);
           state.placement = null;
-          state.layerPlacements = [null, null];
         }
         return;
       }
       if (samePlacement(placement, state.placement)) return;
-      hideImmediate(other);
       snap(layer, placement, '1');
       state.placement = placement;
       state.key = selectionRef.current.selectedKey;
-      state.group = selectionRef.current.groupKey;
       state.layoutKey = selectionRef.current.layoutKey;
-      state.layerPlacements = currentIndex === 0 ? [placement, null] : [null, placement];
     });
     observer.observe(frame);
     const menu = frame.querySelector('.app-menu');
@@ -244,8 +195,7 @@ export function NavSelectionHighlight({ selectedKey, groupKey, layoutKey, childr
 
   return (
     <div ref={frameRef} className="app-menu-frame">
-      <span ref={layerRefs[0]} className="app-menu-highlight" aria-hidden="true" />
-      <span ref={layerRefs[1]} className="app-menu-highlight" aria-hidden="true" />
+      <span ref={layerRef} className="app-menu-highlight" aria-hidden="true" />
       {children}
     </div>
   );
