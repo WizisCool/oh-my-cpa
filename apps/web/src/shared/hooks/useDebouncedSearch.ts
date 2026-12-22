@@ -1,7 +1,7 @@
 import React from 'react';
 
-import { createDisposableSlot, type DisposableSlot } from '../../../shared/hooks/disposableSlot';
-import { EVENT_SEARCH_DEBOUNCE_MS } from '../../../shared/types/usageEventCadence';
+import { createDisposableSlot, type DisposableSlot } from './disposableSlot';
+import { EVENT_SEARCH_DEBOUNCE_MS } from '../types/usageEventCadence';
 import { createSearchDebounce } from './searchDebounce';
 
 /**

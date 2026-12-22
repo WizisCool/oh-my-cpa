@@ -26,7 +26,7 @@ import { parseUsageEventsView } from '../../src/shared/types/usageEventViewPrefe
 import {
   createSearchDebounce,
   type SearchDebounceController,
-} from '../../src/features/usage/components/searchDebounce.ts';
+} from '../../src/shared/hooks/searchDebounce.ts';
 import {
   isListStale,
   isViewChange,

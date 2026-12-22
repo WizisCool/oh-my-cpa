@@ -14,6 +14,7 @@ import { AssistantRuntimeProvider, ComposerPrimitive, SelectionToolbarPrimitive,
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api } from '../../shared/api/client';
+import { QUERY_KEYS } from '../../shared/api/queryKeys';
 import { BrandArtwork } from '../../shared/components/common/BrandArtwork';
 import {
   BarChartOutlined, CloseOutlined, DashboardOutlined, DatabaseOutlined, DownloadOutlined, EditOutlined, FileTextOutlined,
@@ -153,7 +154,7 @@ export function AgentPage() {
   // The console's own key list entry, so creating a key on the key page refreshes this selector.
   const keys = useQuery({ queryKey: ['management-client-keys'], queryFn: () => api.getClientAPIKeys() });
   // Shared with the model directory page's cache; only the context window is read from it here.
-  const reference = useQuery({ queryKey: ['model-square'], queryFn: () => api.getModelSquare(), staleTime: 30_000 });
+  const reference = useQuery({ queryKey: QUERY_KEYS.modelSquare, queryFn: () => api.getModelSquare(), staleTime: 30_000 });
   const directory = useQuery({
     queryKey: ['playground-models', fingerprint],
     queryFn: ({ signal }) => api.getGatewayModels(fingerprint, signal),

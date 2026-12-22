@@ -44,6 +44,7 @@ import { OAuthExcludedModelsPanel, type OAuthModelCatalogState } from './OAuthEx
 import { excludedModelRulesEqual, normalizeExcludedModelRules } from './oauthExcludedModelLogic';
 import { normalizeOAuthModelAliasProvider } from './oauthModelAliasLogic';
 import { api, ApiError, describeError } from '../../../shared/api/client';
+import { QUERY_KEYS } from '../../../shared/api/queryKeys';
 import { useT } from '../../../shared/i18n';
 import type {
   ManagementAuthFile,
@@ -410,7 +411,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       onSaved(response.file);
       if (Object.keys(variables.patch).length > 0) {
         void queryClient.invalidateQueries({ queryKey: ['auth-file-models', variables.fileName, variables.authIndex], refetchType: 'none' });
-        void queryClient.invalidateQueries({ queryKey: ['model-square'], exact: true, refetchType: 'none' });
+        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.modelSquare, refetchType: 'none' });
         if (!response.fields) {
           void queryClient.invalidateQueries({ queryKey: ['auth-file-safe-fields', variables.fileName, variables.authIndex], refetchType: 'none' });
         }
