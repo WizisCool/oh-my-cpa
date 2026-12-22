@@ -498,7 +498,7 @@ export default {
   'cfg.f_claude_oauth_create_api_key_desc': 'Include the org:create_api_key scope on new Claude OAuth logins to allow creating API keys from the grant',
   'cfg.f_claude_tool_search': 'Claude tool search',
   'cfg.f_claude_server_side_fallback': 'Claude server-side fallback',
-  'cfg.f_claude_server_side_fallback_desc': 'Supply Anthropic server-side refusal fallbacks on cloaked requests when neither request body nor payload rules declare one (currently claude-opus-5-5 -> claude-opus-4-8 and claude-fable-5-1 -> claude-opus-5)',
+  'cfg.f_claude_server_side_fallback_desc': 'Supply Anthropic server-side refusal fallbacks on cloaked requests when neither request body nor payload rules declare one (currently claude-opus-5-5 and claude-opus-5-6 -> claude-opus-4-8; claude-fable-5-1 -> claude-opus-5)',
   'cfg.f_claude_upstream_request_compression': 'Upstream request compression',
   'cfg.f_claude_upstream_request_compression_desc': 'Compress request bodies of 4096 bytes or more with gzip only for https://api.anthropic.com (custom base URLs are never compressed), automatically retrying once uncompressed on rejection',
   'cfg.f_claude_session_date_pin': 'Session date pin retention (days)',

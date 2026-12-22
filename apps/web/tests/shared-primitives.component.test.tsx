@@ -132,7 +132,7 @@ describe('CommandLauncher', () => {
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     const field = await screen.findByRole('combobox', { name: 'Search and commands' });
     fireEvent.change(field, { target: { value: 'opus 5.6' } });
-    expect((await screen.findByRole('option')).textContent).toBe('coding-bestAnthropic');
+    await waitFor(() => expect(screen.getAllByRole('option')[0].textContent).toBe('coding-bestAnthropic'));
     fireEvent.keyDown(field, { key: 'Enter' });
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith('/model-square?model=coding-best');
   });
