@@ -143,6 +143,8 @@ export function useConfigDraft() {
    * back. It also stops a second save from starting before isPending propagates.
    */
   const isDocumentHeldRef = React.useRef(false);
+  /** Such a read is running. What is on screen is about to be replaced, so the page takes no edits. */
+  const [isReadingSource, setIsReadingSource] = React.useState(false);
 
   const setActiveSection = React.useCallback((next: React.SetStateAction<ConfigSectionId>) => {
     flushPendingPayloadRef.current?.();
@@ -866,6 +868,25 @@ export function useConfigDraft() {
     [modal, t],
   );
 
+  /**
+   * Reads the source that is to replace the draft, or says why it could not. Reading it no longer
+   * demands the management key again: this page is already behind the authenticated session, and the
+   * backend keeps the audit and no-store boundary.
+   */
+  const readSource = React.useCallback(async () => {
+    isDocumentHeldRef.current = true;
+    setIsReadingSource(true);
+    try {
+      return await api.getConfigSource();
+    } catch (err) {
+      toast.error(t('cfg.source_load_failed', { msg: describeError(err) }));
+      return undefined;
+    } finally {
+      isDocumentHeldRef.current = false;
+      setIsReadingSource(false);
+    }
+  }, [toast, t]);
+
   /** Resolves to whether the view changed: the operator may keep their draft, or the read may fail. */
   const handleViewModeChange = async (targetMode: 'visual' | 'source'): Promise<boolean> => {
     if (isDocumentHeldRef.current) return false;
@@ -873,45 +894,30 @@ export function useConfigDraft() {
     // either discard silently or apply a stale response over a newer draft.
     if (!(await confirmDiscardDraft()) || isDocumentHeldRef.current) return false;
     if (targetMode === 'source') {
-      // Reading the raw source no longer demands the management key again: this
-      // page is already behind the authenticated session, and the backend keeps
-      // the audit and no-store boundary. A failure here is a real read failure.
-      isDocumentHeldRef.current = true;
-      const draftBefore = rawYamlRef.current;
+      const src = await readSource();
+      if (!src) return false;
+      clearPendingPayloadState();
+      payloadIssuesRef.current = [];
+      setPayloadIssues([]);
+      setShowErrorFeedback(false);
+      setValidateTrigger(0);
+      rawYamlRef.current = src.yaml;
+      serverYamlRef.current = src.yaml;
+      serverRevisionRef.current = src.revision;
+      setRawYaml(src.yaml);
+      setServerYaml(src.yaml);
+      setServerRevision(src.revision);
+      clearStringMapState();
+      clearPatternRulesState();
+      clearServerIdState();
+      clearNumberDraftState();
       try {
-        const src = await api.getConfigSource();
-        // An edit made while the source loaded was not part of what the operator let go of. A refresh
-        // changes the draft as well, but leaves it equal to what CPA stores.
-        if (rawYamlRef.current !== draftBefore && rawYamlRef.current !== serverYamlRef.current) return false;
-        clearPendingPayloadState();
-        payloadIssuesRef.current = [];
-        setPayloadIssues([]);
-        setShowErrorFeedback(false);
-        setValidateTrigger(0);
-        rawYamlRef.current = src.yaml;
-        serverYamlRef.current = src.yaml;
-        serverRevisionRef.current = src.revision;
-        setRawYaml(src.yaml);
-        setServerYaml(src.yaml);
-        setServerRevision(src.revision);
-        clearStringMapState();
-        clearPatternRulesState();
-        clearServerIdState();
-        clearNumberDraftState();
-        try {
-          docRef.current = parseDocument(src.yaml);
-          serverDocRef.current = parseDocument(src.yaml);
-        } catch {
-          // A malformed document is expected here: the previous baseline stays in place.
-        }
-        setViewMode('source');
-      } catch (err) {
-        const msg = describeError(err);
-        toast.error(t('cfg.source_load_failed', { msg }));
-        return false;
-      } finally {
-        isDocumentHeldRef.current = false;
+        docRef.current = parseDocument(src.yaml);
+        serverDocRef.current = parseDocument(src.yaml);
+      } catch {
+        // A malformed document is expected here: the previous baseline stays in place.
       }
+      setViewMode('source');
     } else {
       // Nothing is left to keep: either there was no draft, or the operator just let it go. Left in
       // place it would be carried over onto the visual view's document as an edit still to be saved.
@@ -939,20 +945,10 @@ export function useConfigDraft() {
       await configQuery.refetch();
       return;
     }
-    if (isDocumentHeldRef.current) return;
     void queryClient.invalidateQueries({ queryKey: ['management-config'] });
-    isDocumentHeldRef.current = true;
-    try {
-      const draftBefore = rawYamlRef.current;
-      const source = await api.getConfigSource();
-      // What was typed while it loaded is newer than the reload that was asked for, and stays.
-      adoptBaseline(source.yaml, source.revision, null, rawYamlRef.current !== draftBefore);
-    } catch (err) {
-      toast.error(t('cfg.source_load_failed', { msg: describeError(err) }));
-    } finally {
-      isDocumentHeldRef.current = false;
-    }
-  }, [adoptBaseline, configQuery, queryClient, toast, t]);
+    const source = await readSource();
+    if (source) adoptBaseline(source.yaml, source.revision, null, false);
+  }, [adoptBaseline, configQuery, queryClient, readSource]);
 
   const reloadAfterConflict = React.useCallback(async () => {
     setConflictState(null);
@@ -963,6 +959,7 @@ export function useConfigDraft() {
     storedLayout: configQuery.data?.stored_layout,
     reloadAfterConflict,
     reloadBaseline,
+    isReadingSource,
     editorRef,
     viewMode,
     setViewMode,

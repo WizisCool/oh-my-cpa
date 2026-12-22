@@ -1421,7 +1421,6 @@ describe('Config setting rows', () => {
     const sourceSpy = vi.spyOn(api, 'getConfigSource').mockImplementation(() => new Promise((resolve) => { reads.push(resolve); }));
     // A write that lands while CPA cannot be read back: the answer has neither document nor revision.
     const saveSpy = vi.spyOn(api, 'updateConfigSource').mockResolvedValue({ status: 'ok' } as Saved);
-    const patchSpy = vi.spyOn(api, 'patchConfig');
     const draftRef: { current?: ReturnType<typeof useConfigDraft> } = {};
     function Harness() {
       const draft = useConfigDraft();
@@ -1435,57 +1434,49 @@ describe('Config setting rows', () => {
     const text = () => screen.getByTestId('draft').textContent;
     try {
       renderWithOmc(<Harness />, { client, isStrict: true });
+      // The page takes no edits while the draft is about to be replaced; no save starts either.
       let switched: Promise<boolean> | undefined;
       act(() => { switched = draftRef.current!.handleViewModeChange('source'); });
       await waitFor(() => expect(reads).toHaveLength(1));
+      expect(draftRef.current!.isReadingSource).toBe(true);
       type(typed);
       act(() => { expect(draftRef.current!.prepareSave()).toBeNull(); });
-      // The edit is newer than the request to leave the view, so it stays on screen.
-      await act(async () => { reads[0]({ yaml: stored, revision: 'fixture-r1' } as Source); expect(await switched).toBe(false); });
-      expect(text()).toBe(`visual true ${typed}`);
-      act(() => draftRef.current!.handleDiscardChanges());
-      act(() => { switched = draftRef.current!.handleViewModeChange('source'); });
-      await waitFor(() => expect(reads).toHaveLength(2));
-      await act(async () => { reads[1]({ yaml: stored, revision: 'fixture-r1' } as Source); expect(await switched).toBe(true); });
+      await act(async () => { reads[0]({ yaml: stored, revision: 'fixture-r1' } as Source); expect(await switched).toBe(true); });
+      expect(draftRef.current!.isReadingSource).toBe(false);
       expect(text()).toBe(`source false ${stored}`);
 
       // The save holds the document until another read has brought the revision the next one needs.
+      // What is typed meanwhile is kept, as during any save.
       type(typed);
       let saved: Promise<void> | undefined;
       act(() => { saved = draftRef.current!.prepareSave()!.confirm(); });
-      await waitFor(() => expect(reads).toHaveLength(3));
+      await waitFor(() => expect(reads).toHaveLength(2));
+      expect(draftRef.current!.isReadingSource).toBe(false);
       await act(async () => { expect(await draftRef.current!.handleViewModeChange('visual')).toBe(false); });
-      await act(async () => { reads[2]({ yaml: typed, revision: 'fixture-r2' } as Source); await saved; });
+      const newer = `${typed}  host: 127.0.0.1\n`;
+      type(newer);
+      await act(async () => { reads[1]({ yaml: typed, revision: 'fixture-r2' } as Source); await saved; });
       await waitFor(() => expect(draftRef.current!.saveMutation.isPending).toBe(false));
-      expect(text()).toBe(`source false ${typed}`);
-      type(stored);
-      act(() => { void draftRef.current!.prepareSave()!.confirm(); });
-      await waitFor(() => expect(saveSpy.mock.lastCall).toEqual([stored, 'fixture-r2']));
-      expect(patchSpy).not.toHaveBeenCalled();
-      await waitFor(() => expect(reads).toHaveLength(4));
-      await act(async () => reads[3]({ yaml: stored, revision: 'fixture-r3' } as Source));
+      expect(text()).toBe(`source true ${newer}`);
+      act(() => { saved = draftRef.current!.prepareSave()!.confirm(); });
+      await waitFor(() => expect(saveSpy.mock.lastCall).toEqual([newer, 'fixture-r2']));
+      await waitFor(() => expect(reads).toHaveLength(3));
+      await act(async () => { reads[2]({ yaml: newer, revision: 'fixture-r3' } as Source); await saved; });
+      await waitFor(() => expect(draftRef.current!.saveMutation.isPending).toBe(false));
 
-      // A reload after a conflict replaces the draft as well, so a save waits for it too.
+      // A reload after a conflict replaces the draft as well.
       type(typed);
       let reloaded: Promise<void> | undefined;
       act(() => { reloaded = draftRef.current!.reloadAfterConflict(); });
-      await waitFor(() => expect(reads).toHaveLength(5));
-      await waitFor(() => expect(draftRef.current!.saveMutation.isPending).toBe(false));
+      await waitFor(() => expect(reads).toHaveLength(4));
+      expect(draftRef.current!.isReadingSource).toBe(true);
       act(() => { expect(draftRef.current!.prepareSave()).toBeNull(); });
-      await act(async () => { reads[4]({ yaml: stored, revision: 'fixture-r4' } as Source); await reloaded; });
+      await act(async () => { reads[3]({ yaml: stored, revision: 'fixture-r4' } as Source); await reloaded; });
       expect(text()).toBe(`source false ${stored}`);
-
-      // What is typed while a reload runs is the newer of the two.
-      act(() => { reloaded = draftRef.current!.reloadBaseline(); });
-      await waitFor(() => expect(reads).toHaveLength(6));
-      type(typed);
-      await act(async () => { reads[5]({ yaml: stored, revision: 'fixture-r5' } as Source); await reloaded; });
-      expect(text()).toBe(`source true ${typed}`);
     } finally {
       scalarsSpy.mockRestore();
       sourceSpy.mockRestore();
       saveSpy.mockRestore();
-      patchSpy.mockRestore();
       client.clear();
     }
   });

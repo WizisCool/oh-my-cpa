@@ -115,6 +115,7 @@ export const ConfigPage: React.FC = () => {
     storedLayout,
     reloadAfterConflict,
     reloadBaseline,
+    isReadingSource,
     saveMutation,
     showErrorFeedback,
     handleDiscardChanges,
@@ -126,6 +127,14 @@ export const ConfigPage: React.FC = () => {
     requestSaveConfirmation,
     handleViewModeChange,
   } = draft;
+
+  // The conflict dialog closes onto an editor that rests for the read and cannot take focus back yet.
+  const shouldFocusEditorRef = React.useRef(false);
+  React.useEffect(() => {
+    if (isReadingSource || !shouldFocusEditorRef.current) return;
+    shouldFocusEditorRef.current = false;
+    editorRef.current?.focus();
+  }, [editorRef, isReadingSource]);
 
   const measureSourceHeight = React.useCallback(() => {
     const source = sourceRef.current;
@@ -357,8 +366,8 @@ export const ConfigPage: React.FC = () => {
               ]}
             />
             <ActionMenu label={t('cfg.tools')}>
-              <ConfigBackupsButton isDirty={isDirty} onRestored={reloadBaseline} />
-              <ToolButton icon={<ReloadOutlined />} label={t('cfg.reload')} disabled={isDirty || configQuery.isFetching} onClick={() => void reloadBaseline()} />
+              <ConfigBackupsButton isDirty={isDirty} isDisabled={isReadingSource} onRestored={reloadBaseline} />
+              <ToolButton icon={<ReloadOutlined />} label={t('cfg.reload')} disabled={isDirty || configQuery.isFetching || isReadingSource} onClick={() => void reloadBaseline()} />
               <span className="menu-label">
                 {isDirty ? t('cfg.source_dirty') : t('cfg.source_clean')}
               </span>
@@ -415,13 +424,13 @@ export const ConfigPage: React.FC = () => {
 
               <span className="config-toolbar-divider" aria-hidden="true" />
 
-              <ConfigBackupsButton isDirty={isDirty} onRestored={reloadBaseline} />
+              <ConfigBackupsButton isDirty={isDirty} isDisabled={isReadingSource} onRestored={reloadBaseline} />
 
               <ToolButton
                 icon={<ReloadOutlined />}
                 label={t('cfg.reload')}
                 onClick={() => void reloadBaseline()}
-                loading={configQuery.isFetching}
+                loading={configQuery.isFetching || isReadingSource}
                 disabled={isDirty}
               />
             </div>
@@ -456,7 +465,7 @@ export const ConfigPage: React.FC = () => {
       ) : viewMode === 'visual' ? (
         /* Visual mode: sticky section nav beside the settings column, which on a
            wide viewport carries the section's card nav as its own second track. */
-        <div className="config-workbench">
+        <div className="config-workbench" inert={isReadingSource}>
           {/* Left: sticky section navigation on the frame's leading rail */}
           <aside className="config-section-nav scroll-fade-x" aria-label={t('cfg.nav_aria')}>
             {CONFIG_SECTIONS.map((sec) => {
@@ -533,6 +542,7 @@ export const ConfigPage: React.FC = () => {
         /* ── Source Mode: YAML Editor ───────────────────────────────────── */
         <div
           ref={sourceRef}
+          inert={isReadingSource}
           className={`config-source-container${isSourceFocused ? ' is-focused' : ''}`}
           role={isSourceFocused ? 'dialog' : undefined}
           aria-modal={isSourceFocused ? true : undefined}
@@ -617,8 +627,11 @@ export const ConfigPage: React.FC = () => {
         onHeightChange={updateDirtyHeight}
         viewportBottom={isPhone && !isSourceFocused ? visibleViewport.bottom : 0}
         isDirty={isDirty}
-        label={changes.length > 0 ? <ConfigChangesButton changes={changes} onOpen={goToField} onRevert={revertField} onEmptied={focusAfterLastUndo} isSaving={saveMutation.isPending} /> : undefined}
+        label={changes.length > 0 ? <ConfigChangesButton changes={changes} onOpen={goToField} onRevert={revertField} onEmptied={focusAfterLastUndo} isSaving={saveMutation.isPending || isReadingSource} /> : undefined}
         isSaving={saveMutation.isPending}
+        disabled={isReadingSource}
+        disabledReason={t('cfg.status_loading')}
+        isDiscardDisabled={isReadingSource}
         yamlError={hasYamlErrors}
         payloadIssuesCount={blockingPayloadIssuesCount}
         validationError={firstFieldErrorMessage}
@@ -650,7 +663,10 @@ export const ConfigPage: React.FC = () => {
             key="reload"
             variant="primary"
             icon={<ReloadOutlined />}
-            onClick={() => void reloadAfterConflict()}
+            onClick={() => {
+              shouldFocusEditorRef.current = viewMode === 'source';
+              void reloadAfterConflict();
+            }}
           >
             {t('cfg.conflict_reload')}
           </Button>,
