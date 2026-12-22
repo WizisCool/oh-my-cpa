@@ -3581,12 +3581,13 @@ label.setting-title,
      takes the line under its name. `minmax(0, 1fr)` rather than `1fr`: a bare `1fr` is
      `minmax(auto, 1fr)`, and `auto` is the track's *min-content* width - which for a segmented
      control is the sum of its labels, so the track stayed that wide and the control spilled past the
-     card's edge. The control's own `min-width` is zero for the same reason. */
-  .setting-row:not(:has(> .setting-control:is(.is-fit, .is-short))) {
+     card's edge. The control's own `min-width` is zero for the same reason. `:where()` keeps the
+     rule as weak as the row's own class, so a surface that lays its rows out itself still can. */
+  .setting-row:where(:not(:has(> .setting-control:is(.is-fit, .is-short)))) {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
-  .setting-control:not(.is-fit, .is-short) {
+  .setting-control:where(:not(.is-fit, .is-short)) {
     width: 100%;
     justify-content: flex-start;
     min-width: 0;

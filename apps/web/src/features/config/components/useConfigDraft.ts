@@ -860,10 +860,11 @@ export function useConfigDraft() {
     [modal, t],
   );
 
-  const handleViewModeChange = async (targetMode: 'visual' | 'source') => {
+  /** Resolves to whether the view changed: the operator may keep their draft, or the read may fail. */
+  const handleViewModeChange = async (targetMode: 'visual' | 'source'): Promise<boolean> => {
     // Disposition comes first: loading the other view and only then asking would
     // either discard silently or apply a stale response over a newer draft.
-    if (!(await confirmDiscardDraft())) return;
+    if (!(await confirmDiscardDraft())) return false;
     if (targetMode === 'source') {
       // Reading the raw source no longer demands the management key again: this
       // page is already behind the authenticated session, and the backend keeps
@@ -895,6 +896,7 @@ export function useConfigDraft() {
       } catch (err) {
         const msg = describeError(err);
         toast.error(t('cfg.source_load_failed', { msg }));
+        return false;
       }
     } else {
       payloadIssuesRef.current = [];
@@ -905,6 +907,7 @@ export function useConfigDraft() {
       queryClient.removeQueries({ queryKey: ['management-config-source'] });
       void configQuery.refetch();
     }
+    return true;
   };
 
   /**

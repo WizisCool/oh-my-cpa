@@ -250,7 +250,6 @@ export default {
   "cfg.value_on": "Hidup",
   "cfg.value_off": "Mati",
   "cfg.value_unset": "Tidak ditetapkan",
-  "cfg.value_secret": "Rahsia tersimpan",
   "cfg.value_entries": "{n, plural, one {# entri} other {# entri}}",
   "cfg.value_incomplete": "Belum lengkap",
   "cfg.dirty_bar_save": "Simpan perubahan",

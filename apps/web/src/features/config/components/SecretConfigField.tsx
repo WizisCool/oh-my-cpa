@@ -4,7 +4,7 @@ import { Input } from '@/shared/components/ui/input';
 import { SecretInput } from '../../../shared/components/common/SecretInput';
 import type { useT } from '../../../shared/i18n';
 import type { ConfigFieldDefinition } from '../../../shared/types/configSchema';
-import { CONFIG_UNCHANGED_SENTINEL } from './configFields';
+import { CONFIG_UNCHANGED_SENTINEL } from './configRedaction';
 
 
 export interface SecretConfigFieldProps {

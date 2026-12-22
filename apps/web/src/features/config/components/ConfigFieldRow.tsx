@@ -1,4 +1,5 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
 import { MatchText } from '../../../shared/components/common/MatchText';
 import { SettingRow } from '../../../shared/components/common/SettingRow';
 import { ToolButton } from '../../../shared/components/common/ToolButton';
@@ -90,7 +91,9 @@ export const ConfigFieldRow = React.memo(function ConfigFieldRow({
             label={t('common.action_on', { action: t('cfg.revert'), target: label })}
             tooltip={t('cfg.revert_to', { value: describeConfigValue(field, storedValue, t) })}
             onClick={() => {
-              actions.revert(field);
+              // The restored value is drawn before the caret arrives: a number box takes up the text
+              // it shows on focus and writes it back on leaving, which would redo the edit.
+              flushSync(() => actions.revert(field));
               // The button leaves with the edit it undoes; the caret goes to the setting it undid.
               document.getElementById(fieldControlId(field.id))?.focus({ preventScroll: true });
             }}

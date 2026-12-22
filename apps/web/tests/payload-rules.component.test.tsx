@@ -1162,7 +1162,7 @@ requests:
       safe_yaml: refreshedYaml.replace('8318', '8320'),
     });
 
-    const switchRef: React.MutableRefObject<((m: 'visual' | 'source') => Promise<void>) | null> = { current: null };
+    const switchRef: React.MutableRefObject<((m: 'visual' | 'source') => Promise<unknown>) | null> = { current: null };
     const setRawRef: React.MutableRefObject<((y: string) => void) | null> = { current: null };
 
     function SourceSwitchHost() {
@@ -1200,7 +1200,7 @@ requests:
       await screen.findByTestId('payload-replace-unresolved-notice');
       await waitFor(() => expect(Number(screen.getByTestId('payload-issue-count').textContent)).toBeGreaterThan(0));
 
-      let switchPromise: Promise<void> = Promise.resolve();
+      let switchPromise: Promise<unknown> = Promise.resolve();
       act(() => {
         switchPromise = switchRef.current?.('source') ?? Promise.resolve();
       });
@@ -1285,7 +1285,7 @@ requests:
     });
 
     const saveRef: React.MutableRefObject<(() => Promise<unknown>) | null> = { current: null };
-    const switchRef: React.MutableRefObject<((m: 'visual' | 'source') => Promise<void>) | null> = { current: null };
+    const switchRef: React.MutableRefObject<((m: 'visual' | 'source') => Promise<unknown>) | null> = { current: null };
     const setRawRef: React.MutableRefObject<((y: string) => void) | null> = { current: null };
 
     function SourceInFlightHost() {

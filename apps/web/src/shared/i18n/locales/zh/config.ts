@@ -247,7 +247,6 @@ export default {
   'cfg.value_on': '开启',
   'cfg.value_off': '关闭',
   'cfg.value_unset': '未设置',
-  'cfg.value_secret': '已保存的密钥',
   'cfg.value_entries': '{n} 条',
   'cfg.value_incomplete': '未填完',
   'cfg.dirty_bar_save': '保存更改',

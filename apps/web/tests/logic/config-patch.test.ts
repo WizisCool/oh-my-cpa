@@ -38,8 +38,8 @@ import {
   validateServerIdInput,
 } from '../../src/features/config/components/ServerIdField.tsx';
 import { writePayloadCategory } from '../../src/features/config/components/payloadRules.ts';
+import { CONFIG_UNCHANGED_SENTINEL } from '../../src/features/config/components/configRedaction.ts';
 import {
-  CONFIG_UNCHANGED_SENTINEL,
   configControlWidth,
   configField,
   configFieldChanges,
@@ -3071,8 +3071,13 @@ test('the list of changes names each edited setting with what it replaces, and n
   ]);
   const secret = configField('googleUltraClientSecret')!;
   for (const value of [CONFIG_UNCHANGED_SENTINEL, 'GOCSPX-typed-just-now']) {
-    assert.equal(describeConfigValue(secret, value, t), 'cfg.value_secret');
+    assert.equal(describeConfigValue(secret, value, t), '••••••••');
+    // Edited in a plain text box, but as secret here as the save dialog treats it.
+    assert.equal(describeConfigValue(configField('githubToken')!, value, t), '••••••••');
   }
+  assert.equal(describeConfigValue(configField('githubToken')!, '', t), 'cfg.value_unset');
+  assert.equal(describeConfigValue(configField('proxyUrl')!, 'socks5://user:pass@10.0.0.2:1080', t), 'socks5://••••••••@10.0.0.2:1080');
+  assert.equal(describeConfigValue(configField('proxyUrl')!, 'http://127.0.0.1:7890', t), 'http://127.0.0.1:7890');
   assert.equal(describeConfigValue(configField('trustedProxies')!, [], t), 'cfg.value_unset');
   assert.equal(describeConfigValue(configField('codexVideo')!, true, t), 'cfg.value_on');
 });
@@ -3083,4 +3088,24 @@ test('a control is as wide as its value, so a duration never gets a box made for
   assert.equal(configControlWidth(configField('proxyUrl')!), 'long');
   assert.equal(configControlWidth(configField('routingStrategy')!), 'medium');
   assert.equal(configControlWidth(configField('wsAuth')!), 'fit');
+});
+
+test('a setting put back and edited again never writes through to the stored document', () => {
+  const yaml = 'server:\n  host: 0.0.0.0\n  port: 8317 # keep me\n  trusted-proxies: [10.0.0.1]\n';
+  const stored = parseDocument(yaml);
+  const draft = parseDocument(yaml);
+  const storedBefore = stored.toString();
+  const port = configField('port')!;
+  const proxies = configField('trustedProxies')!;
+  updateFieldWithBaseline(draft, stored, configField('host')!, '127.0.0.1');
+  for (const [field, first, original, second] of [[port, 9000, 8317, 9001], [proxies, ['10.0.0.2'], ['10.0.0.1'], ['10.0.0.3']]] as const) {
+    updateFieldWithBaseline(draft, stored, field, first);
+    updateFieldWithBaseline(draft, stored, field, original);
+    updateFieldWithBaseline(draft, stored, field, second);
+  }
+  assert.equal(stored.toString(), storedBefore);
+  assert.deepEqual(configFieldChanges(draft, stored, new Set()).map((change) => change.field.id), ['host', 'port', 'trustedProxies']);
+  // The restored spelling still carries the comment the server had.
+  updateFieldWithBaseline(draft, stored, port, 8317);
+  assert.match(draft.toString(), /port: 8317 # keep me/);
 });

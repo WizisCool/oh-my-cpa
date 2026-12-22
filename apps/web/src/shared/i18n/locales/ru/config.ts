@@ -250,7 +250,6 @@ export default {
   'cfg.value_on': 'Включено',
   'cfg.value_off': 'Выключено',
   'cfg.value_unset': 'Не задано',
-  'cfg.value_secret': 'Сохранённый секрет',
   'cfg.value_entries': '{n, plural, one {# запись} few {# записи} many {# записей} other {# записи}}',
   'cfg.value_incomplete': 'Не завершено',
   'cfg.dirty_bar_save': 'Сохранить изменения',

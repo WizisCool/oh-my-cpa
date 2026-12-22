@@ -250,7 +250,6 @@ export default {
   "cfg.value_on": "開啟",
   "cfg.value_off": "關閉",
   "cfg.value_unset": "未設定",
-  "cfg.value_secret": "已儲存的金鑰",
   "cfg.value_entries": "{n} 條",
   "cfg.value_incomplete": "未填妥",
   "cfg.dirty_bar_save": "儲存更改",

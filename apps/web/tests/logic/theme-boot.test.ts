@@ -2100,6 +2100,9 @@ test('Combobox keeps caller layout classes on its outer control box and Switch l
     /input\[aria-hidden=['"]true['"]\],\s*input\[type=['"]hidden['"]\]/,
     'the lone-switch row must ignore Base UI Switch hidden inputs',
   );
+  // The phone rule that drops a control under its name stays as weak as the row's own class, or it
+  // would overrule the dialogs and panels that keep short controls beside theirs.
+  assert.doesNotMatch(readStrippedSource('index.css'), /\.setting-(?:row|control):not\(/);
 });
 
 test('ButtonGroup tolerates Base UI focus-guard and portal-owner siblings when a split trigger opens', () => {

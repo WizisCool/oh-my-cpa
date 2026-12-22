@@ -1,4 +1,4 @@
-import type { Document } from 'yaml';
+import { isNode, type Document } from 'yaml';
 import type { ConfigFieldDefinition } from '../../../shared/types/configSchema';
 import { PAYLOAD_PATH } from './payloadRules';
 
@@ -175,14 +175,16 @@ export function updateFieldWithBaseline(
 }
 
 /**
- * Puts one path back the way the server has it: the server's own node when it had
- * one, so scalar style and comments survive, otherwise nothing at all.
+ * Puts one path back the way the server has it: a copy of the server's node when it had
+ * one, so scalar style and comments survive, otherwise nothing at all. It is a copy because
+ * the document edits a scalar in place: sharing the node, the next edit of this setting would
+ * change the baseline with the draft and be lost as no change at all.
  */
 function restorePathFromServer(currentDoc: Document, serverDoc: Document | null, path: string[]): void {
   if (serverDoc?.hasIn(path)) {
     const originalNode = serverDoc.getIn(path, true);
     if (originalNode !== undefined) {
-      currentDoc.setIn(path, originalNode);
+      currentDoc.setIn(path, isNode(originalNode) ? originalNode.clone() : originalNode);
       return;
     }
   }

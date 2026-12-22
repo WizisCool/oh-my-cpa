@@ -250,7 +250,6 @@ export default {
   'cfg.value_on': 'Bật',
   'cfg.value_off': 'Tắt',
   'cfg.value_unset': 'Chưa đặt',
-  'cfg.value_secret': 'Bí mật đã lưu',
   'cfg.value_entries': '{n, plural, other {# mục}}',
   'cfg.value_incomplete': 'Chưa hoàn chỉnh',
   'cfg.dirty_bar_save': 'Lưu thay đổi',

@@ -9,13 +9,7 @@ import {
   type ConfigSectionId,
 } from '../../../shared/types/configSchema';
 import { areValuesSemanticallyEqual, getFieldSemanticValue } from './configDirty';
-
-/**
- * The placeholder the redacted safe YAML carries for a stored secret, mirrored from
- * UnchangedSentinel in internal/cpa/configyaml/configyaml.go. Leaving it untouched tells the server
- * to restore the stored secret on save.
- */
-export const CONFIG_UNCHANGED_SENTINEL = '__OMCPA_UNCHANGED__';
+import { REDACTED_MASK, isProxyUrlPath, isSensitivePath, redactProxyUrl } from './configRedaction';
 
 const FIELDS_BY_ID: ReadonlyMap<string, ConfigFieldDefinition> = new Map(
   ALL_CONFIG_FIELDS.map((field) => [field.id, field]),
@@ -142,12 +136,14 @@ export function configFieldChanges(
 
 /**
  * A setting's value in a few words, for the list of changes and the note on what an undo restores.
- * A secret never appears: it is only said to be set.
+ * What the save dialog masks is masked here by the same rules, decided by the setting's path: a
+ * token or a proxy's password is as secret in a list as in a diff, whatever control edits it.
  */
 export function describeConfigValue(field: ConfigFieldDefinition, value: unknown, t: ReturnType<typeof useT>): string {
   if (field.type === 'switch') return value === true || value === 'true' ? t('cfg.value_on') : t('cfg.value_off');
   if (value === undefined || value === null || value === '') return t('cfg.value_unset');
-  if (field.type === 'secret') return t('cfg.value_secret');
+  if (field.type === 'secret' || isSensitivePath(field.yamlPath)) return REDACTED_MASK;
+  if (typeof value === 'string' && isProxyUrlPath(field.yamlPath)) return redactProxyUrl(value, REDACTED_MASK);
   if (field.type === 'select') {
     const option = field.options?.find((entry) => String(entry.yamlValue ?? entry.value) === String(value));
     return option?.labelKey ? t(option.labelKey) : String(value);

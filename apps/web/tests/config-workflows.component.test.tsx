@@ -1290,6 +1290,9 @@ describe('Config setting rows', () => {
       expect(screen.getByTestId('draft').textContent).toContain('host: 127.0.0.1');
       expect(screen.queryByTestId('cfg-revert-port')).toBeNull();
       expect(document.activeElement).toBe(port);
+      // Leaving the box it returned to must not write the undone value back.
+      fireEvent.blur(port);
+      expect(screen.getByTestId('draft').textContent).toContain('port: 8317 # keep me');
 
       fireEvent.click(screen.getByTestId('cfg-changes'));
       const entry = await screen.findByRole('button', { name: /^Host.*Not set.*127\.0\.0\.1/ });

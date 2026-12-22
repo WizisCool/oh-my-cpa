@@ -250,7 +250,6 @@ export default {
   'cfg.value_on': 'On',
   'cfg.value_off': 'Off',
   'cfg.value_unset': 'Not set',
-  'cfg.value_secret': 'Stored secret',
   'cfg.value_entries': '{n, plural, one {# entry} other {# entries}}',
   'cfg.value_incomplete': 'Incomplete',
   'cfg.dirty_bar_save': 'Save changes',

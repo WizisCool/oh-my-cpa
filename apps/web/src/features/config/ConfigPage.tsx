@@ -159,20 +159,26 @@ export const ConfigPage: React.FC = () => {
   }, []);
 
   const [destination, setDestination] = React.useState<ConfigDestination | null>(null);
-  const goTo = React.useCallback((next: ConfigDestination) => {
+  const latestView = React.useRef({ viewMode, handleViewModeChange });
+  latestView.current = { viewMode, handleViewModeChange };
+  const goTo = React.useCallback(async (next: ConfigDestination) => {
+    // The source view has no settings to land on, so the way there leads through the visual one,
+    // which asks before it lets go of edited text.
+    const view = latestView.current;
+    if (view.viewMode === 'source' && !(await view.handleViewModeChange('visual'))) return;
     setSearchQuery('');
     setActiveSection(next.sectionId);
     setDestination({ ...next });
   }, [setActiveSection, setSearchQuery]);
   const goToGroup = React.useCallback((group: ConfigGroupDefinition) => {
-    goTo({ sectionId: group.sectionId, elementId: groupAnchorId(group.id) });
+    void goTo({ sectionId: group.sectionId, elementId: groupAnchorId(group.id) });
   }, [goTo]);
   const goToField = React.useCallback((field: ConfigFieldDefinition) => {
     const group = configGroupOf(field.id);
     // The payload rules are drawn as rule cards and the keys live on their own page: the group is
     // as close as a link can land.
     if (group && group.variant !== 'rows' && group.variant !== 'switched') goToGroup(group);
-    else goTo({ sectionId: field.sectionId, elementId: fieldRowId(field.id), fallbackId: group && groupAnchorId(group.id), controlId: fieldControlId(field.id) });
+    else void goTo({ sectionId: field.sectionId, elementId: fieldRowId(field.id), fallbackId: group && groupAnchorId(group.id), controlId: fieldControlId(field.id) });
   }, [goTo, goToGroup]);
 
   const requestedSection = searchParams.get('section');
@@ -193,26 +199,6 @@ export const ConfigPage: React.FC = () => {
     for (const key of ['section', 'group', 'field']) next.delete(key);
     setSearchParams(next, { replace: true });
   }, [requestedSection, requestedGroup, requestedField, searchParams, setActiveSection, setSearchParams, setSearchQuery, goToField, goToGroup]);
-
-  React.useEffect(() => {
-    if (!destination) return;
-    if (configQuery.isPending && !rawYaml) return;
-    setDestination(null);
-    if (viewMode !== 'visual' || activeSection !== destination.sectionId || searchQuery.trim() !== '') return;
-    const target = document.getElementById(destination.elementId);
-    const element = target ?? (destination.fallbackId ? document.getElementById(destination.fallbackId) : null);
-    if (!element) return;
-    element.scrollIntoView({
-      behavior: isMotionReduced() ? 'auto' : 'smooth',
-      block: target && destination.controlId ? 'center' : 'start',
-    });
-    if (target && destination.controlId) {
-      document.getElementById(destination.controlId)?.focus({ preventScroll: true });
-      element.toggleAttribute('data-arrived', true);
-      const settle = () => element.removeAttribute('data-arrived');
-      element.addEventListener('animationend', settle, { once: true });
-    }
-  }, [destination, activeSection, configQuery.isPending, rawYaml, searchQuery, viewMode]);
 
   React.useEffect(() => {
     if (!isDirty) return undefined;
@@ -237,6 +223,28 @@ export const ConfigPage: React.FC = () => {
       scrollConfigToTop();
     }
   }, [viewMode, scrollConfigToTop]);
+
+  // Declared after the two effects that return the page to its top: a jump that also closes a search
+  // or changes the view has to have the last word on where the page stands.
+  React.useEffect(() => {
+    if (!destination) return;
+    if (configQuery.isPending && !rawYaml) return;
+    setDestination(null);
+    if (viewMode !== 'visual' || activeSection !== destination.sectionId || searchQuery.trim() !== '') return;
+    const target = document.getElementById(destination.elementId);
+    const element = target ?? (destination.fallbackId ? document.getElementById(destination.fallbackId) : null);
+    if (!element) return;
+    element.scrollIntoView({
+      behavior: isMotionReduced() ? 'auto' : 'smooth',
+      block: target && destination.controlId ? 'center' : 'start',
+    });
+    if (target && destination.controlId) {
+      document.getElementById(destination.controlId)?.focus({ preventScroll: true });
+      element.toggleAttribute('data-arrived', true);
+      const settle = () => element.removeAttribute('data-arrived');
+      element.addEventListener('animationend', settle, { once: true });
+    }
+  }, [destination, activeSection, configQuery.isPending, rawYaml, searchQuery, viewMode]);
 
   const updateDirtyHeight = React.useCallback((height: number) => {
     configRef.current?.style.setProperty('--config-dirty-height', `${height}px`);
