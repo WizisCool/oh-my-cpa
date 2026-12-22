@@ -808,8 +808,8 @@ under a draft whose own way out asks first.
 
 A shortcut is printed with [`Kbd`](../../apps/web/src/shared/components/common/Kbd.tsx) where its action
 is named: in the tooltip of the button that does the same. The shell binds the record keys once; a list takes
-them by giving its rows `data-record` and `tabIndex={-1}`, and a `DataTable` row that opens something
-already has them.
+them by spreading `recordProps` on its rows, and a `DataTable` row that opens something already has
+them.
 
 The [command palette](../../apps/web/src/features/command/CommandPalette.tsx) finds pages, CPA settings,
 credentials, connections and actions by name, in the console's language, in English and by YAML path.

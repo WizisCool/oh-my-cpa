@@ -937,3 +937,24 @@ it('adopts a refreshed display name while another eager field is edited before s
     view.unmount();
   }
 });
+
+it('asks before paging away from an unsaved draft, and keeps both when the answer is no', async () => {
+  installOmcApi({ authFiles: [{ file: FILE, fields: FIELDS }] });
+  const onStep = vi.fn();
+  renderWithOmc(<AuthFileDetailDrawer file={FILE} pager={{ position: 1, total: 3, onStep }} open canEdit initialSection="configuration" onClose={vi.fn()} onSaved={vi.fn()} onDownload={vi.fn()} />);
+  const note = await screen.findByLabelText<HTMLInputElement>('Note');
+  await waitFor(() => expect(note.disabled).toBe(false));
+  fireEvent.change(note, { target: { value: 'Half a thought' } });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  const question = await screen.findByRole('alertdialog', { name: 'Discard unsaved changes?' });
+  expect(onStep).not.toHaveBeenCalled();
+  fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(onStep).not.toHaveBeenCalled();
+  expect(note.value).toBe('Half a thought');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+  expect(onStep).toHaveBeenCalledExactlyOnceWith(1);
+});

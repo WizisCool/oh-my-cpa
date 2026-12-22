@@ -8,6 +8,7 @@ import { isRecordBodyClick } from '../../shared/components/common/recordClick';
 import { useT, type TFunc } from '../../shared/i18n';
 import { FilterTransition, useFilterItemMotion } from '../../shared/motion/filter';
 import type { PluginOAuthLogos } from '../../shared/types/pluginOAuthProviders';
+import { recordProps } from '../../shared/keyboard/useRecordKeys';
 import { rowClickIntent } from '../../shared/types/rowSelection';
 import type { QuotaCapacityOwner } from '../quota/QuotaCapacityButton';
 import { quotaSubscriptionPeriodKey } from '../quota/quotaCapacity';
@@ -114,10 +115,8 @@ function CredentialCard({ record, providerName, isSelected, isSelecting, nowMS, 
         else if (record.canSelectForFileBatch && !facts.isBusy) actions.onPick(record, intent === 'range');
       }}
       data-rename-host
-      data-record={record.key}
+      {...recordProps(record.key, () => actions.onOpen(record, 'overview'))}
       aria-label={maskedCredentialLabel(record)}
-      tabIndex={-1}
-      onKeyDown={(event) => { if (event.key === 'Enter' && event.target === event.currentTarget) actions.onOpen(record, 'overview'); }}
       data-testid="oauth-credential-record"
       data-identity={record.key}
       data-file-name={file.name}

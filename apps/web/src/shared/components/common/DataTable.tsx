@@ -8,6 +8,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/shared/components/ui/table';
+import { recordProps } from '@/shared/keyboard/useRecordKeys';
 import { Pager } from './Pager';
 import { cn } from '@/shared/lib/utils';
 
@@ -25,18 +26,6 @@ export interface ColumnDef<T> {
   sortOrder?: 'ascending' | 'descending';
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   render?: (value: any, record: T, index: number) => React.ReactNode | { children?: React.ReactNode; props?: React.TdHTMLAttributes<HTMLTableCellElement> };
-}
-
-/** A row that opens something is a record: J and K reach it (`useRecordKeys`) and Enter opens it. */
-function recordRowProps(key: React.Key, onOpen: React.MouseEventHandler<HTMLTableRowElement> | undefined): React.HTMLAttributes<HTMLTableRowElement> {
-  if (!onOpen) return {};
-  return {
-    'data-record': String(key),
-    tabIndex: -1,
-    onKeyDown: (event: React.KeyboardEvent<HTMLTableRowElement>) => {
-      if (event.key === 'Enter' && event.target === event.currentTarget) event.currentTarget.click();
-    },
-  } as React.HTMLAttributes<HTMLTableRowElement>;
 }
 
 export type ColumnsType<T> = readonly ColumnDef<T>[];
@@ -192,7 +181,10 @@ export function DataTable<T extends object>({
                 const absIdx = pagination ? (currentPage - 1) * pageSize + localIdx : localIdx;
                 const key = resolveKey(record, rowKey, absIdx);
                 const callerRowProps = onRow?.(record, absIdx) ?? {};
-                const extraRowProps = { ...recordRowProps(key, callerRowProps.onClick), ...callerRowProps };
+                // A row that opens something is a record, which Enter opens the way a click does.
+                const extraRowProps = callerRowProps.onClick
+                  ? { ...recordProps(key, (row) => row.click()), ...callerRowProps }
+                  : callerRowProps;
                 const cells = columns.map((col, colIdx) => {
                   const colKey = col.key ?? (typeof col.dataIndex === 'string' ? col.dataIndex : colIdx);
                   const rawValue = readDataPath(record, col.dataIndex);

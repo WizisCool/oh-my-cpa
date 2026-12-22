@@ -1,7 +1,23 @@
+import type React from 'react';
 import { hasOpenOverlay, useShortcut } from './shortcuts';
 
 /** Marks an element as one record of a list, which J and K walk through. */
 export const RECORD_ATTRIBUTE = 'data-record';
+
+/**
+ * What makes a row or card a record: J and K reach it, and Enter opens it. It takes focus from those
+ * keys without adding a tab stop before every control inside it, and Enter on one of those controls
+ * stays that control's own.
+ */
+export function recordProps(key: React.Key, onOpen: (record: HTMLElement) => void) {
+  return {
+    [RECORD_ATTRIBUTE]: String(key),
+    tabIndex: -1,
+    onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
+      if (event.key === 'Enter' && event.target === event.currentTarget) onOpen(event.currentTarget);
+    },
+  };
+}
 
 /** The records on screen in reading order, whichever layout or how many tables draw them. */
 function visibleRecords(): HTMLElement[] {
@@ -24,9 +40,8 @@ export function focusRecord(key: string | undefined): void {
 
 /**
  * Walks the page's records with J and K, as the drawer that opens one of them does, so the hands stay
- * where they are between the list and the record. The shell binds the keys once; a list only marks
- * its rows with `data-record` and `tabIndex={-1}`, which lets them take focus from the keys without
- * adding a tab stop before every control inside them, and opens the focused row on Enter.
+ * where they are between the list and the record. The shell binds the keys once; a list only spreads
+ * `recordProps` on its rows.
  */
 export function useRecordKeys(): void {
   const step = (direction: -1 | 1) => {
