@@ -228,10 +228,11 @@ test('the keys of one connection read as one, and a row names its connections in
     providers: [key('claude-0'), key('claude-1'), key('claude-2', 'relay.example'), { id: 'oauth:claude', family: 'claude', name: 'claude', is_oauth: true }],
     routes: [route('oauth:claude'), route('claude-2'), route('claude-1'), route('claude-0'), route('claude-1', 'opus-fast')],
   };
-  const merged = mergeConnectionKeys(directory);
+  const { served: merged, standIn } = mergeConnectionKeys(directory);
   assert.deepEqual(merged.providers.map(provider => provider.id), ['claude-0', 'claude-2', 'oauth:claude']);
   assert.deepEqual(merged.routes, [route('oauth:claude'), route('claude-2'), route('claude-0'), route('claude-0', 'opus-fast')]);
-  assert.equal(mergeConnectionKeys(merged), merged);
+  assert.equal(mergeConnectionKeys(merged).served, merged);
+  assert.equal(standIn.get('claude-1'), 'claude-0');
   const [listing] = buildModelListings(merged);
   const served = servingConnections(listing.entry, new Map(merged.providers.map(provider => [provider.id, describeConnection(provider, {})])));
   assert.deepEqual(served.map(({ connection, upstreams }) => [connection.id, upstreams]), [['claude-0', ['opus', 'opus-fast']], ['claude-2', ['opus']], ['oauth:claude', ['opus']]]);

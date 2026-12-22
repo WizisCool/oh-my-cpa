@@ -115,7 +115,7 @@ test('a model only a later key of a connection lists keeps its channel price', (
   const { pricingTargets } = buildModelLedger(['gpt-5'], pricing, undefined, directory.routes).entryFor('gpt-5');
   assert.deepEqual(pricingTargets.map(target => [target.model, target.price?.prompt_price_per_1m]), [['first', 1.25], ['second', 7]]);
   // The one row the two keys share still finds both.
-  assert.deepEqual(mergeConnectionKeys(directory, pricing.providers).routes.map(merged => routePricingTarget(merged, pricing, pricingTargets)?.model), ['first', 'second']);
+  assert.deepEqual(mergeConnectionKeys(directory, pricing.providers).served.routes.map(merged => routePricingTarget(merged, pricing, pricingTargets)?.model), ['first', 'second']);
 });
 test('entries that read alike are one connection once the price book bills them alike', () => {
   const ids = ['openai-compat-0', 'openai-compat-1'];
@@ -125,10 +125,10 @@ test('entries that read alike are one connection once the price book bills them 
   const channelsShown = (...channels: string[]) => {
     const pricing = { ...PRICING, providers: ids.map((id, index) => ({ id, name: 'Relay', channel: channels[index], models: ['gpt-5'] })) } as unknown as PricingResponse;
     const { pricingTargets } = buildModelLedger(['gpt-5'], pricing, undefined, routes).entryFor('gpt-5');
-    return mergeConnectionKeys(directory, pricing.providers).routes.map(route => routePricingTarget(route, pricing, pricingTargets)?.channel);
+    return mergeConnectionKeys(directory, pricing.providers).served.routes.map(route => routePricingTarget(route, pricing, pricingTargets)?.channel);
   };
   assert.deepEqual(channelsShown('openai-compatible-relay', 'openai-compatible-relay'), ['openai-compatible-relay']);
   assert.deepEqual(channelsShown('openai-compatible-north', 'openai-compatible-south'), ['openai-compatible-north', 'openai-compatible-south']);
-  // Unread, the price book settles nothing, and an address that names either still finds it.
-  assert.equal(mergeConnectionKeys(directory), directory);
+  // Unread, the price book settles nothing.
+  assert.equal(mergeConnectionKeys(directory).served, directory);
 });

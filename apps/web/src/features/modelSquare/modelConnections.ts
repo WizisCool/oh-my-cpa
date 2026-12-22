@@ -31,8 +31,9 @@ export function describeConnection(provider: ModelSquareProvider, branding: Prov
  * differ in nothing a reader is shown, so the first stands for them all. A price is one of the things
  * shown: an OpenAI-compatible entry is priced by its configured name, so two the console was told to
  * call alike are one only once the price book bills them alike. Other families have one channel each.
+ * `standIn` finds that first by the id of any, so an address naming one that has been folded holds.
  */
-export function mergeConnectionKeys(directory: ModelSquareDirectory, priced: readonly PricingProvider[] = []): ModelSquareDirectory {
+export function mergeConnectionKeys(directory: ModelSquareDirectory, priced: readonly PricingProvider[] = []): { served: ModelSquareDirectory; standIn: ReadonlyMap<string, string> } {
   const channelOf = new Map(priced.map(provider => [provider.id, provider.channel]));
   const firstOf = new Map<string, string>();
   const standIn = new Map<string, string>();
@@ -41,9 +42,9 @@ export function mergeConnectionKeys(directory: ModelSquareDirectory, priced: rea
     if (!firstOf.has(face)) firstOf.set(face, id);
     standIn.set(id, firstOf.get(face)!);
   }
-  if (firstOf.size === directory.providers.length) return directory;
+  if (firstOf.size === directory.providers.length) return { served: directory, standIn };
   const seen = new Set<string>();
-  return {
+  const served = {
     ...directory,
     providers: directory.providers.filter(provider => standIn.get(provider.id) === provider.id),
     routes: directory.routes.flatMap(route => {
@@ -54,6 +55,7 @@ export function mergeConnectionKeys(directory: ModelSquareDirectory, priced: rea
       return [provider_id === route.provider_id ? route : { ...route, provider_id }];
     }),
   };
+  return { served, standIn };
 }
 
 /** A connection answering one call name, with the upstream models it answers it with. */
