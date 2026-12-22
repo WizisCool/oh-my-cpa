@@ -466,7 +466,7 @@ const MissingPrice: React.FC<PriceProps & { isPartial: boolean }> = ({ identity,
   return <button type="button" className={styles['set-price']} data-row-action="price" data-tip={action} aria-label={t('common.action_on', { action, target: identity })}>{state}</button>;
 };
 
-/** What a phone's second line has room to say: how much fits and what it costs, after the count the list is ranked by. */
+/** What a phone's second line has room to say: what it costs, after how much fits or the count the list is ranked by. */
 const PhoneFacts: React.FC<PriceProps & { contextWindow?: number; isByRequests: boolean }> = ({ contextWindow, isByRequests, ...price }) => {
   const t = useT();
   const reading = readModelPrice(price.entry);
@@ -474,8 +474,9 @@ const PhoneFacts: React.FC<PriceProps & { contextWindow?: number; isByRequests: 
   return (
     <span role="cell" className={styles.facts}>
       <MetaLine>
-        {isByRequests && recentRequests !== undefined && t('pro.traffic_requests', { n: formatCount(recentRequests) })}
-        {contextWindow !== undefined && formatContextWindow(contextWindow)}
+        {isByRequests
+          ? recentRequests !== undefined && t('pro.traffic_requests', { n: formatCount(recentRequests) })
+          : contextWindow !== undefined && formatContextWindow(contextWindow)}
         {reading.status === 'priced' && `${formatPriceSpan(reading.input)} / ${formatPriceSpan(reading.output)}`}
         {(reading.status === 'unpriced' || reading.status === 'partial') && <MissingPrice {...price} isPartial={reading.status === 'partial'} />}
       </MetaLine>

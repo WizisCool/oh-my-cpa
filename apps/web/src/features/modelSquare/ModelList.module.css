@@ -156,6 +156,10 @@ button.copy:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); c
   .name { grid-area: name; }
   .copy::after { display: none; }
   .facts { grid-area: facts; overflow: hidden; font-variant-numeric: tabular-nums; }
+  /* The row is a fixed height, so its facts keep one line and a span of prices gives way at its end. */
+  .facts > :global(.meta-line) { display: flex; flex-wrap: nowrap; white-space: nowrap; }
+  .facts :global(.meta-line-item) { flex: none; }
+  .facts :global(.meta-line-item:last-child) { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
   .phone-copy { grid-area: copy; }
   .phone-copy > button { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--radius-md); background: transparent; cursor: pointer; }
   .phone-copy > button::after { content: ''; width: 16px; height: 16px; background: var(--muted); mask: var(--glyph-copy) center / contain no-repeat; }
