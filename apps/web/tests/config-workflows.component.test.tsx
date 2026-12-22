@@ -1321,10 +1321,11 @@ describe('Config setting rows', () => {
     });
     let finishSave: (value: Awaited<ReturnType<typeof api.patchConfig>>) => void = () => undefined;
     const patchSpy = vi.spyOn(api, 'patchConfig').mockImplementation(() => new Promise((resolve) => { finishSave = resolve; }));
-    const saveRef: { current?: () => Promise<void> } = {};
+    const saveRef: { current?: () => Promise<void>; switchView?: ReturnType<typeof useConfigDraft>['handleViewModeChange'] } = {};
     function Harness() {
       const draft = useConfigDraft();
       saveRef.current = async () => { await draft.prepareSave()?.confirm(); };
+      saveRef.switchView = draft.handleViewModeChange;
       return (
         <>
           {['grp_google_ultra', 'grp_codex_live_relay'].map((id) => (
@@ -1363,6 +1364,8 @@ describe('Config setting rows', () => {
       const sent = screen.getByTestId('draft').textContent;
       fireEvent.click(screen.getByTestId('cfg-revert-googleUltraClientVersion'));
       expect(screen.getByTestId('draft').textContent).toBe(sent);
+      // Nor does the view change, which would put the old draft back under the finished save.
+      await act(async () => { expect(await saveRef.switchView!('source')).toBe(false); });
       await act(async () => finishSave({ safe_yaml: sent, revision: 'fixture-r2' } as Awaited<ReturnType<typeof api.patchConfig>>));
     } finally {
       patchSpy.mockRestore();

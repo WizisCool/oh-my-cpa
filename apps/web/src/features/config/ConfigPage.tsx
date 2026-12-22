@@ -349,6 +349,7 @@ export const ConfigPage: React.FC = () => {
             <Segmented
               size="sm"
               value={viewMode}
+              disabled={saveMutation.isPending}
               onChange={(value) => void handleViewModeChange(value as 'visual' | 'source')}
               options={[
                 { value: 'visual', label: t('cfg.mode_visual'), icon: <AppstoreOutlined /> },
@@ -404,6 +405,7 @@ export const ConfigPage: React.FC = () => {
 
               <Segmented
                 value={viewMode}
+                disabled={saveMutation.isPending}
                 onChange={(val) => void handleViewModeChange(val as 'visual' | 'source')}
                 options={[
                   { value: 'visual', label: t('cfg.mode_visual'), icon: <AppstoreOutlined /> },
@@ -626,6 +628,8 @@ export const ConfigPage: React.FC = () => {
       />
 
       <ConfigSaveDialog review={saveReview} onCancel={cancelSaveReview} />
+      {/* This page is not one the shell keeps (`HOT_ACTIVITY_ROUTES`): leaving unmounts it, and the
+          draft and this guard with it, so there is nothing to clean up on the way out. */}
       {isDirty && (
         <DepartureGuard
           when={isDirty}

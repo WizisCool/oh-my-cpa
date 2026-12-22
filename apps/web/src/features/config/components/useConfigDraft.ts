@@ -867,6 +867,9 @@ export function useConfigDraft() {
 
   /** Resolves to whether the view changed: the operator may keep their draft, or the read may fail. */
   const handleViewModeChange = async (targetMode: 'visual' | 'source'): Promise<boolean> => {
+    // A change of view lets the draft go, and a save already on its way would then come back to find
+    // the old values in its place and stage them as edits that undo it.
+    if (saveInFlightRef.current) return false;
     // Disposition comes first: loading the other view and only then asking would
     // either discard silently or apply a stale response over a newer draft.
     if (!(await confirmDiscardDraft())) return false;
