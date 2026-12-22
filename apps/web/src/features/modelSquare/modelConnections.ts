@@ -26,14 +26,16 @@ export function describeConnection(provider: ModelSquareProvider, branding: Prov
 }
 
 /**
- * The directory with each connection once. The gateway lists one per key, and keys of a connection
- * differ in nothing a reader is shown, so the first stands for them all.
+ * The directory with each connection once. The gateway lists a native connection once per key, and
+ * its keys differ in nothing a reader is shown, so the first stands for them all. An OpenAI-compatible
+ * entry already holds its keys and has a price channel of its own, so two of them stay apart even
+ * where the console has given them one name.
  */
 export function mergeConnectionKeys(directory: ModelSquareDirectory): ModelSquareDirectory {
   const firstOf = new Map<string, string>();
   const standIn = new Map<string, string>();
   for (const { id, family, name, endpoint_host, is_oauth, icon_id } of directory.providers) {
-    const face = JSON.stringify([family, name, endpoint_host, is_oauth, icon_id]);
+    const face = family === 'openai-compatibility' ? id : JSON.stringify([family, name, endpoint_host, is_oauth, icon_id]);
     if (!firstOf.has(face)) firstOf.set(face, id);
     standIn.set(id, firstOf.get(face)!);
   }

@@ -117,3 +117,11 @@ test('a model only a later key of a connection lists keeps its channel price', (
   // The one row the two keys share still finds both.
   assert.deepEqual(mergeConnectionKeys(directory).routes.map(merged => routePricingTarget(merged, pricing, pricingTargets)?.model), ['first', 'second']);
 });
+test('two OpenAI-compatible entries given one name each keep the row of their own price channel', () => {
+  const entry = (id: string) => ({ id, family: 'openai-compatibility', name: 'Relay', endpoint_host: 'relay.example', is_oauth: false });
+  const routes = ['one', 'two'].map(provider_id => ({ provider_id, upstream_model: 'gpt-5', call_point: 'gpt-5' }));
+  const pricing = { ...PRICING, providers: ['one', 'two'].map(id => ({ id, channel: `openai-compatible-${id}`, models: ['gpt-5'] })) } as unknown as PricingResponse;
+  const { pricingTargets } = buildModelLedger(['gpt-5'], pricing, undefined, routes).entryFor('gpt-5');
+  const shown = mergeConnectionKeys({ models: [], model_info: {}, partial: [], providers: ['one', 'two'].map(entry), routes });
+  assert.deepEqual(shown.routes.map(route => routePricingTarget(route, pricing, pricingTargets)?.channel), ['openai-compatible-one', 'openai-compatible-two']);
+});
