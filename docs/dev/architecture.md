@@ -276,7 +276,8 @@ short-TTL read caches (`internal/api/read_cache.go`), while `routing` projects d
 `StateCoordinator` memory (with `fresh=1` live reads), and filtered `auth-files` lookups
 (`?name=` / `?auth_index=`) as well as `logs/status` read CPA directly. `model-square` serves the
 last provenance sweep less the connections `StateCoordinator` already holds as disabled; it reads
-that memory only when it is loaded, so the directory never waits for a configuration read. For authenticated non-demo HTML navigations, the SPA handler
+that memory only when it is loaded, so this check never adds a configuration read to the client-key
+and `/v1/models` reads each request makes. For authenticated non-demo HTML navigations, the SPA handler
 (`internal/api/spa_bootstrap.go`) embeds a strictly secret-free bootstrap snapshot
 (`window.__OMCPA_BOOTSTRAP__`, consumed and deleted once before React mounts) alongside
 per-route `<link rel="modulepreload">` hints from `dist/assets/boot-manifest.json`; plaintext

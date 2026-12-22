@@ -211,7 +211,10 @@ export const ModelList = React.memo(React.forwardRef<ModelListHandle, ModelListP
     const focused = list?.contains(document.activeElement) ? document.activeElement : undefined;
     const target = hasPointed.current ? pointed ?? focused : focused ?? pointed;
     const identity = target ? rowOf(target) : undefined;
-    if (identity !== undefined) void copy(identity);
+    if (identity === undefined) return;
+    // Over plain HTTP a copy borrows the focus and hands it back, which is not the reader moving.
+    const wasPointed = hasPointed.current;
+    void copy(identity).then(() => { hasPointed.current = wasPointed; });
   }, isActive);
 
   const view = React.useMemo<RowView>(() => ({ isSorted: sort !== undefined, isByRequests, ledger, connections, modelIcons, highlight, isPhone, isSelecting, canPrice: onSetPrice !== undefined, onPick }), [connections, highlight, isByRequests, isPhone, isSelecting, ledger, modelIcons, onPick, onSetPrice, sort]);
