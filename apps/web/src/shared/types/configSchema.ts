@@ -129,6 +129,8 @@ export interface ConfigFieldDefinition {
   /** Earlier v8 layout; also the compatible write path when neither spelling is present. */
   legacyYamlPath?: string[];
   type: ConfigFieldType;
+  /** Control direction; omitted or null inherits the surrounding direction. */
+  dir?: 'ltr' | 'rtl' | null;
   /** Optional pre-save string validator matching CPA's config validation rules. */
   stringValidation?: ConfigStringValidation;
   /** Optional pre-save numeric validator matching CPA's config validation rules. */
@@ -1418,6 +1420,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'string_list',
     placeholder: 'orca_desktop',
     keywords: ['codex', 'extra-user-agents', 'user-agent', 'originator', 'client'],
+    dir: 'ltr'
   },
   // CPA decodes this mapping strictly: `enabled` must be a boolean, `ttl` a
   // string or whole seconds and `limit` an integer, and any other key is
