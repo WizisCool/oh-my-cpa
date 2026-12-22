@@ -1395,6 +1395,8 @@ test('an address opens the connection it was made for, not the one that took its
   const moved = { ...second, id: first.id };
   assert.equal(findAddressedConnection([moved], 'auth-first'), undefined);
   assert.equal(findAddressedConnection([moved], 'auth-second'), moved);
+  // A key two connections share tells neither from the other.
+  assert.equal(findAddressedConnection([first, { ...second, auth_index: 'auth-first' }], 'auth-first'), undefined);
   // An exact id wins over an earlier connection that merely shares the word as its name.
   const namesake = connection('claude:0', { name: 'openai-compatibility:1' });
   assert.equal(findAddressedConnection([namesake, second], 'openai-compatibility:1'), second);

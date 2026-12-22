@@ -34,16 +34,27 @@ export function CommandLauncher(props: Omit<CommandPaletteProps, 'isOpen' | 'onC
   const t = useT();
   const isNarrow = useIsNarrowViewport();
   const [isOpen, setIsOpen] = React.useState(false);
-  const close = React.useCallback(() => setIsOpen(false), []);
+  // Asked for, and still so once its chunk has arrived.
+  const isWanted = React.useRef(false);
+  const close = React.useCallback(() => {
+    isWanted.current = false;
+    setIsOpen(false);
+  }, []);
   // Reaching for the button is not yet asking for the palette, so a chunk that fails to arrive must
   // not reload the page; opening it then shows the failure where the palette would be.
   const warm = () => suppressChunkReload(loadPalette).then(() => undefined, () => undefined);
   // Not over a drawer or a dialog, one opened while the palette was still on its way included: a
   // command would take the reader off the page from under a draft whose own way out asks first.
-  const open = () => { void warm().then(() => { if (!hasOpenOverlay()) setIsOpen(true); }); };
+  const open = () => {
+    isWanted.current = true;
+    void warm().then(() => {
+      if (isWanted.current && !hasOpenOverlay()) setIsOpen(true);
+      else close();
+    });
+  };
   useShortcut('mod+k', (event) => {
     event.preventDefault();
-    if (isOpen) setIsOpen(false);
+    if (isWanted.current) close();
     else if (!hasOpenOverlay()) open();
   });
   useShortcut('/', (event) => {

@@ -252,11 +252,15 @@ export const ApiConnectionsPage: React.FC = () => {
   }, [handleOpenCreateOwned, searchParams, setSearchParams]);
   const addressedConnection = searchParams.get('provider');
   React.useEffect(() => {
-    if (!addressedConnection || !isPlaintextReady || apiConnections.length === 0) return;
+    if (!addressedConnection) return;
+    let matched: ProviderItem | undefined;
     // An address still being looked up gives way to an editor opened meanwhile, and to its draft.
-    const matched = isApiConnectionDrawerOpen ? undefined : findAddressedConnection(apiConnections, addressedConnection);
-    // The palette may know a connection this list is only now reading.
-    if (!matched && !isApiConnectionDrawerOpen && isFetchingApiConnections) return;
+    if (!isApiConnectionDrawerOpen) {
+      if (!isPlaintextReady) return;
+      matched = findAddressedConnection(apiConnections, addressedConnection);
+      // The palette may know a connection this list is only now reading.
+      if (!matched && isFetchingApiConnections) return;
+    }
     const next = new URLSearchParams(searchParams);
     next.delete('provider');
     setSearchParams(next, { replace: true });

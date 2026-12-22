@@ -416,14 +416,17 @@ export function totalApiConnectionTraffic(
 }
 
 /**
- * The connection an address names. An auth index belongs to one connection for as long as it exists,
- * so it is asked first; an id is a place in CPA's list and a name or a family can be shared, so each
- * answers only where nothing more exact did.
+ * The connection an address names. An auth index follows its connection wherever the list puts it, so
+ * it is asked first; an id is a place in CPA's list and a name or a family can be shared, so each
+ * answers only where nothing more exact did. An auth index two connections share names neither.
  */
 export function findAddressedConnection(connections: readonly ProviderItem[], address: string): ProviderItem | undefined {
   const target = address.trim().toLowerCase();
+  const holders = connections.filter(({ auth_index, auth_indexes = [] }) => (
+    [auth_index, ...auth_indexes].some((index) => index?.toLowerCase() === target)
+  ));
+  if (holders.length > 0) return holders.length === 1 ? holders[0] : undefined;
   const namings: ((connection: ProviderItem) => readonly (string | undefined)[])[] = [
-    ({ auth_index, auth_indexes = [] }) => [auth_index, ...auth_indexes],
     ({ id }) => [id],
     ({ connection_member_ids = [] }) => connection_member_ids,
     ({ name }) => [name],

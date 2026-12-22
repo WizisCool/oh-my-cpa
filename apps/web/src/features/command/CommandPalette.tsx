@@ -130,6 +130,7 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
         // An id is a place in CPA's list, which another connection takes when the list changes. One
         // without an auth index cannot be told from its successor, so the palette leads to the list.
         const target = provider.auth_index || provider.auth_indexes?.[0];
+        const address = target ? `/api-connections?provider=${encodeURIComponent(target)}` : '/api-connections';
         commands.push({
           id: `connection:${provider.id}`,
           kind: 'connection',
@@ -137,7 +138,8 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
           code: provider.prefix,
           icon: <ProviderMark provider={provider} sources={{ providerIcons: directory?.provider_icons, pluginLogos: branding.pluginLogos }} size={16} />,
           keywords: `${provider.family} ${provider.base_url ?? ''}`,
-          run: () => onNavigate(target ? `/api-connections?provider=${encodeURIComponent(target)}` : '/api-connections'),
+          isInPlace: address === `${pathname}${search}`,
+          run: () => onNavigate(address),
         });
       }
       commands.push(
