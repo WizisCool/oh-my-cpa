@@ -144,6 +144,7 @@ export const ParametersPanel = React.memo(function ParametersPanel({ parameters,
             value={parameters.userAgent}
             placeholder={defaultUserAgent}
             onChange={event => onChange({ userAgent: event.target.value })}
+            dir="ltr"
           />
         </div>
         <div className={workspace['field']}>
@@ -159,6 +160,7 @@ export const ParametersPanel = React.memo(function ParametersPanel({ parameters,
             autoSize={{ minRows: 3, maxRows: 10 }}
             spellCheck={false}
             onChange={event => onChange({ customBody: event.target.value })}
+            dir="ltr"
           />
           {!isCustomBodyValid && <p id="playground-custom-body-error" className={workspace['field-error']}>{t('pg.invalid_json')}</p>}
         </div>

@@ -42,6 +42,10 @@
   contain: layout style;
   transition: background-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard);
 }
+
+[dir="rtl"] .model-row {
+  padding: 10px 12px 10px 4px;
+}
 /* A pressable card rises under the pointer and never moves; the chevron says where it goes.
    Hover styles are gated on `:not(.is-scrolling)` so cards gliding under a stationary cursor
    never churn box-shadow repaints, SVG transform layouts, or compositor layerize passes. */
