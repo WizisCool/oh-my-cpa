@@ -2,6 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { parseDocument } from 'yaml';
 import { useConfigDraft } from '../src/features/config/components/useConfigDraft';
 import { ConfigGroupPanel } from '../src/features/config/components/ConfigGroupPanel';
 import { ConfigChangesButton } from '../src/features/config/components/ConfigChangesButton';
@@ -1365,6 +1366,41 @@ describe('Config setting rows', () => {
       await act(async () => finishSave({ safe_yaml: sent, revision: 'fixture-r2' } as Awaited<ReturnType<typeof api.patchConfig>>));
     } finally {
       patchSpy.mockRestore();
+      client.clear();
+    }
+  });
+
+  it('lets go of a source draft the operator agreed to discard on the way back to the settings', async () => {
+    const client = createTestQueryClient();
+    const stored = { ...TEST_SCALARS_STUB, revision: 'fixture-r1', safe_yaml: 'server:\n  port: 8317\n' };
+    client.setQueryData(['management-config'], stored);
+    const scalarsSpy = vi.spyOn(api, 'getConfigScalars').mockResolvedValue(stored as ConfigScalarsResponse);
+    const sourceSpy = vi.spyOn(api, 'getConfigSource').mockResolvedValue({ yaml: '# by hand\nserver:\n  port: 8317\n', revision: 'fixture-r1' } as Awaited<ReturnType<typeof api.getConfigSource>>);
+    const draftRef: { current?: ReturnType<typeof useConfigDraft> } = {};
+    function Harness() {
+      const draft = useConfigDraft();
+      draftRef.current = draft;
+      return <output data-testid="draft">{`${draft.viewMode} ${draft.isDirty} ${draft.changes.length}`}</output>;
+    }
+    try {
+      renderWithOmc(<Harness />, { client, isStrict: true });
+      await act(async () => { await draftRef.current!.handleViewModeChange('source'); });
+      // The editor writes the text and the document it parses to, as the page wires it.
+      const typed = '# by hand\nserver:\n  port: 9000\n';
+      act(() => {
+        draftRef.current!.docRef.current = parseDocument(typed);
+        draftRef.current!.setRawYaml(typed);
+      });
+      expect(screen.getByTestId('draft').textContent).toBe('source true 0');
+
+      let switched: Promise<boolean> | undefined;
+      act(() => { switched = draftRef.current!.handleViewModeChange('visual'); });
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Confirm' }));
+      await act(async () => { expect(await switched).toBe(true); });
+      await waitFor(() => expect(screen.getByTestId('draft').textContent).toBe('visual false 0'));
+    } finally {
+      scalarsSpy.mockRestore();
+      sourceSpy.mockRestore();
       client.clear();
     }
   });

@@ -904,10 +904,9 @@ export function useConfigDraft() {
         return false;
       }
     } else {
-      payloadIssuesRef.current = [];
-      setPayloadIssues([]);
-      setShowErrorFeedback(false);
-      setValidateTrigger(0);
+      // Nothing is left to keep: either there was no draft, or the operator just let it go. Left in
+      // place it would be carried over onto the visual view's document as an edit still to be saved.
+      handleDiscardChanges();
       setViewMode('visual');
       queryClient.removeQueries({ queryKey: ['management-config-source'] });
       void configQuery.refetch();

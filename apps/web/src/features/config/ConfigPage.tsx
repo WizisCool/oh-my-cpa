@@ -296,10 +296,9 @@ export const ConfigPage: React.FC = () => {
   }, [searchQuery, searchMatchedGroups, sectionGroups, changedFieldIds, t]);
 
   const mainRef = React.useRef<HTMLElement>(null);
-  /** On to the setting that was put back, or to the settings on screen where it is in another section. */
+  /** On to the setting that was put back, or to the settings on screen where it is not among them. */
   const focusAfterLastUndo = React.useCallback((field: ConfigFieldDefinition) => {
-    if (document.getElementById(fieldRowId(field.id))) focusFieldControl(field.id);
-    else if (mainRef.current) focusGroup(mainRef.current);
+    if (!focusFieldControl(field.id) && mainRef.current) focusGroup(mainRef.current);
   }, []);
 
   const manageApiKeys = React.useCallback(() => navigate('/api-keys'), [navigate]);

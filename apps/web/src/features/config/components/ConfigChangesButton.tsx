@@ -35,7 +35,9 @@ export function ConfigChangesButton({ changes, onOpen, onRevert, onEmptied, isSa
     const index = undos().indexOf(button);
     flushSync(() => onRevert(field));
     const left = undos();
-    if (left.length > 0) left[Math.min(index, left.length - 1)].focus();
+    // The payload rules are listed without an undo, so a list with none left may still hold entries.
+    const next = left[Math.min(index, left.length - 1)] ?? listRef.current?.querySelector<HTMLElement>('button');
+    if (next) next.focus();
     else onEmptied?.(field);
   };
   return (
