@@ -141,43 +141,21 @@ export function ToolbarPlaceholder({
 const CARD_TITLE_WIDTHS = ['58%', '68%', '52%', '74%', '62%', '66%'] as const;
 const CARD_META_WIDTHS = ['44%', '54%', '38%', '48%', '58%', '42%'] as const;
 
-/** Responsive grid of cards matching `EntityCard` or `ModelSquarePage`'s `.model-row` cards. */
+/** Responsive grid of cards matching `EntityCard`. */
 export function CardsPlaceholder({
   count = 6,
-  variant = 'entity',
   row = 0,
   className,
 }: {
   count?: number;
-  variant?: 'entity' | 'model';
   row?: number;
   className?: string;
 }) {
   return (
-    <div className={cn('placeholder-cards', variant === 'model' && 'is-model-cards', className)} aria-hidden="true">
+    <div className={cn('placeholder-cards', className)} aria-hidden="true">
       {Array.from({ length: count }, (_, index) => {
         const cardRow = row + Math.floor(index / 2);
         const waveStyle = { '--placeholder-row': cardRow } as React.CSSProperties;
-        if (variant === 'model') {
-          return (
-            <div key={index} className="placeholder-card is-model">
-              <div className="placeholder-card-head placeholder-wave" style={waveStyle}>
-                <div className="placeholder-card-identity">
-                  <Placeholder width={CARD_TITLE_WIDTHS[index % CARD_TITLE_WIDTHS.length]} row={cardRow} className="placeholder-line" />
-                  <Placeholder width={CARD_META_WIDTHS[index % CARD_META_WIDTHS.length]} row={cardRow} className="placeholder-line is-meta" />
-                </div>
-                <Placeholder width={20} height={20} row={cardRow} className="is-control" />
-              </div>
-              <div className="placeholder-card-foot placeholder-wave" style={waveStyle}>
-                <Placeholder width={72} row={cardRow + 1} className="placeholder-line is-meta" />
-                <div className="placeholder-card-marks">
-                  <Placeholder width={16} height={16} row={cardRow + 1} className="is-circle" />
-                  <Placeholder width={16} height={16} row={cardRow + 1} className="is-circle" />
-                </div>
-              </div>
-            </div>
-          );
-        }
         return (
           <div key={index} className="placeholder-card">
             <div className="placeholder-card-head placeholder-wave" style={waveStyle}>
@@ -599,7 +577,9 @@ export function RankingSkeleton({
   );
 }
 
-/** Model Square (`/model-square`): search, maker chip strip, and grouped model cards. */
+const CATALOG_NAME_WIDTHS = [128, 176, 112, 152, 196, 136, 164, 120] as const;
+
+/** Model Square (`/model-square`): the maker rail, the search, and one maker's lines on their columns. */
 export function CatalogSkeleton({
   hasHeader = true,
   isImmediate = false,
@@ -611,25 +591,32 @@ export function CatalogSkeleton({
     <div className={cn(hasHeader && 'terminal-page')}>
       <LoadingRegion isImmediate={isImmediate} className="placeholder-stack">
         {hasHeader && (
-          <PageHeadPlaceholder
-            titleWidth={128}
-            subtitleWidth={164}
-            actions={<Placeholder width={116} height={32} className="is-control" />}
-          />
+          <PageHeadPlaceholder titleWidth={96} actions={<Placeholder width={32} height={32} className="is-control" />} />
         )}
-        <ToolbarPlaceholder hasFilter={false} />
-        <div className="placeholder-chip-strip" aria-hidden="true">
-          {[56, 74, 82, 68, 92, 64, 72].map((width, idx) => (
-            <Placeholder key={idx} width={width} height={30} row={1} className="is-control" />
-          ))}
-        </div>
-        <div className="placeholder-catalog-section">
-          <div className="placeholder-catalog-heading">
-            <Placeholder width={20} height={20} row={2} className="is-circle" />
-            <Placeholder width={96} row={2} className="placeholder-line" />
-            <Placeholder width={44} row={2} className="placeholder-line is-meta" />
+        <div className="placeholder-catalog" aria-hidden="true">
+          <div className="placeholder-catalog-columns">
+            <div className="placeholder-catalog-rail">
+              {[64, 58, 46, 72, 52, 60, 74, 66, 48, 40].map((width, index) => (
+                <Placeholder key={index} width={width} row={index} className="placeholder-line" />
+              ))}
+            </div>
+            <div className="placeholder-catalog-list">
+              <Placeholder width={360} height={32} className="is-control placeholder-toolbar-search" />
+              <div className="placeholder-catalog-heading">
+                <Placeholder width={20} height={20} row={1} className="is-circle" />
+                <Placeholder width={72} row={1} className="placeholder-line" />
+              </div>
+              {CATALOG_NAME_WIDTHS.map((width, index) => (
+                <div key={index} className="placeholder-catalog-row placeholder-wave" style={{ '--placeholder-row': index + 2 } as React.CSSProperties}>
+                  <Placeholder width={width} row={index + 2} className="placeholder-line" />
+                  <Placeholder width={40} row={index + 2} className="placeholder-line is-meta" />
+                  <Placeholder width={48} row={index + 2} className="placeholder-line is-meta placeholder-desktop-only" />
+                  <Placeholder width={48} row={index + 2} className="placeholder-line is-meta placeholder-desktop-only" />
+                  <Placeholder width={96} row={index + 2} className="placeholder-line is-meta placeholder-desktop-only" />
+                </div>
+              ))}
+            </div>
           </div>
-          <CardsPlaceholder count={6} variant="model" row={2} />
         </div>
       </LoadingRegion>
     </div>
@@ -703,7 +690,7 @@ export function FleetSkeleton({
         {resolvedLayout === 'list' ? (
           <ListPlaceholder rows={6} isFramed />
         ) : (
-          <CardsPlaceholder count={6} variant="entity" row={2} />
+          <CardsPlaceholder count={6} row={2} />
         )}
       </LoadingRegion>
     </div>
@@ -1017,7 +1004,7 @@ export function PluginsSkeleton({
           <Panel>
             <div className="placeholder-stack">
               <ToolbarPlaceholder chips={tab === 'store' ? 3 : 2} hasFilter={tab === 'store'} row={1} />
-              <CardsPlaceholder count={tab === 'store' ? 6 : 3} variant="entity" row={2} />
+              <CardsPlaceholder count={tab === 'store' ? 6 : 3} row={2} />
             </div>
           </Panel>
         )}

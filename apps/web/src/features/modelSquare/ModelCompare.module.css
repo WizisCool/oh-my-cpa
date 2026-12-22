@@ -1,0 +1,23 @@
+.option { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 8px; color: var(--fg-2); cursor: pointer; }
+.scroller { overflow-x: auto; overscroll-behavior-x: contain; }
+.table { width: 100%; min-width: calc(136px + var(--compare-count) * 176px); border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
+.table :is(th, td) { padding: 11px 12px; border-bottom: 1px solid color-mix(in srgb, var(--fg) 8%, transparent); font-weight: 400; text-align: start; vertical-align: top; }
+.table tr:last-child > * { border-bottom: 0; }
+/* The names of the rows stay put while the models scroll past them. */
+.table tr > :first-child { position: sticky; inset-inline-start: 0; z-index: 1; width: 136px; padding-inline-start: 0; background: var(--elevated); color: var(--muted); }
+.head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.head code { flex: 0 1 auto; min-width: 0; color: var(--fg); font-family: var(--font-mono); overflow-wrap: anywhere; }
+.table td { color: var(--fg); }
+/* A row the models answer alike settles nothing. */
+.table tr[data-same] td { color: var(--muted); }
+.best { font-weight: 600 !important; }
+.alike { margin: 0; padding: 24px 0; color: var(--muted); text-align: center; }
+
+@media (width <= 640px) {
+  /* Two models and their row names fit a phone without a sideways step. */
+  .table { min-width: calc(84px + var(--compare-count) * 124px); }
+  .table :is(th, td) { padding: 10px 8px; }
+  .table tr > :first-child { width: 84px; }
+  .head { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .head > button { display: none; }
+}

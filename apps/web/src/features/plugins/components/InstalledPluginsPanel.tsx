@@ -174,7 +174,7 @@ export function InstalledPluginsPanel({
   if (isLoading) {
     return (
       <LoadingRegion className={styles.empty}>
-        <CardsPlaceholder count={3} variant="entity" />
+        <CardsPlaceholder count={3} />
       </LoadingRegion>
     );
   }

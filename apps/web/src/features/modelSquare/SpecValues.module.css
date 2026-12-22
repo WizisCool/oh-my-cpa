@@ -1,0 +1,8 @@
+.absent { color: var(--meta); font-weight: 400; }
+/* Short kinds share one width, so where a list does wrap its second line stands under its first. */
+.modalities { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
+.modality { min-width: 56px; min-height: 20px; }
+.modality,
+.support { display: inline-flex; align-items: center; gap: 6px; }
+.modality > :global(.omc-icon) { color: var(--muted); }
+.yes { color: var(--success); }

@@ -2836,13 +2836,17 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .placeholder-toolbar-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .placeholder-toolbar-trailing { margin-left: auto; }
 .placeholder-chip-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
-.placeholder-catalog-section { display: flex; flex-direction: column; gap: 12px; }
-.placeholder-catalog-heading {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--border-soft);
+/* Model Square's own tracks (`ModelSquarePage.module.css`), so the list lands where its frame stood. */
+.placeholder-catalog { container: placeholder-catalog / inline-size; }
+.placeholder-catalog-columns { display: grid; grid-template-columns: 196px minmax(0, 1fr); align-items: start; gap: 32px; }
+.placeholder-catalog-rail { display: flex; flex-direction: column; gap: 20px; padding-top: 9px; }
+.placeholder-catalog-list { min-width: 0; }
+.placeholder-catalog-heading { display: flex; align-items: center; gap: 14px; height: 40px; margin-top: 8px; border-bottom: 1px solid var(--border-soft); }
+.placeholder-catalog-row { display: flex; align-items: center; gap: 56px; height: 40px; padding-inline-start: 34px; }
+.placeholder-catalog-row > :first-child { margin-inline-end: auto; }
+@container placeholder-catalog (width < 860px) {
+  .placeholder-catalog-columns { grid-template-columns: minmax(0, 1fr); }
+  .placeholder-catalog-rail { display: none; }
 }
 .placeholder-cards {
   display: grid;
@@ -2860,11 +2864,6 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   background: var(--bg);
   box-shadow: var(--shadow-edge);
 }
-.placeholder-card.is-model {
-  gap: 10px;
-  padding: 12px;
-  border-radius: var(--radius-lg);
-}
 .placeholder-card-head { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .placeholder-card-identity { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .placeholder-card-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -2876,8 +2875,6 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   padding-top: 10px;
   border-top: 1px solid var(--border-soft);
 }
-.placeholder-card.is-model .placeholder-card-foot { padding-top: 2px; border-top: 0; }
-.placeholder-card-marks { display: inline-flex; align-items: center; gap: 6px; }
 .placeholder-chart-trend { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .placeholder-chart-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 .placeholder-chart-legend-item { display: inline-flex; align-items: center; gap: 6px; }
