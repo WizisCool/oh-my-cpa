@@ -36,7 +36,7 @@ import { resolveSourceWrap, type SourceWrap } from './components/sourceWrap';
 import { ActionMenu } from '../../shared/components/common/ActionMenu';
 import { ConfigChangesButton } from './components/ConfigChangesButton';
 import { ConfigGroupPanel } from './components/ConfigGroupPanel';
-import { focusFieldControl, isDrawn } from './components/fieldFocus';
+import { focusFieldControl, focusGroup, isDrawn } from './components/fieldFocus';
 import { configField, configGroupOf, fieldRowId, groupAnchorId, searchConfigFields } from './components/configFields';
 
 const YamlSourceEditor = React.lazy(() => import('./components/YamlSourceEditor'));
@@ -245,6 +245,8 @@ export const ConfigPage: React.FC = () => {
       element.toggleAttribute('data-arrived', true);
       const settle = () => element.removeAttribute('data-arrived');
       element.addEventListener('animationend', settle, { once: true });
+    } else {
+      focusGroup(element);
     }
   }, [destination, activeSection, configQuery.isPending, rawYaml, searchQuery, viewMode]);
 
@@ -621,9 +623,10 @@ export const ConfigPage: React.FC = () => {
       {isDirty && (
         <DepartureGuard
           when={isDirty}
-          title={t('cfg.leave_title')}
-          description={t('cfg.leave_desc')}
-          confirmLabel={t('cfg.dirty_bar_discard')}
+          // A save already on its way is not discarded by leaving, so it is not offered as one.
+          title={t(saveMutation.isPending ? 'cfg.leave_saving_title' : 'cfg.leave_title')}
+          description={t(saveMutation.isPending ? 'cfg.leave_saving_desc' : 'cfg.leave_desc')}
+          confirmLabel={t(saveMutation.isPending ? 'cfg.leave_saving_confirm' : 'cfg.dirty_bar_discard')}
         />
       )}
 

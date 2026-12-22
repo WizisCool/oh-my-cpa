@@ -3404,6 +3404,9 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
    reads as "the same group, the next setting" rather than as a new box. CPA's configuration and the
    console's own settings are both drawn this way. */
 .settings-section { margin-bottom: 28px; }
+/* A jump gives the group focus so the keyboard goes on from it; the caption it lands on says so. */
+.settings-section:focus,
+.payload-builder-group:focus { outline: none; }
 .settings-section-head { padding-bottom: 10px; }
 .settings-section-head .section-head-title { font-size: var(--text-body); font-weight: 500; }
 .settings-section-head .section-head-description { font-size: var(--text-caption); }

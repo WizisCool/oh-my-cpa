@@ -4,7 +4,15 @@ const FOCUSABLE = 'input, textarea, select, button, [tabindex]';
 
 /** Whether an element is drawn; a folded group keeps its rows mounted but hidden. */
 export function isDrawn(element: Element): boolean {
-  return element.checkVisibility?.({ visibilityProperty: true }) ?? true;
+  // Hidden by `visibility`, a folded row still has a box, so without `checkVisibility` it is the
+  // inherited value that tells.
+  return element.checkVisibility?.({ visibilityProperty: true }) ?? getComputedStyle(element).visibility !== 'hidden';
+}
+
+/** Moves focus to a group a jump landed on, so the keyboard goes on from there and not from where it was. */
+export function focusGroup(group: HTMLElement): void {
+  group.tabIndex = -1;
+  group.focus({ preventScroll: true });
 }
 
 /**
