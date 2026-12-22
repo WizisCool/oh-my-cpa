@@ -12,7 +12,7 @@ import { ArrowDownOutlined, ArrowRightOutlined } from '../../shared/components/i
 import { ProviderBrandIcon } from '../../shared/components/LobeIcon';
 import { useT } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n/catalog';
-import { matchesShortcut } from '../../shared/keyboard/shortcuts';
+import { useShortcut } from '../../shared/keyboard/shortcuts';
 import { useIsRouteActive } from '../../shared/performance/routeContract';
 import { sharedResizeObserverHub } from '../../shared/performance/resizeObserverHub';
 import type { ModelLedger, ModelLedgerEntry } from '../../shared/types/modelSquareLedger';
@@ -200,8 +200,19 @@ export const ModelList = React.memo(React.forwardRef<ModelListHandle, ModelListP
     // A key pressed on a control inside a row is that control's own.
     if (identity === undefined || !(event.target as Element).matches('[data-model-row]')) return;
     if (event.key === 'Enter') act(identity, isSelecting ? 'toggle' : 'open');
-    else if (matchesShortcut(event, 'c')) void copy(identity);
   };
+  // The hint that prints this key opens on focus and under a resting pointer alike, so the key
+  // answers for the row that whichever of them moved last is on.
+  const hasPointed = React.useRef(false);
+  const isActive = useIsRouteActive();
+  useShortcut('c', () => {
+    const list = listRef.current;
+    const pointed = list?.querySelector('[data-model-row]:hover');
+    const focused = list?.contains(document.activeElement) ? document.activeElement : undefined;
+    const target = hasPointed.current ? pointed ?? focused : focused ?? pointed;
+    const identity = target ? rowOf(target) : undefined;
+    if (identity !== undefined) void copy(identity);
+  }, isActive);
 
   const view = React.useMemo<RowView>(() => ({ isSorted: sort !== undefined, isByRequests, ledger, connections, modelIcons, highlight, isPhone, isSelecting, canPrice: onSetPrice !== undefined, onPick }), [connections, highlight, isByRequests, isPhone, isSelecting, ledger, modelIcons, onPick, onSetPrice, sort]);
   const starts = React.useMemo(() => {
@@ -218,6 +229,8 @@ export const ModelList = React.memo(React.forwardRef<ModelListHandle, ModelListP
       aria-rowcount={rowCount + 1}
       onClick={onClick}
       onKeyDown={onKeyDown}
+      onFocus={() => { hasPointed.current = false; }}
+      onPointerMove={() => { hasPointed.current = true; }}
       // Shift extends a run of rows; the text between them is not what it is for.
       onMouseDown={(event) => { if (event.shiftKey) event.preventDefault(); }}
     >

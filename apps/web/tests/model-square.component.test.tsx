@@ -204,6 +204,15 @@ it('opens a row anywhere but on its name, which copies, and pages through the li
   await waitFor(() => expect(writeText).toHaveBeenCalledWith('gpt-9'));
   expect(document.querySelector('[data-slot="sheet-title"]')).toBeNull();
 
+  // The name's hint prints C, so the key answers on the name itself as well as on its row.
+  const second = await row('gpt-8');
+  for (const [target, model] of [[second.querySelector<HTMLElement>('[data-copy-model]')!, 'gpt-8'], [first, 'gpt-9']] as const) {
+    writeText.mockClear();
+    target.focus();
+    fireEvent.keyDown(target, { key: 'c' });
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(model));
+  }
+
   fireEvent.click(first.querySelector('[role="cell"]:last-child')!);
   const title = () => document.querySelector('[data-slot="sheet-title"]')?.textContent;
   await waitFor(() => expect(title()).toBe('gpt-9'));
