@@ -630,12 +630,10 @@ export function useConfigDraft() {
         // unknown: the sent text stands in until a reload replaces it.
         didRebase = adoptBaseline(variables.yamlToSave, '', savedDraft, hasNewerDraft);
         if (!variables.changes) {
-          const hasSaveStarted = watchSaves();
+          // Adopted even when another save has started: without a revision that save is refused, so this
+          // read cannot be older than what CPA stores, and it is what gives the next save its revision.
           void api.getConfigSource().then(
-            (source) => {
-              if (hasSaveStarted()) return;
-              adoptBaseline(source.yaml, source.revision, serverDocRef.current, rawYamlRef.current !== serverYamlRef.current);
-            },
+            (source) => adoptBaseline(source.yaml, source.revision, serverDocRef.current, rawYamlRef.current !== serverYamlRef.current),
             () => undefined,
           );
         }

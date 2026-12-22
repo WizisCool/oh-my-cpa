@@ -1458,6 +1458,58 @@ describe('Config setting rows', () => {
     }
   });
 
+  it('recovers the revision of a write that could not be read back, even when another save was tried meanwhile', async () => {
+    const client = createTestQueryClient();
+    const stored = 'server:\n  port: 8317\n';
+    const scalars = { ...TEST_SCALARS_STUB, revision: 'fixture-r1', safe_yaml: stored } as ConfigScalarsResponse;
+    client.setQueryData(['management-config'], scalars);
+    const scalarsSpy = vi.spyOn(api, 'getConfigScalars').mockResolvedValue(scalars);
+    type Source = Awaited<ReturnType<typeof api.getConfigSource>>;
+    type Saved = Awaited<ReturnType<typeof api.updateConfigSource>>;
+    let finishRead: (value: Source) => void = () => undefined;
+    const sourceSpy = vi.spyOn(api, 'getConfigSource').mockResolvedValueOnce({ yaml: stored, revision: 'fixture-r1' } as Source);
+    // As the management API answers: the first write lands without a readback, one without a revision is refused.
+    const saveSpy = vi.spyOn(api, 'updateConfigSource').mockImplementation((_yaml, revision) => (
+      revision ? Promise.resolve({ status: 'ok' } as Saved) : Promise.reject(new Error('revision required'))
+    ));
+    const draftRef: { current?: ReturnType<typeof useConfigDraft> } = {};
+    function Harness() {
+      const draft = useConfigDraft();
+      draftRef.current = draft;
+      return <output data-testid="draft">{draft.rawYaml}</output>;
+    }
+    const type = (yaml: string) => act(() => {
+      draftRef.current!.docRef.current = parseDocument(yaml);
+      draftRef.current!.setRawYaml(yaml);
+    });
+    const save = async () => {
+      await act(async () => { await draftRef.current!.prepareSave()!.confirm(); });
+      await waitFor(() => expect(draftRef.current!.saveMutation.isPending).toBe(false));
+    };
+    try {
+      renderWithOmc(<Harness />, { client, isStrict: true });
+      await act(async () => { await draftRef.current!.handleViewModeChange('source'); });
+      sourceSpy.mockImplementation(() => new Promise((resolve) => { finishRead = resolve; }));
+      const first = 'server:\n  port: 9000\n';
+      const second = 'server:\n  port: 9001\n';
+      type(first);
+      await save();
+      type(second);
+      await save();
+      expect(saveSpy.mock.lastCall).toEqual([second, '']);
+
+      await act(async () => finishRead({ yaml: first, revision: 'fixture-r2' } as Source));
+      expect(screen.getByTestId('draft').textContent).toBe(second);
+      await save();
+      expect(saveSpy.mock.lastCall).toEqual([second, 'fixture-r2']);
+    } finally {
+      scalarsSpy.mockRestore();
+      sourceSpy.mockRestore();
+      saveSpy.mockRestore();
+      client.clear();
+    }
+  });
+
   it('manages Google AI Ultra client-secret keep/replace/clear transitions and rejects HTTP control chars in client-version', async () => {
     const patchSpy = vi.spyOn(api, 'patchConfig');
     const getScalarsSpy = vi.spyOn(api, 'getConfigScalars');
