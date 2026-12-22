@@ -367,7 +367,7 @@ export const ConfigPage: React.FC = () => {
             />
             <ActionMenu label={t('cfg.tools')}>
               <ConfigBackupsButton isDirty={isDirty} isDisabled={isReadingSource} onRestored={reloadBaseline} />
-              <ToolButton icon={<ReloadOutlined />} label={t('cfg.reload')} disabled={isDirty || configQuery.isFetching || isReadingSource} onClick={() => void reloadBaseline()} />
+              <ToolButton icon={<ReloadOutlined />} label={t('cfg.reload')} disabled={isDirty || configQuery.isFetching || isReadingSource} onClick={() => void configQuery.refetch()} />
               <span className="menu-label">
                 {isDirty ? t('cfg.source_dirty') : t('cfg.source_clean')}
               </span>
@@ -429,7 +429,7 @@ export const ConfigPage: React.FC = () => {
               <ToolButton
                 icon={<ReloadOutlined />}
                 label={t('cfg.reload')}
-                onClick={() => void reloadBaseline()}
+                onClick={() => void configQuery.refetch()}
                 loading={configQuery.isFetching || isReadingSource}
                 disabled={isDirty}
               />
