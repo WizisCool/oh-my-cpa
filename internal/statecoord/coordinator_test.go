@@ -1479,3 +1479,63 @@ func TestCoordinatorPartialFlushErrorDeliversPerMemberAudits(t *testing.T) {
 		t.Fatalf("expected reloaded state to preserve applied member change, got %v", reconciled.Data.Keys)
 	}
 }
+
+func TestCoordinatorStateEpochSeparatesMutationsFromLocalNotify(t *testing.T) {
+	coord := New(Options[fakeConfigState]{
+		Load: func(context.Context) (fakeConfigState, error) {
+			return fakeConfigState{Debug: false}, nil
+		},
+		Clone: cloneFakeConfigState,
+	})
+	coord.RegisterDomain("scalars", DomainSpec[fakeConfigState]{
+		Order: 1,
+		Flush: func(context.Context, DomainKey, fakeConfigState) error { return nil },
+	})
+	if err := coord.Bootstrap(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = coord.Close(context.Background()) }()
+
+	epochAfterBoot := coord.StateEpoch()
+	verAfterBoot := coord.Version()
+	if epochAfterBoot == 0 || verAfterBoot == 0 {
+		t.Fatalf("expected nonzero epoch/version after bootstrap: epoch=%d version=%d", epochAfterBoot, verAfterBoot)
+	}
+
+	// Notify advances SSE Version for local metadata scopes without advancing StateEpoch.
+	coord.Notify("management-quota")
+	if coord.Version() != verAfterBoot+1 {
+		t.Fatalf("Notify version = %d, want %d", coord.Version(), verAfterBoot+1)
+	}
+	if coord.StateEpoch() != epochAfterBoot {
+		t.Fatalf("Notify unexpectedly advanced StateEpoch: got %d, want %d", coord.StateEpoch(), epochAfterBoot)
+	}
+
+	// Mutate and Invalidate both advance StateEpoch.
+	if _, err := coord.Mutate(t.Context(), "scalars", func(s *fakeConfigState) error {
+		s.Debug = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	epochAfterMutate := coord.StateEpoch()
+	if epochAfterMutate <= epochAfterBoot {
+		t.Fatalf("Mutate did not advance StateEpoch: %d <= %d", epochAfterMutate, epochAfterBoot)
+	}
+
+	coord.Invalidate("management-auth-files")
+	epochAfterDeferredInvalidate := coord.StateEpoch()
+	if epochAfterDeferredInvalidate <= epochAfterMutate {
+		t.Fatalf("Invalidate did not advance StateEpoch: %d <= %d", epochAfterDeferredInvalidate, epochAfterMutate)
+	}
+
+	// Flushing the dirty domain applies the deferred invalidation (dropping isReady)
+	// and must advance StateEpoch again so cached projections from the dirty window
+	// cannot be reused after invalidation takes effect.
+	if err := coord.FlushNow(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if coord.StateEpoch() <= epochAfterDeferredInvalidate {
+		t.Fatalf("FlushNow applying deferred invalidation did not advance StateEpoch: %d <= %d", coord.StateEpoch(), epochAfterDeferredInvalidate)
+	}
+}

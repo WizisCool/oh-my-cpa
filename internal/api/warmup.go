@@ -1522,7 +1522,7 @@ func (h *Handler) warmupCatalogForTasks(ctx context.Context, client *management.
 	if client == nil {
 		return catalog, filesByIndex
 	}
-	filesResp, err := client.AuthFiles(ctx)
+	rawFiles, err := h.readCachedAuthFiles(ctx, client)
 	if err != nil {
 		return catalog, filesByIndex
 	}
@@ -1557,9 +1557,9 @@ func (h *Handler) warmupCatalogForTasks(ctx context.Context, client *management.
 		idx      string
 		provider string
 	}
-	targets := make([]catalogTarget, 0, len(filesResp.Files))
-	authIndices := make([]string, 0, len(filesResp.Files))
-	for _, file := range filesResp.Files {
+	targets := make([]catalogTarget, 0, len(rawFiles))
+	authIndices := make([]string, 0, len(rawFiles))
+	for _, file := range rawFiles {
 		idx := strings.TrimSpace(file.AuthIndex)
 		if idx == "" || file.RuntimeOnly {
 			continue
@@ -1597,7 +1597,7 @@ func (h *Handler) warmupCatalogForTasks(ctx context.Context, client *management.
 		workerCount := min(4, len(targets))
 		if workerCount <= 1 {
 			for i, target := range targets {
-				accounts[i] = h.buildWarmupCatalogAccount(ctx, client, target.provider, target.file, filesResp.Files, snapshots)
+				accounts[i] = h.buildWarmupCatalogAccount(ctx, client, target.provider, target.file, rawFiles, snapshots)
 			}
 		} else {
 			jobs := make(chan int, len(targets))
@@ -1612,7 +1612,7 @@ func (h *Handler) warmupCatalogForTasks(ctx context.Context, client *management.
 					defer wg.Done()
 					for i := range jobs {
 						target := targets[i]
-						accounts[i] = h.buildWarmupCatalogAccount(ctx, client, target.provider, target.file, filesResp.Files, snapshots)
+						accounts[i] = h.buildWarmupCatalogAccount(ctx, client, target.provider, target.file, rawFiles, snapshots)
 					}
 				}()
 			}

@@ -3929,3 +3929,323 @@ func TestAuthFileTargetedLookupBypassesCacheAndUploadErrorInvalidatesCache(t *te
 		t.Fatal("timed out waiting for fallback status error state_sync frame")
 	}
 }
+
+func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownClear(t *testing.T) {
+	var (
+		mu            sync.Mutex
+		disabled      bool
+		failCredRead  bool
+		credReads     atomic.Int64
+		blockNextCred atomic.Bool
+		credEntered   = make(chan struct{})
+		releaseCred   = make(chan struct{})
+		releaseOnce   sync.Once
+		credEnterOnce sync.Once
+		appHandler    *Handler
+		nowMu         sync.Mutex
+		currentNow    = time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	)
+	unblockCred := func() { releaseOnce.Do(func() { close(releaseCred) }) }
+	t.Cleanup(unblockCred)
+
+	client, baseURL, repo := startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		writer.Header().Set("X-CPA-Version", "8.1.33")
+		switch {
+		case request.URL.Path == "/v8/management/config.yaml":
+			const rawYAML = "config-version: 8\nobservability:\n  logs:\n    debug: false\n"
+			writer.Header().Set("Content-Type", "application/yaml")
+			writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
+		case request.URL.Path == "/v8/management/config":
+			_, _ = writer.Write([]byte(`{"config-version":8,"observability":{"logs":{"debug":false}}}`))
+		case strings.HasPrefix(request.URL.Path, "/v8/management/config/"):
+			// Simulate unconfigured optional families / OAuth rule sections returning CPA v8 404 not_found.
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte(`{"error":"not_found"}`))
+		case request.URL.Path == "/v8/management/plugins":
+			_, _ = writer.Write([]byte(`{"plugins":[]}`))
+		case request.URL.Path == "/v8/management/observability/usage/api-keys":
+			_, _ = writer.Write([]byte(`{}`))
+		case request.URL.Path == "/v8/management/credentials" && request.Method == http.MethodGet:
+			credReads.Add(1)
+			mu.Lock()
+			shouldFail := failCredRead
+			mu.Unlock()
+			if shouldFail {
+				writer.WriteHeader(http.StatusBadGateway)
+				_, _ = writer.Write([]byte(`{"error":"upstream_down"}`))
+				return
+			}
+			if blockNextCred.CompareAndSwap(true, false) {
+				credEnterOnce.Do(func() { close(credEntered) })
+				select {
+				case <-releaseCred:
+				case <-request.Context().Done():
+					return
+				}
+			}
+			// Keep a tiny non-zero upstream duration so warm /system cache hits
+			// can be verified to preserve gateway latency rather than returning 0ms.
+			time.Sleep(5 * time.Millisecond)
+			mu.Lock()
+			isDisabled := disabled
+			mu.Unlock()
+			status := "active"
+			if isDisabled {
+				status = "disabled"
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{
+				"files": []map[string]any{{
+					"id":           "cred-1",
+					"name":         "codex-1.json",
+					"auth_index":   "idx-1",
+					"type":         "codex",
+					"provider":     "codex",
+					"account_type": "oauth",
+					"status":       status,
+					"disabled":     isDisabled,
+					"unavailable":  false,
+				}},
+			})
+		case request.URL.Path == "/v8/management/credentials/status" && request.Method == http.MethodPatch:
+			mu.Lock()
+			disabled = true
+			mu.Unlock()
+			_, _ = writer.Write([]byte(`{"status":"ok"}`))
+		default:
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}, func(h *Handler) {
+		appHandler = h
+		h.nowFn = func() time.Time {
+			nowMu.Lock()
+			defer nowMu.Unlock()
+			return currentNow
+		}
+	})
+
+	if err := appHandler.EnableStateCoordinator(context.Background(), StateCoordinatorOptions{
+		DebounceWindow:  20 * time.Millisecond,
+		MaxBatchWait:    100 * time.Millisecond,
+		RefreshInterval: time.Hour,
+	}); err != nil {
+		t.Fatalf("EnableStateCoordinator failed: %v", err)
+	}
+	t.Cleanup(func() {
+		appHandler.CloseAutoPause()
+		appHandler.CloseStateCoordinator(context.Background())
+	})
+
+	// Seed an initial error event so maxErrorEventID > 0 on the shared snapshot.
+	seedTime := currentNow.Add(-2 * time.Minute)
+	seedRaw := fmt.Sprintf(`{"timestamp":%q,"auth_index":"idx-other","auth_status":{"quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":%q,"backoff_level":1}}}`,
+		seedTime.Format(time.RFC3339), seedTime.Add(-time.Minute).Format(time.RFC3339))
+	if err := repo.CaptureErrorEvent(context.Background(), "default", seedRaw, seedTime); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reset counter after coordinator bootstrap so we measure strictly read-path requests.
+	credReads.Store(0)
+	blockNextCred.Store(true)
+
+	// 1. Concurrent reads across /auth-files, /quota, /identity-directory, /healthz,
+	// /overview, and /system must coalesce into ONE GET /v8/management/credentials call.
+	endpoints := []string{
+		"/omc/api/v1/management/auth-files",
+		"/omc/api/v1/management/quota",
+		"/omc/api/v1/management/identity-directory",
+		"/omc/api/healthz",
+		"/omc/api/v1/management/overview",
+		"/omc/api/v1/management/system",
+	}
+	var wg sync.WaitGroup
+	errCh := make(chan error, len(endpoints))
+	for _, ep := range endpoints {
+		wg.Add(1)
+		go func(path string) {
+			defer wg.Done()
+			resp, raw := getJSON(t, client, baseURL+path)
+			if resp.StatusCode != http.StatusOK {
+				errCh <- fmt.Errorf("%s status = %d body = %s", path, resp.StatusCode, raw)
+			}
+		}(ep)
+	}
+	select {
+	case <-credEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for coalesced /credentials request")
+	}
+	// Wait deterministically until all sibling HTTP handlers have joined the
+	// shared authFiles singleflight before releasing CPA.
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for {
+		appHandler.readCaches.authFiles.mu.Lock()
+		totalWaiters := 0
+		for _, flight := range appHandler.readCaches.authFiles.flights {
+			totalWaiters += flight.waiters
+		}
+		appHandler.readCaches.authFiles.mu.Unlock()
+		if totalWaiters == len(endpoints) {
+			break
+		}
+		if time.Now().After(waitDeadline) {
+			t.Fatalf("timed out waiting for all %d endpoints to join shared authFiles flight (got %d)", len(endpoints), totalWaiters)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	unblockCred()
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+	if got := credReads.Load(); got != 1 {
+		t.Fatalf("concurrent console endpoints triggered %d /v8/management/credentials calls, want 1", got)
+	}
+
+	// 2. Subsequent reads within the 1.5s TTL — including quota detail and background
+	// auto-refresh — reuse the warm shared snapshot with 0 additional CPA calls.
+	detailResp, detailRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/quota/idx-1")
+	if detailResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /quota/idx-1 status = %d body = %s", detailResp.StatusCode, detailRaw)
+	}
+	if _, err := appHandler.runQuotaAutoRefreshRound(context.Background()); err != nil {
+		t.Fatalf("runQuotaAutoRefreshRound failed: %v", err)
+	}
+	if got := credReads.Load(); got != 1 {
+		t.Fatalf("warm reads within TTL triggered %d /v8/management/credentials calls, want 1", got)
+	}
+	// Warm GET /system preserves the upstream round-trip latency from the cached snapshot.
+	sysResp, sysRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/system")
+	if sysResp.StatusCode != http.StatusOK {
+		t.Fatalf("warm GET /system status = %d body = %s", sysResp.StatusCode, sysRaw)
+	}
+	var sysDTO SystemInfoDTO
+	if err := json.Unmarshal(sysRaw, &sysDTO); err != nil {
+		t.Fatalf("decode warm GET /system: %v", err)
+	}
+	if sysDTO.CPA.Status != "connected" || sysDTO.CPA.LatencyMS < 1 {
+		t.Fatalf("warm GET /system lost upstream latency measurement: %+v", sysDTO.CPA)
+	}
+	if got := credReads.Load(); got != 1 {
+		t.Fatalf("warm GET /system triggered extra /credentials call: reads = %d, want 1", got)
+	}
+
+	// 2b. Fresh fallback error propagation on POST /quota/refresh: if a requested
+	// auth_index misses the warm cache and the fresh CPA lookup fails, propagate
+	// the gateway error (502) instead of misclassifying it as 404 / omitted 200.
+	mu.Lock()
+	failCredRead = true
+	mu.Unlock()
+	singleRefreshReq, _ := http.NewRequest(http.MethodPost, baseURL+"/omc/api/v1/management/quota/refresh", strings.NewReader(`{"auth_index":"idx-new"}`))
+	singleRefreshReq.Header.Set("Content-Type", "application/json")
+	singleRefreshResp, err := client.Do(singleRefreshReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	singleRefreshBody, _ := io.ReadAll(singleRefreshResp.Body)
+	singleRefreshResp.Body.Close()
+	if singleRefreshResp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("single refresh fallback failure status = %d, want 502 (body=%s)", singleRefreshResp.StatusCode, singleRefreshBody)
+	}
+	batchRefreshReq, _ := http.NewRequest(http.MethodPost, baseURL+"/omc/api/v1/management/quota/refresh", strings.NewReader(`{"auth_indexes":["idx-new"]}`))
+	batchRefreshReq.Header.Set("Content-Type", "application/json")
+	batchRefreshResp, err := client.Do(batchRefreshReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batchRefreshBody, _ := io.ReadAll(batchRefreshResp.Body)
+	batchRefreshResp.Body.Close()
+	if batchRefreshResp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("batch refresh fallback failure status = %d, want 502 (body=%s)", batchRefreshResp.StatusCode, batchRefreshBody)
+	}
+	mu.Lock()
+	failCredRead = false
+	mu.Unlock()
+	credReads.Store(1)
+
+	// 3. Quota-only notification (e.g. live response header sync) refreshes /quota
+	// from SQLite WITHOUT advancing StateEpoch or invalidating the warm authFiles cache.
+	epochBefore := appHandler.stateCoord.StateEpoch()
+	verBefore := appHandler.stateCoord.Version()
+	resetAt := currentNow.Add(3 * time.Hour).UnixMilli()
+	if err := repo.SaveQuotaSnapshot(context.Background(), repository.QuotaSnapshotRecord{
+		AuthIndex:    "idx-1",
+		Provider:     "codex",
+		Status:       "healthy",
+		WindowsJSON:  fmt.Sprintf(`[{"id":"five_hour","scope":"standard","used_percent":42,"remaining_percent":58,"reset_at_ms":%d}]`, resetAt),
+		ObservedAtMS: currentNow.UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	appHandler.publishQuotaHeaderStateSync()
+	if gotEpoch := appHandler.stateCoord.StateEpoch(); gotEpoch != epochBefore {
+		t.Fatalf("StateEpoch advanced on quota-only Notify: got %d, want %d", gotEpoch, epochBefore)
+	}
+	if gotVer := appHandler.stateCoord.Version(); gotVer <= verBefore {
+		t.Fatalf("Version did not advance on quota-only Notify: got %d, want > %d", gotVer, verBefore)
+	}
+	quotaResp, quotaRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/quota")
+	if quotaResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /quota after header sync status = %d body = %s", quotaResp.StatusCode, quotaRaw)
+	}
+	if !strings.Contains(string(quotaRaw), `"used_percent":42`) {
+		t.Fatalf("GET /quota did not reflect updated SQLite quota snapshot: %s", quotaRaw)
+	}
+	if got := credReads.Load(); got != 1 {
+		t.Fatalf("quota-only sync unnecessarily invalidated authFiles cache: reads = %d, want 1", got)
+	}
+
+	// 4. Cooldown watermark safety: an error event ingested AFTER the cached authFiles
+	// snapshot started must NOT be cleared by a warm-cache GET /quota read.
+	newCooldownRaw := fmt.Sprintf(`{"timestamp":%q,"auth_index":"idx-1","auth_status":{"quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":%q,"backoff_level":2}}}`,
+		currentNow.Format(time.RFC3339), currentNow.Add(time.Hour).Format(time.RFC3339))
+	if err := repo.CaptureErrorEvent(context.Background(), "default", newCooldownRaw, currentNow); err != nil {
+		t.Fatal(err)
+	}
+	appHandler.publishStateSync("management-quota")
+	quotaAfterErrResp, quotaAfterErrRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/quota")
+	if quotaAfterErrResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /quota after cooldown event status = %d body = %s", quotaAfterErrResp.StatusCode, quotaAfterErrRaw)
+	}
+	if !strings.Contains(string(quotaAfterErrRaw), `"status":"cooldown"`) {
+		t.Fatalf("warm authFiles cache hid newer cooldown: %s", quotaAfterErrRaw)
+	}
+	cooldowns, err := repo.BatchCorrelatedCooldowns(context.Background(), []string{"idx-1"}, currentNow.UnixMilli())
+	if err != nil || !cooldowns["idx-1"].IsActive {
+		t.Fatalf("warm authFiles cache cleared newer cooldown in SQLite: %+v, err=%v", cooldowns, err)
+	}
+	if got := credReads.Load(); got != 1 {
+		t.Fatalf("warm GET /quota after cooldown event triggered extra /credentials call: reads = %d, want 1", got)
+	}
+
+	// 5. Mutating a credential immediately invalidates the cache so the next read
+	// observes the updated disabled state without waiting for the TTL.
+	patchReq, err := http.NewRequest(http.MethodPatch, baseURL+"/omc/api/v1/management/auth-files/status", strings.NewReader(`{"name":"codex-1.json","auth_index":"idx-1","disabled":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchReq.Header.Set("X-OMC-Sync", "1")
+	patchResp, err := client.Do(patchReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patchBody, _ := io.ReadAll(patchResp.Body)
+	patchResp.Body.Close()
+	if patchResp.StatusCode != http.StatusOK {
+		t.Fatalf("sync PATCH /auth-files/status status = %d body = %s", patchResp.StatusCode, patchBody)
+	}
+	afterMutResp, afterMutRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files")
+	if afterMutResp.StatusCode != http.StatusOK {
+		t.Fatalf("post-mutation GET /auth-files status = %d body = %s", afterMutResp.StatusCode, afterMutRaw)
+	}
+	var afterMut managementAuthFilesResponse
+	if err := json.Unmarshal(afterMutRaw, &afterMut); err != nil {
+		t.Fatalf("decode post-mutation /auth-files: %v", err)
+	}
+	if len(afterMut.Files) != 1 || !afterMut.Files[0].Disabled {
+		t.Fatalf("post-mutation GET /auth-files returned stale state: %+v", afterMut.Files)
+	}
+}

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -67,12 +69,20 @@ type apiSupportEntry struct {
 }
 
 // Clients are built per request, so the answer is kept per gateway: without it
-// every usage-queue poll would pay a probe round trip.
+// every usage-queue poll would pay a probe round trip. Concurrent cold or
+// post-eviction probes for the same gateway and management key coalesce onto
+// one in-flight probe so bursts never amplify into N config-version reads.
 var apiSupportCache = struct {
 	sync.Mutex
 	entries        map[string]apiSupportEntry
 	undecidedUntil map[string]time.Time
-}{entries: map[string]apiSupportEntry{}, undecidedUntil: map[string]time.Time{}}
+	gen            map[string]uint64
+	flights        inflightGroup[ManagementAPIStatus]
+}{
+	entries:        map[string]apiSupportEntry{},
+	undecidedUntil: map[string]time.Time{},
+	gen:            map[string]uint64{},
+}
 
 // SupportsManagementV8 reports whether the gateway serves /v8/management.
 func (c *Client) SupportsManagementV8(ctx context.Context) (bool, error) {
@@ -91,23 +101,45 @@ func (c *Client) managementStatus(ctx context.Context) (ManagementAPIStatus, err
 	if c == nil {
 		return ManagementAPIUnknown, errors.New("CPA client is not initialized")
 	}
-	if status, found := c.cachedManagementStatus(); found {
-		return status, nil
-	}
-	status, err := c.probeManagementStatus(ctx)
-	apiSupportCache.Lock()
-	defer apiSupportCache.Unlock()
-	if err != nil {
-		apiSupportCache.undecidedUntil[c.baseURL] = time.Now().Add(API_UNDECIDED_TTL)
+	if err := ctx.Err(); err != nil {
 		return ManagementAPIUnknown, err
 	}
-	delete(apiSupportCache.undecidedUntil, c.baseURL)
-	ttl := API_SUPPORT_TTL
-	if status != ManagementAPIV8 {
-		ttl = API_UNSUPPORTED_TTL
+	apiSupportCache.Lock()
+	if entry, found := apiSupportCache.entries[c.baseURL]; found && time.Now().Before(entry.expiresAt) {
+		apiSupportCache.Unlock()
+		return entry.status, nil
 	}
-	apiSupportCache.entries[c.baseURL] = apiSupportEntry{status: status, expiresAt: time.Now().Add(ttl)}
-	return status, nil
+	gen := apiSupportCache.gen[c.baseURL]
+	apiSupportCache.Unlock()
+
+	// Key concurrent probe flights by (gateway URL + management key scope, gen)
+	// so callers sharing credentials coalesce onto one probe while distinct keys
+	// stay isolated and post-eviction callers never join a stale pre-eviction flight.
+	flightKey := c.cacheScope() + "\x00" + strconv.FormatUint(gen, 10)
+	return apiSupportCache.flights.Do(ctx, flightKey, func(callCtx context.Context) (ManagementAPIStatus, error) {
+		if status, found := c.cachedManagementStatus(); found {
+			return status, nil
+		}
+		status, err := c.probeManagementStatus(callCtx)
+		apiSupportCache.Lock()
+		defer apiSupportCache.Unlock()
+		if apiSupportCache.gen[c.baseURL] != gen {
+			// An invalidation landed while this probe was in flight; return the
+			// observed answer to existing waiters without committing stale state.
+			return status, err
+		}
+		if err != nil {
+			apiSupportCache.undecidedUntil[c.baseURL] = time.Now().Add(API_UNDECIDED_TTL)
+			return ManagementAPIUnknown, err
+		}
+		delete(apiSupportCache.undecidedUntil, c.baseURL)
+		ttl := API_SUPPORT_TTL
+		if status != ManagementAPIV8 {
+			ttl = API_UNSUPPORTED_TTL
+		}
+		apiSupportCache.entries[c.baseURL] = apiSupportEntry{status: status, expiresAt: time.Now().Add(ttl)}
+		return status, nil
+	})
 }
 
 func (c *Client) cachedManagementStatus() (ManagementAPIStatus, bool) {
@@ -120,10 +152,24 @@ func (c *Client) cachedManagementStatus() (ManagementAPIStatus, bool) {
 	return entry.status, true
 }
 
+type v8ProbeRequestKey struct{}
+
+func withV8ProbeRequest(ctx context.Context) context.Context {
+	return context.WithValue(ctx, v8ProbeRequestKey{}, true)
+}
+
+func isV8ProbeRequest(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(v8ProbeRequestKey{}).(bool)
+	return v
+}
+
 // probeManagementStatus sends the /v8/management probe, which is the only
 // request that bypasses the gate it decides.
 func (c *Client) probeManagementStatus(ctx context.Context) (ManagementAPIStatus, error) {
-	request, err := c.newRequest(ctx, http.MethodGet, MANAGEMENT_V8_PROBE_ENDPOINT, nil, "")
+	request, err := c.newRequest(withV8ProbeRequest(ctx), http.MethodGet, MANAGEMENT_V8_PROBE_ENDPOINT, nil, "")
 	if err != nil {
 		return ManagementAPIUnknown, err
 	}
@@ -185,12 +231,99 @@ func (c *Client) isManagementUndecided() bool {
 	return found && time.Now().Before(until)
 }
 
+func (c *Client) managementV8Gen() uint64 {
+	apiSupportCache.Lock()
+	defer apiSupportCache.Unlock()
+	return apiSupportCache.gen[c.baseURL]
+}
+
+// recordManagementV8IfGen records (or extends) ManagementAPIV8 support after a
+// verified HTTP 200 body `8` response from /v8/management/config/config-version,
+// provided no invalidation occurred in between.
+func (c *Client) recordManagementV8IfGen(expectedGen uint64) {
+	c.updateManagementV8IfGen(expectedGen, false)
+}
+
+// extendManagementV8TTLIfGen extends an already-verified ManagementAPIV8 cache
+// entry after a reliable bodyless HTTP 304 Not Modified response from
+// /v8/management/config/config-version, provided no invalidation occurred.
+func (c *Client) extendManagementV8TTLIfGen(expectedGen uint64) {
+	c.updateManagementV8IfGen(expectedGen, true)
+}
+
+func (c *Client) updateManagementV8IfGen(expectedGen uint64, requireExistingV8 bool) {
+	apiSupportCache.Lock()
+	defer apiSupportCache.Unlock()
+	if apiSupportCache.gen[c.baseURL] != expectedGen {
+		return
+	}
+	if requireExistingV8 {
+		entry, found := apiSupportCache.entries[c.baseURL]
+		if !found || entry.status != ManagementAPIV8 {
+			return
+		}
+	}
+	delete(apiSupportCache.undecidedUntil, c.baseURL)
+	apiSupportCache.entries[c.baseURL] = apiSupportEntry{
+		status:    ManagementAPIV8,
+		expiresAt: time.Now().Add(API_SUPPORT_TTL),
+	}
+}
+
 // forgetManagementV8 drops the cached answer after a v8 route answered
 // "missing", so a gateway rolled back behind the same URL is re-probed on the
 // next call instead of producing unsupported-operation errors until the TTL.
 func (c *Client) forgetManagementV8() {
 	apiSupportCache.Lock()
 	defer apiSupportCache.Unlock()
+	apiSupportCache.gen[c.baseURL]++
 	delete(apiSupportCache.entries, c.baseURL)
 	delete(apiSupportCache.undecidedUntil, c.baseURL)
+}
+
+// shouldForgetManagementV8 reports whether a missing-capability response on a
+// /v8/management route indicates the gateway may have lost the v8 management
+// tree rather than a normal v8 handler reply for an unset optional config path
+// or absent resource.
+func shouldForgetManagementV8(request *http.Request, httpErr *HTTPError) bool {
+	if request == nil || request.URL == nil || isV8ProbeRequest(request.Context()) || !IsMissingCapability(httpErr) {
+		return false
+	}
+	_, subpath, hasV8Prefix := strings.Cut(request.URL.Path, managementV8Prefix)
+	if !hasV8Prefix || !strings.HasPrefix(subpath, "/") {
+		return false
+	}
+	// Refusal of a conditional If-None-Match probe (405/501) does not indicate
+	// that the v8 management tree disappeared; keep 404 eviction intact for rollback detection.
+	if request.Header.Get("If-None-Match") != "" && httpErr.StatusCode != http.StatusNotFound {
+		return false
+	}
+	// CPA v8's ConfigV8 handler answers 404 {"error":"not_found"} whenever an
+	// optional configuration path (such as an unconfigured provider family or
+	// OAuth alias map) is unset. That structured reply proves the v8 tree is
+	// active; only the required probe endpoint or an unstructured/route-missing
+	// 404 should drop the cached v8 answer.
+	if strings.HasPrefix(subpath, "/config/") && subpath != MANAGEMENT_V8_PROBE_ENDPOINT && isStructuredV8NotFound(httpErr, "not_found") {
+		return false
+	}
+	if subpath == "/routing/session-affinity" && isSessionAffinityCredentialNotFoundError(httpErr) {
+		return false
+	}
+	if strings.HasPrefix(subpath, "/plugins/") && isStructuredV8NotFound(httpErr, "plugin_not_found") {
+		return false
+	}
+	return true
+}
+
+func isStructuredV8NotFound(httpErr *HTTPError, code string) bool {
+	if httpErr == nil || httpErr.StatusCode != http.StatusNotFound {
+		return false
+	}
+	var payload struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal([]byte(httpErr.Body), &payload) != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(payload.Error), code)
 }

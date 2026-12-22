@@ -151,6 +151,8 @@ func (c *Client) LatestVersion(ctx context.Context) (string, ResponseMeta, error
 func (c *Client) Health(ctx context.Context) error {
 	// The credential list is a read-only v8 endpoint that exercises reachability,
 	// management-key authentication and, through the gate, the API generation.
-	var response AuthFilesResponse
-	return c.DoJSON(ctx, http.MethodGet, "/credentials", &response)
+	// Delegating through AuthFilesWithMeta coalesces concurrent health probes
+	// with in-flight credential reads on the same gateway and management key.
+	_, _, err := c.AuthFilesWithMeta(ctx)
+	return err
 }

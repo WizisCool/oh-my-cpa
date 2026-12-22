@@ -8,7 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -788,5 +791,233 @@ func TestReleaseSessionAffinityClientContract(t *testing.T) {
 		if !IsMissingCapability(err) || errors.Is(err, ErrSessionAffinityCredentialNotFound) {
 			t.Fatalf("%s: err = %v, want IsMissingCapability=true", tc.name, err)
 		}
+	}
+}
+
+func TestAuthFilesCoalescesInFlightPerGatewayAndKeyAndInvalidatesOnMutations(t *testing.T) {
+	t.Parallel()
+	const validKey = "secret-v1"
+	const otherKey = "secret-v2"
+
+	var (
+		mu             sync.Mutex
+		disabled       bool
+		blockFirstRead = true
+		firstEntered   = make(chan struct{})
+		releaseFirst   = make(chan struct{})
+		enterOnce      sync.Once
+		validReads     atomic.Int64
+		otherReads     atomic.Int64
+	)
+
+	server := newV8Server(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-CPA-Version", "8.1.33")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v8/management/credentials":
+			auth := r.Header.Get("Authorization")
+			if auth == "Bearer "+otherKey {
+				otherReads.Add(1)
+				_, _ = w.Write([]byte(`{"files":[{"name":"other.json","auth_index":"idx-other","provider":"codex"}]}`))
+				return
+			}
+			if auth != "Bearer "+validKey {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			validReads.Add(1)
+			mu.Lock()
+			shouldBlock := blockFirstRead
+			if shouldBlock {
+				blockFirstRead = false
+			}
+			mu.Unlock()
+			if shouldBlock {
+				enterOnce.Do(func() { close(firstEntered) })
+				select {
+				case <-releaseFirst:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			mu.Lock()
+			isDisabled := disabled
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"files": []map[string]any{{
+					"name":       "codex-1.json",
+					"auth_index": "idx-1",
+					"provider":   "codex",
+					"disabled":   isDisabled,
+				}},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/v8/management/routing/cooldown/reset":
+			mu.Lock()
+			disabled = true
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	var releaseOnce sync.Once
+	unblockFirst := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
+	t.Cleanup(unblockFirst)
+
+	store := newCredentialCacheStore()
+	newScopedClient := func(key string) *Client {
+		c, err := NewClient(server.URL, key, 2*time.Second, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.credCache = store
+		return c
+	}
+
+	clientA := newScopedClient(validKey)
+	clientB := newScopedClient(validKey)
+	clientOther := newScopedClient(otherKey)
+
+	// Warm v8 gate so only /credentials requests are measured below.
+	if ok, err := clientA.SupportsManagementV8(context.Background()); err != nil || !ok {
+		t.Fatalf("SupportsManagementV8 = (%t, %v)", ok, err)
+	}
+
+	// 1. Concurrent AuthFiles, AuthFilesWithMeta, and Health across separate Client
+	// instances sharing (baseURL, managementKey) coalesce into 1 upstream call.
+	cancelCtx, cancelFirst := context.WithCancel(context.Background())
+	firstErrCh := make(chan error, 1)
+	go func() {
+		_, err := clientA.AuthFiles(cancelCtx)
+		firstErrCh <- err
+	}()
+	select {
+	case <-firstEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first AuthFiles request")
+	}
+
+	var (
+		wg         sync.WaitGroup
+		respB      AuthFilesResponse
+		metaB      ResponseMeta
+		respC      AuthFilesResponse
+		healthErr  error
+		errB, errC error
+		sharedB    bool
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		respB, metaB, sharedB, errB = clientB.AuthFilesWithMetaShared(context.Background())
+	}()
+	go func() {
+		defer wg.Done()
+		respC, errC = clientA.AuthFiles(context.Background())
+	}()
+	go func() {
+		defer wg.Done()
+		healthErr = clientB.Health(context.Background())
+	}()
+
+	// Wait deterministically until all 4 waiters (first + B + C + Health) have
+	// joined the active in-flight call so later mutation/cancellation checks
+	// cannot race with goroutine scheduling under -race / CPU load.
+	flightKey := strconv.FormatUint(clientA.AuthFilesCacheGen(), 10)
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for {
+		gw := clientA.credentialCache().gateway(clientA.cacheScope(), false)
+		waiters := 0
+		if gw != nil {
+			gw.authFilesFlight.mu.Lock()
+			if call := gw.authFilesFlight.calls[flightKey]; call != nil {
+				waiters = call.waiters
+			}
+			gw.authFilesFlight.mu.Unlock()
+		}
+		if waiters == 4 {
+			break
+		}
+		if time.Now().After(waitDeadline) {
+			t.Fatalf("timed out waiting for coalesced AuthFiles waiters: got %d, want 4", waiters)
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Verify:
+	// (a) distinct management key does NOT join validKey's blocked flight.
+	otherResp, err := clientOther.AuthFiles(context.Background())
+	if err != nil || len(otherResp.Files) != 1 || otherResp.Files[0].Name != "other.json" {
+		t.Fatalf("distinct management key AuthFiles = (%+v, %v), want other.json", otherResp, err)
+	}
+	if got := otherReads.Load(); got != 1 {
+		t.Fatalf("distinct key reads = %d, want 1", got)
+	}
+
+	// (b) WithFreshAuthFiles bypasses the blocked flight and starts a new request.
+	freshResp, err := clientA.AuthFiles(WithFreshAuthFiles(context.Background()))
+	if err != nil || len(freshResp.Files) != 1 {
+		t.Fatalf("WithFreshAuthFiles = (%+v, %v)", freshResp, err)
+	}
+	if got := validReads.Load(); got != 2 {
+		t.Fatalf("validReads after WithFreshAuthFiles = %d, want 2", got)
+	}
+
+	// (c) Mutation (ResetQuota) advances authFilesGen so a post-mutation read
+	// immediately fetches fresh state without joining the pre-mutation blocked flight.
+	if err := clientA.ResetQuota(context.Background(), "idx-1"); err != nil {
+		t.Fatalf("ResetQuota failed: %v", err)
+	}
+	postMutation, err := clientB.AuthFiles(context.Background())
+	if err != nil || len(postMutation.Files) != 1 || !postMutation.Files[0].Disabled {
+		t.Fatalf("post-mutation AuthFiles returned stale state: (%+v, %v)", postMutation, err)
+	}
+	if got := validReads.Load(); got != 3 {
+		t.Fatalf("validReads after post-mutation read = %d, want 3", got)
+	}
+
+	// (d) Cancelling the first waiter does not cancel the shared flight for B/C/Health.
+	cancelFirst()
+	if err := <-firstErrCh; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled waiter err = %v, want context.Canceled", err)
+	}
+
+	unblockFirst()
+	wg.Wait()
+	if errB != nil || errC != nil || healthErr != nil {
+		t.Fatalf("coalesced reads failed: errB=%v errC=%v healthErr=%v", errB, errC, healthErr)
+	}
+	if !sharedB {
+		t.Fatal("expected clientB to report shared=true after joining clientA's in-flight request")
+	}
+	if metaB.Header.Get("X-CPA-Version") != "8.1.33" {
+		t.Fatalf("metaB X-CPA-Version = %q, want 8.1.33", metaB.Header.Get("X-CPA-Version"))
+	}
+	if metaB.Duration <= 0 {
+		t.Fatalf("expected positive upstream Duration on coalesced ResponseMeta, got %v", metaB.Duration)
+	}
+	// Mutating respB must not corrupt respC (isolated deep clones).
+	respB.Files[0].Name = "mutated.json"
+	if respC.Files[0].Name != "codex-1.json" {
+		t.Fatalf("shared callers aliased AuthFile slice: respC.Name = %q", respC.Files[0].Name)
+	}
+	if got := validReads.Load(); got != 3 {
+		t.Fatalf("total validReads = %d, want 3 (1 coalesced burst + 1 fresh + 1 post-mutation)", got)
+	}
+
+	// (e) AuthFilesCacheGen remains strictly monotonic even across gateway-map eviction.
+	genBeforeEvict := clientA.AuthFilesCacheGen()
+	for i := range maxCredentialCacheGateways + 2 {
+		scope := gatewayCacheScope(server.URL, "evict-key-"+strconv.Itoa(i))
+		store.gateway(scope, true)
+	}
+	genAfterEvict := clientA.AuthFilesCacheGen()
+	if genAfterEvict <= genBeforeEvict {
+		t.Fatalf("AuthFilesCacheGen recycled after eviction: after=%d <= before=%d", genAfterEvict, genBeforeEvict)
+	}
+	clientA.invalidateAuthFilesCache()
+	if genAfterSecondMut := clientA.AuthFilesCacheGen(); genAfterSecondMut <= genAfterEvict {
+		t.Fatalf("AuthFilesCacheGen did not advance after post-eviction invalidation: %d <= %d", genAfterSecondMut, genAfterEvict)
 	}
 }

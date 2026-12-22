@@ -292,7 +292,7 @@ func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Clien
 	}()
 	go func() {
 		defer wg.Done()
-		files, filesErr = client.AuthFiles(fetchCtx)
+		files, filesErr = client.AuthFiles(management.WithFreshAuthFiles(fetchCtx))
 	}()
 	wg.Wait()
 	if setErr != nil {
@@ -809,7 +809,7 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 		err    error
 	)
 	if h.readCaches != nil {
-		key := h.readCacheStateKey()
+		key := h.readCacheStateKey(h.readCaches.authFilesGen.Load(), client.AuthFilesCacheGen()) + "|" + client.CacheScope()
 		result, err = h.readCaches.routingModels.GetOrLoad(request.Context(), key, h.readCacheTTL(5*time.Second), loadModels)
 	} else {
 		result, err = loadModels(request.Context())
@@ -889,7 +889,11 @@ func (h *Handler) computeRoutingModels(ctx context.Context, client *management.C
 		}()
 		go func() {
 			defer fetchWG.Done()
-			files, filesErr = client.AuthFiles(fetchCtx)
+			var rawFiles []management.AuthFile
+			rawFiles, filesErr = h.readCachedAuthFiles(fetchCtx, client)
+			if filesErr == nil {
+				files = management.AuthFilesResponse{Files: rawFiles}
+			}
 		}()
 		fetchWG.Wait()
 	}

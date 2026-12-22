@@ -944,9 +944,11 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   assert.equal(tracker.lastVersion, 2);
   assert.equal(queryClient.getQueryState(QUERY_KEYS.providers(false))?.isInvalidated, true);
 
-  // Quota state_sync must invalidate both management-quota and trends-quota caches together.
+  // Quota state_sync must invalidate both management-quota and trends-quota caches together,
+  // without forcing Dashboard management-overview to refetch on routine quota-only updates.
   queryClient.setQueryData(QUERY_KEYS.quota, { quotas: [] });
   queryClient.setQueryData([...QUERY_KEYS.trendsQuota, ''], { items: [] });
+  queryClient.setQueryData(QUERY_KEYS.overview, { status: 'connected' });
   await reconcileStateSyncEvent(
     queryClient,
     { type: 'state_sync', version: 3, scopes: ['management-quota'] },
@@ -954,6 +956,15 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   );
   assert.equal(queryClient.getQueryState(QUERY_KEYS.quota)?.isInvalidated, true);
   assert.equal(queryClient.getQueryState([...QUERY_KEYS.trendsQuota, ''])?.isInvalidated, true);
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.overview)?.isInvalidated, false);
+
+  // Auth-file mutations still invalidate management-overview alongside auth-files.
+  await reconcileStateSyncEvent(
+    queryClient,
+    { type: 'state_sync', version: 4, scopes: ['management-auth-files'] },
+    tracker,
+  );
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.overview)?.isInvalidated, true);
 
   // A saved background balance check invalidates the list and drawer without reloading CPA settings.
   const drawerBalanceKey = QUERY_KEYS.providerBalance('openai-compat-0');
@@ -962,7 +973,7 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   queryClient.setQueryData(QUERY_KEYS.providers(false), { providers: [], total: 0 });
   await reconcileStateSyncEvent(
     queryClient,
-    { type: 'state_sync', version: 4, scopes: ['management-providers-balances'] },
+    { type: 'state_sync', version: 5, scopes: ['management-providers-balances'] },
     tracker,
   );
   assert.equal(queryClient.getQueryState(QUERY_KEYS.providerBalances)?.isInvalidated, true);

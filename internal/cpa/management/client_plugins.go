@@ -392,8 +392,12 @@ func (c *Client) DeletePlugin(ctx context.Context, id string) (PluginDeleteResul
 	}
 	var result PluginDeleteResult
 	if err := c.DoJSON(ctx, http.MethodDelete, endpoint, &result); err != nil {
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateAuthFilesCache()
+		}
 		return PluginDeleteResult{}, err
 	}
+	c.invalidateAuthFilesCache()
 	return result, nil
 }
 
@@ -445,7 +449,11 @@ func (c *Client) InstallPlugin(ctx context.Context, id, sourceID, version string
 	}
 	var result PluginInstallResult
 	if err := c.doJSONBody(ctx, http.MethodPost, endpoint, payload, &result); err != nil {
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateAuthFilesCache()
+		}
 		return PluginInstallResult{}, err
 	}
+	c.invalidateAuthFilesCache()
 	return result, nil
 }

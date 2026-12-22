@@ -125,17 +125,17 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 	if err != nil {
 		return quotaAutoRefreshRound{}, err
 	}
-	snapshotMaxEventID, hasSnapshotWatermark := h.latestErrorEventID(ctx)
-	filesResp, err := client.AuthFiles(ctx)
+	authSnap, err := h.readCachedAuthFilesSnapshot(ctx, client)
 	if err != nil {
 		return quotaAutoRefreshRound{}, err
 	}
+	snapshotMaxEventID, hasSnapshotWatermark := authSnap.maxErrorEventID, authSnap.hasMaxErrorEvent
 
 	// An index two credentials claim is the workspace's ambiguity diagnostic, not a
 	// credential: reading it would store an observation that belongs to neither.
-	filesByIndex := make(map[string]management.AuthFile, len(filesResp.Files))
-	claims := make(map[string]int, len(filesResp.Files))
-	for _, file := range filesResp.Files {
+	filesByIndex := make(map[string]management.AuthFile, len(authSnap.files))
+	claims := make(map[string]int, len(authSnap.files))
+	for _, file := range authSnap.files {
 		authIndex := strings.TrimSpace(file.AuthIndex)
 		if authIndex == "" {
 			continue
@@ -185,7 +185,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 				h.logger.Warn("expired credential cooldown lookup failed", "error", credErr.Error())
 			}
 			var clearErr error
-			reconciledCleared, reconciledFailed, clearErr = h.operationsService().ReconcileExpiredCPACredentialCooldowns(ctx, filesResp.Files, reconcileCandidates, expiredCooldowns, time.UnixMilli(nowMS), snapshotMaxEventID)
+			reconciledCleared, reconciledFailed, clearErr = h.operationsService().ReconcileExpiredCPACredentialCooldowns(ctx, authSnap.files, reconcileCandidates, expiredCooldowns, time.UnixMilli(nowMS), snapshotMaxEventID)
 			if clearErr != nil && h.logger != nil {
 				h.logger.Warn("failed to clear expired cooldown evidence already lifted by CPA", "error", clearErr.Error())
 			}
@@ -322,6 +322,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 			if trigger == quota.AutoRefreshTriggerCooldownExpired {
 				authIndex := strings.TrimSpace(file.AuthIndex)
 				clearErr := svc.ClearCPACooldown(ctx, authIndex)
+				h.invalidateReadCachesForScopes("management-auth-files")
 				var evidenceErr error
 				if clearErr == nil && h.repo != nil {
 					evidenceErr = h.repo.ClearCooldownEvidence(ctx, authIndex)
@@ -382,7 +383,9 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 	wg.Wait()
 	h.quotaAutoRefresh.forgetExcept(filesByIndex)
 	h.quotaReadGates.forgetExcept(filesByIndex)
-	if round.Refreshed > 0 || round.CooldownsCleared > 0 || round.Failed > 0 {
+	if round.CooldownsCleared > 0 {
+		h.publishStateSync("management-auth-files", "management-quota")
+	} else if round.Refreshed > 0 || round.Failed > 0 {
 		h.publishStateSync("management-quota")
 	}
 	return round, nil

@@ -87,8 +87,8 @@ const SCOPE_TO_QUERY_KEYS = new Map<string, ReadonlyArray<QueryKey>>([
   ['management-oauth-model-aliases', [QUERY_KEYS.oauthModelAliases, QUERY_KEYS.projectedState]],
   ['management-oauth-excluded-models', [QUERY_KEYS.oauthExcludedModels, QUERY_KEYS.projectedState]],
   ['management-oauth-request-scoped-errors', [QUERY_KEYS.oauthRequestScopedErrors, QUERY_KEYS.projectedState]],
-  ['management-auth-files', [QUERY_KEYS.authFiles, QUERY_KEYS.projectedState, QUERY_KEYS.identityDirectory, QUERY_KEYS.modelSquare]],
-  ['management-quota', [QUERY_KEYS.quota, QUERY_KEYS.trendsQuota, QUERY_KEYS.overview]],
+  ['management-auth-files', [QUERY_KEYS.authFiles, QUERY_KEYS.projectedState, QUERY_KEYS.identityDirectory, QUERY_KEYS.modelSquare, QUERY_KEYS.overview]],
+  ['management-quota', [QUERY_KEYS.quota, QUERY_KEYS.trendsQuota]],
   ['management-warmup', [QUERY_KEYS.warmup]],
   ['management-plugins', [QUERY_KEYS.plugins, QUERY_KEYS.identityDirectory]],
 ]);

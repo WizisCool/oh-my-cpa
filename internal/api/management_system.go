@@ -309,13 +309,15 @@ func (h *Handler) getSystemInfo(writer http.ResponseWriter, request *http.Reques
 	}
 	run(func() { dto.OMCVersion = h.productVersionDTO(ctx, release.ProductOMC, h.omcVersion()) })
 	run(func() {
-		// One read of the credential list answers three questions: the version and
-		// server-identity headers the gateway stamps on it, and how many credentials it holds.
-		cpaVersion, headerServerID, credentials = gatewayVersionAndCredentials(ctx, gateway.client)
+		// One read of the credential list answers reachability, latency, version
+		// and server-identity headers, and credential count without issuing a
+		// parallel second GET /v8/management/credentials call.
+		cpaDTO, version, headerID, count := h.systemGatewayHealthAndCredentials(ctx, gateway)
+		dto.CPA = cpaDTO
+		cpaVersion, headerServerID, credentials = version, headerID, count
 		dto.CPAVersion = h.productVersionDTO(ctx, release.ProductCPA, cpaVersion)
 	})
 	run(func() { cpaServerID = gatewayServerID(ctx, gateway.client) })
-	run(func() { dto.CPA = gateway.healthDTO(ctx) })
 	run(func() {
 		if gateway.client != nil {
 			if snap, err := h.loadPluginsSnapshotWithClient(ctx, gateway.client); err == nil {
@@ -391,35 +393,23 @@ func (h *Handler) systemGatewayClient(ctx context.Context) systemGateway {
 	return gateway
 }
 
-// healthDTO is the gateway's reachability and the round trip it took.
-func (g systemGateway) healthDTO(ctx context.Context) SystemCPADTO {
+// systemGatewayHealthAndCredentials reads the credential list once for gateway
+// reachability, round-trip latency, version/server-identity headers, and the
+// number of credentials it holds. A gateway that cannot be read reports
+// "offline", "unknown", empty identity, and no count rather than zero.
+func (h *Handler) systemGatewayHealthAndCredentials(ctx context.Context, g systemGateway) (SystemCPADTO, string, string, *int) {
 	dto := SystemCPADTO{Status: "offline", EndpointMasked: g.endpointMasked}
 	if g.client == nil {
-		return dto
+		return dto, "unknown", "", nil
 	}
-	start := time.Now()
-	if err := g.client.Health(ctx); err != nil {
-		return dto
+	snap, err := h.readCachedAuthFilesSnapshot(ctx, g.client)
+	if err != nil {
+		return dto, "unknown", "", nil
 	}
 	dto.Status = "connected"
-	dto.LatencyMS = time.Since(start).Milliseconds()
-	return dto
-}
-
-// gatewayVersionAndCredentials reads the credential list once for the version and
-// server-identity headers the gateway stamps on it and the number of credentials it holds.
-// A gateway that cannot be read reports "unknown", empty identity, and no count, rather
-// than zero credentials.
-func gatewayVersionAndCredentials(ctx context.Context, client *management.Client) (string, string, *int) {
-	if client == nil {
-		return "unknown", "", nil
-	}
-	files, meta, err := client.AuthFilesWithMeta(ctx)
-	if err != nil {
-		return "unknown", "", nil
-	}
-	count := len(files.Files)
-	return safeVersionHeader(meta.Header), management.SafeServerIDHeader(meta.Header), &count
+	dto.LatencyMS = snap.meta.Duration.Milliseconds()
+	count := len(snap.files)
+	return dto, safeVersionHeader(snap.meta.Header), management.SafeServerIDHeader(snap.meta.Header), &count
 }
 
 // gatewayServerID reads CPA's deployment identity from GET /v8/management/server/server-id.
@@ -832,12 +822,12 @@ func (h *Handler) observedCPAVersion(ctx context.Context) string {
 		return "unknown"
 	}
 	// The version is reported on this endpoint's response headers, and reading it here
-	// costs one request that the page performs anyway to answer "is the gateway up".
-	_, meta, err := client.AuthFilesWithMeta(ctx)
+	// shares the coalesced credential-list snapshot used by concurrent reads.
+	snap, err := h.readCachedAuthFilesSnapshot(ctx, client)
 	if err != nil {
 		return "unknown"
 	}
-	return safeVersionHeader(meta.Header)
+	return safeVersionHeader(snap.meta.Header)
 }
 
 // productVersionDTO assembles one product's card.
@@ -1077,7 +1067,7 @@ func (h *Handler) getSystemDiagnostics(writer http.ResponseWriter, request *http
 	}
 
 	gateway := h.systemGatewayClient(ctx)
-	cpaVersion, headerServerID, _ := gatewayVersionAndCredentials(ctx, gateway.client)
+	_, cpaVersion, headerServerID, _ := h.systemGatewayHealthAndCredentials(ctx, gateway)
 	cpaServerID := gatewayServerID(ctx, gateway.client)
 	if cpaServerID == "" {
 		cpaServerID = headerServerID

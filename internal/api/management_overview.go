@@ -171,7 +171,13 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 		}()
 		go func() {
 			defer group.Done()
-			authFiles, authMeta, authErr = client.AuthFilesWithMeta(opCtx)
+			snap, err := h.readCachedAuthFilesSnapshot(opCtx, client)
+			if err != nil {
+				authErr = err
+				return
+			}
+			authFiles = management.AuthFilesResponse{Files: snap.files}
+			authMeta = snap.meta
 		}()
 		go func() {
 			defer group.Done()
@@ -245,7 +251,7 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 	}
 
 	if h.readCaches != nil {
-		key := h.readCacheStateKey() + "|" + instance.BaseURL
+		key := h.readCacheStateKey(h.readCaches.authFilesGen.Load(), client.AuthFilesCacheGen()) + "|" + client.CacheScope()
 		cached, cacheErr := h.readCaches.overview.GetOrLoad(request.Context(), key, h.readCacheTTL(2*time.Second), loadOverview)
 		if cacheErr == nil || errors.Is(cacheErr, errOverviewPartialTimeout) {
 			writeJSON(writer, http.StatusOK, cached)

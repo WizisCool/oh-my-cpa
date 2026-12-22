@@ -196,6 +196,7 @@ type Coordinator[S any] struct {
 	state               S
 	version             uint64
 	baselineGen         atomic.Uint64
+	stateEpoch          atomic.Uint64
 	invalidationEpoch   uint64
 	isReady             bool
 	isClosed            bool
@@ -283,6 +284,13 @@ func (c *Coordinator[S]) BaselineGen() uint64 {
 	return c.baselineGen.Load()
 }
 
+// StateEpoch returns a monotonic generation that advances whenever the
+// coordinator's projected CPA state is loaded, mutated, reconciled, or
+// invalidated, without advancing on Notify-only local metadata broadcasts.
+func (c *Coordinator[S]) StateEpoch() uint64 {
+	return c.stateEpoch.Load()
+}
+
 // DoIfBaselineGen executes fn synchronously under mu.RLock when the coordinator
 // is open and its baseline generation still equals expected. Callers must keep
 // fn fast, I/O-free, and free of any Coordinator method that acquires mu.
@@ -344,6 +352,7 @@ func (c *Coordinator[S]) Bootstrap(ctx context.Context) error {
 		c.version++
 	}
 	baselineGen := c.baselineGen.Add(1)
+	c.stateEpoch.Add(1)
 	c.isReady = true
 	clear(c.dirtyGen)
 	c.mu.Unlock()
@@ -517,6 +526,7 @@ func (c *Coordinator[S]) ensureLoaded(ctx context.Context) error {
 				c.version++
 			}
 			committedBaselineGen = c.baselineGen.Add(1)
+			c.stateEpoch.Add(1)
 			c.isReady = true
 		}
 		stillCold := !c.isReady && len(c.dirtyGen) == 0
@@ -546,6 +556,7 @@ func (c *Coordinator[S]) ensureLoaded(ctx context.Context) error {
 					c.version++
 				}
 				retryBaselineGen = c.baselineGen.Add(1)
+				c.stateEpoch.Add(1)
 				c.isReady = true
 			}
 			c.mu.Unlock()
@@ -615,6 +626,7 @@ func (c *Coordinator[S]) MutateWithAudit(ctx context.Context, domain DomainKey, 
 
 	c.state = candidate
 	c.version++
+	c.stateEpoch.Add(1)
 	version := c.version
 	c.dirtyGen[domain] = version
 	if audit != nil && audit.Action != "" {
@@ -781,6 +793,7 @@ func (c *Coordinator[S]) RefreshNow(ctx context.Context) error {
 	c.pendingInvalidation = false
 	c.invalidationEpoch++
 	c.version++
+	c.stateEpoch.Add(1)
 	version := c.version
 	baselineGen := c.baselineGen.Add(1)
 	c.mu.Unlock()
@@ -1018,6 +1031,7 @@ func (c *Coordinator[S]) flushUngatedLocked(ctx context.Context) error {
 			}
 		}
 	}
+	epochChanged := false
 	if hasCleaners {
 		cleaned := c.opts.Clone(c.state)
 		for _, item := range flushedItems {
@@ -1026,10 +1040,15 @@ func (c *Coordinator[S]) flushUngatedLocked(ctx context.Context) error {
 			}
 		}
 		c.state = cleaned
+		epochChanged = true
 	}
 	if len(c.dirtyGen) == 0 && c.pendingInvalidation {
 		c.isReady = false
 		c.pendingInvalidation = false
+		epochChanged = true
+	}
+	if epochChanged {
+		c.stateEpoch.Add(1)
 	}
 	c.mu.Unlock()
 
@@ -1113,6 +1132,7 @@ func (c *Coordinator[S]) reconcileFlushFailure(ctx context.Context, flushErr err
 	}
 	c.invalidationEpoch++
 	c.version++
+	c.stateEpoch.Add(1)
 	newVersion = c.version
 	clear(c.dirtyGen)
 	clear(c.pendingAudits)
@@ -1177,6 +1197,7 @@ func (c *Coordinator[S]) UpdateBaseline(updateFn func(state *S, dirtyDomains []D
 	updateFn(&candidate, dirtyDomains)
 	c.state = candidate
 	c.version++
+	c.stateEpoch.Add(1)
 	baselineGen := c.baselineGen.Add(1)
 	var committed S
 	shouldNotifyCommit := c.opts.OnCommit != nil
@@ -1219,6 +1240,7 @@ func (c *Coordinator[S]) RefreshCleanBaseline(expectedVersion uint64, updateFn f
 	updateFn(&candidate)
 	c.state = candidate
 	c.version++
+	c.stateEpoch.Add(1)
 	version := c.version
 	baselineGen := c.baselineGen.Add(1)
 	var committed S
@@ -1266,6 +1288,7 @@ func (c *Coordinator[S]) Invalidate(scopes ...string) uint64 {
 		c.pendingInvalidation = true
 	}
 	c.version++
+	c.stateEpoch.Add(1)
 	version := c.version
 	c.mu.Unlock()
 

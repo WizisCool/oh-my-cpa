@@ -378,7 +378,7 @@ func (h *Handler) releaseRestoredCooldown(ctx context.Context, svc *quota.Servic
 	// auth_index; re-verify the live CPA listing first so an intervening account
 	// replacement or plugin withdrawal never clears a successor's cooldown.
 	if quota.IsPluginQuotaFile(file) {
-		if _, err := quota.VerifyLivePluginQuotaCredential(ctx, svc.AuthFiles, file); err != nil {
+		if _, err := quota.VerifyLivePluginQuotaCredential(management.WithFreshAuthFiles(ctx), svc.AuthFiles, file); err != nil {
 			if h.logger != nil {
 				h.logger.Warn("skipping CPA cooldown release: live credential changed after plugin quota read", "auth_index", authIndex)
 			}
@@ -395,6 +395,7 @@ func (h *Handler) releaseRestoredCooldown(ctx context.Context, svc *quota.Servic
 		return
 	}
 	clearErr := svc.ClearCPACooldown(ctx, authIndex)
+	h.invalidateReadCachesForScopes("management-auth-files")
 	var evidenceErr error
 	if clearErr == nil {
 		evidenceErr = h.repo.ClearCooldownEvidence(ctx, authIndex)
@@ -507,7 +508,7 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 	}
 
 	ctx := request.Context()
-	filesResp, err := client.AuthFiles(ctx)
+	rawFiles, err := h.readCachedAuthFiles(ctx, client)
 	if err != nil {
 		writeCPAFacadeError(writer, err)
 		return
@@ -517,17 +518,32 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 		return h.recordAudit(request, action, targetType, targetID, result, details)
 	}
 
-	fileMap := make(map[string]management.AuthFile)
-	for _, f := range filesResp.Files {
-		idx := strings.TrimSpace(f.AuthIndex)
-		if idx != "" {
-			fileMap[idx] = f
+	buildFileMap := func(files []management.AuthFile) map[string]management.AuthFile {
+		m := make(map[string]management.AuthFile, len(files))
+		for _, f := range files {
+			if idx := strings.TrimSpace(f.AuthIndex); idx != "" {
+				m[idx] = f
+			}
 		}
+		return m
 	}
+	fileMap := buildFileMap(rawFiles)
 
 	targetIndex := strings.TrimSpace(req.AuthIndex)
 	if targetIndex != "" {
 		file, exists := fileMap[targetIndex]
+		if !exists && h.readCacheTTL(1500*time.Millisecond) > 0 {
+			// A brand-new credential added directly on CPA outside OMC might
+			// not yet be in the 1.5s read cache; confirm against live CPA
+			// before answering 404.
+			liveResp, liveErr := client.AuthFiles(management.WithFreshAuthFiles(ctx))
+			if liveErr != nil {
+				writeCPAFacadeError(writer, liveErr)
+				return
+			}
+			fileMap = buildFileMap(liveResp.Files)
+			file, exists = fileMap[targetIndex]
+		}
 		if !exists {
 			writeError(writer, http.StatusNotFound, fmt.Sprintf("credential with auth_index %q not found", targetIndex))
 			return
@@ -596,6 +612,24 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 	}
 	if len(targetIndexes) > 10 {
 		targetIndexes = targetIndexes[:10]
+	}
+
+	if h.readCacheTTL(1500*time.Millisecond) > 0 {
+		missingTarget := false
+		for _, idx := range targetIndexes {
+			if _, exists := fileMap[idx]; !exists {
+				missingTarget = true
+				break
+			}
+		}
+		if missingTarget {
+			liveResp, liveErr := client.AuthFiles(management.WithFreshAuthFiles(ctx))
+			if liveErr != nil {
+				writeCPAFacadeError(writer, liveErr)
+				return
+			}
+			fileMap = buildFileMap(liveResp.Files)
+		}
 	}
 
 	listPlugins := cachedPluginListFunc(client.Plugins)
@@ -1259,15 +1293,15 @@ func (h *Handler) getCredentialQuotaDetail(writer http.ResponseWriter, request *
 	}
 
 	ctx := request.Context()
-	snapshotMaxEventID, hasSnapshotWatermark := h.latestErrorEventID(ctx)
-	filesResp, err := client.AuthFiles(ctx)
+	authSnap, err := h.readCachedAuthFilesSnapshot(ctx, client)
 	if err != nil {
 		writeCPAFacadeError(writer, err)
 		return
 	}
+	snapshotMaxEventID, hasSnapshotWatermark := authSnap.maxErrorEventID, authSnap.hasMaxErrorEvent
 
 	var targetFile *management.AuthFile
-	for _, f := range filesResp.Files {
+	for _, f := range authSnap.files {
 		if strings.TrimSpace(f.AuthIndex) == authIndex {
 			targetFile = &f
 			break
@@ -1300,7 +1334,7 @@ func (h *Handler) getCredentialQuotaDetail(writer http.ResponseWriter, request *
 	if h.repo != nil {
 		cooldownKeys := h.modelCooldownKeyResolver(ctx, client, map[string]management.AuthFile{authIndex: *targetFile})
 		if cooldowns, err := h.repo.BatchCorrelatedCooldowns(ctx, []string{authIndex}, nowMS); err == nil {
-			h.reconcileCPACredentialCooldowns(ctx, filesResp.Files, cooldowns, time.UnixMilli(nowMS), snapshotMaxEventID, hasSnapshotWatermark)
+			h.reconcileCPACredentialCooldowns(ctx, authSnap.files, cooldowns, time.UnixMilli(nowMS), snapshotMaxEventID, hasSnapshotWatermark)
 			if cooldown, ok := cooldowns[authIndex]; ok && cooldown.IsActive {
 				normalized.ActiveCooldown = &quota.ActiveCooldown{
 					IsActive:          true,
@@ -1402,27 +1436,30 @@ func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Cli
 	loader := func(loadCtx context.Context) (quotaOverviewData, error) {
 		return h.computeQuotaOverview(loadCtx, client)
 	}
-	if h.readCaches != nil {
+	if h.readCaches != nil && client != nil {
 		var analyticsRev uint64
 		if h.repo != nil {
 			analyticsRev = h.repo.AnalyticsRevision()
 		}
-		key := h.readCacheStateKey(analyticsRev, h.readCaches.quotaGen.Load())
+		key := h.readCacheStateKey(
+			analyticsRev,
+			h.readCaches.authFilesGen.Load(),
+			h.readCaches.quotaGen.Load(),
+			h.readCaches.pluginGen.Load(),
+			client.AuthFilesCacheGen(),
+		) + "|" + client.CacheScope()
 		return h.readCaches.quotaOverview.GetOrLoad(ctx, key, h.readCacheTTL(1500*time.Millisecond), loader)
 	}
 	return loader(ctx)
 }
 
 func (h *Handler) computeQuotaOverview(ctx context.Context, client *management.Client) (quotaOverviewData, error) {
-	snapshotMaxEventID, hasSnapshotWatermark := h.latestErrorEventID(ctx)
-	var watermarkFlag uint64
-	if hasSnapshotWatermark {
-		watermarkFlag = 1
-	}
-	rawFiles, err := h.readCachedAuthFiles(ctx, client, watermarkFlag, uint64(snapshotMaxEventID))
+	authSnap, err := h.readCachedAuthFilesSnapshot(ctx, client)
 	if err != nil {
 		return quotaOverviewData{}, err
 	}
+	rawFiles := authSnap.files
+	snapshotMaxEventID, hasSnapshotWatermark := authSnap.maxErrorEventID, authSnap.hasMaxErrorEvent
 
 	authIndexes := make([]string, 0, len(rawFiles))
 	fileMap := make(map[string]management.AuthFile)

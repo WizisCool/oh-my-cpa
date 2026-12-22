@@ -98,7 +98,7 @@ func (h *Handler) startSIWCBinding(writer http.ResponseWriter, request *http.Req
 	if !ok {
 		return
 	}
-	files, err := client.AuthFiles(request.Context())
+	files, err := client.AuthFiles(management.WithFreshAuthFiles(request.Context()))
 	if err != nil {
 		writeSIWCError(writer, err)
 		return
@@ -282,7 +282,7 @@ func (h *Handler) getSIWCBindingStatus(writer http.ResponseWriter, request *http
 			session.isCompleted = true
 		}
 		// A completed mutation is never retried because its subsequent read failed.
-		files, err := client.AuthFiles(request.Context())
+		files, err := client.AuthFiles(management.WithFreshAuthFiles(request.Context()))
 		if err != nil {
 			writeJSON(writer, http.StatusOK, SIWCStatusResponseDTO{Status: "wait", Completed: true})
 			return

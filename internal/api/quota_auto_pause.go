@@ -621,7 +621,7 @@ func (h *Handler) processAutoPauseSignals(ctx context.Context, batch map[string]
 		}
 		return
 	}
-	filesResp, err := client.AuthFiles(ctx)
+	rawFiles, err := h.readCachedAuthFiles(ctx, client)
 	if err != nil {
 		if hasAutoPauseCandidate {
 			h.quotaAutoPause.retainBatchForRetry(batch, nowMS)
@@ -630,7 +630,7 @@ func (h *Handler) processAutoPauseSignals(ctx context.Context, batch map[string]
 		}
 		return
 	}
-	filesByIndex, claims := indexAuthFilesByAuthIndex(filesResp.Files)
+	filesByIndex, claims := indexAuthFilesByAuthIndex(rawFiles)
 	h.processAutoPauseSignalsWithState(ctx, batch, settings, client, filesByIndex, claims, snapshots, attempts, false)
 }
 
@@ -842,7 +842,7 @@ func safeAutoPauseLogAttrs(err error) []any {
 func shouldRollbackAfterAmbiguousCPADisable(ctx context.Context, client *management.Client, record repository.QuotaAutoPauseRecord) bool {
 	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), autoPauseAuditTimeout)
 	defer cancel()
-	filesResp, err := client.AuthFiles(probeCtx)
+	filesResp, err := client.AuthFiles(management.WithFreshAuthFiles(probeCtx))
 	if err != nil {
 		return false
 	}
@@ -1228,7 +1228,7 @@ func (h *Handler) reconcilePendingAutoPauses(ctx context.Context, current map[st
 	if err != nil {
 		return
 	}
-	listing, err := client.AuthFiles(ctx)
+	listing, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		return
 	}
