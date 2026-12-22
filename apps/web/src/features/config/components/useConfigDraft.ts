@@ -137,19 +137,12 @@ export function useConfigDraft() {
   const savedReplaceInactiveTargetsRef = React.useRef<SavedInactiveReplaceTargetEntry[]>([]);
   const payloadIssuesRef = React.useRef<PayloadValidationIssue[]>([]);
   const firstFieldErrorMessageRef = React.useRef<string | undefined>(undefined);
-  /** Guards against a second save starting before isPending propagates. */
-  const saveInFlightRef = React.useRef(false);
-  const savesStartedRef = React.useRef(0);
-
   /**
-   * watchSaves starts before a read of the stored document. The check it returns says whether a save
-   * has started since, finished or not: the document read may then predate it, and adopting it would
-   * put the old values back.
+   * Held by a save, and by a source read whose result replaces the draft. Neither starts while the
+   * other runs: a document read around a write may be older than it, and would put the old values
+   * back. It also stops a second save from starting before isPending propagates.
    */
-  const watchSaves = React.useCallback(() => {
-    const startedBefore = savesStartedRef.current;
-    return () => savesStartedRef.current !== startedBefore;
-  }, []);
+  const isDocumentHeldRef = React.useRef(false);
 
   const setActiveSection = React.useCallback((next: React.SetStateAction<ConfigSectionId>) => {
     flushPendingPayloadRef.current?.();
@@ -543,7 +536,7 @@ export function useConfigDraft() {
    * CPA already runs on the new one.
    */
   const revertField = React.useCallback((field: ConfigFieldDefinition) => {
-    if (saveInFlightRef.current) return;
+    if (isDocumentHeldRef.current) return;
     setStringMapDraft(field.id, null);
     setStringMapIssue(field.id, null);
     setPatternRulesDraft(field.id, null);
@@ -600,7 +593,10 @@ export function useConfigDraft() {
       setConflictState(null);
       if (!changes) {
         const saved = await api.updateConfigSource(yamlToSave, revision);
-        return { yaml: saved.yaml, revision: saved.revision };
+        if (saved.yaml !== undefined && saved.revision) return { yaml: saved.yaml, revision: saved.revision };
+        // The write landed but CPA could not be re-read. The next save needs the new revision, so
+        // this one asks for it once more before it lets go of the document.
+        return api.getConfigSource().catch(() => ({}));
       }
       const saved = await api.patchConfig(changes, revision);
       return { yaml: saved.safe_yaml, revision: saved.revision };
@@ -629,14 +625,6 @@ export function useConfigDraft() {
         // The write landed but CPA could not be re-read, so the stored document is
         // unknown: the sent text stands in until a reload replaces it.
         didRebase = adoptBaseline(variables.yamlToSave, '', savedDraft, hasNewerDraft);
-        if (!variables.changes) {
-          // Adopted even when another save has started: without a revision that save is refused, so this
-          // read cannot be older than what CPA stores, and it is what gives the next save its revision.
-          void api.getConfigSource().then(
-            (source) => adoptBaseline(source.yaml, source.revision, serverDocRef.current, rawYamlRef.current !== serverYamlRef.current),
-            () => undefined,
-          );
-        }
       }
       if (!hasNewerDraft || viewModeRef.current === 'source') {
         payloadIssuesRef.current = [];
@@ -760,7 +748,7 @@ export function useConfigDraft() {
   // write must use the same patch and revision even if CPA refreshes in between.
   const prepareSave = React.useCallback((): ConfigSaveReview | null => {
     flushPendingPayloadRef.current?.();
-    if (!isDirtyNow() || configQuery.isError || saveInFlightRef.current || isSaving) return null;
+    if (!isDirtyNow() || configQuery.isError || isDocumentHeldRef.current || isSaving) return null;
     const yamlToSave = rawYamlRef.current;
     const draftDoc = parseDraft(yamlToSave);
     if (!draftDoc) {
@@ -815,16 +803,15 @@ export function useConfigDraft() {
         ? t('cfg.source_save_confirm_regex_warn', { n: warningCount })
         : t('cfg.source_save_confirm_desc'),
       confirm: async () => {
-        if (saveInFlightRef.current) return;
-        saveInFlightRef.current = true;
-        savesStartedRef.current += 1;
+        if (isDocumentHeldRef.current) return;
+        isDocumentHeldRef.current = true;
         setSaveReview(null);
         try {
           await saveConfig({ yamlToSave, revision, changes });
         } catch {
           // The mutation reports validation failures and opens the conflict dialog.
         } finally {
-          saveInFlightRef.current = false;
+          isDocumentHeldRef.current = false;
         }
       },
     };
@@ -881,20 +868,21 @@ export function useConfigDraft() {
 
   /** Resolves to whether the view changed: the operator may keep their draft, or the read may fail. */
   const handleViewModeChange = async (targetMode: 'visual' | 'source'): Promise<boolean> => {
-    // A change of view lets the draft go, and a save already on its way would then come back to find
-    // the old values in its place and stage them as edits that undo it.
-    if (saveInFlightRef.current) return false;
+    if (isDocumentHeldRef.current) return false;
     // Disposition comes first: loading the other view and only then asking would
     // either discard silently or apply a stale response over a newer draft.
-    const hasSaveStarted = watchSaves();
-    if (!(await confirmDiscardDraft()) || hasSaveStarted()) return false;
+    if (!(await confirmDiscardDraft()) || isDocumentHeldRef.current) return false;
     if (targetMode === 'source') {
       // Reading the raw source no longer demands the management key again: this
       // page is already behind the authenticated session, and the backend keeps
       // the audit and no-store boundary. A failure here is a real read failure.
+      isDocumentHeldRef.current = true;
+      const draftBefore = rawYamlRef.current;
       try {
         const src = await api.getConfigSource();
-        if (hasSaveStarted()) return false;
+        // An edit made while the source loaded was not part of what the operator let go of. A refresh
+        // changes the draft as well, but leaves it equal to what CPA stores.
+        if (rawYamlRef.current !== draftBefore && rawYamlRef.current !== serverYamlRef.current) return false;
         clearPendingPayloadState();
         payloadIssuesRef.current = [];
         setPayloadIssues([]);
@@ -921,6 +909,8 @@ export function useConfigDraft() {
         const msg = describeError(err);
         toast.error(t('cfg.source_load_failed', { msg }));
         return false;
+      } finally {
+        isDocumentHeldRef.current = false;
       }
     } else {
       // Nothing is left to keep: either there was no draft, or the operator just let it go. Left in
@@ -949,15 +939,20 @@ export function useConfigDraft() {
       await configQuery.refetch();
       return;
     }
+    if (isDocumentHeldRef.current) return;
     void queryClient.invalidateQueries({ queryKey: ['management-config'] });
+    isDocumentHeldRef.current = true;
     try {
-      const hasSaveStarted = watchSaves();
+      const draftBefore = rawYamlRef.current;
       const source = await api.getConfigSource();
-      if (!hasSaveStarted()) adoptBaseline(source.yaml, source.revision, null, false);
+      // What was typed while it loaded is newer than the reload that was asked for, and stays.
+      adoptBaseline(source.yaml, source.revision, null, rawYamlRef.current !== draftBefore);
     } catch (err) {
       toast.error(t('cfg.source_load_failed', { msg: describeError(err) }));
+    } finally {
+      isDocumentHeldRef.current = false;
     }
-  }, [adoptBaseline, configQuery, queryClient, toast, t, watchSaves]);
+  }, [adoptBaseline, configQuery, queryClient, toast, t]);
 
   const reloadAfterConflict = React.useCallback(async () => {
     setConflictState(null);
