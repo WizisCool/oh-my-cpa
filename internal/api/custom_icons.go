@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/iconasset"
@@ -87,7 +88,9 @@ type UpdateCustomIconRequestDTO struct {
 // @Tags CustomIcons
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} CustomIconListResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/custom-icons [get]
@@ -101,7 +104,7 @@ func (h *Handler) listCustomIcons(writer http.ResponseWriter, request *http.Requ
 		writeCustomIconError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, CustomIconListResponseDTO{Icons: icons})
+	h.writePrivateCachedJSON(writer, request, "custom-icons", CustomIconListResponseDTO{Icons: icons})
 }
 
 // @Summary Preview a custom icon
@@ -226,6 +229,8 @@ func (h *Handler) deleteCustomIcon(writer http.ResponseWriter, request *http.Req
 // @Produce octet-stream
 // @Security CookieAuth
 // @Param id path string true "Custom icon ID"
+// @Param revision query string false "Optional icon revision for immutable private caching"
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {file} binary
 // @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
@@ -246,10 +251,17 @@ func (h *Handler) customIconContent(writer http.ResponseWriter, request *http.Re
 	tag := fmt.Sprintf(`"%s-%d"`, icon.ID, icon.Revision)
 	writer.Header().Set("Content-Type", icon.MIMEType)
 	writer.Header().Set("X-Content-Type-Options", "nosniff")
-	writer.Header().Set("Cache-Control", "private, no-cache")
+	// Revision-pinned icon URLs (`?revision=<N>`) are content-addressed and immutable;
+	// unversioned or mismatched revision requests stay revalidating so edits take effect immediately.
+	if requestedRev := strings.TrimSpace(request.URL.Query().Get("revision")); requestedRev != "" && requestedRev == strconv.FormatInt(icon.Revision, 10) {
+		writer.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		writer.Header().Set("Cache-Control", "private, no-cache")
+	}
+	ensureVaryCookie(writer.Header())
 	writer.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'none'; sandbox")
 	writer.Header().Set("ETag", tag)
-	if request.Header.Get("If-None-Match") == tag {
+	if ifNoneMatchMatches(request.Header, tag) {
 		writer.WriteHeader(http.StatusNotModified)
 		return
 	}

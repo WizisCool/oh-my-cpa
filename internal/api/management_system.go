@@ -545,7 +545,9 @@ func gatewayProviderCount(ctx context.Context, client *management.Client) *int {
 // @Tags System
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} SystemRepositoryDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Router /v1/management/system/repository [get]
 func (h *Handler) getSystemRepository(writer http.ResponseWriter, request *http.Request) {
@@ -556,7 +558,7 @@ func (h *Handler) getSystemRepository(writer http.ResponseWriter, request *http.
 			dto.StargazersCount = &count
 		}
 	}
-	writeJSON(writer, http.StatusOK, dto)
+	h.writePrivateCachedJSON(writer, request, "system-repository", dto)
 }
 
 // SystemUpdatesDTO contains the observations used by the shell's update indicators.
@@ -578,13 +580,15 @@ type SystemUpdatesDTO struct {
 // @Tags System
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} SystemUpdatesDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Router /v1/management/system/updates [get]
 func (h *Handler) getSystemUpdates(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 	ctx := request.Context()
-	writeJSON(writer, http.StatusOK, SystemUpdatesDTO{
+	h.writePrivateCachedJSON(writer, request, "system-updates", SystemUpdatesDTO{
 		PluginUpdateAvailable: h.pluginIdentities.hasPendingUpdates(),
 		OMCVersion:            h.productVersionDTO(ctx, release.ProductOMC, h.omcVersion()),
 		CPAVersion:            h.productVersionDTO(ctx, release.ProductCPA, h.observedCPAVersion(ctx)),
@@ -599,7 +603,9 @@ func (h *Handler) getSystemUpdates(writer http.ResponseWriter, request *http.Req
 // @Produce json
 // @Security CookieAuth
 // @Param product query string false "Product identifier" Enums(omc, cpa)
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} SystemReleasesDTO
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 500 {object} ErrorResponseDTO
@@ -657,7 +663,7 @@ func (h *Handler) getSystemReleases(writer http.ResponseWriter, request *http.Re
 			BodyAvailable: entry.BodyAvailable,
 		})
 	}
-	writeJSON(writer, http.StatusOK, dto)
+	h.writePrivateCachedJSON(writer, request, "system-releases", dto)
 }
 
 // postSystemCheckUpdates reads the feed when `release.CheckFloor` allows it and answers with

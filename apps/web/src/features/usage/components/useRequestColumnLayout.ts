@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { usePreference } from '../../../shared/hooks/usePreference';
+import { useLocalPreference } from '../../../shared/hooks/useLocalPreference';
 import { useTextSize } from '../../../shared/hooks/useTextSize';
 import { TEXT } from '../../../shared/theme/typography';
 import type { DropSide } from '../../../shared/types/displayOrder';
@@ -68,7 +68,7 @@ export function useRequestColumnLayout(isSelecting: boolean) {
     ready: isReady,
     loaded: isLoaded,
     set: setPrefDoc,
-  } = usePreference<UsageEventsColumnsPreferenceDoc>(
+  } = useLocalPreference<UsageEventsColumnsPreferenceDoc>(
     USAGE_EVENTS_COLUMNS_PREFERENCE,
     DEFAULT_USAGE_EVENTS_COLUMNS_DOC,
     parseUsageEventsColumnsDoc,

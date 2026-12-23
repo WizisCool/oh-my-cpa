@@ -52,6 +52,7 @@ import { MotionPreferenceSync, MotionProvider } from './shared/hooks/useReducedM
 import { useConsoleFonts } from './shared/hooks/useFonts';
 import { DEFAULT_SWR_STALE_TIME_MS } from './shared/api/queryKeys';
 import { hydrateBootstrapCache } from './shared/api/bootstrap';
+import { armAuthenticatedQueryPersistence, hydrateShellQueryCache } from './shared/api/queryPersistence';
 import { currentConsolePathname, prefetchLandingRouteData, preloadBootChunks, warmRouteIntent } from './routePreload';
 import { getTimeZone } from './shared/utils/time';
 import { useEventSource } from './shared/hooks/useEventSource';
@@ -71,9 +72,12 @@ const queryClient = new QueryClient({
 });
 
 // Synchronously seed preferences, timezone, health, plugins, updates, repository, pricing
-// attention, and identity directory from the server-embedded secret-free HTML bootstrap snapshot,
-// then kick off landing-route chunks and read-only telemetry before React mounts.
+// attention, and identity directory from the server-embedded secret-free HTML bootstrap snapshot
+// (falling back to the allowlisted shell localStorage mirror for instant frame-0 paint),
+// then kick off landing-route chunks, async IndexedDB hydration, and read-only telemetry before React mounts.
 if (hydrateBootstrapCache(queryClient)) {
+  hydrateShellQueryCache(queryClient);
+  armAuthenticatedQueryPersistence(queryClient);
   const pathname = currentConsolePathname();
   const search = typeof window !== 'undefined' ? window.location.search : '';
   preloadBootChunks(pathname);

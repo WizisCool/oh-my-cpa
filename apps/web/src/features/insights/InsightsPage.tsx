@@ -5,7 +5,7 @@ import { Select } from '@/shared/components/ui/select';
 import { api, apiErrorCode } from '../../shared/api/client';
 import { useT } from '../../shared/i18n';
 import { useTheme } from '../../shared/theme/ThemeContext';
-import { usePreference } from '../../shared/hooks/usePreference';
+import { useLocalPreference } from '../../shared/hooks/useLocalPreference';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { useViewSearchParams } from '../../shared/hooks/useViewSearchParams';
 import { useScrollAnchor } from '../../shared/hooks/useScrollAnchor';
@@ -185,7 +185,7 @@ export const InsightsPage: React.FC = () => {
   // A narrowing reshapes the panels above the row it was chosen in; the row stays under the finger.
   const anchorPress = useScrollAnchor(view);
 
-  const { value: range, ready: isRangeReady, loaded: isRangeStored, set: setRange } = usePreference<InsightsRange>(
+  const { value: range, ready: isRangeReady, loaded: isRangeStored, set: setRange } = useLocalPreference<InsightsRange>(
     INSIGHTS_RANGE_PREFERENCE, DEFAULT_INSIGHTS_RANGE, parseInsightsRange,
   );
 

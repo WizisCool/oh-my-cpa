@@ -1162,9 +1162,13 @@ describe('provider sections across pages', () => {
     const api = installOmcApi({ authFiles: files.map(entry => ({ file: entry, fields: {} })) });
     api.on('GET', '/management/quota', () => ({ quotas: [] }));
     const drawnProviders = () => screen.getAllByTestId('oauth-credential-section').map(section => section.getAttribute('data-provider'));
+    const readOAuthLocal = () => {
+      const raw = window.localStorage.getItem('omc:pref:oauth_management_view_v1');
+      return raw ? JSON.parse(raw) : undefined;
+    };
     const viewWrites = () => api.preferenceWrites().filter(write => write.key === 'oauth_management_view_v1');
 
-    // Selecting Codex saves it and a fresh bare visit restores Codex.
+    // Selecting Codex saves locally and a fresh bare visit restores Codex without server writes.
     const first = renderWithOmc(
       <RouterProvider router={createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] })} />,
     );
@@ -1172,8 +1176,8 @@ describe('provider sections across pages', () => {
       await waitFor(() => expect(drawnProviders()).toEqual(['claude', 'codex']));
       fireEvent.click(screen.getByTestId('oauth-provider-codex'));
       await waitFor(() => expect(drawnProviders()).toEqual(['codex']));
-      await waitFor(() => expect(viewWrites()).toHaveLength(1));
-      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex' });
+      expect(readOAuthLocal()).toMatchObject({ provider: 'codex' });
+      expect(viewWrites()).toHaveLength(0);
     } finally {
       first.unmount();
     }
@@ -1184,7 +1188,7 @@ describe('provider sections across pages', () => {
     try {
       await waitFor(() => expect(drawnProviders()).toEqual(['codex']));
       expect(screen.getByTestId('oauth-provider-codex').getAttribute('aria-current')).toBe('true');
-      expect(viewWrites()).toHaveLength(1);
+      expect(viewWrites()).toHaveLength(0);
     } finally {
       restored.unmount();
     }
@@ -1196,37 +1200,35 @@ describe('provider sections across pages', () => {
     try {
       await waitFor(() => expect(drawnProviders()).toEqual(['claude']));
       expect(screen.getByTestId('oauth-provider-claude').getAttribute('aria-current')).toBe('true');
-      expect(viewWrites()).toHaveLength(1);
-      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex' });
+      expect(readOAuthLocal()).toMatchObject({ provider: 'codex' });
     } finally {
       deepLink.unmount();
     }
 
-    // An unavailable saved provider falls back to "All accounts" without writing preferences.
-    api.state.preferences.oauth_management_view_v1 = { provider: 'xai', pageSize: 12, layout: 'list', status: 'all', quota: 'all', sort: 'custom' };
+    // An unavailable saved provider falls back to "All accounts" without overwriting local preferences.
+    window.localStorage.setItem('omc:pref:oauth_management_view_v1', JSON.stringify({ provider: 'xai', pageSize: 12, layout: 'list', status: 'all', quota: 'all', sort: 'custom' }));
     const fallback = renderWithOmc(
       <RouterProvider router={createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] })} />,
     );
     try {
       await waitFor(() => expect(drawnProviders()).toEqual(['claude', 'codex']));
       expect(screen.getByTestId('oauth-provider-all').getAttribute('aria-current')).toBe('true');
-      expect(viewWrites()).toHaveLength(1);
-      // Clicking "All accounts" explicitly persists "all".
+      expect(readOAuthLocal()).toMatchObject({ provider: 'xai' });
+      // Clicking "All accounts" explicitly persists "all" locally.
       fireEvent.click(screen.getByTestId('oauth-provider-all'));
-      await waitFor(() => expect(viewWrites()).toHaveLength(2));
-      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'all' });
+      await waitFor(() => expect(readOAuthLocal()).toMatchObject({ provider: 'all' }));
+      expect(viewWrites()).toHaveLength(0);
     } finally {
       fallback.unmount();
     }
   });
 
-  it('disables provider selection while preferences load and allows URL-only switching after a failed read', async () => {
+  it('keeps provider selection immediately usable even while server preferences are pending or unavailable', async () => {
     const files = [
       file('codex-main', { type: 'codex', provider: 'codex' }),
       file('claude-main', { type: 'claude', provider: 'claude' }),
     ];
     const api = installOmcApi({ authFiles: files.map(entry => ({ file: entry, fields: {} })) });
-    api.state.preferences.oauth_management_view_v1 = { provider: 'claude', pageSize: 12, layout: 'list', status: 'all', quota: 'all', sort: 'custom' };
     api.on('GET', '/management/quota', () => ({ quotas: [] }));
     const prefsRead = api.hold('GET', '/preferences');
     const view = renderWithOmc(
@@ -1236,19 +1238,14 @@ describe('provider sections across pages', () => {
     try {
       await waitFor(() => expect(drawnProviders()).toEqual(['claude', 'codex']));
       const codexTab = screen.getByTestId('oauth-provider-codex') as HTMLButtonElement;
-      expect(codexTab.disabled).toBe(true);
-      expect((screen.getByTestId('oauth-provider-all') as HTMLButtonElement).disabled).toBe(true);
-      // Clicking while preferences are still loading must not switch prematurely.
-      fireEvent.click(codexTab);
-      expect(drawnProviders()).toEqual(['claude', 'codex']);
-
-      // After a failed read, URL-only switching is re-enabled without overwriting unread preferences.
-      await act(async () => { prefsRead.release(json({ error: 'read_unavailable' }, 503)); });
-      await waitFor(() => expect(codexTab.disabled).toBe(false));
+      expect(codexTab.disabled).toBe(false);
+      expect((screen.getByTestId('oauth-provider-all') as HTMLButtonElement).disabled).toBe(false);
+      // Switching works synchronously on frame 0 without waiting for `/preferences`.
       fireEvent.click(codexTab);
       await waitFor(() => expect(drawnProviders()).toEqual(['codex']));
+      await act(async () => { prefsRead.release(json({ error: 'read_unavailable' }, 503)); });
       expect(api.preferenceWrites().filter(write => write.key === 'oauth_management_view_v1')).toHaveLength(0);
-      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'claude' });
+      expect(JSON.parse(window.localStorage.getItem('omc:pref:oauth_management_view_v1')!)).toMatchObject({ provider: 'codex' });
     } finally {
       view.unmount();
     }
@@ -1985,8 +1982,9 @@ describe('dashboard model panels and heatmap alignment states', () => {
       fireEvent.keyDown(canvas, { key: '0' });
       await waitFor(() => expect(within(stage).queryByRole('button', { name: t('dash.heatmap.reset_view') })).toBeNull());
 
-      // Preference write targeted omc_heatmap_view with "3d".
-      expect(api.requests.some((req) => req.method === 'PUT' && req.path === '/preferences/omc_heatmap_view' && req.body === '3d')).toBe(true);
+      // Heatmap view mode persists directly to browser localStorage without server PUT writes.
+      expect(window.localStorage.getItem('omc:pref:omc_heatmap_view')).toBe('"3d"');
+      expect(api.requests.some((req) => req.method === 'PUT' && req.path === '/preferences/omc_heatmap_view')).toBe(false);
 
       // Switching back to Grid unmounts the 3D canvas and restores the 2D grid.
       fireEvent.click(within(view.container).getByRole('radio', { name: t('dash.heatmap.view_grid') }));

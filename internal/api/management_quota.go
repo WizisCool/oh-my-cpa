@@ -194,7 +194,9 @@ type CredentialQuotaDetailResponseDTO struct {
 // @Tags Quota
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} quotaOverviewData
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
 // @Router /v1/management/quota [get]
@@ -210,7 +212,7 @@ func (h *Handler) getQuotaOverview(writer http.ResponseWriter, request *http.Req
 		writeCPAFacadeError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, overview)
+	h.writePrivateCachedJSON(writer, request, "management-quota", overview)
 }
 
 // quotaRefreshStreamWriteDeadline bounds one frame of a batch refresh stream.

@@ -73,6 +73,14 @@ export function parseOAuthWorkspaceLayout(raw: unknown): OAuthWorkspaceLayout | 
 export function readStoredOAuthLayout(): OAuthWorkspaceLayout | undefined {
   try {
     if (typeof window === 'undefined') return undefined;
+    const rawView = window.localStorage.getItem(`omc:pref:${OAUTH_MANAGEMENT_VIEW_PREFERENCE}`);
+    if (rawView) {
+      const parsed: unknown = JSON.parse(rawView);
+      if (parsed && typeof parsed === 'object') {
+        const fromView = parseOAuthWorkspaceLayout((parsed as Record<string, unknown>).layout);
+        if (fromView) return fromView;
+      }
+    }
     return parseOAuthWorkspaceLayout(window.localStorage.getItem(OAUTH_LAYOUT_STORAGE_KEY));
   } catch {
     return undefined;

@@ -185,7 +185,7 @@ export async function reconcilePreferenceKeys(
   runPromise = (async (): Promise<boolean> => {
     let fresh: Record<string, unknown>;
     try {
-      fresh = await api.getPreferences(PARTIAL_PREFERENCE_RECONCILE_OPT);
+      fresh = await api.getCorePreferences(PARTIAL_PREFERENCE_RECONCILE_OPT);
     } catch {
       if (reconcileGeneration.get(cache) === generation) {
         activeSet.clear();
@@ -312,7 +312,7 @@ export function usePreference<T>(
   const selectPreference = React.useCallback((preferences: Record<string, unknown>) => preferences[key], [key]);
   const { data: raw, isPending, isError, error, refetch } = useQuery({
     queryKey: ['preferences'],
-    queryFn: api.getPreferences,
+    queryFn: api.getCorePreferences,
     select: selectPreference,
     staleTime: Infinity,
     meta: { silent: true },
@@ -429,6 +429,87 @@ export function usePreference<T>(
     // resolves is safe because the flag is set by the catch that has to have run first.
     return nextPromise.then(() => ({ ok }));
   }, [key, toast, queryClient, t]);
+
+  return { value, ready: !isPending || isError, loaded, error: isError ? error : undefined, retry, set };
+}
+
+/**
+ * useKeyedPreference reads and writes a single heavy server-persisted preference
+ * (such as `playground_session` or `playground_presets`) on demand through
+ * `GET /api/v1/preferences/{key}` so it never bloats the global preferences document
+ * or HTML bootstrap snapshots for unrelated routes.
+ */
+export function useKeyedPreference<T>(
+  key: string,
+  fallback: T,
+  parse: (raw: unknown) => T | undefined,
+): Preference<T> {
+  const toast = useToast();
+  const t = useT();
+  const queryClient = useQueryClient();
+  const queryKey = React.useMemo(() => ['preference', key] as const, [key]);
+  const { data, isPending, isError, error, refetch } = useQuery({
+    queryKey,
+    queryFn: () => api.getPreference(key),
+    staleTime: Infinity,
+    meta: { silent: true },
+  });
+  const loaded = React.useMemo(() => {
+    const state = queryClient.getQueryState(queryKey);
+    return state?.status === 'success' && state.dataUpdatedAt !== UNLOADED_PREFERENCES_TIMESTAMP;
+  }, [queryClient, queryKey, data, isPending, isError]);
+  const retry = React.useCallback(() => {
+    void refetch();
+  }, [refetch]);
+
+  const raw = data?.found ? data.value : undefined;
+  const stored = React.useMemo(() => parse(raw), [key, raw, parse]);
+  const value = stored ?? fallback;
+
+  const set = React.useCallback((next: T) => {
+    if (!writeQueues.has(key)) {
+      const existing = queryClient.getQueryData<{ found: boolean; value: unknown }>(queryKey);
+      confirmedValues.set(key, { value: existing?.found ? existing.value : undefined });
+    }
+    const state = queryClient.getQueryState(queryKey);
+    const preserveUnloaded = !state?.data || state.dataUpdatedAt === UNLOADED_PREFERENCES_TIMESTAMP;
+    queryClient.setQueryData<{ found: boolean; value: unknown }>(
+      queryKey,
+      { found: true, value: next },
+      preserveUnloaded ? { updatedAt: UNLOADED_PREFERENCES_TIMESTAMP } : undefined,
+    );
+    writeSeq.set(key, (writeSeq.get(key) ?? 0) + 1);
+    const previousPromise = writeQueues.get(key) ?? Promise.resolve();
+    let ok = true;
+    const nextPromise = previousPromise
+      .catch(() => {})
+      .then(() => api.putPreference(key, next))
+      .then(() => {
+        confirmedValues.set(key, { value: next });
+      })
+      .catch((err: unknown) => {
+        ok = false;
+        toast.error(describeError(err));
+        const confirmed = confirmedValues.get(key);
+        if (writeQueues.get(key) === nextPromise && confirmed) {
+          const rollbackState = queryClient.getQueryState(queryKey);
+          const rollbackUnloaded = !rollbackState?.data || rollbackState.dataUpdatedAt === UNLOADED_PREFERENCES_TIMESTAMP;
+          queryClient.setQueryData<{ found: boolean; value: unknown }>(
+            queryKey,
+            confirmed.value === undefined ? { found: false, value: undefined } : { found: true, value: confirmed.value },
+            rollbackUnloaded ? { updatedAt: UNLOADED_PREFERENCES_TIMESTAMP } : undefined,
+          );
+        }
+      })
+      .finally(() => {
+        if (writeQueues.get(key) === nextPromise) {
+          writeQueues.delete(key);
+          confirmedValues.delete(key);
+        }
+      });
+    writeQueues.set(key, nextPromise);
+    return nextPromise.then(() => ({ ok }));
+  }, [key, queryClient, queryKey, toast, t]);
 
   return { value, ready: !isPending || isError, loaded, error: isError ? error : undefined, retry, set };
 }

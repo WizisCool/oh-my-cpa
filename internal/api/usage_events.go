@@ -958,7 +958,9 @@ func (h *Handler) downloadUsageEventRequestLog(writer http.ResponseWriter, reque
 // @Param preset query string false "Time range preset"
 // @Param from query integer false "Custom window start timestamp in Unix milliseconds"
 // @Param to query integer false "Custom window end timestamp in Unix milliseconds"
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} UsageFacetsResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
@@ -976,7 +978,7 @@ func (h *Handler) listUsageFacets(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	h.attachFacetAliases(request, &facets)
-	writeJSON(writer, http.StatusOK, UsageFacetsResponseDTO{Window: window, Facets: facets})
+	h.writePrivateCachedJSON(writer, request, "usage-facets", UsageFacetsResponseDTO{Window: window, Facets: facets})
 }
 
 // attachFacetAliases labels the caller-key facet options with their names.

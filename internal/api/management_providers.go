@@ -419,7 +419,9 @@ type ManagementProviderListResponseDTO struct {
 // @Security CookieAuth
 // @Param include_keys query boolean false "Include raw API keys (audited fail-closed; refused in demo)"
 // @Param connection query boolean false "List one API connection per CPA configuration group"
+// @Param If-None-Match header string false "ETag from a previous response (applies when include_keys is false)"
 // @Success 200 {object} ManagementProviderListResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 500 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
@@ -478,11 +480,17 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 	}
 	setStateVersionHeader(writer, version)
 	setProviderLayoutRevisionHeader(writer, layoutRev)
-	writeJSON(writer, http.StatusOK, ManagementProviderListResponseDTO{
+	responseDTO := ManagementProviderListResponseDTO{
 		Providers: items,
 		Total:     len(items),
 		Version:   version,
-	})
+	}
+	// Revealed plaintext provider keys remain strictly no-store; sanitized lists support private ETag revalidation.
+	if includeKeys {
+		writeJSON(writer, http.StatusOK, responseDTO)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "management-providers", responseDTO)
 }
 
 func isConnectionRequest(request *http.Request) bool {

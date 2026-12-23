@@ -13,9 +13,10 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/web"
 )
 
-// spaBootstrapTimeout bounds how long HTML rendering waits for fast cached/local
-// bootstrap data so an unreachable or slow CPA never delays the initial document.
-const spaBootstrapTimeout = 180 * time.Millisecond
+// spaBootstrapTimeout bounds how long HTML rendering waits for fast local SQLite
+// and in-memory bootstrap data. CPA-backed snapshots are peeked strictly from already-warm
+// server read caches (zero upstream network blocking) so cold gateways never delay TTFB.
+const spaBootstrapTimeout = 60 * time.Millisecond
 
 type bootManifest struct {
 	AppLayout []string            `json:"appLayout"`
@@ -116,12 +117,12 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 		mu.Unlock()
 	}
 
-	// 1. Preferences + TimeZone (local SQLite, <1ms)
+	// 1. Slim preferences + TimeZone (local SQLite, <1ms; excludes heavy playground blobs)
 	if h.repo != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			dto, layoutRev, err := h.loadPreferencesSnapshot(ctx)
+			dto, layoutRev, err := h.loadPreferencesSnapshotExcluding(ctx, heavyPreferenceKeys...)
 			if err == nil {
 				commit(func() {
 					payload.Preferences = &dto
@@ -175,79 +176,75 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 		}()
 	}
 
-	// 4. Healthz + Plugins in parallel (bounded fast probe / singleflight cached snapshot)
+	// 4. Peek warm in-memory read caches for Health, Plugins, IdentityDirectory, and landing
+	// route fleet snapshots without issuing any blocking CPA network I/O on the HTML path.
+	// Run inside the shared waitgroup so spaBootstrapTimeout bounds every local lookup too.
 	var (
 		healthResult  HealthzResponseDTO
 		pluginsResult *PluginListResponseDTO
 	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		healthDTO, _ := h.computeHealthz(ctx)
-		// Omit deadline-expired probes so a slow CPA or database is fetched
-		// normally by the client rather than seeded as degraded.
-		if ctx.Err() != nil {
-			return
-		}
-		commit(func() {
-			healthResult = healthDTO
-			payload.Health = &healthDTO
-		})
-	}()
-	go func() {
-		defer wg.Done()
-		if pluginsDTO, err := h.loadPluginsSnapshot(ctx); err == nil {
-			commit(func() {
-				pluginsResult = &pluginsDTO
-			})
-		}
-	}()
-
-	// 5. Identity directory (strictly secret-free; singleflight cached snapshot)
-	if h.repo != nil {
+	if h.readCaches != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			var (
-				resp IdentityDirectoryResponse
-				err  error
-			)
-			if h.readCaches != nil {
-				metaRev := h.repo.AnalyticsMetaRevision()
-				key := h.readCacheStateKey(metaRev, h.readCaches.authFilesGen.Load(), h.readCaches.prefGen.Load(), h.readCaches.pluginGen.Load())
-				resp, err = h.readCaches.identityDir.GetOrLoad(ctx, key, h.readCacheTTL(2*time.Second), h.computeIdentityDirectory)
-			} else {
-				resp, err = h.computeIdentityDirectory(ctx)
-			}
-			if err == nil {
+			if pluginsDTO, ok := h.readCaches.plugins.Peek(h.readCacheStateKey(h.readCaches.pluginGen.Load())); ok {
+				pluginsCopy := pluginsDTO
 				commit(func() {
-					payload.IdentityDirectory = &resp
+					pluginsResult = &pluginsCopy
 				})
 			}
+			if h.repo == nil {
+				return
+			}
+			metaRev := h.repo.AnalyticsMetaRevision()
+			dirKey := h.readCacheStateKey(metaRev, h.readCaches.authFilesGen.Load(), h.readCaches.prefGen.Load(), h.readCaches.pluginGen.Load())
+			if dirDTO, ok := h.readCaches.identityDir.Peek(dirKey); ok {
+				dirCopy := dirDTO
+				commit(func() {
+					payload.IdentityDirectory = &dirCopy
+				})
+			}
+			instance, instErr := h.repo.GetInstance(ctx, defaultInstanceID())
+			if instErr != nil {
+				return
+			}
+			client, clientErr := h.clientForInstance(ctx, instance)
+			if clientErr != nil || client == nil {
+				return
+			}
+			if probe, ok := h.readCaches.healthz.Peek(client.CacheScope()); ok {
+				dbStatus := "ok"
+				status := "ok"
+				if !probe.connected {
+					status = "degraded"
+				}
+				healthDTO := HealthzResponseDTO{
+					Status:           status,
+					Version:          h.cfg.Version,
+					DatabaseStatus:   dbStatus,
+					CPAConnected:     probe.connected,
+					CPAManagementAPI: probe.managementAPI,
+				}
+				commit(func() {
+					healthResult = healthDTO
+					payload.Health = &healthDTO
+				})
+			}
+			if routePath == "/dashboard" || routePath == "/oauth-management" {
+				quotaKey := h.readCacheStateKey(
+					h.readCaches.authFilesGen.Load(),
+					h.readCaches.quotaGen.Load(),
+					h.readCaches.pluginGen.Load(),
+					client.AuthFilesCacheGen(),
+				) + "|" + client.CacheScope()
+				if quotaDTO, ok := h.readCaches.quotaOverview.Peek(quotaKey); ok {
+					quotaCopy := quotaDTO
+					commit(func() {
+						payload.Quota = &quotaCopy
+					})
+				}
+			}
 		}()
-	}
-
-	// 6. Landing-route secret-free fleet snapshots (Dashboard & OAuth Management)
-	if routePath == "/dashboard" || routePath == "/oauth-management" {
-		if client, err := h.capabilityClient(ctx); err == nil && client != nil {
-			wg.Add(2)
-			go func() {
-				defer wg.Done()
-				if filesDTO, _, err := h.loadManagementAuthFiles(ctx, client, "", ""); err == nil {
-					commit(func() {
-						payload.AuthFiles = &filesDTO
-					})
-				}
-			}()
-			go func() {
-				defer wg.Done()
-				if quotaDTO, err := h.buildQuotaOverview(ctx, client); err == nil {
-					commit(func() {
-						payload.Quota = &quotaDTO
-					})
-				}
-			}()
-		}
 	}
 
 	// Honor spaBootstrapTimeout strictly even if an un-cancellable worker (such as a mutex-held

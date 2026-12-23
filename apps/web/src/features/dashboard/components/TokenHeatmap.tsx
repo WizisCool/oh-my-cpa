@@ -5,7 +5,7 @@ import { Segmented } from '@/shared/components/ui/segmented';
 import { TooltipContent, TooltipReadout, TooltipRoot } from '@/shared/components/ui/tooltip';
 import { RightOutlined } from '../../../shared/components/icons';
 import { ApiError } from '../../../shared/api/client';
-import { usePreference } from '../../../shared/hooks/usePreference';
+import { useLocalPreference } from '../../../shared/hooks/useLocalPreference';
 import { useIsRouteActive } from '../../../shared/performance/routeContract';
 import { sharedResizeObserverHub } from '../../../shared/performance/resizeObserverHub';
 import { useSwrQuery } from '../../../shared/performance/swrContract';
@@ -422,7 +422,7 @@ export const TokenHeatmap: React.FC = React.memo(function TokenHeatmap() {
   const timezone = useTimeZone();
   const isRouteActive = useIsRouteActive();
   const parseView = React.useRef(parseHeatmapView).current;
-  const viewPref = usePreference<HeatmapView>(HEATMAP_VIEW_PREFERENCE, DEFAULT_HEATMAP_VIEW, parseView);
+  const viewPref = useLocalPreference<HeatmapView>(HEATMAP_VIEW_PREFERENCE, DEFAULT_HEATMAP_VIEW, parseView);
   const view = viewPref.value;
   // Never mount the lazy 3D surface until its chunk has resolved so a failed import keeps Grid live.
   const [viewPhase, setViewPhase] = React.useState<HeatmapViewPhase>(

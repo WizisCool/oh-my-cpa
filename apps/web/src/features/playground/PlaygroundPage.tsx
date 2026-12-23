@@ -25,7 +25,7 @@ import { exportFileName } from '../agent/conversation/export';
 import { PRICING_QUERY_KEYS } from '../pricing/components/pricingQueries';
 import { useConversationExport } from '../../shared/components/workspace/useConversationExport';
 import { saveBlob } from '../../shared/utils/download';
-import { usePreference } from '../../shared/hooks/usePreference';
+import { useKeyedPreference } from '../../shared/hooks/usePreference';
 import { useIsRouteActive, useIsRoutePollingActive } from '../../shared/performance/routeContract';
 import { NARROW_VIEWPORT_QUERY } from '../../shared/hooks/useIsNarrowViewport';
 import { useI18n } from '../../shared/i18n';
@@ -106,8 +106,8 @@ export const PlaygroundPage: React.FC = () => {
   const defaultUserAgent = playgroundUserAgent(getAppConfig().version);
 
   const isRouteActive = useIsRouteActive();
-  const sessionPref = usePreference<PlaygroundSession>(PLAYGROUND_SESSION_PREFERENCE, DEFAULT_PLAYGROUND_SESSION, parsePlaygroundSession);
-  const presetsPref = usePreference<PlaygroundPreset[]>(PLAYGROUND_PRESETS_PREFERENCE, DEFAULT_PLAYGROUND_PRESETS, parsePlaygroundPresets);
+  const sessionPref = useKeyedPreference<PlaygroundSession>(PLAYGROUND_SESSION_PREFERENCE, DEFAULT_PLAYGROUND_SESSION, parsePlaygroundSession);
+  const presetsPref = useKeyedPreference<PlaygroundPreset[]>(PLAYGROUND_PRESETS_PREFERENCE, DEFAULT_PLAYGROUND_PRESETS, parsePlaygroundPresets);
   const [target, setTarget] = React.useState<PlaygroundTarget>(() => (
     sessionPref.ready && sessionPref.value.endpoint
       ? { ...NO_TARGET, endpoint: sessionPref.value.endpoint }

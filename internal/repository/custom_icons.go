@@ -272,7 +272,11 @@ func (r *Repository) DeleteCustomIconChecked(ctx context.Context, id string, exp
 	if count == 0 {
 		return ErrCustomIconMissing
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.bumpPreferenceRevision()
+	return nil
 }
 func validateCustomIconReferences(ctx context.Context, tx *sql.Tx, raw string) error {
 	references, err := customIconReferences(raw)

@@ -698,16 +698,17 @@ try {
         `docs=${dashboardDocRequests} navs=${mainFrameNavigations} sameOrigin=${originAfterRetry === originBefore}`,
       );
 
-      const gridPrefWrite = page.waitForResponse(
-        (response) => response.request().method() === 'PUT' && response.url().includes('/preferences/omc_heatmap_view') && response.ok(),
-        { timeout: 15_000 },
-      );
       await page.locator('.heatmap-view-toggle').getByRole('radio', { name: /^(网格|Grid)$/ }).click();
-      await gridPrefWrite;
       await heatmapGrid.waitFor({ state: 'visible', timeout: 15_000 });
       await checkEventually(
-        'switching back from recovered 3D heatmap unmounts the 3D stage',
-        () => page.locator('[data-testid="heatmap-3d-stage"]').count().then((count) => count === 0),
+        'switching back from recovered 3D heatmap persists locally and unmounts the 3D stage',
+        async () => {
+          const [stageCount, storedView] = await Promise.all([
+            page.locator('[data-testid="heatmap-3d-stage"]').count(),
+            page.evaluate(() => window.localStorage.getItem('omc:pref:omc_heatmap_view')),
+          ]);
+          return stageCount === 0 && storedView === '"grid"';
+        },
       );
     } finally {
       allowInjectedHeatmap503 = false;

@@ -124,7 +124,9 @@ type InstallGoogleFontRequestDTO struct {
 // @Tags Fonts
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} FontListResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/fonts [get]
@@ -138,8 +140,7 @@ func (h *Handler) listFonts(writer http.ResponseWriter, request *http.Request) {
 		writeFontError(writer, err)
 		return
 	}
-	writer.Header().Set("Cache-Control", "no-store")
-	writeJSON(writer, http.StatusOK, FontListResponseDTO{Fonts: projectFontDTOs(fonts)})
+	h.writePrivateCachedJSON(writer, request, "fonts", FontListResponseDTO{Fonts: projectFontDTOs(fonts)})
 }
 
 func (h *Handler) googleFonts() (*fontasset.GoogleInstaller, error) {

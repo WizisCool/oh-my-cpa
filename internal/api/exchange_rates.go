@@ -55,7 +55,9 @@ func projectExchangeRates(snapshot exchangerate.Snapshot) exchangeRatesDTO {
 // @Tags ExchangeRates
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} exchangeRatesDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/exchange-rates [get]
@@ -72,7 +74,7 @@ func (h *Handler) listExchangeRates(writer http.ResponseWriter, request *http.Re
 		writeInternalError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, projectExchangeRates(snapshot))
+	h.writePrivateCachedJSON(writer, request, "exchange-rates", projectExchangeRates(snapshot))
 }
 
 // @Summary Refresh display currency exchange rates

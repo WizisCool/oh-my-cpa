@@ -114,7 +114,25 @@ const BUILT_IN_ROUTES: Route[] = [
     },
   },
   { method: 'GET', path: '/api/healthz', handler: (_request, state) => state.health },
-  { method: 'GET', path: '/preferences', handler: (_request, state) => ({ preferences: state.preferences, time_zone: { server_timezone: state.serverTimezone } }) },
+  {
+    method: 'GET', path: '/preferences', handler: (request, state) => {
+      const preferences = { ...state.preferences };
+      const rawExclude = request.query.get('exclude');
+      if (rawExclude) {
+        for (const key of rawExclude.split(',').map((item) => item.trim()).filter(Boolean)) {
+          delete preferences[key];
+        }
+      }
+      return { preferences, time_zone: { server_timezone: state.serverTimezone } };
+    },
+  },
+  {
+    method: 'GET', path: /^\/preferences\/[^/]+$/, handler: (request, state) => {
+      const key = lastSegment(request.path);
+      const found = Object.prototype.hasOwnProperty.call(state.preferences, key);
+      return found ? { key, found: true, value: state.preferences[key] } : { key, found: false };
+    },
+  },
   {
     method: 'PUT', path: /^\/preferences\/[^/]+$/, handler: (request, state) => {
       const key = lastSegment(request.path);

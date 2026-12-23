@@ -11,7 +11,7 @@ const selectServerTimeZone = (preferences: Record<string, unknown>) => preferenc
 
 export function useTimeZoneSetting() {
   const preference = usePreference<string>('omc_timezone', '', parseTimeZone);
-  const { data } = useQuery({ queryKey: ['preferences'], queryFn: api.getPreferences, select: selectServerTimeZone, staleTime: Infinity, meta: { silent: true } });
+  const { data } = useQuery({ queryKey: ['preferences'], queryFn: api.getCorePreferences, select: selectServerTimeZone, staleTime: Infinity, meta: { silent: true } });
   const server = parseTimeZone(data) || 'UTC';
   return { ...preference, server };
 }

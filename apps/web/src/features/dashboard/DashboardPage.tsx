@@ -21,6 +21,7 @@ import { DEFAULT_SWR_STALE_TIME_MS } from '../../shared/api/queryKeys';
 import { useT } from '../../shared/i18n';
 import { PRICING_QUERY_KEYS } from '../pricing/components/pricingQueries';
 import { usePreference } from '../../shared/hooks/usePreference';
+import { useLocalPreference } from '../../shared/hooks/useLocalPreference';
 import { useLiveRevision } from '../../shared/hooks/useLiveRevision';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { type ChartTone } from '../../shared/charts/chartTheme';
@@ -221,12 +222,12 @@ export const DashboardPage: React.FC = () => {
   const { currency } = useDisplayCurrency();
   const formatTrendCost = React.useCallback((value: number) => formatCurrency(value, currency), [currency]);
 
-  const { value: range, ready: rangeReady, loaded: isRangeStored, set: applyRange } = usePreference<DashboardRange>(
+  const { value: range, ready: rangeReady, loaded: isRangeStored, set: applyRange } = useLocalPreference<DashboardRange>(
     DASHBOARD_RANGE_PREFERENCE,
     DEFAULT_DASHBOARD_RANGE,
     parseDashboardRange,
   );
-  const { value: showComparisonBadge, loaded: isComparisonStored, set: setShowComparisonBadge } = usePreference<boolean>(
+  const { value: showComparisonBadge, loaded: isComparisonStored, set: setShowComparisonBadge } = useLocalPreference<boolean>(
     DASHBOARD_COMPARISON_PREFERENCE,
     DEFAULT_DASHBOARD_COMPARISON,
     parseDashboardComparisonPreference,

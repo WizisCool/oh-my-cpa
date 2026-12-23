@@ -52,7 +52,7 @@ function ModelMarkWithPreferences(props: ModelMarkProps) {
   // Reads the shared preference document the console already holds; it never refetches on its own.
   const { data: modelIcons } = useQuery({
     queryKey: QUERY_KEYS.preferences,
-    queryFn: api.getPreferences,
+    queryFn: api.getCorePreferences,
     select: selectModelIcons,
     staleTime: Infinity,
     meta: { silent: true },

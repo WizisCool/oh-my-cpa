@@ -26,7 +26,7 @@ import { QUERY_KEYS } from '../../../shared/api/queryKeys';
 import { useT } from '../../../shared/i18n';
 import { useLogTail } from '../../../shared/hooks/useLogTail';
 import { useIsRouteActive, useIsRoutePollingActive } from '../../../shared/performance/routeContract';
-import { usePreference } from '../../../shared/hooks/usePreference';
+import { useLocalPreference } from '../../../shared/hooks/useLocalPreference';
 import { useIsPhoneViewport } from '../../../shared/hooks/useIsPhoneViewport';
 import { PhoneRow } from '../../../shared/components/common/PhoneRow';
 import { RefreshButton } from '../../../shared/components/common/RefreshButton';
@@ -243,7 +243,7 @@ export const CpaLogPanel: React.FC = () => {
   useTimeZone();
   const t = useT();
   const toast = useToast();
-  const { value: filters, ready: filtersReady, set: setFilters } = usePreference<LogFilters>(
+  const { value: filters, ready: filtersReady, set: setFilters } = useLocalPreference<LogFilters>(
     LOG_FILTERS_PREFERENCE,
     DEFAULT_LOG_FILTERS,
     parseLogFilters,

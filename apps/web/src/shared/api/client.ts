@@ -746,15 +746,24 @@ export const api = {
   },
 
   /**
+   * Heavy workspace documents loaded on demand via `api.getPreference(key)` instead of
+   * riding inside hot `/preferences` fetches and HTML bootstrap payloads.
+   */
+  async getCorePreferences(context?: unknown): Promise<Record<string, unknown>> {
+    return api.getPreferences(context, ['playground_session', 'playground_presets']);
+  },
+
+  /**
    * Stored console preferences, keyed by name. Server-side on purpose: a
    * reload, a service restart and a container rebuild all wipe browser state,
    * and the operator's working window should survive all three.
    */
-  async getPreferences(context?: unknown): Promise<Record<string, unknown>> {
+  async getPreferences(context?: unknown, exclude?: readonly string[]): Promise<Record<string, unknown>> {
     const isPartialReconcile = Boolean(
       context && typeof context === 'object' && PARTIAL_PREFERENCE_RECONCILE in context,
     );
-    const response = await requestResponse('/preferences', { method: 'GET' });
+    const query = exclude && exclude.length > 0 ? `?exclude=${encodeURIComponent(exclude.join(','))}` : '';
+    const response = await requestResponse(`/preferences${query}`, { method: 'GET' });
     const rev = response.headers.get(PROVIDER_LAYOUT_REVISION_HEADER)?.trim() || undefined;
     const data = await response.json() as { preferences?: Record<string, unknown>; time_zone?: { server_timezone: string } };
     const result: Record<string, unknown> = {
@@ -766,6 +775,17 @@ export const api = {
       recordProviderLayoutRevision('all', rev);
     }
     return result;
+  },
+
+  /** Reads a single allowlisted preference document on demand (e.g. heavy Playground state). */
+  async getPreference(key: string): Promise<{ found: boolean; value: unknown }> {
+    const response = await requestResponse(`/preferences/${encodeURIComponent(key)}`, { method: 'GET' });
+    const rev = response.headers.get(PROVIDER_LAYOUT_REVISION_HEADER)?.trim() || undefined;
+    if (rev && POSITIONAL_PROVIDER_OVERLAY_KEYS.has(key)) {
+      knownProviderLayoutRevisions.set(key, rev);
+    }
+    const data = await response.json() as { found?: boolean; value?: unknown };
+    return { found: Boolean(data.found), value: data.found ? data.value : undefined };
   },
 
   /**

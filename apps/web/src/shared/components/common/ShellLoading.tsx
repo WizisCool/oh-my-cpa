@@ -21,6 +21,7 @@ import {
   type NavGroupSpec,
 } from '../../types/sidebarNav';
 import { consoleRouteRegistry, currentConsolePathname } from '../../../routePreload';
+import { readLocalPreferenceValue } from '../../hooks/useLocalPreference';
 import { BrandArtwork } from './BrandArtwork';
 import { AuthorizeCardSkeleton, RouteSkeleton } from './PageLoading';
 import { Placeholder } from './Placeholder';
@@ -64,11 +65,15 @@ function resolveSelectedNavItem(
 }
 
 function readCachedFoldedGroups(queryClient: React.ContextType<typeof QueryClientContext>): ReadonlySet<string> {
+  const local = readLocalPreferenceValue(NAV_FOLDED_PREFERENCE, parseFoldedNavGroups);
+  if (local !== undefined) return new Set(local);
   const stored = queryClient?.getQueryData<Record<string, unknown>>(['preferences'])?.[NAV_FOLDED_PREFERENCE];
   return new Set(parseFoldedNavGroups(stored) ?? DEFAULT_FOLDED_NAV);
 }
 
 function readCachedSiderWidth(queryClient: React.ContextType<typeof QueryClientContext>): number {
+  const local = readLocalPreferenceValue(SIDER_WIDTH_PREFERENCE, parseSiderWidth);
+  if (local !== undefined) return local;
   const stored = parseSiderWidth(queryClient?.getQueryData<Record<string, unknown>>(['preferences'])?.[SIDER_WIDTH_PREFERENCE]);
   if (stored !== undefined) return stored;
   // A shell that has already drawn in this page left its width on the document.
@@ -77,6 +82,8 @@ function readCachedSiderWidth(queryClient: React.ContextType<typeof QueryClientC
 }
 
 function readCachedCollapsedState(queryClient: React.ContextType<typeof QueryClientContext>): boolean {
+  const local = readLocalPreferenceValue('omc_sidebar_collapsed', (raw) => (typeof raw === 'boolean' ? raw : undefined));
+  if (local !== undefined) return local;
   const stored = queryClient?.getQueryData<Record<string, unknown>>(['preferences'])?.omc_sidebar_collapsed;
   if (typeof stored === 'boolean') return stored;
   if (typeof document !== 'undefined') {

@@ -54,14 +54,16 @@ Facade responses are handwritten allowlists. Default credential reads return
 masks and keyed-HMAC identities. Authenticated non-demo console HTML responses
 (`Cache-Control: no-store`, skipped in demo mode) may embed a bounded initial
 bootstrap snapshot limited strictly to those same handwritten allowlisted `/api`
-DTOs (preferences, health, plugins, updates, repository metadata, pricing
-attention, identity directory, and landing-route auth-file/quota projections).
+DTOs (core server preferences excluding heavy Playground blobs, updates,
+repository metadata, pricing attention, and already-warm server read-cache
+snapshots for health, plugins, identity directory, and landing-route quota).
 Dedicated editing/reveal/export paths can expose
 only their intended credential material after the required audit succeeds; their
 caches must not answer ordinary masked reads. Never echo a submitted secret.
 Management keys, OAuth tokens and TLS private keys remain outside ordinary responses,
-logs and preferences. At-rest secret encryption and identity HMACs depend on the
-operator's master key; losing or casually replacing it is not a reset procedure.
+logs, preferences and browser SWR caches. At-rest secret encryption and identity
+HMACs depend on the operator's master key; losing or casually replacing it is not
+a reset procedure.
 
 Audit admission is fail-closed. If recording the required attempt fails, do not
 execute the sensitive action. If recording a credential-read outcome fails, withhold
@@ -296,14 +298,32 @@ restarts.
 `model-square` serves the last provenance sweep less the connections `StateCoordinator` already
 holds as disabled; it peeks that memory only when loaded, so page reads never trigger a cold
 configuration load. For authenticated non-demo HTML navigations, the SPA handler
-(`internal/api/spa_bootstrap.go`) embeds a strictly secret-free bootstrap snapshot
-(`window.__OMCPA_BOOTSTRAP__`, consumed and deleted once before React mounts) alongside
+(`internal/api/spa_bootstrap.go`) embeds a strictly secret-free, local-only bootstrap snapshot
+(`window.__OMCPA_BOOTSTRAP__`, consumed and deleted once before React mounts; CPA-backed slices
+are peeked strictly from already-warm `readCaches` with zero upstream network blocking) alongside
 per-route `<link rel="modulepreload">` hints from `dist/assets/boot-manifest.json`; plaintext
-keys, OAuth tokens, and credential editors never enter bootstrap payloads, read caches, or the
-browser's `content-visibility: hidden` route slot pool (`HOT_ACTIVITY_ROUTES`), which freezes
+keys, OAuth tokens, and credential editors never enter bootstrap payloads, read caches, the
+browser's default-deny allowlist SWR persistence layer (`apps/web/src/shared/api/queryPersistence.ts`,
+namespaced by `(basePath, version)` and wiped on sign-out or `401`), or the
+`content-visibility: hidden` route slot pool (`HOT_ACTIVITY_ROUTES`), which freezes
 React Router's `UNSAFE_DataRouterStateContext`, `UNSAFE_LocationContext`, and
 `UNSAFE_RouteContext` on inactive slots so hidden views perform zero re-renders during
 intra-session navigation.
+
+UI preferences are partitioned by ownership: deployment-wide policies and CPA-linked positional
+or entity overlays live in SQLite `ui_preferences` (with large Playground documents loaded on
+demand through `GET /api/v1/preferences/{key}` and omitted from HTML bootstrap and core
+preference lists), whereas pure browser/device viewport geometry and transient workspace filters
+persist directly in `localStorage` (`omc:pref:*`, adopting any legacy SQLite value once without
+writing back).
+
+HTTP caching is strictly tiered (`internal/api/http_cache.go`, `internal/api/analytics_cache.go`,
+`internal/api/pwa.go`, `internal/api/custom_icons.go`): authentication, writes, streaming,
+degraded responses, plugin-host proxies, raw configuration/credential downloads, and
+`include_keys=true` reveals remain strictly `Cache-Control: no-store`; strictly secret-free
+allowlist-projected read endpoints emit `Cache-Control: private, no-cache`, `Vary: Cookie`, and
+a principal-bound strong `ETag` supporting `304 Not Modified`; content-addressed build assets,
+font faces, and revision-pinned custom icons emit `immutable`.
 
 [Quota auto-pause](../features/quota.md#auto-pause) evaluates account-level quota
 headers from committed usage events. Traffic without usable headers can trigger a

@@ -152,9 +152,9 @@ export async function runRequestListAcceptance({ appURL, page, check }) {
   await page.keyboard.press('Escape');
   await drawer.waitFor({ state: 'hidden', timeout: 5_000 });
 
-  // ---- column visibility & SQLite reload persistence ----
-  // Exercise real Chromium container queries (`@container reqstream`) and SQLite
-  // preference persistence across full page reload.
+  // ---- column visibility & browser-local reload persistence ----
+  // Exercise real Chromium container queries (`@container reqstream`) and localStorage
+  // preference persistence across full page reload without server write round trips.
   const columnsTrigger = page.getByTestId('request-columns-trigger');
   await columnsTrigger.waitFor({ state: 'visible', timeout: 10_000 });
   await columnsTrigger.click();
@@ -162,12 +162,7 @@ export async function runRequestListAcceptance({ appURL, page, check }) {
   await columnsPopover.waitFor({ state: 'visible', timeout: 5_000 });
 
   for (const colId of ['time', 'provider', 'model']) {
-    const save = page.waitForResponse(
-      (res) => res.request().method() === 'PUT' && res.url().includes('/api/v1/preferences/usage_events_columns') && res.ok(),
-      { timeout: 10_000 },
-    );
     await columnsPopover.locator(`[data-column-row="${colId}"] [data-slot="checkbox"]`).click();
-    await save;
   }
   const visibility = await page.evaluate(() => {
     const row = document.querySelector('.request-row');
@@ -193,7 +188,7 @@ export async function runRequestListAcceptance({ appURL, page, check }) {
     JSON.stringify(visibility),
   );
 
-  // Reload and verify the column choices persisted in SQLite, then restore defaults for later checks.
+  // Reload and verify the column choices persisted locally, then restore defaults for later checks.
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.locator('.request-row').first().waitFor({ state: 'visible', timeout: 15_000 });
   const reloadedAttr = await page.locator('.request-stream').getAttribute('data-hidden-columns');
@@ -203,13 +198,8 @@ export async function runRequestListAcceptance({ appURL, page, check }) {
     `data-hidden-columns="${reloadedAttr}"`,
   );
 
-  // Restore all columns so the database returns to clean defaults.
+  // Restore all columns so local storage returns to clean defaults.
   await page.getByTestId('request-columns-trigger').click();
-  const restoreSave = page.waitForResponse(
-    (res) => res.request().method() === 'PUT' && res.url().includes('/api/v1/preferences/usage_events_columns') && res.ok(),
-    { timeout: 10_000 },
-  );
   await page.getByTestId('request-columns-show-all').click();
-  await restoreSave;
   await page.keyboard.press('Escape');
 }

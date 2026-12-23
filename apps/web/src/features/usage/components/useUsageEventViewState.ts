@@ -2,7 +2,7 @@ import React from 'react';
 
 import { useViewSearchParams, type ViewChangeOptions } from '../../../shared/hooks/useViewSearchParams';
 
-import { usePreference } from '../../../shared/hooks/usePreference';
+import { useLocalPreference } from '../../../shared/hooks/useLocalPreference';
 import {
   activeFilterCount,
   hasExplicitEventQuery,
@@ -57,7 +57,7 @@ export function useUsageEventViewState() {
   const latestParamsRef = React.useRef(params);
   const query = React.useMemo(() => readEventQuery(new URLSearchParams(signature)), [signature]);
 
-  const { value: viewPref, ready: prefReady, set: setViewPref } = usePreference<UsageEventsViewPreference>(
+  const { value: viewPref, ready: prefReady, set: setViewPref } = useLocalPreference<UsageEventsViewPreference>(
     USAGE_EVENTS_VIEW_PREFERENCE,
     DEFAULT_USAGE_EVENTS_VIEW,
     parseUsageEventsView,

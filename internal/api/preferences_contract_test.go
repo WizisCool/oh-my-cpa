@@ -89,9 +89,19 @@ func TestPreferencesSharedWireContract(t *testing.T) {
 			if response.Header.Get("Content-Type") != "application/json; charset=utf-8" {
 				t.Fatalf("unexpected content type %q", response.Header.Get("Content-Type"))
 			}
-			// Authentication returns before the preference handler's cache policy.
-			if entry.Authenticated && response.Header.Get("Cache-Control") != "no-store" {
-				t.Fatal("preference response must remain non-cacheable")
+			// Authenticated preference reads use principal-bound private ETag revalidation;
+			// writes and error responses remain strictly non-cacheable (no-store).
+			if entry.Authenticated {
+				if entry.Method == http.MethodGet && entry.Status == http.StatusOK {
+					if cc := response.Header.Get("Cache-Control"); cc != "private, no-cache" {
+						t.Fatalf("preference GET Cache-Control = %q, want private, no-cache", cc)
+					}
+					if response.Header.Get("ETag") == "" {
+						t.Fatal("preference GET must emit a strong ETag")
+					}
+				} else if cc := response.Header.Get("Cache-Control"); cc != "no-store" {
+					t.Fatalf("preference %s (%d) Cache-Control = %q, want no-store", entry.Method, entry.Status, cc)
+				}
 			}
 			var actualValue, expectedValue any
 			if json.Unmarshal(actual, &actualValue) != nil || json.Unmarshal(entry.Response, &expectedValue) != nil || !reflect.DeepEqual(actualValue, expectedValue) {

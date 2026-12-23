@@ -160,7 +160,7 @@ export const UsageEventsPage: React.FC = () => {
   // individual TanStack QueryObserver subscriptions while scrolling.
   const { data: modelIconsData } = useQuery({
     queryKey: QUERY_KEYS.preferences,
-    queryFn: api.getPreferences,
+    queryFn: api.getCorePreferences,
     select: selectModelIcons,
     staleTime: Infinity,
     meta: { silent: true },

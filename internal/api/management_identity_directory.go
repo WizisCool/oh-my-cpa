@@ -720,7 +720,9 @@ func (h *Handler) snapshotPluginsBeforeDelete(ctx context.Context, client *manag
 // @Tags Providers
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} IdentityDirectoryResponse
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Router /v1/management/identity-directory [get]
 func (h *Handler) getIdentityDirectory(writer http.ResponseWriter, request *http.Request) {
@@ -733,12 +735,12 @@ func (h *Handler) getIdentityDirectory(writer http.ResponseWriter, request *http
 		}
 		key := h.readCacheStateKey(metaRev, h.readCaches.authFilesGen.Load(), h.readCaches.prefGen.Load(), h.readCaches.pluginGen.Load())
 		if resp, err := h.readCaches.identityDir.GetOrLoad(ctx, key, h.readCacheTTL(2*time.Second), h.computeIdentityDirectory); err == nil {
-			writeJSON(writer, http.StatusOK, resp)
+			h.writePrivateCachedJSON(writer, request, "identity-directory", resp)
 			return
 		}
 	}
 	resp, _ := h.computeIdentityDirectory(ctx)
-	writeJSON(writer, http.StatusOK, resp)
+	h.writePrivateCachedJSON(writer, request, "identity-directory", resp)
 }
 
 func (h *Handler) computeIdentityDirectory(ctx context.Context) (IdentityDirectoryResponse, error) {
