@@ -632,7 +632,16 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
     }
 
     if (request.method === 'GET' && path === '/credentials') {
-      json(response, 200, { files: authFiles });
+      const nameFilter = (url.searchParams.get('name') || '').trim();
+      const indexFilter = (url.searchParams.get('auth_index') || '').trim();
+      let files = authFiles;
+      if (nameFilter || indexFilter) {
+        files = authFiles.filter((file) => (
+          (!nameFilter || file.name === nameFilter)
+          && (!indexFilter || file.auth_index === indexFilter)
+        ));
+      }
+      json(response, 200, { files });
       return;
     }
     if (request.method === 'GET' && path === '/credentials/models') {
@@ -763,7 +772,17 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       return;
     }
     if (request.method === 'GET' && url.pathname === '/v8/management/config') {
-      json(response, 200, configDoc, { ETag: computeConfigETag(rawConfigYaml), 'Cache-Control': 'no-store' });
+      // Match real CPA v8.1.7+ ConfigV8 JSON reads, which inject runtime auth_index
+      // into api-keys groups while leaving stored YAML untouched.
+      const view = structuredClone(configDoc);
+      const apiKeys = {};
+      for (const family of Object.keys(providerLists)) {
+        const groups = v8GroupsForFamily(family);
+        if (groups.length > 0) apiKeys[family] = groups;
+      }
+      if (Object.keys(apiKeys).length > 0) view['api-keys'] = apiKeys;
+      else delete view['api-keys'];
+      json(response, 200, view, { ETag: computeConfigETag(rawConfigYaml), 'Cache-Control': 'no-store' });
       return;
     }
     if (request.method === 'GET' && url.pathname === '/v8/management/config.yaml') {
@@ -931,7 +950,34 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
             return;
           }
           normalizeCodexBehavior(document);
-          configDoc = { ...document, 'config-version': 8 };
+          const nextConfigDoc = { ...document, 'config-version': 8 };
+          const rawApiKeys = isPlainObject(nextConfigDoc['api-keys']) ? nextConfigDoc['api-keys'] : {};
+          const preparedFamilies = new Map();
+          for (const family of Object.keys(providerLists)) {
+            const rawGroups = Array.isArray(rawApiKeys[family]) ? rawApiKeys[family] : [];
+            const prevFlat = providerLists[family].get();
+            if (rawGroups.length > 0) {
+              preparedFamilies.set(family, {
+                groups: rawGroups.map((group) => {
+                  if (!isPlainObject(group)) throw new Error(`invalid ${family} group`);
+                  return stripAuthIndexesFromGroup(group);
+                }),
+                flat: flattenGroups(family, rawGroups, prevFlat),
+              });
+            } else {
+              preparedFamilies.set(family, null);
+            }
+          }
+          configDoc = nextConfigDoc;
+          for (const [family, prepared] of preparedFamilies.entries()) {
+            if (prepared) {
+              storedProviderGroups.set(family, prepared.groups);
+              providerLists[family].set(prepared.flat);
+            } else {
+              storedProviderGroups.delete(family);
+              providerLists[family].set([]);
+            }
+          }
           nextRawYaml = bodyText;
         } else if (request.method === 'PATCH' && configPath.length === 0) {
           const patch = JSON.parse(bodyText || '{}');

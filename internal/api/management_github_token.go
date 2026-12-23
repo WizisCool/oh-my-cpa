@@ -13,6 +13,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/release"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 	"gopkg.in/yaml.v3"
 )
 
@@ -94,6 +95,18 @@ func (h *Handler) getGitHubToken(writer http.ResponseWriter, request *http.Reque
 	client, ok := h.managementClientOrError(writer, request)
 	if !ok {
 		return
+	}
+	if h.stateCoord != nil {
+		if env, coordErr := statecoord.ProjectTyped(request.Context(), h.stateCoord, func(state projectedConfigState, _ uint64) (GitHubTokenStatusDTO, error) {
+			if state.IsBaselineUnknown || state.Revision == "" {
+				return GitHubTokenStatusDTO{}, errStateSliceUnavailable
+			}
+			return projectGitHubTokenStatus(state.RawGitHubToken, state.Revision), nil
+		}); coordErr == nil {
+			setStateVersionHeader(writer, env.Version)
+			writeJSON(writer, http.StatusOK, env.Data)
+			return
+		}
 	}
 	rawYAML, err := client.ConfigYAML(request.Context())
 	if err != nil {

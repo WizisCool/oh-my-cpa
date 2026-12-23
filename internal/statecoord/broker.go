@@ -5,6 +5,7 @@ package statecoord
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"time"
 )
@@ -17,6 +18,11 @@ const (
 	// subscriberBufferSize absorbs short bursts per SSE client without blocking
 	// publishers on slow network readers.
 	subscriberBufferSize = 16
+
+	// brokerHistoryLimit retains recent version->scopes commits so reconnecting
+	// browser tabs can invalidate only the scopes that changed while hidden
+	// instead of invalidating every query cache across the console.
+	brokerHistoryLimit = 64
 )
 
 // Event types emitted on the state coordination SSE stream.
@@ -36,13 +42,20 @@ var (
 // Event is a serialized state notification broadcast to connected consoles.
 // Data must contain only sanitized, secret-free projections.
 type Event struct {
-	Type        string   `json:"type"`
-	Version     uint64   `json:"version"`
-	Scopes      []string `json:"scopes,omitempty"`
-	Code        string   `json:"code,omitempty"`
-	Error       string   `json:"error,omitempty"`
-	Data        any      `json:"data,omitempty"`
-	TimestampMS int64    `json:"timestamp_ms"`
+	Type         string   `json:"type"`
+	Version      uint64   `json:"version"`
+	Scopes       []string `json:"scopes,omitempty"`
+	MissedScopes []string `json:"missed_scopes,omitempty"`
+	Code         string   `json:"code,omitempty"`
+	Error        string   `json:"error,omitempty"`
+	Data         any      `json:"data,omitempty"`
+	TimestampMS  int64    `json:"timestamp_ms"`
+}
+
+type brokerHistoryEntry struct {
+	version uint64
+	scopes  []string
+	isFull  bool
 }
 
 // Broker fans out state events to active SSE subscribers without blocking writers.
@@ -51,6 +64,7 @@ type Broker struct {
 	mu          sync.Mutex
 	subscribers map[uint64]chan Event
 	nextID      uint64
+	history     []brokerHistoryEntry
 	done        chan struct{}
 	isClosed    bool
 }
@@ -106,6 +120,20 @@ func (b *Broker) Publish(evt Event) {
 		return
 	}
 
+	if evt.Version > 0 && (evt.Type == EventStateSync || evt.Type == EventSyncError) {
+		entry := brokerHistoryEntry{
+			version: evt.Version,
+			scopes:  slices.Clone(evt.Scopes),
+			isFull:  len(evt.Scopes) == 0 || evt.Type == EventSyncError,
+		}
+		if len(b.history) >= brokerHistoryLimit {
+			copy(b.history, b.history[1:])
+			b.history[len(b.history)-1] = entry
+		} else {
+			b.history = append(b.history, entry)
+		}
+	}
+
 	for _, ch := range b.subscribers {
 		select {
 		case ch <- evt:
@@ -121,6 +149,56 @@ func (b *Broker) Publish(evt Event) {
 			}
 		}
 	}
+}
+
+// ScopesSince returns the deduplicated sorted union of scopes committed after
+// sinceVersion up through currentVersion when the broker's bounded history
+// covers the full range without a gap or sync_error. Returns (nil, false) when
+// callers should fall back to full invalidation.
+func (b *Broker) ScopesSince(sinceVersion, currentVersion uint64) ([]string, bool) {
+	if sinceVersion == 0 || sinceVersion > currentVersion {
+		return nil, false
+	}
+	if sinceVersion == currentVersion {
+		return []string{}, true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.history) == 0 {
+		return nil, false
+	}
+	// If our ring buffer evicted entries after sinceVersion, we cannot prove
+	// which scopes were missed.
+	if b.history[0].version > sinceVersion+1 {
+		return nil, false
+	}
+	scopeSet := make(map[string]struct{})
+	coveredLatest := false
+	for _, entry := range b.history {
+		if entry.version <= sinceVersion || entry.version > currentVersion {
+			continue
+		}
+		if entry.isFull {
+			return nil, false
+		}
+		for _, scope := range entry.scopes {
+			if scope != "" {
+				scopeSet[scope] = struct{}{}
+			}
+		}
+		if entry.version == currentVersion {
+			coveredLatest = true
+		}
+	}
+	if !coveredLatest {
+		return nil, false
+	}
+	out := make([]string, 0, len(scopeSet))
+	for scope := range scopeSet {
+		out = append(out, scope)
+	}
+	slices.Sort(out)
+	return out, true
 }
 
 // SubscriberCount reports the current number of connected SSE streams.

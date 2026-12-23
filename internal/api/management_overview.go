@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
 const (
@@ -153,22 +154,44 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 		defer opCancel()
 		res := response
 		var (
-			rawConfig  map[string]any
-			configMeta management.ResponseMeta
-			configErr  error
-			authFiles  management.AuthFilesResponse
-			authMeta   management.ResponseMeta
-			authErr    error
-			usage      management.APIKeyUsageResponse
-			usageMeta  management.ResponseMeta
-			usageErr   error
+			rawConfig          map[string]any
+			configMeta         management.ResponseMeta
+			configErr          error
+			projectedKeyCounts bool
+			projectedMgmtKeys  int
+			projectedProvKeys  int
+			authFiles          management.AuthFilesResponse
+			authMeta           management.ResponseMeta
+			authErr            error
+			usage              management.APIKeyUsageResponse
+			usageMeta          management.ResponseMeta
+			usageErr           error
 		)
+		if h.stateCoord != nil {
+			if env, coordErr := statecoord.ProjectTyped(opCtx, h.stateCoord, func(state projectedConfigState, _ uint64) ([2]int, error) {
+				if state.IsBaselineUnknown {
+					return [2]int{}, errStateSliceUnavailable
+				}
+				mgmtCount := state.ManagementKeyCount
+				if len(state.ClientKeys) > 0 || mgmtCount == 0 {
+					mgmtCount = len(state.ClientKeys)
+				}
+				return [2]int{mgmtCount, state.ProviderKeyCount}, nil
+			}); coordErr == nil {
+				projectedKeyCounts = true
+				projectedMgmtKeys = env.Data[0]
+				projectedProvKeys = env.Data[1]
+			}
+		}
 		var group sync.WaitGroup
-		group.Add(3)
-		go func() {
-			defer group.Done()
-			rawConfig, configMeta, configErr = client.ConfigView(opCtx)
-		}()
+		if !projectedKeyCounts {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				rawConfig, configMeta, configErr = client.ConfigView(opCtx)
+			}()
+		}
+		group.Add(2)
 		go func() {
 			defer group.Done()
 			snap, err := h.readCachedAuthFilesSnapshot(opCtx, client)
@@ -185,17 +208,28 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 		}()
 		group.Wait()
 
-		configOK := configErr == nil
 		authOK := authErr == nil
 		usageOK := usageErr == nil
+		// A cached coordinator projection supplies counts without an extra
+		// ConfigView call, but must not report CPA as connected when neither
+		// live upstream endpoint responded.
+		configOK := (projectedKeyCounts && (authOK || usageOK)) || (!projectedKeyCounts && configErr == nil)
 		successfulEndpoints := 0
 		if configOK {
 			successfulEndpoints++
-			managementKeys, providerKeys := countConfiguredKeys(rawConfig)
-			res.Counts.ManagementKeys = intPointer(managementKeys)
-			res.Counts.ProviderKeys = intPointer(providerKeys)
+			if projectedKeyCounts {
+				res.Counts.ManagementKeys = intPointer(projectedMgmtKeys)
+				res.Counts.ProviderKeys = intPointer(projectedProvKeys)
+			} else {
+				managementKeys, providerKeys := countConfiguredKeys(rawConfig)
+				res.Counts.ManagementKeys = intPointer(managementKeys)
+				res.Counts.ProviderKeys = intPointer(providerKeys)
+			}
 			// The management API does not provide a reliable global model count.
 			// Keep this null instead of inferring one from aliases or credentials.
+		} else if projectedKeyCounts {
+			res.Counts.ManagementKeys = intPointer(projectedMgmtKeys)
+			res.Counts.ProviderKeys = intPointer(projectedProvKeys)
 		}
 		if authOK {
 			successfulEndpoints++
@@ -206,7 +240,7 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 			successfulEndpoints++
 		}
 
-		if !configOK {
+		if !projectedKeyCounts && !configOK {
 			res.PartialErrors = append(res.PartialErrors, overviewError("config", configErr))
 		}
 		if !authOK {
@@ -216,12 +250,15 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 			res.PartialErrors = append(res.PartialErrors, overviewError("api-key-usage", usageErr))
 		}
 
+		obsVersion, obsBuildDate, _ := client.ObservedGatewayMeta()
 		if metaValue := safeVersionHeader(configMeta.Header); metaValue != "" {
 			res.CPAVersion = metaValue
 		} else if metaValue := safeVersionHeader(authMeta.Header); metaValue != "" {
 			res.CPAVersion = metaValue
 		} else if metaValue := safeVersionHeader(usageMeta.Header); metaValue != "" {
 			res.CPAVersion = metaValue
+		} else if obsVersion != "" {
+			res.CPAVersion = obsVersion
 		}
 		if metaValue := safeBuildDateHeader(configMeta.Header); metaValue != "" {
 			res.CPABuildDate = metaValue
@@ -229,6 +266,8 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 			res.CPABuildDate = metaValue
 		} else if metaValue := safeBuildDateHeader(usageMeta.Header); metaValue != "" {
 			res.CPABuildDate = metaValue
+		} else if obsBuildDate != "" {
+			res.CPABuildDate = obsBuildDate
 		}
 
 		if successfulEndpoints == 0 {

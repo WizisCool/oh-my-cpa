@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
 // management_logs.go is the session-protected facade over CPA's log endpoints.
@@ -161,6 +162,21 @@ func (h *Handler) managementLogsStatus(writer http.ResponseWriter, request *http
 	client, ok := h.managementClientOrError(writer, request)
 	if !ok {
 		return
+	}
+	if h.stateCoord != nil {
+		if env, coordErr := statecoord.ProjectTyped(request.Context(), h.stateCoord, func(state projectedConfigState, _ uint64) (ManagementLogsStatusDTO, error) {
+			if state.IsBaselineUnknown {
+				return ManagementLogsStatusDTO{}, errStateSliceUnavailable
+			}
+			return ManagementLogsStatusDTO{
+				LoggingToFile: state.Scalars.LoggingToFile,
+				RequestLog:    state.Scalars.RequestLog,
+			}, nil
+		}); coordErr == nil {
+			setStateVersionHeader(writer, env.Version)
+			writeJSON(writer, http.StatusOK, env.Data)
+			return
+		}
 	}
 	scalars, err := client.ConfigScalars(request.Context())
 	if err != nil {

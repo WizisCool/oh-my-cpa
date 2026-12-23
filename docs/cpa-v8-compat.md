@@ -14,9 +14,9 @@ to its v8 contract (minimum CPA **v8.1.29**):
 | Retired `/v0/management` read | v8 replacement | Notes |
 | --- | --- | --- |
 | `GET /v0/management/config.yaml` | `GET /v8/management/config.yaml?raw=true` | Added in CPA v8.1.29; returns untouched on-disk YAML bytes with strong `ETag` (`If-Match`-compatible), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `X-CPA-SERVER-ID` for legacy layout detection and encrypted pre-write backups. |
-| `GET /v0/management/config` | `GET /v8/management/config/config-version` (`If-None-Match`) / `GET /v8/management/config.yaml` | CPA saves the configuration file and triggers hot reload asynchronously without exposing a separate applied-config revision on `/v8/management`; `StateCoordinator` reconciles via v8 config ETag / YAML revision checks with a bounded 30-second post-change reload-catchup deadline (staying open until one successful post-deadline v8 credential/API-key identity check confirms no drift on `304`) plus a low-frequency 2-minute periodic steady-state runtime identity recheck, and the credential model cache applies a 30-second post-write no-cache grace window (`configWriteReloadGrace`) after strong ETag transitions to reduce the risk of caching pre-reload `/credentials/models` responses under the new ETag (a pre-reload request completing after the 30-second window can still be cached for the regular 30–45 minute TTL). |
+| `GET /v0/management/config` | `GET /v8/management/config` / `GET /v8/management/config/config-version` (`If-None-Match`) / `GET /v8/management/config.yaml` | When `/v8/management/config` returns an authoritative v8 document (`"config-version": 8` with a strong SHA-256 `ETag`), OMC decomposes all 7 `api-keys.*` families, `openai-compatibility`, and all 3 `oauth.*` rule maps from that single `ConfigV8` read instead of issuing separate subpath requests (partial gateways fall back to subpath reads). `StateCoordinator` reconciles via v8 config ETag / YAML revision checks with a bounded 30-second post-change reload-catchup deadline and 2-minute periodic runtime identity recheck; when CPA's live RESP `SUBSCRIBE usage` stream confirms `{"support_refresh":true}`, scheduled idle polling relaxes to a 60-second safety net while CPA's real-time `{"refresh":true}` frames trigger immediate reconciliation and close the 30-second post-write credential-model reload grace (`configWriteReloadGrace`) as soon as `refreshAuthState` finishes. |
 | `GET /v0/management/debug` | `GET /v8/management/config/config-version` | Probed directly with no `/v0/management` fallback: `404`/`405`/`501` reports `cpa_management_disabled`; `2xx` bodies other than integer `8` report `cpa_v8_required`; transient/401/5xx errors remain undecided. |
-| `GET /v0/management/<family>-api-key`, `GET /v0/management/openai-compatibility` | `GET /v8/management/config/api-keys/<family>` | Since CPA v8.1.7, v8 JSON reads inject `auth_index` directly on each key (and on keyless `openai-compatibility` groups); OMC strips `auth_index` before writing groups back. |
+| `GET /v0/management/<family>-api-key`, `GET /v0/management/openai-compatibility` | `GET /v8/management/config` (single-GET decomposition) / `GET /v8/management/config/api-keys/<family>` | Since CPA v8.1.7, v8 JSON reads inject `auth_index` directly on each key (and on keyless `openai-compatibility` groups); OMC decomposes all families from a single authoritative root `/v8/management/config` response whenever available (falling back to per-family subpaths otherwise) and strips `auth_index` before writing groups back. |
 | Plugin routes `/v0/management/<plugin>/*` & resources `/v0/resource/plugins/<id>/*` | Exempted by CPA | Preserved exclusively inside OMC's trusted Plugin Host boundary (`internal/cpa/management/client_plugin_host.go`, `internal/api/management_plugin_host.go`). |
 
 ## Discover capabilities, not version guesses
@@ -140,33 +140,55 @@ synchronous persistence pass `X-OMC-Sync: 1`); structural saves and Agent writes
 pending batches first so revisions and readbacks never observe unpersisted drift.
 
 External file edits and writes through other management clients are reconciled outside
-the write gate by periodically probing CPA's stored-file strong `ETag` via the lightweight
-`/v8/management/config/config-version` endpoint (using `If-None-Match`). Because CPA saves
-configuration changes and applies hot reloads asynchronously without exposing a separate
-applied-config revision on `/v8/management`, `StateCoordinator` reconciles via v8 config ETag
-and YAML revision checks and keeps a bounded 30-second reload-catchup deadline after startup
-or any ETag or revision change during which unchanged `304` ticks still re-check v8 credential
-and API-key slices to adopt asynchronously updated `auth_index` values; grace closes only after
-one successful post-deadline identity check against the same coordinator baseline generation
-confirms no further drift, after which steady-state ticks return to zero-overhead `304`
-short-circuiting with a low-frequency 2-minute periodic runtime identity recheck so hot reloads
-finishing beyond 30 seconds still converge automatically. The credential model cache likewise defers caching
-`/credentials/models` results for a 30-second grace window (`configWriteReloadGrace`) after a
-strong ETag write or transition to reduce the risk of pre-reload model membership sticking
-under the new ETag; a pre-reload request that finishes after the 30-second window expires can
-still be cached under the new ETag for the regular 30–45 minute TTL. Automatic fallback to a
-single `GET /v8/management/config.yaml` revision check per tick occurs when the baseline lacks a
-strong `ETag`, a `200` probe omits or weakens its strong `ETag` (or a `304` response carries a
-weak or mismatched `ETag`—when OMC already holds a strong baseline `ETag`, a conditional `304`
-without an `ETag` header is treated as reliable and does not fall back to YAML), the gateway
-answers a conditional probe with `404`, `405` or `501`, or it returns a non-`200`/`304` `2xx` or
-non-`8` probe response; other HTTP errors—including an intermediary proxy rejecting
-`If-None-Match` with `412`—propagate as refresh errors rather than falling back to YAML reads,
-and operators behind such proxies can manually disable conditional probing by setting
-`OMCPA_STATE_CONDITIONAL_REFRESH=false`. A changed baseline replaces the
-full in-memory projection before connected consoles are notified; failed reads retain the
-last successful baseline and are retried. Pending batches validate their baseline before
-their first write, and a stale batch reports a conflict and reloads upstream state.
+the write gate by combining CPA's real-time RESP `SUBSCRIBE usage` push signals with
+lightweight conditional probes on `/v8/management/config/config-version` (`If-None-Match`).
+When the RESP subscription is live and CPA has confirmed `{"support_refresh":true}`, CPA
+broadcasts `{"refresh":true}` strictly after completing `reloadClients`/`refreshAuthState`
+or auth-file mutations; OMC wakes `StateCoordinator` immediately, closes the 30-second
+post-write credential-model reload grace window (`NotifyCPAReloadCompleted`), invalidates
+affected credential read caches, relaxes scheduled idle `config-version` probes to a
+60-second defensive safety net, and backs off empty pull-queue backfill sweeps progressively.
+When push refresh is inactive (for example `usage.mode = pull` or `off`), `StateCoordinator`
+reconciles on its 5-second interval via conditional `config-version` probes and keeps a
+bounded 30-second reload-catchup deadline after startup or any ETag or revision change
+during which unchanged `304` ticks still re-check runtime credential and API-key identity
+(using two parallel calls — `GET /v8/management/config` + `GET /v8/management/credentials` —
+when `/config` is authoritative) and reuse the fetched snapshot directly when drift is
+detected; grace closes only after one successful post-deadline identity check against the
+same coordinator baseline generation confirms no further drift, after which steady-state
+ticks return to zero-overhead `304` short-circuiting with a low-frequency 2-minute periodic
+runtime identity recheck so hot reloads finishing beyond 30 seconds still converge
+automatically. The credential model cache likewise defers caching `/credentials/models`
+results for up to 30 seconds (`configWriteReloadGrace`) after a strong ETag write or
+transition unless closed earlier by CPA's `{"refresh":true}` confirmation. Automatic
+fallback to a single `GET /v8/management/config.yaml` revision check per tick occurs when
+the baseline lacks a strong `ETag`, a `200` probe omits or weakens its strong `ETag` (or a
+`304` response carries a weak or mismatched `ETag`—when OMC already holds a strong baseline
+`ETag`, a conditional `304` without an `ETag` header is treated as reliable and does not
+fall back to YAML), the gateway answers a conditional probe with `404`, `405` or `501`, or
+it returns a non-`200`/`304` `2xx` or non-`8` probe response; other HTTP errors—including an
+intermediary proxy rejecting `If-None-Match` with `412`—propagate as refresh errors rather
+than falling back to YAML reads, and operators behind such proxies can manually disable
+conditional probing by setting `OMCPA_STATE_CONDITIONAL_REFRESH=false`. A changed baseline
+replaces the full in-memory projection before connected consoles are notified; failed reads
+retain the last successful baseline and are retried. Pending write-behind batches and
+synchronous config saves verify their baseline before writing: when the warm baseline proved
+that `?raw=true` matches `/config.yaml`'s strong SHA-256 `ETag`, conflict checking runs
+directly on the mandatory pre-write `StoredConfigYAML` (`?raw=true`) backup read via
+`WithExpectedStoredETag`, avoiding an extra pre-write `GET /config.yaml` round trip; older
+or partial baselines fall back to a live `ConfigYAML` revision check.
+
+OMC's CPA management and inference HTTP transports negotiate `Accept-Encoding: zstd, gzip`
+with pooled decoders (`internal/cpa/management/transport_compress.go`,
+`internal/cpa/gateway/client.go`) so CPA v8.1.36+'s native zstd compression cuts JSON wire
+traffic automatically without touching streaming responses or `Range` reads. Targeted
+credential lookups and field-patch verifications pass CPA's native
+`GET /v8/management/credentials?name=...&auth_index=...` server-side filter so large fleets
+transfer only the targeted credential instead of the entire credential list, and every
+authenticated 2xx `/v8/management/*` response passively harvests `X-CPA-SERVER-ID`,
+`X-CPA-Version`, and `X-CPA-Build-Date` headers so `system` and `ranking` reads avoid
+redundant `GET /v8/management/server/server-id` round trips once any authenticated call has
+completed.
 
 The visual editor exposes shared Claude header and OAuth login scope settings through
 the [configuration schema](../apps/web/src/shared/types/configSchema.ts) and the existing change-set

@@ -188,6 +188,25 @@ export async function reconcileStateSyncEvent(
       tracker.lastVersion = incomingVersion;
     }
     if (missedUpdates) {
+      // When the server's version ring buffer covered the disconnect gap,
+      // reconcile strictly the scopes that actually changed instead of
+      // invalidating every console query prefix on every tab switch.
+      if (event.missed_scopes !== undefined) {
+        if (event.missed_scopes.length === 0) {
+          return;
+        }
+        const shouldReconcileIcons =
+          event.missed_scopes.includes('management-identity-directory') ||
+          event.missed_scopes.includes('management-providers');
+        const keys = resolveQueryKeysForScopes(event.missed_scopes);
+        await Promise.all([
+          ...keys.map((queryKey) => invalidateQueriesSilently(queryClient, { queryKey })),
+          ...(shouldReconcileIcons
+            ? [reconcilePreferenceKeys(queryClient, IDENTITY_ICON_PREFERENCE_KEYS)]
+            : []),
+        ]);
+        return;
+      }
       const keys = resolveQueryKeysForScopes([]);
       await Promise.all([
         ...keys.map((queryKey) => invalidateQueriesSilently(queryClient, { queryKey })),

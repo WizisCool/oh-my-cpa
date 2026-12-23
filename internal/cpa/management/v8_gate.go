@@ -169,16 +169,19 @@ func isV8ProbeRequest(ctx context.Context) bool {
 // probeManagementStatus sends the /v8/management probe, which is the only
 // request that bypasses the gate it decides.
 func (c *Client) probeManagementStatus(ctx context.Context) (ManagementAPIStatus, error) {
+	readSeq := c.configReadSeq()
 	request, err := c.newRequest(withV8ProbeRequest(ctx), http.MethodGet, MANAGEMENT_V8_PROBE_ENDPOINT, nil, "")
 	if err != nil {
 		return ManagementAPIUnknown, err
 	}
-	data, _, err := c.sendBytes(request, 4*1024)
+	data, meta, err := c.sendBytes(request, 4*1024)
 	if err == nil {
 		// The value is checked, not just the status: a proxy or catch-all route that
 		// answers 2xx to any path must not be mistaken for the v8 tree.
 		var version int
 		if json.Unmarshal(bytes.TrimSpace(data), &version) == nil && version == 8 {
+			c.observeConfigETagIfSeq(meta.Header.Get("ETag"), readSeq)
+			c.markStrongConfigViewETag(meta.Header.Get("ETag"))
 			return ManagementAPIV8, nil
 		}
 		return ManagementAPIUnsupported, nil

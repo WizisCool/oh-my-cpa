@@ -17,6 +17,33 @@ import (
 	"time"
 )
 
+// AuthFilesBySelector fetches live credential entries matching name and/or
+// authIndex using CPA v8's native server-side query filters (?name=...&auth_index=...).
+// Always bypasses the full-list in-flight coalescer so targeted checks remain
+// strictly live; callers should still match locally for backwards compatibility
+// with gateways or test stubs that ignore query parameters.
+func (c *Client) AuthFilesBySelector(ctx context.Context, name, authIndex string) (AuthFilesResponse, error) {
+	if c == nil {
+		return AuthFilesResponse{}, errors.New("CPA client is not initialized")
+	}
+	params := url.Values{}
+	if trimmed := strings.TrimSpace(name); trimmed != "" {
+		params.Set("name", trimmed)
+	}
+	if trimmed := strings.TrimSpace(authIndex); trimmed != "" {
+		params.Set("auth_index", trimmed)
+	}
+	endpoint := "/credentials"
+	if encoded := params.Encode(); encoded != "" {
+		endpoint += "?" + encoded
+	}
+	var response AuthFilesResponse
+	if _, err := c.DoJSONWithMeta(ctx, http.MethodGet, endpoint, &response); err != nil {
+		return AuthFilesResponse{}, safeCredentialError(err)
+	}
+	return response, nil
+}
+
 func (c *Client) AuthFiles(ctx context.Context) (AuthFilesResponse, error) {
 	response, _, err := c.AuthFilesWithMeta(ctx)
 	return response, err

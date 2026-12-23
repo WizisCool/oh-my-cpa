@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/configyaml"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/outbound"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
 type outboundProxyDTO struct {
@@ -73,6 +75,20 @@ func cpaProxyRemoved(view map[string]any) bool {
 // @Failure 502 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/management/outbound-proxy [get]
+func cpaProxyMatchesString(settings repository.OutboundProxySettings, actualProxy string) bool {
+	if settings.Mode == outbound.ModeEnvironment {
+		return true
+	}
+	expectedProxy := ""
+	switch settings.Mode {
+	case outbound.ModeDirect:
+		expectedProxy = "direct"
+	case outbound.ModeProxy:
+		expectedProxy = settings.URL
+	}
+	return strings.TrimSpace(actualProxy) == expectedProxy
+}
+
 func (h *Handler) getOutboundProxy(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 	store := repository.OutboundProxyStore{Repo: h.repo, Cipher: h.cipher}
@@ -85,21 +101,57 @@ func (h *Handler) getOutboundProxy(writer http.ResponseWriter, request *http.Req
 	if !ok {
 		return
 	}
-	yaml, err := client.ConfigYAML(request.Context())
-	if err != nil {
-		writeCPAFacadeError(writer, err)
-		return
+	if h.stateCoord != nil {
+		if env, coordErr := statecoord.ProjectTyped(request.Context(), h.stateCoord, func(state projectedConfigState, _ uint64) (outboundProxyDTO, error) {
+			if state.IsBaselineUnknown || state.Revision == "" {
+				return outboundProxyDTO{}, errStateSliceUnavailable
+			}
+			inSync := true
+			if revision > 0 {
+				inSync = cpaProxyMatchesString(settings, state.RawProxyURL)
+			}
+			return projectOutboundProxy(settings, revision, state.Revision, inSync), nil
+		}); coordErr == nil {
+			setStateVersionHeader(writer, env.Version)
+			writeJSON(writer, http.StatusOK, env.Data)
+			return
+		}
+	}
+	var (
+		yamlDoc string
+		yamlErr error
+		view    map[string]any
+		viewErr error
+	)
+	if revision > 0 {
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			yamlDoc, yamlErr = client.ConfigYAML(request.Context())
+		})
+		wg.Go(func() {
+			view, _, viewErr = client.ConfigView(request.Context())
+		})
+		wg.Wait()
+		if yamlErr != nil {
+			writeCPAFacadeError(writer, yamlErr)
+			return
+		}
+		if viewErr != nil {
+			writeCPAFacadeError(writer, viewErr)
+			return
+		}
+	} else {
+		yamlDoc, yamlErr = client.ConfigYAML(request.Context())
+		if yamlErr != nil {
+			writeCPAFacadeError(writer, yamlErr)
+			return
+		}
 	}
 	inSync := true
 	if revision > 0 {
-		view, _, err := client.ConfigView(request.Context())
-		if err != nil {
-			writeCPAFacadeError(writer, err)
-			return
-		}
 		inSync = cpaProxyMatches(settings, view)
 	}
-	writeJSON(writer, http.StatusOK, projectOutboundProxy(settings, revision, configyaml.ComputeRevision(yaml), inSync))
+	writeJSON(writer, http.StatusOK, projectOutboundProxy(settings, revision, configyaml.ComputeRevision(yamlDoc), inSync))
 }
 
 type outboundProxyInput struct {

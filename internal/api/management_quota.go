@@ -13,6 +13,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/warmup"
 )
 
@@ -55,7 +56,22 @@ func projectModelCooldowns(records []repository.ActiveCooldownRecord) []quota.Ac
 
 // oauthGlobalAliasRules is the provider-wide OAuth model alias document every catalog build
 // needs: the warmup task model list and each quota read ask for the same rules.
+// Prefers StateCoordinator's in-memory projection (0 CPA requests) when ready.
 func (h *Handler) oauthGlobalAliasRules(ctx context.Context, client *management.Client) map[string][]management.OAuthModelAlias {
+	if h != nil && h.stateCoord != nil {
+		if env, ready, err := statecoord.PeekTyped(h.stateCoord, func(state projectedConfigState, _ uint64) (map[string][]management.OAuthModelAlias, error) {
+			if state.IsBaselineUnknown || state.OAuthAliasesUnavailable {
+				return nil, errStateSliceUnavailable
+			}
+			out := make(map[string][]management.OAuthModelAlias, len(state.OAuthAliases))
+			for provider, list := range state.OAuthAliases {
+				out[provider] = managementOAuthModelAliasesToCPA(list)
+			}
+			return out, nil
+		}); err == nil && ready {
+			return env.Data
+		}
+	}
 	if client == nil {
 		return nil
 	}
@@ -605,7 +621,9 @@ func (h *Handler) refreshCredentialQuota(writer http.ResponseWriter, request *ht
 		targetIndexes = targetIndexes[:10]
 	}
 
-	listPlugins := cachedPluginListFunc(client.Plugins)
+	listPlugins := cachedPluginListFunc(func(callCtx context.Context) ([]management.PluginItem, error) {
+		return h.readCachedRawPlugins(callCtx, client)
+	})
 	routesByIndex := make(map[string]quota.PluginQuotaRoute, len(targetIndexes))
 	for _, targetIndex := range targetIndexes {
 		cleanIdx := strings.TrimSpace(targetIndex)
@@ -1358,7 +1376,7 @@ func (h *Handler) getCredentialQuotaDetail(writer http.ResponseWriter, request *
 	if !normalized.Disabled && normalized.Provider == "claude" {
 		normalized.ResetGrantsError = h.quotaReadGates.claudeResetGrantsErrorForFile(*targetFile)
 	}
-	quota.RestorePluginQuotaAvailability(*targetFile, normalized.Windows, quotaSnapshotPlugins(ctx, client))
+	quota.RestorePluginQuotaAvailability(*targetFile, normalized.Windows, h.quotaSnapshotPlugins(ctx, client))
 	quota.EvaluateStatusAndRecommendation(&normalized, nowMS)
 	lastAttempts := h.lastQuotaAttempts(ctx, []string{authIndex})
 	attempt := quotaAttemptOf(lastAttempts[authIndex])
@@ -1398,9 +1416,9 @@ type quotaOverviewData struct {
 	Total   int                        `json:"total"`
 }
 
-func quotaSnapshotPlugins(ctx context.Context, client *management.Client) func() []management.PluginItem {
+func (h *Handler) quotaSnapshotPlugins(ctx context.Context, client *management.Client) func() []management.PluginItem {
 	return sync.OnceValue(func() []management.PluginItem {
-		plugins, _ := client.Plugins(ctx)
+		plugins, _ := h.readCachedRawPlugins(ctx, client)
 		return plugins
 	})
 }
@@ -1482,7 +1500,7 @@ func (h *Handler) computeQuotaOverview(ctx context.Context, client *management.C
 	var soonestRecoveryMS *int64
 
 	var healthyCount, warningCount, exhaustedCount, cooldownCount, attentionCount int
-	plugins := quotaSnapshotPlugins(ctx, client)
+	plugins := h.quotaSnapshotPlugins(ctx, client)
 
 	for _, authIndex := range authIndexes {
 		file := fileMap[authIndex]

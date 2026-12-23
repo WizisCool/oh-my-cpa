@@ -128,26 +128,45 @@ export function InstalledPluginsPanel({
     void queryClient.invalidateQueries({ queryKey: UPDATE_STATUS_QUERY_KEY });
   };
 
+  const toggleSeqRef = React.useRef(0);
+  const inFlightTogglesRef = React.useRef(0);
+
   const enabledMutation = useMutation({
     // The switch stays busy until the gateway has loaded or unloaded the plugin, so the
     // row and the navigation's plugin pages change together with the acknowledgement.
     mutationFn: async ({ id, enabled }: { id: string; enabled: boolean }) => {
-      await api.setPluginEnabled(id, enabled);
-      // The write is done from here on. A list read that fails afterwards leaves the
-      // running state unconfirmed; it must not be reported as the switch having failed.
+      const seq = ++toggleSeqRef.current;
+      const overlapped = inFlightTogglesRef.current > 0;
+      inFlightTogglesRef.current += 1;
       try {
-        return await waitForPluginRuntime(id, enabled, api.getPlugins);
-      } catch {
-        return null;
+        await api.setPluginEnabled(id, enabled);
+        // The write is done from here on. A list read that fails afterwards leaves the
+        // running state unconfirmed; it must not be reported as the switch having failed.
+        try {
+          const outcome = await waitForPluginRuntime(id, enabled, api.getPlugins);
+          return { seq, overlapped, outcome };
+        } catch {
+          return { seq, overlapped, outcome: null };
+        }
+      } finally {
+        inFlightTogglesRef.current = Math.max(0, inFlightTogglesRef.current - 1);
       }
     },
-    onSuccess: (result, variables) => {
-      if (result) queryClient.setQueryData(['management-plugins'], result.response);
-      if (!result) toast.warning(t('plugin.runtime_unconfirmed'));
-      else if (result.status === 'timeout') toast.warning(t('plugin.runtime_pending'));
-      else if (result.status === 'system-disabled') toast.warning(t('plugin.runtime_system_disabled'));
+    onSuccess: ({ seq, overlapped, outcome }, variables) => {
+      const isLatestAndIsolated = !overlapped && seq === toggleSeqRef.current && inFlightTogglesRef.current === 0;
+      if (outcome && isLatestAndIsolated) {
+        queryClient.setQueryData(['management-plugins'], outcome.response);
+      }
+      if (!outcome) toast.warning(t('plugin.runtime_unconfirmed'));
+      else if (outcome.status === 'timeout') toast.warning(t('plugin.runtime_pending'));
+      else if (outcome.status === 'system-disabled') toast.warning(t('plugin.runtime_system_disabled'));
       else toast.success(variables.enabled ? t('plugin.enabled_success') : t('plugin.disabled_success'));
-      invalidate();
+      if (outcome?.status === 'ready' && isLatestAndIsolated) {
+        void queryClient.invalidateQueries({ queryKey: ['management-plugin-store'] });
+        void queryClient.invalidateQueries({ queryKey: UPDATE_STATUS_QUERY_KEY });
+      } else {
+        invalidate();
+      }
       void queryClient.invalidateQueries({ queryKey: ['management-plugin-config', variables.id] });
     },
     onError: (err: unknown) => toast.error(describeError(err)),

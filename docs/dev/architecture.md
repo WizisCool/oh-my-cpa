@@ -270,14 +270,29 @@ unready for lazy re-fetch if CPA is unreachable) and broadcasts a secret-scrubbe
 `sync_error` frame on `/api/events` while recording the deferred audit outcome.
 [CPA integration](../cpa-v8-compat.md) explains adoption and legacy-layout handling.
 
-High-frequency read endpoints (`healthz`, `plugins`, `overview`, `identity-directory`,
-unfiltered `auth-files`, `quota`, `routing/models`) share generation-invalidated singleflight
-short-TTL read caches (`internal/api/read_cache.go`), while `routing` projects directly from
-`StateCoordinator` memory (with `fresh=1` live reads), and filtered `auth-files` lookups
-(`?name=` / `?auth_index=`) as well as `logs/status` read CPA directly. `model-square` serves the
-last provenance sweep less the connections `StateCoordinator` already holds as disabled; it reads
-that memory only when it is loaded, so this check never adds a configuration read to the client-key
-and `/v1/models` reads each request makes. For authenticated non-demo HTML navigations, the SPA handler
+High-frequency read endpoints (`healthz`, `plugins`, `system`, `overview`, `identity-directory`,
+unfiltered `auth-files`, `quota`, `routing/models`, `/v1/models` gateway model lists, and
+built-in per-family/OAuth static model definitions) share generation-invalidated singleflight
+short-TTL read caches (`internal/api/read_cache.go`) layered over a cached per-instance
+`management.Client` (`internal/cpa/management`) with client-level in-flight request coalescing,
+pooled `zstd`/`gzip` decompression, passive `X-CPA-*` header harvesting, and single-GET
+`/v8/management/config` decomposition. `StateCoordinator` projects `config`, `providers`,
+`routing` (with `fresh=1` live reads), `logs/status`, `github-token`, `outbound-proxy`,
+`plugins/settings` fast-path source reconciliation, `overview` key counts, `usage/events`
+provider key masks, OAuth global alias rules, release GitHub token reads, and caller API key
+lookups directly from memory without issuing CPA requests; synchronous config/routing saves
+refresh the warm baseline in place (`ReplaceBaseline`) and targeted credential field patches
+update the single credential entry in place (`updateCoordinatorAuthFile`), while filtered
+`auth-files` lookups (`?name=` / `?auth_index=`) use CPA's native server-side selector filter.
+When CPA's RESP `SUBSCRIBE usage` stream confirms `{"support_refresh":true}`, real-time
+`{"refresh":true}` frames drive immediate coordinator reconciliation and close post-write
+credential-model reload grace, letting scheduled idle polling relax to a 60-second safety net.
+Connected browser SSE streams (`/api/events?since_version=<N>`) use `statecoord.Broker`'s
+bounded version ring buffer so tab switches and brief reconnects carry `missed_scopes` on the
+`ready` frame and invalidate only changed scopes rather than re-fetching every console view.
+`model-square` serves the last provenance sweep less the connections `StateCoordinator` already
+holds as disabled; it peeks that memory only when loaded, so page reads never trigger a cold
+configuration load. For authenticated non-demo HTML navigations, the SPA handler
 (`internal/api/spa_bootstrap.go`) embeds a strictly secret-free bootstrap snapshot
 (`window.__OMCPA_BOOTSTRAP__`, consumed and deleted once before React mounts) alongside
 per-route `<link rel="modulepreload">` hints from `dist/assets/boot-manifest.json`; plaintext

@@ -581,7 +581,15 @@ export const AppLayout: React.FC = () => {
   const { data: health } = useQuery({
     queryKey: ['health'],
     queryFn: api.getHealth,
-    refetchInterval: 15000,
+    // Poll every 60s when the gateway is healthy and connected, tightening to 15s
+    // automatically whenever CPA is degraded, offline, disabled, or unsupported.
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (data?.status === 'ok' && data.cpa_connected && data.cpa_management_api === 'v8') {
+        return 60_000;
+      }
+      return 15_000;
+    },
   });
 
   const logoutMutation = useMutation({

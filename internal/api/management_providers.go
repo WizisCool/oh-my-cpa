@@ -752,11 +752,35 @@ func (h *Handler) readProviderItemsCore(ctx context.Context, client *management.
 }
 
 func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, client *management.Client) ([]ProviderItemDTO, bool) {
-	items := make([]ProviderItemDTO, 0)
 	customNames := h.loadProviderNames(ctx)
 	customWebsites := h.loadProviderWebsites(ctx)
 	testModels, _ := h.loadStringPreference(ctx, repository.PreferenceProviderTestModels)
 
+	// On real CPA v8 gateways, one root ConfigView contains all 7 native API-key
+	// families plus openai-compatibility with runtime auth_index injected under a
+	// single ConfigV8 lock, replacing 8 parallel subpath requests.
+	if client.HasStrongConfigViewETag() {
+		if view, meta, viewErr := client.ConfigView(ctx); viewErr == nil && management.IsAuthoritativeV8ConfigView(view, meta.Header.Get("ETag")) {
+			etag := meta.Header.Get("ETag")
+			configFamilies := make(map[management.ConfigKeyFamily][]management.ConfigAPIKey, len(providerConfigFamilies))
+			allOK := true
+			for _, spec := range providerConfigFamilies {
+				entries, famErr := management.EditableConfigAPIKeysFromView(view, etag, spec.Family)
+				if famErr != nil {
+					allOK = false
+					break
+				}
+				configFamilies[spec.Family] = entries
+			}
+			if allOK {
+				if compat, compatErr := management.EditableOpenAICompatibilityFromView(view, etag); compatErr == nil {
+					return projectProviderItemsFromRaw(configFamilies, compat, customNames, customWebsites, testModels), true
+				}
+			}
+		}
+	}
+
+	items := make([]ProviderItemDTO, 0)
 	// Each family is independent. Read them alongside the compatibility list,
 	// then join by registry position so gateway latency does not accumulate and
 	// completion order cannot reorder positional ids.

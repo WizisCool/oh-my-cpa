@@ -993,11 +993,41 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
     g.window = prevWindow;
   }
 
-  // Hiding the tab closes the active EventSource slot immediately.
+  // Hiding the tab closes the active EventSource slot immediately, and showing
+  // it again reconnects carrying ?since_version=<lastObservedVersion> for
+  // incremental server-side missed_scopes reconciliation.
   const closedBeforeHide = closedCount;
   isVisible = false;
   visibilityHandler?.();
   assert.equal(closedCount, closedBeforeHide + 1);
+
+  isVisible = true;
+  visibilityHandler?.();
+  assert.equal(openedUrls[openedUrls.length - 1], '/api/events?since_version=1');
+
+  // Reconnect ready frame with selective missed_scopes invalidates ONLY the
+  // scopes that changed while disconnected, leaving unrelated caches intact.
+  queryClient.setQueryData(QUERY_KEYS.quota, { quotas: [] });
+  queryClient.setQueryData(QUERY_KEYS.providers(false), { providers: [], total: 0 });
+  const selectiveTracker: StateVersionTracker = { lastVersion: 5 };
+  await reconcileStateSyncEvent(
+    queryClient,
+    { type: 'ready', version: 7, missed_scopes: ['management-quota'] },
+    selectiveTracker,
+  );
+  assert.equal(selectiveTracker.lastVersion, 7);
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.quota)?.isInvalidated, true);
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.providers(false))?.isInvalidated, false);
+
+  // Reconnect ready frame with empty missed_scopes performs zero invalidations.
+  queryClient.setQueryData(QUERY_KEYS.quota, { quotas: [] });
+  await reconcileStateSyncEvent(
+    queryClient,
+    { type: 'ready', version: 8, missed_scopes: [] },
+    selectiveTracker,
+  );
+  assert.equal(selectiveTracker.lastVersion, 8);
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.quota)?.isInvalidated, false);
 
   unsub();
   queryClient.clear();

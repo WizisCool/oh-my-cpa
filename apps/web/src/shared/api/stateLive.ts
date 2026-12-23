@@ -42,6 +42,7 @@ export interface StateSyncEvent {
   type: StateLiveEventType;
   version: number;
   scopes?: string[];
+  missed_scopes?: string[];
   code?: string;
   error?: string;
   data?: SafeProjectedStateSnapshot;
@@ -178,6 +179,7 @@ export function parseStateSyncEvent(fallbackType: StateLiveEventType, rawData: u
         : fallbackType;
     const version = typeof parsed.version === 'number' && Number.isFinite(parsed.version) ? parsed.version : 0;
     const scopes = isStringArray(parsed.scopes) ? parsed.scopes : undefined;
+    const missedScopes = isStringArray(parsed.missed_scopes) ? parsed.missed_scopes : undefined;
     const code = typeof parsed.code === 'string' ? parsed.code : undefined;
     const error = typeof parsed.error === 'string' ? parsed.error : undefined;
     const timestampMs = typeof parsed.timestamp_ms === 'number' ? parsed.timestamp_ms : undefined;
@@ -186,6 +188,7 @@ export function parseStateSyncEvent(fallbackType: StateLiveEventType, rawData: u
       type,
       version,
       ...(scopes ? { scopes } : {}),
+      ...(missedScopes !== undefined ? { missed_scopes: missedScopes } : {}),
       ...(code ? { code } : {}),
       ...(error ? { error } : {}),
       ...(data ? { data } : {}),
@@ -220,6 +223,7 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   let state: LiveChannelState = 'connecting';
   let retryTimer: unknown = null;
   let detachVisibility: (() => void) | null = null;
+  let lastObservedVersion = 0;
 
   const setState = (next: LiveChannelState) => {
     if (next === state) return;
@@ -228,7 +232,17 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   };
 
   const emit = (event: StateSyncEvent) => {
+    if (event.version > 0) {
+      lastObservedVersion = event.version;
+    }
     for (const listener of listeners) listener.onEvent(event);
+  };
+
+  const resolveConnectURL = () => {
+    const base = deps.url();
+    if (lastObservedVersion <= 0) return base;
+    const separator = base.includes('?') ? '&' : '?';
+    return `${base}${separator}since_version=${lastObservedVersion}`;
   };
 
   const close = () => {
@@ -261,7 +275,7 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
     setState('connecting');
     let opened: MinimalEventSource;
     try {
-      opened = deps.createSource(deps.url());
+      opened = deps.createSource(resolveConnectURL());
     } catch {
       setState('unavailable');
       retryTimer = deps.setTimer(() => {

@@ -3625,7 +3625,7 @@ func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 					_, _ = writer.Write([]byte(`8`))
 				case request.URL.Path == "/v8/management/config.yaml":
 					mu.Lock()
-					shouldBlock := blockPostPatch
+					shouldBlock := blockPostPatch && tc.patchStatus != http.StatusOK
 					if shouldBlock && !refreshEnteredSet {
 						refreshEnteredSet = true
 						close(refreshEntered)
@@ -3642,8 +3642,16 @@ func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 					_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
 				case request.URL.Path == "/v8/management/credentials" && request.Method == http.MethodGet:
 					mu.Lock()
+					shouldBlock := blockPostPatch && tc.patchStatus == http.StatusOK && !refreshEnteredSet
+					if shouldBlock {
+						refreshEnteredSet = true
+						close(refreshEntered)
+					}
 					disabled := curDisabled
 					mu.Unlock()
+					if shouldBlock {
+						<-releaseRefresh
+					}
 					_, _ = fmt.Fprintf(writer, `{"files":[{"name":"codex-a.json","auth_index":"idx-a","provider":"codex","disabled":%t}]}`, disabled)
 				case request.URL.Path == "/v8/management/credentials/status" && request.Method == http.MethodPatch:
 					mu.Lock()
@@ -4382,5 +4390,247 @@ func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownCl
 	}
 	if got := cooldownResets.Load(); got != resetsBefore {
 		t.Fatalf("scheduled expired-cooldown clear sent %d CPA resets for replaced credential, want 0", got-resetsBefore)
+	}
+}
+
+func TestManagementOverviewOfflineWithWarmCoordinator(t *testing.T) {
+	var offline atomic.Bool
+	doc := "config-version: 8\naccess:\n  api-keys:\n    - sk-client-1\nobservability:\n  logs:\n    debug: false\n"
+	etag := rawConfigYAMLTag(doc)
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if offline.Load() {
+			writer.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = writer.Write([]byte(`{"error":"upstream offline"}`))
+			return
+		}
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/config-version":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte("8"))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/yaml")
+			_, _ = writer.Write([]byte(doc))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"config-version":8,"access":{"api-keys":["sk-client-1"]},"observability":{"logs":{"debug":false}}}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials":
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"files":[]}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/observability/usage/api-keys":
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"usage":{"total_requests":0}}`))
+		default:
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	var handler *Handler
+	httpClient, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+	inst, err := repo.GetInstance(t.Context(), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.BaseURL = cpaServer.URL
+	inst.UpdatedAt = time.Now().UTC()
+	if err := repo.UpsertInstance(t.Context(), inst); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{RefreshInterval: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+	// Warm baseline is loaded; now simulate CPA outage.
+	offline.Store(true)
+	handler.invalidateReadCachesForScopes()
+	resp, raw := getJSON(t, httpClient, baseURL+"/omc/api/v1/management/overview")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("overview status = %d body = %s", resp.StatusCode, raw)
+	}
+	var dto managementOverviewResponse
+	if err := json.Unmarshal([]byte(raw), &dto); err != nil {
+		t.Fatalf("decode overview: %v", err)
+	}
+	if dto.CPAConnected || dto.Status != "disconnected" {
+		t.Fatalf("offline overview = (connected=%v, status=%q), want (false, disconnected); body=%s", dto.CPAConnected, dto.Status, raw)
+	}
+	if dto.Counts.ManagementKeys == nil || *dto.Counts.ManagementKeys != 1 {
+		t.Fatalf("expected cached management key count 1 to stay visible, got %v", dto.Counts.ManagementKeys)
+	}
+}
+
+func TestOutboundProxyIgnoresPendingScalarForSyncStatus(t *testing.T) {
+	doc := "config-version: 8\nrequests:\n  proxy-url: http://proxy-b.internal:8080\n"
+	etag := rawConfigYAMLTag(doc)
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/config-version":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte("8"))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/yaml")
+			_, _ = writer.Write([]byte(doc))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"config-version":8,"requests":{"proxy-url":"http://proxy-b.internal:8080"}}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials":
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"files":[]}`))
+		default:
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	var handler *Handler
+	httpClient, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+	inst, err := repo.GetInstance(t.Context(), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.BaseURL = cpaServer.URL
+	inst.UpdatedAt = time.Now().UTC()
+	if err := repo.UpsertInstance(t.Context(), inst); err != nil {
+		t.Fatal(err)
+	}
+	store := repository.OutboundProxyStore{Repo: repo, Cipher: handler.cipher}
+	if _, err := store.Save(t.Context(), 0, repository.OutboundProxySettings{Mode: "proxy", URL: "http://proxy-a.internal:8080"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+		RefreshInterval: time.Hour,
+		DebounceWindow:  time.Hour,
+		MaxBatchWait:    time.Hour,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+	// Stage a pending proxy_url scalar without flushing to CPA.
+	handler.stateCoord.UpdateBaseline(func(state *projectedConfigState, _ []statecoord.DomainKey) {
+		state.PendingScalars["proxy_url"] = pendingScalarEntry{Value: "http://proxy-a.internal:8080", Seq: 1}
+	})
+	resp, raw := getJSON(t, httpClient, baseURL+"/omc/api/v1/management/outbound-proxy")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("outbound-proxy status = %d body = %s", resp.StatusCode, raw)
+	}
+	var dto outboundProxyDTO
+	if err := json.Unmarshal([]byte(raw), &dto); err != nil {
+		t.Fatalf("decode outbound-proxy: %v", err)
+	}
+	if dto.CPAInSync {
+		t.Fatalf("expected cpa_in_sync=false while proxy_url change is still pending, got true (body=%s)", raw)
+	}
+}
+
+func TestUpdateCoordinatorAuthFilePreservesPendingToggleAndPushStatusRaceFree(t *testing.T) {
+	doc := "config-version: 8\nobservability:\n  logs:\n    debug: false\n"
+	etag := rawConfigYAMLTag(doc)
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/config-version":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte("8"))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/yaml")
+			_, _ = writer.Write([]byte(doc))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"config-version":8,"observability":{"logs":{"debug":false}}}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials":
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"files":[{"name":"codex-a.json","auth_index":"idx-a","provider":"codex","type":"codex","disabled":false}]}`))
+		default:
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	var handler *Handler
+	_, _, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+	inst, err := repo.GetInstance(t.Context(), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.BaseURL = cpaServer.URL
+	inst.UpdatedAt = time.Now().UTC()
+	if err := repo.UpsertInstance(t.Context(), inst); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+		RefreshInterval: time.Hour,
+		DebounceWindow:  time.Hour,
+		MaxBatchWait:    time.Hour,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+	// Concurrent push-refresh status setter + reader must be race-free.
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range 200 {
+			active := i%2 == 0
+			handler.SetCPAPushRefreshStatus(func() bool { return active })
+		}
+	})
+	wg.Go(func() {
+		for range 200 {
+			_ = handler.isCPAPushRefreshActive()
+		}
+	})
+	wg.Wait()
+
+	// Stage a pending status disable toggle, then simulate a field update readback
+	// returning disabled=false from CPA before flush.
+	selector := encodeAuthFileSelector("codex-a.json", "idx-a")
+	domain := statecoord.DomainKey(stateDomainAuthFileStatusPrefix + selector)
+	if _, err := handler.stateCoord.Mutate(t.Context(), domain, func(state *projectedConfigState) error {
+		state.PendingAuthStatus[selector] = pendingAuthFileStatus{Name: "codex-a.json", AuthIndex: "idx-a", Disabled: true}
+		for idx := range state.AuthFiles {
+			if state.AuthFiles[idx].Name == "codex-a.json" {
+				state.AuthFiles[idx].Disabled = true
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	handler.updateCoordinatorAuthFile(management.AuthFile{
+		Name:      "codex-a.json",
+		AuthIndex: "idx-a",
+		Provider:  "codex",
+		Type:      "codex",
+		Note:      "updated note",
+		Disabled:  false,
+	})
+
+	env, ready, err := statecoord.PeekTyped(handler.stateCoord, func(state projectedConfigState, _ uint64) (management.AuthFile, error) {
+		for _, f := range state.AuthFiles {
+			if f.Name == "codex-a.json" {
+				return f, nil
+			}
+		}
+		return management.AuthFile{}, fmt.Errorf("missing auth file")
+	})
+	if err != nil || !ready {
+		t.Fatalf("peek auth file failed: ready=%v err=%v", ready, err)
+	}
+	if !env.Data.Disabled || env.Data.Note != "updated note" {
+		t.Fatalf("updated auth file = (disabled=%v, note=%q), want (true, 'updated note')", env.Data.Disabled, env.Data.Note)
 	}
 }

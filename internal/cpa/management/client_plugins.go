@@ -230,27 +230,43 @@ type PluginDeleteResult struct {
 
 // PluginList reads the installed-plugin document. A bare array is still
 // accepted, since it carries the same entries without the global state.
+// Concurrent callers sharing the same gateway scope coalesce onto one flight.
 func (c *Client) PluginList(ctx context.Context) (PluginList, error) {
-	var raw json.RawMessage
-	if err := c.DoJSON(ctx, http.MethodGet, "/plugins", &raw); err != nil {
+	if c == nil {
+		return PluginList{}, errors.New("CPA client is not initialized")
+	}
+	fetch := func(callCtx context.Context) (PluginList, error) {
+		var raw json.RawMessage
+		if err := c.DoJSON(callCtx, http.MethodGet, "/plugins", &raw); err != nil {
+			return PluginList{}, err
+		}
+		result := PluginList{Plugins: []PluginItem{}}
+		if len(raw) == 0 {
+			return result, nil
+		}
+		var list []PluginItem
+		if err := json.Unmarshal(raw, &list); err == nil {
+			result.Plugins = list
+			return result, nil
+		}
+		if err := json.Unmarshal(raw, &result); err != nil {
+			return PluginList{}, fmt.Errorf("decode CPA plugin list: %w", err)
+		}
+		if result.Plugins == nil {
+			result.Plugins = []PluginItem{}
+		}
+		return result, nil
+	}
+	gw, gen := c.credentialCache().gatewayAndAuthFilesGen(c.cacheScope())
+	if gw == nil {
+		return fetch(ctx)
+	}
+	res, err := gw.pluginListFlight.Do(ctx, strconv.FormatUint(gen, 10), fetch)
+	if err != nil {
 		return PluginList{}, err
 	}
-	result := PluginList{Plugins: []PluginItem{}}
-	if len(raw) == 0 {
-		return result, nil
-	}
-	var list []PluginItem
-	if err := json.Unmarshal(raw, &list); err == nil {
-		result.Plugins = list
-		return result, nil
-	}
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return PluginList{}, fmt.Errorf("decode CPA plugin list: %w", err)
-	}
-	if result.Plugins == nil {
-		result.Plugins = []PluginItem{}
-	}
-	return result, nil
+	res.Plugins = slices.Clone(res.Plugins)
+	return res, nil
 }
 
 // Plugins returns only the installed entries.

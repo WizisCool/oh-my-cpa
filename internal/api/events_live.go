@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
@@ -32,6 +34,7 @@ const (
 // @Tags Events
 // @Produce text/event-stream
 // @Security CookieAuth
+// @Param since_version query integer false "Last observed state version for incremental reconnect scope reconciliation"
 // @Success 200 {string} string "Server-Sent Events stream"
 // @Success 204 {string} string "No content when live coordination is disabled or in demo mode"
 // @Failure 401 {object} ErrorResponseDTO
@@ -71,11 +74,20 @@ func (h *Handler) stateEventsLive(writer http.ResponseWriter, request *http.Requ
 		return controller.Flush() == nil
 	}
 
-	readyPayload, _ := json.Marshal(statecoord.Event{
+	currentVersion := h.stateCoord.Version()
+	readyEvent := statecoord.Event{
 		Type:        statecoord.EventReady,
-		Version:     h.stateCoord.Version(),
+		Version:     currentVersion,
 		TimestampMS: time.Now().UnixMilli(),
-	})
+	}
+	if rawSince := strings.TrimSpace(request.URL.Query().Get("since_version")); rawSince != "" {
+		if sinceVersion, parseErr := strconv.ParseUint(rawSince, 10, 64); parseErr == nil && sinceVersion > 0 {
+			if missed, ok := broker.ScopesSince(sinceVersion, currentVersion); ok {
+				readyEvent.MissedScopes = missed
+			}
+		}
+	}
+	readyPayload, _ := json.Marshal(readyEvent)
 	if !writeFrame(fmt.Sprintf("retry: 2000\nevent: ready\ndata: %s\n\n", readyPayload)) {
 		return
 	}

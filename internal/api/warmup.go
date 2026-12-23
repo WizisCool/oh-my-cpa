@@ -887,7 +887,7 @@ func (h *Handler) validateWarmupWindowTarget(ctx context.Context, client *manage
 					var windows []quota.QuotaWindow
 					if json.Unmarshal([]byte(snapshot.WindowsJSON), &windows) == nil {
 						if targetFile != nil && client != nil {
-							quota.RestorePluginQuotaAvailability(*targetFile, windows, quotaSnapshotPlugins(ctx, client))
+							quota.RestorePluginQuotaAvailability(*targetFile, windows, h.quotaSnapshotPlugins(ctx, client))
 						}
 						for _, w := range windows {
 							if strings.EqualFold(strings.TrimSpace(w.ID), windowID) && w.IsDisplayOnly {
@@ -2013,10 +2013,7 @@ func (h *Handler) warmupModelUpstreams(ctx context.Context, client *management.C
 	if client == nil || len(models) == 0 {
 		return nil
 	}
-	global := h.cachedAliasRules(globalAliasCacheKey, func() (aliasCacheEntry, error) {
-		aliases, err := client.OAuthModelAliases(ctx)
-		return aliasCacheEntry{global: aliases}, err
-	})
+	globalAliases := h.oauthGlobalAliasRules(ctx, client)
 	var credential aliasCacheEntry
 	if name := strings.TrimSpace(file.Name); name != "" && !file.RuntimeOnly {
 		if file.HasVersionWatermark() {
@@ -2030,7 +2027,7 @@ func (h *Handler) warmupModelUpstreams(ctx context.Context, client *management.C
 			})
 		}
 	}
-	rules := append(slices.Clone(credential.credential), global.global[management.ModelAliasFamily(file)]...)
+	rules := append(slices.Clone(credential.credential), globalAliases[management.ModelAliasFamily(file)]...)
 	if len(rules) == 0 {
 		return nil
 	}
@@ -2243,7 +2240,7 @@ func (h *Handler) warmupModelsForProvider(ctx context.Context, client *managemen
 		}
 	}
 	if len(models) == 0 && client != nil {
-		if defs, _, err := client.OAuthChannelModelDefinitions(ctx, provider); err == nil {
+		if defs, _, err := h.readCachedOAuthChannelModelDefinitions(ctx, client, provider); err == nil {
 			add(modelIDs(defs))
 		}
 	}

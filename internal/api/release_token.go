@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
 // releaseTokenTTL bounds reads of tokens changed outside this console. A successful console
@@ -68,8 +69,19 @@ func (h *Handler) ReleaseToken(ctx context.Context) string {
 	return cache.token
 }
 
-// readReleaseToken reads the gateway's configured token once.
+// readReleaseToken reads the gateway's configured token once, preferring the
+// already-projected StateCoordinator baseline before issuing a CPA request.
 func (h *Handler) readReleaseToken(ctx context.Context) (string, error) {
+	if h.stateCoord != nil {
+		if env, ready, err := statecoord.PeekTyped(h.stateCoord, func(state projectedConfigState, _ uint64) (string, error) {
+			if state.IsBaselineUnknown {
+				return "", errStateSliceUnavailable
+			}
+			return state.RawGitHubToken, nil
+		}); err == nil && ready {
+			return strings.TrimSpace(env.Data), nil
+		}
+	}
 	instance, err := h.repo.GetInstance(ctx, defaultInstanceID())
 	if err != nil {
 		return "", err
@@ -82,7 +94,5 @@ func (h *Handler) readReleaseToken(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	raw, _ := management.ValueAt(view, []string{"server", "github-token"})
-	value, _ := raw.(string)
-	return strings.TrimSpace(value), nil
+	return management.GitHubTokenFromView(view), nil
 }

@@ -69,7 +69,7 @@ func (h *Handler) cachedClientKeyForResolution(ctx context.Context, client *mana
 	}
 	h.agent.catalogMu.Unlock()
 
-	keys, err := client.ClientAPIKeys(ctx)
+	keys, err := h.readClientAPIKeys(ctx, client)
 	if err != nil {
 		return "", err
 	}
@@ -92,6 +92,13 @@ func (h *Handler) cachedClientKeyForResolution(ctx context.Context, client *mana
 		return "", errClientKeyMissing
 	}
 	return key, nil
+}
+
+// DefaultManagementClient returns the cached CPA management client for the
+// default instance, sharing transport pools, v8 gate state, passive header
+// observations, and credential/config singleflight caches across subsystems.
+func (h *Handler) DefaultManagementClient(ctx context.Context) (*management.Client, error) {
+	return h.capabilityClient(ctx)
 }
 
 func (h *Handler) capabilityClient(ctx context.Context) (*management.Client, error) {
@@ -146,6 +153,10 @@ func (h *Handler) operationsService() *operations.Service {
 		service.OnQuotaAutoPauseSync = h.recordOperationsAutoPauseSync
 	}
 	service.ModelSquareProvenance = h.cachedModelSquareProvenance
+	service.ClientAPIKeys = h.readClientAPIKeys
+	service.ListGatewayModels = func(ctx context.Context, client *management.Client, rawKey string) ([]gateway.Model, error) {
+		return h.readCachedGatewayModels(ctx, client, "", rawKey)
+	}
 	service.ListProviders = func(ctx context.Context) ([]operations.Provider, error) {
 		client, err := h.capabilityClient(ctx)
 		if err != nil {

@@ -217,6 +217,7 @@ type Runner struct {
 	mu                sync.RWMutex
 	status            Status
 	subscribeFailures int
+	supportRefresh    bool
 }
 
 // CaptureRequest is one manual "drain CPA now" request. It is served by the
@@ -439,6 +440,20 @@ func (r *Runner) SetRefreshHandler(handler func()) {
 	r.onRefresh = handler
 }
 
+// IsPushRefreshActive reports whether the collector currently holds an active
+// RESP usage subscription on which CPA confirmed {"support_refresh":true}.
+// When true, CPA pushes {"refresh":true} immediately on config and auth-file
+// reloads, allowing StateCoordinator to back off steady-state HTTP polling.
+func (r *Runner) IsPushRefreshActive() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	active := r.status.Running && r.status.Mode == ModeSubscribe && !r.status.Failing && r.supportRefresh
+	r.mu.RUnlock()
+	return active
+}
+
 // Status copies the current collector state.
 func (r *Runner) Status() Status {
 	r.mu.RLock()
@@ -575,9 +590,16 @@ func (r *Runner) runSubscribe(ctx context.Context) error {
 
 	r.setMode(ModeSubscribe, "")
 	r.markWorking()
+	defer func() {
+		r.mu.Lock()
+		r.supportRefresh = false
+		r.mu.Unlock()
+	}()
 	r.logger.Info("usage ingest subscribed", "instance", r.instanceID)
 
-	backfill := time.NewTicker(r.config.BackfillInterval)
+	backfillInterval := r.config.BackfillInterval
+	maxBackfillInterval := max(backfillInterval, 5*time.Minute)
+	backfill := time.NewTimer(backfillInterval)
 	defer backfill.Stop()
 	flush := time.NewTicker(r.config.IdleInterval)
 	defer flush.Stop()
@@ -684,10 +706,14 @@ func (r *Runner) runSubscribe(ctx context.Context) error {
 			}
 		case <-backfill.C:
 			// A subscriber suppresses enqueue, so anything in the queue arrived
-			// during a reconnect gap and must not be lost.
+			// during a reconnect gap and must not be lost. Once the queue drains
+			// empty while subscribed, back off progressively up to 5m so we do
+			// not dial a fresh RESP TCP connection every 30s indefinitely.
 			items, err := r.pop(ctx, ModeRESPPull, r.config.BatchSize)
 			if err != nil {
 				r.recordError(fmt.Errorf("usage backfill pull: %w", err))
+				backfillInterval = r.config.BackfillInterval
+				backfill.Reset(backfillInterval)
 				continue
 			}
 			for _, payload := range items {
@@ -698,6 +724,12 @@ func (r *Runner) runSubscribe(ctx context.Context) error {
 			if err := r.flush(ctx, ModeSubscribe, &batch); err != nil {
 				return err
 			}
+			if len(items) == 0 {
+				backfillInterval = min(backfillInterval*2, maxBackfillInterval)
+			} else {
+				backfillInterval = r.config.BackfillInterval
+			}
+			backfill.Reset(backfillInterval)
 		case request := <-r.syncRequests:
 			if request = r.normalizeCapture(request); request != nil {
 				outcome := r.syncSubscribe(ctx, request.ctx, stream.Messages(), &batch, captureErrors)
@@ -901,6 +933,9 @@ func (r *Runner) capture(ctx context.Context, mode Mode, payload string, batch *
 	if control.IsControl {
 		r.mu.Lock()
 		r.status.ControlFrames++
+		if control.SupportRefresh && mode == ModeSubscribe {
+			r.supportRefresh = true
+		}
 		if control.Refresh {
 			now := time.Now().UTC()
 			r.status.RefreshSignal = &now
