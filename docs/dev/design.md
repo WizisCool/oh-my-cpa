@@ -78,13 +78,24 @@ screen put a credential's name and its quota a screen apart and flattened the pa
 scan.
 
 The top bar is shell chrome anchored to the full width of the content panel rather than capped to a
-page measure. Keeping `.app-header-frame` full-width keeps the sidebar toggle and breadcrumb beside
+page measure. Keeping `.app-header-frame` full-width keeps the sidebar toggle beside
 the rail seam and pins the global tools to the trailing corner across every route — standard pages,
 narrow forms (`is-form`), the wide request log (`is-wide`) and full-bleed workspaces (Agent,
 Playground, plugin pages) — so shell controls never float into open space on 2K/4K screens or jump
 horizontally when moving between routes. Its inline padding subtracts the ghost button's 8px inset
 from `--page-gutter`, so on standard desktop screens where the frame fills the panel the toggle's
 glyph still stands over the page title's first letter.
+
+A page is named once. Its own heading names it, so the bar prints no path above it; a page that shows
+no heading (the Agent, a plugin's page) declares `isTitledByShell` in the route registry and the bar
+names it instead. Under 900px the sidebar is a sheet and a heading scrolls away, so there the bar
+always carries the name.
+
+The sidebar opens with the wordmark on the top bar's own line, then the global search, which stays put
+while the entries scroll under it. The search is a sunk field because the current page is a lifted
+tile: two marks of the same material would read as two selections. The everyday pages follow it
+without a caption, and every later group has one that folds it. Entries keep their indent under the
+captions.
 
 A page reads the measure of its kind, all centred on the panel's axis:
 
@@ -836,6 +847,9 @@ A shortcut is printed with [`Kbd`](../../apps/web/src/shared/components/common/K
 is named: in the tooltip of the button that does the same. The shell binds the record keys once; a list takes
 them by spreading `recordProps` on its rows, and a `DataTable` row that opens something already has
 them.
+
+The palette's field stands at the head of the sidebar, an icon on the collapsed rail and in the top
+bar under 900px, apart from the search a page has for its own list.
 
 The [command palette](../../apps/web/src/features/command/CommandPalette.tsx) finds pages, CPA settings,
 credentials, connections, models and actions by name, in the console's language, in English and by YAML path.

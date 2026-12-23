@@ -111,7 +111,6 @@ export default {
   'common.record_next': '下一条',
   'common.record_position': '第 {n} 条，共 {total} 条',
   'command.title': '搜索与命令',
-  'command.trigger': '搜索或跳转…',
   'command.placeholder': '搜索页面、模型、配置项、凭据和接入',
   'command.pages': '页面',
   'command.models': '模型',

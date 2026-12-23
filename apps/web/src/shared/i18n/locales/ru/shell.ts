@@ -114,7 +114,6 @@ export default {
   'common.record_next': 'Следующая запись',
   'common.record_position': '{n} из {total}',
   'command.title': 'Поиск и команды',
-  'command.trigger': 'Найти или перейти…',
   'command.placeholder': 'Страницы, модели, настройки, учётные данные и подключения',
   'command.pages': 'Страницы',
   'command.models': 'Модели',

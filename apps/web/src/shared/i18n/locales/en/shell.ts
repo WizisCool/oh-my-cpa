@@ -114,7 +114,6 @@ export default {
   'common.record_next': 'Next',
   'common.record_position': '{n} of {total}',
   'command.title': 'Search and commands',
-  'command.trigger': 'Search or jump to…',
   'command.placeholder': 'Search pages, models, settings, credentials and connections',
   'command.pages': 'Pages',
   'command.models': 'Models',

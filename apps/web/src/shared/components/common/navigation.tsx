@@ -10,7 +10,6 @@ import {
   AuditOutlined,
   CloudOutlined,
   ControlOutlined,
-  DashboardOutlined,
   DollarOutlined,
   InfoCircleOutlined,
   InsightsOutlined,
@@ -67,7 +66,6 @@ const NAV_ENTRY_ICONS: Readonly<Record<string, React.ReactNode>> = {
  * would then read as a shortcut to that page rather than as the group.
  */
 export const NAV_GROUP_ICONS: Readonly<Record<string, React.ReactNode>> = {
-  operate: <DashboardOutlined />,
   gateway: <NodeIndexOutlined />,
   observe: <BarChartOutlined />,
   records: <ListOutlined />,

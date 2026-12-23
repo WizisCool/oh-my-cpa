@@ -240,11 +240,14 @@ describe('sidebar folds', () => {
   const heading = (container: HTMLElement, groupKey: string) =>
     container.querySelector<HTMLElement>(`.app-menu-group-title[data-nav-group="${groupKey}"]`)!;
 
-  it('opens every group by default', async () => {
+  it('opens every group by default, the everyday pages without a caption to fold them by', async () => {
+    api.state.preferences.omc_nav_folded = ['operate'];
     const surface = mountShell('/dashboard');
     await waitFor(() => expect(surface.container.querySelector('.app-menu [data-route-path="/plugins/store"]')).not.toBeNull());
     expect([...surface.container.querySelectorAll('.app-menu-group-title[data-nav-group]')].map((node) => node.getAttribute('data-nav-group')))
-      .toEqual(['operate', 'gateway', 'records', 'observe', 'plugins', 'control']);
+      .toEqual(['gateway', 'records', 'observe', 'plugins', 'control']);
+    expect(within(screen.getByRole('group', { name: 'Operate' })).getAllByRole('button').map((node) => node.textContent))
+      .toEqual(['Dashboard', 'Agent', 'Playground', 'Model Square']);
   });
 
   it('opens a folded group on arrival once, keeps a fold made afterwards, and marks the current section', async () => {
@@ -259,6 +262,26 @@ describe('sidebar folds', () => {
     await waitFor(() => expect(surface.container.querySelector('[data-route-path="/logs"]')).toBeNull());
     expect(heading(surface.container, 'records').hasAttribute('data-has-current')).toBe(true);
     expect(heading(surface.container, 'observe').hasAttribute('data-has-current')).toBe(false);
+  });
+
+  it.each([
+    ['/dashboard', null],
+    ['/agent', 'Agent'],
+  ])('names a page in the top bar only where it has no heading of its own (%s)', async (route, title) => {
+    const surface = mountShell(route);
+    await waitFor(() => expect(surface.container.querySelector(`[data-route-path="${route}"]`)?.getAttribute('aria-current')).toBe('page'));
+    expect(surface.container.querySelector('.app-header-title')?.textContent ?? null).toBe(title);
+  });
+
+  it('keeps the search at the head of the rail, open or collapsed', async () => {
+    const surface = mountShell('/dashboard');
+    const search = () => within(surface.container.querySelector<HTMLElement>('.app-sider')!).getByRole('button', { name: 'Search and commands' });
+    expect(search().textContent).toContain('Search');
+    expect(screen.getAllByTestId('command-open')).toHaveLength(1);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Collapse sidebar' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    await screen.findByRole('button', { name: 'Expand sidebar' });
+    expect(search().textContent).toBe('');
   });
 
   it('shows a folded group as one mark on the collapsed rail whose flyout reaches its pages', async () => {
@@ -700,6 +723,22 @@ describe('HeaderNav demo sandbox lazy loading', () => {
   });
 });
 
+/** Answers the shell's width queries for a width the test moves; returns the way back to the real ones. */
+function mockViewportWidth(width: () => number) {
+  const originalMatchMedia = window.matchMedia;
+  vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
+    get matches() { return width() <= Number(/max-width: (\d+)px/.exec(query)?.[1] ?? -1); },
+    media: query,
+    onchange: null,
+    addEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => window.addEventListener('resize', listener),
+    removeEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => window.removeEventListener('resize', listener),
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    dispatchEvent: () => false,
+  } as MediaQueryList));
+  return () => { window.matchMedia = originalMatchMedia; };
+}
+
 describe('mobile navigation sheet accessibility', () => {
   it('names the mobile navigation sheet via sr-only SheetTitle without redundant aria-label', async () => {
     vi.spyOn(consoleRouteRegistry, 'scheduleIdlePrewarm').mockReturnValue(() => undefined);
@@ -708,17 +747,7 @@ describe('mobile navigation sheet accessibility', () => {
     api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
     api.on('GET', '/management/system/updates', () => ({ omc_version: { state: 'unchecked' }, cpa_version: { state: 'unchecked' } }));
 
-    const originalMatchMedia = window.matchMedia;
-    vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
-      matches: query.includes('max-width: 900px'),
-      media: query,
-      onchange: null,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      addListener: () => undefined,
-      removeListener: () => undefined,
-      dispatchEvent: () => false,
-    } as MediaQueryList));
+    const restoreViewport = mockViewportWidth(() => 800);
 
     try {
       renderWithOmc(<ThemeProvider><AppLayout /></ThemeProvider>, { route: '/dashboard', isStrict: true });
@@ -732,7 +761,35 @@ describe('mobile navigation sheet accessibility', () => {
       expect(titleEl?.classList.contains('sr-only')).toBe(true);
       expect(titleEl?.textContent).toBe('Navigation');
     } finally {
-      window.matchMedia = originalMatchMedia;
+      restoreViewport();
+    }
+  });
+});
+
+describe('search across the shell breakpoints', () => {
+  it.each([800, 390])('keeps an open palette while its field gives way to the top bar icon at %ipx', async (narrowWidth) => {
+    vi.spyOn(consoleRouteRegistry, 'scheduleIdlePrewarm').mockReturnValue(() => undefined);
+    vi.spyOn(consoleRouteRegistry, 'preloadChunk').mockResolvedValue(undefined);
+    vi.spyOn(consoleRouteRegistry, 'warmIntent').mockImplementation(() => undefined);
+    api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
+    api.on('GET', '/management/system/updates', () => ({ omc_version: { state: 'unchecked' }, cpa_version: { state: 'unchecked' } }));
+    let width = 1440;
+    const restoreViewport = mockViewportWidth(() => width);
+
+    try {
+      renderWithOmc(<ThemeProvider><AppLayout /></ThemeProvider>, { route: '/dashboard', isStrict: true });
+      expect(screen.getByTestId('command-open').closest('.app-sider')).toBeTruthy();
+      fireEvent.click(screen.getByTestId('command-open'));
+      const field = await screen.findByRole('combobox', { name: 'Search and commands' });
+      fireEvent.change(field, { target: { value: 'quota' } });
+
+      width = narrowWidth;
+      act(() => { window.dispatchEvent(new Event('resize')); });
+
+      expect(screen.getByTestId('command-open').closest('.app-header')).toBeTruthy();
+      expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Search and commands' }).value).toBe('quota');
+    } finally {
+      restoreViewport();
     }
   });
 });

@@ -18,10 +18,10 @@ import {
   SIDER_COLLAPSED_WIDTH,
   SIDER_WIDTH,
   SIDER_WIDTH_PREFERENCE,
+  UNCAPTIONED_NAV_GROUP,
   type NavGroupSpec,
 } from '../../types/sidebarNav';
 import { consoleRouteRegistry, currentConsolePathname } from '../../../routePreload';
-import { RightOutlined } from '../icons';
 import { BrandArtwork } from './BrandArtwork';
 import { AuthorizeCardSkeleton, RouteSkeleton } from './PageLoading';
 import { Placeholder } from './Placeholder';
@@ -129,7 +129,7 @@ export const ShellLoading: React.FC = () => {
   // The shell opens the current page's group on arrival, so the stand-in draws it open too.
   const storedFolds = readCachedFoldedGroups(queryClient);
   const isFolded = (groupKey: string) => groupKey !== selectedGroupKey && storedFolds.has(groupKey);
-  const loadingBody = consoleRouteRegistry.resolve(pathname)?.loadingBody ?? 'list';
+  const { loadingBody = 'list', isTitledByShell = false } = consoleRouteRegistry.resolve(pathname) ?? {};
   let rowIndex = 0;
 
   const renderRow = (item: NavGroupSpec['items'][number]) => {
@@ -169,6 +169,11 @@ export const ShellLoading: React.FC = () => {
             <BrandArtwork shape="wordmark" height={20} className="app-brand-logo" />
           </div>
         )}
+        <div className="app-sider-search">
+          <span className="shell-loading-search">
+            <Placeholder width={16} height={16} />
+          </span>
+        </div>
         <div className="app-menu-nav">
           <div className="app-sider-scroll">
             <div className="app-sider-viewport">
@@ -185,7 +190,7 @@ export const ShellLoading: React.FC = () => {
                   }
                   return (
                     <div key={group.key} className="app-menu-group">
-                      {renderTitle(groupIndex)}
+                      {group.key !== UNCAPTIONED_NAV_GROUP && renderTitle(groupIndex)}
                       {!isFolded(group.key) && <div className="app-menu-group-list">{group.items.map(renderRow)}</div>}
                     </div>
                   );
@@ -202,19 +207,9 @@ export const ShellLoading: React.FC = () => {
               <span className="shell-loading-icon-slot" aria-hidden="true">
                 <Placeholder width={16} height={16} />
               </span>
-              <div className="app-breadcrumb" aria-hidden="true">
-                <ol className="app-breadcrumb-list">
-                  <li className="app-breadcrumb-group">
-                    <Placeholder width={30} className="placeholder-line is-meta" />
-                  </li>
-                  <li className="app-breadcrumb-sep" aria-hidden="true">
-                    <RightOutlined />
-                  </li>
-                  <li className="app-breadcrumb-item">
-                    <Placeholder width={64} className="placeholder-line" />
-                  </li>
-                </ol>
-              </div>
+              <span className={cn('app-header-title', !isTitledByShell && 'shell-loading-narrow-only')} aria-hidden="true">
+                <Placeholder width={64} className="placeholder-line" />
+              </span>
             </div>
             <div className="app-header-actions" aria-hidden="true">
               {isDemo && (
