@@ -2252,8 +2252,10 @@ describe('ShellLoading and LoadingRegion continuity', () => {
   it('switches the OAuth Management fleet skeleton between list and card layouts', () => {
     const originalUrl = `${window.location.pathname}${window.location.search}`;
     const originalStored = window.localStorage.getItem('omc-oauth-layout');
+    const originalLocalPref = window.localStorage.getItem('omc:pref:oauth_management_view_v1');
     try {
       window.localStorage.removeItem('omc-oauth-layout');
+      window.localStorage.removeItem('omc:pref:oauth_management_view_v1');
       window.history.replaceState(null, '', '/oauth-management');
 
       // Default without preferences or storage is list view.
@@ -2266,8 +2268,21 @@ describe('ShellLoading and LoadingRegion continuity', () => {
       expect(defaultView.container.querySelector('.placeholder-cards')).toBeNull();
       defaultView.unmount();
 
-      // Cold reload before `/api/preferences` resolves uses the localStorage mirror.
-      window.localStorage.setItem('omc-oauth-layout', 'cards');
+      // Legacy cached server preference still applies when no browser-local layout exists yet.
+      const legacyCardsClient = createTestQueryClient();
+      legacyCardsClient.setQueryData(['preferences'], { oauth_management_view_v1: { layout: 'cards' } });
+      const legacyCards = renderWithOmc(
+        <ThemeProvider>
+          <RouteSkeleton body="fleet" isImmediate />
+        </ThemeProvider>,
+        { client: legacyCardsClient },
+      );
+      expect(legacyCards.container.querySelector('.placeholder-cards')).not.toBeNull();
+      expect(legacyCards.container.querySelector('.placeholder-list')).toBeNull();
+      legacyCards.unmount();
+
+      // Browser-local layout takes precedence over stale cached server preferences on cold boot.
+      window.localStorage.setItem('omc:pref:oauth_management_view_v1', JSON.stringify({ layout: 'cards' }));
       const coldCards = renderWithOmc(
         <ThemeProvider>
           <ShellLoading />
@@ -2277,33 +2292,34 @@ describe('ShellLoading and LoadingRegion continuity', () => {
       expect(coldCards.container.querySelector('.placeholder-list')).toBeNull();
       coldCards.unmount();
 
-      // Cached server preference overrides a stale browser mirror.
-      const listClient = createTestQueryClient();
-      listClient.setQueryData(['preferences'], { oauth_management_view_v1: { layout: 'list' } });
-      const cachedList = renderWithOmc(
+      const staleServerListClient = createTestQueryClient();
+      staleServerListClient.setQueryData(['preferences'], { oauth_management_view_v1: { layout: 'list' } });
+      const localWins = renderWithOmc(
         <ThemeProvider>
           <RouteSkeleton body="fleet" isImmediate />
         </ThemeProvider>,
-        { client: listClient },
+        { client: staleServerListClient },
       );
-      expect(cachedList.container.querySelector('.placeholder-list')).not.toBeNull();
-      expect(cachedList.container.querySelector('.placeholder-cards')).toBeNull();
-      cachedList.unmount();
+      expect(localWins.container.querySelector('.placeholder-cards')).not.toBeNull();
+      expect(localWins.container.querySelector('.placeholder-list')).toBeNull();
+      localWins.unmount();
 
-      // Explicit URL `?layout=cards` overrides the saved list preference.
-      window.history.replaceState(null, '', '/oauth-management?layout=cards');
-      const urlCards = renderWithOmc(
+      // Explicit URL `?layout=list` overrides both local and legacy server preferences.
+      window.history.replaceState(null, '', '/oauth-management?layout=list');
+      const urlList = renderWithOmc(
         <ThemeProvider>
           <RouteSkeleton body="fleet" isImmediate />
         </ThemeProvider>,
-        { client: listClient },
+        { client: staleServerListClient },
       );
-      expect(urlCards.container.querySelector('.placeholder-cards')).not.toBeNull();
-      expect(urlCards.container.querySelector('.placeholder-list')).toBeNull();
-      urlCards.unmount();
+      expect(urlList.container.querySelector('.placeholder-list')).not.toBeNull();
+      expect(urlList.container.querySelector('.placeholder-cards')).toBeNull();
+      urlList.unmount();
     } finally {
       if (originalStored === null) window.localStorage.removeItem('omc-oauth-layout');
       else window.localStorage.setItem('omc-oauth-layout', originalStored);
+      if (originalLocalPref === null) window.localStorage.removeItem('omc:pref:oauth_management_view_v1');
+      else window.localStorage.setItem('omc:pref:oauth_management_view_v1', originalLocalPref);
       window.history.replaceState(null, '', originalUrl);
     }
   });

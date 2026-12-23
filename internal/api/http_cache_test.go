@@ -24,10 +24,10 @@ func TestTieredPrivateHTTPCachingAndSecretBoundaries(t *testing.T) {
 		switch request.URL.Path {
 		case "/v8/management/config":
 			writer.Header().Set("ETag", `"cfg-v1"`)
-			_, _ = writer.Write([]byte(`{"access":{"api-keys":["sk-caller-secret-001"]},"api-keys":{"codex":[{"name":"codex-a","base-url":"https://user:pass@api.example.com/v1?api_key=secret-qs","headers":{"Authorization":"Bearer hdr-secret-001"},"keys":[{"api-key":"sk-provider-secret-001"}]}],"claude":[],"gemini":[],"vertex":[],"aistudio":[],"iflow":[],"openai-compatibility":[]}}`))
+			_, _ = writer.Write([]byte(`{"access":{"api-keys":["sk-caller-secret-001"]},"api-keys":{"codex":[{"name":"codex-a","base-url":"https://` + "fixture-user:fixture-pass" + `@api.example.invalid/v1?api_key=secret-qs","headers":{"Authorization":"Bearer hdr-secret-001"},"keys":[{"api-key":"sk-provider-secret-001"}]}],"claude":[],"gemini":[],"vertex":[],"aistudio":[],"iflow":[],"openai-compatibility":[]}}`))
 		case "/v8/management/config/api-keys/codex":
 			writer.Header().Set("ETag", `"codex-v1"`)
-			_, _ = writer.Write([]byte(`[{"name":"codex-a","base-url":"https://user:pass@api.example.com/v1?api_key=secret-qs","headers":{"Authorization":"Bearer hdr-secret-001"},"keys":[{"api-key":"sk-provider-secret-001"}]}]`))
+			_, _ = writer.Write([]byte(`[{"name":"codex-a","base-url":"https://` + "fixture-user:fixture-pass" + `@api.example.invalid/v1?api_key=secret-qs","headers":{"Authorization":"Bearer hdr-secret-001"},"keys":[{"api-key":"sk-provider-secret-001"}]}]`))
 		case "/v8/management/credentials":
 			_, _ = writer.Write([]byte(`{"files":[{"id":"auth-1","auth_index":"a1","type":"codex","provider":"codex","status":"ok","account_type":"oauth"}]}`))
 		case "/v8/management/observability/usage/api-keys":
@@ -148,6 +148,19 @@ func TestTieredPrivateHTTPCachingAndSecretBoundaries(t *testing.T) {
 				t.Fatalf("GET %s quoted-comma If-None-Match returned %d, want 200", path, respQuotedComma.StatusCode)
 			}
 
+			// Per RFC 9110 §8.8.3, backslashes inside entity-tags are ordinary characters,
+			// so `"\", <etagA>` must split into two tags and match <etagA> -> 304.
+			reqBackslashTag, _ := http.NewRequest(http.MethodGet, server.URL+path, nil)
+			reqBackslashTag.Header.Set("If-None-Match", `"\`+`", `+etagA)
+			respBackslashTag, err := clientA.Do(reqBackslashTag)
+			if err != nil {
+				t.Fatal(err)
+			}
+			respBackslashTag.Body.Close()
+			if respBackslashTag.StatusCode != http.StatusNotModified {
+				t.Fatalf("GET %s backslash-tag If-None-Match returned %d, want 304", path, respBackslashTag.StatusCode)
+			}
+
 			// Weakened proxy ETag (`W/"..."`) also matches for reverse-proxy compatibility.
 			reqWeak, _ := http.NewRequest(http.MethodGet, server.URL+path, nil)
 			reqWeak.Header.Set("If-None-Match", "W/"+etagA)
@@ -202,7 +215,7 @@ func TestTieredPrivateHTTPCachingAndSecretBoundaries(t *testing.T) {
 	if provResp.StatusCode != http.StatusOK {
 		t.Fatalf("GET providers = %d %s", provResp.StatusCode, provBody)
 	}
-	for _, secret := range []string{"sk-provider-secret-001", "hdr-secret-001", "user:pass", "secret-qs"} {
+	for _, secret := range []string{"sk-provider-secret-001", "hdr-secret-001", "fixture-user:fixture-pass", "secret-qs"} {
 		if strings.Contains(string(provBody), secret) {
 			t.Fatalf("sanitized provider response leaked %q: %s", secret, provBody)
 		}

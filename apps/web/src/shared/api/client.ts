@@ -1,5 +1,6 @@
 import type { BackupAuthorization, BackupArchive, BackupAutomation, BackupAutomationInput, DatabaseBackupJob, DatabaseBackupsResponse } from '../types/databaseBackup';
 import { registerTestResetter } from '../utils/testReset';
+import { markResponseNoStore } from './queryPersistence';
 import type {
   RoutingBoard,
   RoutingModels,
@@ -510,7 +511,12 @@ export async function requestResponse(
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await requestResponse(path, options);
   if (response.status === 204) return {} as T;
-  return response.json() as Promise<T>;
+  const data = await response.json() as T;
+  const cc = response.headers.get('Cache-Control');
+  if (cc && /\bno-store\b/i.test(cc)) {
+    markResponseNoStore(data);
+  }
+  return data;
 }
 
 export interface AuthSession {
@@ -770,6 +776,10 @@ export const api = {
       ...data.preferences,
       omc_server_timezone: data.time_zone?.server_timezone ?? 'UTC',
     };
+    const cc = response.headers.get('Cache-Control');
+    if (cc && /\bno-store\b/i.test(cc)) {
+      markResponseNoStore(result);
+    }
     responseProviderLayoutRevisions.set(result, rev);
     if (!isPartialReconcile) {
       recordProviderLayoutRevision('all', rev);

@@ -469,17 +469,22 @@ func (h *Handler) recordQuotaReadAttempt(ctx context.Context, file management.Au
 
 // lastQuotaAttempts reads the recorded attempts for the credentials a response describes.
 func (h *Handler) lastQuotaAttempts(ctx context.Context, authIndexes []string) map[string]repository.QuotaRefreshAttemptRecord {
+	attempts, _ := h.lastQuotaAttemptsWithStatus(ctx, authIndexes)
+	return attempts
+}
+
+func (h *Handler) lastQuotaAttemptsWithStatus(ctx context.Context, authIndexes []string) (map[string]repository.QuotaRefreshAttemptRecord, bool) {
 	if h.repo == nil || len(authIndexes) == 0 {
-		return nil
+		return nil, true
 	}
 	attempts, err := h.repo.GetQuotaRefreshAttempts(ctx, authIndexes)
 	if err != nil {
 		if h.logger != nil {
 			h.logger.Warn("quota refresh attempts unavailable", "error", err)
 		}
-		return nil
+		return nil, false
 	}
-	return attempts
+	return attempts, true
 }
 
 // quotaAttemptOf turns a stored attempt into the domain fact the status derivation reads.
@@ -1516,7 +1521,10 @@ func (h *Handler) computeQuotaOverview(ctx context.Context, client *management.C
 	}
 	// Every row is read against the last attempt, because a reading alone cannot say whether the
 	// console's own refreshes are still working; see quota.ApplyReadingHealth.
-	lastAttempts := h.lastQuotaAttempts(ctx, authIndexes)
+	lastAttempts, attemptsOK := h.lastQuotaAttemptsWithStatus(ctx, authIndexes)
+	if !attemptsOK {
+		degraded = true
+	}
 
 	items := make([]QuotaItemDTO, 0, len(authIndexes))
 	var soonestRecoveryMS *int64

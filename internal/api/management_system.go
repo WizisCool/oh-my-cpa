@@ -589,13 +589,14 @@ func (h *Handler) getSystemUpdates(writer http.ResponseWriter, request *http.Req
 	writer.Header().Set("Cache-Control", "no-store")
 	ctx := request.Context()
 	omcDTO, omcOK := h.productVersionDTOWithStatus(ctx, release.ProductOMC, h.omcVersion())
-	cpaDTO, cpaOK := h.productVersionDTOWithStatus(ctx, release.ProductCPA, h.observedCPAVersion(ctx))
+	cpaVersion, cpaObsOK := h.observedCPAVersionWithStatus(ctx)
+	cpaDTO, cpaOK := h.productVersionDTOWithStatus(ctx, release.ProductCPA, cpaVersion)
 	dto := SystemUpdatesDTO{
 		PluginUpdateAvailable: h.pluginIdentities.hasPendingUpdates(),
 		OMCVersion:            omcDTO,
 		CPAVersion:            cpaDTO,
 	}
-	if !omcOK || !cpaOK {
+	if !omcOK || !cpaOK || !cpaObsOK {
 		writeJSON(writer, http.StatusOK, dto)
 		return
 	}
@@ -883,24 +884,32 @@ func (h *Handler) omcVersion() string {
 // internet-dependent version lookup, so a deployment that could not reach GitHub
 // could not say which gateway version it was running.
 func (h *Handler) observedCPAVersion(ctx context.Context) string {
+	version, _ := h.observedCPAVersionWithStatus(ctx)
+	return version
+}
+
+// observedCPAVersionWithStatus returns ok=false when reading the instance, client,
+// or credential snapshot fails, distinguishing an upstream failure from an ordinary
+// response that simply omits the version header.
+func (h *Handler) observedCPAVersionWithStatus(ctx context.Context) (string, bool) {
 	if h.repo == nil {
-		return "unknown"
+		return "unknown", false
 	}
 	instance, err := h.repo.GetInstance(ctx, defaultInstanceID())
 	if err != nil {
-		return "unknown"
+		return "unknown", false
 	}
 	client, err := h.clientForInstance(ctx, instance)
 	if err != nil {
-		return "unknown"
+		return "unknown", false
 	}
 	// The version is reported on this endpoint's response headers, and reading it here
 	// shares the coalesced credential-list snapshot used by concurrent reads.
 	snap, err := h.readCachedAuthFilesSnapshot(ctx, client)
 	if err != nil {
-		return "unknown"
+		return "unknown", false
 	}
-	return safeVersionHeader(snap.meta.Header)
+	return safeVersionHeader(snap.meta.Header), true
 }
 
 // peekObservedCPAVersion reads the gateway version strictly from an already-warm

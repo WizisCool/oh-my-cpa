@@ -594,28 +594,20 @@ func ifNoneMatchMatches(header http.Header, etag string) bool {
 	return false
 }
 
+// splitEntityTagList splits an If-None-Match field value on commas outside quoted
+// entity-tags. Per RFC 9110 §8.8.3, `etagc` defines no backslash escape sequence,
+// so backslashes inside quoted tags are treated as ordinary characters.
 func splitEntityTagList(headerValue string) []string {
 	var tags []string
 	inQuotes := false
-	escaped := false
 	start := 0
 	for i := 0; i < len(headerValue); i++ {
 		ch := headerValue[i]
-		if escaped {
-			escaped = false
-			continue
-		}
-		if inQuotes {
-			if ch == '\\' {
-				escaped = true
-			} else if ch == '"' {
-				inQuotes = false
-			}
-			continue
-		}
 		if ch == '"' {
-			inQuotes = true
-		} else if ch == ',' {
+			inQuotes = !inQuotes
+			continue
+		}
+		if !inQuotes && ch == ',' {
 			tags = append(tags, headerValue[start:i])
 			start = i + 1
 		}

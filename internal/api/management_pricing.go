@@ -472,6 +472,7 @@ func (h *Handler) listPricing(writer http.ResponseWriter, request *http.Request)
 	attention := make([]pricingUnpricedDTO, 0, len(unpriced))
 	var batchedSuggestions map[string][]pricing.UpstreamModel
 	useBatch := false
+	suggestFailed := false
 	if batcher, ok := h.pricing.(interface {
 		SuggestionsBatch(context.Context, []string, int) (map[string][]pricing.UpstreamModel, error)
 	}); ok && len(unpriced) > 0 {
@@ -482,10 +483,11 @@ func (h *Handler) listPricing(writer http.ResponseWriter, request *http.Request)
 			slog.Warn("pricing suggestions unavailable", "error", errBatch)
 			// One retry covers a transient store hiccup without re-reading the
 			// catalog once per unpriced model when the store is persistently down.
-			batchedSuggestions, _ = batcher.SuggestionsBatch(ctx, unpriced, pricingSuggestionLimit)
+			if batchedSuggestions, errBatch = batcher.SuggestionsBatch(ctx, unpriced, pricingSuggestionLimit); errBatch != nil {
+				suggestFailed = true
+			}
 		}
 	}
-	suggestFailed := false
 	for _, model := range unpriced {
 		var suggestions []pricing.UpstreamModel
 		if useBatch {

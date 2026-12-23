@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"sort"
@@ -171,6 +172,7 @@ type IdentityDirectoryResponse struct {
 	ArchivedCredentials []repository.ArchivedCredential `json:"archived_credentials"`
 	ArchivedProviders   []repository.ArchivedProvider   `json:"archived_providers"`
 	CatalogStatus       IdentityCatalogStatusDTO        `json:"catalog_status"`
+	archiveFailed       bool
 }
 
 func (h *Handler) publishStateSync(scopes ...string) {
@@ -709,6 +711,12 @@ func (h *Handler) snapshotPluginsBeforeDelete(ctx context.Context, client *manag
 	return nil
 }
 
+var errIdentityDirectoryIncomplete = errors.New("identity directory incomplete")
+
+func isIdentityDirectoryComplete(resp IdentityDirectoryResponse) bool {
+	return resp.CatalogStatus.ProvidersKnown && resp.CatalogStatus.CredentialsKnown && resp.CatalogStatus.PluginsKnown && !resp.archiveFailed
+}
+
 // getIdentityDirectory serves GET /api/v1/management/identity-directory.
 //
 // Unlike raw management endpoints that fail when CPA is unreachable, this
@@ -725,10 +733,6 @@ func (h *Handler) snapshotPluginsBeforeDelete(ctx context.Context, client *manag
 // @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Router /v1/management/identity-directory [get]
-func isIdentityDirectoryComplete(resp IdentityDirectoryResponse) bool {
-	return resp.CatalogStatus.ProvidersKnown && resp.CatalogStatus.CredentialsKnown && resp.CatalogStatus.PluginsKnown
-}
-
 func (h *Handler) getIdentityDirectory(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 	ctx := request.Context()
@@ -745,8 +749,26 @@ func (h *Handler) getIdentityDirectory(writer http.ResponseWriter, request *http
 			metaRev = h.repo.AnalyticsMetaRevision()
 		}
 		key := h.readCacheStateKey(metaRev, h.readCaches.authFilesGen.Load(), h.readCaches.prefGen.Load(), h.readCaches.pluginGen.Load())
-		if resp, err := h.readCaches.identityDir.GetOrLoad(ctx, key, h.readCacheTTL(2*time.Second), h.computeIdentityDirectory); err == nil {
+		var incompleteSnapshot IdentityDirectoryResponse
+		var hasIncomplete bool
+		resp, err := h.readCaches.identityDir.GetOrLoad(ctx, key, h.readCacheTTL(2*time.Second), func(loadCtx context.Context) (IdentityDirectoryResponse, error) {
+			computed, compErr := h.computeIdentityDirectory(loadCtx)
+			if compErr != nil {
+				return IdentityDirectoryResponse{}, compErr
+			}
+			if !isIdentityDirectoryComplete(computed) {
+				incompleteSnapshot = computed
+				hasIncomplete = true
+				return IdentityDirectoryResponse{}, errIdentityDirectoryIncomplete
+			}
+			return computed, nil
+		})
+		if err == nil {
 			writeDirectory(resp)
+			return
+		}
+		if errors.Is(err, errIdentityDirectoryIncomplete) && hasIncomplete {
+			writeJSON(writer, http.StatusOK, incompleteSnapshot)
 			return
 		}
 	}
@@ -887,6 +909,8 @@ func (h *Handler) computeIdentityDirectory(ctx context.Context) (IdentityDirecto
 		if archCreds, archProvs, err := h.repo.ListIdentityArchive(ctx, defaultInstanceID()); err == nil {
 			resp.ArchivedCredentials = archCreds
 			resp.ArchivedProviders = archProvs
+		} else {
+			resp.archiveFailed = true
 		}
 	}
 

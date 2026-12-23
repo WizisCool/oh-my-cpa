@@ -240,11 +240,13 @@ export const PlaygroundPage: React.FC = () => {
       : { ...NO_TARGET, endpoint: endpointOf(request) });
   }, [keys.data]);
   React.useEffect(() => {
-    if (isDemo || !hydration.session || !keys.isSuccess) return;
+    // Allow run-journal discovery even if the keyed session preference read failed;
+    // autosave stays disabled because `isHydrated` still requires `hydration.session`.
+    if (isDemo || (!hydration.session && !sessionPref.error) || !keys.isSuccess) return;
     const controller = new AbortController();
     void recover(controller.signal, restoreRunTarget).finally(() => { if (!controller.signal.aborted) setIsRecoveryChecked(true); });
     return () => controller.abort();
-  }, [isDemo, hydration.session, keys.isSuccess, recover, restoreRunTarget]);
+  }, [isDemo, hydration.session, sessionPref.error, keys.isSuccess, recover, restoreRunTarget]);
   // Nothing is written while a turn runs. A turn that has just settled and a newly chosen key or
   // model are written at once - the reader may reload the moment either happens, and a reload
   // unmounts nothing, so a write still inside its pause would be dropped - and an edit to the

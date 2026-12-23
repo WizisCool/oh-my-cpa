@@ -10,6 +10,7 @@ import {
   isPersistableQueryData,
   isPersistableQueryKey,
   isShellPersistableQueryKey,
+  markResponseNoStore,
   readStoredSessionEpoch,
   sanitizeShellEntryData,
   writeShellEntry,
@@ -76,6 +77,17 @@ describe('queryPersistence allowlist, session epoch, and shell hydration', () =>
     expect(isPersistableQueryData(['exchange-rates'], { rates: [], last_error: 'upstream timeout' })).toBe(false);
     expect(isPersistableQueryData(['management-routing'], { partial: ['auth_files'] })).toBe(false);
     expect(isPersistableQueryData(['management-routing-models'], { unknown: ['m1'] })).toBe(false);
+    expect(isPersistableQueryData(['dashboard-providers', 'preset=24h'], { partial_errors: ['upstream'] })).toBe(false);
+    expect(isPersistableQueryData(['dashboard-providers', 'preset=24h'], { partial_errors: [] })).toBe(true);
+
+    // Any response tagged with Cache-Control: no-store (e.g. degraded pricing or system-updates)
+    // is automatically rejected from browser SWR persistence.
+    const degradedUpdates = { omc_version: { state: 'indeterminate' } };
+    markResponseNoStore(degradedUpdates);
+    expect(isPersistableQueryData(['system-updates'], degradedUpdates)).toBe(false);
+    const degradedPricing = { models: [], partial: [] };
+    markResponseNoStore(degradedPricing);
+    expect(isPersistableQueryData(['pricing'], degradedPricing)).toBe(false);
   });
 
   it('hydrates fresh shell entries bound to matching session epoch, ignores expired/mismatched namespaces, and never overwrites newer bootstrap data', () => {
@@ -188,6 +200,40 @@ describe('queryPersistence allowlist, session epoch, and shell hydration', () =>
     // Subsequent cache updates in Tab B are also ignored because it self-disarmed.
     client.setQueryData(['health'], { status: 'after-logout' });
     expect(sharedStorage.getItem(SWR_SHELL_STORAGE_KEY)).toBeNull();
+  });
+
+  it('never persists a late network completion whose fetch started in an earlier session generation', async () => {
+    const sharedStorage = createMemoryStorage();
+    const client = new QueryClient();
+    armAuthenticatedQueryPersistence(client, { storage: sharedStorage, allowInTest: true });
+
+    let resolveEarlierFetch!: (value: { status: string }) => void;
+    const earlierFetchPromise = client.fetchQuery({
+      queryKey: ['health'],
+      queryFn: () => new Promise<{ status: string }>((resolve) => {
+        resolveEarlierFetch = resolve;
+      }),
+    });
+
+    // Session rotates (401 -> sign-out -> fresh login re-arms with a new epoch).
+    await clearPersistedQueryCache(sharedStorage);
+    armAuthenticatedQueryPersistence(client, { storage: sharedStorage, allowInTest: true });
+    expect(sharedStorage.getItem(SWR_SHELL_STORAGE_KEY)).toBeNull();
+
+    // Even if the earlier request ignored cancellation and resolves after re-arming,
+    // its fetch started in an older generation so it must not be written under the new epoch.
+    resolveEarlierFetch({ status: 'stale-earlier-session' });
+    await earlierFetchPromise;
+    expect(sharedStorage.getItem(SWR_SHELL_STORAGE_KEY)).toBeNull();
+
+    // A fresh request started in the current session persists normally.
+    await client.fetchQuery({
+      queryKey: ['system-repository'],
+      queryFn: async () => ({ stargazers_count: 42 }),
+    });
+    const envelope = JSON.parse(sharedStorage.getItem(SWR_SHELL_STORAGE_KEY) || '{}') as { entries?: Record<string, unknown> };
+    expect(envelope.entries?.['system-repository']).toBeDefined();
+    expect(envelope.entries?.['health']).toBeUndefined();
   });
 
   it('strips playground conversation/preset documents defensively before persisting preferences to localStorage', () => {

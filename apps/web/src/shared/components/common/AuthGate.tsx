@@ -163,7 +163,9 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     clearPendingRetry();
     setIsRetryingSession(false);
     clearReloadRecoveryState();
-    clearPersistedQueryCache();
+    void clearPersistedQueryCache();
+    void queryClient.cancelQueries();
+    queryClient.clear();
     forgetGatewayCredential();
     setError(message);
     if (shouldPreloadChunks) void loadSignInStage().catch(() => undefined);
@@ -276,10 +278,11 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     try {
       await api.login(values.password, isKeptSignedIn);
       forgetGatewayCredential();
-      // Rotate out any prior session epoch before arming the freshly signed-in session
-      // so leftover snapshots from an interrupted previous sign-out can never hydrate.
+      // Rotate out any prior session epoch and clear/cancel earlier-session queries before
+      // arming the freshly signed-in session so late prior-session responses can never persist.
       await clearPersistedQueryCache();
-      await queryClient.invalidateQueries();
+      await queryClient.cancelQueries();
+      queryClient.clear();
       writeAuthShellHint(true);
       setPassword('');
       warmAuthenticatedBootstrap();

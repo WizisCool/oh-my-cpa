@@ -117,12 +117,31 @@ export function isPersistableQueryKey(queryKey: QueryKey): boolean {
   return false;
 }
 
+const noStoreResponses = new WeakSet<object>();
+
 /**
- * Rejects degraded or partial query payloads from entering browser storage so
- * transient upstream or auxiliary read failures are never replayed on reload.
+ * Tags a parsed JSON response received with `Cache-Control: no-store` so browser SWR
+ * persistence automatically refuses it even when the response DTO has no explicit
+ * degraded/completeness field.
+ */
+export function markResponseNoStore(data: unknown): void {
+  if (data && typeof data === 'object') {
+    noStoreResponses.add(data);
+  }
+}
+
+export function isResponseMarkedNoStore(data: unknown): boolean {
+  return Boolean(data && typeof data === 'object' && noStoreResponses.has(data));
+}
+
+/**
+ * Rejects degraded or partial query payloads (and any response marked `Cache-Control: no-store`)
+ * from entering browser storage so transient upstream or auxiliary read failures are never
+ * replayed on reload.
  */
 export function isPersistableQueryData(queryKey: QueryKey, data: unknown): boolean {
   if (!isPersistableQueryKey(queryKey) || data === undefined || data === null) return false;
+  if (isResponseMarkedNoStore(data)) return false;
   const root = String(queryKey[0]);
   if (typeof data !== 'object' || Array.isArray(data)) return true;
   const record = data as Record<string, unknown>;
@@ -138,6 +157,9 @@ export function isPersistableQueryData(queryKey: QueryKey, data: unknown): boole
   }
   if (root === 'management-overview') {
     if (record.status !== 'connected') return false;
+    if (Array.isArray(record.partial_errors) && record.partial_errors.length > 0) return false;
+  }
+  if (root === 'dashboard-providers') {
     if (Array.isArray(record.partial_errors) && record.partial_errors.length > 0) return false;
   }
   if (root === 'pricing' || root === 'model-square' || root === 'management-routing') {
@@ -235,6 +257,7 @@ let pendingIdbWrites = new Map<string, PersistedQueryEntry>();
 const persistedTimestamps = new Map<string, number>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 const attachedClients = new WeakSet<QueryClient>();
+const fetchGenerationByQuery = new WeakMap<object, number>();
 
 function disarmLocalPersistenceState(): void {
   isPersistenceArmed = false;
@@ -608,8 +631,23 @@ export function armAuthenticatedQueryPersistence(
   if (!attachedClients.has(queryClient)) {
     attachedClients.add(queryClient);
     queryClient.getQueryCache().subscribe((event) => {
-      if (!isPersistenceArmed || event.type !== 'updated') return;
+      if (event.type !== 'updated') return;
+      if (event.action.type === 'fetch') {
+        if (isPersistenceArmed) {
+          fetchGenerationByQuery.set(event.query, sessionGeneration);
+        } else {
+          fetchGenerationByQuery.delete(event.query);
+        }
+        return;
+      }
+      if (!isPersistenceArmed) return;
       if (event.action.type !== 'success' && event.action.type !== 'setState') return;
+      // Reject late network completions whose fetch started under an earlier session
+      // generation (before logout/401 or login epoch rotation) so old-session results
+      // can never be stamped with the new session's epoch.
+      if (event.action.type === 'success' && fetchGenerationByQuery.get(event.query) !== sessionGeneration) {
+        return;
+      }
       const { queryKey, state } = event.query;
       if (state.status !== 'success') return;
       persistQuerySnapshot(queryKey, state.data, state.dataUpdatedAt, storage);
@@ -640,6 +678,10 @@ export function clearPersistedQueryCache(storage: Storage | null = safeLocalStor
   disarmLocalPersistenceState();
   try {
     storage?.removeItem(SWR_SESSION_EPOCH_KEY);
+  } catch {
+    // Ignore storage removal errors and still attempt removing the shell mirror below.
+  }
+  try {
     storage?.removeItem(SWR_SHELL_STORAGE_KEY);
   } catch {
     // Ignore storage removal errors.
