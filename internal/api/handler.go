@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -155,6 +156,15 @@ type Handler struct {
 	// 250ms debounced write-behind persistence and SSE reconciliation; nil until
 	// EnableStateCoordinator is called.
 	stateCoord *statecoord.Coordinator[projectedConfigState]
+	// cpaPushRefreshActive reports whether CPA's live RESP usage subscription is
+	// connected and confirmed {"support_refresh":true}. Accessed atomically
+	// because EnableStateCoordinator starts the refresh loop before app wiring
+	// attaches the ingest runner callback.
+	cpaPushRefreshActive atomic.Pointer[func() bool]
+	// instanceClient caches the decrypted management.Client keyed by instance
+	// endpoint and ciphertext/nonce so routine API calls avoid redundant AEAD
+	// decrypts and client allocations while automatically invalidating on updates.
+	instanceClient cachedInstanceClient
 	// refreshWaker notifies named background refresh tasks when their schedule changes.
 	refreshWaker func(string)
 	// githubRateLimitURL overrides GitHub's /rate_limit endpoint in tests; empty uses api.github.com.
@@ -871,7 +881,7 @@ func (h *Handler) computeHealthz(ctx context.Context) (HealthzResponseDTO, int) 
 				}
 				var probe healthzCPAProbe
 				if h.readCaches != nil {
-					probe, _ = h.readCaches.healthz.GetOrLoad(ctx, probeKey, h.readCacheTTL(2*time.Second), loadProbe)
+					probe, _ = h.readCaches.healthz.GetOrLoad(ctx, probeKey, h.readCacheTTL(5*time.Second), loadProbe)
 				} else {
 					probe, _ = loadProbe(ctx)
 				}
@@ -1057,7 +1067,31 @@ func (h *Handler) updateResourceOverride(writer http.ResponseWriter, request *ht
 	writeJSON(writer, http.StatusOK, ResourceOverrideResponseDTO{Status: "ok", Resource: toResourceResponse(resource)})
 }
 
+type cachedInstanceClient struct {
+	mu         sync.RWMutex
+	baseURL    string
+	ciphertext []byte
+	nonce      []byte
+	timeout    time.Duration
+	tlsSkip    bool
+	client     *management.Client
+}
+
 func (h *Handler) clientForInstance(ctx context.Context, instance domain.CPAInstance) (*management.Client, error) {
+	if h != nil {
+		h.instanceClient.mu.RLock()
+		if h.instanceClient.client != nil &&
+			h.instanceClient.baseURL == instance.BaseURL &&
+			h.instanceClient.timeout == h.cfg.RequestTimeout &&
+			h.instanceClient.tlsSkip == h.cfg.TLSSkipVerify &&
+			bytes.Equal(h.instanceClient.ciphertext, instance.ManagementKeyCiphertext) &&
+			bytes.Equal(h.instanceClient.nonce, instance.ManagementKeyNonce) {
+			cached := h.instanceClient.client
+			h.instanceClient.mu.RUnlock()
+			return cached, nil
+		}
+		h.instanceClient.mu.RUnlock()
+	}
 	key, err := h.cipher.Decrypt(instance.ManagementKeyCiphertext, instance.ManagementKeyNonce)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt CPA management key: %w", err)
@@ -1067,7 +1101,18 @@ func (h *Handler) clientForInstance(ctx context.Context, instance domain.CPAInst
 	if err != nil {
 		return nil, err
 	}
-	return client.WithConfigBackup(h.configBackupSink()), nil
+	wrapped := client.WithConfigBackup(h.configBackupSink())
+	if h != nil {
+		h.instanceClient.mu.Lock()
+		h.instanceClient.baseURL = instance.BaseURL
+		h.instanceClient.ciphertext = bytes.Clone(instance.ManagementKeyCiphertext)
+		h.instanceClient.nonce = bytes.Clone(instance.ManagementKeyNonce)
+		h.instanceClient.timeout = h.cfg.RequestTimeout
+		h.instanceClient.tlsSkip = h.cfg.TLSSkipVerify
+		h.instanceClient.client = wrapped
+		h.instanceClient.mu.Unlock()
+	}
+	return wrapped, nil
 }
 
 type overrideRequest struct {

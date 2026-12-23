@@ -15,6 +15,7 @@ import {
 
 export const PLUGIN_RUNTIME_TIMEOUT_MS = 15_000;
 export const PLUGIN_RUNTIME_INTERVAL_MS = 500;
+export const PLUGIN_RUNTIME_BACKOFF_MS = [250, 500, 1000, 1500] as const;
 
 export type PluginRuntimeStatus = 'ready' | 'system-disabled' | 'timeout';
 
@@ -52,16 +53,21 @@ export async function waitForPluginRuntime(
   readPlugins: () => Promise<PluginsResponse>,
   clock: PluginRuntimeClock = BROWSER_CLOCK,
   timeoutMs = PLUGIN_RUNTIME_TIMEOUT_MS,
-  intervalMs = PLUGIN_RUNTIME_INTERVAL_MS,
+  intervalMs: number | readonly number[] = PLUGIN_RUNTIME_BACKOFF_MS,
 ): Promise<PluginRuntimeWait> {
   const deadline = clock.now() + timeoutMs;
   let response = await readPlugins();
+  let attempt = 0;
   for (;;) {
     const status = pluginRuntimeStatus(response, pluginId, isEnabled);
     if (status !== 'pending') return { status, response };
     const remaining = deadline - clock.now();
     if (remaining <= 0) return { status: 'timeout', response };
-    await clock.sleep(Math.min(intervalMs, remaining));
+    const stepMs = typeof intervalMs === 'number'
+      ? intervalMs
+      : (intervalMs[Math.min(attempt, intervalMs.length - 1)] ?? PLUGIN_RUNTIME_INTERVAL_MS);
+    attempt += 1;
+    await clock.sleep(Math.min(stepMs, remaining));
     response = await readPlugins();
   }
 }

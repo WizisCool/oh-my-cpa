@@ -256,16 +256,10 @@ async function prefetchApiKeysData(ctx: RoutePrefetchContext): Promise<void> {
 }
 
 async function prefetchRoutingData(ctx: RoutePrefetchContext): Promise<void> {
-  await Promise.allSettled([
+  const tasks: Promise<unknown>[] = [
     ctx.queryClient.prefetchQuery({
       queryKey: QUERY_KEYS.routing,
       queryFn: ({ signal }) => api.getRouting({ signal }),
-      staleTime: DEFAULT_SWR_STALE_TIME_MS,
-      meta: { silent: true },
-    }),
-    ctx.queryClient.prefetchQuery({
-      queryKey: ['management-routing-models'],
-      queryFn: ({ signal }) => api.getRoutingModels(signal),
       staleTime: DEFAULT_SWR_STALE_TIME_MS,
       meta: { silent: true },
     }),
@@ -275,7 +269,20 @@ async function prefetchRoutingData(ctx: RoutePrefetchContext): Promise<void> {
       staleTime: 60_000,
       meta: { silent: true },
     }),
-  ]);
+  ];
+  // /management/routing/models fans out across per-credential model catalogs on
+  // cold caches; avoid triggering it on speculative sidebar hover.
+  if (!ctx.isSpeculative) {
+    tasks.push(
+      ctx.queryClient.prefetchQuery({
+        queryKey: ['management-routing-models'],
+        queryFn: ({ signal }) => api.getRoutingModels(signal),
+        staleTime: DEFAULT_SWR_STALE_TIME_MS,
+        meta: { silent: true },
+      }),
+    );
+  }
+  await Promise.allSettled(tasks);
 }
 
 async function prefetchOAuthManagementData(ctx: RoutePrefetchContext): Promise<void> {
@@ -389,13 +396,7 @@ async function prefetchOmcSettingsData(ctx: RoutePrefetchContext): Promise<void>
 }
 
 async function prefetchSystemData(ctx: RoutePrefetchContext): Promise<void> {
-  await Promise.allSettled([
-    ctx.queryClient.prefetchQuery({
-      queryKey: ['management-system-info'],
-      queryFn: api.getSystemInfo,
-      staleTime: DEFAULT_SWR_STALE_TIME_MS,
-      meta: { silent: true },
-    }),
+  const tasks: Promise<unknown>[] = [
     ctx.queryClient.prefetchQuery({
       queryKey: ['management-system-updater'],
       queryFn: api.getSystemUpdater,
@@ -408,7 +409,20 @@ async function prefetchSystemData(ctx: RoutePrefetchContext): Promise<void> {
       staleTime: DEFAULT_SWR_STALE_TIME_MS,
       meta: { silent: true },
     }),
-  ]);
+  ];
+  // /management/system aggregates live CPA health, plugins, and SQLite metrics;
+  // skip it on speculative sidebar hover and fetch on direct navigation.
+  if (!ctx.isSpeculative) {
+    tasks.unshift(
+      ctx.queryClient.prefetchQuery({
+        queryKey: ['management-system-info'],
+        queryFn: api.getSystemInfo,
+        staleTime: DEFAULT_SWR_STALE_TIME_MS,
+        meta: { silent: true },
+      }),
+    );
+  }
+  await Promise.allSettled(tasks);
 }
 
 async function prefetchPlaygroundData(ctx: RoutePrefetchContext): Promise<void> {

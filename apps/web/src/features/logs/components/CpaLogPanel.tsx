@@ -25,7 +25,7 @@ import { api, apiErrorCode, ApiError, describeError } from '../../../shared/api/
 import { QUERY_KEYS } from '../../../shared/api/queryKeys';
 import { useT } from '../../../shared/i18n';
 import { useLogTail } from '../../../shared/hooks/useLogTail';
-import { useIsRouteActive } from '../../../shared/performance/routeContract';
+import { useIsRouteActive, useIsRoutePollingActive } from '../../../shared/performance/routeContract';
 import { usePreference } from '../../../shared/hooks/usePreference';
 import { useIsPhoneViewport } from '../../../shared/hooks/useIsPhoneViewport';
 import { PhoneRow } from '../../../shared/components/common/PhoneRow';
@@ -143,12 +143,14 @@ const ErrorLogFiles: React.FC<{ onView: (file: ErrorLogFile) => void }> = ({ onV
   useTimeZone();
   const t = useT();
   const toast = useToast();
+  const isPollingActive = useIsRoutePollingActive();
   const query = useQuery({
     queryKey: ['request-error-logs'],
     queryFn: api.getRequestErrorLogs,
     meta: { silent: true },
     staleTime: 10000,
     placeholderData: keepPreviousData,
+    subscribed: isPollingActive,
   });
 
   if (query.isPending) return <ListLoading rows={4} className="log-files-state" />;
@@ -254,11 +256,13 @@ export const CpaLogPanel: React.FC = () => {
     [],
   );
 
+  const isPollingActive = useIsRoutePollingActive();
   const status = useQuery({
     queryKey: QUERY_KEYS.logsStatus,
     queryFn: api.getLogsStatus,
     meta: { silent: true },
     staleTime: 30000,
+    subscribed: isPollingActive,
   });
   // CPA answers 400 for a tail it cannot serve. Asking anyway would be one
   // doomed request per visit; the status answer gates the tail instead.

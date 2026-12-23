@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,16 +19,29 @@ func (c *Client) StaticModelDefinitions(ctx context.Context, channel string) ([]
 	default:
 		return nil, errors.New("unsupported model definition channel")
 	}
-	var response struct {
-		Models []AuthModel `json:"models"`
+	fetch := func(callCtx context.Context) (modelDefsFetchResult, error) {
+		var response struct {
+			Models []AuthModel `json:"models"`
+		}
+		if err := c.DoJSON(callCtx, http.MethodGet, "/routing/model-definitions/"+channel, &response); err != nil {
+			return modelDefsFetchResult{}, err
+		}
+		if response.Models == nil {
+			response.Models = []AuthModel{}
+		}
+		return modelDefsFetchResult{models: response.Models, available: true}, nil
 	}
-	if err := c.DoJSON(ctx, http.MethodGet, "/routing/model-definitions/"+channel, &response); err != nil {
+	gw := c.credentialCache().gateway(c.cacheScope(), true)
+	if gw == nil {
+		res, err := fetch(ctx)
+		return res.models, err
+	}
+	gen := c.credentialCache().modelsGeneration(c.cacheScope())
+	res, err := gw.modelDefsFlight.Do(ctx, fmt.Sprintf("static:%d:%s", gen, channel), fetch)
+	if err != nil {
 		return nil, err
 	}
-	if response.Models == nil {
-		response.Models = []AuthModel{}
-	}
-	return response.Models, nil
+	return cloneAuthModels(res.models), nil
 }
 
 // OAuthChannelModelDefinitions reads the catalog CPA serves an OAuth channel
@@ -43,32 +57,45 @@ func (c *Client) OAuthChannelModelDefinitions(ctx context.Context, channel strin
 	if channel == "" {
 		return []AuthModel{}, false, nil
 	}
-	var response struct {
-		Models []AuthModel `json:"models"`
-	}
-	if err := c.DoJSON(ctx, http.MethodGet, "/routing/model-definitions/"+url.PathEscape(channel), &response); err != nil {
-		var httpErr *HTTPError
-		if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusBadRequest || httpErr.StatusCode == http.StatusNotFound) {
-			return []AuthModel{}, false, nil
+	fetch := func(callCtx context.Context) (modelDefsFetchResult, error) {
+		var response struct {
+			Models []AuthModel `json:"models"`
 		}
-		return nil, false, err
-	}
-	if response.Models == nil {
-		response.Models = []AuthModel{}
-	}
-	// CPA's static Copilot preset catalog stores unprefixed native IDs while
-	// Copilot credentials publish and match rules under the `copilot/` namespace
-	// before aliases and auth prefixes. Normalize idempotently so rule pickers
-	// and warmup read the exact IDs CPA evaluates.
-	if strings.EqualFold(strings.TrimSpace(channel), "copilot") {
-		for index := range response.Models {
-			id := strings.TrimSpace(response.Models[index].ID)
-			if id != "" && !strings.HasPrefix(strings.ToLower(id), "copilot/") {
-				response.Models[index].ID = "copilot/" + id
+		if err := c.DoJSON(callCtx, http.MethodGet, "/routing/model-definitions/"+url.PathEscape(channel), &response); err != nil {
+			var httpErr *HTTPError
+			if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusBadRequest || httpErr.StatusCode == http.StatusNotFound) {
+				return modelDefsFetchResult{models: []AuthModel{}, available: false}, nil
+			}
+			return modelDefsFetchResult{}, err
+		}
+		if response.Models == nil {
+			response.Models = []AuthModel{}
+		}
+		// CPA's static Copilot preset catalog stores unprefixed native IDs while
+		// Copilot credentials publish and match rules under the `copilot/` namespace
+		// before aliases and auth prefixes. Normalize idempotently so rule pickers
+		// and warmup read the exact IDs CPA evaluates.
+		if strings.EqualFold(strings.TrimSpace(channel), "copilot") {
+			for index := range response.Models {
+				id := strings.TrimSpace(response.Models[index].ID)
+				if id != "" && !strings.HasPrefix(strings.ToLower(id), "copilot/") {
+					response.Models[index].ID = "copilot/" + id
+				}
 			}
 		}
+		return modelDefsFetchResult{models: response.Models, available: true}, nil
 	}
-	return response.Models, true, nil
+	gw := c.credentialCache().gateway(c.cacheScope(), true)
+	if gw == nil {
+		res, err := fetch(ctx)
+		return res.models, res.available, err
+	}
+	gen := c.credentialCache().modelsGeneration(c.cacheScope())
+	res, err := gw.modelDefsFlight.Do(ctx, fmt.Sprintf("oauth:%d:%s", gen, channel), fetch)
+	if err != nil {
+		return nil, false, err
+	}
+	return cloneAuthModels(res.models), res.available, nil
 }
 
 // ModelCatalogRefreshResult decodes only the native fields the facade needs.

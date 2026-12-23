@@ -114,11 +114,25 @@ type PlaygroundModelsResponseDTO struct {
 // @Router /v1/playground/models [get]
 func (h *Handler) listPlaygroundModels(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
-	client, ok := h.playgroundClient(writer, request, request.URL.Query().Get("client_key_fingerprint"))
+	fingerprint := request.URL.Query().Get("client_key_fingerprint")
+	if fingerprint == "" || len(fingerprint) > 256 {
+		writePlaygroundError(writer, 400, "client_key_required")
+		return
+	}
+	managementClient, ok := h.managementClientOrError(writer, request)
 	if !ok {
 		return
 	}
-	models, err := client.ListModels(request.Context())
+	key, err := h.clientKeyForResolution(request.Context(), managementClient, fingerprint)
+	if errors.Is(err, errClientKeyMissing) {
+		writePlaygroundError(writer, 409, "client_key_missing")
+		return
+	}
+	if err != nil {
+		writePlaygroundError(writer, 502, "gateway_unavailable")
+		return
+	}
+	models, err := h.readCachedGatewayModels(request.Context(), managementClient, fingerprint, key)
 	if err != nil {
 		writeJSON(writer, 502, gateway.ErrorEvent(err))
 		return

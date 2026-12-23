@@ -265,7 +265,7 @@ func (h *Handler) listManagementOAuthProviderModels(writer http.ResponseWriter, 
 	if !ok {
 		return
 	}
-	models, isAvailable, err := client.OAuthChannelModelDefinitions(request.Context(), provider)
+	models, isAvailable, err := h.readCachedOAuthChannelModelDefinitions(request.Context(), client, provider)
 	if err != nil {
 		writeCPAFacadeError(writer, err)
 		return

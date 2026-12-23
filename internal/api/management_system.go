@@ -290,81 +290,122 @@ func (h *Handler) getSystemInfo(writer http.ResponseWriter, request *http.Reques
 	// requests. The gateway client is resolved once and the reads run side by side; each
 	// writes only its own variable, and they are assembled after the last one returns.
 	gateway := h.systemGatewayClient(ctx)
-	var (
-		wg             sync.WaitGroup
-		cpaVersion     = "unknown"
-		cpaServerID    string
-		headerServerID string
-		credentials    *int
-		plugins        *int
-		providers      *int
-		volumes        SystemDataVolumesDTO
-	)
-	run := func(read func()) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			read()
-		}()
-	}
-	run(func() { dto.OMCVersion = h.productVersionDTO(ctx, release.ProductOMC, h.omcVersion()) })
-	run(func() {
-		// One read of the credential list answers reachability, latency, version
-		// and server-identity headers, and credential count without issuing a
-		// parallel second GET /v8/management/credentials call.
-		cpaDTO, version, headerID, count := h.systemGatewayHealthAndCredentials(ctx, gateway)
-		dto.CPA = cpaDTO
-		cpaVersion, headerServerID, credentials = version, headerID, count
-		dto.CPAVersion = h.productVersionDTO(ctx, release.ProductCPA, cpaVersion)
-	})
-	run(func() { cpaServerID = gatewayServerID(ctx, gateway.client) })
-	run(func() {
-		if gateway.client != nil {
-			if snap, err := h.loadPluginsSnapshotWithClient(ctx, gateway.client); err == nil {
-				count := snap.Total
-				plugins = &count
-				return
-			}
-		}
-		plugins = gatewayPluginCount(ctx, gateway.client)
-	})
-	run(func() {
-		if h.stateCoord != nil && gateway.client != nil {
-			if env, err := statecoord.ProjectTyped(ctx, h.stateCoord, func(state projectedConfigState, _ uint64) (*int, error) {
-				total, anyRead := 0, false
-				for _, spec := range providerConfigFamilies {
-					if state.FailedProviderFamilies[spec.Family] {
-						continue
-					}
-					total += len(state.ConfigFamilies[spec.Family])
-					anyRead = true
-				}
-				if !anyRead {
-					return nil, nil
-				}
-				return &total, nil
-			}); err == nil && env.Data != nil {
-				providers = env.Data
-				return
-			}
-		}
-		providers = gatewayProviderCount(ctx, gateway.client)
-	})
-	run(func() { dto.Database = h.databaseDTO(ctx) })
-	run(func() { dto.Collector = h.collectorDTO(ctx) })
-	run(func() { volumes = h.localDataVolumesDTO(ctx) })
-	run(func() { dto.MaintenanceAdmission = h.maintenanceAdmissionDTO(ctx) })
-	wg.Wait()
 
-	if cpaServerID == "" {
-		cpaServerID = headerServerID
+	buildGatewayPart := func(loadCtx context.Context) (SystemInfoDTO, error) {
+		var (
+			wg             sync.WaitGroup
+			cpaVersion     = "unknown"
+			cpaServerID    string
+			headerServerID string
+			credentials    *int
+			plugins        *int
+			providers      *int
+			volumes        SystemDataVolumesDTO
+			res            = SystemInfoDTO{
+				UpdateCheckOnPageLoad: h.cfg.Release.AutoCheck,
+			}
+		)
+		run := func(read func()) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				read()
+			}()
+		}
+		run(func() { res.OMCVersion = h.productVersionDTO(loadCtx, release.ProductOMC, h.omcVersion()) })
+		run(func() {
+			// One read of the credential list answers reachability, latency, version
+			// and server-identity headers, and credential count without issuing a
+			// parallel second GET /v8/management/credentials call.
+			cpaDTO, version, headerID, count := h.systemGatewayHealthAndCredentials(loadCtx, gateway)
+			res.CPA = cpaDTO
+			cpaVersion, headerServerID, credentials = version, headerID, count
+			res.CPAVersion = h.productVersionDTO(loadCtx, release.ProductCPA, cpaVersion)
+		})
+		// On real CPA v8.1+ with an active StateCoordinator, every authenticated
+		// response already stamps X-CPA-SERVER-ID in Middleware(); reuse that
+		// passively observed identity instead of spending an extra /server/server-id
+		// round trip. When StateCoordinator is absent (or no header was observed),
+		// query /server/server-id directly.
+		if h.stateCoord != nil && gateway.client != nil {
+			if observed := gateway.client.ObservedServerID(); observed != "" {
+				cpaServerID = observed
+			}
+		}
+		if cpaServerID == "" && h.stateCoord == nil {
+			run(func() { cpaServerID = gatewayServerID(loadCtx, gateway.client) })
+		}
+		run(func() {
+			if gateway.client != nil {
+				if snap, err := h.loadPluginsSnapshotWithClient(loadCtx, gateway.client); err == nil {
+					count := snap.Total
+					plugins = &count
+					return
+				}
+			}
+			plugins = gatewayPluginCount(loadCtx, gateway.client)
+		})
+		run(func() {
+			if h.stateCoord != nil && gateway.client != nil {
+				if env, err := statecoord.ProjectTyped(loadCtx, h.stateCoord, func(state projectedConfigState, _ uint64) (*int, error) {
+					total, anyRead := 0, false
+					for _, spec := range providerConfigFamilies {
+						if state.FailedProviderFamilies[spec.Family] {
+							continue
+						}
+						total += len(state.ConfigFamilies[spec.Family])
+						anyRead = true
+					}
+					if !anyRead {
+						return nil, nil
+					}
+					return &total, nil
+				}); err == nil && env.Data != nil {
+					providers = env.Data
+					return
+				}
+			}
+			providers = gatewayProviderCount(loadCtx, gateway.client)
+		})
+		run(func() { res.Database = h.databaseDTO(loadCtx) })
+		run(func() { res.Collector = h.collectorDTO(loadCtx) })
+		run(func() { volumes = h.localDataVolumesDTO(loadCtx) })
+		wg.Wait()
+
+		if cpaServerID == "" {
+			cpaServerID = headerServerID
+		}
+		if cpaServerID == "" && h.stateCoord != nil && gateway.client != nil {
+			cpaServerID = gatewayServerID(loadCtx, gateway.client)
+		}
+		res.CPA.ServerID = cpaServerID
+		volumes.Credentials = credentials
+		volumes.Plugins = plugins
+		volumes.Providers = providers
+		res.DataVolumes = volumes
+		return res, nil
 	}
-	dto.CPA.ServerID = cpaServerID
-	volumes.Credentials = credentials
-	volumes.Plugins = plugins
-	volumes.Providers = providers
-	dto.DataVolumes = volumes
-	writeJSON(writer, http.StatusOK, dto)
+
+	var computed SystemInfoDTO
+	if h.readCaches != nil && gateway.client != nil {
+		key := h.readCacheStateKey(
+			h.readCaches.authFilesGen.Load(),
+			h.readCaches.pluginGen.Load(),
+			gateway.client.AuthFilesCacheGen(),
+		) + "|" + gateway.client.CacheScope()
+		var cacheErr error
+		computed, cacheErr = h.readCaches.systemInfo.GetOrLoad(ctx, key, h.readCacheTTL(2*time.Second), buildGatewayPart)
+		if cacheErr != nil && ctx.Err() != nil {
+			return
+		}
+	} else {
+		computed, _ = buildGatewayPart(ctx)
+	}
+	computed.UptimeSeconds = dto.UptimeSeconds
+	computed.Maintenance = dto.Maintenance
+	computed.MaintenanceAdmission = h.maintenanceAdmissionDTO(ctx)
+	computed.Runtime = dto.Runtime
+	writeJSON(writer, http.StatusOK, computed)
 }
 
 // systemGateway is the gateway as the system page reaches it: the masked endpoint it
@@ -438,11 +479,30 @@ func gatewayPluginCount(ctx context.Context, client *management.Client) *int {
 }
 
 // gatewayProviderCount counts providers the way the provider page does, from the config
-// API-key families, so this number cannot disagree with the page it summarizes. The
-// families are separate gateway reads and are asked for side by side.
+// API-key families, so this number cannot disagree with the page it summarizes. On real
+// CPA v8 gateways a single ConfigView answers all 7 families under one ConfigV8 lock;
+// partial mock gateways fall back to parallel per-family reads.
 func gatewayProviderCount(ctx context.Context, client *management.Client) *int {
 	if client == nil {
 		return nil
+	}
+	if client.HasStrongConfigViewETag() {
+		if view, meta, err := client.ConfigView(ctx); err == nil {
+			if apiKeysView, etag, ok := client.ResolveAuthoritativeAPIKeysView(ctx, view, meta.Header.Get("ETag")); ok {
+				total, anyRead := 0, false
+				for _, spec := range providerConfigFamilies {
+					entries, famErr := management.EditableConfigAPIKeysFromView(apiKeysView, etag, spec.Family)
+					if famErr != nil {
+						continue
+					}
+					total += len(entries)
+					anyRead = true
+				}
+				if anyRead {
+					return &total
+				}
+			}
+		}
 	}
 	counts := make([]int, len(providerConfigFamilies))
 	isRead := make([]bool, len(providerConfigFamilies))

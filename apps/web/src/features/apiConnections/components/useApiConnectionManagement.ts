@@ -156,7 +156,10 @@ export function useApiConnectionManagement({
     }
   }, []);
 
-  React.useEffect(() => dismissPendingProbeToasts, [dismissPendingProbeToasts]);
+  React.useEffect(() => () => {
+    probeSessionRef.current += 1;
+    dismissPendingProbeToasts();
+  }, [dismissPendingProbeToasts]);
   const [isPullingModels, setIsPullingModels] = useState(false);
   const [testingKeyIds, setTestingKeyIds] = useState<Set<string>>(new Set());
   const [isTestingAllKeys, setIsTestingAllKeys] = useState(false);
@@ -490,11 +493,21 @@ export function useApiConnectionManagement({
     const hide = toast.pending(t('pro.testing_all'));
     pendingProbeDismissersRef.current.add(hide);
     try {
-      const results = await Promise.all(keys.map((key) => testApiConnectionKey(key)));
+      // Bound concurrent upstream probe requests so multi-key providers do not burst CPA.
+      const results: Array<Awaited<ReturnType<typeof testApiConnectionKey>>> = new Array(keys.length);
+      let cursor = 0;
+      const concurrency = Math.min(4, keys.length);
+      await Promise.all(Array.from({ length: concurrency }, async () => {
+        while (cursor < keys.length) {
+          const idx = cursor++;
+          if (probeSessionRef.current !== session) return;
+          results[idx] = await testApiConnectionKey(keys[idx]!);
+        }
+      }));
       if (probeSessionRef.current !== session) return;
       // Every unsuccessful probe counts, including ones that warned instead of
       // erroring: the success toast must mean every key answered.
-      const failed = results.filter((result) => !result.ok);
+      const failed = results.filter((result) => !result?.ok);
       if (failed.length === 0) {
         toast.success(t('pro.test_all_ok', { count: keys.length }));
         return;

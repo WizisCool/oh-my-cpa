@@ -343,6 +343,10 @@ func (c *Client) ListConfiguredModelSnapshot(ctx context.Context) (ConfiguredMod
 // network cost on larger ones; unknown membership remains explicitly partial.
 const MODEL_PROVENANCE_READ_LIMIT = 8
 
+// credentialCatalogSweepConcurrency bounds per-credential model/metadata reads
+// during a catalog sweep (matching routing's concurrency limit).
+const credentialCatalogSweepConcurrency = 12
+
 // ListConfiguredModelProvenance bounds credential lookups for read-only enrichment.
 // It returns known membership even on error; callers must mark it incomplete and
 // must never use this snapshot to replace a persisted catalog. The caller owns
@@ -406,28 +410,79 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 	var oauthAliases map[string][]OAuthModelAlias
 	hasOAuthAliases := false
 
-	authResp, authErr := c.AuthFiles(ctx)
+	// Fetch AuthFiles and the root v8 ConfigView concurrently. On real CPA v8
+	// gateways (where GET /v8/management/config returns "config-version": 8),
+	// that single ConfigView supplies all 7 API-key families, OpenAI-compat,
+	// and OAuth model aliases atomically — eliminating 9 redundant ConfigV8
+	// lock+parse+auth-clone calls per sweep.
+	// Ensure the v8 capability probe has run once so gateways emitting strong
+	// SHA-256 ETags on /config-version immediately take the single-GET
+	// ConfigView fast path (1 ConfigV8 lock instead of 9 subpath locks), while
+	// partial mocks that do not implement /config keep using subpath reads.
+	if !c.HasStrongConfigViewETag() {
+		_ = c.ManagementAPI(ctx)
+	}
+	useRootConfigView := c.HasStrongConfigViewETag()
 
-	// Read all config API-key families and OpenAI-compatibility providers
-	// concurrently after AuthFiles returns, overlapping them with OAuth alias
-	// lookup and any uncached per-credential reads.
+	var (
+		authResp      AuthFilesResponse
+		authErr       error
+		configView    map[string]any
+		configMeta    ResponseMeta
+		configErr     error
+		configReadSeq = c.configReadSeq()
+		initWG        sync.WaitGroup
+	)
+	initWG.Add(1)
+	go func() {
+		defer initWG.Done()
+		authResp, authErr = c.AuthFiles(ctx)
+	}()
+	if useRootConfigView {
+		initWG.Add(1)
+		go func() {
+			defer initWG.Done()
+			configView, configMeta, configErr = c.ConfigView(ctx)
+		}()
+	}
+	initWG.Wait()
+
 	familyEntries := make([][]ConfigAPIKey, len(ConfigKeyFamilies))
 	familyErrs := make([]error, len(ConfigKeyFamilies))
 	var oaiEntries []OpenAICompatibility
 	var oaiErr error
 	var configWG sync.WaitGroup
-	for idx, family := range ConfigKeyFamilies {
-		configWG.Add(1)
-		go func(i int, fam ConfigKeyFamily) {
-			defer configWG.Done()
-			familyEntries[i], familyErrs[i] = c.EditableConfigAPIKeys(ctx, fam)
-		}(idx, family)
+	var (
+		apiKeysView map[string]any
+		apiKeysETag string
+		hasAPIKeys  bool
+		oauthView   map[string]any
+		hasOAuth    bool
+	)
+	if useRootConfigView && configErr == nil {
+		etag := configMeta.Header.Get("ETag")
+		apiKeysView, apiKeysETag, hasAPIKeys = c.ResolveAuthoritativeAPIKeysView(ctx, configView, etag)
+		oauthView, hasOAuth = c.ResolveAuthoritativeOAuthView(ctx, configView, etag)
 	}
-	configWG.Add(1)
-	go func() {
-		defer configWG.Done()
-		oaiEntries, oaiErr = c.EditableOpenAICompatibility(ctx)
-	}()
+	if hasAPIKeys {
+		for idx, family := range ConfigKeyFamilies {
+			familyEntries[idx], familyErrs[idx] = EditableConfigAPIKeysFromView(apiKeysView, apiKeysETag, family)
+		}
+		oaiEntries, oaiErr = EditableOpenAICompatibilityFromView(apiKeysView, apiKeysETag)
+	} else {
+		for idx, family := range ConfigKeyFamilies {
+			configWG.Add(1)
+			go func(i int, fam ConfigKeyFamily) {
+				defer configWG.Done()
+				familyEntries[i], familyErrs[i] = c.EditableConfigAPIKeys(ctx, fam)
+			}(idx, family)
+		}
+		configWG.Add(1)
+		go func() {
+			defer configWG.Done()
+			oaiEntries, oaiErr = c.EditableOpenAICompatibility(ctx)
+		}()
+	}
 
 	if authErr != nil {
 		errs = append(errs, fmt.Errorf("auth-files: %w", authErr))
@@ -444,29 +499,44 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 
 		aliases := map[string][]OAuthModelAlias{}
 		lookupConfigKey := ""
-		for _, file := range authResp.Files {
-			if file.Disabled {
-				continue
-			}
-			aliasReadSeq := c.configReadSeq()
-			stored, aliasMeta, aliasErr := c.oauthModelAliasesWithMeta(ctx)
+		if hasOAuth {
+			stored, aliasErr := OAuthModelAliasesFromView(oauthView)
 			if aliasErr != nil {
 				errs = append(errs, fmt.Errorf("oauth model aliases: %w", aliasErr))
 			} else {
 				aliases = stored
-				candidateKey := oauthAliasesConfigKey(aliasMeta, aliases)
-				isCurrent := store.observeConfigKeyIfSeq(scope, candidateKey, aliasReadSeq)
-				// When the alias response lacks a strong ETag (digest-only key)
-				// and has not been superseded by a newer write, pass it through
-				// so external alias edits are not masked by an older cached
-				// strong ETag. When a strong ETag is present, keep lookupConfigKey
-				// empty so lookups follow the write-sequence-guarded store key.
+				candidateKey := oauthAliasesConfigKey(configMeta, aliases)
+				isCurrent := store.observeConfigKeyIfSeq(scope, candidateKey, configReadSeq)
 				if isCurrent && !strings.HasPrefix(candidateKey, "etag:") {
 					lookupConfigKey = candidateKey
 				}
+				hasOAuthAliases = true
 			}
-			hasOAuthAliases = aliasErr == nil
-			break
+		} else {
+			for _, file := range authResp.Files {
+				if file.Disabled {
+					continue
+				}
+				aliasReadSeq := c.configReadSeq()
+				stored, aliasMeta, aliasErr := c.oauthModelAliasesWithMeta(ctx)
+				if aliasErr != nil {
+					errs = append(errs, fmt.Errorf("oauth model aliases: %w", aliasErr))
+				} else {
+					aliases = stored
+					candidateKey := oauthAliasesConfigKey(aliasMeta, aliases)
+					isCurrent := store.observeConfigKeyIfSeq(scope, candidateKey, aliasReadSeq)
+					// When the alias response lacks a strong ETag (digest-only key)
+					// and has not been superseded by a newer write, pass it through
+					// so external alias edits are not masked by an older cached
+					// strong ETag. When a strong ETag is present, keep lookupConfigKey
+					// empty so lookups follow the write-sequence-guarded store key.
+					if isCurrent && !strings.HasPrefix(candidateKey, "etag:") {
+						lookupConfigKey = candidateKey
+					}
+				}
+				hasOAuthAliases = aliasErr == nil
+				break
+			}
 		}
 		// Credential membership can vary with account tier and routing rules, so a
 		// fetched list only describes that credential, never its entire family.
@@ -542,7 +612,7 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 		if len(pending) > 0 {
 			var nextIdx atomic.Int64
 			var skipped atomic.Bool
-			workerCount := min(4, len(pending))
+			workerCount := min(credentialCatalogSweepConcurrency, len(pending))
 			var credWG sync.WaitGroup
 			credWG.Add(workerCount)
 			for range workerCount {

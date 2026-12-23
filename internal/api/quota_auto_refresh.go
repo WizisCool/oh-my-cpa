@@ -200,7 +200,9 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 		observedMS          int64
 		cooldownRecoverAtMS int64
 	}
-	listPlugins := cachedPluginListFunc(client.Plugins)
+	listPlugins := cachedPluginListFunc(func(callCtx context.Context) ([]management.PluginItem, error) {
+		return h.readCachedRawPlugins(callCtx, client)
+	})
 	lastAttempts := h.quotaAutoRefresh.snapshotAttempts()
 	lastClearAttempts := h.quotaAutoRefresh.snapshotClearAttempts()
 	dirtyMap := h.quotaAutoPause.snapshotDirty()

@@ -24,16 +24,48 @@ type RecentRequest struct {
 	Failed  int64  `json:"failed"`
 }
 
+func cloneAPIKeyUsageResponse(src APIKeyUsageResponse) APIKeyUsageResponse {
+	if src == nil {
+		return APIKeyUsageResponse{}
+	}
+	out := make(APIKeyUsageResponse, len(src))
+	for provider, entries := range src {
+		pCopy := make(map[string]APIKeyUsageEntry, len(entries))
+		for k, v := range entries {
+			if len(v.RecentRequests) > 0 {
+				recent := make([]RecentRequest, len(v.RecentRequests))
+				copy(recent, v.RecentRequests)
+				v.RecentRequests = recent
+			}
+			pCopy[k] = v
+		}
+		out[provider] = pCopy
+	}
+	return out
+}
+
 func (c *Client) APIKeyUsage(ctx context.Context) (APIKeyUsageResponse, ResponseMeta, error) {
-	var response APIKeyUsageResponse
-	meta, err := c.DoJSONWithMeta(ctx, http.MethodGet, "/observability/usage/api-keys", &response)
+	fetch := func(callCtx context.Context) (apiKeyUsageFetchResult, error) {
+		var response APIKeyUsageResponse
+		meta, err := c.DoJSONWithMeta(callCtx, http.MethodGet, "/observability/usage/api-keys", &response)
+		if err != nil {
+			return apiKeyUsageFetchResult{meta: meta}, err
+		}
+		if response == nil {
+			response = APIKeyUsageResponse{}
+		}
+		return apiKeyUsageFetchResult{usage: response, meta: meta}, nil
+	}
+	gw := c.credentialCache().gateway(c.cacheScope(), true)
+	if gw == nil {
+		res, err := fetch(ctx)
+		return res.usage, res.meta, err
+	}
+	res, err := gw.apiKeyUsageFlight.Do(ctx, "api-key-usage", fetch)
 	if err != nil {
-		return nil, meta, err
+		return nil, cloneResponseMeta(res.meta), err
 	}
-	if response == nil {
-		response = APIKeyUsageResponse{}
-	}
-	return response, meta, nil
+	return cloneAPIKeyUsageResponse(res.usage), cloneResponseMeta(res.meta), nil
 }
 
 // UsageQueue pops up to count usage records from CPA's redis-backed usage

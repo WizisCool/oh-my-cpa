@@ -3,6 +3,7 @@ package gateway
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -12,17 +13,138 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
-var transports = [2]*http.Transport{newTransport(false), newTransport(true)}
+var (
+	gatewayZstdPool = sync.Pool{
+		New: func() any {
+			dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
+			if err != nil {
+				return nil
+			}
+			return dec
+		},
+	}
+	gatewayGzipPool = sync.Pool{}
+)
 
-func newTransport(isInsecure bool) *http.Transport {
+var transports = [2]http.RoundTripper{newCompressingGatewayTransport(false), newCompressingGatewayTransport(true)}
+
+func newCompressingGatewayTransport(isInsecure bool) http.RoundTripper {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConns = 64
+	transport.MaxIdleConnsPerHost = 32
+	transport.DisableCompression = true
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: isInsecure} // #nosec G402 -- explicit operator opt-in.
 	transport.ResponseHeaderTimeout = 120 * time.Second
-	return transport
+	return &gatewayCompressingTransport{base: transport}
+}
+
+type gatewayCompressingTransport struct {
+	base http.RoundTripper
+}
+
+func (t *gatewayCompressingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	injected := false
+	outReq := req
+	// Negotiate zstd/gzip on non-streaming GET reads (e.g., GET /v1/models)
+	// while leaving SSE inference streams uncompressed for immediate flushing.
+	if req.Method == http.MethodGet && req.Header.Get("Accept-Encoding") == "" && req.Header.Get("Range") == "" {
+		outReq = req.Clone(req.Context())
+		outReq.Header.Set("Accept-Encoding", "zstd, gzip")
+		injected = true
+	}
+	resp, err := t.base.RoundTrip(outReq)
+	if err != nil || !injected || resp == nil || resp.Body == nil || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified {
+		return resp, err
+	}
+	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
+	case "zstd":
+		dec, _ := gatewayZstdPool.Get().(*zstd.Decoder)
+		if dec == nil {
+			var decErr error
+			dec, decErr = zstd.NewReader(resp.Body, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
+			if decErr != nil {
+				_ = resp.Body.Close()
+				return nil, decErr
+			}
+		} else if resetErr := dec.Reset(resp.Body); resetErr != nil {
+			gatewayZstdPool.Put(dec)
+			_ = resp.Body.Close()
+			return nil, resetErr
+		}
+		resp.Body = &gatewayZstdCloser{dec: dec, raw: resp.Body}
+		resp.Header.Del("Content-Encoding")
+		resp.Header.Del("Content-Length")
+		resp.ContentLength = -1
+		resp.Uncompressed = true
+	case "gzip":
+		var gr *gzip.Reader
+		if pooled, ok := gatewayGzipPool.Get().(*gzip.Reader); ok && pooled != nil {
+			if resetErr := pooled.Reset(resp.Body); resetErr == nil {
+				gr = pooled
+			}
+		}
+		if gr == nil {
+			var gzErr error
+			gr, gzErr = gzip.NewReader(resp.Body)
+			if gzErr != nil {
+				_ = resp.Body.Close()
+				return nil, gzErr
+			}
+		}
+		resp.Body = &gatewayGzipCloser{gr: gr, raw: resp.Body}
+		resp.Header.Del("Content-Encoding")
+		resp.Header.Del("Content-Length")
+		resp.ContentLength = -1
+		resp.Uncompressed = true
+	}
+	return resp, nil
+}
+
+type gatewayZstdCloser struct {
+	dec    *zstd.Decoder
+	raw    io.ReadCloser
+	closed bool
+}
+
+func (r *gatewayZstdCloser) Read(p []byte) (int, error) { return r.dec.Read(p) }
+func (r *gatewayZstdCloser) Close() error {
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	_ = r.dec.Reset(nil)
+	gatewayZstdPool.Put(r.dec)
+	r.dec = nil
+	return r.raw.Close()
+}
+
+type gatewayGzipCloser struct {
+	gr     *gzip.Reader
+	raw    io.ReadCloser
+	closed bool
+}
+
+func (r *gatewayGzipCloser) Read(p []byte) (int, error) { return r.gr.Read(p) }
+func (r *gatewayGzipCloser) Close() error {
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	err := r.gr.Close()
+	gatewayGzipPool.Put(r.gr)
+	r.gr = nil
+	rawErr := r.raw.Close()
+	if err != nil {
+		return err
+	}
+	return rawErr
 }
 
 type Client struct {

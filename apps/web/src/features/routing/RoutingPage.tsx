@@ -314,6 +314,9 @@ export function RoutingPage() {
       let succeeded = 0;
       let failed = 0;
       let firstError: unknown = null;
+      // Keep releases sequential because the server endpoint holds the single
+      // global write permit with a 5s admission timeout; parallel calls risk
+      // write_busy failures without improving upstream throughput.
       for (let index = 0; index < selectors.length; index += 1) {
         try {
           const result = await api.releaseSessionAffinity(selectors[index]!);

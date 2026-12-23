@@ -339,7 +339,7 @@ func (h *Handler) refreshModelSquareProvenanceLocked(ctx context.Context) error 
 	client, err := h.capabilityClient(ctx)
 	var directory operations.ModelSquareDirectory
 	if err == nil {
-		directory, err = operations.LoadModelSquareProvenance(ctx, client)
+		directory, err = operations.LoadModelSquareProvenanceWithDefs(ctx, client, h.readCachedStaticModelDefinitions)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()

@@ -233,9 +233,10 @@ func (h *Handler) loadManagementAuthFiles(
 	if isTargetedLookup {
 		// Exact-name and auth_index lookups (e.g. upload collision checks) must
 		// inspect live CPA inventory rather than the short-lived list cache or a
-		// stale coordinator snapshot.
+		// stale coordinator snapshot. Use CPA's native ?name=/auth_index= server
+		// filter so 500-credential fleets transfer 1 record instead of 500.
 		var resp management.AuthFilesResponse
-		resp, err = client.AuthFiles(management.WithFreshAuthFiles(ctx))
+		resp, err = client.AuthFilesBySelector(management.WithFreshAuthFiles(ctx), nameFilter, authIndexFilter)
 		if err == nil {
 			files = resp.Files
 		}
@@ -631,7 +632,7 @@ func (h *Handler) readManagementAuthFileSafeFields(ctx context.Context, client *
 }
 
 func findManagementAuthFileFromClient(ctx context.Context, client *management.Client, name, authIndex string) (management.AuthFile, error) {
-	files, err := client.AuthFiles(management.WithFreshAuthFiles(ctx))
+	files, err := client.AuthFilesBySelector(management.WithFreshAuthFiles(ctx), name, authIndex)
 	if err != nil {
 		return management.AuthFile{}, err
 	}

@@ -43,6 +43,7 @@ import type { InferenceEndpoint } from '../../shared/types/inferenceEndpoints';
 import { ContextReadout } from '../../shared/components/workspace/ContextReadout';
 import { useI18n } from '../../shared/i18n';
 import { isDemoMode } from '../../shared/types/demoMode';
+import { useIsRoutePollingActive } from '../../shared/performance/routeContract';
 import { writeDemoQuestion } from '../demo/session';
 import { useDemoArrivalToast } from '../../shared/components/common/DemoNotice';
 import { saveBlob } from '../../shared/utils/download';
@@ -149,16 +150,18 @@ export function AgentPage() {
   const { isExporting, exportSnapshot } = useConversationExport('agent');
   const [isExportMenuOpen, setIsExportMenuOpen] = React.useState(false);
 
-  const session = useQuery({ queryKey: ['agent-session'], queryFn: ({ signal }) => getSession(signal) });
-  const capabilities = useQuery({ queryKey: ['capabilities'], queryFn: ({ signal }) => getCapabilities(signal) });
+  const isPollingActive = useIsRoutePollingActive();
+  const session = useQuery({ queryKey: ['agent-session'], queryFn: ({ signal }) => getSession(signal), subscribed: isPollingActive });
+  const capabilities = useQuery({ queryKey: ['capabilities'], queryFn: ({ signal }) => getCapabilities(signal), subscribed: isPollingActive });
   // The console's own key list entry, so creating a key on the key page refreshes this selector.
-  const keys = useQuery({ queryKey: ['management-client-keys'], queryFn: () => api.getClientAPIKeys() });
+  const keys = useQuery({ queryKey: ['management-client-keys'], queryFn: () => api.getClientAPIKeys(), subscribed: isPollingActive });
   // Shared with the model directory page's cache; only the context window is read from it here.
-  const reference = useQuery({ queryKey: QUERY_KEYS.modelSquare, queryFn: () => api.getModelSquare(), staleTime: 30_000 });
+  const reference = useQuery({ queryKey: QUERY_KEYS.modelSquare, queryFn: () => api.getModelSquare(), staleTime: 30_000, subscribed: isPollingActive });
   const directory = useQuery({
     queryKey: ['playground-models', fingerprint],
     queryFn: ({ signal }) => api.getGatewayModels(fingerprint, signal),
     enabled: !!fingerprint,
+    subscribed: isPollingActive,
   });
 
   const acceptConversation = React.useCallback((conversation: Conversation) => {
