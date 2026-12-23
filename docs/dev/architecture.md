@@ -80,18 +80,17 @@ authentication on CPA's server-side `$TOKEN$` substitution.
 
 Ordinary console and API HTTP responses send `Content-Security-Policy-Report-Only` (with no
 report endpoint configured) strictly as a browser diagnostic header, not as an enforced
-security boundary or collected telemetry. External HTTP(S) images — published plugin logos,
-OpenUI library source/brand favicons, and any image URL an OpenUI answer renders — may load
-directly from the operator's browser under `Referrer-Policy: no-referrer`, without an OMC
-server-side image proxy (`no-referrer` suppresses the `Referer` header, not the operator's IP
-address, request timing, or destination URL contents). Live OpenUI answers render directly in
-the console document without a client-side DOM mutation fence; off-screen rendering for HTML
+security boundary or collected telemetry. External HTTP(S) images — published plugin logos —
+may load directly from the operator's browser under `Referrer-Policy: no-referrer`, without
+an OMC server-side image proxy (`no-referrer` suppresses the `Referer` header, not the
+operator's IP address, request timing, or destination URL contents). Live `present_openui`
+answers render directly in the console document using OMC's native component library
+(`apps/web/src/features/agent/conversation/openui/library.tsx`), which emits strictly local
+console elements with no remote `<img>` or favicon fetches; off-screen rendering for HTML
 and PNG conversation exports (`apps/web/src/features/agent/conversation/openui/staticRender.tsx`,
-`apps/web/src/features/agent/conversation/conversationDownload.ts`) likewise mounts OpenUI interfaces in the live console
-document before stripping non-inline URLs from the saved markup, so export creation can also
-initiate direct browser requests for any external image URLs in those interfaces (including
-interfaces not currently visible) before the saved HTML's enforced CSP applies. Avoiding an
-arbitrary outbound image proxy keeps OMC free of SSRF exposure and server-egress
+`apps/web/src/features/agent/conversation/conversationDownload.ts`) additionally strips any
+non-inline asset URLs via `inertMarkup` so saved HTML files match their enforced CSP.
+Avoiding an arbitrary outbound image proxy keeps OMC free of SSRF exposure and server-egress
 dependencies, and keeps same-origin CPAMC plugin pages working without breaking on a global
 enforced console CSP.
 

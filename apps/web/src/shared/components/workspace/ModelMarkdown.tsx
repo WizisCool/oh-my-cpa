@@ -104,6 +104,11 @@ export interface ModelMarkdownProps {
   isStreaming?: boolean;
   externalImageLabel: string;
   className?: string;
+  /**
+   * Renders the blocks without the `.markdown` wrapper, for a caller that draws one document out of
+   * several parses inside its own wrapper (`StreamingMarkdown`).
+   */
+  isBare?: boolean;
 }
 
 /**
@@ -114,7 +119,7 @@ export interface ModelMarkdownProps {
  * that changed. The component table is built once per label for the same reason: a new table on
  * every render is a new prop, and a new prop re-parses the document.
  */
-export const ModelMarkdown = React.memo(function ModelMarkdown({ content, isStreaming = false, externalImageLabel, className }: ModelMarkdownProps) {
+export const ModelMarkdown = React.memo(function ModelMarkdown({ content, isStreaming = false, externalImageLabel, className, isBare = false }: ModelMarkdownProps) {
   const components = React.useMemo(() => ({
     ...safeMarkdownComponents(externalImageLabel),
     code: Code,
@@ -125,15 +130,19 @@ export const ModelMarkdown = React.memo(function ModelMarkdown({ content, isStre
     () => ({ isStreaming, contentLength: content.length }),
     [isStreaming, content.length],
   );
+  const document = (
+    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+      {content}
+    </ReactMarkdown>
+  );
+  if (isBare) return <StreamStateContext.Provider value={streamState}>{document}</StreamStateContext.Provider>;
   return (
     <StreamStateContext.Provider value={streamState}>
       <div
         className={cn(styles['markdown'], className)}
         data-streaming={isStreaming ? '' : undefined}
       >
-        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
-          {content}
-        </ReactMarkdown>
+        {document}
       </div>
     </StreamStateContext.Provider>
   );

@@ -626,7 +626,7 @@ func TestDeleteRoutingSessionAffinity(t *testing.T) {
 		if err := fixture.handler.ensureAgent(); err != nil {
 			t.Fatal(err)
 		}
-		res, err := fixture.handler.agent.executor.Invoke(ctx, agent.PRINCIPAL, "routing_release_session_affinity", json.RawMessage(`{"session_id":"sess-old"}`), "")
+		res, err := fixture.handler.agent.executor.Invoke(ctx, agent.PRINCIPAL, "routing_mutate", json.RawMessage(`{"action":"release_session_affinity","release":{"session_id":"sess-old"}}`), "")
 		if err != nil || res.Status != "pending" || res.OperationID == "" {
 			t.Fatalf("prepare: res=%+v err=%v", res, err)
 		}

@@ -132,7 +132,7 @@ func TestPromptFitsItsBudget(t *testing.T) {
 			t.Fatalf("OMC's sections are %d bytes against %d", size, MAX_PROMPT_BYTES)
 		}
 	}
-	if len(openUI.Instructions) > 112<<10 {
+	if len(openUI.Instructions) > 18<<10 {
 		t.Fatalf("generated OpenUI instructions grew to %d bytes; check the catalogue and prompt options", len(openUI.Instructions))
 	}
 }

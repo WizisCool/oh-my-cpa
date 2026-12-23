@@ -1,11 +1,15 @@
 import React from 'react';
-import { createMessageQueue, useExternalStoreRuntime } from '@assistant-ui/react';
+import { AssistantRuntimeProvider, createMessageQueue, useExternalStoreRuntime } from '@assistant-ui/react';
 import type { AppendMessage, AssistantRuntime, AttachmentAdapter, ThreadMessageLike } from '@assistant-ui/react';
+import { useRunSelector } from '../../shared/components/workspace/runStore';
+import { EMPTY_FRAME } from './conversation/runReducer';
+import type { RunFrame } from './conversation/runReducer';
 import type { Conversation, Presentation } from './conversation/types';
 import { decideOperation } from './api';
 import type { Operation } from './state';
 import { agentThreadMessages, appendMessageImages, appendMessageText, storedMessages } from './thread';
 import type { LiveRun } from './thread';
+import { AGENT_AUI_CONFIG } from './tools/registry';
 import type { AgentRunControls } from './useAgentRun';
 import { RunRejectedError } from './useAgentRun';
 
@@ -16,7 +20,7 @@ interface AgentSendOptions {
   present?: Presentation;
 }
 
-interface AgentRuntimeOptions {
+export interface AgentRuntimeOptions {
   conversation: Conversation | undefined;
   run: AgentRunControls;
   /** The page owns send admission; typing stays possible while sending is disabled. */
@@ -35,6 +39,13 @@ interface AgentRuntimeOptions {
   takeSendOptions: () => AgentSendOptions;
   /** What the composer may attach: images and text files. */
   attachments: AttachmentAdapter;
+}
+
+const selectFrame = (frame: RunFrame) => frame;
+
+/** Whether a deferred frame belongs to another run than the store's current one. */
+function isStaleFrame(deferred: RunFrame, current: RunFrame): boolean {
+  return deferred !== EMPTY_FRAME && (current === EMPTY_FRAME || (!!deferred.turnId && deferred.turnId !== current.turnId));
 }
 
 /**
@@ -120,9 +131,13 @@ export function useAgentThreadRuntime({ conversation, run, isSendDisabled, isDis
     [conversation?.turns, replacedTurnID],
   );
   const stored = React.useMemo(() => storedMessages(turns ?? []), [turns]);
+  // Read as a transition, so a burst of tokens never delays a keystroke in the composer. A value from
+  // before the run is dropped at once: the frame of the last run must not stand in this one's place.
+  const latest = useRunSelector(run.live, selectFrame, Object.is, { isTransition: true });
+  const frame = isStaleFrame(latest, run.live.getSnapshot()) ? run.live.getSnapshot() : latest;
   const live = React.useMemo<LiveRun | undefined>(
-    () => (run.isRunning ? { frame: run.frame, pendingMessage: run.pendingMessage, pendingImages: run.pendingImages, replacedTurnID: run.replacedTurnID, isResuming: run.isResuming } : undefined),
-    [run.isRunning, run.frame, run.pendingMessage, run.pendingImages, run.replacedTurnID, run.isResuming],
+    () => (run.isRunning ? { frame, pendingMessage: run.pendingMessage, pendingImages: run.pendingImages, replacedTurnID: run.replacedTurnID, isResuming: run.isResuming } : undefined),
+    [run.isRunning, frame, run.pendingMessage, run.pendingImages, run.replacedTurnID, run.isResuming],
   );
   const messages = React.useMemo(() => agentThreadMessages(conversation, stored, live), [conversation, stored, live]);
 
@@ -158,4 +173,21 @@ export function useAgentThreadRuntime({ conversation, run, isSendDisabled, isDis
       callbacksRef.current.onDecided(await decideOperation(operationID, true, { answer: result }));
     },
   });
+}
+
+export interface AgentRuntimeProviderProps extends AgentRuntimeOptions {
+  /** Holds the runtime for the page's own imperative needs: filling, clearing and sending the composer. */
+  runtimeRef: React.MutableRefObject<AssistantRuntime | undefined>;
+  children: React.ReactNode;
+}
+
+/**
+ * Owns the runtime, so a streamed token re-renders this component and the thread's subscribers,
+ * never the page. The children are created by the page and keep their identity while this component
+ * re-renders, so React skips them.
+ */
+export function AgentRuntimeProvider({ runtimeRef, children, ...options }: AgentRuntimeProviderProps) {
+  const runtime = useAgentThreadRuntime(options);
+  runtimeRef.current = runtime;
+  return React.createElement(AssistantRuntimeProvider, { runtime, config: AGENT_AUI_CONFIG }, children);
 }

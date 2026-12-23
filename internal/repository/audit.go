@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -117,6 +118,26 @@ func (r *Repository) ListAuditEvents(ctx context.Context, limit int) ([]AuditEve
 		return nil, err
 	}
 	return events, nil
+}
+
+// LatestAuditEventBySource returns the most recent audit action and timestamp for a given source summary.
+func (r *Repository) LatestAuditEventBySource(ctx context.Context, sourceSummary string) (action string, occurredAtMS int64, found bool, err error) {
+	if r == nil || r.SQL() == nil {
+		return "", 0, false, errors.New("repository is not initialized")
+	}
+	row := r.SQL().QueryRowContext(ctx, `
+		SELECT action, occurred_at_ms
+		FROM audit_events
+		WHERE source_summary = ?
+		ORDER BY occurred_at_ms DESC, id DESC
+		LIMIT 1`, sourceSummary)
+	if err := row.Scan(&action, &occurredAtMS); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", 0, false, nil
+		}
+		return "", 0, false, fmt.Errorf("latest audit event by source: %w", err)
+	}
+	return action, occurredAtMS, true, nil
 }
 
 // AuditQuery narrows one page of the audit trail.

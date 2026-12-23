@@ -43,26 +43,26 @@ func TestRoutingApplyPreviewsAndAppliesThePreparedPlan(t *testing.T) {
 		},
 	}
 	registry := capability.NewRegistry()
-	if err := service.registerRouting(registry); err != nil {
+	if err := service.registerRoutingCapabilities(registry); err != nil {
 		t.Fatal(err)
 	}
 	executor := &capability.Executor{Registry: registry, Store: repository.AgentStore{Repo: repo, Cipher: cipher}}
 	principal := capability.Principal{ID: "administrator", Adapter: "agent", IsAdmin: true}
 	plan := func(revision string, priority int) json.RawMessage {
-		raw, _ := json.Marshal(map[string]any{"revision": revision, "members": []any{map[string]any{"key": "credential:a.json", "priority": priority}}})
+		raw, _ := json.Marshal(map[string]any{"action": "apply_plan", "plan": map[string]any{"revision": revision, "members": []any{map[string]any{"key": "credential:a.json", "priority": priority}}}})
 		return raw
 	}
 
-	result, err := executor.Invoke(ctx, principal, "routing_read", json.RawMessage(`{}`), "")
+	result, err := executor.Invoke(ctx, principal, "routing_inspect", json.RawMessage(`{"view":"board"}`), "")
 	if err != nil || result.Status != "success" || !strings.Contains(string(result.Data), `"strategy":"round-robin"`) {
 		t.Fatalf("read: %+v %v", result, err)
 	}
 
 	// A plan that cannot be prepared is refused before anything awaits approval.
-	if _, err := executor.Invoke(ctx, principal, "routing_apply", plan("stale", 10), ""); capability.ErrorCode(err) != "resource_conflict" {
+	if _, err := executor.Invoke(ctx, principal, "routing_mutate", plan("stale", 10), ""); capability.ErrorCode(err) != "resource_conflict" {
 		t.Fatalf("stale plan: %v", err)
 	}
-	if _, err := executor.Invoke(ctx, principal, "routing_apply", plan(board.Revision, 0), ""); capability.ErrorCode(err) != "invalid_parameters" {
+	if _, err := executor.Invoke(ctx, principal, "routing_mutate", plan(board.Revision, 0), ""); capability.ErrorCode(err) != "invalid_parameters" {
 		t.Fatalf("no-op plan: %v", err)
 	}
 
@@ -83,11 +83,11 @@ func TestRoutingApplyPreviewsAndAppliesThePreparedPlan(t *testing.T) {
 			board.Members[1].Weights[0].Weight = test.current
 			board.Seal()
 			test.edit.Key = "credential:b.json"
-			runtimePlan, err := json.Marshal(RoutingPlan{Revision: board.Revision, Members: []RoutingMemberEdit{test.edit}})
+			runtimePlan, err := json.Marshal(RoutingMutateInput{Action: "apply_plan", Plan: &RoutingPlan{Revision: board.Revision, Members: []RoutingMemberEdit{test.edit}}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if res, err := executor.Invoke(ctx, principal, "routing_apply", runtimePlan, ""); err != nil || res.Code != "invalid_parameters" || res.OperationID != "" {
+			if res, err := executor.Invoke(ctx, principal, "routing_mutate", runtimePlan, ""); err != nil || res.Code != "invalid_parameters" || res.OperationID != "" {
 				t.Fatalf("runtime member edit must not await approval: res=%+v err=%v", res, err)
 			}
 		})
@@ -97,14 +97,14 @@ func TestRoutingApplyPreviewsAndAppliesThePreparedPlan(t *testing.T) {
 
 	// Unchanged runtime-only values do not block edits on a writable member.
 	unchangedPriority := 0
-	preparedPlan, err := json.Marshal(RoutingPlan{Revision: board.Revision, Members: []RoutingMemberEdit{
+	preparedPlan, err := json.Marshal(RoutingMutateInput{Action: "apply_plan", Plan: &RoutingPlan{Revision: board.Revision, Members: []RoutingMemberEdit{
 		{Key: "credential:a.json", Priority: &priority, Weights: []RoutingWeightEdit{{Index: 0, Weight: &weight}}},
 		{Key: "credential:b.json", Priority: &unchangedPriority, Weights: []RoutingWeightEdit{{Index: 0}}},
-	}})
+	}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err = executor.Invoke(ctx, principal, "routing_apply", preparedPlan, "")
+	result, err = executor.Invoke(ctx, principal, "routing_mutate", preparedPlan, "")
 	if err != nil || result.Status != "pending" {
 		t.Fatalf("plan: %+v %v", result, err)
 	}
@@ -154,21 +154,25 @@ func TestRoutingReleaseSessionAffinityCapability(t *testing.T) {
 		},
 	}
 	registry := capability.NewRegistry()
-	if err := service.registerRouting(registry); err != nil {
+	if err := service.registerRoutingCapabilities(registry); err != nil {
 		t.Fatal(err)
 	}
 	executor := &capability.Executor{Registry: registry, Store: repository.AgentStore{Repo: repo, Cipher: cipher}}
 	principal := capability.Principal{ID: "administrator", Adapter: "agent", IsAdmin: true}
 
 	// Empty and mutually exclusive selectors are rejected before preparing a pending operation.
-	for _, bad := range []string{`{}`, `{"session_id":"s1","auth_index":"a1"}`, `{"session_id":"s1","name":"cred.json"}`} {
-		if res, err := executor.Invoke(ctx, principal, "routing_release_session_affinity", json.RawMessage(bad), ""); err != nil || res.Code != "invalid_parameters" || res.OperationID != "" {
+	for _, bad := range []string{
+		`{"action":"release_session_affinity","release":{}}`,
+		`{"action":"release_session_affinity","release":{"session_id":"s1","auth_index":"a1"}}`,
+		`{"action":"release_session_affinity","release":{"session_id":"s1","name":"cred.json"}}`,
+	} {
+		if res, err := executor.Invoke(ctx, principal, "routing_mutate", json.RawMessage(bad), ""); err != nil || res.Code != "invalid_parameters" || res.OperationID != "" {
 			t.Fatalf("invalid %s: res=%+v err=%v", bad, res, err)
 		}
 	}
 
 	// Valid credential selector prepares a preview and runs only after approval.
-	res, err := executor.Invoke(ctx, principal, "routing_release_session_affinity", json.RawMessage(`{"auth_index":"idx-1","name":"a.json"}`), "")
+	res, err := executor.Invoke(ctx, principal, "routing_mutate", json.RawMessage(`{"action":"release_session_affinity","release":{"auth_index":"idx-1","name":"a.json"}}`), "")
 	if err != nil || res.Status != "pending" || res.OperationID == "" {
 		t.Fatalf("prepare: res=%+v err=%v", res, err)
 	}
@@ -187,7 +191,7 @@ func TestRoutingReleaseSessionAffinityCapability(t *testing.T) {
 	service.ReleaseSessionAffinity = func(context.Context, management.SessionAffinityReleaseSelector) (SessionAffinityReleaseOutcome, error) {
 		return SessionAffinityReleaseOutcome{}, errors.New("capability_unavailable")
 	}
-	unsupportedRes, err := executor.Invoke(ctx, principal, "routing_release_session_affinity", json.RawMessage(`{"session_id":"sess-old-cpa"}`), "")
+	unsupportedRes, err := executor.Invoke(ctx, principal, "routing_mutate", json.RawMessage(`{"action":"release_session_affinity","release":{"session_id":"sess-old-cpa"}}`), "")
 	if err != nil || unsupportedRes.Status != "pending" {
 		t.Fatalf("prepare unsupported: res=%+v err=%v", unsupportedRes, err)
 	}
@@ -198,7 +202,7 @@ func TestRoutingReleaseSessionAffinityCapability(t *testing.T) {
 
 	// Missing wiring fails during preview with capability_unavailable so operators cannot approve an unrunnable op.
 	service.ReleaseSessionAffinity = nil
-	if res, err := executor.Invoke(ctx, principal, "routing_release_session_affinity", json.RawMessage(`{"session_id":"sess-1"}`), ""); capability.ErrorCode(err) != "capability_unavailable" || res.OperationID != "" {
+	if res, err := executor.Invoke(ctx, principal, "routing_mutate", json.RawMessage(`{"action":"release_session_affinity","release":{"session_id":"sess-1"}}`), ""); capability.ErrorCode(err) != "capability_unavailable" || res.OperationID != "" {
 		t.Fatalf("nil handler preview: res=%+v err=%v", res, err)
 	}
 }

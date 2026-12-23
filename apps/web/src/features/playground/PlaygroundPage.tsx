@@ -7,21 +7,22 @@ import {
   DropdownMenuTrigger,
 } from '@/shared/components/ui/dropdown-menu';
 import { Button } from '@/shared/components/ui/button';
-import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react';
+import type { AssistantRuntime } from '@assistant-ui/react';
+import { ThreadPrimitive } from '@assistant-ui/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
+import { cn } from '@/shared/lib/utils';
 import { api } from '../../shared/api/client';
-import { BrandArtwork } from '../../shared/components/common/BrandArtwork';
+import { QUERY_KEYS } from '../../shared/api/queryKeys';
 import { DownloadOutlined, LayoutOutlined, MessageOutlined, PlayCircleOutlined } from '../../shared/components/icons';
-import { AssistantComposer } from '../../shared/components/workspace/AssistantComposer';
 import { AssistantThread } from '../../shared/components/workspace/AssistantThread';
-import { EndpointPicker } from '../../shared/components/workspace/EndpointPicker';
 import { ModelMark } from '../../shared/components/workspace/ModelMark';
-import { ReasoningEffortPicker } from '../../shared/components/workspace/ReasoningEffortPicker';
-import { TargetChip } from '../../shared/components/workspace/TargetChip';
+import type { ModelCatalogueFacts } from '../../shared/components/workspace/TargetChip';
 import { WorkspaceLayout } from '../../shared/components/workspace/WorkspaceLayout';
 import workspace from '../../shared/components/workspace/Workspace.module.css';
+import { readRecentModels, rememberRecentModel } from '../../shared/components/workspace/recentModels';
 import { exportFileName } from '../agent/conversation/export';
+import { PRICING_QUERY_KEYS } from '../pricing/components/pricingQueries';
 import { useConversationExport } from '../../shared/components/workspace/useConversationExport';
 import { saveBlob } from '../../shared/utils/download';
 import { usePreference } from '../../shared/hooks/usePreference';
@@ -32,19 +33,30 @@ import { getAppConfig } from '../../shared/types/config';
 import { isDemoMode } from '../../shared/types/demoMode';
 import { useDemoArrivalToast } from '../../shared/components/common/DemoNotice';
 import { gatewayCallPointOf } from '../../shared/types/gatewayModels';
+import { referenceContextWindow } from '../../shared/types/modelSquare';
+import type { ClientAPIKeyItem } from '../../shared/types/providers';
 import { failureCode } from './api';
 import { playgroundErrorKey } from './errors';
+import type { PlaygroundErrorAction } from './errors';
 import { InspectPanel } from './InspectPanel';
-import { ParametersPanel } from './ParametersPanel';
-import { PlaygroundMessage } from './PlaygroundTurn';
+import { SetupPanel } from './SetupPanel';
+import { PlaygroundComposerArea } from './PlaygroundComposerArea';
+import { PlaygroundMessage, PlaygroundTurnContext } from './PlaygroundTurn';
+import type { PlaygroundTurnActions } from './PlaygroundTurn';
 import { PlaygroundImageAdapter } from './attachments';
-import { usePlaygroundThreadRuntime } from './runtime';
+import { PlaygroundRuntimeProvider } from './runtime';
+import { RerunDialog } from './RerunDialog';
 import {
   buildChatRequest, buildHistory, createID, DEFAULT_PLAYGROUND_ENDPOINT, DEFAULT_PLAYGROUND_PARAMETERS, DEFAULT_PLAYGROUND_SESSION,
   endpointOf, hasOmittedImage, MAX_REQUEST_BYTES, parametersFromSession, parsePlaygroundSession, playgroundUserAgent,
-  PLAYGROUND_SESSION_PREFERENCE, readCustomBody, sessionDocument, usageLink,
+  PLAYGROUND_SESSION_PREFERENCE, readCustomBody, rerunTurn, sessionDocument, usageLink, utf8ByteLength,
 } from './state';
-import type { Content, Message, PlaygroundParameters, PlaygroundSession, PlaygroundTarget, Turn } from './state';
+import type { Content, Message, PlaygroundEndpoint, PlaygroundParameters, PlaygroundSession, PlaygroundTarget, Turn } from './state';
+import {
+  DEFAULT_PLAYGROUND_PRESETS, matchingPreset, parametersFromPreset, parsePlaygroundPresets, PLAYGROUND_PRESETS_PREFERENCE,
+  presetFromParameters, withoutPreset, withPreset,
+} from './presets';
+import type { PlaygroundPreset } from './presets';
 import { usePlaygroundRun } from './usePlaygroundRun';
 import styles from './PlaygroundPage.module.css';
 import { ToolButton } from '../../shared/components/common/ToolButton';
@@ -59,15 +71,29 @@ import { Tooltip } from '../../shared/components/common/Tooltip';
  */
 const PERSIST_DEBOUNCE_MS = 600;
 
-type PanelTab = 'parameters' | 'inspect';
+type PanelTab = 'setup' | 'inspect';
 
 /** Module-level so the selection is not re-run on every render of the page. */
 function selectNameableKeys(response: Awaited<ReturnType<typeof api.getClientAPIKeys>>) {
   return response.keys.filter(key => Boolean(key.usage_fingerprint));
 }
 
-const NO_TARGET: PlaygroundTarget = { fingerprint: '', model: '', endpoint: DEFAULT_PLAYGROUND_ENDPOINT };
+function keyLabelOf(key: ClientAPIKeyItem | undefined): string {
+  return key ? (key.alias ? `${key.alias} (${key.key})` : key.key) : '';
+}
 
+const NO_TARGET: PlaygroundTarget = { fingerprint: '', model: '', endpoint: DEFAULT_PLAYGROUND_ENDPOINT };
+const NO_KEYS: ClientAPIKeyItem[] = [];
+const NO_MODELS: Awaited<ReturnType<typeof api.getGatewayModels>>['models'] = [];
+
+/**
+ * The Playground: one conversation with one model at a time, measured turn by turn.
+ *
+ * The page owns what changes when the operator acts - the target, the Setup panel, the selection -
+ * and renders only then. The answer that is streaming lives in the run store and reaches the
+ * transcript and the inspector through their own subscriptions (`PlaygroundRuntimeProvider`,
+ * `InspectPanel`), so the page, its head and its composer stay still while tokens arrive.
+ */
 export const PlaygroundPage: React.FC = () => {
   const { isExporting, exportSnapshot } = useConversationExport('playground');
   const [isExportMenuOpen, setIsExportMenuOpen] = React.useState(false);
@@ -81,6 +107,7 @@ export const PlaygroundPage: React.FC = () => {
 
   const isRouteActive = useIsRouteActive();
   const sessionPref = usePreference<PlaygroundSession>(PLAYGROUND_SESSION_PREFERENCE, DEFAULT_PLAYGROUND_SESSION, parsePlaygroundSession);
+  const presetsPref = usePreference<PlaygroundPreset[]>(PLAYGROUND_PRESETS_PREFERENCE, DEFAULT_PLAYGROUND_PRESETS, parsePlaygroundPresets);
   const [target, setTarget] = React.useState<PlaygroundTarget>(() => (
     sessionPref.ready && sessionPref.value.endpoint
       ? { ...NO_TARGET, endpoint: sessionPref.value.endpoint }
@@ -89,10 +116,14 @@ export const PlaygroundPage: React.FC = () => {
   const [parameters, setParameters] = React.useState<PlaygroundParameters>(() => (
     sessionPref.ready ? parametersFromSession(sessionPref.value) : DEFAULT_PLAYGROUND_PARAMETERS
   ));
+  const [loadedPreset, setLoadedPreset] = React.useState<string | undefined>(undefined);
   const [selectedID, setSelectedID] = React.useState('');
-  const [panelTab, setPanelTab] = React.useState<PanelTab>('parameters');
+  const [panelTab, setPanelTab] = React.useState<PanelTab>('setup');
   const [isPanelOpen, setIsPanelOpen] = React.useState(() => !window.matchMedia(NARROW_VIEWPORT_QUERY).matches);
-  const { turns, lastRunID, isRunning, send, retry, edit, stop, recover, replaceTurns } = usePlaygroundRun(lang);
+  const [rerunChoice, setRerunChoice] = React.useState<Turn | undefined>(undefined);
+  const [recent, setRecent] = React.useState<string[]>(() => readRecentModels());
+  const [isCatalogueWanted, setIsCatalogueWanted] = React.useState(false);
+  const { turns, live, lastRunID, isRunning, send, retry, edit, stop, recover, replaceTurns } = usePlaygroundRun(lang);
   const toast = useToast();
   // A refused send, replay or attachment is the outcome of that gesture, so it is a toast. One key:
   // a repeated refusal replaces the last one. Read through a ref because the attachment adapter is
@@ -117,6 +148,36 @@ export const PlaygroundPage: React.FC = () => {
     staleTime: 60_000,
     subscribed: isPollingActive,
   });
+  // What the picker says about each model is reference data, read the first time the list opens.
+  const reference = useQuery({
+    queryKey: QUERY_KEYS.modelSquare,
+    queryFn: () => api.getModelSquare(),
+    staleTime: 60_000,
+    enabled: isCatalogueWanted,
+    subscribed: isPollingActive,
+  });
+  const pricing = useQuery({
+    queryKey: PRICING_QUERY_KEYS.book,
+    queryFn: () => api.getPricing(),
+    staleTime: 60_000,
+    retry: false,
+    enabled: isCatalogueWanted,
+    subscribed: isPollingActive,
+  });
+  const catalogue = React.useMemo(() => {
+    if (!reference.data && !pricing.data) return undefined;
+    const prices = new Map((pricing.data?.models ?? []).filter(item => !item.channel).map(item => [item.model, item]));
+    return (callPoint: string): ModelCatalogueFacts | undefined => {
+      const price = prices.get(callPoint);
+      const contextTokens = referenceContextWindow(reference.data, callPoint);
+      if (!price && contextTokens === undefined) return undefined;
+      return {
+        contextTokens,
+        ...(price ? { inputPer1M: price.prompt_price_per_1m, outputPer1M: price.completion_price_per_1m } : {}),
+      };
+    };
+  }, [reference.data, pricing.data]);
+  const onCatalogueWanted = React.useCallback(() => setIsCatalogueWanted(true), []);
 
   // ── restoring the stored session ───────────────────────────────────────────
   //
@@ -184,11 +245,10 @@ export const PlaygroundPage: React.FC = () => {
     void recover(controller.signal, restoreRunTarget).finally(() => { if (!controller.signal.aborted) setIsRecoveryChecked(true); });
     return () => controller.abort();
   }, [isDemo, hydration.session, keys.isSuccess, recover, restoreRunTarget]);
-  // A streaming turn changes every 40ms, so nothing is written while one runs. A turn that has just
-  // settled and a newly chosen key or model are written at once - the reader may reload the moment
-  // either happens, and a reload unmounts nothing, so a write still inside its pause would be
-  // dropped - and an edit to the parameters waits for typing to pause. A write whose document
-  // matches the last one is skipped.
+  // Nothing is written while a turn runs. A turn that has just settled and a newly chosen key or
+  // model are written at once - the reader may reload the moment either happens, and a reload
+  // unmounts nothing, so a write still inside its pause would be dropped - and an edit to the
+  // parameters waits for typing to pause. A write whose document matches the last one is skipped.
   const { set: persistSession } = sessionPref;
   const lastWrittenRef = React.useRef('');
   const pendingRef = React.useRef<PlaygroundSession | undefined>(undefined);
@@ -238,10 +298,34 @@ export const PlaygroundPage: React.FC = () => {
     };
   }, []);
 
+  // ── presets ────────────────────────────────────────────────────────────────
+
+  const presets = presetsPref.value;
+  // A restored panel that matches a saved preset names it, so its Edited mark means something.
+  const presetName = loadedPreset ?? matchingPreset(presets, parameters)?.name ?? '';
+  const { set: persistPresets } = presetsPref;
+  const loadPreset = React.useCallback((name: string) => {
+    const preset = presets.find(item => item.name === name);
+    setLoadedPreset(preset ? preset.name : '');
+    setParameters(current => parametersFromPreset(preset, current));
+  }, [presets]);
+  const savePreset = React.useCallback((name: string) => {
+    const preset = presetFromParameters(name, parameters);
+    if (!preset.name) return;
+    void persistPresets(withPreset(presets, preset));
+    setLoadedPreset(preset.name);
+  }, [parameters, persistPresets, presets]);
+  const deletePreset = React.useCallback((name: string) => {
+    void persistPresets(withoutPreset(presets, name));
+    setLoadedPreset('');
+  }, [persistPresets, presets]);
+
   // ── actions ────────────────────────────────────────────────────────────────
 
   const customBody = readCustomBody(parameters.customBody);
   const isTargetReady = !!target.fingerprint && !!target.model;
+
+  const fitsRequestLimit = (turn: Pick<Turn, 'request'>) => utf8ByteLength(JSON.stringify(turn.request)) <= MAX_REQUEST_BYTES;
 
   const submit = (text: string, images: string[]) => {
     if (!isTargetReady || isRunning || !customBody.ok) return;
@@ -257,7 +341,7 @@ export const PlaygroundPage: React.FC = () => {
     ];
     const user: Message = { role: 'user', content };
     const request = buildChatRequest(target, parameters, customBody.value, buildHistory(turns), user);
-    if (new TextEncoder().encode(JSON.stringify(request)).byteLength > MAX_REQUEST_BYTES) {
+    if (!fitsRequestLimit({ request })) {
       refuse('request_too_large');
       return;
     }
@@ -265,7 +349,7 @@ export const PlaygroundPage: React.FC = () => {
     const turn: Turn = {
       id: createID('turn'),
       request,
-      keyLabel: key ? (key.alias ? `${key.alias} (${key.key})` : key.key) : '',
+      keyLabel: keyLabelOf(key),
       user,
       reply: '',
       status: 'running',
@@ -299,36 +383,16 @@ export const PlaygroundPage: React.FC = () => {
     if (link) navigate(link);
   }, [navigate]);
 
-  const runtimeRef = React.useRef<ReturnType<typeof usePlaygroundThreadRuntime> | undefined>(undefined);
+  const runtimeRef = React.useRef<AssistantRuntime | undefined>(undefined);
   const attachmentAdapter = React.useMemo(() => new PlaygroundImageAdapter(
     () => runtimeRef.current?.thread.composer.getState().attachments.length ?? 0,
     () => refuse('invalid_image'),
   ), [refuse]);
-  const runtime = usePlaygroundThreadRuntime({
-    turns,
-    isRunning,
-    // Only sending waits for a target. A disabled message box takes no focus, and on a phone that
-    // is a tap that raises no keyboard and shows no reason why.
-    isDisabled: false,
-    isSendDisabled: !isTargetReady || !isRecoveryChecked || !customBody.ok,
-    attachments: attachmentAdapter,
-    onSend: submit,
-    onReload: () => {
-      const last = turns.at(-1);
-      if (last && !isRunning && isReplayable(last)) retry(last);
-    },
-    onEdit: text => {
-      const last = turns.at(-1);
-      if (last && !isRunning && isReplayable(last)) edit(last, text);
-    },
-    onCancel: stop,
-  });
-  runtimeRef.current = runtime;
 
   const resetConversation = () => {
     if (isRunning) return;
     replaceTurns([]);
-    runtime.thread.composer.reset();
+    runtimeRef.current?.thread.composer.reset();
     setSelectedID('');
   };
 
@@ -348,17 +412,94 @@ export const PlaygroundPage: React.FC = () => {
   const onParametersChange = React.useCallback((patch: Partial<PlaygroundParameters>) => {
     setParameters(current => ({ ...current, ...patch }));
   }, []);
-  const onParametersReset = React.useCallback(() => {
-    setParameters(current => ({ ...DEFAULT_PLAYGROUND_PARAMETERS, reasoningEffort: current.reasoningEffort }));
+
+  // ── the target ─────────────────────────────────────────────────────────────
+
+  const onEndpointChange = React.useCallback((endpoint: PlaygroundEndpoint) => setTarget(current => ({ ...current, endpoint })), []);
+  const onEffortChange = React.useCallback((reasoningEffort: string) => onParametersChange({ reasoningEffort }), [onParametersChange]);
+  const onFingerprintChange = React.useCallback((fingerprint: string) => setTarget(current => ({ ...current, fingerprint, model: '' })), []);
+  const onModelChange = React.useCallback((model: string) => {
+    setTarget(current => ({ ...current, model }));
+    setRecent(readRecentModels());
   }, []);
+  const { refetch: refetchKeys } = keys;
+  const { refetch: refetchModels } = models;
+  const hasFingerprint = !!target.fingerprint;
+  const onRefresh = React.useCallback(() => {
+    void refetchKeys();
+    if (hasFingerprint) void refetchModels();
+  }, [hasFingerprint, refetchKeys, refetchModels]);
 
+  // ── re-running and fixing a turn ──────────────────────────────────────────
 
-  // ── transcript ─────────────────────────────────────────────────────────────
+  const callPoints = React.useMemo(() => [...new Set((models.data?.models ?? NO_MODELS).map(gatewayCallPointOf))], [models.data]);
+  const rerunModels = React.useMemo(() => recent.filter(callPoint => callPoints.includes(callPoint)), [recent, callPoints]);
+
+  // The turn actions read the newest page state through a ref, so the context they are published
+  // in changes only with what the answers draw from it.
+  const latestRef = React.useRef({ turns, target, keys: keys.data, isRunning, retry });
+  latestRef.current = { turns, target, keys: keys.data, isRunning, retry };
+  const onRerun = React.useCallback((turn: Turn, model: string) => {
+    const { target: current, keys: keyList, isRunning: isBusy } = latestRef.current;
+    if (isBusy) return;
+    const fingerprint = current.fingerprint || turn.request.client_key_fingerprint;
+    const key = keyList?.find(item => item.usage_fingerprint === fingerprint);
+    if (!key) {
+      refuse('client_key_missing');
+      return;
+    }
+    const next = rerunTurn(turn, { fingerprint, model, keyLabel: keyLabelOf(key) }, createID('turn'), Date.now());
+    if (!fitsRequestLimit(next)) {
+      refuse('request_too_large');
+      return;
+    }
+    setRecent(rememberRecentModel(model));
+    setRerunChoice(undefined);
+    setSelectedID(next.id);
+    send(next);
+  }, [refuse, send]);
+  const onChooseRerun = React.useCallback((turn: Turn) => setRerunChoice(turn), []);
+  const onErrorAction = React.useCallback((turn: Turn, action: PlaygroundErrorAction) => {
+    const { turns: conversation, retry: replay } = latestRef.current;
+    switch (action) {
+      case 'choose_model':
+        document.querySelector<HTMLButtonElement>('[data-testid="playground-page"] [data-testid="target-chip"]')?.click();
+        return;
+      case 'new_chat':
+        resetRef.current();
+        return;
+      case 'open_setup':
+        setPanelTab('setup');
+        setIsPanelOpen(true);
+        return;
+      case 'retry':
+        if (!isReplayable(turn)) return;
+        if (conversation.at(-1)?.id === turn.id) replay(turn);
+        else onRerun(turn, turn.request.model);
+        return;
+      default:
+    }
+  }, [isReplayable, onRerun]);
+  const resetRef = React.useRef(resetConversation);
+  resetRef.current = resetConversation;
 
   const canRetry = !isRunning && !isDemo;
-  const selectedTurn = turns.find(turn => turn.id === selectedID) ?? turns.at(-1);
+  const turnActions = React.useMemo<PlaygroundTurnActions>(() => ({
+    canEdit: canRetry,
+    canRetry,
+    canRerun: canRetry && (keys.data?.length ?? 0) > 0,
+    rerunModels,
+    isReplayable,
+    onInspect,
+    onOpenRequests,
+    onRerun,
+    onChooseRerun,
+    onErrorAction,
+  }), [canRetry, keys.data, rerunModels, isReplayable, onInspect, onOpenRequests, onRerun, onChooseRerun, onErrorAction]);
 
   // ── frame ──────────────────────────────────────────────────────────────────
+
+  const selectedTurn = turns.find(turn => turn.id === selectedID) ?? turns.at(-1);
 
   const notices = (
     <>
@@ -373,19 +514,20 @@ export const PlaygroundPage: React.FC = () => {
     </>
   );
 
+  const canExport = turns.length > 0 && !isRunning && !isExporting;
   const actions = (
     <>
       <DropdownMenu
         open={isExportMenuOpen}
         onOpenChange={(next) => {
-          if (turns.length === 0 || isRunning || isExporting) return;
+          if (!canExport) return;
           setIsExportMenuOpen(next);
         }}
       >
         <DropdownMenuTrigger
-          disabled={turns.length === 0 || isRunning || isExporting}
+          disabled={!canExport}
           render={
-            <ToolButton label={t('agent.export')} icon={<DownloadOutlined />} loading={isExporting} disabled={turns.length === 0 || isRunning || isExporting} />
+            <ToolButton label={t('agent.export')} icon={<DownloadOutlined />} loading={isExporting} disabled={!canExport} />
           }
         />
         <DropdownMenuContent placement="bottomRight">
@@ -405,11 +547,11 @@ export const PlaygroundPage: React.FC = () => {
         </DropdownMenuContent>
       </DropdownMenu>
       <ToolButton label={t('pg.new_chat')} icon={<MessageOutlined />} disabled={isRunning || !isRecoveryChecked || turns.length === 0} onClick={resetConversation} />
-      <Tooltip title={t('pg.parameters')}>
+      <Tooltip title={t('pg.panel')}>
         <Button
-          aria-label={t('pg.parameters')}
+          aria-label={t('pg.panel')}
           aria-pressed={isPanelOpen}
-          variant={isPanelOpen ? 'secondary' : 'ghost'}
+          variant={isPanelOpen ? 'active' : 'ghost'}
           icon={<LayoutOutlined />}
           onClick={() => setIsPanelOpen(value => !value)}
         />
@@ -417,113 +559,124 @@ export const PlaygroundPage: React.FC = () => {
     </>
   );
 
+  const blockedReason = !isTargetReady ? t('pg.target_required') : !customBody.ok ? t('pg.invalid_json') : undefined;
+
   return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      <WorkspaceLayout
-        testId="playground-page"
-        title={t('nav.playground')}
-        actions={actions}
-        notices={notices}
-        aside={{
-          title: t('pg.parameters'),
-          tabs: [
-            {
-              key: 'parameters',
-              label: t('pg.parameters'),
-              content: (
-                <ParametersPanel
-                  parameters={parameters}
-                  defaultUserAgent={defaultUserAgent}
-                  onChange={onParametersChange}
-                  onReset={onParametersReset}
-                />
-              ),
-            },
-            {
-              key: 'inspect',
-              label: t('pg.debug'),
-              content: <InspectPanel turn={selectedTurn} defaultUserAgent={defaultUserAgent} onOpenRequests={onOpenRequests} />,
-            },
-          ],
-          activeTab: panelTab,
-          onTabChange: key => setPanelTab(key as PanelTab),
-          isOpen: isPanelOpen,
-          onOpenChange: setIsPanelOpen,
-          resizeLabel: t('pg.resize_sidebar'),
-          defaultWidth: 380,
-        }}
-      >
-        <AssistantThread
-          latestLabel={t('conversation.latest')}
-          testId="playground-transcript"
-          empty={(
-            <div className={workspace['empty']} data-testid="playground-empty">
-              <BrandArtwork shape="wordmark" height={28} className={workspace['empty-mark']} label="Oh My CPA" />
-              {target.model && (
-                <p className={styles['empty-target']}>
-                  <ModelMark callPoint={target.model} />
-                  <span className="terminal-mono glyph-label">{target.model}</span>
-                </p>
-              )}
-              {isDemo && (
-                <ThreadPrimitive.Suggestion prompt={t('pg.demo.example')} send className={workspace['example']} data-testid="playground-demo-example">
-                  <PlayCircleOutlined aria-hidden="true" />
-                  <span>{t('pg.demo.example')}</span>
-                </ThreadPrimitive.Suggestion>
-              )}
-            </div>
-          )}
+    <PlaygroundRuntimeProvider
+      runtimeRef={runtimeRef}
+      turns={turns}
+      live={live}
+      isRunning={isRunning}
+      // Only sending waits for a target. A disabled message box takes no focus, and on a phone that
+      // is a tap that raises no keyboard and shows no reason why.
+      isDisabled={false}
+      isSendDisabled={!isTargetReady || !isRecoveryChecked || !customBody.ok}
+      attachments={attachmentAdapter}
+      onSend={submit}
+      onReload={() => {
+        const last = turns.at(-1);
+        if (last && !isRunning && isReplayable(last)) retry(last);
+      }}
+      onEdit={text => {
+        const last = turns.at(-1);
+        if (last && !isRunning && isReplayable(last)) edit(last, text);
+      }}
+      onCancel={stop}
+    >
+      <PlaygroundTurnContext.Provider value={turnActions}>
+        <WorkspaceLayout
+          testId="playground-page"
+          title={t('nav.playground')}
+          actions={actions}
+          notices={notices}
+          aside={{
+            title: t('pg.panel'),
+            tabs: [
+              {
+                key: 'setup',
+                label: t('pg.setup'),
+                content: (
+                  <SetupPanel
+                    parameters={parameters}
+                    target={target}
+                    defaultUserAgent={defaultUserAgent}
+                    presets={presets}
+                    presetName={presetName}
+                    arePresetsReadOnly={isDemo}
+                    onChange={onParametersChange}
+                    onLoadPreset={loadPreset}
+                    onSavePreset={savePreset}
+                    onDeletePreset={deletePreset}
+                  />
+                ),
+              },
+              {
+                key: 'inspect',
+                label: t('pg.inspect.tab'),
+                content: <InspectPanel turn={selectedTurn} live={live} turns={turns} defaultUserAgent={defaultUserAgent} onOpenRequests={onOpenRequests} />,
+              },
+            ],
+            activeTab: panelTab,
+            onTabChange: key => setPanelTab(key as PanelTab),
+            isOpen: isPanelOpen,
+            onOpenChange: setIsPanelOpen,
+            resizeLabel: t('pg.resize_sidebar'),
+            defaultWidth: 380,
+          }}
         >
-          {() => <PlaygroundMessage canEdit={canRetry} canRetry={canRetry} isReplayable={isReplayable} onInspect={onInspect} onOpenRequests={onOpenRequests} />}
-        </AssistantThread>
-        <AssistantComposer
-          placeholder={t('pg.input')}
-          inputLabel={t('pg.input')}
-          sendLabel={t('pg.send')}
-          stopLabel={t('pg.stop')}
-          blockedReason={!isTargetReady ? t('pg.target_required') : !customBody.ok ? t('pg.invalid_json') : undefined}
-          attachments={{ addLabel: t('pg.add_image'), removeLabel: t('pg.remove_image') }}
-          // What the next message is sent with sits where it is written, as on the Agent page:
-          // the endpoint leads the foot, effort and the model close it beside send.
-          footerStart={(
-            <EndpointPicker
-              value={target.endpoint}
-              isDisabled={isRunning}
-              onChange={endpoint => setTarget(current => ({ ...current, endpoint }))}
-            />
-          )}
-          footerEnd={(
-            <>
-              <ReasoningEffortPicker
-                value={parameters.reasoningEffort}
-                isDisabled={isRunning}
-                onChange={reasoningEffort => onParametersChange({ reasoningEffort })}
-              />
-              <TargetChip
-                keys={keys.data ?? []}
-                models={models.data?.models ?? []}
-                fingerprint={target.fingerprint}
-                model={target.model}
-                isKeysLoading={keys.isFetching}
-                isModelsLoading={models.isFetching}
-                isDisabled={isRunning}
-                isPending={!isHydrated && !keys.isError && !models.isError}
-                onFingerprintChange={fingerprint => setTarget(current => ({ ...current, fingerprint, model: '' }))}
-                onModelChange={model => setTarget(current => ({ ...current, model }))}
-                onRefresh={() => {
-                  void keys.refetch();
-                  if (target.fingerprint) void models.refetch();
-                }}
-                emptyHint={keys.isSuccess && keys.data.length === 0
-                  ? <>{t('pg.no_keys')} <Link to="/api-keys">{t('pg.manage_keys')}</Link></>
-                  : !!target.fingerprint && models.isSuccess
-                    ? <>{t('pg.no_models')} <Link to="/api-connections">{t('pg.manage_models')}</Link></>
-                    : undefined}
-              />
-            </>
-          )}
-        />
-      </WorkspaceLayout>
-    </AssistantRuntimeProvider>
+          <AssistantThread
+            latestLabel={t('conversation.latest')}
+            testId="playground-transcript"
+            empty={(
+              <div className={cn(workspace['lane'], workspace['empty'])} data-testid="playground-empty">
+                {target.model ? (
+                  <p className={styles['empty-target']}>
+                    <ModelMark callPoint={target.model} />
+                    <code>{target.model}</code>
+                  </p>
+                ) : null}
+                <p className={workspace['empty-text']}>{t('pg.empty')}</p>
+                {isDemo && (
+                  <ThreadPrimitive.Suggestion prompt={t('pg.demo.example')} send className={workspace['example']} data-testid="playground-demo-example">
+                    <PlayCircleOutlined aria-hidden="true" />
+                    <span>{t('pg.demo.example')}</span>
+                  </ThreadPrimitive.Suggestion>
+                )}
+              </div>
+            )}
+          >
+            {renderMessage}
+          </AssistantThread>
+          <PlaygroundComposerArea
+              fingerprint={target.fingerprint}
+              model={target.model}
+              endpoint={target.endpoint}
+              reasoningEffort={parameters.reasoningEffort}
+              isRunning={isRunning}
+              isPending={!isHydrated && !keys.isError && !models.isError}
+              blockedReason={blockedReason}
+              keys={keys.data ?? NO_KEYS}
+              models={models.data?.models ?? NO_MODELS}
+              isKeysLoading={keys.isFetching}
+              isModelsLoading={models.isFetching}
+              hasNoKeys={keys.isSuccess && keys.data.length === 0}
+              hasNoModels={!!target.fingerprint && models.isSuccess && models.data.models.length === 0}
+              catalogue={catalogue}
+              onCatalogueWanted={onCatalogueWanted}
+              onEndpointChange={onEndpointChange}
+              onEffortChange={onEffortChange}
+              onFingerprintChange={onFingerprintChange}
+              onModelChange={onModelChange}
+            onRefresh={onRefresh}
+          />
+        </WorkspaceLayout>
+        <RerunDialog turn={rerunChoice} models={callPoints} onChoose={onRerun} onClose={() => setRerunChoice(undefined)} />
+      </PlaygroundTurnContext.Provider>
+    </PlaygroundRuntimeProvider>
   );
 };
+
+/** Module-level, so the thread's render callback keeps one identity and the memoised thread holds. */
+function renderMessage() {
+  return <PlaygroundMessage />;
+}

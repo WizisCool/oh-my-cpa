@@ -100,23 +100,27 @@ not the run; reconnect reads its journal. Stop explicitly cancels execution. Pre
 operations and conversation state have different lifetimes; a restarted process cannot
 continue an execution merely because a stored row says it was running.
 
-OpenUI presentation is separate from managed-resource authority. The installed
-renderer's generated language definitions live in `internal/agent/openui`; a capability
-should not add a parallel UI language. Display calls render data, while forms and
-operator questions use their declared waiting/answer path. Reference-backed results
-avoid copying large tables into every model round. Keep the full approved result on
-the server and pass bounded projections where needed.
+OpenUI presentation is separate from managed-resource authority. OMC's native
+OpenUI Lang schema (`apps/web/src/features/agent/conversation/openui/spec.ts`) generates
+the compact prompt embedded in `internal/agent/openui/openui.json`; a capability
+should not add a parallel UI language. Tool-call arguments stream incrementally across
+all three inference endpoints so `present_openui` surfaces render progressively before
+the model round finishes. Display calls render data, while forms and operator questions
+use their declared waiting/answer path. Reference-backed results avoid copying large
+tables into every model round. Keep the full approved result on the server and pass
+bounded projections where needed.
 
 `present_openui` draws an interface; `present_html` draws a page the operator asked for
 as a document - a drawing, a diagram, a small interactive page. A `present_html` page is
 rendered in a frame with an opaque origin and an enforced CSP that blocks remote
 subresources, fetches, and form submissions and cannot read the console (a script inside
 the frame can still navigate its own frame), so its styles, scripts and images must be
-inline. By contrast, `present_openui` interfaces — both during live viewing and during
-off-screen rendering for HTML/PNG conversation export — mount inside the console document
-where external HTTP(S) images (including library source favicons) may load directly under
-`Referrer-Policy: no-referrer`, while the finished standalone HTML export strips non-inline
-asset URLs afterward to match its enforced `img-src data:` policy. Both calls change
+inline. By contrast, `present_openui` interfaces — both during live viewing and during off-screen
+rendering for HTML/PNG conversation export — mount inside the console document using OMC's
+native component library (`apps/web/src/features/agent/conversation/openui/library.tsx`),
+which renders strictly local console components without remote image or favicon fetches, and
+the finished standalone HTML export defensively strips non-inline asset URLs to match its
+enforced `img-src data:` policy. Both calls change
 nothing, and both are kept with the turn so a follow-up can refine what was drawn. A whole
 HTML or SVG document that arrives as answer text is offered as a page too, but stays code
 until the reader asks for it.
@@ -125,12 +129,21 @@ until the reader asks for it.
 
 Streamable HTTP is served at `<console URL>/api/mcp`, including the deployment's base
 path. It accepts the CPA management key as a bearer credential, not a browser session
-cookie, and is disabled in demo mode. Use the Agent page's **Connect** drawer for the
-actual deployment URL and current client configuration; keep the key in the client's
-private configuration, not a checked-in example.
+cookie, and is disabled in demo mode. Pass `?profile=standard` (default, 17 tools),
+`?profile=core` (11 tools: reads plus common safe adjustments), or `?profile=readonly`
+(7 read-only tools, omitting `omc_operation_status`) to tune external agent context
+overhead. The server also exposes MCP Resources (`omc://overview`, `omc://routing/audit`,
+`omc://quota/urgent`, `omc://docs/credential-fields`, `omc://docs/pricing-tiers`),
+Resource Templates (`omc://providers/{id}`, `omc://requests/{id}`,
+`omc://quota/{authIndex}/capacity`), and 5 operational Prompts, and wakes
+`omc_operation_status` waiters immediately when an operator approves or denies a pending
+operation. Use the Agent page's **Connect** drawer for the actual deployment URL, live
+status, and current client configuration; keep the key in the client's private
+configuration, not a checked-in example.
 
-For stdio clients, run `oh-my-cpa mcp` with `OMCPA_SERVER_URL` and
-`OMCPA_CPA_MANAGEMENT_KEY` in its private environment. This bridge opens no OMC database.
-Non-loopback targets require HTTPS; redirects are refused. Both transports expose the
-same authorized registry and human-approval behavior. Operator configuration and
-recovery are in [Agent and MCP](features/agent.md).
+For stdio clients, run `oh-my-cpa mcp` with `OMCPA_SERVER_URL`,
+`OMCPA_CPA_MANAGEMENT_KEY`, and optional `OMCPA_MCP_PROFILE` (`standard`, `core`, or
+`readonly`) in its private environment. This bridge opens no OMC database. Non-loopback
+targets require HTTPS; redirects are refused. Both transports expose the same authorized
+registry and human-approval behavior. Operator configuration and recovery are in
+[Agent and MCP](features/agent.md).

@@ -19,19 +19,21 @@ OMC 内置的 `/agent` 对话工作区与外部 MCP 客户端共用同一套声�
 
 ## 配额窗口容量与可视化
 
-控制台、内置 Agent 与 MCP 共用同一套订阅配额与窗口容量投影（如 `quota_list`、`quota_refresh`、`quota_get_capacity`）。当窗口已有足够计价请求样本时，按已记录流量与上游已用比例线性推算 100% 满窗容量（`basis: "current_window"`）；若新窗口刚重置尚未产生流量，则沿用同一方案上一完整周期的容量基准（`basis: "previous_window"`）。
+控制台、内置 Agent 与 MCP 共用同一套订阅配额与窗口容量投影（通过 `quota_analyze` 与 `quota_refresh` 暴露）。当窗口已有足够计价请求样本时，按已记录流量与上游已用比例线性推算 100% 满窗容量（`basis: "current_window"`）；若新窗口刚重置尚未产生流量，则沿用同一方案上一完整周期的容量基准（`basis: "previous_window"`）。
 
-内置 Agent 还支持通过 `present_openui` 在控制台文档内渲染结构化交互界面（实时浏览以及导出 HTML/PNG 对话时的离屏渲染均在控制台文档内挂载，外部 HTTP(S) 图片与来源图标可能在 `Referrer-Policy: no-referrer` 下由浏览器直接加载；离线导出的独立 HTML 文件随后会剥离非内联资源并匹配强制 `img-src data:` 策略），或通过 `present_html` 在隔离的沙盒 iframe 中按需绘制图表与单页文档（沙盒采用不透明源并强制 CSP，阻止远程子资源、fetch 请求与表单提交，但沙盒内脚本仍可导航该框架自身）。
+内置 Agent 还支持通过 `present_openui` 在控制台文档内端到端流式渲染 OMC 原生结构化交互界面（实时浏览以及导出 HTML/PNG 对话时的离屏渲染均在控制台文档内挂载，外部 HTTP(S) 图片与来源图标可能在 `Referrer-Policy: no-referrer` 下由浏览器直接加载；离线导出的独立 HTML 文件随后会剥离非内联资源并匹配强制 `img-src data:` 策略），或通过 `present_html` 在隔离的沙盒 iframe 中按需绘制图表与单页文档（沙盒采用不透明源并强制 CSP，阻止远程子资源、fetch 请求与表单提交，但沙盒内脚本仍可导航该框架自身）。
 
 ## 接入外部 MCP 客户端
 
-OMC 提供两种接入方式，暴露完全一致的能力目录与人工审批流：
+OMC 提供两种接入方式，暴露完全一致的精简能力目录、Resources / Resource Templates / Prompts 与事件驱动人工审批流：
 
 1. **Streamable HTTP（推荐，无需本地安装进程）**：
    - 地址：`<控制台 URL>/api/mcp`（含 `OMCPA_BASE_PATH`，例如 `https://omc.example.com/api/mcp`）；
+   - Profile 裁剪：可选 `?profile=standard`（默认 17 项工具）、`?profile=core`（11 项核心读写工具）或 `?profile=readonly`（仅 7 项只读分析工具，上下文开销极低）；
+   - 资源与提示模板：内置 `omc://overview`、`omc://routing/audit`、`omc://quota/urgent`、`omc://docs/*` 等静态资源与模板资源，以及 5 项常用诊断 Prompt；
    - 鉴权：请求头携带 `Authorization: Bearer <CPA 管理密钥>`（拒绝浏览器会话 Cookie，演示模式下禁用）；
-   - 在控制台 `/agent` 页顶部点击 **连接（Connect）** 即可复制包含当前实例地址的现成客户端配置片段。
+   - 在控制台 `/agent` 页顶部点击 **连接（Connect）** 即可查看 MCP 实时状态并复制包含当前实例地址的现成客户端配置片段。
 2. **stdio 桥接（`oh-my-cpa mcp`）**：
    - 适用于仅支持标准输入输出 MCP 传输的客户端；
-   - 环境变量：`OMCPA_SERVER_URL`（控制台完整地址）与 `OMCPA_CPA_MANAGEMENT_KEY`；
+   - 环境变量：`OMCPA_SERVER_URL`（控制台完整地址）、`OMCPA_CPA_MANAGEMENT_KEY` 及可选 `OMCPA_MCP_PROFILE`（`standard` / `core` / `readonly`）；
    - 安全策略：不直接打开本地数据库文件，非回环地址强制要求 HTTPS 且拒绝 HTTP 重定向。

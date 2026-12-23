@@ -89,3 +89,24 @@ func (s AgentStore) Purge(ctx context.Context) error {
 	_, err := s.Repo.SQL().ExecContext(ctx, "DELETE FROM agent_documents WHERE expires_at_ms<=?", time.Now().UnixMilli())
 	return err
 }
+
+// ListRecentIDs returns up to limit non-expired document IDs of the given kind, newest first.
+func (s AgentStore) ListRecentIDs(ctx context.Context, kind string, limit int) ([]string, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 32
+	}
+	rows, err := s.Repo.SQL().QueryContext(ctx, "SELECT id FROM agent_documents WHERE kind=? AND expires_at_ms>? ORDER BY rowid DESC LIMIT ?", kind, time.Now().UnixMilli(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make([]string, 0, limit)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}

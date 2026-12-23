@@ -89,6 +89,7 @@ const FAILURE_KEYS: Record<string, MessageKey> = {
   model_not_found: 'agent.error.model',
   unsupported_parameter: 'agent.error.parameter_unsupported',
   unsupported_output: 'agent.error.output',
+  output_truncated: 'agent.error.output_truncated',
   invalid_image: 'pg.error.image',
   // Compatibility for stored failures from earlier runtime versions.
   budget_exceeded: 'agent.error.budget',

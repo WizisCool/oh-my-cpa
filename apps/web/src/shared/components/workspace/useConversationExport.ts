@@ -38,7 +38,7 @@ export function useConversationExport(kind: 'agent' | 'playground') {
     setIsExporting(true);
     const exportedAt = new Date();
     const computedStyle = getComputedStyle(document.documentElement);
-    const keys = ['bg', 'surface', 'hover', 'fg', 'fg-2', 'muted', 'meta', 'border', 'border-soft', 'accent', 'accent-hover', 'accent-active', 'accent-on', 'success', 'warn', 'danger', ...Array.from({ length: 6 }, (_, index) => `series-${index + 1}`)];
+    const keys = ['bg', 'surface', 'hover', 'fg', 'fg-2', 'muted', 'meta', 'border', 'border-soft', 'accent', 'accent-hover', 'accent-active', 'accent-on', 'primary', 'primary-on', 'success', 'warn', 'danger', ...Array.from({ length: 6 }, (_, index) => `series-${index + 1}`)];
     const variables = Object.fromEntries(keys.map(key => [`--${key}`, computedStyle.getPropertyValue(`--${key}`).trim()]));
     const locale = languageLocale(lang);
     const numberFormat = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 2 });

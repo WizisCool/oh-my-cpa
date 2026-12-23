@@ -27,17 +27,36 @@ type ThinkingBlock struct {
 	Data      string `json:"data,omitempty"`
 }
 
-// AGENT_MESSAGES_MAX_TOKENS is the limit a Messages round states, which the schema requires.
-// It leaves room for a drawn interface and its reasoning in one reply.
-const AGENT_MESSAGES_MAX_TOKENS = 16384
+// AGENT_MESSAGES_MAX_TOKENS is the default limit a Messages round states, which the schema
+// requires. Because Messages counts both thinking and visible/tool output against max_tokens,
+// extended-effort rounds request AGENT_MESSAGES_HIGH_EFFORT_MAX_TOKENS and fall back cleanly
+// to AGENT_MESSAGES_FALLBACK_MAX_TOKENS if an upstream enforces a lower ceiling.
+const (
+	AGENT_MESSAGES_MAX_TOKENS             = 32768
+	AGENT_MESSAGES_HIGH_EFFORT_MAX_TOKENS = 64000
+	AGENT_MESSAGES_FALLBACK_MAX_TOKENS    = 16384
+)
+
+func agentMessagesMaxTokens(effort string) int {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "high", "xhigh", "max":
+		return AGENT_MESSAGES_HIGH_EFFORT_MAX_TOKENS
+	default:
+		return AGENT_MESSAGES_MAX_TOKENS
+	}
+}
 
 func agentPayload(request AgentRequest) map[string]any {
+	return agentPayloadWithMaxTokens(request, 0)
+}
+
+func agentPayloadWithMaxTokens(request AgentRequest, maxTokensOverride int) map[string]any {
 	effort := strings.TrimSpace(request.ReasoningEffort)
 	switch request.Endpoint {
 	case EndpointResponses:
 		return agentResponsesPayload(request, effort)
 	case EndpointMessages:
-		return agentMessagesPayload(request, effort)
+		return agentMessagesPayload(request, effort, maxTokensOverride)
 	}
 	wire, _ := agentWireMessages(request.Messages)
 	payload := map[string]any{"model": request.Model, "messages": wire, "tools": request.Tools, "tool_choice": "auto", "stream": true, "stream_options": map[string]any{"include_usage": true}}
@@ -96,7 +115,7 @@ func agentResponsesPayload(request AgentRequest, effort string) map[string]any {
 	return payload
 }
 
-func agentMessagesPayload(request AgentRequest, effort string) map[string]any {
+func agentMessagesPayload(request AgentRequest, effort string, maxTokensOverride int) map[string]any {
 	messages := []map[string]any{}
 	var system []string
 	// Every result of one reply's calls goes back in a single user message, as the schema asks.
@@ -150,7 +169,11 @@ func agentMessagesPayload(request AgentRequest, effort string) map[string]any {
 			messages = append(messages, map[string]any{"role": message.Role, "content": content})
 		}
 	}
-	payload := map[string]any{"model": request.Model, "messages": messages, "max_tokens": AGENT_MESSAGES_MAX_TOKENS, "stream": true}
+	maxTokens := maxTokensOverride
+	if maxTokens <= 0 {
+		maxTokens = agentMessagesMaxTokens(effort)
+	}
+	payload := map[string]any{"model": request.Model, "messages": messages, "max_tokens": maxTokens, "stream": true}
 	if len(system) > 0 {
 		payload["system"] = strings.Join(system, "\n\n")
 	}
@@ -180,6 +203,11 @@ type agentStream struct {
 	calls    map[int]*ToolCall
 	finish   string
 	isDone   bool
+	// Live tool-call streaming bookkeeping so argument deltas reach the UI before finish.
+	startedCalls     map[int]bool
+	responsesByID    map[string]*ToolCall
+	responsesByIndex map[int]*ToolCall
+	responsesStarted map[string]bool
 	// Messages only: reasoning blocks and tool calls by the content block that carries them,
 	// and the prompt tokens the opening frame reported.
 	thinking     map[int]*ThinkingBlock
@@ -188,7 +216,16 @@ type agentStream struct {
 }
 
 func newAgentStream(endpoint Endpoint) *agentStream {
-	return &agentStream{endpoint: endpoint, calls: map[int]*ToolCall{}, thinking: map[int]*ThinkingBlock{}, blockCalls: map[int]*ToolCall{}}
+	return &agentStream{
+		endpoint:         endpoint,
+		calls:            map[int]*ToolCall{},
+		startedCalls:     map[int]bool{},
+		responsesByID:    map[string]*ToolCall{},
+		responsesByIndex: map[int]*ToolCall{},
+		responsesStarted: map[string]bool{},
+		thinking:         map[int]*ThinkingBlock{},
+		blockCalls:       map[int]*ToolCall{},
+	}
 }
 
 func (stream *agentStream) decode(data string, emit func(Event) error) error {
@@ -282,6 +319,23 @@ func (stream *agentStream) decodeChat(text string, emit func(Event) error) error
 			if err := checkCallSize(call); err != nil {
 				return err
 			}
+			// Wait until the first argument bytes arrive (or name is already finished) before
+			// announcing tool_call_start so split-name frames never emit a truncated name.
+			if call.ID != "" && call.Function.Name != "" {
+				if !stream.startedCalls[delta.Index] && call.Function.Arguments != "" {
+					stream.startedCalls[delta.Index] = true
+					if err := emit(Event{Type: "tool_call_start", ToolCallID: call.ID, ToolCallName: call.Function.Name, ToolCallIndex: delta.Index}); err != nil {
+						return err
+					}
+					if err := emit(Event{Type: "tool_call_delta", ToolCallID: call.ID, ToolCallName: call.Function.Name, ToolCallIndex: delta.Index, Content: call.Function.Arguments}); err != nil {
+						return err
+					}
+				} else if stream.startedCalls[delta.Index] && delta.Function.Arguments != "" {
+					if err := emit(Event{Type: "tool_call_delta", ToolCallID: call.ID, ToolCallName: call.Function.Name, ToolCallIndex: delta.Index, Content: delta.Function.Arguments}); err != nil {
+						return err
+					}
+				}
+			}
 		}
 		if choice.FinishReason != nil {
 			stream.finish = *choice.FinishReason
@@ -298,9 +352,12 @@ func (stream *agentStream) decodeResponses(text string, emit func(Event) error) 
 		return nil
 	}
 	var frame struct {
-		Type  string `json:"type"`
-		Delta string `json:"delta"`
-		Item  struct {
+		Type        string `json:"type"`
+		Delta       string `json:"delta"`
+		ItemID      string `json:"item_id"`
+		OutputIndex int    `json:"output_index"`
+		Item        struct {
+			ID        string `json:"id"`
 			Type      string `json:"type"`
 			CallID    string `json:"call_id"`
 			Name      string `json:"name"`
@@ -331,13 +388,56 @@ func (stream *agentStream) decodeResponses(text string, emit func(Event) error) 
 		}
 	case "response.output_item.added":
 		switch frame.Item.Type {
-		case "message", "reasoning", "function_call":
+		case "message", "reasoning":
+		case "function_call":
+			call := &ToolCall{ID: frame.Item.CallID, Type: "function", Function: ToolFunction{Name: frame.Item.Name, Arguments: frame.Item.Arguments}}
+			if err := checkCallSize(call); err != nil {
+				return err
+			}
+			if frame.Item.ID != "" {
+				stream.responsesByID[frame.Item.ID] = call
+			}
+			stream.responsesByIndex[frame.OutputIndex] = call
+			if call.ID != "" && call.Function.Name != "" {
+				stream.responsesStarted[call.ID] = true
+				if err := emit(Event{Type: "tool_call_start", ToolCallID: call.ID, ToolCallName: call.Function.Name, ToolCallIndex: frame.OutputIndex}); err != nil {
+					return err
+				}
+				if call.Function.Arguments != "" {
+					if err := emit(Event{Type: "tool_call_delta", ToolCallID: call.ID, ToolCallName: call.Function.Name, ToolCallIndex: frame.OutputIndex, Content: call.Function.Arguments}); err != nil {
+						return err
+					}
+				}
+			}
 		default:
 			return &Error{Code: "unsupported_output"}
 		}
+	case "response.function_call_arguments.delta":
+		if frame.Delta == "" {
+			return nil
+		}
+		call := stream.responsesByID[frame.ItemID]
+		if call == nil {
+			call = stream.responsesByIndex[frame.OutputIndex]
+		}
+		if call != nil {
+			call.Function.Arguments += frame.Delta
+			if err := checkCallSize(call); err != nil {
+				return err
+			}
+			if call.ID != "" && call.Function.Name != "" {
+				if !stream.responsesStarted[call.ID] {
+					stream.responsesStarted[call.ID] = true
+					if err := emit(Event{Type: "tool_call_start", ToolCallID: call.ID, ToolCallName: call.Function.Name, ToolCallIndex: frame.OutputIndex}); err != nil {
+						return err
+					}
+				}
+				return emit(Event{Type: "tool_call_delta", ToolCallID: call.ID, ToolCallName: call.Function.Name, ToolCallIndex: frame.OutputIndex, Content: frame.Delta})
+			}
+		}
 	case "response.output_item.done":
-		// A call is taken whole, from the frame that closes it: its argument deltas are the
-		// same text arriving early, and nothing is executed from a part.
+		// Execution still takes the authoritative completed item from the closing frame so
+		// nothing is executed from a partial stream.
 		if frame.Item.Type == "function_call" {
 			call := &ToolCall{ID: frame.Item.CallID, Type: "function", Function: ToolFunction{Name: frame.Item.Name, Arguments: frame.Item.Arguments}}
 			if err := checkCallSize(call); err != nil {
@@ -408,6 +508,11 @@ func (stream *agentStream) decodeMessages(text string, emit func(Event) error) e
 			call := &ToolCall{ID: frame.ContentBlock.ID, Type: "function", Function: ToolFunction{Name: frame.ContentBlock.Name}}
 			stream.blockCalls[frame.Index] = call
 			stream.calls[len(stream.calls)] = call
+			if call.ID != "" && call.Function.Name != "" {
+				if err := emit(Event{Type: "tool_call_start", ToolCallID: call.ID, ToolCallName: call.Function.Name, ToolCallIndex: frame.Index}); err != nil {
+					return err
+				}
+			}
 		default:
 			return &Error{Code: "unsupported_output"}
 		}
@@ -434,7 +539,13 @@ func (stream *agentStream) decodeMessages(text string, emit func(Event) error) e
 				return &Error{Code: "invalid_gateway_response"}
 			}
 			call.Function.Arguments += frame.Delta.PartialJSON
-			return checkCallSize(call)
+			if err := checkCallSize(call); err != nil {
+				return err
+			}
+			if frame.Delta.PartialJSON != "" && call.ID != "" && call.Function.Name != "" {
+				return emit(Event{Type: "tool_call_delta", ToolCallID: call.ID, ToolCallName: call.Function.Name, ToolCallIndex: frame.Index, Content: frame.Delta.PartialJSON})
+			}
+			return nil
 		}
 	case "message_delta":
 		if frame.Delta.StopReason != nil {

@@ -65,6 +65,7 @@ var knownPreferences = map[string]bool{
 	repository.PreferenceDashboardOrder:         true,
 	repository.PreferenceDashboardProviderOrder: true,
 	repository.PreferencePlaygroundSession:      true,
+	repository.PreferencePlaygroundPresets:      true,
 	repository.PreferenceAgentTarget:            true,
 	repository.PreferenceUpdateDismissals:       true,
 	repository.PreferenceQuotaAutoRefresh:       true,

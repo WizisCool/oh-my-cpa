@@ -165,6 +165,10 @@ const (
 	// and starting a new conversation clears the stored turns.
 	PreferencePlaygroundSession = "playground_session"
 
+	// PreferencePlaygroundPresets stores up to 20 operator-saved Playground parameter presets
+	// (system prompt, sampling parameters, user-agent, custom body, optional endpoint).
+	PreferencePlaygroundPresets = "playground_presets"
+
 	// PreferenceAgentTarget remembers the Agent's selector: the key's usage fingerprint, the call
 	// point and the reasoning effort. It is the operator's current choice, kept apart from the
 	// stored conversation's target, which records what a turn actually ran with.

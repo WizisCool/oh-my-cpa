@@ -143,3 +143,105 @@ func TestInvocationAdmissionBound(t *testing.T) {
 		t.Fatalf("admission: %v", err)
 	}
 }
+
+func TestExecutorWaitWakesImmediatelyOnDecision(t *testing.T) {
+	t.Parallel()
+	executor := newTestExecutor(t)
+	ctx := context.Background()
+	principal := Principal{ID: "console", Adapter: "agent", IsAdmin: true}
+	metadata := Metadata{Name: "wait_write", Description: "Write", Version: 1, Permission: "write", Risk: "high", Adapters: []string{"agent", "mcp"}}
+	if err := Register(executor.Registry, metadata,
+		func(context.Context, testInput) (Preview, error) { return Preview{Target: "t"}, nil },
+		func(context.Context, testInput, string, string) (testOutput, error) { return testOutput{true}, nil },
+	); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := executor.Invoke(ctx, principal, "wait_write", json.RawMessage(`{"target":"t"}`), "")
+	if err != nil || prepared.Status != "pending" {
+		t.Fatalf("prepare: %+v %v", prepared, err)
+	}
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		_, _ = executor.Decide(ctx, principal, prepared.OperationID, true, "")
+	}()
+	start := time.Now()
+	op, err := executor.Wait(ctx, principal, prepared.OperationID, 3*time.Second)
+	elapsed := time.Since(start)
+	if err != nil || op.Status != "success" {
+		t.Fatalf("wait result: %+v %v", op, err)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("wait did not wake promptly: %v", elapsed)
+	}
+}
+
+func TestExecutorDecideDoesNotBlockDistinctOperations(t *testing.T) {
+	t.Parallel()
+	executor := newTestExecutor(t)
+	ctx := context.Background()
+	principal := Principal{ID: "console", Adapter: "agent", IsAdmin: true}
+	startedFirst := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	if err := Register(executor.Registry, Metadata{Name: "slow_write", Description: "Slow", Version: 1, Permission: "write", Risk: "high", Adapters: []string{"agent"}},
+		func(context.Context, testInput) (Preview, error) { return Preview{Target: "slow"}, nil },
+		func(context.Context, testInput, string, string) (testOutput, error) {
+			close(startedFirst)
+			<-releaseFirst
+			return testOutput{true}, nil
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := Register(executor.Registry, Metadata{Name: "fast_write", Description: "Fast", Version: 1, Permission: "write", Risk: "high", Adapters: []string{"agent"}},
+		func(context.Context, testInput) (Preview, error) { return Preview{Target: "fast"}, nil },
+		func(context.Context, testInput, string, string) (testOutput, error) { return testOutput{true}, nil },
+	); err != nil {
+		t.Fatal(err)
+	}
+	op1, err := executor.Invoke(ctx, principal, "slow_write", json.RawMessage(`{"target":"slow"}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	op2, err := executor.Invoke(ctx, principal, "fast_write", json.RawMessage(`{"target":"fast"}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := executor.Decide(ctx, principal, op1.OperationID, true, "")
+		firstDone <- err
+	}()
+	<-startedFirst
+	op2Res, err := executor.Decide(ctx, principal, op2.OperationID, true, "")
+	if err != nil || op2Res.Status != "success" {
+		close(releaseFirst)
+		t.Fatalf("fast op blocked or failed: %+v %v", op2Res, err)
+	}
+	close(releaseFirst)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("slow op failed: %v", err)
+	}
+}
+
+func TestMCPResultSchemaLeanVsFull(t *testing.T) {
+	t.Parallel()
+	reg := NewRegistry()
+	if err := Register(reg, Metadata{Name: "r", Description: "Read", Version: 1, Permission: "read", Risk: "low", Adapters: []string{"mcp"}}, nil, func(context.Context, testInput, string, string) (testOutput, error) { return testOutput{true}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := Register(reg, Metadata{Name: "w", Description: "Write", Version: 1, Permission: "write", Risk: "high", Adapters: []string{"mcp"}}, func(context.Context, testInput) (Preview, error) { return Preview{}, nil }, func(context.Context, testInput, string, string) (testOutput, error) { return testOutput{true}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	defs := reg.List(Principal{Adapter: "mcp", IsAdmin: true})
+	for _, d := range defs {
+		if d.Name == "r" && d.MCPResultSchema() != nil {
+			t.Fatalf("read tool should omit MCP OutputSchema, got %+v", d.MCPResultSchema())
+		}
+		if d.Name == "w" {
+			raw, _ := json.Marshal(d.MCPResultSchema())
+			if !strings.Contains(string(raw), `"approval_url"`) || len(raw) > 512 {
+				t.Fatalf("high-risk MCP OutputSchema unexpected (%d B): %s", len(raw), raw)
+			}
+		}
+	}
+}

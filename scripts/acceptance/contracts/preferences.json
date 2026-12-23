@@ -41,6 +41,7 @@
     "dashboard_provider_order",
     "omc_fonts",
     "playground_session",
+    "playground_presets",
     "agent_target",
     "update_dismissals",
     "omc_quota_auto_refresh",

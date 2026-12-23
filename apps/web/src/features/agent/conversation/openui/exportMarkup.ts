@@ -3,7 +3,7 @@
  *
  * Exported conversation HTML enforces `img-src data:` (`apps/web/src/features/agent/conversation/conversationHtml.ts`) and
  * opens offline without a console origin. Keeping these helpers separate from `staticRender.tsx`
- * avoids pulling `@openuidev/react-ui` into tests or callers that only need markup sanitization.
+ * avoids pulling the OpenUI renderer and component library into tests or callers that only need markup sanitization.
  */
 
 /**

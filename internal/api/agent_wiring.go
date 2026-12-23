@@ -32,8 +32,11 @@ type agentState struct {
 	lastCleanup time.Time
 	catalogMu   sync.Mutex
 	catalog     *clientKeyCatalog
+	mcpAllowed  map[string]bool
 	mcpMu       sync.Mutex
 	mcp         http.Handler
+	mcpStream   http.Handler
+	mcpServers  map[string]any
 }
 
 // clientKeyCatalog is the fingerprint-to-key join, held for a moment.
@@ -548,6 +551,7 @@ func (h *Handler) operationsService() *operations.Service {
 	}
 	h.bindProviderOperations(service)
 	h.bindWarmupOperations(service)
+	h.bindAnalyticsOperations(service)
 	return service
 }
 func (h *Handler) ensureAgent() error {
@@ -566,6 +570,11 @@ func (h *Handler) ensureAgent() error {
 		store := repository.AgentStore{Repo: h.repo, Cipher: h.cipher}
 		executor := &capability.Executor{Registry: registry, Store: store, Authorize: func(_ context.Context, id, _ string) bool { return h.auth != nil && id == h.auth.CapabilityIdentity() }, VerifyHuman: h.verifyAgentOAuth}
 		h.agent.executor = executor
+		allowed := map[string]bool{}
+		for _, def := range registry.List(capability.Principal{Adapter: "mcp", IsAdmin: true}) {
+			allowed[def.Name] = true
+		}
+		h.agent.mcpAllowed = allowed
 		h.agent.runtime = &agent.Runtime{Executor: executor, Store: store, Location: h.repo.Timezone().Location, Slots: h.playgroundSlots, Client: func(ctx context.Context, fingerprint string) (agent.ModelClient, error) {
 			return h.inferenceClient(ctx, fingerprint)
 		}}

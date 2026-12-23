@@ -142,52 +142,96 @@ export interface PickerOption {
   accessibleLabel?: string;
   icon?: React.ReactNode;
   detail?: string;
+  /** A second, quieter line under the name: what the choice is, such as a model's window and price. */
+  secondary?: React.ReactNode;
+}
+
+/** A named run of options inside one list, such as the models chosen recently. */
+export interface PickerOptionGroup {
+  key: string;
+  /** Absent for a list's only group, which needs no heading. */
+  label?: string;
+  options: PickerOption[];
 }
 
 interface ComposerPickerListProps {
   label: string;
-  options: PickerOption[];
+  /** One run of options; `groups` takes over when both are given. */
+  options?: PickerOption[];
+  groups?: PickerOptionGroup[];
   value: string;
   onSelect: (value: string) => void;
   optionTestId?: string;
   shouldShowSelectionMark?: boolean;
 }
 
-/** Named choices keep a roving tab stop, while arrows do not alter the outgoing request. */
-export function ComposerPickerList({ label, options, value, onSelect, optionTestId, shouldShowSelectionMark = true }: ComposerPickerListProps) {
-  const [activeValue, setActiveValue] = React.useState(value);
+const NO_OPTIONS: PickerOption[] = [];
+
+/**
+ * Named choices keep a roving tab stop, while arrows do not alter the outgoing request.
+ *
+ * Groups share one listbox, so the arrows run through every group; an option can be listed in two
+ * groups (a recent model is also in the full list), so the roving stop is a position, not a value.
+ */
+export function ComposerPickerList({ label, options = NO_OPTIONS, groups, value, onSelect, optionTestId, shouldShowSelectionMark = true }: ComposerPickerListProps) {
+  const runs = React.useMemo<PickerOptionGroup[]>(() => groups ?? [{ key: 'all', options }], [groups, options]);
+  const flat = React.useMemo(() => runs.flatMap(run => run.options), [runs]);
+  const [activeIndex, setActiveIndex] = React.useState(() => Math.max(0, flat.findIndex(option => option.value === value)));
   const listRef = React.useRef<HTMLDivElement>(null);
-  const activeIndex = Math.max(0, options.findIndex(option => option.value === activeValue));
+  const groupID = React.useId();
+  const current = Math.min(activeIndex, Math.max(0, flat.length - 1));
+  let position = -1;
   return (
     <div ref={listRef} className={styles['picker-list']} data-picker-list role="listbox" aria-label={label} onKeyDown={event => {
-      const next = nextPickerIndex(event.key, activeIndex, options.length);
+      const next = nextPickerIndex(event.key, current, flat.length);
       if (next === null) return;
       event.preventDefault();
-      setActiveValue(options[next].value);
+      setActiveIndex(next);
       const option = listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]')[next];
       option?.focus({ preventScroll: true });
       option?.scrollIntoView({ block: 'nearest' });
     }}>
-      {options.map((option, index) => (
-        <button
-          key={option.value}
-          type="button"
-          role="option"
-          aria-label={option.accessibleLabel ?? option.label}
-          aria-selected={option.value === value}
-          tabIndex={index === activeIndex ? 0 : -1}
-          className={styles['picker-option']}
-          data-testid={optionTestId}
-          data-value={option.value}
-          onFocus={() => setActiveValue(option.value)}
-          onClick={() => onSelect(option.value)}
-        >
-          {option.icon && <span className={styles['picker-option-icon']} aria-hidden="true">{option.icon}</span>}
-          <span className={cn(styles['picker-option-name'], 'glyph-label is-clipped')} data-tip={option.label} data-tip-overflow="">{option.label}</span>
-          {option.detail && <span className={cn(styles['picker-option-detail'], 'glyph-label is-clipped')}>{option.detail}</span>}
-          {shouldShowSelectionMark && <span className={styles['picker-option-check']} aria-hidden="true">{option.value === value && <CheckOutlined />}</span>}
-        </button>
-      ))}
+      {runs.map(run => {
+        const rows = run.options.map(option => {
+          position += 1;
+          const index = position;
+          return (
+            <button
+              key={`${run.key}:${option.value}`}
+              type="button"
+              role="option"
+              aria-label={option.accessibleLabel ?? option.label}
+              aria-selected={option.value === value}
+              tabIndex={index === current ? 0 : -1}
+              className={styles['picker-option']}
+              data-testid={optionTestId}
+              data-value={option.value}
+              onFocus={() => setActiveIndex(index)}
+              onClick={() => onSelect(option.value)}
+            >
+              {option.icon && <span className={styles['picker-option-icon']} aria-hidden="true">{option.icon}</span>}
+              {option.secondary ? (
+                <span className={styles['picker-option-copy']}>
+                  <span className={cn(styles['picker-option-name'], 'glyph-label is-clipped')} data-tip={option.label} data-tip-overflow="">{option.label}</span>
+                  <span className={styles['picker-option-secondary']}>{option.secondary}</span>
+                </span>
+              ) : (
+                <span className={cn(styles['picker-option-name'], 'glyph-label is-clipped')} data-tip={option.label} data-tip-overflow="">{option.label}</span>
+              )}
+              {option.detail && <span className={cn(styles['picker-option-detail'], 'glyph-label is-clipped')}>{option.detail}</span>}
+              {shouldShowSelectionMark && <span className={styles['picker-option-check']} aria-hidden="true">{option.value === value && <CheckOutlined />}</span>}
+            </button>
+          );
+        });
+        if (!run.label) return <React.Fragment key={run.key}>{rows}</React.Fragment>;
+        const headingID = `${groupID}-${run.key}`;
+        return (
+          <div key={run.key} role="group" aria-labelledby={headingID} className={styles['picker-group']}>
+            <span id={headingID} className={styles['picker-group-label']}>{run.label}</span>
+            {rows}
+          </div>
+        );
+      })}
     </div>
   );
 }

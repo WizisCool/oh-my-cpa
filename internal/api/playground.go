@@ -12,6 +12,7 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/gateway"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
 )
 
 type playgroundRequest struct {
@@ -47,7 +48,7 @@ func writePlaygroundError(writer http.ResponseWriter, status int, code string) {
 // This is the only place the fingerprint-to-key join runs, so CPA's key list is fetched once
 // per API request rather than once per layer that needs the answer.
 func (h *Handler) clientKeyForResolution(ctx context.Context, client *management.Client, fingerprint string) (string, error) {
-	keys, err := client.ClientAPIKeys(ctx)
+	keys, err := h.readClientAPIKeys(ctx, client)
 	if err != nil {
 		return "", err
 	}
@@ -284,13 +285,29 @@ func (h *Handler) chatPlayground(writer http.ResponseWriter, request *http.Reque
 			}
 		}
 	}()
+	var latestUsage *gateway.Usage
 	if err = client.Stream(ctx, upstream, payload, func(event gateway.Event) error {
 		if event.Type == "delta" && firstContentMS == nil {
 			elapsed := time.Since(started).Milliseconds()
 			firstContentMS = &elapsed
 		}
+		if event.Usage != nil {
+			u := *event.Usage
+			latestUsage = &u
+		}
 		if event.Type == "done" {
-			return send("done", map[string]any{"finish_reason": event.FinishReason, "duration_ms": time.Since(started).Milliseconds(), "first_content_ms": firstContentMS})
+			donePayload := map[string]any{
+				"finish_reason":    event.FinishReason,
+				"duration_ms":      time.Since(started).Milliseconds(),
+				"first_content_ms": firstContentMS,
+			}
+			if costNanos, ok := h.estimatePlaygroundCost(ctx, effectiveModel, latestUsage, started.UnixMilli()); ok {
+				donePayload["cost_nanos"] = costNanos
+				donePayload["priced"] = true
+			} else {
+				donePayload["priced"] = false
+			}
+			return send("done", donePayload)
 		}
 		event.FirstContentMS = firstContentMS
 		return send(event.Type, event)
@@ -306,4 +323,46 @@ func (h *Handler) chatPlayground(writer http.ResponseWriter, request *http.Reque
 	}
 	cancel()
 	<-finished
+}
+
+func (h *Handler) estimatePlaygroundCost(ctx context.Context, model string, u *gateway.Usage, timestampMS int64) (int64, bool) {
+	if h.pricing == nil || u == nil || strings.TrimSpace(model) == "" {
+		return 0, false
+	}
+	var inTok, outTok int64
+	if u.PromptTokens != nil {
+		inTok = *u.PromptTokens
+	}
+	if u.CompletionTokens != nil {
+		outTok = *u.CompletionTokens
+	}
+	if inTok == 0 && outTok == 0 {
+		return 0, false
+	}
+	var (
+		row   pricing.ModelPrice
+		found bool
+	)
+	if direct, ok := h.pricing.(interface {
+		GetPrice(context.Context, string) (pricing.ModelPrice, bool, error)
+	}); ok {
+		if r, ok, err := direct.GetPrice(ctx, model); err == nil && ok {
+			row, found = r, true
+		}
+	} else if rows, err := h.pricing.ListPrices(ctx); err == nil {
+		for _, candidate := range rows {
+			if candidate.Model == model {
+				row, found = candidate, true
+				break
+			}
+		}
+	}
+	if !found {
+		return 0, false
+	}
+	breakdown, err := pricing.Quote(row, 1, pricing.Tokens{Input: inTok, Output: outTok}, timestampMS, "")
+	if err != nil {
+		return 0, false
+	}
+	return breakdown.TotalNanos, true
 }

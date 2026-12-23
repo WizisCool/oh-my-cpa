@@ -177,3 +177,102 @@ func TestAgentDoesNotSendTokenBudgetsOrCapToolCounts(t *testing.T) {
 		t.Fatalf("calls %d err %v", len(reply.Calls), err)
 	}
 }
+
+func TestAgentStreamEmitsLiveToolCallDeltasAcrossAllThreeEndpoints(t *testing.T) {
+	t.Parallel()
+	type caseSpec struct {
+		name      string
+		endpoint  Endpoint
+		firstSSE  string
+		secondSSE string
+	}
+	cases := []caseSpec{
+		{
+			name:     "chat",
+			endpoint: EndpointChat,
+			firstSSE: "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"present_openui\",\"arguments\":\"{\\\"ui\\\":\\\"root = Card(\"}}]}}]}\n\n",
+			secondSSE: "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"[t])\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+				"data: [DONE]\n\n",
+		},
+		{
+			name:     "responses",
+			endpoint: EndpointResponses,
+			firstSSE: "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"present_openui\",\"arguments\":\"\"}}\n\n" +
+				"data: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"item_id\":\"fc_1\",\"delta\":\"{\\\"ui\\\":\\\"root = Card(\"}\n\n",
+			secondSSE: "data: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"item_id\":\"fc_1\",\"delta\":\"[t])\\\"}\"}\n\n" +
+				"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"fc_1\",\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"present_openui\",\"arguments\":\"{\\\"ui\\\":\\\"root = Card([t])\\\"}\"}}\n\n" +
+				"data: {\"type\":\"response.completed\",\"response\":{}}\n\n",
+		},
+		{
+			name:     "messages",
+			endpoint: EndpointMessages,
+			firstSSE: "data: {\"type\":\"message_start\",\"message\":{}}\n\n" +
+				"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"present_openui\"}}\n\n" +
+				"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"ui\\\":\\\"root = Card(\"}}\n\n",
+			secondSSE: "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"[t])\\\"}\"}}\n\n" +
+				"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n" +
+				"data: {\"type\":\"message_stop\"}\n\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			releaseSecond := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				writer.Header().Set("Content-Type", "text/event-stream")
+				flusher := writer.(http.Flusher)
+				io.WriteString(writer, tc.firstSSE)
+				flusher.Flush()
+				// Block until the client proves it received the first delta BEFORE stream finish!
+				<-releaseSecond
+				io.WriteString(writer, tc.secondSSE)
+				flusher.Flush()
+			}))
+			defer server.Close()
+
+			client, err := NewClient(server.URL, "key", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotStart bool
+			var deltas strings.Builder
+			released := false
+			reply, err := client.StreamAgent(context.Background(), AgentRequest{
+				Endpoint: tc.endpoint,
+				Model:    "fixture",
+				Messages: []AgentMessage{{Role: "user", Content: "draw"}},
+			}, func(event Event) error {
+				switch event.Type {
+				case "tool_call_start":
+					if event.ToolCallID == "call_1" && event.ToolCallName == "present_openui" {
+						gotStart = true
+					}
+				case "tool_call_delta":
+					deltas.WriteString(event.Content)
+					if !released {
+						released = true
+						close(releaseSecond)
+					}
+				}
+				return nil
+			})
+			if !released {
+				close(releaseSecond)
+			}
+			if err != nil {
+				t.Fatalf("stream error: %v", err)
+			}
+			if !gotStart {
+				t.Fatal("missing live tool_call_start before finish")
+			}
+			wantArgs := `{"ui":"root = Card([t])"}`
+			if deltas.String() != wantArgs {
+				t.Fatalf("streamed deltas = %q, want %q", deltas.String(), wantArgs)
+			}
+			if len(reply.Calls) != 1 || reply.Calls[0].Function.Arguments != wantArgs {
+				t.Fatalf("final call = %+v", reply.Calls)
+			}
+		})
+	}
+}

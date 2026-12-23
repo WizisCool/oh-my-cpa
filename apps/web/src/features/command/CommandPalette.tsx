@@ -9,6 +9,7 @@ import {
   CloudOutlined,
   ControlOutlined,
   DesktopOutlined,
+  LinkOutlined,
   LoginOutlined,
   MenuFoldOutlined,
   MoonOutlined,
@@ -172,6 +173,7 @@ function useCommands({ isOpen, navGroups, isGatewayReady, onNavigate, onRefresh,
       commands.push(
         { id: 'action:sign-in', kind: 'action', label: t('command.sign_in'), icon: <LoginOutlined />, keywords: 'oauth login sign in connect', run: () => onNavigate('/oauth-management?action=connect') },
         { id: 'action:connections', kind: 'action', label: t('command.add_connection'), icon: <CloudOutlined />, keywords: 'add api connection provider key', run: () => onNavigate('/api-connections?action=add') },
+        { id: 'action:connect-mcp', kind: 'action', label: t('agent.connect.title'), icon: <LinkOutlined />, keywords: 'mcp connect external agent claude codex gemini cursor', run: () => onNavigate('/agent?panel=connect') },
       );
     }
     commands.push({ id: 'action:refresh', kind: 'action', label: t('header.refresh_all'), icon: <ReloadOutlined />, keywords: 'refresh reload', isInPlace: true, run: onRefresh });

@@ -1,7 +1,6 @@
 package operations
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -11,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 )
 
@@ -450,89 +448,4 @@ func previewRoutingPlan(board RoutingBoard, plan NormalizedRoutingPlan) ([]routi
 		return nil, ErrRoutingNoChanges
 	}
 	return changes, nil
-}
-
-func (s *Service) registerRouting(registry *capability.Registry) error {
-	if err := read(registry, "routing_read", "Read CPA's routing board: every schedulable provider key and OAuth credential with its priority, weights and state, and the routing settings. Higher priority serves first; peers share by strategy, weight only under weighted-round-robin. The revision is what routing_apply quotes.", func(ctx context.Context, _ Empty) (RoutingBoard, error) {
-		if s.ReadRouting == nil {
-			return RoutingBoard{}, errors.New("unavailable")
-		}
-		board, err := s.ReadRouting(ctx)
-		if len(board.Members) > MAX_ROUTING_MEMBERS {
-			return RoutingBoard{}, errors.New("tool_result_too_large")
-		}
-		return board, err
-	}); err != nil {
-		return err
-	}
-	metadata := Meta("routing_apply", "Apply a routing plan from routing_read: new priorities and weights for named members (key from the board) and changed routing settings. Moving a member to a priority above every other makes it serve first. Writes CPA configuration after a backup; credentials are updated one by one.", "write", "high")
-	metadata.Invalidates = []string{"management-routing", "management-providers", "management-auth-files", "providers"}
-	if err := capability.Register(registry, metadata, func(ctx context.Context, input RoutingPlan) (capability.Preview, error) {
-		plan, err := NormalizeRoutingPlan(input)
-		if err != nil {
-			return capability.Preview{}, err
-		}
-		if s.ReadRouting == nil {
-			return capability.Preview{}, errors.New("unavailable")
-		}
-		board, err := s.ReadRouting(ctx)
-		if err != nil {
-			return capability.Preview{}, err
-		}
-		if board.Revision != plan.Revision {
-			return capability.Preview{}, ErrRoutingConflict
-		}
-		changes, err := previewRoutingPlan(board, plan)
-		if err != nil {
-			return capability.Preview{}, err
-		}
-		return capability.Preview{Target: "routing", Revision: board.Revision, Changes: map[string]any{"changes": changes}}, nil
-	}, func(ctx context.Context, input RoutingPlan, revision, _ string) (RoutingOutcome, error) {
-		// The plan executes against the revision its preview was approved on.
-		input.Revision = revision
-		plan, err := NormalizeRoutingPlan(input)
-		if err != nil {
-			return RoutingOutcome{}, err
-		}
-		if s.ApplyRouting == nil {
-			return RoutingOutcome{}, errors.New("unavailable")
-		}
-		return s.ApplyRouting(ctx, plan)
-	}); err != nil {
-		return err
-	}
-
-	releaseMeta := Meta("routing_release_session_affinity", "Release CPA sticky session-affinity bindings for one session_id or for all sessions pinned to one credential (auth_index and/or name). In-flight requests are unaffected.", "write", "high")
-	releaseMeta.Invalidates = []string{"management-routing"}
-	return capability.Register(registry, releaseMeta, func(_ context.Context, input SessionAffinityReleaseInput) (capability.Preview, error) {
-		selector, err := NormalizeSessionAffinityRelease(input)
-		if err != nil {
-			return capability.Preview{}, err
-		}
-		if s.ReleaseSessionAffinity == nil {
-			return capability.Preview{}, errors.New("capability_unavailable")
-		}
-		target := "credential:" + selector.AuthIndex
-		if selector.SessionID != "" {
-			target = "session:" + safeLabel(selector.SessionID)
-		} else if selector.AuthIndex == "" {
-			target = "credential:" + safeLabel(selector.Name)
-		}
-		return capability.Preview{
-			Target: target,
-			Changes: map[string]any{
-				"action":   "release_session_affinity",
-				"selector": selector,
-			},
-		}, nil
-	}, func(ctx context.Context, input SessionAffinityReleaseInput, _, _ string) (SessionAffinityReleaseOutcome, error) {
-		selector, err := NormalizeSessionAffinityRelease(input)
-		if err != nil {
-			return SessionAffinityReleaseOutcome{}, err
-		}
-		if s.ReleaseSessionAffinity == nil {
-			return SessionAffinityReleaseOutcome{}, errors.New("capability_unavailable")
-		}
-		return s.ReleaseSessionAffinity(ctx, selector)
-	})
 }

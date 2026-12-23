@@ -93,6 +93,7 @@ A page reads the measure of its kind, all centred on the panel's axis:
 | A workspace of tiles, lists, tables or charts | The frame (`--page-max`); grids gain columns inside it through `auto-fill` tracks or container queries |
 | A page of one-line preferences (OMC Settings) | The form measure (`is-form`, `--page-form-max`, about 70 body steps), one column read top to bottom |
 | The configuration workbench | The frame: section rail and card outline at its edges (`--config-rail`, scaling with the optical tier, both rails sharing `--config-nav-row`), the settings column at the form measure centred between them |
+| A conversation (Agent, Playground) | One lane at the form measure (`.lane` in `Workspace.module.css`). The session bar, messages, run ledger, approvals, drawn answers and composer share its two edges and none breaks out of it; only a line of prose stops earlier, at about 60 body steps, from the same left edge |
 | The request list, a dozen columns that each hold a whole value | The wide measure (`is-wide`, `--page-wide-max`, about 135 body steps), still centred; its spare room widens the gaps and the provider column (`requestSpareRoom`) |
 
 A row with its label at one end and its control at the other never spans more than the form

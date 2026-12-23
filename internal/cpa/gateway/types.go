@@ -112,6 +112,9 @@ type Event struct {
 	DurationMS     *int64 `json:"duration_ms,omitempty"`
 	Type           string `json:"-"`
 	Content        string `json:"content,omitempty"`
+	ToolCallID     string `json:"tool_call_id,omitempty"`
+	ToolCallName   string `json:"tool_call_name,omitempty"`
+	ToolCallIndex  int    `json:"tool_call_index,omitempty"`
 	Usage          *Usage `json:"usage,omitempty"`
 	FinishReason   string `json:"finish_reason,omitempty"`
 	Code           string `json:"code,omitempty"`

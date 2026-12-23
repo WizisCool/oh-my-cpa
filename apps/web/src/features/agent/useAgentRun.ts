@@ -5,6 +5,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { isAbortError } from '../../shared/api/client';
 import { applyAgentEvent, EMPTY_FRAME, invalidatedKeys } from './conversation/runReducer';
 import type { RunFrame } from './conversation/runReducer';
+import type { AgentEvent } from './conversation/protocol';
+import { createRunStore } from '../../shared/components/workspace/runStore';
+import type { RunStore } from '../../shared/components/workspace/runStore';
 import { cancelRun, discoverRun } from './conversation/reconnect';
 import { runAgent } from './conversation/transport';
 import { DECLARED_TOOLS } from './conversation/types';
@@ -15,15 +18,16 @@ import { failureCode } from './api';
 import { isDemoMode } from '../../shared/types/demoMode';
 
 /**
- * How often a growing answer is published to the transcript.
+ * The run in flight, outside React: `EMPTY_FRAME` between runs.
  *
- * A stream arrives one token at a time - often several hundred frames for one answer - and each
- * published frame re-renders the conversation. Coalescing at the Playground's own cadence keeps
- * the transcript at 25 updates a second no matter how fast the gateway is, which is the
- * difference between a streaming answer and a page that repaints on every token. The trailing
- * frame is flushed before the run settles, so an answer is never left one frame short.
+ * A stream arrives one token at a time - often several hundred events for one answer. The store
+ * folds each into the frame through the same pure reducer a test calls and commits on the frame
+ * clock (`createRunStore`), so the transcript repaints at most about 30 times a second however fast
+ * the gateway writes, and only what reads the store repaints: the page, the composer and every
+ * settled turn stay still. The trailing frame is flushed before the run settles, so an answer is
+ * never left one frame short.
  */
-export const AGENT_PUBLISH_INTERVAL_MS = 40;
+export type AgentLiveStore = RunStore<RunFrame, AgentEvent>;
 
 /** What the model is told each display tool is for; the schema is always the server's own. */
 const DISPLAY_TOOL_DECLARATIONS = DECLARED_TOOLS.map(name => ({ name, description: `OMC console renders ${name}` }));
@@ -36,10 +40,10 @@ export interface AgentRunControls {
   pendingImages: readonly string[];
   /** Whether the current run continues the stored turn that was waiting on a decision. */
   isResuming: boolean;
-  /** What the run has produced so far. */
-  frame: RunFrame;
+  /** What the run has produced so far; read through `useRunSelector`, never as page state. */
+  live: AgentLiveStore;
   errorCode: string;
-  /** When the current run started, so the activity strip can count from the run rather than from the message. */
+  /** When the current run started, so the run ledger can count from the run rather than from the message. */
   startedAtMS: number;
   /** The stored turn the current run's message replaces, hidden while the run is in flight. */
   replacedTurnID: string;
@@ -103,32 +107,18 @@ export function useAgentRun(options: AgentRunOptions): AgentRunControls {
   const [pendingMessage, setPendingMessage] = React.useState('');
   const [pendingImages, setPendingImages] = React.useState(NO_IMAGES);
   const [isResuming, setIsResuming] = React.useState(false);
-  const [frame, setFrame] = React.useState<RunFrame>(EMPTY_FRAME);
+  const [live] = React.useState<AgentLiveStore>(() => createRunStore(applyAgentEvent, EMPTY_FRAME));
   const [errorCode, setErrorCode] = React.useState('');
   const [startedAtMS, setStartedAtMS] = React.useState(0);
   const [replacedTurnID, setReplacedTurnID] = React.useState('');
 
   const controllerRef = React.useRef<AbortController | undefined>(undefined);
   const runIDRef = React.useRef('');
-  const publishTimerRef = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // The live frame. Held outside React state so a burst of tokens costs one render per
-  // publish interval rather than one per token.
-  const frameRef = React.useRef<RunFrame>(EMPTY_FRAME);
   const optionsRef = React.useRef(options);
   optionsRef.current = options;
 
-  const flush = React.useCallback(() => {
-    publishTimerRef.current = undefined;
-    setFrame(frameRef.current);
-  }, []);
-
-  const schedule = React.useCallback(() => {
-    if (publishTimerRef.current) return;
-    publishTimerRef.current = setTimeout(flush, AGENT_PUBLISH_INTERVAL_MS);
-  }, [flush]);
-
   React.useEffect(() => () => {
-    if (publishTimerRef.current) clearTimeout(publishTimerRef.current);
+    live.dispose();
     const controller = controllerRef.current;
     controller?.abort();
     controllerRef.current = undefined;
@@ -136,7 +126,7 @@ export function useAgentRun(options: AgentRunOptions): AgentRunControls {
     // names no run to rejoin, and a return inside the cache's fresh window would draw it as the
     // whole truth. Dropped, the next visit reads the server's conversation and rejoins the run.
     if (controller) queryClient.removeQueries({ queryKey: ['agent-session'] });
-  }, [queryClient]);
+  }, [queryClient, live]);
 
   const stop = React.useCallback(() => {
     const controller = controllerRef.current;
@@ -156,8 +146,7 @@ export function useAgentRun(options: AgentRunOptions): AgentRunControls {
     runIDRef.current = runID;
     const controller = new AbortController();
     controllerRef.current = controller;
-    frameRef.current = EMPTY_FRAME;
-    setFrame(EMPTY_FRAME);
+    live.reset(EMPTY_FRAME);
     setIsResuming(isResume);
     setErrorCode('');
     // A run started here is counted on this browser's clock. A recovered one started on the
@@ -189,12 +178,11 @@ export function useAgentRun(options: AgentRunOptions): AgentRunControls {
         },
         ...(isResume ? { resume: resume.map(interruptId => ({ interruptId, status: 'resolved' as const })) } : {}),
       }, controller.signal, () => {
-        frameRef.current = EMPTY_FRAME;
-        schedule();
+        live.reset(EMPTY_FRAME);
       }, !!recoveryID);
       for await (const event of events) {
         if (controller.signal.aborted) break;
-        frameRef.current = applyAgentEvent(frameRef.current, event);
+        live.dispatch(event);
         // A capability that changed something names the views it invalidated; refreshing them
         // here is what keeps the rest of the console consistent with what the agent just did.
         for (const key of invalidatedKeys(event)) {
@@ -204,10 +192,9 @@ export function useAgentRun(options: AgentRunOptions): AgentRunControls {
             void queryClient.invalidateQueries({ queryKey: ['management-identity-directory'] });
           }
         }
-        schedule();
       }
       if (controllerRef.current !== controller) return;
-      const settled = frameRef.current;
+      const settled = live.getState();
       if (settled.snapshot) optionsRef.current.onConversation(settled.snapshot);
       if (!settled.isAccepted && settled.errorCode && !recoveryID) {
         rejection = new RunRejectedError(settled.errorCode, message);
@@ -221,19 +208,14 @@ export function useAgentRun(options: AgentRunOptions): AgentRunControls {
       // records it; reporting it as a failure would contradict the reason they pressed it.
       if (!isAbortError(cause) && !controller.signal.aborted) {
         const code = failureCode(cause);
-        if (!frameRef.current.isAccepted && !recoveryID) rejection = new RunRejectedError(code, message);
+        if (!live.getState().isAccepted && !recoveryID) rejection = new RunRejectedError(code, message);
         else setErrorCode(code);
       }
     } finally {
-      if (publishTimerRef.current) {
-        clearTimeout(publishTimerRef.current);
-        publishTimerRef.current = undefined;
-      }
       if (controllerRef.current !== controller) return;
       controller.abort();
-      const settled = frameRef.current;
-      frameRef.current = EMPTY_FRAME;
-      setFrame(EMPTY_FRAME);
+      const settled = live.getState();
+      live.reset(EMPTY_FRAME);
       setIsResuming(false);
       setPendingMessage('');
       setPendingImages(NO_IMAGES);
@@ -246,7 +228,7 @@ export function useAgentRun(options: AgentRunOptions): AgentRunControls {
       if (!settled.snapshot) void queryClient.invalidateQueries({ queryKey: ['agent-session'] });
     }
     if (rejection) throw rejection;
-  }, [queryClient, schedule]);
+  }, [queryClient, live]);
 
   React.useEffect(() => {
     if (controllerRef.current || !options.conversation) return;
@@ -269,7 +251,7 @@ export function useAgentRun(options: AgentRunOptions): AgentRunControls {
     pendingMessage,
     pendingImages,
     isResuming,
-    frame,
+    live,
     errorCode,
     startedAtMS,
     replacedTurnID,

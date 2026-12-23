@@ -64,6 +64,14 @@ type Service struct {
 	ReadRouting                func(context.Context) (RoutingBoard, error)
 	ApplyRouting               func(context.Context, NormalizedRoutingPlan) (RoutingOutcome, error)
 	ReleaseSessionAffinity     func(context.Context, management.SessionAffinityReleaseSelector) (SessionAffinityReleaseOutcome, error)
+
+	// Consolidated server-side analytics hooks wired from internal/api so Agent and MCP reuse
+	// the console's exact rollup, trends, telemetry, quota forecast, balance, and live-routing engines.
+	ReadOverview         func(context.Context, OverviewInput) (OverviewOutput, error)
+	AnalyzeUsageAdvanced func(context.Context, UsageAnalyzeInput) (UsageAnalyzeOutput, error)
+	AnalyzeQuotaAdvanced func(context.Context, QuotaAnalyzeInput) (QuotaAnalyzeOutput, error)
+	ReadLiveRouting      func(context.Context) (LiveRoutingSnapshot, error)
+	ReadProviderBalances func(context.Context) ([]ProviderBalanceSummary, error)
 }
 type Empty struct{}
 type Done struct {
@@ -113,7 +121,19 @@ func read[I, O any](registry *capability.Registry, name, description string, han
 	return capability.Register(registry, Meta(name, description, "read", "low"), nil, func(ctx context.Context, input I, _, _ string) (O, error) { return handler(ctx, input) })
 }
 func (s *Service) Register(registry *capability.Registry) error {
-	registrations := []func(*capability.Registry) error{s.registerUsage, s.registerKeys, s.registerConfig, s.registerProviders, s.registerProviderMutations, s.registerOAuth, s.registerQuota, s.registerQuotaActions, s.registerSystem, s.registerPricing, s.registerDatabase, s.registerTimezone, s.registerTpsCalculation, s.registerQuotaAutoRefresh, s.registerWarmup, s.registerCustomIcons, s.registerModelSquare, s.registerRouting}
+	registrations := []func(*capability.Registry) error{
+		s.registerOverview,
+		s.registerUsageAnalytics,
+		s.registerQuotaAnalytics,
+		s.registerInventory,
+		s.registerRoutingCapabilities,
+		s.registerPricingCapabilities,
+		s.registerSettingsUpdate,
+		s.registerCredentialsMutate,
+		s.registerHumanHandoffs,
+		s.registerResourceDelete,
+		s.registerDatabase,
+	}
 	for _, register := range registrations {
 		if err := register(registry); err != nil {
 			return err

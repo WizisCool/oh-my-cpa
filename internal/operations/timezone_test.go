@@ -3,12 +3,13 @@ package operations
 import (
 	"context"
 	"encoding/json"
-	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
-	appcrypto "github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
-	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
+	appcrypto "github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
 func TestTimezoneCapabilitiesUseValidatedPreference(t *testing.T) {
@@ -21,7 +22,11 @@ func TestTimezoneCapabilitiesUseValidatedPreference(t *testing.T) {
 	defer database.Close()
 	repo := repository.New(database)
 	registry := capability.NewRegistry()
-	if err := (&Service{Repo: repo}).registerTimezone(registry); err != nil {
+	svc := &Service{Repo: repo}
+	if err := svc.registerOverview(registry); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.registerSettingsUpdate(registry); err != nil {
 		t.Fatal(err)
 	}
 	cipher, err := appcrypto.New(strings.Repeat("t", 32))
@@ -31,16 +36,16 @@ func TestTimezoneCapabilitiesUseValidatedPreference(t *testing.T) {
 	executor := &capability.Executor{Registry: registry, Store: repository.AgentStore{Repo: repo, Cipher: cipher}}
 	for _, adapter := range []string{"agent", "mcp"} {
 		principal := capability.Principal{ID: "administrator", Adapter: adapter, IsAdmin: true}
-		result, err := executor.Invoke(ctx, principal, "timezone_set", json.RawMessage(`{"timezone":"Asia/Kathmandu"}`), "")
+		result, err := executor.Invoke(ctx, principal, "omc_settings_update", json.RawMessage(`{"setting":"timezone","timezone":"Asia/Kathmandu"}`), "")
 		if err != nil || result.Status != "success" {
 			t.Fatalf("%+v %v", result, err)
 		}
-		result, err = executor.Invoke(ctx, principal, "timezone_get", json.RawMessage(`{}`), "")
-		var info repository.TimezoneInfo
-		if err != nil || result.Status != "success" || json.Unmarshal(result.Data, &info) != nil || info.EffectiveTimezone != "Asia/Kathmandu" {
+		result, err = executor.Invoke(ctx, principal, "omc_overview", json.RawMessage(`{"sections":["settings"]}`), "")
+		var ov OverviewOutput
+		if err != nil || result.Status != "success" || json.Unmarshal(result.Data, &ov) != nil || ov.Settings == nil || ov.Settings.Timezone.EffectiveTimezone != "Asia/Kathmandu" {
 			t.Fatalf("%+v %v", result, err)
 		}
-		result, err = executor.Invoke(ctx, principal, "timezone_set", json.RawMessage(`{"timezone":"Invalid/Zone"}`), "")
+		result, err = executor.Invoke(ctx, principal, "omc_settings_update", json.RawMessage(`{"setting":"timezone","timezone":"Invalid/Zone"}`), "")
 		if err != nil || result.Status != "error" || result.Code != "invalid_timezone" {
 			t.Fatalf("%+v %v", result, err)
 		}
