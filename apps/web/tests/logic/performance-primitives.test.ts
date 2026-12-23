@@ -503,6 +503,7 @@ test('route registry resolves exact and prefix routes, respects intent cooldown,
 
   assert.equal(registry.resolve('/plugin-pages/demo/0')?.path, '/plugin-pages/');
   assert.equal(registry.resolve('/')?.path, '/dashboard');
+  assert.equal(registry.resolve('/insights/?range=7d')?.path, '/insights');
 
   const queryClient = new QueryClient();
   registry.warmIntent('/insights?metric=tokens', { queryClient, pathname: '/insights', timeZone: 'UTC' });

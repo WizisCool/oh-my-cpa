@@ -573,7 +573,7 @@ export const ROUTE_DESCRIPTORS: readonly RouteDescriptor[] = [
   { path: '/agent', priority: 'normal', loadingBody: 'workspace', isTitledByShell: true, preloadChunk: loadAgentPage },
   { path: '/plugins/store', priority: 'normal', loadingBody: 'plugins-store', preloadChunk: loadPluginsPage },
   { path: '/plugins/settings', priority: 'normal', loadingBody: 'plugins-settings', preloadChunk: loadPluginsPage },
-  { path: '/plugin-pages/', matchPrefix: true, priority: 'normal', loadingBody: 'frame', isTitledByShell: true, preloadChunk: loadPluginPageHost },
+  { path: '/plugin-pages/', matchPrefix: true, priority: 'normal', loadingBody: 'frame', preloadChunk: loadPluginPageHost },
   { path: '/authorize/', matchPrefix: true, priority: 'normal', loadingBody: 'authorize', preloadChunk: loadAuthorizePage },
 ];
 

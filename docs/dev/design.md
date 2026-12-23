@@ -86,9 +86,9 @@ horizontally when moving between routes. Its inline padding subtracts the ghost 
 from `--page-gutter`, so on standard desktop screens where the frame fills the panel the toggle's
 glyph still stands over the page title's first letter.
 
-A page is named once. Its own heading names it, so the bar prints no path above it; a page that shows
-no heading (the Agent, a plugin's page) declares `isTitledByShell` in the route registry and the bar
-names it instead. Under 900px the sidebar is a sheet and a heading scrolls away, so there the bar
+A page is named once. Its own heading names it (a plugin's page has its name in its own bar), so the
+top bar prints no path above it; a page that shows no name (the Agent) declares `isTitledByShell` in
+the route registry and the top bar names it instead. Under 900px the sidebar is a sheet and a heading scrolls away, so there the bar
 always carries the name.
 
 The sidebar opens with the wordmark on the top bar's own line, then the global search, which stays put

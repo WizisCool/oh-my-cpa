@@ -787,7 +787,9 @@ describe('search across the shell breakpoints', () => {
       act(() => { window.dispatchEvent(new Event('resize')); });
 
       expect(screen.getByTestId('command-open').closest('.app-header')).toBeTruthy();
-      expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Search and commands' }).value).toBe('quota');
+      const kept = screen.getByRole<HTMLInputElement>('combobox', { name: 'Search and commands' });
+      expect(kept.value).toBe('quota');
+      expect(document.activeElement).toBe(kept);
     } finally {
       restoreViewport();
     }

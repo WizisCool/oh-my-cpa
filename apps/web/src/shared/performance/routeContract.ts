@@ -76,8 +76,9 @@ export interface RouteRegistry {
 }
 
 function normalizePathname(raw: string): string {
-  const withoutQuery = raw.split('?')[0]?.split('#')[0] ?? '/';
-  if (!withoutQuery || withoutQuery === '/') return '/dashboard';
+  // The router serves `/agent/` as `/agent`, so the registry has to know it by the same name.
+  const withoutQuery = (raw.split('?')[0]?.split('#')[0] ?? '').replace(/\/+$/, '');
+  if (!withoutQuery) return '/dashboard';
   return withoutQuery.startsWith('/') ? withoutQuery : `/${withoutQuery}`;
 }
 
