@@ -569,19 +569,59 @@ func ensureVaryCookie(header http.Header) {
 	header.Add("Vary", "Cookie")
 }
 
+// ifNoneMatchMatches evaluates RFC 9110 §13.1.2 weak comparison for If-None-Match.
+// Commas inside quoted entity-tags (e.g. `"a,*,b"`) are preserved as part of one tag,
+// and `*` matches only when it is the sole trimmed field value.
 func ifNoneMatchMatches(header http.Header, etag string) bool {
 	if etag == "" {
 		return false
 	}
 	for _, line := range header.Values("If-None-Match") {
-		for _, candidate := range strings.Split(line, ",") {
+		trimmedLine := strings.TrimSpace(line)
+		if trimmedLine == "*" {
+			return true
+		}
+		for _, candidate := range splitEntityTagList(line) {
 			trimmed := strings.TrimSpace(candidate)
-			if trimmed == "*" || trimmed == etag || strings.TrimPrefix(trimmed, "W/") == etag {
+			if trimmed == "" {
+				continue
+			}
+			if trimmed == etag || strings.TrimPrefix(trimmed, "W/") == etag {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func splitEntityTagList(headerValue string) []string {
+	var tags []string
+	inQuotes := false
+	escaped := false
+	start := 0
+	for i := 0; i < len(headerValue); i++ {
+		ch := headerValue[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if inQuotes {
+			if ch == '\\' {
+				escaped = true
+			} else if ch == '"' {
+				inQuotes = false
+			}
+			continue
+		}
+		if ch == '"' {
+			inQuotes = true
+		} else if ch == ',' {
+			tags = append(tags, headerValue[start:i])
+			start = i + 1
+		}
+	}
+	tags = append(tags, headerValue[start:])
+	return tags
 }
 
 // writeAnalyticsResponse serializes value (or writes pre-serialized bytes) with

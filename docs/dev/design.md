@@ -391,7 +391,7 @@ bottom sheet. A drawer shows or edits one record beside the page; on a desktop i
 leading edge drags to resize it and a click restores the opening width. Its opening width
 is one of three steps by role: `narrow` for a short form or filter, `medium` for a record's
 detail, `wide` for an editor, a log or long text. `narrow` is also the floor a drag can reach. The width is a
-server preference per `widthKey`, so panels that show the same kind of thing share one.
+browser-local preference (`localStorage`, adopting any legacy SQLite value once) per `widthKey`, so panels that show the same kind of thing share one within the browser.
 A drawer opened from a list pages through it (`AppDrawer`'s `pager`, built by `recordPager`), in the
 order on screen, keeps the tab in hand, asks about an unsaved draft first, and returns focus to the
 record it ended on (`record`, the key its row carries). The drawer's head is the record itself: its mark, name, verdict and what tells it

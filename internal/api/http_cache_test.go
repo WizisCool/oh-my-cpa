@@ -23,7 +23,11 @@ func TestTieredPrivateHTTPCachingAndSecretBoundaries(t *testing.T) {
 		writer.Header().Set("Content-Type", "application/json")
 		switch request.URL.Path {
 		case "/v8/management/config":
-			_, _ = writer.Write([]byte(`{"access":{"api-keys":["sk-caller-secret-001"]},"api-keys":{"codex":[{"name":"codex-a","keys":[{"api-key":"sk-provider-secret-001"}]}]}}`))
+			writer.Header().Set("ETag", `"cfg-v1"`)
+			_, _ = writer.Write([]byte(`{"access":{"api-keys":["sk-caller-secret-001"]},"api-keys":{"codex":[{"name":"codex-a","base-url":"https://user:pass@api.example.com/v1?api_key=secret-qs","headers":{"Authorization":"Bearer hdr-secret-001"},"keys":[{"api-key":"sk-provider-secret-001"}]}],"claude":[],"gemini":[],"vertex":[],"aistudio":[],"iflow":[],"openai-compatibility":[]}}`))
+		case "/v8/management/config/api-keys/codex":
+			writer.Header().Set("ETag", `"codex-v1"`)
+			_, _ = writer.Write([]byte(`[{"name":"codex-a","base-url":"https://user:pass@api.example.com/v1?api_key=secret-qs","headers":{"Authorization":"Bearer hdr-secret-001"},"keys":[{"api-key":"sk-provider-secret-001"}]}]`))
 		case "/v8/management/credentials":
 			_, _ = writer.Write([]byte(`{"files":[{"id":"auth-1","auth_index":"a1","type":"codex","provider":"codex","status":"ok","account_type":"oauth"}]}`))
 		case "/v8/management/observability/usage/api-keys":
@@ -31,6 +35,11 @@ func TestTieredPrivateHTTPCachingAndSecretBoundaries(t *testing.T) {
 		case "/v8/management/plugins":
 			_, _ = writer.Write([]byte(`{"plugins_enabled":true,"plugins":[]}`))
 		default:
+			if strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/") {
+				writer.Header().Set("ETag", `"fam-v1"`)
+				_, _ = writer.Write([]byte(`[]`))
+				return
+			}
 			writer.WriteHeader(http.StatusNotFound)
 		}
 	}))
@@ -109,7 +118,8 @@ func TestTieredPrivateHTTPCachingAndSecretBoundaries(t *testing.T) {
 				t.Fatalf("GET %s ETag = %q, want quoted strong ETag", path, etagA)
 			}
 
-			// Same session with matching ETag receives 304 Not Modified with empty body.
+			// Same session with matching ETag receives 304 Not Modified with empty body
+			// and preserves Vary: Cookie and Vary: Accept-Encoding (RFC 9110 §15.4.5).
 			req304, _ := http.NewRequest(http.MethodGet, server.URL+path, nil)
 			req304.Header.Set("If-None-Match", etagA)
 			resp304, err := clientA.Do(req304)
@@ -120,6 +130,22 @@ func TestTieredPrivateHTTPCachingAndSecretBoundaries(t *testing.T) {
 			resp304.Body.Close()
 			if resp304.StatusCode != http.StatusNotModified || len(body304) != 0 {
 				t.Fatalf("GET %s revalidation = %d len=%d, want 304 empty body", path, resp304.StatusCode, len(body304))
+			}
+			vary304 := strings.ToLower(strings.Join(resp304.Header.Values("Vary"), ","))
+			if !strings.Contains(vary304, "cookie") || !strings.Contains(vary304, "accept-encoding") {
+				t.Fatalf("GET %s 304 Vary = %v, want Cookie and Accept-Encoding", path, resp304.Header.Values("Vary"))
+			}
+
+			// Quoted ETag containing commas and `*` must NOT match as a wildcard.
+			reqQuotedComma, _ := http.NewRequest(http.MethodGet, server.URL+path, nil)
+			reqQuotedComma.Header.Set("If-None-Match", `"a,*,b"`)
+			respQuotedComma, err := clientA.Do(reqQuotedComma)
+			if err != nil {
+				t.Fatal(err)
+			}
+			respQuotedComma.Body.Close()
+			if respQuotedComma.StatusCode != http.StatusOK {
+				t.Fatalf("GET %s quoted-comma If-None-Match returned %d, want 200", path, respQuotedComma.StatusCode)
 			}
 
 			// Weakened proxy ETag (`W/"..."`) also matches for reverse-proxy compatibility.
@@ -169,6 +195,36 @@ func TestTieredPrivateHTTPCachingAndSecretBoundaries(t *testing.T) {
 	respAfterMut.Body.Close()
 	if respAfterMut.StatusCode != http.StatusOK || !strings.Contains(string(afterBody), `"full"`) || respAfterMut.Header.Get("ETag") == prefETag1 {
 		t.Fatalf("preference after mutation = %d ETag=%q (old %q) body=%s", respAfterMut.StatusCode, respAfterMut.Header.Get("ETag"), prefETag1, afterBody)
+	}
+
+	// Ordinary sanitized provider responses must strip custom headers and URL credentials before caching.
+	provResp, provBody := getJSON(t, clientA, server.URL+"/omc/api/v1/management/providers")
+	if provResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET providers = %d %s", provResp.StatusCode, provBody)
+	}
+	for _, secret := range []string{"sk-provider-secret-001", "hdr-secret-001", "user:pass", "secret-qs"} {
+		if strings.Contains(string(provBody), secret) {
+			t.Fatalf("sanitized provider response leaked %q: %s", secret, provBody)
+		}
+	}
+
+	// Playground transcripts/presets must stay strictly no-store on both single-key reads
+	// and unfiltered list reads when present, while filtered core reads stay cacheable.
+	putPGResp, putPGBody := doJSON(t, clientA, http.MethodPut, server.URL+"/omc/api/v1/preferences/playground_session", `{"turns":[{"id":"t1"}]}`)
+	if putPGResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT playground_session = %d %s", putPGResp.StatusCode, putPGBody)
+	}
+	pgKeyResp, _ := getJSON(t, clientA, server.URL+"/omc/api/v1/preferences/playground_session")
+	if pgKeyResp.Header.Get("Cache-Control") != "no-store" || pgKeyResp.Header.Get("ETag") != "" {
+		t.Fatalf("GET playground_session must stay no-store, got CC=%q ETag=%q", pgKeyResp.Header.Get("Cache-Control"), pgKeyResp.Header.Get("ETag"))
+	}
+	pgListResp, _ := getJSON(t, clientA, server.URL+"/omc/api/v1/preferences")
+	if pgListResp.Header.Get("Cache-Control") != "no-store" || pgListResp.Header.Get("ETag") != "" {
+		t.Fatalf("unfiltered GET preferences carrying playground_session must stay no-store, got CC=%q ETag=%q", pgListResp.Header.Get("Cache-Control"), pgListResp.Header.Get("ETag"))
+	}
+	coreListResp, _ := getJSON(t, clientA, server.URL+"/omc/api/v1/preferences?exclude=playground_session,playground_presets")
+	if coreListResp.Header.Get("Cache-Control") != "private, no-cache" || coreListResp.Header.Get("ETag") == "" {
+		t.Fatalf("core GET preferences excluding playground keys must be cacheable, got CC=%q ETag=%q", coreListResp.Header.Get("Cache-Control"), coreListResp.Header.Get("ETag"))
 	}
 
 	// Tier 0: Secret-bearing and auth endpoints must stay strictly Cache-Control: no-store without ETag.

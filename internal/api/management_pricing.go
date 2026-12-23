@@ -509,6 +509,7 @@ func (h *Handler) listPricing(writer http.ResponseWriter, request *http.Request)
 			Suggestions: projectPricingUpstreamModels(suggestions),
 		})
 	}
+	degraded := suggestFailed
 	// Sync bookkeeping is auxiliary. Pricing the recorded traffic must not depend
 	// on it, so a state read that still fails degrades to "unknown" with the
 	// reason shown as last_error instead of blanking the whole page.
@@ -517,10 +518,13 @@ func (h *Handler) listPricing(writer http.ResponseWriter, request *http.Request)
 		slog.Warn("pricing sync state unavailable", "error", err)
 		state = pricing.SyncState{Source: pricing.SourceOpenRouter, LastError: err.Error()}
 		known = false
+		degraded = true
 	}
 	upstreamCount := 0
 	if catalog, err := h.pricing.StoredCatalog(ctx); err == nil {
 		upstreamCount = len(catalog)
+	} else {
+		degraded = true
 	}
 	providers := []pricingProviderDTO{}
 	if h.repo != nil {
@@ -592,7 +596,7 @@ func (h *Handler) listPricing(writer http.ResponseWriter, request *http.Request)
 			response.ChannelModels = prices
 		}
 	}
-	if len(partial) > 0 {
+	if len(partial) > 0 || degraded {
 		writeJSON(writer, http.StatusOK, response)
 		return
 	}

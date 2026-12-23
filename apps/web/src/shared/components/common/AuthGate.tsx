@@ -276,6 +276,9 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     try {
       await api.login(values.password, isKeptSignedIn);
       forgetGatewayCredential();
+      // Rotate out any prior session epoch before arming the freshly signed-in session
+      // so leftover snapshots from an interrupted previous sign-out can never hydrate.
+      await clearPersistedQueryCache();
       await queryClient.invalidateQueries();
       writeAuthShellHint(true);
       setPassword('');

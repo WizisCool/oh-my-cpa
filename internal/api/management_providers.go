@@ -442,9 +442,10 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 	var items []ProviderItemDTO
 	var version uint64
 	var layoutRev uint64
+	var isComplete bool
 	for attempt := 0; attempt < 3; attempt++ {
 		revBefore := h.loadProviderLayoutRevision(request.Context())
-		items, version = h.readProviderItemsWithVersion(request.Context(), client)
+		items, version, isComplete = h.readProviderItemsCore(request.Context(), client)
 		if isConnection {
 			items = h.groupProviderConnections(items, includeKeys)
 		} else {
@@ -461,11 +462,15 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 
 	if !includeKeys {
 		// The sanitized projection keeps the configured/absent signal but
-		// strips plaintext key material and its per-entry detail.
+		// strips plaintext key material, custom request headers (which may carry
+		// authorization tokens), and URL userinfo/query credentials across both
+		// flat and grouped connection responses.
 		for index := range items {
 			items[index].APIKey = ""
 			items[index].KeyEntries = nil
 			items[index].BalanceKeyMask = ""
+			items[index].Headers = nil
+			items[index].BaseURL = security.PublicURL(items[index].BaseURL)
 		}
 	} else {
 		// The reveal is the audit boundary: a masked response carries no credential,
@@ -485,8 +490,9 @@ func (h *Handler) listManagementProviders(writer http.ResponseWriter, request *h
 		Total:     len(items),
 		Version:   version,
 	}
-	// Revealed plaintext provider keys remain strictly no-store; sanitized lists support private ETag revalidation.
-	if includeKeys {
+	// Revealed plaintext provider keys and incomplete/degraded provider reads remain strictly
+	// no-store; complete sanitized lists support private ETag revalidation.
+	if includeKeys || !isComplete {
 		writeJSON(writer, http.StatusOK, responseDTO)
 		return
 	}

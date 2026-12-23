@@ -196,6 +196,21 @@ func TestInstallableAppSurfaceServesEveryMountPath(t *testing.T) {
 				t.Fatalf("manifest 304 check = %d len=%d, want 304 empty body", revalidateResp.StatusCode, len(revalidateBody))
 			}
 
+			// Quoted ETag containing commas and `*` must never be split into a wildcard match.
+			quotedCommaReq, err := http.NewRequest(http.MethodGet, server.URL+manifestURL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			quotedCommaReq.Header.Set("If-None-Match", `"a,*,b"`)
+			quotedCommaResp, err := http.DefaultClient.Do(quotedCommaReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			quotedCommaResp.Body.Close()
+			if quotedCommaResp.StatusCode != http.StatusOK {
+				t.Fatalf("manifest quoted-comma If-None-Match = %d, want 200", quotedCommaResp.StatusCode)
+			}
+
 			head, err := http.Head(server.URL + manifestURL)
 			if err != nil {
 				t.Fatal(err)

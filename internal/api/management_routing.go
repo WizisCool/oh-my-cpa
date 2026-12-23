@@ -413,7 +413,12 @@ func (h *Handler) getRouting(writer http.ResponseWriter, request *http.Request) 
 		writeCPAFacadeError(writer, err)
 		return
 	}
-	h.writePrivateCachedJSON(writer, request, "management-routing", projectRoutingBoard(board))
+	dto := projectRoutingBoard(board)
+	if len(board.Partial) > 0 {
+		writeJSON(writer, http.StatusOK, dto)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "management-routing", dto)
 }
 
 // managementRoutingBodyLimit bounds one routing rearrangement plan.
@@ -889,6 +894,10 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 	}
 	if err != nil {
 		writeCPAFacadeError(writer, err)
+		return
+	}
+	if len(result.Unknown) > 0 {
+		writeJSON(writer, http.StatusOK, result)
 		return
 	}
 	h.writePrivateCachedJSON(writer, request, "management-routing-models", result)

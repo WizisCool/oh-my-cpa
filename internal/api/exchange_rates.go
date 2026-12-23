@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/exchangerate"
@@ -74,7 +75,12 @@ func (h *Handler) listExchangeRates(writer http.ResponseWriter, request *http.Re
 		writeInternalError(writer, err)
 		return
 	}
-	h.writePrivateCachedJSON(writer, request, "exchange-rates", projectExchangeRates(snapshot))
+	dto := projectExchangeRates(snapshot)
+	if strings.TrimSpace(snapshot.LastError) != "" {
+		writeJSON(writer, http.StatusOK, dto)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "exchange-rates", dto)
 }
 
 // @Summary Refresh display currency exchange rates

@@ -588,11 +588,18 @@ type SystemUpdatesDTO struct {
 func (h *Handler) getSystemUpdates(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 	ctx := request.Context()
-	h.writePrivateCachedJSON(writer, request, "system-updates", SystemUpdatesDTO{
+	omcDTO, omcOK := h.productVersionDTOWithStatus(ctx, release.ProductOMC, h.omcVersion())
+	cpaDTO, cpaOK := h.productVersionDTOWithStatus(ctx, release.ProductCPA, h.observedCPAVersion(ctx))
+	dto := SystemUpdatesDTO{
 		PluginUpdateAvailable: h.pluginIdentities.hasPendingUpdates(),
-		OMCVersion:            h.productVersionDTO(ctx, release.ProductOMC, h.omcVersion()),
-		CPAVersion:            h.productVersionDTO(ctx, release.ProductCPA, h.observedCPAVersion(ctx)),
-	})
+		OMCVersion:            omcDTO,
+		CPAVersion:            cpaDTO,
+	}
+	if !omcOK || !cpaOK {
+		writeJSON(writer, http.StatusOK, dto)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "system-updates", dto)
 }
 
 // getSystemReleases serves one product's merged change log.
@@ -896,8 +903,38 @@ func (h *Handler) observedCPAVersion(ctx context.Context) string {
 	return safeVersionHeader(snap.meta.Header)
 }
 
+// peekObservedCPAVersion reads the gateway version strictly from an already-warm
+// auth-files read cache without issuing any upstream CPA network request, suitable
+// for non-blocking HTML bootstrap assembly.
+func (h *Handler) peekObservedCPAVersion(ctx context.Context) string {
+	if h == nil || h.repo == nil || h.readCaches == nil {
+		return "unknown"
+	}
+	instance, err := h.repo.GetInstance(ctx, defaultInstanceID())
+	if err != nil {
+		return "unknown"
+	}
+	client, err := h.clientForInstance(ctx, instance)
+	if err != nil || client == nil {
+		return "unknown"
+	}
+	key := h.readCacheStateKey(h.readCaches.authFilesGen.Load(), client.AuthFilesCacheGen()) + "|" + client.CacheScope()
+	if snap, ok := h.readCaches.authFiles.Peek(key); ok {
+		return safeVersionHeader(snap.meta.Header)
+	}
+	return "unknown"
+}
+
 // productVersionDTO assembles one product's card.
 func (h *Handler) productVersionDTO(ctx context.Context, product, runningVersion string) SystemProductVersionDTO {
+	dto, _ := h.productVersionDTOWithStatus(ctx, product, runningVersion)
+	return dto
+}
+
+// productVersionDTOWithStatus assembles one product's card and returns ok=false
+// only when reading release status from local storage fails (an ordinary stored
+// failed-check outcome still returns ok=true so healthy reads stay cacheable).
+func (h *Handler) productVersionDTOWithStatus(ctx context.Context, product, runningVersion string) (SystemProductVersionDTO, bool) {
 	dto := SystemProductVersionDTO{
 		Product:        product,
 		RunningVersion: runningVersion,
@@ -907,11 +944,11 @@ func (h *Handler) productVersionDTO(ctx context.Context, product, runningVersion
 		RangeComplete:  true,
 	}
 	if h.release == nil {
-		return dto
+		return dto, true
 	}
 	status, err := h.release.Status(ctx, product, runningVersion)
 	if err != nil {
-		return dto
+		return dto, false
 	}
 	dto.LatestVersion = status.LatestVersion
 	dto.State = status.Comparison.State
@@ -925,7 +962,7 @@ func (h *Handler) productVersionDTO(ctx context.Context, product, runningVersion
 	dto.MergeCount = status.MergeCount
 	dto.RangeComplete = status.RangeComplete
 	dto.NotesAvailable = status.NotesAvailable
-	return dto
+	return dto, true
 }
 
 func (h *Handler) releaseProduct(product string) (release.Product, bool) {

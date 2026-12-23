@@ -179,8 +179,9 @@ func (h *Handler) listClientAPIKeys(writer http.ResponseWriter, request *http.Re
 		Total:   len(items),
 		Version: version,
 	}
-	// Revealed plaintext caller keys remain strictly no-store; masked key lists support private ETag revalidation.
-	if includeKeys {
+	// Revealed plaintext caller keys and degraded alias-lookup fallbacks remain strictly
+	// no-store; healthy masked key lists support private ETag revalidation.
+	if includeKeys || aliasErr != nil {
 		writeJSON(writer, http.StatusOK, responseDTO)
 		return
 	}

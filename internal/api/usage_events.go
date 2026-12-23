@@ -977,8 +977,13 @@ func (h *Handler) listUsageFacets(writer http.ResponseWriter, request *http.Requ
 		h.writeUsageQueryError(writer, err)
 		return
 	}
-	h.attachFacetAliases(request, &facets)
-	h.writePrivateCachedJSON(writer, request, "usage-facets", UsageFacetsResponseDTO{Window: window, Facets: facets})
+	aliasesOK := h.attachFacetAliases(request, &facets)
+	dto := UsageFacetsResponseDTO{Window: window, Facets: facets}
+	if !aliasesOK {
+		writeJSON(writer, http.StatusOK, dto)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "usage-facets", dto)
 }
 
 // attachFacetAliases labels the caller-key facet options with their names.
@@ -987,9 +992,9 @@ func (h *Handler) listUsageFacets(writer http.ResponseWriter, request *http.Requ
 // identities the operator never chose while the rows they filter now show names.
 // One batched lookup covers every option, and the label is best effort: a failure
 // leaves the mask in place rather than failing the dropdown.
-func (h *Handler) attachFacetAliases(request *http.Request, facets *repository.UsageFacets) {
+func (h *Handler) attachFacetAliases(request *http.Request, facets *repository.UsageFacets) bool {
 	if h.repo == nil || facets == nil || len(facets.APIGroupKey) == 0 {
-		return
+		return true
 	}
 	fingerprints := make([]string, 0, len(facets.APIGroupKey))
 	for _, option := range facets.APIGroupKey {
@@ -1002,13 +1007,14 @@ func (h *Handler) attachFacetAliases(request *http.Request, facets *repository.U
 		if h.logger != nil {
 			h.logger.Warn("client key alias resolution for facets failed", "error", err.Error())
 		}
-		return
+		return false
 	}
 	for index := range facets.APIGroupKey {
 		if alias, ok := aliases[facets.APIGroupKey[index].Value]; ok {
 			facets.APIGroupKey[index].Alias = alias
 		}
 	}
+	return true
 }
 
 // writeUsageQueryError turns a missing-schema state into something the UI can

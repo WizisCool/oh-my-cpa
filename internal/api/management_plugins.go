@@ -188,14 +188,6 @@ func (h *Handler) loadPluginsSnapshotWithClient(ctx context.Context, client *man
 	return loader(ctx)
 }
 
-func (h *Handler) loadPluginsSnapshot(ctx context.Context) (PluginListResponseDTO, error) {
-	client, err := h.capabilityClient(ctx)
-	if err != nil {
-		return PluginListResponseDTO{}, err
-	}
-	return h.loadPluginsSnapshotWithClient(ctx, client)
-}
-
 func (h *Handler) listPlugins(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 	client, ok := h.managementClientOrError(writer, request)

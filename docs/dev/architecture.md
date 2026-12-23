@@ -304,7 +304,7 @@ are peeked strictly from already-warm `readCaches` with zero upstream network bl
 per-route `<link rel="modulepreload">` hints from `dist/assets/boot-manifest.json`; plaintext
 keys, OAuth tokens, and credential editors never enter bootstrap payloads, read caches, the
 browser's default-deny allowlist SWR persistence layer (`apps/web/src/shared/api/queryPersistence.ts`,
-namespaced by `(basePath, version)` and wiped on sign-out or `401`), or the
+namespaced by `(basePath, version)` and bound to a cross-tab session epoch revoked on sign-out or `401`), or the
 `content-visibility: hidden` route slot pool (`HOT_ACTIVITY_ROUTES`), which freezes
 React Router's `UNSAFE_DataRouterStateContext`, `UNSAFE_LocationContext`, and
 `UNSAFE_RouteContext` on inactive slots so hidden views perform zero re-renders during

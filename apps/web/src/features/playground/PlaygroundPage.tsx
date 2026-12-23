@@ -109,12 +109,12 @@ export const PlaygroundPage: React.FC = () => {
   const sessionPref = useKeyedPreference<PlaygroundSession>(PLAYGROUND_SESSION_PREFERENCE, DEFAULT_PLAYGROUND_SESSION, parsePlaygroundSession);
   const presetsPref = useKeyedPreference<PlaygroundPreset[]>(PLAYGROUND_PRESETS_PREFERENCE, DEFAULT_PLAYGROUND_PRESETS, parsePlaygroundPresets);
   const [target, setTarget] = React.useState<PlaygroundTarget>(() => (
-    sessionPref.ready && sessionPref.value.endpoint
+    sessionPref.loaded && sessionPref.value.endpoint
       ? { ...NO_TARGET, endpoint: sessionPref.value.endpoint }
       : NO_TARGET
   ));
   const [parameters, setParameters] = React.useState<PlaygroundParameters>(() => (
-    sessionPref.ready ? parametersFromSession(sessionPref.value) : DEFAULT_PLAYGROUND_PARAMETERS
+    sessionPref.loaded ? parametersFromSession(sessionPref.value) : DEFAULT_PLAYGROUND_PARAMETERS
   ));
   const [loadedPreset, setLoadedPreset] = React.useState<string | undefined>(undefined);
   const [selectedID, setSelectedID] = React.useState('');
@@ -189,7 +189,7 @@ export const PlaygroundPage: React.FC = () => {
   const [hydration, setHydration] = React.useState({ session: false, key: false, model: false });
 
   React.useEffect(() => {
-    if (!sessionPref.ready || hydration.session) return;
+    if (!sessionPref.loaded || hydration.session) return;
     const stored = sessionPref.value;
     storedRef.current = stored;
     setParameters(parametersFromSession(stored));
@@ -310,15 +310,17 @@ export const PlaygroundPage: React.FC = () => {
     setParameters(current => parametersFromPreset(preset, current));
   }, [presets]);
   const savePreset = React.useCallback((name: string) => {
+    if (!presetsPref.loaded) return;
     const preset = presetFromParameters(name, parameters);
     if (!preset.name) return;
     void persistPresets(withPreset(presets, preset));
     setLoadedPreset(preset.name);
-  }, [parameters, persistPresets, presets]);
+  }, [parameters, persistPresets, presets, presetsPref.loaded]);
   const deletePreset = React.useCallback((name: string) => {
+    if (!presetsPref.loaded) return;
     void persistPresets(withoutPreset(presets, name));
     setLoadedPreset('');
-  }, [persistPresets, presets]);
+  }, [persistPresets, presets, presetsPref.loaded]);
 
   // ── actions ────────────────────────────────────────────────────────────────
 
@@ -503,6 +505,8 @@ export const PlaygroundPage: React.FC = () => {
 
   const notices = (
     <>
+      {sessionPref.error ? <LoadFailure title={t(playgroundErrorKey(failureCode(sessionPref.error)))} onRetry={sessionPref.retry} /> : null}
+      {presetsPref.error ? <LoadFailure title={t(playgroundErrorKey(failureCode(presetsPref.error)))} onRetry={presetsPref.retry} /> : null}
       {keys.isError && <LoadFailure title={t(playgroundErrorKey(failureCode(keys.error)))} onRetry={() => void keys.refetch()} />}
       {keys.isSuccess && keys.data.length === 0 && (
         <Notice tone="info" title={t('pg.no_keys')} action={<Link to="/api-keys">{t('pg.manage_keys')}</Link>} />
@@ -603,6 +607,7 @@ export const PlaygroundPage: React.FC = () => {
                     presets={presets}
                     presetName={presetName}
                     arePresetsReadOnly={isDemo}
+                    arePresetsDisabled={!presetsPref.loaded}
                     onChange={onParametersChange}
                     onLoadPreset={loadPreset}
                     onSavePreset={savePreset}
@@ -653,7 +658,7 @@ export const PlaygroundPage: React.FC = () => {
               endpoint={target.endpoint}
               reasoningEffort={parameters.reasoningEffort}
               isRunning={isRunning}
-              isPending={!isHydrated && !keys.isError && !models.isError}
+              isPending={!isHydrated && !keys.isError && !models.isError && !sessionPref.error}
               blockedReason={blockedReason}
               keys={keys.data ?? NO_KEYS}
               models={models.data?.models ?? NO_MODELS}

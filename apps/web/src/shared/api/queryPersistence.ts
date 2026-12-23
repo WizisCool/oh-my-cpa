@@ -10,22 +10,25 @@ import { QUERY_KEYS } from './queryKeys';
  * plus asynchronous IndexedDB snapshot store).
  *
  * Security boundary (default-deny):
- *   - ONLY explicitly allowlisted, strictly secret-free, handwritten-DTO query keys may
- *     enter browser storage.
+ *   - ONLY explicitly allowlisted, strictly secret-free, complete handwritten-DTO query
+ *     keys may enter browser storage.
  *   - Plaintext API keys (`['management-providers', true]`, `['management-client-keys', 'with-keys']`),
  *     raw config YAML (`['management-config-source']`), config backups, CPA credentials,
- *     Agent/Playground conversations, and audit/log tails are NEVER persisted.
- *   - All entries are namespaced by `(basePath, appVersion)`, bounded in age and count,
- *     and wiped immediately on logout or 401/unauthenticated transitions.
+ *     Agent/Playground conversations, degraded/incomplete catalog responses, and audit/log
+ *     tails are NEVER persisted.
+ *   - All entries are bound to `(basePath, appVersion, sessionEpoch)`, bounded in age and
+ *     count, and invalidated across all tabs via `SWR_SESSION_EPOCH_KEY` on sign-out or 401.
  */
 
 export const SWR_SHELL_STORAGE_KEY = 'omc:swr-shell:v1';
+export const SWR_SESSION_EPOCH_KEY = 'omc:swr-epoch:v1';
 export const SWR_IDB_DATABASE_NAME = 'omc-swr-cache-v1';
 export const SWR_IDB_STORE_NAME = 'queries';
 export const MAX_PERSISTED_QUERY_AGE_MS = 30 * 60_000;
 export const MAX_PERSISTED_IDB_ENTRIES = 48;
 export const MAX_PERSISTED_ENTRY_BYTES = 2 * 1024 * 1024;
 const PERSIST_DEBOUNCE_MS = 300;
+const CLEAR_IDB_TIMEOUT_MS = 500;
 const UNLOADED_PREFERENCES_TIMESTAMP = 1;
 
 /** Small shell-critical queries mirrored synchronously in localStorage for 0ms cold paint. */
@@ -70,9 +73,15 @@ const IDB_PARAMETERIZED_STRING_ROOTS: ReadonlySet<string> = new Set([
   'usage-facets',
 ]);
 
+const EXCLUDED_SHELL_PREFERENCE_KEYS: ReadonlySet<string> = new Set([
+  'playground_session',
+  'playground_presets',
+]);
+
 export interface PersistedQueryEntry {
   readonly id: string;
   readonly namespace: string;
+  readonly sessionEpoch: string;
   readonly queryKey: QueryKey;
   readonly data: unknown;
   readonly updatedAt: number;
@@ -80,6 +89,7 @@ export interface PersistedQueryEntry {
 
 interface ShellStorageEnvelope {
   readonly namespace: string;
+  readonly sessionEpoch: string;
   readonly entries: Record<string, { queryKey: QueryKey; data: unknown; updatedAt: number }>;
 }
 
@@ -105,6 +115,44 @@ export function isPersistableQueryKey(queryKey: QueryKey): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Rejects degraded or partial query payloads from entering browser storage so
+ * transient upstream or auxiliary read failures are never replayed on reload.
+ */
+export function isPersistableQueryData(queryKey: QueryKey, data: unknown): boolean {
+  if (!isPersistableQueryKey(queryKey) || data === undefined || data === null) return false;
+  const root = String(queryKey[0]);
+  if (typeof data !== 'object' || Array.isArray(data)) return true;
+  const record = data as Record<string, unknown>;
+
+  if (root === 'management-identity-directory') {
+    const status = record.catalog_status as Record<string, unknown> | undefined;
+    return Boolean(
+      status
+      && status.providers_known === true
+      && status.credentials_known === true
+      && status.plugins_known === true,
+    );
+  }
+  if (root === 'management-overview') {
+    if (record.status !== 'connected') return false;
+    if (Array.isArray(record.partial_errors) && record.partial_errors.length > 0) return false;
+  }
+  if (root === 'pricing' || root === 'model-square' || root === 'management-routing') {
+    if (Array.isArray(record.partial) && record.partial.length > 0) return false;
+  }
+  if (root === 'management-routing-models') {
+    if (Array.isArray(record.unknown) && record.unknown.length > 0) return false;
+  }
+  if (root === 'management-plugin-store') {
+    if (Array.isArray(record.source_errors) && record.source_errors.length > 0) return false;
+  }
+  if (root === 'exchange-rates') {
+    if (typeof record.last_error === 'string' && record.last_error.trim() !== '') return false;
+  }
+  return true;
 }
 
 export function isShellPersistableQueryKey(queryKey: QueryKey): boolean {
@@ -148,6 +196,83 @@ function safeIndexedDB(): IDBFactory | null {
   }
 }
 
+function generateSessionEpoch(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
+}
+
+export function readStoredSessionEpoch(storage: Storage | null = safeLocalStorage()): string | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(SWR_SESSION_EPOCH_KEY);
+    return raw && raw.trim() !== '' ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function ensureStoredSessionEpoch(storage: Storage | null = safeLocalStorage()): string | null {
+  if (!storage) return null;
+  const existing = readStoredSessionEpoch(storage);
+  if (existing) return existing;
+  const next = generateSessionEpoch();
+  try {
+    storage.setItem(SWR_SESSION_EPOCH_KEY, next);
+    return next;
+  } catch {
+    return null;
+  }
+}
+
+let isPersistenceArmed = false;
+let activeSessionEpoch: string | null = null;
+let sessionGeneration = 0;
+let hasHydratedIdbThisSession = false;
+let isStorageListenerInstalled = false;
+let pendingIdbWrites = new Map<string, PersistedQueryEntry>();
+const persistedTimestamps = new Map<string, number>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+const attachedClients = new WeakSet<QueryClient>();
+
+function disarmLocalPersistenceState(): void {
+  isPersistenceArmed = false;
+  activeSessionEpoch = null;
+  sessionGeneration += 1;
+  hasHydratedIdbThisSession = false;
+  pendingIdbWrites.clear();
+  persistedTimestamps.clear();
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+}
+
+function ensureSwrStorageListener(): void {
+  if (isStorageListenerInstalled || typeof window === 'undefined') return;
+  isStorageListenerInstalled = true;
+  window.addEventListener('storage', (event: StorageEvent) => {
+    if (event.key === null || event.key === SWR_SESSION_EPOCH_KEY) {
+      if (event.newValue === null || event.newValue !== activeSessionEpoch) {
+        disarmLocalPersistenceState();
+      }
+    }
+  });
+}
+
+function isCommitEpochStillValid(expectedEpoch: string | null, storage: Storage | null = safeLocalStorage()): boolean {
+  if (!isPersistenceArmed || !expectedEpoch || activeSessionEpoch !== expectedEpoch) {
+    return false;
+  }
+  const currentStored = readStoredSessionEpoch(storage);
+  if (currentStored !== expectedEpoch) {
+    disarmLocalPersistenceState();
+    return false;
+  }
+  return true;
+}
+
 function applyPersistedEntryIfFresher(
   queryClient: QueryClient,
   namespace: string,
@@ -156,7 +281,7 @@ function applyPersistedEntryIfFresher(
   updatedAt: number,
   now: number,
 ): boolean {
-  if (!isPersistableQueryKey(queryKey)) return false;
+  if (!isPersistableQueryData(queryKey, data)) return false;
   if (!Number.isFinite(updatedAt) || updatedAt <= UNLOADED_PREFERENCES_TIMESTAMP) return false;
   if (now - updatedAt > MAX_PERSISTED_QUERY_AGE_MS || updatedAt > now + 60_000) return false;
   const existing = queryClient.getQueryState(queryKey);
@@ -181,23 +306,38 @@ function applyPersistedEntryIfFresher(
 
 /**
  * Synchronously seeds small shell-critical queries (`preferences`, `health`, `updates`,
- * `repository`, `pricing-attention`) from localStorage before React mounts when no fresher
- * server bootstrap data is already in cache.
+ * `repository`, `pricing-attention`) from localStorage before React mounts when an active
+ * cross-tab session epoch matches and no fresher server bootstrap data is already in cache.
  */
 export function hydrateShellQueryCache(
   queryClient: QueryClient,
-  options: { storage?: Storage | null; now?: () => number; namespace?: string } = {},
+  options: { storage?: Storage | null; now?: () => number; namespace?: string; sessionEpoch?: string | null } = {},
 ): number {
   if (isDemoMode()) return 0;
   const storage = options.storage !== undefined ? options.storage : safeLocalStorage();
   if (!storage) return 0;
+  const expectedEpoch = options.sessionEpoch !== undefined ? options.sessionEpoch : readStoredSessionEpoch(storage);
+  if (!expectedEpoch) {
+    try {
+      storage.removeItem(SWR_SHELL_STORAGE_KEY);
+    } catch {
+      // Ignore storage cleanup failures.
+    }
+    return 0;
+  }
   const namespace = options.namespace ?? currentPersistenceNamespace();
   const now = (options.now ?? (() => Date.now()))();
   try {
     const raw = storage.getItem(SWR_SHELL_STORAGE_KEY);
     if (!raw) return 0;
     const parsed = JSON.parse(raw) as Partial<ShellStorageEnvelope> | null;
-    if (!parsed || parsed.namespace !== namespace || !parsed.entries || typeof parsed.entries !== 'object') {
+    if (
+      !parsed
+      || parsed.namespace !== namespace
+      || parsed.sessionEpoch !== expectedEpoch
+      || !parsed.entries
+      || typeof parsed.entries !== 'object'
+    ) {
       storage.removeItem(SWR_SHELL_STORAGE_KEY);
       return 0;
     }
@@ -218,11 +358,6 @@ export function hydrateShellQueryCache(
     return 0;
   }
 }
-
-const EXCLUDED_SHELL_PREFERENCE_KEYS: ReadonlySet<string> = new Set([
-  'playground_session',
-  'playground_presets',
-]);
 
 /**
  * Strips heavy/conversation preference keys defensively before persisting `['preferences']`
@@ -257,28 +392,40 @@ export function sanitizeShellEntryData(queryKey: QueryKey, data: unknown): unkno
   return data;
 }
 
-function writeShellEntry(
+export function writeShellEntry(
   namespace: string,
   queryKey: QueryKey,
   data: unknown,
   updatedAt: number,
-  storage: Storage | null = safeLocalStorage(),
-): void {
-  if (!storage || !isShellPersistableQueryKey(queryKey)) return;
+  options: { storage?: Storage | null; expectedEpoch?: string | null } = {},
+): boolean {
+  const storage = options.storage !== undefined ? options.storage : safeLocalStorage();
+  const expectedEpoch = options.expectedEpoch !== undefined ? options.expectedEpoch : activeSessionEpoch;
+  if (!storage || !isShellPersistableQueryKey(queryKey) || !isPersistableQueryData(queryKey, data)) return false;
+  if (!isCommitEpochStillValid(expectedEpoch, storage)) return false;
   try {
-    let envelope: ShellStorageEnvelope = { namespace, entries: {} };
+    let envelope: ShellStorageEnvelope = { namespace, sessionEpoch: expectedEpoch!, entries: {} };
     const raw = storage.getItem(SWR_SHELL_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ShellStorageEnvelope> | null;
-      if (parsed && parsed.namespace === namespace && parsed.entries && typeof parsed.entries === 'object') {
-        envelope = { namespace, entries: { ...parsed.entries } };
+      if (
+        parsed
+        && parsed.namespace === namespace
+        && parsed.sessionEpoch === expectedEpoch
+        && parsed.entries
+        && typeof parsed.entries === 'object'
+      ) {
+        envelope = { namespace, sessionEpoch: expectedEpoch!, entries: { ...parsed.entries } };
       }
     }
     const key = String(queryKey[0]);
     envelope.entries[key] = { queryKey, data: sanitizeShellEntryData(queryKey, data), updatedAt };
+    if (!isCommitEpochStillValid(expectedEpoch, storage)) return false;
     storage.setItem(SWR_SHELL_STORAGE_KEY, JSON.stringify(envelope));
+    return true;
   } catch {
     // Ignore quota or privacy storage failures.
+    return false;
   }
 }
 
@@ -312,15 +459,23 @@ function getSwrDatabase(): Promise<IDBDatabase | null> {
 
 /**
  * Asynchronously hydrates allowlisted non-secret queries from IndexedDB into `queryClient`
- * without overwriting fresher bootstrap or live network responses.
+ * without overwriting fresher bootstrap or live network responses, and discards stale
+ * results if the session generation or cross-tab epoch changes while awaiting IndexedDB.
  */
 export async function hydrateIndexedDBQueryCache(
   queryClient: QueryClient,
-  options: { now?: () => number; namespace?: string } = {},
+  options: { now?: () => number; namespace?: string; sessionEpoch?: string | null; storage?: Storage | null } = {},
 ): Promise<number> {
   if (isDemoMode()) return 0;
+  const startGeneration = sessionGeneration;
+  const storage = options.storage !== undefined ? options.storage : safeLocalStorage();
+  const expectedEpoch = options.sessionEpoch !== undefined ? options.sessionEpoch : activeSessionEpoch;
+  if (!expectedEpoch) return 0;
   const db = await getSwrDatabase();
   if (!db) return 0;
+  if (startGeneration !== sessionGeneration || !isCommitEpochStillValid(expectedEpoch, storage)) {
+    return 0;
+  }
   const namespace = options.namespace ?? currentPersistenceNamespace();
   const now = (options.now ?? (() => Date.now()))();
   return new Promise<number>((resolve) => {
@@ -330,11 +485,15 @@ export async function hydrateIndexedDBQueryCache(
       const getAllReq = store.getAll();
       let hydrated = 0;
       getAllReq.onsuccess = () => {
+        if (startGeneration !== sessionGeneration || !isCommitEpochStillValid(expectedEpoch, storage)) {
+          return;
+        }
         const records = Array.isArray(getAllReq.result) ? (getAllReq.result as PersistedQueryEntry[]) : [];
         for (const entry of records) {
           const isStaleNamespace = entry.namespace !== namespace;
+          const isStaleEpoch = entry.sessionEpoch !== expectedEpoch;
           const isExpired = !Number.isFinite(entry.updatedAt) || now - entry.updatedAt > MAX_PERSISTED_QUERY_AGE_MS;
-          if (isStaleNamespace || isExpired || !isPersistableQueryKey(entry.queryKey)) {
+          if (isStaleNamespace || isStaleEpoch || isExpired || !isPersistableQueryData(entry.queryKey, entry.data)) {
             store.delete(entry.id);
             continue;
           }
@@ -352,27 +511,25 @@ export async function hydrateIndexedDBQueryCache(
   });
 }
 
-let isPersistenceArmed = false;
-let hasHydratedIdbThisSession = false;
-let pendingIdbWrites = new Map<string, PersistedQueryEntry>();
-const persistedTimestamps = new Map<string, number>();
-let flushTimer: ReturnType<typeof setTimeout> | null = null;
-const attachedClients = new WeakSet<QueryClient>();
-
-const CLEAR_IDB_TIMEOUT_MS = 500;
-
 async function flushPendingIdbWrites(): Promise<void> {
   flushTimer = null;
-  if (!isPersistenceArmed || pendingIdbWrites.size === 0) {
+  const expectedEpoch = activeSessionEpoch;
+  const startGeneration = sessionGeneration;
+  if (!isCommitEpochStillValid(expectedEpoch) || pendingIdbWrites.size === 0) {
     pendingIdbWrites.clear();
     return;
   }
-  const batch = Array.from(pendingIdbWrites.values());
+  const batch = Array.from(pendingIdbWrites.values()).filter((entry) => entry.sessionEpoch === expectedEpoch);
   pendingIdbWrites.clear();
+  if (batch.length === 0) return;
   const db = await getSwrDatabase();
-  if (!db || !isPersistenceArmed) return;
+  if (!db || startGeneration !== sessionGeneration || !isCommitEpochStillValid(expectedEpoch)) return;
   try {
     await new Promise<void>((resolve) => {
+      if (startGeneration !== sessionGeneration || !isCommitEpochStillValid(expectedEpoch)) {
+        resolve();
+        return;
+      }
       const tx = db.transaction(SWR_IDB_STORE_NAME, 'readwrite');
       const store = tx.objectStore(SWR_IDB_STORE_NAME);
       for (const entry of batch) {
@@ -405,15 +562,17 @@ function scheduleIdbFlush(): void {
   }, PERSIST_DEBOUNCE_MS);
 }
 
-function persistQuerySnapshot(queryKey: QueryKey, data: unknown, dataUpdatedAt: number): void {
+function persistQuerySnapshot(queryKey: QueryKey, data: unknown, dataUpdatedAt: number, storage: Storage | null = safeLocalStorage()): void {
+  if (!isCommitEpochStillValid(activeSessionEpoch, storage)) return;
   if (data === undefined || dataUpdatedAt <= UNLOADED_PREFERENCES_TIMESTAMP) return;
-  if (!isPersistableQueryKey(queryKey)) return;
+  if (!isPersistableQueryData(queryKey, data)) return;
   const namespace = currentPersistenceNamespace();
   const id = serializePersistedQueryId(namespace, queryKey);
   if (persistedTimestamps.get(id) === dataUpdatedAt) return;
   if (isShellPersistableQueryKey(queryKey)) {
-    persistedTimestamps.set(id, dataUpdatedAt);
-    writeShellEntry(namespace, queryKey, data, dataUpdatedAt);
+    if (writeShellEntry(namespace, queryKey, data, dataUpdatedAt, { storage, expectedEpoch: activeSessionEpoch })) {
+      persistedTimestamps.set(id, dataUpdatedAt);
+    }
     return;
   }
   if (estimatePayloadBytes(data) > MAX_PERSISTED_ENTRY_BYTES) return;
@@ -421,6 +580,7 @@ function persistQuerySnapshot(queryKey: QueryKey, data: unknown, dataUpdatedAt: 
   pendingIdbWrites.set(id, {
     id,
     namespace,
+    sessionEpoch: activeSessionEpoch!,
     queryKey,
     data,
     updatedAt: dataUpdatedAt,
@@ -429,14 +589,22 @@ function persistQuerySnapshot(queryKey: QueryKey, data: unknown, dataUpdatedAt: 
 }
 
 /**
- * Arms browser SWR persistence for an authenticated non-demo session: attaches one
- * QueryCache subscriber to persist allowlisted successful reads, syncs any fresh
- * shell queries already seeded by HTML bootstrap, and kicks off async IndexedDB
- * hydration once per session.
+ * Arms browser SWR persistence for an authenticated non-demo session: ensures a
+ * cross-tab session epoch exists, attaches one QueryCache subscriber to persist
+ * allowlisted complete reads, syncs any fresh shell queries already seeded by HTML
+ * bootstrap, and kicks off async IndexedDB hydration once per session.
  */
-export function armAuthenticatedQueryPersistence(queryClient: QueryClient): void {
-  if (isDemoMode() || import.meta.env.MODE === 'test') return;
+export function armAuthenticatedQueryPersistence(
+  queryClient: QueryClient,
+  options: { storage?: Storage | null; allowInTest?: boolean } = {},
+): void {
+  if (isDemoMode() || (import.meta.env.MODE === 'test' && !options.allowInTest)) return;
+  ensureSwrStorageListener();
+  const storage = options.storage !== undefined ? options.storage : safeLocalStorage();
+  const epoch = ensureStoredSessionEpoch(storage);
+  if (!epoch) return;
   isPersistenceArmed = true;
+  activeSessionEpoch = epoch;
   if (!attachedClients.has(queryClient)) {
     attachedClients.add(queryClient);
     queryClient.getQueryCache().subscribe((event) => {
@@ -444,7 +612,7 @@ export function armAuthenticatedQueryPersistence(queryClient: QueryClient): void
       if (event.action.type !== 'success' && event.action.type !== 'setState') return;
       const { queryKey, state } = event.query;
       if (state.status !== 'success') return;
-      persistQuerySnapshot(queryKey, state.data, state.dataUpdatedAt);
+      persistQuerySnapshot(queryKey, state.data, state.dataUpdatedAt, storage);
     });
   }
   // Snapshot any fresh shell-critical queries seeded synchronously by HTML bootstrap
@@ -453,31 +621,25 @@ export function armAuthenticatedQueryPersistence(queryClient: QueryClient): void
     const queryKey: QueryKey = [root];
     const state = queryClient.getQueryState(queryKey);
     if (state?.status === 'success' && !state.isInvalidated) {
-      persistQuerySnapshot(queryKey, state.data, state.dataUpdatedAt);
+      persistQuerySnapshot(queryKey, state.data, state.dataUpdatedAt, storage);
     }
   }
   if (!hasHydratedIdbThisSession) {
     hasHydratedIdbThisSession = true;
-    void hydrateIndexedDBQueryCache(queryClient);
+    void hydrateIndexedDBQueryCache(queryClient, { storage, sessionEpoch: epoch });
   }
 }
 
 /**
- * Disarms persistence and wipes all persisted shell & IndexedDB SWR entries.
- * Must be invoked on sign-out and any 401/unauthenticated transition.
- * Resolves once IndexedDB clearing settles (bounded by a short timeout so
- * sign-out navigation never hangs if IndexedDB is blocked).
+ * Disarms persistence across all tabs (by removing `SWR_SESSION_EPOCH_KEY`),
+ * invalidates any in-flight hydration generation, and wipes persisted shell &
+ * IndexedDB SWR entries. Must be invoked on sign-out, login rotation, and any
+ * 401/unauthenticated transition.
  */
 export function clearPersistedQueryCache(storage: Storage | null = safeLocalStorage()): Promise<void> {
-  isPersistenceArmed = false;
-  hasHydratedIdbThisSession = false;
-  pendingIdbWrites.clear();
-  persistedTimestamps.clear();
-  if (flushTimer !== null) {
-    clearTimeout(flushTimer);
-    flushTimer = null;
-  }
+  disarmLocalPersistenceState();
   try {
+    storage?.removeItem(SWR_SESSION_EPOCH_KEY);
     storage?.removeItem(SWR_SHELL_STORAGE_KEY);
   } catch {
     // Ignore storage removal errors.
@@ -507,13 +669,6 @@ export function clearPersistedQueryCache(storage: Storage | null = safeLocalStor
 }
 
 registerTestResetter(() => {
-  isPersistenceArmed = false;
-  hasHydratedIdbThisSession = false;
-  pendingIdbWrites.clear();
-  persistedTimestamps.clear();
-  if (flushTimer !== null) {
-    clearTimeout(flushTimer);
-    flushTimer = null;
-  }
+  disarmLocalPersistenceState();
   dbPromise = null;
 });

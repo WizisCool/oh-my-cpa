@@ -725,9 +725,20 @@ func (h *Handler) snapshotPluginsBeforeDelete(ctx context.Context, client *manag
 // @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Router /v1/management/identity-directory [get]
+func isIdentityDirectoryComplete(resp IdentityDirectoryResponse) bool {
+	return resp.CatalogStatus.ProvidersKnown && resp.CatalogStatus.CredentialsKnown && resp.CatalogStatus.PluginsKnown
+}
+
 func (h *Handler) getIdentityDirectory(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 	ctx := request.Context()
+	writeDirectory := func(resp IdentityDirectoryResponse) {
+		if !isIdentityDirectoryComplete(resp) {
+			writeJSON(writer, http.StatusOK, resp)
+			return
+		}
+		h.writePrivateCachedJSON(writer, request, "identity-directory", resp)
+	}
 	if h.readCaches != nil {
 		var metaRev uint64
 		if h.repo != nil {
@@ -735,12 +746,12 @@ func (h *Handler) getIdentityDirectory(writer http.ResponseWriter, request *http
 		}
 		key := h.readCacheStateKey(metaRev, h.readCaches.authFilesGen.Load(), h.readCaches.prefGen.Load(), h.readCaches.pluginGen.Load())
 		if resp, err := h.readCaches.identityDir.GetOrLoad(ctx, key, h.readCacheTTL(2*time.Second), h.computeIdentityDirectory); err == nil {
-			h.writePrivateCachedJSON(writer, request, "identity-directory", resp)
+			writeDirectory(resp)
 			return
 		}
 	}
 	resp, _ := h.computeIdentityDirectory(ctx)
-	h.writePrivateCachedJSON(writer, request, "identity-directory", resp)
+	writeDirectory(resp)
 }
 
 func (h *Handler) computeIdentityDirectory(ctx context.Context) (IdentityDirectoryResponse, error) {

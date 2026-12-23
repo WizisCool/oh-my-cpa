@@ -46,6 +46,12 @@ func (h *Handler) writePrivateCachedJSON(
 	etag := h.computePrivateJSONETag(scope, endpoint, request, writer.Header(), payload)
 	writer.Header().Set("Cache-Control", "private, no-cache")
 	ensureVaryCookie(writer.Header())
+	// Preserve the corresponding 200 JSON response's Accept-Encoding variation on
+	// 304 Not Modified responses (RFC 9110 §15.4.5), because compressAPIResponses
+	// skips 304 status codes.
+	if allowsTransformation(writer.Header()) {
+		varyAcceptEncoding(writer.Header())
+	}
 	writer.Header().Set("ETag", etag)
 	if ifNoneMatchMatches(request.Header, etag) {
 		writer.WriteHeader(http.StatusNotModified)

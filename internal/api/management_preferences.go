@@ -153,6 +153,15 @@ func (h *Handler) listPreferences(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	setProviderLayoutRevisionHeader(writer, layoutRevision)
+	// Keep responses carrying user-authored Playground transcripts/prompts/custom bodies
+	// strictly no-store; core preference reads that exclude heavyPreferenceKeys use
+	// private ETag revalidation.
+	for _, heavyKey := range heavyPreferenceKeys {
+		if _, hasHeavy := dto.Preferences[heavyKey]; hasHeavy {
+			writeJSON(writer, http.StatusOK, dto)
+			return
+		}
+	}
 	h.writePrivateCachedJSON(writer, request, "preferences", dto)
 }
 
@@ -215,16 +224,17 @@ func (h *Handler) getPreference(writer http.ResponseWriter, request *http.Reques
 	if isPositionalProviderOverlay(key) {
 		setProviderLayoutRevisionHeader(writer, layoutRevision)
 	}
+	if slices.Contains(heavyPreferenceKeys, key) {
+		writeJSON(writer, http.StatusOK, dto)
+		return
+	}
 	h.writePrivateCachedJSON(writer, request, "preferences:"+key, dto)
 }
 
-// loadPreferencesSnapshot derives allowlisted preferences and the provider layout
-// revision from one ListPreferences snapshot so positional overlays and revision
-// headers cannot skew across concurrent provider reorders.
-func (h *Handler) loadPreferencesSnapshot(ctx context.Context) (PreferenceListResponseDTO, uint64, error) {
-	return h.loadPreferencesSnapshotExcluding(ctx)
-}
-
+// loadPreferencesSnapshotExcluding derives allowlisted preferences (omitting
+// excludedKeys) and the provider layout revision from one ListPreferencesExcluding
+// snapshot so positional overlays and revision headers cannot skew across concurrent
+// provider reorders.
 func (h *Handler) loadPreferencesSnapshotExcluding(ctx context.Context, excludedKeys ...string) (PreferenceListResponseDTO, uint64, error) {
 	stored, err := h.repo.ListPreferencesExcluding(ctx, excludedKeys...)
 	if err != nil {

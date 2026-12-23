@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -89,10 +90,12 @@ func TestPreferencesSharedWireContract(t *testing.T) {
 			if response.Header.Get("Content-Type") != "application/json; charset=utf-8" {
 				t.Fatalf("unexpected content type %q", response.Header.Get("Content-Type"))
 			}
-			// Authenticated preference reads use principal-bound private ETag revalidation;
-			// writes and error responses remain strictly non-cacheable (no-store).
+			// Authenticated preference reads use principal-bound private ETag revalidation
+			// unless the response carries user-authored Playground transcripts/presets
+			// (which remain strictly no-store); writes and error responses always stay no-store.
 			if entry.Authenticated {
-				if entry.Method == http.MethodGet && entry.Status == http.StatusOK {
+				hasHeavyPlayground := strings.Contains(string(actual), `"playground_session"`) || strings.Contains(string(actual), `"playground_presets"`)
+				if entry.Method == http.MethodGet && entry.Status == http.StatusOK && !hasHeavyPlayground {
 					if cc := response.Header.Get("Cache-Control"); cc != "private, no-cache" {
 						t.Fatalf("preference GET Cache-Control = %q, want private, no-cache", cc)
 					}

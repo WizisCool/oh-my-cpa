@@ -139,7 +139,7 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 		updates := SystemUpdatesDTO{
 			PluginUpdateAvailable: h.pluginIdentities.hasPendingUpdates(),
 			OMCVersion:            h.productVersionDTO(ctx, release.ProductOMC, h.omcVersion()),
-			CPAVersion:            h.productVersionDTO(ctx, release.ProductCPA, h.observedCPAVersion(ctx)),
+			CPAVersion:            h.productVersionDTO(ctx, release.ProductCPA, h.peekObservedCPAVersion(ctx)),
 		}
 		commit(func() {
 			payload.Updates = &updates
@@ -198,7 +198,7 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 			}
 			metaRev := h.repo.AnalyticsMetaRevision()
 			dirKey := h.readCacheStateKey(metaRev, h.readCaches.authFilesGen.Load(), h.readCaches.prefGen.Load(), h.readCaches.pluginGen.Load())
-			if dirDTO, ok := h.readCaches.identityDir.Peek(dirKey); ok {
+			if dirDTO, ok := h.readCaches.identityDir.Peek(dirKey); ok && isIdentityDirectoryComplete(dirDTO) {
 				dirCopy := dirDTO
 				commit(func() {
 					payload.IdentityDirectory = &dirCopy
@@ -231,13 +231,8 @@ func (h *Handler) buildSPABootstrap(request *http.Request, routePath string) *sp
 				})
 			}
 			if routePath == "/dashboard" || routePath == "/oauth-management" {
-				quotaKey := h.readCacheStateKey(
-					h.readCaches.authFilesGen.Load(),
-					h.readCaches.quotaGen.Load(),
-					h.readCaches.pluginGen.Load(),
-					client.AuthFilesCacheGen(),
-				) + "|" + client.CacheScope()
-				if quotaDTO, ok := h.readCaches.quotaOverview.Peek(quotaKey); ok {
+				quotaKey := h.quotaOverviewCacheKey(client)
+				if quotaDTO, ok := h.readCaches.quotaOverview.Peek(quotaKey); ok && !quotaDTO.degraded {
 					quotaCopy := quotaDTO
 					commit(func() {
 						payload.Quota = &quotaCopy

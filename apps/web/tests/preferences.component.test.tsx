@@ -483,12 +483,43 @@ describe('console motion preference', () => {
         <div>
           <output aria-label="keyed-val">{pref.value}</output>
           <output aria-label="keyed-ready">{String(pref.ready)}</output>
+          <output aria-label="keyed-loaded">{String(pref.loaded)}</output>
         </div>
       );
     }
     mount(<KeyedReader />);
     await waitFor(() => expect(screen.getByLabelText('keyed-val').textContent).toBe('saved-session'));
+    expect(screen.getByLabelText('keyed-loaded').textContent).toBe('true');
     expect(api.requests.some((req) => req.method === 'GET' && req.path === '/preferences/playground_session')).toBe(true);
     expect(reads()).toBe(0);
+  });
+
+  it('keeps loaded false when useKeyedPreference fails so callers never overwrite saved documents with defaults', async () => {
+    let shouldFail = true;
+    api.on('GET', '/preferences/playground_presets', () => (
+      shouldFail
+        ? jsonResponse({ error: 'database_unavailable' }, 503)
+        : jsonResponse({ key: 'playground_presets', found: true, value: 'saved-presets' })
+    ));
+    function KeyedFailureReader() {
+      const pref = useKeyedPreference('playground_presets', 'fallback-empty', parseString);
+      return (
+        <div>
+          <output aria-label="keyed-fail-val">{pref.value}</output>
+          <output aria-label="keyed-fail-loaded">{String(pref.loaded)}</output>
+          <output aria-label="keyed-fail-err">{pref.error ? 'errored' : 'ok'}</output>
+          <button onClick={pref.retry}>Retry keyed</button>
+        </div>
+      );
+    }
+    mount(<KeyedFailureReader />);
+    await waitFor(() => expect(screen.getByLabelText('keyed-fail-err').textContent).toBe('errored'));
+    expect(screen.getByLabelText('keyed-fail-loaded').textContent).toBe('false');
+    expect(screen.getByLabelText('keyed-fail-val').textContent).toBe('fallback-empty');
+
+    shouldFail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry keyed' }));
+    await waitFor(() => expect(screen.getByLabelText('keyed-fail-loaded').textContent).toBe('true'));
+    expect(screen.getByLabelText('keyed-fail-val').textContent).toBe('saved-presets');
   });
 });
