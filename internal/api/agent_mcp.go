@@ -305,22 +305,28 @@ func normalizeMCPContentType(request *http.Request) {
 	request.Header.Set("Content-Type", "application/json")
 }
 
+type compositeReadCloser struct {
+	io.Reader
+	io.Closer
+}
+
 func requestHasProgressToken(request *http.Request) bool {
 	if request.Method != http.MethodPost || request.Body == nil {
 		return false
 	}
+	origBody := request.Body
 	const maxPeek = 1 << 20
-	body, err := io.ReadAll(io.LimitReader(request.Body, maxPeek+1))
+	body, err := io.ReadAll(io.LimitReader(origBody, maxPeek+1))
 	if err != nil {
-		request.Body = io.NopCloser(bytes.NewReader(body))
+		request.Body = compositeReadCloser{Reader: bytes.NewReader(body), Closer: origBody}
 		return false
 	}
 	if len(body) > maxPeek {
-		// Reconstruct uncut stream if body exceeds peek cap.
-		request.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), request.Body))
+		// Reconstruct uncut stream while preserving original Body.Close().
+		request.Body = compositeReadCloser{Reader: io.MultiReader(bytes.NewReader(body), origBody), Closer: origBody}
 		return false
 	}
-	request.Body = io.NopCloser(bytes.NewReader(body))
+	request.Body = compositeReadCloser{Reader: bytes.NewReader(body), Closer: origBody}
 	if !bytes.Contains(body, []byte("progressToken")) {
 		return false
 	}
@@ -359,6 +365,14 @@ func (h *Handler) serveMCP(writer http.ResponseWriter, request *http.Request) {
 	}
 	normalizeMCPContentType(request)
 	request.Header.Set(MCP_CONSOLE_URL_HEADER, h.consoleURL(request))
+	if request.Body != nil {
+		request.Body = http.MaxBytesReader(writer, request.Body, 4<<20)
+	}
+	// omc_operation_status long-polls up to MAX_STATUS_WAIT_SECONDS (30s), which can exceed
+	// http.Server.WriteTimeout (30s) unless the connection write deadline is extended.
+	if rc := http.NewResponseController(writer); rc != nil {
+		_ = rc.SetWriteDeadline(time.Now().Add(time.Duration(mcpbridge.MAX_STATUS_WAIT_SECONDS)*time.Second + 30*time.Second))
+	}
 	if requestHasProgressToken(request) {
 		streamHandler.ServeHTTP(writer, request)
 		return

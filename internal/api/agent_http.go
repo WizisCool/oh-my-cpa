@@ -263,6 +263,10 @@ func (h *Handler) getCapabilityOperation(writer http.ResponseWriter, request *ht
 		err       error
 	)
 	if wait > 0 {
+		// Long-poll waits up to 30s can exceed http.Server.WriteTimeout (30s) when settling near the limit.
+		if rc := http.NewResponseController(writer); rc != nil {
+			_ = rc.SetWriteDeadline(time.Now().Add(wait + 15*time.Second))
+		}
 		operation, err = h.agent.executor.Wait(request.Context(), principal, id, wait)
 	} else {
 		operation, err = h.agent.executor.Get(request.Context(), principal, id)

@@ -528,6 +528,7 @@ test('a run store folds every event but commits at most once per 33ms frame wind
 test('a hidden page commits nothing until it is shown, and flush and reset commit at once', () => {
   const clock = fakeScheduler();
   const store = createRunStore<number, number>((state, event) => state + event, 0, clock.scheduler);
+  const stop = store.subscribe(() => {});
   clock.setHidden(true);
   store.dispatch(1);
   store.dispatch(2);
@@ -544,6 +545,7 @@ test('a hidden page commits nothing until it is shown, and flush and reset commi
   const identity = store.getSnapshot();
   store.flush();
   assert.equal(store.getSnapshot(), identity);
+  stop();
   store.dispose();
 });
 
@@ -844,21 +846,38 @@ test('buildHistory keeps an earlier successful reply when a later re-run fails o
   assert.equal(history[1].content[0].type === 'text' ? history[1].content[0].text : '', 'Good answer from model A');
 });
 
-test('runStore survives StrictMode dispose-then-resubscribe and restores visibility catch-up', () => {
+test('runStore survives StrictMode dispose-then-resubscribe and never leaks listeners while unsubscribed', () => {
+  let activeVisibilityListeners = 0;
   const clock = fakeScheduler();
-  const store = createRunStore<number, number>((state, event) => state + event, 0, clock.scheduler);
+  const trackedScheduler = {
+    ...clock.scheduler,
+    onVisibilityChange: (listener: () => void) => {
+      activeVisibilityListeners += 1;
+      const off = clock.scheduler.onVisibilityChange(listener);
+      return () => { activeVisibilityListeners -= 1; off(); };
+    },
+  };
+  const store = createRunStore<number, number>((state, event) => state + event, 0, trackedScheduler);
+  assert.equal(activeVisibilityListeners, 0, 'unsubscribed store attaches no visibility listener');
+  store.dispatch(1);
+  assert.equal(activeVisibilityListeners, 0, 'dispatching without subscribers attaches no visibility listener');
+  store.flush();
   const stop1 = store.subscribe(() => {});
+  assert.equal(activeVisibilityListeners, 1);
   stop1();
+  assert.equal(activeVisibilityListeners, 0);
   store.dispose();
   // StrictMode remounts and re-subscribes on the same store instance.
   let commits = 0;
   const stop2 = store.subscribe(() => { commits += 1; });
+  assert.equal(activeVisibilityListeners, 1);
   clock.setHidden(true);
   store.dispatch(5);
-  assert.equal(store.getSnapshot(), 0);
+  assert.equal(store.getSnapshot(), 1);
   clock.setHidden(false);
-  assert.equal(store.getSnapshot(), 5, 'visibility listener re-attached after StrictMode dispose');
+  assert.equal(store.getSnapshot(), 6, 'visibility listener re-attached after StrictMode dispose');
   assert.equal(commits, 1);
   stop2();
+  assert.equal(activeVisibilityListeners, 0);
   store.dispose();
 });

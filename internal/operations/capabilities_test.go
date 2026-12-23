@@ -250,3 +250,57 @@ func TestTrimInventoryPayloadRecomputesNextOffset(t *testing.T) {
 		t.Fatalf("final-page trim continuation wrong: len=%d hasMore=%v next=%d", len(gotLast.Providers), gotLast.HasMore, gotLast.NextOffset)
 	}
 }
+
+func TestInventoryClientKeysUsesSecurityMaskSecret(t *testing.T) {
+	t.Parallel()
+	cipher, err := appcrypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := repository.Open(context.Background(), filepath.Join(t.TempDir(), "keys.db"), repository.WithCipher(cipher))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	repo := repository.New(db)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v8/management/config/config-version" {
+			fmt.Fprint(w, "8")
+			return
+		}
+		fmt.Fprint(w, `{"access":{"api-keys":["short10key","omc-client-0123456789abcdef"]}}`)
+	}))
+	defer server.Close()
+	client, err := management.NewClient(server.URL, "synthetic-management", time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{
+		Repo:   repo,
+		Cipher: cipher,
+		Client: func(context.Context) (*management.Client, error) { return client, nil },
+	}
+	reg := capability.NewRegistry()
+	if err := svc.registerInventory(reg); err != nil {
+		t.Fatal(err)
+	}
+	def, err := reg.Lookup("inventory_read", capability.Principal{Adapter: "mcp", IsAdmin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := def.Execute(context.Background(), json.RawMessage(`{"resource":"client_keys"}`), "", "")
+	if err != nil {
+		t.Fatalf("inventory_read client_keys: %v", err)
+	}
+	out := res.(InventoryOutput)
+	if len(out.Keys) != 2 {
+		t.Fatalf("keys = %d, want 2", len(out.Keys))
+	}
+	// Keys shorter than 12 runes must be completely masked without leaking prefix/suffix.
+	if out.Keys[0].Mask != "••••••••" {
+		t.Fatalf("short 10-rune key mask = %q, want fully masked ••••••••", out.Keys[0].Mask)
+	}
+	if out.Keys[1].Mask == "omc-client-0123456789abcdef" || out.Keys[1].Mask == "omc-...cdef" {
+		t.Fatalf("long key mask did not use security.MaskSecret: %q", out.Keys[1].Mask)
+	}
+}

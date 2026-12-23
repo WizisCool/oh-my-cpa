@@ -13,6 +13,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/warmup"
 )
@@ -1048,7 +1049,7 @@ func (s *Service) registerInventory(registry *capability.Registry) error {
 					return out, err
 				}
 				alias := aliases[fp]
-				item := Key{Index: index, Fingerprint: fp, Mask: safeLabel(maskKeySafe(raw)), Alias: safeLabel(alias.Alias), Version: alias.Version}
+				item := Key{Index: index, Fingerprint: fp, Mask: safeLabel(security.MaskSecret(strings.TrimSpace(raw))), Alias: safeLabel(alias.Alias), Version: alias.Version}
 				if input.ID != "" && item.Fingerprint != input.ID {
 					continue
 				}
@@ -1154,14 +1155,6 @@ func (s *Service) registerInventory(registry *capability.Registry) error {
 			return out, invalidParameters{"resource must be providers, oauth_credentials, oauth_policies, client_keys, models, balances, or icons"}
 		}
 	})
-}
-
-func maskKeySafe(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if len(trimmed) <= 8 {
-		return "****"
-	}
-	return trimmed[:4] + "..." + trimmed[len(trimmed)-4:]
 }
 
 func trimInventoryPayload(out InventoryOutput, offset int) InventoryOutput {

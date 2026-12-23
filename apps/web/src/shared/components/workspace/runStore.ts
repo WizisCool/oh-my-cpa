@@ -110,7 +110,7 @@ export function createRunStore<S, E>(
   const ensureVisibility = () => {
     if (stopVisibility) return;
     stopVisibility = scheduler.onVisibilityChange(() => {
-      if (committed !== pending) commit();
+      if (!scheduler.isHidden() && committed !== pending) commit();
     });
   };
 
@@ -120,13 +120,11 @@ export function createRunStore<S, E>(
     stopVisibility = undefined;
   };
 
-  ensureVisibility();
-
   return {
     getSnapshot: () => committed,
     getState: () => pending,
     subscribe: listener => {
-      ensureVisibility();
+      if (listeners.size === 0) ensureVisibility();
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
@@ -134,7 +132,6 @@ export function createRunStore<S, E>(
       };
     },
     dispatch: event => {
-      ensureVisibility();
       const next = reduce(pending, event);
       if (next === pending) return;
       pending = next;
