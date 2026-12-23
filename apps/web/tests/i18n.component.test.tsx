@@ -22,6 +22,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { DirectionSetting } from '../src/features/settings/components/DirectionSetting';
 import { DIRECTION_STORAGE_KEY } from '../src/shared/i18n/directionPreference';
 import { useDirection } from '../src/shared/components/ui/direction';
+import { SignInStage } from '../src/shared/components/common/SignInStage';
+import { ThemeProvider } from '../src/shared/theme/ThemeContext';
+import * as signalPainter from '../src/shared/components/common/signalPainter';
 
 /** The language the console is reading, and the switch a reader would use to leave it. */
 function Probe() {
@@ -76,6 +79,23 @@ function rtlLanguageForTest(id: Lang, registry: readonly LanguageOption[] = LANG
 }
 
 describe('effective reading direction', () => {
+  it('remeasures the sign-in artwork when direction moves its unchanged stage', async () => {
+    const resize = vi.fn();
+    vi.spyOn(signalPainter, 'createSignalPainter').mockReturnValue({ resize, paint: vi.fn(), setInks: vi.fn(), dispose: vi.fn() });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const left = document.documentElement.dir === 'rtl' ? 0 : 600;
+      return { left, right: left + 800, top: 0, bottom: 900, width: 800, height: 900, x: left, y: 0, toJSON: () => ({}) };
+    });
+    function StageProbe() {
+      const { setDirection } = useI18n();
+      return <><button onClick={() => setDirection('rtl')}>Switch direction</button><SignInStage state="idle" failures={0} isKeyVisible={false} /></>;
+    }
+    render(<I18nProvider><ThemeProvider><StageProbe /></ThemeProvider></I18nProvider>);
+    await waitFor(() => expect(resize).toHaveBeenCalledWith(expect.objectContaining({ centreX: 1000, quietEdge: 600, isRtl: false })));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch direction' }));
+    await waitFor(() => expect(resize).toHaveBeenLastCalledWith(expect.objectContaining({ centreX: 400, quietEdge: 800, isRtl: true })));
+    vi.restoreAllMocks();
+  });
   it.each(LANGUAGES.flatMap(language => (['ltr', 'rtl'] as const).map(direction => ({ language, direction }))))(
     'loads $language.id with a $direction override without changing the reading language',
     async ({ language, direction }) => {
