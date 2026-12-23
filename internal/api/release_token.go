@@ -82,6 +82,12 @@ func (h *Handler) readReleaseToken(ctx context.Context) (string, error) {
 			return strings.TrimSpace(env.Data), nil
 		}
 	}
+	return h.readReleaseTokenLive(ctx)
+}
+
+// readReleaseTokenLive reads server.github-token directly from CPA so explicit
+// token-test actions reflect recent YAML edits before coordinator reconciliation.
+func (h *Handler) readReleaseTokenLive(ctx context.Context) (string, error) {
 	instance, err := h.repo.GetInstance(ctx, defaultInstanceID())
 	if err != nil {
 		return "", err

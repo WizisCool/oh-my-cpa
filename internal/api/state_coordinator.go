@@ -186,35 +186,36 @@ func runtimeIdentityChanged(ctx context.Context, client *management.Client, prob
 	if authErr != nil {
 		return false, nil, authErr
 	}
-	if configErr == nil && management.IsAuthoritativeV8ConfigView(configView, configMeta.Header.Get("ETag")) {
-		configETag := strings.TrimSpace(configMeta.Header.Get("ETag"))
-		families := make(map[management.ConfigKeyFamily][]management.ConfigAPIKey, len(providerConfigFamilies))
-		decomposeOK := true
-		for _, spec := range providerConfigFamilies {
-			entries, err := management.EditableConfigAPIKeysFromView(configView, configETag, spec.Family)
-			if err != nil {
-				decomposeOK = false
-				break
+	if configErr == nil {
+		if apiKeysView, configETag, ok := client.ResolveAuthoritativeAPIKeysView(ctx, configView, configMeta.Header.Get("ETag")); ok {
+			families := make(map[management.ConfigKeyFamily][]management.ConfigAPIKey, len(providerConfigFamilies))
+			decomposeOK := true
+			for _, spec := range providerConfigFamilies {
+				entries, err := management.EditableConfigAPIKeysFromView(apiKeysView, configETag, spec.Family)
+				if err != nil {
+					decomposeOK = false
+					break
+				}
+				families[spec.Family] = entries
 			}
-			families[spec.Family] = entries
-		}
-		var openAICompat []management.OpenAICompatibility
-		if decomposeOK {
-			var err error
-			openAICompat, err = management.EditableOpenAICompatibilityFromView(configView, configETag)
-			if err != nil {
-				decomposeOK = false
+			var openAICompat []management.OpenAICompatibility
+			if decomposeOK {
+				var err error
+				openAICompat, err = management.EditableOpenAICompatibilityFromView(apiKeysView, configETag)
+				if err != nil {
+					decomposeOK = false
+				}
 			}
-		}
-		if decomposeOK {
-			etagChanged := management.IsStrongETag(probe.storedETag) && management.IsStrongETag(configETag) && configETag != probe.storedETag
-			digestChanged := computeRuntimeIdentityDigest(families, openAICompat, authResp.Files) != probe.runtimeIdentityDigest
-			return etagChanged || digestChanged, &prefetchedConfigState{
-				configView:   configView,
-				configMeta:   configMeta,
-				authFiles:    authResp.Files,
-				hasAuthFiles: true,
-			}, nil
+			if decomposeOK {
+				etagChanged := management.IsStrongETag(probe.storedETag) && management.IsStrongETag(configETag) && configETag != probe.storedETag
+				digestChanged := computeRuntimeIdentityDigest(families, openAICompat, authResp.Files) != probe.runtimeIdentityDigest
+				return etagChanged || digestChanged, &prefetchedConfigState{
+					configView:   configView,
+					configMeta:   configMeta,
+					authFiles:    authResp.Files,
+					hasAuthFiles: true,
+				}, nil
+			}
 		}
 	}
 
@@ -1506,6 +1507,7 @@ func (h *Handler) updateCoordinatorAuthFile(updated management.AuthFile) {
 	if h.stateCoord == nil {
 		return
 	}
+	indexChanged := false
 	applied := h.stateCoord.UpdateBaseline(func(state *projectedConfigState, dirty []statecoord.DomainKey) {
 		if state.AuthFilesUnavailable {
 			return
@@ -1527,17 +1529,24 @@ func (h *Handler) updateCoordinatorAuthFile(updated management.AuthFile) {
 		replaced := false
 		for idx := range state.AuthFiles {
 			cur := state.AuthFiles[idx]
-			if cur.Name == cloned.Name && (cloned.AuthIndex == "" || cur.AuthIndex == cloned.AuthIndex) {
-				state.AuthFiles[idx] = cloned
-				replaced = true
-				break
+			if cur.Name != cloned.Name {
+				continue
 			}
+			if cloned.AuthIndex != "" && cur.AuthIndex != "" && cur.AuthIndex != cloned.AuthIndex {
+				// Same file name now carries a different runtime auth_index;
+				// invalidate so consoles never observe a duplicate stale identity.
+				indexChanged = true
+				return
+			}
+			state.AuthFiles[idx] = cloned
+			replaced = true
+			break
 		}
 		if !replaced {
 			state.AuthFiles = append(state.AuthFiles, cloned)
 		}
 	})
-	if applied {
+	if applied && !indexChanged {
 		h.stateCoord.Notify(scopes...)
 		return
 	}
@@ -1896,39 +1905,43 @@ func (h *Handler) loadUpstreamProjectedStateWithBase(
 	)
 
 	configETag := strings.TrimSpace(configMeta.Header.Get("ETag"))
-	completeView := management.IsAuthoritativeV8ConfigView(configView, configETag)
+	apiKeysView, apiKeysETag, hasAPIKeysView := client.ResolveAuthoritativeAPIKeysView(ctx, configView, configETag)
+	oauthView, hasOAuthView := client.ResolveAuthoritativeOAuthView(ctx, configView, configETag)
+	completeView := hasAPIKeysView && hasOAuthView
 
-	if completeView {
+	if hasAPIKeysView {
 		// Real CPA v8 root GET /v8/management/config includes all API-key families
-		// with runtime auth_index injected and all OAuth rule maps atomically under
-		// one ConfigV8 lock, eliminating 11 redundant subpath round trips.
-		if entries, errCompat := management.EditableOpenAICompatibilityFromView(configView, configETag); errCompat != nil {
+		// with runtime auth_index injected under one ConfigV8 lock, eliminating 8
+		// redundant subpath round trips.
+		if entries, errCompat := management.EditableOpenAICompatibilityFromView(apiKeysView, apiKeysETag); errCompat != nil {
 			openAIFailed = true
 		} else {
 			openAICompat = entries
 		}
 		for idx, spec := range providerConfigFamilies {
-			if entries, errFam := management.EditableConfigAPIKeysFromView(configView, configETag, spec.Family); errFam != nil {
+			if entries, errFam := management.EditableConfigAPIKeysFromView(apiKeysView, apiKeysETag, spec.Family); errFam != nil {
 				familyFailed[idx] = true
 			} else {
 				familyEntries[idx] = entries
 			}
 		}
-		if rawAliases, errAlias := management.OAuthModelAliasesFromView(configView); errAlias != nil {
+	}
+	if hasOAuthView {
+		if rawAliases, errAlias := management.OAuthModelAliasesFromView(oauthView); errAlias != nil {
 			oauthAliasesUnavailable = true
 		} else if projected, projErr := projectManagementOAuthModelAliases(rawAliases); projErr != nil {
 			oauthAliasesUnavailable = true
 		} else {
 			oauthAliases = projected
 		}
-		if rawExcluded, errExcl := management.OAuthExcludedModelsFromView(configView); errExcl != nil {
+		if rawExcluded, errExcl := management.OAuthExcludedModelsFromView(oauthView); errExcl != nil {
 			oauthExcludedUnavailable = true
 		} else if projected, projErr := projectManagementOAuthExcludedModels(rawExcluded); projErr != nil {
 			oauthExcludedUnavailable = true
 		} else {
 			oauthExcluded = projected
 		}
-		if rawRules, errRules := management.OAuthRequestScopedErrorsFromView(configView); errRules != nil {
+		if rawRules, errRules := management.OAuthRequestScopedErrorsFromView(oauthView); errRules != nil {
 			oauthErrorRulesUnavailable = true
 		} else if projected, projErr := projectManagementOAuthRequestScopedErrors(rawRules); projErr != nil {
 			oauthErrorRulesUnavailable = true
@@ -1937,7 +1950,7 @@ func (h *Handler) loadUpstreamProjectedStateWithBase(
 		}
 	}
 
-	if !completeView || !hasStoredLayout || !hasAuthFiles {
+	if !hasAPIKeysView || !hasOAuthView || !hasStoredLayout || !hasAuthFiles {
 		var wg sync.WaitGroup
 		if !hasStoredLayout {
 			wg.Go(func() {
@@ -1960,7 +1973,7 @@ func (h *Handler) loadUpstreamProjectedStateWithBase(
 				authFiles = filesResp.Files
 			})
 		}
-		if !completeView {
+		if !hasAPIKeysView {
 			wg.Go(func() {
 				entries, errCompat := client.EditableOpenAICompatibility(ctx)
 				if errCompat != nil {
@@ -1984,7 +1997,8 @@ func (h *Handler) loadUpstreamProjectedStateWithBase(
 					familyEntries[idx] = entries
 				})
 			}
-
+		}
+		if !hasOAuthView {
 			wg.Go(func() {
 				rawAliases, errAlias := client.OAuthModelAliases(ctx)
 				if errAlias != nil {

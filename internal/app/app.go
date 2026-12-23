@@ -513,9 +513,6 @@ func resolveDefaultCPAServerID(ctx context.Context, handler *api.Handler, repo *
 			return "", errClient
 		}
 	}
-	if id := client.ObservedServerID(); id != "" {
-		return id, nil
-	}
 	identity, _, err := client.ServerID(ctx)
 	if err != nil {
 		// Only accept deployment identities from authenticated CPA responses;

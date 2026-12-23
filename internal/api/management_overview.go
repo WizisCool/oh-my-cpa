@@ -168,7 +168,7 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 			usageErr           error
 		)
 		if h.stateCoord != nil {
-			if env, coordErr := statecoord.ProjectTyped(opCtx, h.stateCoord, func(state projectedConfigState, _ uint64) ([2]int, error) {
+			if env, ready, coordErr := statecoord.PeekTyped(h.stateCoord, func(state projectedConfigState, _ uint64) ([2]int, error) {
 				if state.IsBaselineUnknown {
 					return [2]int{}, errStateSliceUnavailable
 				}
@@ -177,7 +177,7 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 					mgmtCount = len(state.ClientKeys)
 				}
 				return [2]int{mgmtCount, state.ProviderKeyCount}, nil
-			}); coordErr == nil {
+			}); coordErr == nil && ready {
 				projectedKeyCounts = true
 				projectedMgmtKeys = env.Data[0]
 				projectedProvKeys = env.Data[1]

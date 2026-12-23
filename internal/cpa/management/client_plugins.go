@@ -228,6 +228,67 @@ type PluginDeleteResult struct {
 	RestartRequired   bool   `json:"restart_required"`
 }
 
+// ClonePluginList returns a deep copy of list with independent slices, pointers,
+// and nested metadata so concurrent callers can safely enrich entries without
+// racing or mutating shared flight/cache state.
+func ClonePluginList(list PluginList) PluginList {
+	out := list
+	if list.Plugins == nil {
+		return out
+	}
+	out.Plugins = make([]PluginItem, len(list.Plugins))
+	for i, item := range list.Plugins {
+		out.Plugins[i] = clonePluginItem(item)
+	}
+	return out
+}
+
+func clonePluginConfigFields(fields []PluginConfigField) []PluginConfigField {
+	if fields == nil {
+		return nil
+	}
+	out := make([]PluginConfigField, len(fields))
+	for i, field := range fields {
+		cloned := field
+		cloned.EnumValues = slices.Clone(field.EnumValues)
+		if field.Default != nil {
+			cloned.Default = bytes.Clone(field.Default)
+		}
+		out[i] = cloned
+	}
+	return out
+}
+
+func clonePluginItem(item PluginItem) PluginItem {
+	out := item
+	if item.Priority != nil {
+		v := *item.Priority
+		out.Priority = &v
+	}
+	if item.Fused != nil {
+		v := *item.Fused
+		out.Fused = &v
+	}
+	if item.RuntimeGeneration != nil {
+		v := *item.RuntimeGeneration
+		out.RuntimeGeneration = &v
+	}
+	out.OAuthProviders = slices.Clone(item.OAuthProviders)
+	out.ConfigFields = clonePluginConfigFields(item.ConfigFields)
+	out.Menus = slices.Clone(item.Menus)
+	if item.ManagementRoutes != nil {
+		routes := slices.Clone(*item.ManagementRoutes)
+		out.ManagementRoutes = &routes
+	}
+	if item.Metadata != nil {
+		meta := *item.Metadata
+		meta.ConfigFields = clonePluginConfigFields(item.Metadata.ConfigFields)
+		out.Metadata = &meta
+	}
+	out.OAuthProviderEntries = slices.Clone(item.OAuthProviderEntries)
+	return out
+}
+
 // PluginList reads the installed-plugin document. A bare array is still
 // accepted, since it carries the same entries without the global state.
 // Concurrent callers sharing the same gateway scope coalesce onto one flight.
@@ -265,8 +326,7 @@ func (c *Client) PluginList(ctx context.Context) (PluginList, error) {
 	if err != nil {
 		return PluginList{}, err
 	}
-	res.Plugins = slices.Clone(res.Plugins)
-	return res, nil
+	return ClonePluginList(res), nil
 }
 
 // Plugins returns only the installed entries.

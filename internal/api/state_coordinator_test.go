@@ -4515,8 +4515,9 @@ func TestOutboundProxyIgnoresPendingScalarForSyncStatus(t *testing.T) {
 	}
 	t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
 
-	// Stage a pending proxy_url scalar without flushing to CPA.
+	// Stage both optimistic Scalars.ProxyURL and PendingScalars without flushing to CPA.
 	handler.stateCoord.UpdateBaseline(func(state *projectedConfigState, _ []statecoord.DomainKey) {
+		state.Scalars.ProxyURL = "http://proxy-a.internal:8080"
 		state.PendingScalars["proxy_url"] = pendingScalarEntry{Value: "http://proxy-a.internal:8080", Seq: 1}
 	})
 	resp, raw := getJSON(t, httpClient, baseURL+"/omc/api/v1/management/outbound-proxy")
@@ -4632,5 +4633,156 @@ func TestUpdateCoordinatorAuthFilePreservesPendingToggleAndPushStatusRaceFree(t 
 	}
 	if !env.Data.Disabled || env.Data.Note != "updated note" {
 		t.Fatalf("updated auth file = (disabled=%v, note=%q), want (true, 'updated note')", env.Data.Disabled, env.Data.Note)
+	}
+
+	// Updating the same file name with a changed auth_index must invalidate rather
+	// than appending a duplicate entry alongside the old index.
+	handler.updateCoordinatorAuthFile(management.AuthFile{
+		Name:      "codex-a.json",
+		AuthIndex: "idx-b",
+		Provider:  "codex",
+		Type:      "codex",
+	})
+	if env2, ready2, _ := statecoord.PeekTyped(handler.stateCoord, func(state projectedConfigState, _ uint64) (int, error) {
+		return len(state.AuthFiles), nil
+	}); ready2 && env2.Data > 1 {
+		t.Fatalf("expected invalidation instead of duplicate same-name auth file entries, got count=%d", env2.Data)
+	}
+}
+
+func TestBrokerEpochPreventsStaleSelectiveReconnect(t *testing.T) {
+	broker := statecoord.NewBroker()
+	defer broker.Close()
+	if broker.Epoch() == "" {
+		t.Fatal("expected non-empty broker epoch")
+	}
+	broker.Publish(statecoord.Event{Type: statecoord.EventStateSync, Version: 2, Scopes: []string{"management-quota"}})
+	broker.Publish(statecoord.Event{Type: statecoord.EventStateSync, Version: 3, Scopes: []string{"management-providers"}})
+
+	// Missing or mismatched epoch (e.g. after OMC restart) must reject selective recovery.
+	if _, ok := broker.ScopesSince("", 1, 3); ok {
+		t.Fatal("expected empty epoch to fall back to broad reconciliation")
+	}
+	if _, ok := broker.ScopesSince("other-process-epoch", 1, 3); ok {
+		t.Fatal("expected mismatched epoch to fall back to broad reconciliation")
+	}
+	missed, ok := broker.ScopesSince(broker.Epoch(), 2, 3)
+	if !ok || !slices.Equal(missed, []string{"management-providers"}) {
+		t.Fatalf("matching epoch ScopesSince = (%v, %v), want ([management-providers], true)", missed, ok)
+	}
+}
+
+func TestPartialConfigViewWithoutAPIKeysFallsBackToSubpaths(t *testing.T) {
+	doc := "config-version: 8\nserver:\n  port: 8317\n"
+	etag := rawConfigYAMLTag(doc)
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/config-version":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte("8"))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
+			// Partial gateway: strong ETag + config-version 8 + server, but omits api-keys!
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"config-version":8,"server":{"port":8317}}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/api-keys":
+			// Partial gateway does not serve /config/api-keys root (plain 404 without not_found marker).
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte(`not found`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/api-keys/codex":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`[{"name":"codex-1","base-url":"https://relay.test","keys":[{"api-key":"sk-codex-partial","auth_index":"idx-partial"}]}]`))
+		case strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/"):
+			writer.Header().Set("Content-Type", "application/json")
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte(`{"error":"not_found"}`))
+		default:
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	client, err := management.NewClient(cpaServer.URL, "test-key", 5*time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Prime strong ETag capability on config-version.
+	if _, err := client.ConfigETagCheck(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	var handler *Handler
+	_, _, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+	_ = repo
+	items, known := handler.readProviderItemsUpstreamWithStatus(t.Context(), client)
+	if !known || len(items) != 1 || items[0].Family != "codex" {
+		t.Fatalf("partial gateway fallback providers = (known=%v, items=%+v), want 1 codex provider", known, items)
+	}
+}
+
+func TestPluginListDeepClonesAcrossSharingBoundaries(t *testing.T) {
+	var pluginHits atomic.Int64
+	doc := "config-version: 8\nobservability:\n  logs:\n    debug: false\n"
+	etag := rawConfigYAMLTag(doc)
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/v8/management/config/config-version":
+			writer.Header().Set("ETag", etag)
+			_, _ = writer.Write([]byte("8"))
+		case "/v8/management/config.yaml":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/yaml")
+			_, _ = writer.Write([]byte(doc))
+		case "/v8/management/config":
+			writer.Header().Set("ETag", etag)
+			_, _ = writer.Write([]byte(`{"config-version":8,"api-keys":{},"oauth":{}}`))
+		case "/v8/management/credentials":
+			_, _ = writer.Write([]byte(`{"files":[]}`))
+		case "/v8/management/plugins":
+			pluginHits.Add(1)
+			_, _ = writer.Write([]byte(`{"plugins_enabled":true,"plugins":[{"id":"demo","enabled":true,"metadata":{"name":"Original","version":"1.0.0"}}]}`))
+		default:
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	var handler *Handler
+	_, _, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+	inst, err := repo.GetInstance(t.Context(), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.BaseURL = cpaServer.URL
+	inst.UpdatedAt = time.Now().UTC()
+	if err := repo.UpsertInstance(t.Context(), inst); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{RefreshInterval: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+	client, err := handler.capabilityClient(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := handler.readCachedPluginList(t.Context(), client)
+	if err != nil || len(first.Plugins) != 1 || first.Plugins[0].Metadata == nil {
+		t.Fatalf("first readCachedPluginList failed: err=%v list=%+v", err, first)
+	}
+	first.Plugins[0].Metadata.Name = "MutatedByCaller"
+	second, err := handler.readCachedPluginList(t.Context(), client)
+	if err != nil || len(second.Plugins) != 1 || second.Plugins[0].Metadata == nil {
+		t.Fatalf("second readCachedPluginList failed: err=%v list=%+v", err, second)
+	}
+	if second.Plugins[0].Metadata.Name != "Original" {
+		t.Fatalf("cached plugin metadata mutated across callers: got %q, want Original", second.Plugins[0].Metadata.Name)
+	}
+	if pluginHits.Load() != 1 {
+		t.Fatalf("expected second read to hit rawPlugins cache (1 CPA hit), got %d", pluginHits.Load())
 	}
 }

@@ -303,17 +303,16 @@ func (h *Handler) readRoutingBoardWithRaw(
 		compatErr error
 	)
 
-	if management.IsAuthoritativeV8ConfigView(configView, configMeta.Header.Get("ETag")) {
-		configETag := configMeta.Header.Get("ETag")
+	if apiKeysView, configETag, ok := client.ResolveAuthoritativeAPIKeysView(fetchCtx, configView, configMeta.Header.Get("ETag")); ok {
 		for idx, spec := range providerConfigFamilies {
-			entries, err := management.EditableConfigAPIKeysFromView(configView, configETag, spec.Family)
+			entries, err := management.EditableConfigAPIKeysFromView(apiKeysView, configETag, spec.Family)
 			if err != nil {
 				familyPartial = append(familyPartial, string(spec.Family))
 				continue
 			}
 			familyEntries[idx] = entries
 		}
-		compat, compatErr = management.EditableOpenAICompatibilityFromView(configView, configETag)
+		compat, compatErr = management.EditableOpenAICompatibilityFromView(apiKeysView, configETag)
 	} else {
 		// Legacy or partial mock gateway: fetch subpath slices in parallel while
 		// reusing settings and auth files already retrieved above.

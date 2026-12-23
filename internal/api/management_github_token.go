@@ -261,8 +261,8 @@ func (h *Handler) testGitHubToken(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	if token == "" {
-		// Read directly from CPA rather than the 5-minute cache so tests reflect recent YAML edits immediately.
-		stored, err := h.readReleaseToken(request.Context())
+		// Read directly from CPA rather than the 5-minute cache or projected baseline so tests reflect recent YAML edits immediately.
+		stored, err := h.readReleaseTokenLive(request.Context())
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			writeCPAFacadeError(writer, err)
 			return

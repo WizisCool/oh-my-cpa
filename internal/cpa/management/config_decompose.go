@@ -1,6 +1,7 @@
 package management
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -41,6 +42,100 @@ func IsCompleteV8ConfigView(view map[string]any) bool {
 // proving the gateway serves atomic full-config snapshots at /v8/management/config.
 func IsAuthoritativeV8ConfigView(view map[string]any, etag string) bool {
 	return IsStrongETag(etag) && IsCompleteV8ConfigView(view)
+}
+
+// HasAPIKeysSection reports whether view explicitly contains an "api-keys"
+// mapping, proving the root view includes the gateway's provider families.
+func HasAPIKeysSection(view map[string]any) bool {
+	if view == nil {
+		return false
+	}
+	raw, ok := view["api-keys"]
+	if !ok || raw == nil {
+		return false
+	}
+	_, isMap := raw.(map[string]any)
+	return isMap
+}
+
+// HasOAuthSection reports whether view explicitly contains an "oauth" mapping.
+func HasOAuthSection(view map[string]any) bool {
+	if view == nil {
+		return false
+	}
+	raw, ok := view["oauth"]
+	if !ok || raw == nil {
+		return false
+	}
+	_, isMap := raw.(map[string]any)
+	return isMap
+}
+
+// ResolveAuthoritativeAPIKeysView returns an authoritative view carrying the
+// gateway's complete "api-keys" section and its strong ETag, or (nil, "", false)
+// when callers must fall back to per-family subpath reads.
+//
+// If the root GET /v8/management/config response already includes an "api-keys"
+// map alongside "config-version": 8 and a strong ETag, it is reused directly
+// with zero extra CPA requests. If "api-keys" is omitted from the root view
+// (such as an OAuth-only deployment or a partial gateway), one probe to
+// GET /v8/management/config/api-keys either confirms CPA's explicit 404
+// {"error":"not_found"} empty state or retrieves the strongly tagged map; any
+// unverified/partial response triggers per-family subpath fallback.
+func (c *Client) ResolveAuthoritativeAPIKeysView(ctx context.Context, view map[string]any, etag string) (map[string]any, string, bool) {
+	if !IsAuthoritativeV8ConfigView(view, etag) {
+		return nil, "", false
+	}
+	trimmedETag := strings.TrimSpace(etag)
+	if HasAPIKeysSection(view) {
+		return view, trimmedETag, true
+	}
+	if c == nil {
+		return nil, "", false
+	}
+	var section map[string]any
+	found, meta, err := c.configValueAtWithMeta(ctx, []string{"api-keys"}, &section)
+	if err != nil {
+		return nil, "", false
+	}
+	if !found {
+		return map[string]any{"config-version": 8, "api-keys": map[string]any{}}, trimmedETag, true
+	}
+	sectionETag := strings.TrimSpace(meta.Header.Get("ETag"))
+	if !IsStrongETag(sectionETag) {
+		return nil, "", false
+	}
+	if section == nil {
+		section = map[string]any{}
+	}
+	return map[string]any{"config-version": 8, "api-keys": section}, sectionETag, true
+}
+
+// ResolveAuthoritativeOAuthView returns an authoritative view carrying the
+// gateway's "oauth" section, confirming omitted sections via a single
+// GET /v8/management/config/oauth probe before skipping subpath reads.
+func (c *Client) ResolveAuthoritativeOAuthView(ctx context.Context, view map[string]any, etag string) (map[string]any, bool) {
+	if !IsAuthoritativeV8ConfigView(view, etag) {
+		return nil, false
+	}
+	if HasOAuthSection(view) {
+		return view, true
+	}
+	if c == nil {
+		return nil, false
+	}
+	var section map[string]any
+	found, _, err := c.configValueAtWithMeta(ctx, []string{"oauth"}, &section)
+	if err != nil {
+		return nil, false
+	}
+	if !found {
+		return map[string]any{"config-version": 8, "oauth": map[string]any{}}, true
+	}
+	if section == nil {
+		section = map[string]any{}
+	}
+	return map[string]any{"config-version": 8, "oauth": section}, true
 }
 
 func groupsFromConfigView(view map[string]any, path []string) ([]map[string]any, bool, error) {

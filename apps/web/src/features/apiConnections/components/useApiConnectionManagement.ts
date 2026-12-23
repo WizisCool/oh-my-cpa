@@ -156,7 +156,10 @@ export function useApiConnectionManagement({
     }
   }, []);
 
-  React.useEffect(() => dismissPendingProbeToasts, [dismissPendingProbeToasts]);
+  React.useEffect(() => () => {
+    probeSessionRef.current += 1;
+    dismissPendingProbeToasts();
+  }, [dismissPendingProbeToasts]);
   const [isPullingModels, setIsPullingModels] = useState(false);
   const [testingKeyIds, setTestingKeyIds] = useState<Set<string>>(new Set());
   const [isTestingAllKeys, setIsTestingAllKeys] = useState(false);

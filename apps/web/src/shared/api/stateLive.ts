@@ -41,6 +41,7 @@ export interface StateEnvelope<T> {
 export interface StateSyncEvent {
   type: StateLiveEventType;
   version: number;
+  epoch?: string;
   scopes?: string[];
   missed_scopes?: string[];
   code?: string;
@@ -178,6 +179,7 @@ export function parseStateSyncEvent(fallbackType: StateLiveEventType, rawData: u
         ? rawType
         : fallbackType;
     const version = typeof parsed.version === 'number' && Number.isFinite(parsed.version) ? parsed.version : 0;
+    const epoch = typeof parsed.epoch === 'string' && parsed.epoch !== '' ? parsed.epoch : undefined;
     const scopes = isStringArray(parsed.scopes) ? parsed.scopes : undefined;
     const missedScopes = isStringArray(parsed.missed_scopes) ? parsed.missed_scopes : undefined;
     const code = typeof parsed.code === 'string' ? parsed.code : undefined;
@@ -187,6 +189,7 @@ export function parseStateSyncEvent(fallbackType: StateLiveEventType, rawData: u
     return {
       type,
       version,
+      ...(epoch ? { epoch } : {}),
       ...(scopes ? { scopes } : {}),
       ...(missedScopes !== undefined ? { missed_scopes: missedScopes } : {}),
       ...(code ? { code } : {}),
@@ -224,6 +227,7 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   let retryTimer: unknown = null;
   let detachVisibility: (() => void) | null = null;
   let lastObservedVersion = 0;
+  let lastObservedEpoch = '';
 
   const setState = (next: LiveChannelState) => {
     if (next === state) return;
@@ -232,6 +236,9 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
   };
 
   const emit = (event: StateSyncEvent) => {
+    if (event.type === 'ready' && event.epoch) {
+      lastObservedEpoch = event.epoch;
+    }
     if (event.version > 0) {
       lastObservedVersion = event.version;
     }
@@ -240,9 +247,9 @@ export function createStateLiveChannel(deps: StateLiveChannelDeps) {
 
   const resolveConnectURL = () => {
     const base = deps.url();
-    if (lastObservedVersion <= 0) return base;
+    if (lastObservedVersion <= 0 || !lastObservedEpoch) return base;
     const separator = base.includes('?') ? '&' : '?';
-    return `${base}${separator}since_version=${lastObservedVersion}`;
+    return `${base}${separator}since_version=${lastObservedVersion}&since_epoch=${encodeURIComponent(lastObservedEpoch)}`;
   };
 
   const close = () => {

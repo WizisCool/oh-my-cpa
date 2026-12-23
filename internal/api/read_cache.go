@@ -431,7 +431,11 @@ func (h *Handler) readCachedPluginList(ctx context.Context, client *management.C
 	}
 	if h.readCaches != nil {
 		key := h.readCacheStateKey(h.readCaches.pluginGen.Load()) + "|" + client.CacheScope()
-		return h.readCaches.rawPlugins.GetOrLoad(ctx, key, h.readCacheTTL(2*time.Second), loader)
+		list, err := h.readCaches.rawPlugins.GetOrLoad(ctx, key, h.readCacheTTL(2*time.Second), loader)
+		if err != nil {
+			return management.PluginList{}, err
+		}
+		return management.ClonePluginList(list), nil
 	}
 	return loader(ctx)
 }

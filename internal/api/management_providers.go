@@ -760,21 +760,22 @@ func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, clien
 	// families plus openai-compatibility with runtime auth_index injected under a
 	// single ConfigV8 lock, replacing 8 parallel subpath requests.
 	if client.HasStrongConfigViewETag() {
-		if view, meta, viewErr := client.ConfigView(ctx); viewErr == nil && management.IsAuthoritativeV8ConfigView(view, meta.Header.Get("ETag")) {
-			etag := meta.Header.Get("ETag")
-			configFamilies := make(map[management.ConfigKeyFamily][]management.ConfigAPIKey, len(providerConfigFamilies))
-			allOK := true
-			for _, spec := range providerConfigFamilies {
-				entries, famErr := management.EditableConfigAPIKeysFromView(view, etag, spec.Family)
-				if famErr != nil {
-					allOK = false
-					break
+		if view, meta, viewErr := client.ConfigView(ctx); viewErr == nil {
+			if apiKeysView, etag, ok := client.ResolveAuthoritativeAPIKeysView(ctx, view, meta.Header.Get("ETag")); ok {
+				configFamilies := make(map[management.ConfigKeyFamily][]management.ConfigAPIKey, len(providerConfigFamilies))
+				allOK := true
+				for _, spec := range providerConfigFamilies {
+					entries, famErr := management.EditableConfigAPIKeysFromView(apiKeysView, etag, spec.Family)
+					if famErr != nil {
+						allOK = false
+						break
+					}
+					configFamilies[spec.Family] = entries
 				}
-				configFamilies[spec.Family] = entries
-			}
-			if allOK {
-				if compat, compatErr := management.EditableOpenAICompatibilityFromView(view, etag); compatErr == nil {
-					return projectProviderItemsFromRaw(configFamilies, compat, customNames, customWebsites, testModels), true
+				if allOK {
+					if compat, compatErr := management.EditableOpenAICompatibilityFromView(apiKeysView, etag); compatErr == nil {
+						return projectProviderItemsFromRaw(configFamilies, compat, customNames, customWebsites, testModels), true
+					}
 				}
 			}
 		}

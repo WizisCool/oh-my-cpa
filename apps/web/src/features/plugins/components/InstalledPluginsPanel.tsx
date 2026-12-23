@@ -152,16 +152,21 @@ export function InstalledPluginsPanel({
         inFlightTogglesRef.current = Math.max(0, inFlightTogglesRef.current - 1);
       }
     },
-    onSuccess: ({ seq, overlapped, outcome }, variables) => {
+    onSuccess: async ({ seq, overlapped, outcome }, variables) => {
       const isLatestAndIsolated = !overlapped && seq === toggleSeqRef.current && inFlightTogglesRef.current === 0;
       if (outcome && isLatestAndIsolated) {
-        queryClient.setQueryData(['management-plugins'], outcome.response);
+        // Cancel any older in-flight list fetch so its response cannot overwrite
+        // the confirmed snapshot returned by waitForPluginRuntime.
+        await queryClient.cancelQueries({ queryKey: ['management-plugins'] });
+        if (seq === toggleSeqRef.current && inFlightTogglesRef.current === 0) {
+          queryClient.setQueryData(['management-plugins'], outcome.response);
+        }
       }
       if (!outcome) toast.warning(t('plugin.runtime_unconfirmed'));
       else if (outcome.status === 'timeout') toast.warning(t('plugin.runtime_pending'));
       else if (outcome.status === 'system-disabled') toast.warning(t('plugin.runtime_system_disabled'));
       else toast.success(variables.enabled ? t('plugin.enabled_success') : t('plugin.disabled_success'));
-      if (outcome?.status === 'ready' && isLatestAndIsolated) {
+      if (outcome?.status === 'ready' && isLatestAndIsolated && seq === toggleSeqRef.current && inFlightTogglesRef.current === 0) {
         void queryClient.invalidateQueries({ queryKey: ['management-plugin-store'] });
         void queryClient.invalidateQueries({ queryKey: UPDATE_STATUS_QUERY_KEY });
       } else {

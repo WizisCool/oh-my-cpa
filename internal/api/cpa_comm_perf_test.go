@@ -1276,20 +1276,40 @@ func TestCPACommPerformanceBudget(t *testing.T) {
 		t.Fatalf("provider key mask enrichment hit CPA with warm StateCoordinator: reqs=%d [%s]", masks.TotalRequests, masks.endpointSummary())
 	}
 
-	// 6. Push-refresh active: 60s of scheduled ticks (12 x 5s) must issue <= 1 defensive safety-net check.
+	// 6. Push-refresh active: establish the initial safety-check baseline, assert
+	// zero probes across the 55s suppression window (11 x 5s), then advance to 60s
+	// and verify the defensive config-version safety check actually fires.
 	h.SetCPAPushRefreshStatus(func() bool { return true })
 	defer h.SetCPAPushRefreshStatus(nil)
-	idlePush := measure(func() {
-		schedCtx := statecoord.WithScheduledRefresh(context.Background())
+	schedCtx := statecoord.WithScheduledRefresh(context.Background())
+	// Advance past initial post-write reload grace and record a clean safety-check timestamp.
+	advance(65 * time.Second)
+	if err := h.stateCoord.RefreshNow(schedCtx); err != nil {
+		t.Fatalf("seed safety-check RefreshNow: %v", err)
+	}
+	advance(65 * time.Second)
+	if err := h.stateCoord.RefreshNow(schedCtx); err != nil {
+		t.Fatalf("close grace safety-check RefreshNow: %v", err)
+	}
+	suppressedPush := measure(func() {
 		for range 11 {
 			advance(5 * time.Second)
 			if err := h.stateCoord.RefreshNow(schedCtx); err != nil {
-				t.Fatalf("scheduled RefreshNow: %v", err)
+				t.Fatalf("suppressed scheduled RefreshNow: %v", err)
 			}
 		}
 	})
-	if idlePush.TotalRequests > 1 {
-		t.Fatalf("push-refresh 55s idle exceeded budget: reqs=%d (max 1) [%s]", idlePush.TotalRequests, idlePush.endpointSummary())
+	if suppressedPush.TotalRequests != 0 {
+		t.Fatalf("push-refresh 55s suppression window issued unexpected requests: reqs=%d (want 0) [%s]", suppressedPush.TotalRequests, suppressedPush.endpointSummary())
+	}
+	safetyDeadline := measure(func() {
+		advance(5 * time.Second) // reaches 60s since lastPushSafetyCheckAt
+		if err := h.stateCoord.RefreshNow(schedCtx); err != nil {
+			t.Fatalf("60s deadline scheduled RefreshNow: %v", err)
+		}
+	})
+	if safetyDeadline.TotalRequests < 1 {
+		t.Fatalf("push-refresh 60s defensive safety check did not fire: reqs=%d (want >= 1)", safetyDeadline.TotalRequests)
 	}
 
 	// 7. 20 concurrent users hitting 8 routes (160 requests) with warm StateCoordinator must collapse to <= 6 CPA requests and 0 ConfigV8 locks.

@@ -14,7 +14,7 @@ to its v8 contract (minimum CPA **v8.1.29**):
 | Retired `/v0/management` read | v8 replacement | Notes |
 | --- | --- | --- |
 | `GET /v0/management/config.yaml` | `GET /v8/management/config.yaml?raw=true` | Added in CPA v8.1.29; returns untouched on-disk YAML bytes with strong `ETag` (`If-Match`-compatible), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `X-CPA-SERVER-ID` for legacy layout detection and encrypted pre-write backups. |
-| `GET /v0/management/config` | `GET /v8/management/config` / `GET /v8/management/config/config-version` (`If-None-Match`) / `GET /v8/management/config.yaml` | When `/v8/management/config` returns an authoritative v8 document (`"config-version": 8` with a strong SHA-256 `ETag`), OMC decomposes all 7 `api-keys.*` families, `openai-compatibility`, and all 3 `oauth.*` rule maps from that single `ConfigV8` read instead of issuing separate subpath requests (partial gateways fall back to subpath reads). `StateCoordinator` reconciles via v8 config ETag / YAML revision checks with a bounded 30-second post-change reload-catchup deadline and 2-minute periodic runtime identity recheck; when CPA's live RESP `SUBSCRIBE usage` stream confirms `{"support_refresh":true}`, scheduled idle polling relaxes to a 60-second safety net while CPA's real-time `{"refresh":true}` frames trigger immediate reconciliation and close the 30-second post-write credential-model reload grace (`configWriteReloadGrace`) as soon as `refreshAuthState` finishes. |
+| `GET /v0/management/config` | `GET /v8/management/config` / `GET /v8/management/config/config-version` (`If-None-Match`) / `GET /v8/management/config.yaml` | When `/v8/management/config` returns an authoritative v8 document (`"config-version": 8` with a strong SHA-256 `ETag` and present `"api-keys"`/`"oauth"` sections, or with omitted sections explicitly verified via `/v8/management/config/api-keys` or `/v8/management/config/oauth`), OMC decomposes all 7 `api-keys.*` families, `openai-compatibility`, and all 3 `oauth.*` rule maps without per-family subpath requests (partial gateways fall back to subpath reads). `StateCoordinator` reconciles via v8 config ETag / YAML revision checks with a bounded 30-second post-change reload-catchup deadline and 2-minute periodic runtime identity recheck; when CPA's live RESP `SUBSCRIBE usage` stream confirms `{"support_refresh":true}`, scheduled idle polling relaxes to a 60-second safety net while CPA's real-time `{"refresh":true}` frames wake reconciliation and invalidate cached credential models and auth-file lists immediately while keeping the bounded 30-second post-write `configWriteReloadGrace` safeguard intact. |
 | `GET /v0/management/debug` | `GET /v8/management/config/config-version` | Probed directly with no `/v0/management` fallback: `404`/`405`/`501` reports `cpa_management_disabled`; `2xx` bodies other than integer `8` report `cpa_v8_required`; transient/401/5xx errors remain undecided. |
 | `GET /v0/management/<family>-api-key`, `GET /v0/management/openai-compatibility` | `GET /v8/management/config` (single-GET decomposition) / `GET /v8/management/config/api-keys/<family>` | Since CPA v8.1.7, v8 JSON reads inject `auth_index` directly on each key (and on keyless `openai-compatibility` groups); OMC decomposes all families from a single authoritative root `/v8/management/config` response whenever available (falling back to per-family subpaths otherwise) and strips `auth_index` before writing groups back. |
 | Plugin routes `/v0/management/<plugin>/*` & resources `/v0/resource/plugins/<id>/*` | Exempted by CPA | Preserved exclusively inside OMC's trusted Plugin Host boundary (`internal/cpa/management/client_plugin_host.go`, `internal/api/management_plugin_host.go`). |
@@ -144,23 +144,25 @@ the write gate by combining CPA's real-time RESP `SUBSCRIBE usage` push signals 
 lightweight conditional probes on `/v8/management/config/config-version` (`If-None-Match`).
 When the RESP subscription is live and CPA has confirmed `{"support_refresh":true}`, CPA
 broadcasts `{"refresh":true}` strictly after completing `reloadClients`/`refreshAuthState`
-or auth-file mutations; OMC wakes `StateCoordinator` immediately, closes the 30-second
-post-write credential-model reload grace window (`NotifyCPAReloadCompleted`), invalidates
-affected credential read caches, relaxes scheduled idle `config-version` probes to a
-60-second defensive safety net, and backs off empty pull-queue backfill sweeps progressively.
+or auth-file mutations; OMC wakes `StateCoordinator` immediately, invalidates cached
+credential models and auth-file listings (`NotifyCPAReloadCompleted`) while keeping any
+active bounded 30-second post-write `configWriteReloadGrace` safeguard intact (since
+`{"refresh":true}` does not identify a config revision), relaxes scheduled idle
+`config-version` probes to a 60-second defensive safety net, and backs off empty
+pull-queue backfill sweeps progressively.
 When push refresh is inactive (for example `usage.mode = pull` or `off`), `StateCoordinator`
 reconciles on its 5-second interval via conditional `config-version` probes and keeps a
 bounded 30-second reload-catchup deadline after startup or any ETag or revision change
 during which unchanged `304` ticks still re-check runtime credential and API-key identity
 (using two parallel calls — `GET /v8/management/config` + `GET /v8/management/credentials` —
-when `/config` is authoritative) and reuse the fetched snapshot directly when drift is
+when `/config` proves complete `api-keys` coverage) and reuse the fetched snapshot directly when drift is
 detected; grace closes only after one successful post-deadline identity check against the
 same coordinator baseline generation confirms no further drift, after which steady-state
 ticks return to zero-overhead `304` short-circuiting with a low-frequency 2-minute periodic
 runtime identity recheck so hot reloads finishing beyond 30 seconds still converge
 automatically. The credential model cache likewise defers caching `/credentials/models`
 results for up to 30 seconds (`configWriteReloadGrace`) after a strong ETag write or
-transition unless closed earlier by CPA's `{"refresh":true}` confirmation. Automatic
+transition. Automatic
 fallback to a single `GET /v8/management/config.yaml` revision check per tick occurs when
 the baseline lacks a strong `ETag`, a `200` probe omits or weakens its strong `ETag` (or a
 `304` response carries a weak or mismatched `ETag`—when OMC already holds a strong baseline

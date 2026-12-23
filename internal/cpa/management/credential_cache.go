@@ -396,11 +396,22 @@ func (s *credentialCacheStore) hasStrongConfigViewETag(scope string) bool {
 	return ok
 }
 
-// notifyCPAReloadCompleted is called when CPA explicitly signals over RESP
-// ({"refresh":true}) that its watcher finished reloading config/credentials.
-// Because CPA emits this frame strictly after refreshAuthState completes, any
-// pending post-write reload grace can close immediately while prior cached
-// credential models and auth-file listings are invalidated once.
+func (s *credentialCacheStore) modelsGeneration(scope string) uint64 {
+	gw := s.gateway(scope, false)
+	if gw == nil {
+		return 0
+	}
+	gw.mu.RLock()
+	gen := gw.modelsGen
+	gw.mu.RUnlock()
+	return gen
+}
+
+// notifyCPAReloadCompleted is called when CPA emits a real-time RESP
+// {"refresh":true} control frame after completing a reload or auth-file
+// mutation. Because CPA's refresh frame carries no config revision or ETag, it
+// invalidates cached credential models and auth-file listings immediately
+// without lifting an active bounded post-write reload grace window.
 func (s *credentialCacheStore) notifyCPAReloadCompleted(scope string) {
 	if scope == "" {
 		return
@@ -414,8 +425,6 @@ func (s *credentialCacheStore) notifyCPAReloadCompleted(scope string) {
 	gw.mu.Lock()
 	gw.modelsGen++
 	clear(gw.models)
-	gw.pendingReloadTag = ""
-	gw.pendingReloadUntil = time.Time{}
 	gw.lastStrongTagAt = time.Time{}
 	gw.mu.Unlock()
 }

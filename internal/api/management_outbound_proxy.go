@@ -65,16 +65,6 @@ func cpaProxyRemoved(view map[string]any) bool {
 	return isString && strings.TrimSpace(value) == ""
 }
 
-// @Summary Get outbound proxy settings
-// @Description Return OMC's outbound proxy mode, redacted address, and CPA synchronization state.
-// @Tags Config
-// @Produce json
-// @Security CookieAuth
-// @Success 200 {object} outboundProxyDTO
-// @Failure 401 {object} ErrorResponseDTO
-// @Failure 502 {object} ErrorResponseDTO
-// @Failure 503 {object} ErrorResponseDTO
-// @Router /v1/management/outbound-proxy [get]
 func cpaProxyMatchesString(settings repository.OutboundProxySettings, actualProxy string) bool {
 	if settings.Mode == outbound.ModeEnvironment {
 		return true
@@ -89,6 +79,16 @@ func cpaProxyMatchesString(settings repository.OutboundProxySettings, actualProx
 	return strings.TrimSpace(actualProxy) == expectedProxy
 }
 
+// @Summary Get outbound proxy settings
+// @Description Return OMC's outbound proxy mode, redacted address, and CPA synchronization state.
+// @Tags Config
+// @Produce json
+// @Security CookieAuth
+// @Success 200 {object} outboundProxyDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/outbound-proxy [get]
 func (h *Handler) getOutboundProxy(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 	store := repository.OutboundProxyStore{Repo: h.repo, Cipher: h.cipher}

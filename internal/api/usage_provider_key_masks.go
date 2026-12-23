@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -373,12 +374,20 @@ func (h *Handler) resolveProviderKeyMasks(
 	}
 
 	// Fast path: when StateCoordinator holds a clean projection for all needed
-	// namespaces, derive the key masks in memory (<1ms, 0 CPA requests) and
-	// enrich unclaimed indexes from the local SQLite identity archive.
+	// namespaces, derive the key masks in memory (<1ms, 0 CPA requests), enrich
+	// unclaimed indexes from the local SQLite identity archive, and store them
+	// in providerKeyMasks so subsequent usage requests skip repeated archive scans.
 	if h.stateCoord != nil {
 		if projected, ok := h.resolveProviderKeyMasksFromCoordinator(request.Context(), instance.ID, missed); ok {
 			for ns, masks := range projected {
-				resolved[ns] = masks
+				cacheKey := instance.ID + "|" + instance.BaseURL + "|" + string(ns)
+				nsMasks := masks
+				resolved[ns] = h.providerKeyMasks.masks(request.Context(), cacheKey, func(_ context.Context) (map[string]string, error) {
+					if !h.providerKeyMasks.isGeneration(genBefore) {
+						return nil, errors.New("provider key mask cache invalidated during projection")
+					}
+					return nsMasks, nil
+				})
 			}
 			if !h.providerKeyMasks.revalidateMixedHits(instance.ID, instance.BaseURL, resolved, preloaded, genBefore) {
 				return nil
@@ -400,9 +409,11 @@ func (h *Handler) resolveProviderKeyMasks(
 	var sharedView map[string]any
 	var sharedETag string
 	if len(missed) > 1 && client.HasStrongConfigViewETag() {
-		if view, meta, viewErr := client.ConfigView(ctx); viewErr == nil && management.IsAuthoritativeV8ConfigView(view, meta.Header.Get("ETag")) {
-			sharedView = view
-			sharedETag = meta.Header.Get("ETag")
+		if view, meta, viewErr := client.ConfigView(ctx); viewErr == nil {
+			if apiKeysView, etag, ok := client.ResolveAuthoritativeAPIKeysView(ctx, view, meta.Header.Get("ETag")); ok {
+				sharedView = apiKeysView
+				sharedETag = etag
+			}
 		}
 	}
 

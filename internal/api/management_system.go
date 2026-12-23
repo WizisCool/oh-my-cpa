@@ -487,19 +487,20 @@ func gatewayProviderCount(ctx context.Context, client *management.Client) *int {
 		return nil
 	}
 	if client.HasStrongConfigViewETag() {
-		if view, meta, err := client.ConfigView(ctx); err == nil && management.IsAuthoritativeV8ConfigView(view, meta.Header.Get("ETag")) {
-			etag := meta.Header.Get("ETag")
-			total, anyRead := 0, false
-			for _, spec := range providerConfigFamilies {
-				entries, famErr := management.EditableConfigAPIKeysFromView(view, etag, spec.Family)
-				if famErr != nil {
-					continue
+		if view, meta, err := client.ConfigView(ctx); err == nil {
+			if apiKeysView, etag, ok := client.ResolveAuthoritativeAPIKeysView(ctx, view, meta.Header.Get("ETag")); ok {
+				total, anyRead := 0, false
+				for _, spec := range providerConfigFamilies {
+					entries, famErr := management.EditableConfigAPIKeysFromView(apiKeysView, etag, spec.Family)
+					if famErr != nil {
+						continue
+					}
+					total += len(entries)
+					anyRead = true
 				}
-				total += len(entries)
-				anyRead = true
-			}
-			if anyRead {
-				return &total
+				if anyRead {
+					return &total
+				}
 			}
 		}
 	}

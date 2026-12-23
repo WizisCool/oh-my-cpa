@@ -285,11 +285,15 @@ refresh the warm baseline in place (`ReplaceBaseline`) and targeted credential f
 update the single credential entry in place (`updateCoordinatorAuthFile`), while filtered
 `auth-files` lookups (`?name=` / `?auth_index=`) use CPA's native server-side selector filter.
 When CPA's RESP `SUBSCRIBE usage` stream confirms `{"support_refresh":true}`, real-time
-`{"refresh":true}` frames drive immediate coordinator reconciliation and close post-write
-credential-model reload grace, letting scheduled idle polling relax to a 60-second safety net.
-Connected browser SSE streams (`/api/events?since_version=<N>`) use `statecoord.Broker`'s
-bounded version ring buffer so tab switches and brief reconnects carry `missed_scopes` on the
-`ready` frame and invalidate only changed scopes rather than re-fetching every console view.
+`{"refresh":true}` frames wake `StateCoordinator` immediately and invalidate cached
+credential models and auth-file lists (`NotifyCPAReloadCompleted`) while keeping any
+active bounded 30-second post-write `configWriteReloadGrace` safeguard intact, letting
+scheduled idle polling relax to a 60-second safety net. Connected browser SSE streams
+(`/api/events?since_version=<N>&since_epoch=<id>`) use `statecoord.Broker`'s bounded
+version ring buffer keyed to a per-process server `epoch` so tab switches and brief
+reconnects carry `missed_scopes` on the `ready` frame and invalidate only changed scopes
+while falling back to broad reconciliation whenever the server epoch changes across
+restarts.
 `model-square` serves the last provenance sweep less the connections `StateCoordinator` already
 holds as disabled; it peeks that memory only when loaded, so page reads never trigger a cold
 configuration load. For authenticated non-demo HTML navigations, the SPA handler

@@ -452,13 +452,23 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 	var oaiEntries []OpenAICompatibility
 	var oaiErr error
 	var configWG sync.WaitGroup
-	hasCompleteConfig := useRootConfigView && configErr == nil && IsAuthoritativeV8ConfigView(configView, configMeta.Header.Get("ETag"))
-	if hasCompleteConfig {
+	var (
+		apiKeysView map[string]any
+		apiKeysETag string
+		hasAPIKeys  bool
+		oauthView   map[string]any
+		hasOAuth    bool
+	)
+	if useRootConfigView && configErr == nil {
 		etag := configMeta.Header.Get("ETag")
+		apiKeysView, apiKeysETag, hasAPIKeys = c.ResolveAuthoritativeAPIKeysView(ctx, configView, etag)
+		oauthView, hasOAuth = c.ResolveAuthoritativeOAuthView(ctx, configView, etag)
+	}
+	if hasAPIKeys {
 		for idx, family := range ConfigKeyFamilies {
-			familyEntries[idx], familyErrs[idx] = EditableConfigAPIKeysFromView(configView, etag, family)
+			familyEntries[idx], familyErrs[idx] = EditableConfigAPIKeysFromView(apiKeysView, apiKeysETag, family)
 		}
-		oaiEntries, oaiErr = EditableOpenAICompatibilityFromView(configView, etag)
+		oaiEntries, oaiErr = EditableOpenAICompatibilityFromView(apiKeysView, apiKeysETag)
 	} else {
 		for idx, family := range ConfigKeyFamilies {
 			configWG.Add(1)
@@ -489,8 +499,8 @@ func (c *Client) listConfiguredModelSnapshot(ctx context.Context, maxModelReads 
 
 		aliases := map[string][]OAuthModelAlias{}
 		lookupConfigKey := ""
-		if hasCompleteConfig {
-			stored, aliasErr := OAuthModelAliasesFromView(configView)
+		if hasOAuth {
+			stored, aliasErr := OAuthModelAliasesFromView(oauthView)
 			if aliasErr != nil {
 				errs = append(errs, fmt.Errorf("oauth model aliases: %w", aliasErr))
 			} else {

@@ -37,6 +37,7 @@ const IDENTITY_ICON_PREFERENCE_KEYS = [
 
 export interface StateVersionTracker {
   lastVersion: number;
+  lastEpoch?: string;
 }
 
 interface ProvidersCacheShape {
@@ -177,10 +178,19 @@ export async function reconcileStateSyncEvent(
   const incomingVersion = event.version ?? 0;
 
   if (event.type === 'ready') {
+    const incomingEpoch = event.epoch;
+    const epochChanged =
+      Boolean(tracker.lastEpoch) &&
+      Boolean(incomingEpoch) &&
+      incomingEpoch !== tracker.lastEpoch;
     const missedUpdates =
-      tracker.lastVersion > 0 &&
-      (incomingVersion > tracker.lastVersion ||
-        (incomingVersion > 0 && incomingVersion < tracker.lastVersion));
+      epochChanged ||
+      (tracker.lastVersion > 0 &&
+        (incomingVersion > tracker.lastVersion ||
+          (incomingVersion > 0 && incomingVersion < tracker.lastVersion)));
+    if (incomingEpoch) {
+      tracker.lastEpoch = incomingEpoch;
+    }
     if (incomingVersion > 0) {
       // Adopt the server's current version even when lower than lastVersion so an OMC
       // process restart (which resets Bootstrap version to 1) starts a fresh epoch
@@ -188,10 +198,10 @@ export async function reconcileStateSyncEvent(
       tracker.lastVersion = incomingVersion;
     }
     if (missedUpdates) {
-      // When the server's version ring buffer covered the disconnect gap,
-      // reconcile strictly the scopes that actually changed instead of
-      // invalidating every console query prefix on every tab switch.
-      if (event.missed_scopes !== undefined) {
+      // Selective scope invalidation applies only when the server's broker epoch
+      // matches and its version history covered the disconnect gap. An epoch
+      // mismatch (for example after an OMC restart) always forces broad reconciliation.
+      if (!epochChanged && event.missed_scopes !== undefined) {
         if (event.missed_scopes.length === 0) {
           return;
         }

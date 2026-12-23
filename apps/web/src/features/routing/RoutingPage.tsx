@@ -314,31 +314,25 @@ export function RoutingPage() {
       let succeeded = 0;
       let failed = 0;
       let firstError: unknown = null;
-      let unsupported = false;
-      let cursor = 0;
-      const concurrency = Math.min(4, Math.max(1, selectors.length));
-      await Promise.all(Array.from({ length: concurrency }, async () => {
-        while (cursor < selectors.length && !unsupported) {
-          const index = cursor++;
-          try {
-            const result = await api.releaseSessionAffinity(selectors[index]!);
-            removed += result.removed;
-            if (result.active) active = true;
-            succeeded += 1;
-          } catch (error) {
-            if (isAffinityUnsupportedError(error)) {
-              unsupported = true;
-              if (firstError === null) firstError = error;
-              failed += 1;
-              return;
-            }
-            failed += 1;
+      // Keep releases sequential because the server endpoint holds the single
+      // global write permit with a 5s admission timeout; parallel calls risk
+      // write_busy failures without improving upstream throughput.
+      for (let index = 0; index < selectors.length; index += 1) {
+        try {
+          const result = await api.releaseSessionAffinity(selectors[index]!);
+          removed += result.removed;
+          if (result.active) active = true;
+          succeeded += 1;
+        } catch (error) {
+          if (isAffinityUnsupportedError(error)) {
+            if (succeeded === 0) throw error;
+            failed += selectors.length - index;
             if (firstError === null) firstError = error;
+            break;
           }
+          failed += 1;
+          if (firstError === null) firstError = error;
         }
-      }));
-      if (unsupported && cursor < selectors.length) {
-        failed += selectors.length - cursor;
       }
       if (succeeded === 0 && firstError !== null) {
         throw firstError;

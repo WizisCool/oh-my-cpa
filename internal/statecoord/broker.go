@@ -4,7 +4,10 @@
 package statecoord
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -44,6 +47,7 @@ var (
 type Event struct {
 	Type         string   `json:"type"`
 	Version      uint64   `json:"version"`
+	Epoch        string   `json:"epoch,omitempty"`
 	Scopes       []string `json:"scopes,omitempty"`
 	MissedScopes []string `json:"missed_scopes,omitempty"`
 	Code         string   `json:"code,omitempty"`
@@ -62,6 +66,7 @@ type brokerHistoryEntry struct {
 // Its mutex is an independent leaf lock: Publish never performs I/O or waits on readers.
 type Broker struct {
 	mu          sync.Mutex
+	epoch       string
 	subscribers map[uint64]chan Event
 	nextID      uint64
 	history     []brokerHistoryEntry
@@ -69,12 +74,30 @@ type Broker struct {
 	isClosed    bool
 }
 
+func newBrokerEpoch() string {
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err == nil {
+		return hex.EncodeToString(raw[:])
+	}
+	return fmt.Sprintf("t%x", time.Now().UnixNano())
+}
+
 // NewBroker constructs a live SSE event broker ready for subscriptions.
 func NewBroker() *Broker {
 	return &Broker{
+		epoch:       newBrokerEpoch(),
 		subscribers: make(map[uint64]chan Event),
 		done:        make(chan struct{}),
 	}
+}
+
+// Epoch returns the unique server-process identifier binding numeric state
+// versions to this broker's history across restarts.
+func (b *Broker) Epoch() string {
+	if b == nil {
+		return ""
+	}
+	return b.epoch
 }
 
 // Subscribe registers one SSE listener and returns its receive channel plus an
@@ -152,10 +175,14 @@ func (b *Broker) Publish(evt Event) {
 }
 
 // ScopesSince returns the deduplicated sorted union of scopes committed after
-// sinceVersion up through currentVersion when the broker's bounded history
-// covers the full range without a gap or sync_error. Returns (nil, false) when
-// callers should fall back to full invalidation.
-func (b *Broker) ScopesSince(sinceVersion, currentVersion uint64) ([]string, bool) {
+// sinceVersion up through currentVersion when sinceEpoch matches this broker's
+// process epoch and the bounded history covers the full range without a gap or
+// sync_error. Returns (nil, false) when callers should fall back to broad
+// reconciliation (for example after an OMC restart).
+func (b *Broker) ScopesSince(sinceEpoch string, sinceVersion, currentVersion uint64) ([]string, bool) {
+	if b == nil || sinceEpoch == "" || sinceEpoch != b.epoch {
+		return nil, false
+	}
 	if sinceVersion == 0 || sinceVersion > currentVersion {
 		return nil, false
 	}

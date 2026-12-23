@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -35,7 +36,8 @@ func (c *Client) StaticModelDefinitions(ctx context.Context, channel string) ([]
 		res, err := fetch(ctx)
 		return res.models, err
 	}
-	res, err := gw.modelDefsFlight.Do(ctx, "static:"+channel, fetch)
+	gen := c.credentialCache().modelsGeneration(c.cacheScope())
+	res, err := gw.modelDefsFlight.Do(ctx, fmt.Sprintf("static:%d:%s", gen, channel), fetch)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +90,8 @@ func (c *Client) OAuthChannelModelDefinitions(ctx context.Context, channel strin
 		res, err := fetch(ctx)
 		return res.models, res.available, err
 	}
-	res, err := gw.modelDefsFlight.Do(ctx, "oauth:"+channel, fetch)
+	gen := c.credentialCache().modelsGeneration(c.cacheScope())
+	res, err := gw.modelDefsFlight.Do(ctx, fmt.Sprintf("oauth:%d:%s", gen, channel), fetch)
 	if err != nil {
 		return nil, false, err
 	}

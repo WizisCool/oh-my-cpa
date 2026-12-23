@@ -211,6 +211,12 @@
             "description": "Last observed state version for incremental reconnect scope reconciliation",
             "name": "since_version",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "Server broker epoch matching since_version for incremental reconnect reconciliation",
+            "name": "since_epoch",
+            "in": "query"
           }
         ],
         "responses": {
@@ -1501,6 +1507,12 @@
             "type": "integer",
             "description": "Last observed state version for incremental reconnect scope reconciliation",
             "name": "since_version",
+            "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "Server broker epoch matching since_version for incremental reconnect reconciliation",
+            "name": "since_epoch",
             "in": "query"
           }
         ],
