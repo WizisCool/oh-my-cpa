@@ -1607,7 +1607,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     yamlPath: ['upstream', 'claude', 'server-side-fallback'],
     type: 'switch',
     defaultValue: false,
-    keywords: ['claude', 'fallback', 'refusal', 'server-side-fallback', 'cloak', 'claude-opus-5-5', 'claude-opus-4-8', 'claude-fable-5-1', 'claude-opus-5'],
+    keywords: ['claude', 'fallback', 'refusal', 'server-side-fallback', 'cloak', 'claude-opus-5-5', 'claude-opus-5.5', 'claude-opus-5-6', 'claude-opus-5.6', 'claude-opus-4-8', 'claude-fable-5-1', 'claude-opus-5'],
   },
   {
     id: 'claudeUpstreamRequestCompression',

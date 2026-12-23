@@ -1,7 +1,9 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { SearchInput } from '../src/shared/components/common/SearchInput';
+import { useDebouncedSearch } from '../src/shared/hooks/useDebouncedSearch';
+import { EVENT_SEARCH_DEBOUNCE_MS } from '../src/shared/types/usageEventCadence';
 
 /**
  * Fills the field the way an input method does: the value is set through the property React tracks,
@@ -27,6 +29,41 @@ function Field({ onChange }: { onChange: (value: string) => void }) {
     />
   );
 }
+
+it('a debounced search keeps the first text typed into a page that has not drawn twice', () => {
+  vi.useFakeTimers();
+  const commit = vi.fn();
+  const Search = () => {
+    const [value, setValue] = useDebouncedSearch('', commit, 0);
+    return <SearchInput label="Search" value={value} onChange={setValue} />;
+  };
+  render(<Search />);
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Search' });
+  typeInto(input, 'c', false);
+  expect(input.value).toBe('c');
+  act(() => { vi.advanceTimersByTime(EVENT_SEARCH_DEBOUNCE_MS); });
+  expect(commit).toHaveBeenCalledExactlyOnceWith('c');
+  vi.useRealTimers();
+});
+
+it('a debounced search typed just before leaving the page is dropped, not written where the reader went', () => {
+  vi.useFakeTimers();
+  const start = window.location.href;
+  const commit = vi.fn();
+  const Search = () => {
+    const [value, setValue] = useDebouncedSearch('gpt', commit, 0);
+    return <SearchInput label="Search" value={value} onChange={setValue} />;
+  };
+  render(<Search />);
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Search' });
+  typeInto(input, 'gpt-6', false);
+  window.history.pushState({}, '', '/elsewhere');
+  act(() => { vi.advanceTimersByTime(EVENT_SEARCH_DEBOUNCE_MS); });
+  expect(commit).not.toHaveBeenCalled();
+  expect(input.value).toBe('gpt');
+  window.history.replaceState({}, '', start);
+  vi.useRealTimers();
+});
 
 describe('SearchInput', () => {
   it('hears the text an input method commits, not the draft it composes', () => {

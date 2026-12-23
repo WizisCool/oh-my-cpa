@@ -745,9 +745,7 @@ func (h *Handler) resolvePendingProviderRemap(writer http.ResponseWriter, reques
 	h.providerKeyMasks.invalidate()
 	h.identityArchive.reset()
 	h.invalidateCoordinator("management-providers", "management-providers-sanitized", "management-routing", "management-config", stateScopeIdentityDirectory)
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
+	h.notifyModelCatalogChanged()
 
 	auditDetails["outcome"] = outcome
 	if err := h.recordAudit(request, "provider.pending_remap.resolve", "provider_pending_remap", remapID, "success", auditDetails); err != nil && h.logger != nil {

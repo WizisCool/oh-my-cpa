@@ -437,6 +437,26 @@ The shell header's Refresh all re-reads every open view. A page adds its own
 cannot do: pulling records from CPA, fetching quota, a model catalogue or exchange rates
 upstream, or reloading a log tail. A page that only refetches its own queries does not get one.
 
+A catalogue of hundreds or thousands of names ([Model Square](../../apps/web/src/features/modelSquare/ModelList.tsx))
+is a list of single lines on one column grid, not a grid of cards: a figure is compared by running an
+eye down its column. It has no frame, bands or rules; alignment holds a row together, a wash follows
+the pointer, and headings part the groups. The column names stand once, over the docked heading, and
+each group's heading arrives under them as the last one is pushed away. A column earns its place by
+telling rows apart: a fact most rows share belongs in the filter and the details. What a row repeats
+from the row above it - one model under a second name - steps back to the hint ink rather than being
+hidden, so the eye reads each model once. The groups stand beside the list as a rail that keeps every
+entry in place while a search empties it, and becomes a strip above the list where a container query
+finds no room for a column. Only the rows near the viewport are mounted; since every row has one
+height, a group's place is arithmetic and its heading sticks by CSS alone. Such a row carries no
+handler, no hidden glyph and no clip it may not need, because each is paid for on every scrolled frame.
+
+Where several things of one kind serve a row, such as the connections behind a model, they stand in
+its column as their marks side by side: one alone also says its name, and past four the last place
+counts the rest. The order is the same on every row, so two rows compare at a glance, and the
+column's card names each mark. What a row leaves out because it would earn no column, like the
+output limit and the reasoning efforts, is on its name's card. Only what answers a request is
+listed: a connection that is switched off leaves the row at once, wherever it was switched.
+
 A table is one dataset with one set of column semantics. On phones, use the shared
 labelled-row representation, not a separately maintained mobile dataset. Preserve
 ordering, values, action reachability and empty/loading states in either presentation.
@@ -615,6 +635,10 @@ card shape (`TipCard` in [`tipCard.ts`](../../apps/web/src/shared/components/com
 - `{...requestTipCard(...)}` inside the virtualised request list;
 - `ChartTooltipContent` / `TooltipReadout` directly for charts and heatmaps.
 
+A row may carry more than words where the page already draws the fact another way: `mark` puts a
+connection's or a maker's artwork ahead of its name, and `efforts` draws reasoning efforts as the tags
+they are elsewhere.
+
 Every hint, a single phrase or a card, is hoverable, dismissible and persistent, as WCAG 2.1
 SC 1.4.13 requires: it takes pointer events, so the reader can rest on it and select or copy what
 it says; it keeps a `TOOLTIP_HOVER_GRACE_MS` fallback exit grace after the pointer has left both
@@ -713,7 +737,7 @@ operator is already typing again by the end of it. Only a change that keeps some
 move; another page or another provider's rows replace the list and arrive as they are.
 
 The list itself owns how much is on screen, because a filter that mounts hundreds of rows is slow
-however it is drawn: pages that can grow paginate, and the plugin store keeps a shelf of each
+however it is drawn: pages that can grow paginate or draw only the rows near the viewport, and the plugin store keeps a shelf of each
 registry with the rest one deliberate, interruptible click away. A list long enough that moving it
 would cost more than a frame is drawn in its new shape at once, so a large catalogue answers with
 the row it was searched for rather than with motion.
@@ -765,8 +789,8 @@ inside its own card; a frame that clips its content must not sit on the element 
 A segmented filter of four or more segments becomes two rows of two on a phone, so every segment
 keeps its label on one line at one height instead of wrapping to a different number of lines.
 
-A strip that scrolls sideways with its scrollbar hidden - filter segments, maker chips, section
-tabs - takes the shared `scroll-fade-x` class, which fades the edge that has more behind it. A
+A strip that scrolls sideways with its scrollbar hidden - filter segments, a rail folded into a
+strip, section tabs - takes the shared `scroll-fade-x` class, which fades the edge that has more behind it. A
 clipped label with no such cue reads as broken, not as more to see. Dialogs and drawers must keep
 the current action and focused field reachable when the keyboard appears. Opening a
 list must not raise the keyboard over it: a select the reader can type into uses
@@ -804,6 +828,7 @@ under a draft whose own way out asks first.
 | `/` | Puts the caret in the page's search |
 | `J`, `K` | Next and previous record, in a list and in the drawer it opens (`[`, `]` and `Alt` with the arrows page a drawer too) |
 | `Enter` | Opens the record the keys are on |
+| `C` | Copies the call name of the model the keys are on |
 | `⌘S` / `Ctrl S` | Saves the configuration draft |
 
 A shortcut is printed with [`Kbd`](../../apps/web/src/shared/components/common/Kbd.tsx) where its action
@@ -812,10 +837,10 @@ them by spreading `recordProps` on its rows, and a `DataTable` row that opens so
 them.
 
 The [command palette](../../apps/web/src/features/command/CommandPalette.tsx) finds pages, CPA settings,
-credentials, connections and actions by name, in the console's language, in English and by YAML path.
+credentials, connections, models and actions by name, in the console's language, in English and by YAML path.
 It holds no destination of its own. Every result is an address: `/config?field=`,
-`/oauth-management?credential=` and `/api-connections?provider=` open one record, and the parameter is
-consumed as it is used. An address names a credential or a connection by its `auth_index`, never by an
+`/oauth-management?credential=`, `/api-connections?provider=` and `/model-square?model=` open one record, and
+the parameter is consumed as it is used. An address names a credential or a connection by its `auth_index`, never by an
 account, a file name or a place in a list, which another record can take. A new kind of record joins the palette by gaining such an address first.
 
 ## Finishing a UI change

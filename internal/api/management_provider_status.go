@@ -132,9 +132,7 @@ func (h *Handler) patchManagementProviderStatus(writer http.ResponseWriter, requ
 	}
 
 	_ = h.recordAudit(request, "provider.toggle_status", "provider", targetID, "success", map[string]any{"disabled": req.Disabled})
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
+	h.notifyModelCatalogChanged()
 
 	writeJSON(writer, http.StatusOK, PatchProviderStatusResponseDTO{
 		Status:   "ok",

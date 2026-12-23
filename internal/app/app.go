@@ -230,7 +230,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 	pricingService := pricing.NewService(repo, pricing.NewOpenRouterClientWithTransport(outboundTransport, pricing.OpenRouterModelsURL), logger)
 	pricingService.SetNotifyPolicy(config.DefaultCatalogRefreshDebounce, cfg.Catalog.RefreshCooldown)
 	pricingService.SetCatalogRefreshInterval(cfg.Catalog.PricingCatalogInterval)
-	pricingService.SetModelLister(&cpaModelLister{repo: repo, cipher: cipher, cfg: cfg})
+	pricingService.SetModelLister(&cpaModelLister{handler: handler, repo: repo, cipher: cipher, cfg: cfg})
 	handler.SetPricing(pricingService)
 	exchangeRateService := exchangerate.NewService(repo, exchangerate.NewFrankfurterClientWithTransport(outboundTransport), logger)
 	exchangeRateService.SetIntervalPolicy(func(ctx context.Context) time.Duration {
@@ -273,7 +273,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 			InstanceID: "default",
 			ServiceURL: cfg.RankingServiceURL,
 			ResolveServerID: func(resolveCtx context.Context) (string, error) {
-				return resolveDefaultCPAServerID(resolveCtx, repo, cipher, cfg)
+				return resolveDefaultCPAServerID(resolveCtx, handler, repo, cipher, cfg)
 			},
 			IsIngestActive: func() bool {
 				return hasUsagePipeline && cfg.Usage.Enabled && !strings.EqualFold(strings.TrimSpace(cfg.Usage.Mode), string(ingest.ModeOff))
@@ -286,7 +286,9 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 		handler.SetRanking(rankingService)
 	}
 	if pipeline != nil && pipeline.Runner() != nil {
+		handler.SetCPAPushRefreshStatus(pipeline.Runner().IsPushRefreshActive)
 		pipeline.Runner().SetRefreshHandler(func() {
+			handler.OnCPARefreshSignal()
 			pricingService.NotifyModelsChanged()
 			handler.RequestModelSquareProvenanceRefresh()
 		})
@@ -481,26 +483,35 @@ func (u usageUpstream) UsageQueueJSON(ctx context.Context, count int) ([]string,
 	return u.client.UsageQueueJSON(ctx, count)
 }
 
-func resolveDefaultCPAServerID(ctx context.Context, repo *repository.Repository, cipher *crypto.Cipher, cfg config.Config) (string, error) {
-	instance, err := repo.GetInstance(ctx, "default")
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(instance.BaseURL) == "" {
-		return "", nil
-	}
-	key, err := cipher.Decrypt(instance.ManagementKeyCiphertext, instance.ManagementKeyNonce)
-	if err != nil {
-		return "", fmt.Errorf("decrypt CPA management key: %w", err)
-	}
-	defer func() {
-		for i := range key {
-			key[i] = 0
+func resolveDefaultCPAServerID(ctx context.Context, handler *api.Handler, repo *repository.Repository, cipher *crypto.Cipher, cfg config.Config) (string, error) {
+	var client *management.Client
+	if handler != nil {
+		if cached, err := handler.DefaultManagementClient(ctx); err == nil && cached != nil {
+			client = cached
 		}
-	}()
-	client, err := management.NewClient(instance.BaseURL, string(key), cfg.RequestTimeout, cfg.TLSSkipVerify)
-	if err != nil {
-		return "", err
+	}
+	if client == nil {
+		instance, err := repo.GetInstance(ctx, "default")
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(instance.BaseURL) == "" {
+			return "", nil
+		}
+		key, err := cipher.Decrypt(instance.ManagementKeyCiphertext, instance.ManagementKeyNonce)
+		if err != nil {
+			return "", fmt.Errorf("decrypt CPA management key: %w", err)
+		}
+		defer func() {
+			for i := range key {
+				key[i] = 0
+			}
+		}()
+		var errClient error
+		client, errClient = management.NewClient(instance.BaseURL, string(key), cfg.RequestTimeout, cfg.TLSSkipVerify)
+		if errClient != nil {
+			return "", errClient
+		}
 	}
 	identity, _, err := client.ServerID(ctx)
 	if err != nil {
@@ -517,9 +528,10 @@ func resolveDefaultCPAServerID(ctx context.Context, repo *repository.Repository,
 // cpaModelLister satisfies pricing.ModelLister by discovering all models and
 // aliases configured across all providers and auth-files in the default CPA instance.
 type cpaModelLister struct {
-	repo   *repository.Repository
-	cipher *crypto.Cipher
-	cfg    config.Config
+	handler *api.Handler
+	repo    *repository.Repository
+	cipher  *crypto.Cipher
+	cfg     config.Config
 }
 
 func (l *cpaModelLister) ListConfiguredModelCatalog(ctx context.Context) (map[string]string, error) {
@@ -528,28 +540,37 @@ func (l *cpaModelLister) ListConfiguredModelCatalog(ctx context.Context) (map[st
 }
 
 func (l *cpaModelLister) ListConfiguredModelSnapshot(ctx context.Context) (pricing.ModelCatalogSnapshot, error) {
-	instance, err := l.repo.GetInstance(ctx, "default")
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) || strings.Contains(err.Error(), "no rows") {
+	var client *management.Client
+	if l.handler != nil {
+		if cached, err := l.handler.DefaultManagementClient(ctx); err == nil && cached != nil {
+			client = cached
+		}
+	}
+	if client == nil {
+		instance, err := l.repo.GetInstance(ctx, "default")
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) || strings.Contains(err.Error(), "no rows") {
+				return pricing.ModelCatalogSnapshot{}, errors.New("CPA instance is not configured")
+			}
+			return pricing.ModelCatalogSnapshot{}, err
+		}
+		if strings.TrimSpace(instance.BaseURL) == "" {
 			return pricing.ModelCatalogSnapshot{}, errors.New("CPA instance is not configured")
 		}
-		return pricing.ModelCatalogSnapshot{}, err
-	}
-	if strings.TrimSpace(instance.BaseURL) == "" {
-		return pricing.ModelCatalogSnapshot{}, errors.New("CPA instance is not configured")
-	}
-	key, err := l.cipher.Decrypt(instance.ManagementKeyCiphertext, instance.ManagementKeyNonce)
-	if err != nil {
-		return pricing.ModelCatalogSnapshot{}, fmt.Errorf("decrypt CPA management key: %w", err)
-	}
-	defer func() {
-		for i := range key {
-			key[i] = 0
+		key, err := l.cipher.Decrypt(instance.ManagementKeyCiphertext, instance.ManagementKeyNonce)
+		if err != nil {
+			return pricing.ModelCatalogSnapshot{}, fmt.Errorf("decrypt CPA management key: %w", err)
 		}
-	}()
-	client, err := management.NewClient(instance.BaseURL, string(key), l.cfg.RequestTimeout, l.cfg.TLSSkipVerify)
-	if err != nil {
-		return pricing.ModelCatalogSnapshot{}, fmt.Errorf("build CPA management client: %w", err)
+		defer func() {
+			for i := range key {
+				key[i] = 0
+			}
+		}()
+		var errClient error
+		client, errClient = management.NewClient(instance.BaseURL, string(key), l.cfg.RequestTimeout, l.cfg.TLSSkipVerify)
+		if errClient != nil {
+			return pricing.ModelCatalogSnapshot{}, fmt.Errorf("build CPA management client: %w", errClient)
+		}
 	}
 	snapshot, err := client.ListConfiguredModelSnapshot(ctx)
 	if err != nil {

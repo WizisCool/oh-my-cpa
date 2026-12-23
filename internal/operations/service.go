@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/gateway"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	appcrypto "github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
@@ -32,8 +33,15 @@ type Service struct {
 	SkipQuotaAutoPause   bool
 	OnQuotaAutoPauseSync func(authIndex string, isDisabled bool, syncErr error)
 
-	// ModelSquareProvenance reads the background cache for the current gateway.
+	// ModelSquareProvenance reads the background cache for the current gateway, without the
+	// connections that are switched off.
 	ModelSquareProvenance func(string) ModelSquareDirectory
+	// ClientAPIKeys optionally resolves configured client keys from an in-memory
+	// projection before falling back to client.ClientAPIKeys.
+	ClientAPIKeys func(context.Context, *management.Client) ([]string, error)
+	// ListGatewayModels optionally deduplicates/caches CPA /v1/models reads per
+	// (gateway, caller key).
+	ListGatewayModels func(context.Context, *management.Client, string) ([]gateway.Model, error)
 
 	// Existing normalized projections remain shared while HTTP adapters are narrowed.
 	SaveProvider               func(context.Context, ProviderMutation, string, string) (ProviderMutationResult, error)

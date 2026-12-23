@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
 /**
@@ -289,6 +291,40 @@ func (c *providerKeyMaskCache) revalidateMixedHits(
 	return true
 }
 
+// isGeneration reports whether no cache invalidation has occurred since expected.
+func (c *providerKeyMaskCache) isGeneration(expected uint64) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.generation == expected
+}
+
+// storeIfGeneration inserts projected masks only when no invalidation occurred
+// since expectedGen, avoiding negative-cache pollution in a newer generation.
+func (c *providerKeyMaskCache) storeIfGeneration(key string, expectedGen uint64, masks map[string]string) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.generation != expectedGen {
+		return false
+	}
+	if existing, found := c.entries[key]; found && existing.refreshing != nil {
+		return true
+	}
+	if _, found := c.entries[key]; !found && len(c.entries) >= maxProviderKeyMaskEntries {
+		c.entries = make(map[string]providerKeyMaskEntry)
+	}
+	c.entries[key] = providerKeyMaskEntry{
+		masks:     masks,
+		expiresAt: time.Now().Add(providerKeyMaskTTL),
+	}
+	return true
+}
+
 // invalidate drops every cached mask. It is called after a write this console
 // makes to a provider or to the configuration document, so an operator who
 // renames or re-keys a credential sees the result on the next request list
@@ -351,11 +387,32 @@ func (h *Handler) resolveProviderKeyMasks(
 	if len(missed) == 0 {
 		return resolved
 	}
+
 	var preloaded []providerKeyMaskNamespace
 	if len(resolved) > 0 {
 		preloaded = make([]providerKeyMaskNamespace, 0, len(resolved))
 		for namespace := range resolved {
 			preloaded = append(preloaded, namespace)
+		}
+	}
+
+	// Fast path: when StateCoordinator holds a clean projection for all needed
+	// namespaces, derive the key masks in memory (<1ms, 0 CPA requests), enrich
+	// unclaimed indexes from the local SQLite identity archive, and store them
+	// in providerKeyMasks only if the cache generation has not advanced.
+	if h.stateCoord != nil {
+		if projected, ok := h.resolveProviderKeyMasksFromCoordinator(request.Context(), instance.ID, missed); ok {
+			for ns, masks := range projected {
+				cacheKey := instance.ID + "|" + instance.BaseURL + "|" + string(ns)
+				if !h.providerKeyMasks.storeIfGeneration(cacheKey, genBefore, masks) {
+					return nil
+				}
+				resolved[ns] = masks
+			}
+			if !h.providerKeyMasks.revalidateMixedHits(instance.ID, instance.BaseURL, resolved, preloaded, genBefore) {
+				return nil
+			}
+			return resolved
 		}
 	}
 
@@ -366,12 +423,32 @@ func (h *Handler) resolveProviderKeyMasks(
 	ctx, cancel := context.WithTimeout(request.Context(), providerKeyMaskReadTimeout)
 	defer cancel()
 
+	// When multiple namespaces miss simultaneously (e.g. cold cache without
+	// StateCoordinator), one ConfigView covers every API-key family under a
+	// single CPA ConfigV8 lock instead of up to 8 sequential subpath requests.
+	var sharedView map[string]any
+	var sharedETag string
+	if len(missed) > 1 && client.HasStrongConfigViewETag() {
+		if view, meta, viewErr := client.ConfigView(ctx); viewErr == nil {
+			if apiKeysView, etag, ok := client.ResolveAuthoritativeAPIKeysView(ctx, view, meta.Header.Get("ETag")); ok {
+				sharedView = apiKeysView
+				sharedETag = etag
+			}
+		}
+	}
+
 	for _, namespace := range missed {
 		// The instance is part of the cache key so that re-pointing the console at
 		// another gateway can never serve the previous gateway's masks.
 		cacheKey := instance.ID + "|" + instance.BaseURL + "|" + string(namespace)
 		resolved[namespace] = h.providerKeyMasks.masks(ctx, cacheKey, func(readCtx context.Context) (map[string]string, error) {
-			masks, readErr := h.readProviderKeyMaskClaimsWithArchive(readCtx, client, instance.ID, namespace)
+			var masks map[string]string
+			var readErr error
+			if sharedView != nil && h.providerKeyMasks.isGeneration(genBefore) {
+				masks, readErr = h.readProviderKeyMaskClaimsFromViewWithArchive(readCtx, instance.ID, namespace, sharedView, sharedETag)
+			} else {
+				masks, readErr = h.readProviderKeyMaskClaimsWithArchive(readCtx, client, instance.ID, namespace)
+			}
 			if readErr != nil && h.logger != nil {
 				// Coalesced and negatively cached, so this is at most one line per
 				// credential list per failure window - not one per request row. The
@@ -390,6 +467,88 @@ func (h *Handler) resolveProviderKeyMasks(
 		return nil
 	}
 	return resolved
+}
+
+func (h *Handler) resolveProviderKeyMasksFromCoordinator(
+	ctx context.Context,
+	instanceID string,
+	namespaces []providerKeyMaskNamespace,
+) (map[providerKeyMaskNamespace]map[string]string, bool) {
+	env, ready, err := statecoord.PeekTyped(h.stateCoord, func(state projectedConfigState, _ uint64) (map[providerKeyMaskNamespace]map[string]string, error) {
+		if state.IsBaselineUnknown {
+			return nil, errStateSliceUnavailable
+		}
+		out := make(map[providerKeyMaskNamespace]map[string]string, len(namespaces))
+		for _, ns := range namespaces {
+			claims := make(map[string]string)
+			if ns == namespaceOpenAICompatibility {
+				if state.OpenAISliceFailed {
+					return nil, errStateSliceUnavailable
+				}
+				for _, provider := range state.OpenAICompat {
+					for _, key := range provider.APIKeyEntries {
+						claimProviderKeyMask(claims, key.AuthIndex, key.APIKey)
+					}
+				}
+			} else {
+				fam := management.ConfigKeyFamily(ns)
+				if state.FailedProviderFamilies[fam] {
+					return nil, errStateSliceUnavailable
+				}
+				for _, entry := range state.ConfigFamilies[fam] {
+					claimProviderKeyMask(claims, entry.AuthIndex, entry.APIKey)
+				}
+			}
+			out[ns] = claims
+		}
+		return out, nil
+	})
+	if err != nil || !ready {
+		return nil, false
+	}
+	if h.repo != nil {
+		if archCreds, _, archErr := h.repo.ListIdentityArchive(ctx, instanceID); archErr == nil {
+			for ns, claims := range env.Data {
+				mergeArchiveProviderKeyMasks(claims, ns, archCreds)
+			}
+		}
+	}
+	return env.Data, true
+}
+
+func (h *Handler) readProviderKeyMaskClaimsFromViewWithArchive(
+	ctx context.Context,
+	instanceID string,
+	namespace providerKeyMaskNamespace,
+	view map[string]any,
+	etag string,
+) (map[string]string, error) {
+	claims := make(map[string]string)
+	if namespace == namespaceOpenAICompatibility {
+		entries, err := management.EditableOpenAICompatibilityFromView(view, etag)
+		if err != nil {
+			return nil, err
+		}
+		for _, provider := range entries {
+			for _, key := range provider.APIKeyEntries {
+				claimProviderKeyMask(claims, key.AuthIndex, key.APIKey)
+			}
+		}
+	} else {
+		entries, err := management.EditableConfigAPIKeysFromView(view, etag, management.ConfigKeyFamily(namespace))
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			claimProviderKeyMask(claims, entry.AuthIndex, entry.APIKey)
+		}
+	}
+	if h != nil && h.repo != nil {
+		if archCreds, _, archErr := h.repo.ListIdentityArchive(ctx, instanceID); archErr == nil {
+			mergeArchiveProviderKeyMasks(claims, namespace, archCreds)
+		}
+	}
+	return claims, nil
 }
 
 // applyProviderKeyMask writes the resolved mask onto one record, leaving the field
@@ -465,25 +624,29 @@ func (h *Handler) readProviderKeyMaskClaimsWithArchive(
 	}
 	archCreds, _, archErr := h.repo.ListIdentityArchive(ctx, instanceID)
 	if archErr == nil {
-		for _, cred := range archCreds {
-			if cred.Kind != "apikey" || cred.IsAmbiguous || cred.KeyMask == "" || cred.AuthIndex == "" {
-				continue
-			}
-			matchesNamespace := false
-			if namespace == namespaceOpenAICompatibility {
-				matchesNamespace = cred.ProviderFamily == openAICompatibilityFamily || strings.HasPrefix(cred.ProviderKey, management.OpenAICompatibilityLabelPrefix)
-			} else {
-				matchesNamespace = cred.ProviderFamily == string(namespace) || cred.ProviderKey == string(namespace)
-			}
-			if !matchesNamespace {
-				continue
-			}
-			if _, exists := claims[cred.AuthIndex]; !exists {
-				claims[cred.AuthIndex] = cred.KeyMask
-			}
-		}
+		mergeArchiveProviderKeyMasks(claims, namespace, archCreds)
 	}
 	return claims, nil
+}
+
+func mergeArchiveProviderKeyMasks(claims map[string]string, namespace providerKeyMaskNamespace, archCreds []repository.ArchivedCredential) {
+	for _, cred := range archCreds {
+		if cred.Kind != "apikey" || cred.IsAmbiguous || cred.KeyMask == "" || cred.AuthIndex == "" {
+			continue
+		}
+		matchesNamespace := false
+		if namespace == namespaceOpenAICompatibility {
+			matchesNamespace = cred.ProviderFamily == openAICompatibilityFamily || strings.HasPrefix(cred.ProviderKey, management.OpenAICompatibilityLabelPrefix)
+		} else {
+			matchesNamespace = cred.ProviderFamily == string(namespace) || cred.ProviderKey == string(namespace)
+		}
+		if !matchesNamespace {
+			continue
+		}
+		if _, exists := claims[cred.AuthIndex]; !exists {
+			claims[cred.AuthIndex] = cred.KeyMask
+		}
+	}
 }
 
 // readProviderKeyMaskClaims indexes one credential list by auth index.

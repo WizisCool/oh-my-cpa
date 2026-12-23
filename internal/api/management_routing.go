@@ -255,60 +255,96 @@ func (h *Handler) assembleRoutingBoard(
 }
 
 // readRoutingBoard assembles every schedulable credential with its priority and
-// weights from live CPA endpoints in parallel. Used by write paths (patchRouting)
-// and when StateCoordinator is unavailable.
+// weights from live CPA endpoints in parallel.
 func (h *Handler) readRoutingBoard(ctx context.Context, client *management.Client) (operations.RoutingBoard, error) {
+	board, _, _, err := h.readRoutingBoardWithRaw(ctx, client)
+	return board, err
+}
+
+// readRoutingBoardWithRaw fetches the live routing board together with the raw
+// editable provider slices so patchRouting can build its ConfigChanges without
+// re-reading every edited provider family from CPA. On real CPA v8 gateways it
+// collapses 10 parallel requests (9 ConfigV8 locks) into 2 parallel requests
+// (ConfigView + AuthFiles, 1 ConfigV8 lock).
+func (h *Handler) readRoutingBoardWithRaw(
+	ctx context.Context,
+	client *management.Client,
+) (operations.RoutingBoard, [][]management.ConfigAPIKey, []management.OpenAICompatibility, error) {
 	fetchCtx, cancelFetch := context.WithCancel(ctx)
 	defer cancelFetch()
 
-	familyEntries := make([][]management.ConfigAPIKey, len(providerConfigFamilies))
-	familyErrs := make([]error, len(providerConfigFamilies))
 	var (
-		settings  management.RoutingSettings
-		setErr    error
-		compat    []management.OpenAICompatibility
-		compatErr error
-		files     management.AuthFilesResponse
-		filesErr  error
-		wg        sync.WaitGroup
+		configView map[string]any
+		configMeta management.ResponseMeta
+		configErr  error
+		files      management.AuthFilesResponse
+		filesErr   error
+		firstWG    sync.WaitGroup
 	)
-	wg.Add(3 + len(providerConfigFamilies))
-	go func() {
-		defer wg.Done()
-		settings, setErr = client.RoutingSettings(fetchCtx)
-		if setErr != nil {
+	firstWG.Go(func() {
+		configView, configMeta, configErr = client.ConfigView(fetchCtx)
+		if configErr != nil {
 			cancelFetch()
 		}
-	}()
-	for idx, spec := range providerConfigFamilies {
-		go func(i int, fam management.ConfigKeyFamily) {
-			defer wg.Done()
-			familyEntries[i], familyErrs[i] = client.EditableConfigAPIKeys(fetchCtx, fam)
-		}(idx, spec.Family)
-	}
-	go func() {
-		defer wg.Done()
-		compat, compatErr = client.EditableOpenAICompatibility(fetchCtx)
-	}()
-	go func() {
-		defer wg.Done()
-		files, filesErr = client.AuthFiles(fetchCtx)
-	}()
-	wg.Wait()
-	if setErr != nil {
-		return operations.RoutingBoard{}, setErr
+	})
+	firstWG.Go(func() {
+		files, filesErr = client.AuthFiles(management.WithFreshAuthFiles(fetchCtx))
+	})
+	firstWG.Wait()
+	if configErr != nil {
+		return operations.RoutingBoard{}, nil, nil, configErr
 	}
 
+	settings := management.RoutingSettingsFromView(configView)
+	familyEntries := make([][]management.ConfigAPIKey, len(providerConfigFamilies))
 	familyPartial := make([]string, 0)
-	for idx, spec := range providerConfigFamilies {
-		if familyErrs[idx] != nil {
-			if !management.IsMissingCapability(familyErrs[idx]) {
+	var (
+		compat    []management.OpenAICompatibility
+		compatErr error
+	)
+
+	if apiKeysView, configETag, ok := client.ResolveAuthoritativeAPIKeysView(fetchCtx, configView, configMeta.Header.Get("ETag")); ok {
+		for idx, spec := range providerConfigFamilies {
+			entries, err := management.EditableConfigAPIKeysFromView(apiKeysView, configETag, spec.Family)
+			if err != nil {
 				familyPartial = append(familyPartial, string(spec.Family))
+				continue
 			}
-			familyEntries[idx] = nil
+			familyEntries[idx] = entries
+		}
+		compat, compatErr = management.EditableOpenAICompatibilityFromView(apiKeysView, configETag)
+	} else {
+		// Legacy or partial mock gateway: fetch subpath slices in parallel while
+		// reusing settings and auth files already retrieved above.
+		familyErrs := make([]error, len(providerConfigFamilies))
+		var subWG sync.WaitGroup
+		subWG.Add(1 + len(providerConfigFamilies))
+		for idx, spec := range providerConfigFamilies {
+			go func(i int, fam management.ConfigKeyFamily) {
+				defer subWG.Done()
+				familyEntries[i], familyErrs[i] = client.EditableConfigAPIKeys(fetchCtx, fam)
+			}(idx, spec.Family)
+		}
+		go func() {
+			defer subWG.Done()
+			compat, compatErr = client.EditableOpenAICompatibility(fetchCtx)
+		}()
+		subWG.Wait()
+		for idx, spec := range providerConfigFamilies {
+			if familyErrs[idx] != nil {
+				if !management.IsMissingCapability(familyErrs[idx]) {
+					familyPartial = append(familyPartial, string(spec.Family))
+				}
+				familyEntries[idx] = nil
+			}
 		}
 	}
-	return h.assembleRoutingBoard(ctx, settings, familyEntries, familyPartial, compat, compatErr != nil, files.Files, filesErr != nil), nil
+
+	board := h.assembleRoutingBoard(ctx, settings, familyEntries, familyPartial, compat, compatErr != nil, files.Files, filesErr != nil)
+	if compatErr != nil {
+		compat = nil
+	}
+	return board, familyEntries, compat, nil
 }
 
 // readRoutingBoardProjected reads the routing board from StateCoordinator in <1ms
@@ -463,7 +499,7 @@ func (h *Handler) applyRoutingPlan(ctx context.Context, client *management.Clien
 		return operations.RoutingOutcome{}, err
 	}
 
-	board, err := h.readRoutingBoard(ctx, client)
+	board, rawFamilies, rawCompat, err := h.readRoutingBoardWithRaw(ctx, client)
 	if err != nil {
 		return operations.RoutingOutcome{}, err
 	}
@@ -531,7 +567,7 @@ func (h *Handler) applyRoutingPlan(ctx context.Context, client *management.Clien
 		return operations.RoutingOutcome{}, operations.ErrRoutingNoChanges
 	}
 
-	changes, err := h.routingConfigChanges(ctx, client, board, providerEdits)
+	changes, err := h.routingConfigChanges(ctx, client, board, rawFamilies, rawCompat, providerEdits)
 	if err != nil {
 		return operations.RoutingOutcome{}, err
 	}
@@ -578,7 +614,7 @@ func (h *Handler) applyRoutingPlan(ctx context.Context, client *management.Clien
 		err := client.ApplyConfigChanges(management.WithBackupReason(ctx, management.BackupReasonRoutingPlan), changes)
 		switch {
 		case err == nil:
-			h.afterConfigWrite()
+			h.afterConfigWriteSideEffects()
 			markAll(configKeys, operations.ROUTING_APPLIED, "")
 		case errors.Is(err, management.ErrConfigPartiallyApplied):
 			// Part of the change set landed; which part is not knowable from here.
@@ -616,10 +652,16 @@ func (h *Handler) applyRoutingPlan(ctx context.Context, client *management.Clien
 	outcomeDetail := map[string]any{"paths": paths, "credentials": credentialNames}
 	outcome := operations.RoutingOutcome{IsComplete: isComplete, Results: results}
 	h.invalidateReadCachesForScopes()
-	if h.stateCoord != nil {
-		_ = h.stateCoord.RefreshNow(ctx)
-	}
-	if fresh, err := h.readRoutingBoard(ctx, client); err == nil {
+	if h.stateCoord != nil && h.refreshCoordinatorAfterDirectWrite(ctx, "", management.ResponseMeta{}) {
+		// Refresh and replace the coordinator baseline once in parallel so both
+		// the immediate response board and subsequent console reads stay warm.
+		// If replacement fails or was skipped due to concurrent dirty domains,
+		// fall back to a live read instead of projecting a pre-write baseline.
+		if fresh, err := h.readRoutingBoardProjected(ctx, client); err == nil {
+			outcome.Board = &fresh
+			outcomeDetail["revision"] = fresh.Revision
+		}
+	} else if fresh, err := h.readRoutingBoard(ctx, client); err == nil {
 		outcome.Board = &fresh
 		outcomeDetail["revision"] = fresh.Revision
 	}
@@ -664,8 +706,16 @@ func routingInvalid(detail string) error {
 
 // routingConfigChanges rewrites each edited provider family with only the
 // priorities and weights changed. Every other setting, sibling key and group
-// is carried through the family's editable list unchanged.
-func (h *Handler) routingConfigChanges(ctx context.Context, client *management.Client, board operations.RoutingBoard, edits map[string]map[int]operations.RoutingMemberEdit) ([]management.ConfigChange, error) {
+// is carried through the family's editable list unchanged, reusing the raw
+// slices already captured by readRoutingBoardWithRaw under the write gate.
+func (h *Handler) routingConfigChanges(
+	ctx context.Context,
+	client *management.Client,
+	board operations.RoutingBoard,
+	rawFamilies [][]management.ConfigAPIKey,
+	rawCompat []management.OpenAICompatibility,
+	edits map[string]map[int]operations.RoutingMemberEdit,
+) ([]management.ConfigChange, error) {
 	families := make([]string, 0, len(edits))
 	for family := range edits {
 		families = append(families, family)
@@ -675,9 +725,15 @@ func (h *Handler) routingConfigChanges(ctx context.Context, client *management.C
 	for _, family := range families {
 		familyEdits := edits[family]
 		if family == openAICompatibilityFamily {
-			entries, err := client.EditableOpenAICompatibility(ctx)
-			if err != nil {
-				return nil, err
+			var entries []management.OpenAICompatibility
+			if rawCompat != nil {
+				entries = cloneOpenAICompatEntries(rawCompat)
+			} else {
+				var err error
+				entries, err = client.EditableOpenAICompatibility(ctx)
+				if err != nil {
+					return nil, err
+				}
 			}
 			for index, edit := range familyEdits {
 				if index >= len(entries) {
@@ -712,9 +768,22 @@ func (h *Handler) routingConfigChanges(ctx context.Context, client *management.C
 		if !ok {
 			return nil, operations.ErrRoutingConflict
 		}
-		entries, err := client.EditableConfigAPIKeys(ctx, spec.Family)
-		if err != nil {
-			return nil, err
+		var entries []management.ConfigAPIKey
+		familyIdx := -1
+		for idx, candidate := range providerConfigFamilies {
+			if candidate.Family == spec.Family {
+				familyIdx = idx
+				break
+			}
+		}
+		if familyIdx >= 0 && familyIdx < len(rawFamilies) && rawFamilies[familyIdx] != nil {
+			entries = cloneConfigAPIKeys(rawFamilies[familyIdx])
+		} else {
+			var err error
+			entries, err = client.EditableConfigAPIKeys(ctx, spec.Family)
+			if err != nil {
+				return nil, err
+			}
 		}
 		for index, edit := range familyEdits {
 			member, _ := board.Member(edit.Key)
@@ -809,7 +878,7 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 		err    error
 	)
 	if h.readCaches != nil {
-		key := h.readCacheStateKey()
+		key := h.readCacheStateKey(h.readCaches.authFilesGen.Load(), client.AuthFilesCacheGen()) + "|" + client.CacheScope()
 		result, err = h.readCaches.routingModels.GetOrLoad(request.Context(), key, h.readCacheTTL(5*time.Second), loadModels)
 	} else {
 		result, err = loadModels(request.Context())
@@ -889,7 +958,11 @@ func (h *Handler) computeRoutingModels(ctx context.Context, client *management.C
 		}()
 		go func() {
 			defer fetchWG.Done()
-			files, filesErr = client.AuthFiles(fetchCtx)
+			var rawFiles []management.AuthFile
+			rawFiles, filesErr = h.readCachedAuthFiles(fetchCtx, client)
+			if filesErr == nil {
+				files = management.AuthFilesResponse{Files: rawFiles}
+			}
 		}()
 		fetchWG.Wait()
 	}
@@ -943,7 +1016,7 @@ func (h *Handler) computeRoutingModels(ctx context.Context, client *management.C
 			builtInWG.Add(1)
 			go func(fam string) {
 				defer builtInWG.Done()
-				definitions, err := client.StaticModelDefinitions(ctx, fam)
+				definitions, err := h.readCachedStaticModelDefinitions(ctx, client, fam)
 				var ids []string
 				if err == nil {
 					ids = make([]string, 0, len(definitions))

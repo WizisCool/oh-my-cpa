@@ -36,10 +36,21 @@ export async function runApiConnectionsAcceptance({ appURL, page, checkEventuall
   }
 
   const queryAndHash = `?provider=${encodeURIComponent(keyedConnectionId)}&source=acceptance%20route#details`;
+  const canonicalURL = new URL(connectionsPath);
   for (const [entry, path] of [['canonical', connectionsPath], ['legacy', `${appURL}/ai-providers`]]) {
     await page.goto(`${path}${queryAndHash}`, { waitUntil: 'domcontentloaded' });
-    await checkEventually(`${entry} deep link keeps the query and hash on the canonical URL`,
-      () => page.url() === `${connectionsPath}${queryAndHash}`);
+    await checkEventually(`${entry} deep link keeps the query and hash on the canonical URL`, async () => {
+      const current = new URL(page.url());
+      if (current.origin !== canonicalURL.origin || current.pathname !== canonicalURL.pathname) return false;
+      if (current.hash !== '#details' || current.searchParams.get('source') !== 'acceptance route') return false;
+      if (current.searchParams.has('provider')) {
+        return page.url() === `${connectionsPath}${queryAndHash}`;
+      }
+      // Once ApiConnectionsPage loads fast enough to consume the one-shot
+      // `provider` query parameter before this poll samples `page.url()`,
+      // require the addressed drawer to be visible so a dropped param still fails.
+      return connectionName.isVisible();
+    });
     await checkEventually(`${entry} deep link opens the same connection drawer`,
       async () => await connectionName.isVisible() && (await connectionName.inputValue()) === connections[0].name);
     if (await drawer.isVisible()) {

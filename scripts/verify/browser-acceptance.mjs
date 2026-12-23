@@ -497,11 +497,13 @@ try {
   await page.locator('.auth-alert').waitFor({ state: 'visible' });
   check('invalid sign-in is rejected', await page.locator('.auth-alert').isVisible());
   await page.locator('input[type="password"]').fill(FAKE_CPA_MANAGEMENT_KEY);
+  // The page spends `?provider=` as it opens the connection, so the address is caught as it passes.
+  const canonicalTarget = page.waitForURL(({ href }) => href === `${appURL}/api-connections${legacyConnectionTarget}`, { waitUntil: 'commit', timeout: 15000 })
+    .then(() => true, () => false);
   await page.locator('button[type="submit"]').click();
   await page.locator('.app-shell:not(.shell-loading)').waitFor({ state: 'visible', timeout: 15000 });
   check('valid sign-in creates an administrator session', await page.locator('.app-shell:not(.shell-loading)').isVisible());
-  await checkEventually('sign-in from an old connection bookmark preserves the canonical target, query, and hash',
-    () => page.url() === `${appURL}/api-connections${legacyConnectionTarget}`);
+  check('sign-in from an old connection bookmark preserves the canonical target, query, and hash', await canonicalTarget);
   await checkEventually('sign-in from an old bookmark opens the requested connection',
     async () => {
       const endpoint = page.getByRole('dialog').getByRole('textbox', { name: /接入端点 Base URL|Endpoint Base URL/ });

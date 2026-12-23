@@ -27,6 +27,9 @@ type ModelSquareProvider struct {
 	EndpointHost string `json:"endpoint_host,omitempty"`
 	IsOAuth      bool   `json:"is_oauth"`
 	IconID       string `json:"icon_id,omitempty"`
+	// AuthIndex and Prefix tell an API key from the one that takes its place in the configuration.
+	AuthIndex string `json:"-"`
+	Prefix    string `json:"-"`
 }
 
 var ErrClientKeyRequired = errors.New("client_key_required")
@@ -113,7 +116,7 @@ func ProjectModelSquare(snapshot management.ConfiguredModelSnapshot, aliases map
 		}
 	}
 	for _, provider := range snapshot.Providers {
-		directory.Providers = append(directory.Providers, ModelSquareProvider{ID: provider.ID, Family: provider.Family, Name: provider.Name, EndpointHost: provider.EndpointHost, IsOAuth: provider.IsOAuth})
+		directory.Providers = append(directory.Providers, ModelSquareProvider{ID: provider.ID, Family: provider.Family, Name: provider.Name, EndpointHost: provider.EndpointHost, IsOAuth: provider.IsOAuth, AuthIndex: provider.AuthIndex, Prefix: provider.Prefix})
 		if !provider.IsOAuth {
 			for _, route := range provider.Routes {
 				if IsModelExcluded(route.UpstreamModel, provider.ExcludedModels) {
@@ -169,7 +172,12 @@ func (s *Service) ListModelSquare(ctx context.Context, input ModelSquareQuery) (
 	if err != nil {
 		return ModelSquareDirectory{}, err
 	}
-	keys, err := client.ClientAPIKeys(ctx)
+	var keys []string
+	if s.ClientAPIKeys != nil {
+		keys, err = s.ClientAPIKeys(ctx, client)
+	} else {
+		keys, err = client.ClientAPIKeys(ctx)
+	}
 	if err != nil {
 		return ModelSquareDirectory{}, err
 	}
@@ -183,16 +191,21 @@ func (s *Service) ListModelSquare(ctx context.Context, input ModelSquareQuery) (
 	if selectedKey == "" {
 		return ModelSquareDirectory{}, ErrClientKeyRequired
 	}
-	inference, err := gateway.NewClient(client.BaseURL(), selectedKey, s.TLSSkipVerify)
+	var advertised []gateway.Model
+	if s.ListGatewayModels != nil {
+		advertised, err = s.ListGatewayModels(ctx, client, selectedKey)
+	} else {
+		inference, clientErr := gateway.NewClient(client.BaseURL(), selectedKey, s.TLSSkipVerify)
+		if clientErr != nil {
+			return ModelSquareDirectory{}, clientErr
+		}
+		advertised, err = inference.ListModels(ctx)
+	}
 	if err != nil {
 		return ModelSquareDirectory{}, err
 	}
-	advertised, err := inference.ListModels(ctx)
-	if err != nil {
-		return ModelSquareDirectory{}, err
-	}
-	// Live availability remains authoritative; provenance never performs gateway
-	// reads on the page request, including while the first background sweep runs.
+	// Live availability remains authoritative; provenance never sweeps the gateway
+	// on the page request, including while the first background sweep runs.
 	directory := ModelSquareDirectory{Providers: []ModelSquareProvider{}, Routes: []ModelSquareRoute{}, Partial: []string{"routes"}}
 	if s.ModelSquareProvenance != nil {
 		directory = s.ModelSquareProvenance(client.BaseURL())
@@ -239,6 +252,21 @@ func (s *Service) ListModelSquare(ctx context.Context, input ModelSquareQuery) (
 // Missing definition capabilities produce partial provenance; operational failures
 // refuse the sweep so the caller can retain the last successful entry.
 func LoadModelSquareProvenance(ctx context.Context, client *management.Client) (ModelSquareDirectory, error) {
+	return LoadModelSquareProvenanceWithDefs(ctx, client, nil)
+}
+
+// LoadModelSquareProvenanceWithDefs behaves like LoadModelSquareProvenance while
+// allowing callers to supply a shared static-model-definition cache.
+func LoadModelSquareProvenanceWithDefs(
+	ctx context.Context,
+	client *management.Client,
+	staticDefs func(context.Context, *management.Client, string) ([]management.AuthModel, error),
+) (ModelSquareDirectory, error) {
+	if staticDefs == nil {
+		staticDefs = func(callCtx context.Context, c *management.Client, family string) ([]management.AuthModel, error) {
+			return c.StaticModelDefinitions(callCtx, family)
+		}
+	}
 	snapshot, err := client.ListAllConfiguredModelProvenance(ctx)
 	if err != nil {
 		return ModelSquareDirectory{}, err
@@ -275,7 +303,7 @@ func LoadModelSquareProvenance(ctx context.Context, client *management.Client) (
 			wg.Add(1)
 			go func(pos int, fam string) {
 				defer wg.Done()
-				models, defErr := client.StaticModelDefinitions(ctx, fam)
+				models, defErr := staticDefs(ctx, client, fam)
 				results[pos] = defResult{models: models, err: defErr}
 			}(idx, family)
 		}

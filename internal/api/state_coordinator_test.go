@@ -20,8 +20,10 @@ import (
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/configyaml"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/usage"
 )
 
 func TestStateCoordinatorHTTPProviderAndKeyWriteBehindCoalescing(t *testing.T) {
@@ -3623,7 +3625,7 @@ func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 					_, _ = writer.Write([]byte(`8`))
 				case request.URL.Path == "/v8/management/config.yaml":
 					mu.Lock()
-					shouldBlock := blockPostPatch
+					shouldBlock := blockPostPatch && tc.patchStatus != http.StatusOK
 					if shouldBlock && !refreshEnteredSet {
 						refreshEnteredSet = true
 						close(refreshEntered)
@@ -3640,8 +3642,16 @@ func TestAuthFileStatusPatchInvalidatesReadCache(t *testing.T) {
 					_, _ = writer.Write([]byte(`{"observability":{"logs":{"debug":false}}}`))
 				case request.URL.Path == "/v8/management/credentials" && request.Method == http.MethodGet:
 					mu.Lock()
+					shouldBlock := blockPostPatch && tc.patchStatus == http.StatusOK && !refreshEnteredSet
+					if shouldBlock {
+						refreshEnteredSet = true
+						close(refreshEntered)
+					}
 					disabled := curDisabled
 					mu.Unlock()
+					if shouldBlock {
+						<-releaseRefresh
+					}
 					_, _ = fmt.Fprintf(writer, `{"files":[{"name":"codex-a.json","auth_index":"idx-a","provider":"codex","disabled":%t}]}`, disabled)
 				case request.URL.Path == "/v8/management/credentials/status" && request.Method == http.MethodPatch:
 					mu.Lock()
@@ -3927,5 +3937,893 @@ func TestAuthFileTargetedLookupBypassesCacheAndUploadErrorInvalidatesCache(t *te
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for fallback status error state_sync frame")
+	}
+}
+
+func TestAuthFilesSharedCacheCoalescesQuotaAndConsoleReadsWithoutStaleCooldownClear(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		disabled       bool
+		credName       = "codex-1.json"
+		includeAdded   bool
+		failCredRead   bool
+		credReads      atomic.Int64
+		cooldownResets atomic.Int64
+		blockNextCred  atomic.Bool
+		credEntered    = make(chan struct{})
+		releaseCred    = make(chan struct{})
+		releaseOnce    sync.Once
+		credEnterOnce  sync.Once
+		appHandler     *Handler
+		nowMu          sync.Mutex
+		currentNow     = time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	)
+	unblockCred := func() { releaseOnce.Do(func() { close(releaseCred) }) }
+	t.Cleanup(unblockCred)
+
+	client, baseURL, repo := startDashboardTestServer(t, func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		writer.Header().Set("X-CPA-Version", "8.1.33")
+		switch {
+		case request.URL.Path == "/v8/management/config.yaml":
+			const rawYAML = "config-version: 8\nobservability:\n  logs:\n    debug: false\n"
+			writer.Header().Set("Content-Type", "application/yaml")
+			writer.Header().Set("ETag", rawConfigYAMLTag(rawYAML))
+			_, _ = writer.Write([]byte(rawYAML))
+		case request.URL.Path == "/v8/management/config":
+			_, _ = writer.Write([]byte(`{"config-version":8,"observability":{"logs":{"debug":false}}}`))
+		case strings.HasPrefix(request.URL.Path, "/v8/management/config/"):
+			// Simulate unconfigured optional families / OAuth rule sections returning CPA v8 404 not_found.
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte(`{"error":"not_found"}`))
+		case request.URL.Path == "/v8/management/plugins":
+			_, _ = writer.Write([]byte(`{"plugins":[]}`))
+		case request.URL.Path == "/v8/management/observability/usage/api-keys":
+			_, _ = writer.Write([]byte(`{}`))
+		case request.URL.Path == "/v8/management/credentials" && request.Method == http.MethodGet:
+			credReads.Add(1)
+			mu.Lock()
+			shouldFail := failCredRead
+			mu.Unlock()
+			if shouldFail {
+				writer.WriteHeader(http.StatusBadGateway)
+				_, _ = writer.Write([]byte(`{"error":"upstream_down"}`))
+				return
+			}
+			if blockNextCred.CompareAndSwap(true, false) {
+				credEnterOnce.Do(func() { close(credEntered) })
+				select {
+				case <-releaseCred:
+				case <-request.Context().Done():
+					return
+				}
+			}
+			// Keep a tiny non-zero upstream duration so warm /system cache hits
+			// can be verified to preserve gateway latency rather than returning 0ms.
+			time.Sleep(5 * time.Millisecond)
+			mu.Lock()
+			isDisabled := disabled
+			curName := credName
+			withAdded := includeAdded
+			mu.Unlock()
+			status := "active"
+			if isDisabled {
+				status = "disabled"
+			}
+			files := []map[string]any{{
+				"id":           "cred-1",
+				"name":         curName,
+				"auth_index":   "idx-1",
+				"type":         "codex",
+				"provider":     "codex",
+				"account_type": "oauth",
+				"status":       status,
+				"disabled":     isDisabled,
+				"unavailable":  false,
+			}}
+			if withAdded {
+				files = append(files, map[string]any{
+					"id":           "cred-added",
+					"name":         "codex-added.json",
+					"auth_index":   "idx-added",
+					"type":         "codex",
+					"provider":     "codex",
+					"account_type": "oauth",
+					"status":       "active",
+					"disabled":     false,
+					"unavailable":  false,
+				})
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"files": files})
+		case request.URL.Path == "/v8/management/routing/cooldown/reset" && request.Method == http.MethodPost:
+			cooldownResets.Add(1)
+			_, _ = writer.Write([]byte(`{"status":"ok"}`))
+		case request.URL.Path == "/v8/management/credentials/status" && request.Method == http.MethodPatch:
+			mu.Lock()
+			disabled = true
+			mu.Unlock()
+			_, _ = writer.Write([]byte(`{"status":"ok"}`))
+		default:
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}, func(h *Handler) {
+		appHandler = h
+		h.nowFn = func() time.Time {
+			nowMu.Lock()
+			defer nowMu.Unlock()
+			return currentNow
+		}
+	})
+
+	if err := appHandler.EnableStateCoordinator(context.Background(), StateCoordinatorOptions{
+		DebounceWindow:  20 * time.Millisecond,
+		MaxBatchWait:    100 * time.Millisecond,
+		RefreshInterval: time.Hour,
+	}); err != nil {
+		t.Fatalf("EnableStateCoordinator failed: %v", err)
+	}
+	t.Cleanup(func() {
+		appHandler.CloseAutoPause()
+		appHandler.CloseStateCoordinator(context.Background())
+	})
+
+	// Seed an initial error event so maxErrorEventID > 0 on the shared snapshot,
+	// and a fresh quota snapshot so idle auto-refresh rounds have 0 due reads.
+	seedTime := currentNow.Add(-2 * time.Minute)
+	seedRaw := fmt.Sprintf(`{"timestamp":%q,"auth_index":"idx-other","auth_status":{"quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":%q,"backoff_level":1}}}`,
+		seedTime.Format(time.RFC3339), seedTime.Add(-time.Minute).Format(time.RFC3339))
+	if err := repo.CaptureErrorEvent(context.Background(), "default", seedRaw, seedTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveQuotaSnapshot(context.Background(), repository.QuotaSnapshotRecord{
+		AuthIndex:    "idx-1",
+		Provider:     "codex",
+		Status:       "healthy",
+		WindowsJSON:  fmt.Sprintf(`[{"id":"five_hour","scope":"standard","used_percent":10,"remaining_percent":90,"reset_at_ms":%d}]`, currentNow.Add(3*time.Hour).UnixMilli()),
+		ObservedAtMS: currentNow.UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reset counter after coordinator bootstrap so we measure strictly read-path requests.
+	credReads.Store(0)
+	blockNextCred.Store(true)
+
+	// 1. Concurrent reads across /auth-files, /quota, /identity-directory, /healthz,
+	// /overview, and /system must coalesce into ONE GET /v8/management/credentials call.
+	endpoints := []string{
+		"/omc/api/v1/management/auth-files",
+		"/omc/api/v1/management/quota",
+		"/omc/api/v1/management/identity-directory",
+		"/omc/api/healthz",
+		"/omc/api/v1/management/overview",
+		"/omc/api/v1/management/system",
+	}
+	var wg sync.WaitGroup
+	errCh := make(chan error, len(endpoints))
+	for _, ep := range endpoints {
+		wg.Add(1)
+		go func(path string) {
+			defer wg.Done()
+			resp, raw := getJSON(t, client, baseURL+path)
+			if resp.StatusCode != http.StatusOK {
+				errCh <- fmt.Errorf("%s status = %d body = %s", path, resp.StatusCode, raw)
+			}
+		}(ep)
+	}
+	select {
+	case <-credEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for coalesced /credentials request")
+	}
+	// Wait deterministically until all sibling HTTP handlers have joined the
+	// shared authFiles singleflight before releasing CPA.
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for {
+		appHandler.readCaches.authFiles.mu.Lock()
+		totalWaiters := 0
+		for _, flight := range appHandler.readCaches.authFiles.flights {
+			totalWaiters += flight.waiters
+		}
+		appHandler.readCaches.authFiles.mu.Unlock()
+		if totalWaiters == len(endpoints) {
+			break
+		}
+		if time.Now().After(waitDeadline) {
+			t.Fatalf("timed out waiting for all %d endpoints to join shared authFiles flight (got %d)", len(endpoints), totalWaiters)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	unblockCred()
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
+	}
+	if got := credReads.Load(); got != 1 {
+		t.Fatalf("concurrent console endpoints triggered %d /v8/management/credentials calls, want 1", got)
+	}
+
+	// 2. Subsequent reads within the 1.5s TTL — including quota detail and background
+	// auto-refresh — reuse the warm shared snapshot with 0 additional CPA calls.
+	detailResp, detailRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/quota/idx-1")
+	if detailResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /quota/idx-1 status = %d body = %s", detailResp.StatusCode, detailRaw)
+	}
+	if _, err := appHandler.runQuotaAutoRefreshRound(context.Background()); err != nil {
+		t.Fatalf("runQuotaAutoRefreshRound failed: %v", err)
+	}
+	if got := credReads.Load(); got != 1 {
+		t.Fatalf("warm reads within TTL triggered %d /v8/management/credentials calls, want 1", got)
+	}
+	// Warm GET /system preserves the upstream round-trip latency from the cached snapshot.
+	sysResp, sysRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/system")
+	if sysResp.StatusCode != http.StatusOK {
+		t.Fatalf("warm GET /system status = %d body = %s", sysResp.StatusCode, sysRaw)
+	}
+	var sysDTO SystemInfoDTO
+	if err := json.Unmarshal(sysRaw, &sysDTO); err != nil {
+		t.Fatalf("decode warm GET /system: %v", err)
+	}
+	if sysDTO.CPA.Status != "connected" || sysDTO.CPA.LatencyMS < 1 {
+		t.Fatalf("warm GET /system lost upstream latency measurement: %+v", sysDTO.CPA)
+	}
+	if got := credReads.Load(); got != 1 {
+		t.Fatalf("warm GET /system triggered extra /credentials call: reads = %d, want 1", got)
+	}
+
+	// 2b. Fresh fallback error propagation on POST /quota/refresh: if a requested
+	// auth_index misses the warm cache and the fresh CPA lookup fails, propagate
+	// the gateway error (502) instead of misclassifying it as 404 / omitted 200.
+	mu.Lock()
+	failCredRead = true
+	mu.Unlock()
+	singleRefreshReq, _ := http.NewRequest(http.MethodPost, baseURL+"/omc/api/v1/management/quota/refresh", strings.NewReader(`{"auth_index":"idx-new"}`))
+	singleRefreshReq.Header.Set("Content-Type", "application/json")
+	singleRefreshResp, err := client.Do(singleRefreshReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	singleRefreshBody, _ := io.ReadAll(singleRefreshResp.Body)
+	singleRefreshResp.Body.Close()
+	if singleRefreshResp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("single refresh fallback failure status = %d, want 502 (body=%s)", singleRefreshResp.StatusCode, singleRefreshBody)
+	}
+	batchRefreshReq, _ := http.NewRequest(http.MethodPost, baseURL+"/omc/api/v1/management/quota/refresh", strings.NewReader(`{"auth_indexes":["idx-new"]}`))
+	batchRefreshReq.Header.Set("Content-Type", "application/json")
+	batchRefreshResp, err := client.Do(batchRefreshReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batchRefreshBody, _ := io.ReadAll(batchRefreshResp.Body)
+	batchRefreshResp.Body.Close()
+	if batchRefreshResp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("batch refresh fallback failure status = %d, want 502 (body=%s)", batchRefreshResp.StatusCode, batchRefreshBody)
+	}
+	mu.Lock()
+	failCredRead = false
+	mu.Unlock()
+	credReads.Store(1)
+
+	// 3. Quota-only notification (e.g. live response header sync) refreshes /quota
+	// from SQLite WITHOUT advancing StateEpoch or invalidating the warm authFiles cache.
+	epochBefore := appHandler.stateCoord.StateEpoch()
+	verBefore := appHandler.stateCoord.Version()
+	resetAt := currentNow.Add(3 * time.Hour).UnixMilli()
+	if err := repo.SaveQuotaSnapshot(context.Background(), repository.QuotaSnapshotRecord{
+		AuthIndex:    "idx-1",
+		Provider:     "codex",
+		Status:       "healthy",
+		WindowsJSON:  fmt.Sprintf(`[{"id":"five_hour","scope":"standard","used_percent":42,"remaining_percent":58,"reset_at_ms":%d}]`, resetAt),
+		ObservedAtMS: currentNow.UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	appHandler.publishQuotaHeaderStateSync()
+	if gotEpoch := appHandler.stateCoord.StateEpoch(); gotEpoch != epochBefore {
+		t.Fatalf("StateEpoch advanced on quota-only Notify: got %d, want %d", gotEpoch, epochBefore)
+	}
+	if gotVer := appHandler.stateCoord.Version(); gotVer <= verBefore {
+		t.Fatalf("Version did not advance on quota-only Notify: got %d, want > %d", gotVer, verBefore)
+	}
+	quotaResp, quotaRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/quota")
+	if quotaResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /quota after header sync status = %d body = %s", quotaResp.StatusCode, quotaRaw)
+	}
+	if !strings.Contains(string(quotaRaw), `"used_percent":42`) {
+		t.Fatalf("GET /quota did not reflect updated SQLite quota snapshot: %s", quotaRaw)
+	}
+	if got := credReads.Load(); got != 1 {
+		t.Fatalf("quota-only sync unnecessarily invalidated authFiles cache: reads = %d, want 1", got)
+	}
+
+	// 4. Cooldown watermark safety: an error event ingested AFTER the cached authFiles
+	// snapshot started must NOT be cleared by a warm-cache GET /quota read.
+	newCooldownRaw := fmt.Sprintf(`{"timestamp":%q,"auth_index":"idx-1","auth_status":{"quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":%q,"backoff_level":2}}}`,
+		currentNow.Format(time.RFC3339), currentNow.Add(time.Hour).Format(time.RFC3339))
+	if err := repo.CaptureErrorEvent(context.Background(), "default", newCooldownRaw, currentNow); err != nil {
+		t.Fatal(err)
+	}
+	appHandler.publishStateSync("management-quota")
+	quotaAfterErrResp, quotaAfterErrRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/quota")
+	if quotaAfterErrResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /quota after cooldown event status = %d body = %s", quotaAfterErrResp.StatusCode, quotaAfterErrRaw)
+	}
+	if !strings.Contains(string(quotaAfterErrRaw), `"status":"cooldown"`) {
+		t.Fatalf("warm authFiles cache hid newer cooldown: %s", quotaAfterErrRaw)
+	}
+	cooldowns, err := repo.BatchCorrelatedCooldowns(context.Background(), []string{"idx-1"}, currentNow.UnixMilli())
+	if err != nil || !cooldowns["idx-1"].IsActive {
+		t.Fatalf("warm authFiles cache cleared newer cooldown in SQLite: %+v, err=%v", cooldowns, err)
+	}
+	if got := credReads.Load(); got != 1 {
+		t.Fatalf("warm GET /quota after cooldown event triggered extra /credentials call: reads = %d, want 1", got)
+	}
+
+	// 5. Mutating a credential immediately invalidates the cache so the next read
+	// observes the updated disabled state without waiting for the TTL.
+	patchReq, err := http.NewRequest(http.MethodPatch, baseURL+"/omc/api/v1/management/auth-files/status", strings.NewReader(`{"name":"codex-1.json","auth_index":"idx-1","disabled":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchReq.Header.Set("X-OMC-Sync", "1")
+	patchResp, err := client.Do(patchReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patchBody, _ := io.ReadAll(patchResp.Body)
+	patchResp.Body.Close()
+	if patchResp.StatusCode != http.StatusOK {
+		t.Fatalf("sync PATCH /auth-files/status status = %d body = %s", patchResp.StatusCode, patchBody)
+	}
+	afterMutResp, afterMutRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files")
+	if afterMutResp.StatusCode != http.StatusOK {
+		t.Fatalf("post-mutation GET /auth-files status = %d body = %s", afterMutResp.StatusCode, afterMutRaw)
+	}
+	var afterMut managementAuthFilesResponse
+	if err := json.Unmarshal(afterMutRaw, &afterMut); err != nil {
+		t.Fatalf("decode post-mutation /auth-files: %v", err)
+	}
+	if len(afterMut.Files) != 1 || !afterMut.Files[0].Disabled {
+		t.Fatalf("post-mutation GET /auth-files returned stale state: %+v", afterMut.Files)
+	}
+
+	// 6. Header-signal auto-pause processing confirms both warm-cache misses AND
+	// cached disabled matches against live CPA before marking an index ineligible.
+	mu.Lock()
+	includeAdded = true
+	disabled = false // Re-enable idx-1 directly on CPA while warm cache still has disabled=true.
+	mu.Unlock()
+	appHandler.processAutoPauseSignals(context.Background(), map[string]quotaAutoPauseSignal{
+		"idx-added": {
+			timestampMS: currentNow.UnixMilli(),
+			signal: &usage.QuotaSignalSnapshot{
+				Provider: "codex",
+				Windows: []usage.QuotaSignalWindow{{
+					ID:          "five_hour",
+					UsedPercent: 25,
+					ResetAtMS:   currentNow.Add(time.Hour).UnixMilli(),
+					PeriodHours: 5,
+				}},
+			},
+		},
+		"idx-1": {
+			timestampMS: currentNow.UnixMilli(),
+			signal: &usage.QuotaSignalSnapshot{
+				Provider: "codex",
+				Windows: []usage.QuotaSignalWindow{{
+					ID:          "five_hour",
+					UsedPercent: 30,
+					ResetAtMS:   currentNow.Add(time.Hour).UnixMilli(),
+					PeriodHours: 5,
+				}},
+			},
+		},
+	})
+	if appHandler.quotaAutoPause.isHeaderIneligible("idx-added", currentNow.UnixMilli()) {
+		t.Fatal("newly added CPA credential was falsely marked header-ineligible from warm cache miss")
+	}
+	if appHandler.quotaAutoPause.isHeaderIneligible("idx-1", currentNow.UnixMilli()) {
+		t.Fatal("externally re-enabled CPA credential was falsely marked header-ineligible from warm disabled snapshot")
+	}
+
+	// 7. Capacity-restored cooldown clear publishes both management-auth-files
+	// and management-quota so open consoles refresh overview & auth-files immediately.
+	frames := openSSEAndWaitReady(t, client, baseURL)
+	mgmtClient, err := appHandler.capabilityClient(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := appHandler.newQuotaService(mgmtClient)
+	usedZero, remFull := 0.0, 100.0
+	restoredReading := &quota.NormalizedQuota{
+		AuthIndex:    "idx-1",
+		Provider:     "codex",
+		Type:         "codex",
+		Status:       "healthy",
+		ObservedAtMS: currentNow.UnixMilli(),
+		Windows:      []quota.QuotaWindow{{ID: "five_hour", Scope: "standard", UsedPercent: &usedZero, RemainingPercent: &remFull}},
+	}
+	appHandler.releaseRestoredCooldown(context.Background(), svc, management.AuthFile{
+		Name:      "codex-1.json",
+		AuthIndex: "idx-1",
+		Type:      "codex",
+		Provider:  "codex",
+	}, restoredReading)
+	select {
+	case frame := <-frames:
+		var payload struct {
+			Scopes []string `json:"scopes"`
+		}
+		if err := json.Unmarshal([]byte(frame.data), &payload); err != nil {
+			t.Fatalf("decode capacity-restored SSE frame (%q): %v", frame.data, err)
+		}
+		if !slices.Contains(payload.Scopes, "management-auth-files") || !slices.Contains(payload.Scopes, "management-quota") {
+			t.Fatalf("capacity-restored cooldown clear scopes = %v, want both management-auth-files and management-quota", payload.Scopes)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for capacity-restored cooldown clear SSE broadcast")
+	}
+
+	// 8. Scheduled expired-cooldown clear refuses to clear a replaced credential
+	// at the same auth_index when live identity diverges from the warm snapshot.
+	nowMu.Lock()
+	currentNow = currentNow.Add(10 * time.Second)
+	nowMu.Unlock()
+	// Prime warm snapshot with enabled codex-1.json at idx-1.
+	if resp, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/auth-files"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("prime warm /auth-files status = %d body = %s", resp.StatusCode, raw)
+	}
+	expiredEventRaw := fmt.Sprintf(`{"timestamp":%q,"auth_index":"idx-1","auth_status":{"quota":{"exceeded":true,"reason":"credential_quota","next_recover_at":%q,"backoff_level":1}}}`,
+		currentNow.Add(-2*time.Minute).Format(time.RFC3339), currentNow.Add(-time.Minute).Format(time.RFC3339))
+	if err := repo.CaptureErrorEvent(context.Background(), "default", expiredEventRaw, currentNow.Add(-2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	// Replace credential at idx-1 directly on CPA while the 1.5s read cache is warm.
+	mu.Lock()
+	credName = "codex-replacement.json"
+	mu.Unlock()
+	resetsBefore := cooldownResets.Load()
+	if _, err := appHandler.runQuotaAutoRefreshRound(context.Background()); err != nil {
+		t.Fatalf("runQuotaAutoRefreshRound with replaced credential failed: %v", err)
+	}
+	if got := cooldownResets.Load(); got != resetsBefore {
+		t.Fatalf("scheduled expired-cooldown clear sent %d CPA resets for replaced credential, want 0", got-resetsBefore)
+	}
+}
+
+func TestManagementOverviewOfflineWithWarmCoordinator(t *testing.T) {
+	var offline atomic.Bool
+	doc := "config-version: 8\naccess:\n  api-keys:\n    - sk-client-1\nobservability:\n  logs:\n    debug: false\n"
+	etag := rawConfigYAMLTag(doc)
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if offline.Load() {
+			writer.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = writer.Write([]byte(`{"error":"upstream offline"}`))
+			return
+		}
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/config-version":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte("8"))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/yaml")
+			_, _ = writer.Write([]byte(doc))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"config-version":8,"access":{"api-keys":["sk-client-1"]},"observability":{"logs":{"debug":false}}}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials":
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"files":[]}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/observability/usage/api-keys":
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"usage":{"total_requests":0}}`))
+		default:
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	var handler *Handler
+	httpClient, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+	inst, err := repo.GetInstance(t.Context(), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.BaseURL = cpaServer.URL
+	inst.UpdatedAt = time.Now().UTC()
+	if err := repo.UpsertInstance(t.Context(), inst); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{RefreshInterval: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+	// Warm baseline is loaded; now simulate CPA outage.
+	offline.Store(true)
+	handler.invalidateReadCachesForScopes()
+	resp, raw := getJSON(t, httpClient, baseURL+"/omc/api/v1/management/overview")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("overview status = %d body = %s", resp.StatusCode, raw)
+	}
+	var dto managementOverviewResponse
+	if err := json.Unmarshal([]byte(raw), &dto); err != nil {
+		t.Fatalf("decode overview: %v", err)
+	}
+	if dto.CPAConnected || dto.Status != "disconnected" {
+		t.Fatalf("offline overview = (connected=%v, status=%q), want (false, disconnected); body=%s", dto.CPAConnected, dto.Status, raw)
+	}
+	if dto.Counts.ManagementKeys == nil || *dto.Counts.ManagementKeys != 1 {
+		t.Fatalf("expected cached management key count 1 to stay visible, got %v", dto.Counts.ManagementKeys)
+	}
+}
+
+func TestOutboundProxyIgnoresPendingScalarForSyncStatus(t *testing.T) {
+	doc := "config-version: 8\nrequests:\n  proxy-url: http://proxy-b.internal:8080\n"
+	etag := rawConfigYAMLTag(doc)
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/config-version":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte("8"))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/yaml")
+			_, _ = writer.Write([]byte(doc))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"config-version":8,"requests":{"proxy-url":"http://proxy-b.internal:8080"}}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials":
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"files":[]}`))
+		default:
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	var handler *Handler
+	httpClient, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+	inst, err := repo.GetInstance(t.Context(), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.BaseURL = cpaServer.URL
+	inst.UpdatedAt = time.Now().UTC()
+	if err := repo.UpsertInstance(t.Context(), inst); err != nil {
+		t.Fatal(err)
+	}
+	store := repository.OutboundProxyStore{Repo: repo, Cipher: handler.cipher}
+	if _, err := store.Save(t.Context(), 0, repository.OutboundProxySettings{Mode: "proxy", URL: "http://proxy-a.internal:8080"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+		RefreshInterval: time.Hour,
+		DebounceWindow:  time.Hour,
+		MaxBatchWait:    time.Hour,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+	// Stage both optimistic Scalars.ProxyURL and PendingScalars without flushing to CPA.
+	handler.stateCoord.UpdateBaseline(func(state *projectedConfigState, _ []statecoord.DomainKey) {
+		state.Scalars.ProxyURL = "http://proxy-a.internal:8080"
+		state.PendingScalars["proxy_url"] = pendingScalarEntry{Value: "http://proxy-a.internal:8080", Seq: 1}
+	})
+	resp, raw := getJSON(t, httpClient, baseURL+"/omc/api/v1/management/outbound-proxy")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("outbound-proxy status = %d body = %s", resp.StatusCode, raw)
+	}
+	var dto outboundProxyDTO
+	if err := json.Unmarshal([]byte(raw), &dto); err != nil {
+		t.Fatalf("decode outbound-proxy: %v", err)
+	}
+	if dto.CPAInSync {
+		t.Fatalf("expected cpa_in_sync=false while proxy_url change is still pending, got true (body=%s)", raw)
+	}
+}
+
+func TestUpdateCoordinatorAuthFilePreservesPendingToggleAndPushStatusRaceFree(t *testing.T) {
+	doc := "config-version: 8\nobservability:\n  logs:\n    debug: false\n"
+	etag := rawConfigYAMLTag(doc)
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/config-version":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte("8"))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config.yaml":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/yaml")
+			_, _ = writer.Write([]byte(doc))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"config-version":8,"observability":{"logs":{"debug":false}}}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/credentials":
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"files":[{"name":"codex-a.json","auth_index":"idx-a","provider":"codex","type":"codex","disabled":false}]}`))
+		default:
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	var handler *Handler
+	_, _, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+	inst, err := repo.GetInstance(t.Context(), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.BaseURL = cpaServer.URL
+	inst.UpdatedAt = time.Now().UTC()
+	if err := repo.UpsertInstance(t.Context(), inst); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{
+		RefreshInterval: time.Hour,
+		DebounceWindow:  time.Hour,
+		MaxBatchWait:    time.Hour,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+	// Concurrent push-refresh status setter + reader must be race-free.
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range 200 {
+			active := i%2 == 0
+			handler.SetCPAPushRefreshStatus(func() bool { return active })
+		}
+	})
+	wg.Go(func() {
+		for range 200 {
+			_ = handler.isCPAPushRefreshActive()
+		}
+	})
+	wg.Wait()
+
+	// Stage a pending status disable toggle, then simulate a field update readback
+	// returning disabled=false from CPA before flush.
+	selector := encodeAuthFileSelector("codex-a.json", "idx-a")
+	domain := statecoord.DomainKey(stateDomainAuthFileStatusPrefix + selector)
+	if _, err := handler.stateCoord.Mutate(t.Context(), domain, func(state *projectedConfigState) error {
+		state.PendingAuthStatus[selector] = pendingAuthFileStatus{Name: "codex-a.json", AuthIndex: "idx-a", Disabled: true}
+		for idx := range state.AuthFiles {
+			if state.AuthFiles[idx].Name == "codex-a.json" {
+				state.AuthFiles[idx].Disabled = true
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	baseGen := handler.stateCoord.BaselineGen()
+	handler.updateCoordinatorAuthFile(management.AuthFile{
+		Name:      "codex-a.json",
+		AuthIndex: "idx-a",
+		Provider:  "codex",
+		Type:      "codex",
+		Note:      "updated note",
+		Disabled:  false,
+	}, baseGen)
+
+	env, ready, err := statecoord.PeekTyped(handler.stateCoord, func(state projectedConfigState, _ uint64) (management.AuthFile, error) {
+		for _, f := range state.AuthFiles {
+			if f.Name == "codex-a.json" {
+				return f, nil
+			}
+		}
+		return management.AuthFile{}, fmt.Errorf("missing auth file")
+	})
+	if err != nil || !ready {
+		t.Fatalf("peek auth file failed: ready=%v err=%v", ready, err)
+	}
+	if !env.Data.Disabled || env.Data.Note != "updated note" {
+		t.Fatalf("updated auth file = (disabled=%v, note=%q), want (true, 'updated note')", env.Data.Disabled, env.Data.Note)
+	}
+
+	// Updating with a stale baseline generation must not overwrite the current baseline.
+	handler.updateCoordinatorAuthFile(management.AuthFile{
+		Name:      "codex-a.json",
+		AuthIndex: "idx-a",
+		Provider:  "codex",
+		Type:      "codex",
+		Note:      "stale note",
+		Disabled:  false,
+	}, baseGen+99)
+	if envStale, readyStale, _ := statecoord.PeekTyped(handler.stateCoord, func(state projectedConfigState, _ uint64) (string, error) {
+		for _, f := range state.AuthFiles {
+			if f.Name == "codex-a.json" {
+				return f.Note, nil
+			}
+		}
+		return "", nil
+	}); readyStale && envStale.Data == "stale note" {
+		t.Fatal("stale baseline generation unexpectedly overwrote auth file note")
+	}
+
+	// Updating the same file name with a changed auth_index must invalidate rather
+	// than appending a duplicate entry alongside the old index.
+	handler.updateCoordinatorAuthFile(management.AuthFile{
+		Name:      "codex-a.json",
+		AuthIndex: "idx-b",
+		Provider:  "codex",
+		Type:      "codex",
+	}, baseGen)
+	if env2, ready2, _ := statecoord.PeekTyped(handler.stateCoord, func(state projectedConfigState, _ uint64) (int, error) {
+		return len(state.AuthFiles), nil
+	}); ready2 && env2.Data > 1 {
+		t.Fatalf("expected invalidation instead of duplicate same-name auth file entries, got count=%d", env2.Data)
+	}
+}
+
+func TestBrokerEpochPreventsStaleSelectiveReconnect(t *testing.T) {
+	broker := statecoord.NewBroker()
+	defer broker.Close()
+	if broker.Epoch() == "" {
+		t.Fatal("expected non-empty broker epoch")
+	}
+	broker.Publish(statecoord.Event{Type: statecoord.EventStateSync, Version: 2, Scopes: []string{"management-quota"}})
+	broker.Publish(statecoord.Event{Type: statecoord.EventStateSync, Version: 3, Scopes: []string{"management-providers"}})
+
+	// Missing or mismatched epoch (e.g. after OMC restart) must reject selective recovery.
+	if _, ok := broker.ScopesSince("", 1, 3); ok {
+		t.Fatal("expected empty epoch to fall back to broad reconciliation")
+	}
+	if _, ok := broker.ScopesSince("other-process-epoch", 1, 3); ok {
+		t.Fatal("expected mismatched epoch to fall back to broad reconciliation")
+	}
+	missed, ok := broker.ScopesSince(broker.Epoch(), 2, 3)
+	if !ok || !slices.Equal(missed, []string{"management-providers"}) {
+		t.Fatalf("matching epoch ScopesSince = (%v, %v), want ([management-providers], true)", missed, ok)
+	}
+
+	// An interior unpublished version gap (e.g. version 4 reloaded silently before
+	// version 5 published) must reject selective replay and force broad reconciliation.
+	broker.Publish(statecoord.Event{Type: statecoord.EventStateSync, Version: 5, Scopes: []string{"management-quota"}})
+	if _, ok := broker.ScopesSince(broker.Epoch(), 3, 5); ok {
+		t.Fatal("expected interior version gap (missing version 4) to fall back to broad reconciliation")
+	}
+}
+
+func TestProviderKeyMaskStoreIfGenerationAvoidsNegativeCacheOnInvalidation(t *testing.T) {
+	cache := newProviderKeyMaskCache()
+	_, _, genBefore := cache.lookupFresh("default", "http://cpa.test", map[providerKeyMaskNamespace]bool{"codex": true})
+	cache.invalidate()
+	if cache.storeIfGeneration("default|http://cpa.test|codex", genBefore, map[string]string{"idx-1": "sk-•••1"}) {
+		t.Fatal("expected storeIfGeneration to reject obsolete generation")
+	}
+	_, missed, _ := cache.lookupFresh("default", "http://cpa.test", map[providerKeyMaskNamespace]bool{"codex": true})
+	if len(missed) != 1 || missed[0] != "codex" {
+		t.Fatalf("obsolete storeIfGeneration left cached/negative entry in new generation: missed=%v", missed)
+	}
+}
+
+func TestPartialConfigViewWithoutAPIKeysFallsBackToSubpaths(t *testing.T) {
+	doc := "config-version: 8\nserver:\n  port: 8317\n"
+	etag := rawConfigYAMLTag(doc)
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/config-version":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte("8"))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config":
+			// Partial gateway: strong ETag + config-version 8 + server, but omits api-keys!
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{"config-version":8,"server":{"port":8317}}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/api-keys":
+			// Partial gateway does not serve /config/api-keys root (plain 404 without not_found marker).
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte(`not found`))
+		case request.Method == http.MethodGet && request.URL.Path == "/v8/management/config/api-keys/codex":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`[{"name":"codex-1","base-url":"https://relay.test","keys":[{"api-key":"sk-codex-partial","auth_index":"idx-partial"}]}]`))
+		case strings.HasPrefix(request.URL.Path, "/v8/management/config/api-keys/"):
+			writer.Header().Set("Content-Type", "application/json")
+			writer.WriteHeader(http.StatusNotFound)
+			_, _ = writer.Write([]byte(`{"error":"not_found"}`))
+		default:
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	client, err := management.NewClient(cpaServer.URL, "test-key", 5*time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Prime strong ETag capability on config-version.
+	if _, err := client.ConfigETagCheck(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	var handler *Handler
+	_, _, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+	_ = repo
+	items, known := handler.readProviderItemsUpstreamWithStatus(t.Context(), client)
+	if !known || len(items) != 1 || items[0].Family != "codex" {
+		t.Fatalf("partial gateway fallback providers = (known=%v, items=%+v), want 1 codex provider", known, items)
+	}
+}
+
+func TestPluginListDeepClonesAcrossSharingBoundaries(t *testing.T) {
+	var pluginHits atomic.Int64
+	doc := "config-version: 8\nobservability:\n  logs:\n    debug: false\n"
+	etag := rawConfigYAMLTag(doc)
+	cpaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/v8/management/config/config-version":
+			writer.Header().Set("ETag", etag)
+			_, _ = writer.Write([]byte("8"))
+		case "/v8/management/config.yaml":
+			writer.Header().Set("ETag", etag)
+			writer.Header().Set("Content-Type", "application/yaml")
+			_, _ = writer.Write([]byte(doc))
+		case "/v8/management/config":
+			writer.Header().Set("ETag", etag)
+			_, _ = writer.Write([]byte(`{"config-version":8,"api-keys":{},"oauth":{}}`))
+		case "/v8/management/credentials":
+			_, _ = writer.Write([]byte(`{"files":[]}`))
+		case "/v8/management/plugins":
+			pluginHits.Add(1)
+			_, _ = writer.Write([]byte(`{"plugins_enabled":true,"plugins":[{"id":"demo","enabled":true,"metadata":{"name":"Original","version":"1.0.0"}}]}`))
+		default:
+			_, _ = writer.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	var handler *Handler
+	_, _, repo := startDashboardTestServer(t, nil, func(h *Handler) { handler = h })
+	inst, err := repo.GetInstance(t.Context(), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.BaseURL = cpaServer.URL
+	inst.UpdatedAt = time.Now().UTC()
+	if err := repo.UpsertInstance(t.Context(), inst); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.EnableStateCoordinator(t.Context(), StateCoordinatorOptions{RefreshInterval: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { handler.CloseStateCoordinator(context.Background()) })
+
+	client, err := handler.capabilityClient(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := handler.readCachedPluginList(t.Context(), client)
+	if err != nil || len(first.Plugins) != 1 || first.Plugins[0].Metadata == nil {
+		t.Fatalf("first readCachedPluginList failed: err=%v list=%+v", err, first)
+	}
+	first.Plugins[0].Metadata.Name = "MutatedByCaller"
+	second, err := handler.readCachedPluginList(t.Context(), client)
+	if err != nil || len(second.Plugins) != 1 || second.Plugins[0].Metadata == nil {
+		t.Fatalf("second readCachedPluginList failed: err=%v list=%+v", err, second)
+	}
+	if second.Plugins[0].Metadata.Name != "Original" {
+		t.Fatalf("cached plugin metadata mutated across callers: got %q, want Original", second.Plugins[0].Metadata.Name)
+	}
+	if pluginHits.Load() != 1 {
+		t.Fatalf("expected second read to hit rawPlugins cache (1 CPA hit), got %d", pluginHits.Load())
 	}
 }

@@ -335,9 +335,17 @@ export const DashboardPage: React.FC = () => {
     isBusyRef: tailBusyRef,
   });
 
+  // SSE pushes new usage immediately via useLiveRevision; keep a slower
+  // bucket-aligned clock tick so quiet sliding windows still age out expired
+  // requests at the left boundary without duplicating high-frequency polling.
+  const slidingWindowTickMs =
+    full && Number.isFinite(full.window.bucket_ms) && full.window.bucket_ms > 0
+      ? Math.min(Math.max(full.window.bucket_ms, 60_000), 120_000)
+      : false;
+
   const tailQuery = useSwrQuery(dashboardTailSwr, query, {
     enabled: tailEnabled,
-    refetchInterval: full ? livePollInterval(full.window.bucket_ms) : false,
+    refetchInterval: slidingWindowTickMs,
     refetchOnWindowFocus: false,
   });
 

@@ -130,6 +130,11 @@ type Options[S any] struct {
 	// perform I/O inside PrepareHasChanged. Returning nil triggers Load immediately.
 	// When set, PrepareHasChanged takes precedence over HasChanged.
 	PrepareHasChanged func(state S, baselineGen uint64) func(ctx context.Context) (bool, error)
+	// PrepareRefresh is like PrepareHasChanged but allows the check closure to
+	// return a complete replacement state S directly (changed=true) when drift
+	// is detected, eliminating a redundant second Load round trip. When set,
+	// PrepareRefresh takes precedence over PrepareHasChanged and HasChanged.
+	PrepareRefresh func(state S, baselineGen uint64) func(ctx context.Context) (S, bool, error)
 	// OnCommit is invoked outside mu and publishMu whenever a baseline state is committed
 	// (Bootstrap, ensureLoaded, RefreshNow, reconcileFlushFailure, UpdateBaseline,
 	// RefreshCleanBaseline), receiving the committed state snapshot and its strictly
@@ -196,6 +201,7 @@ type Coordinator[S any] struct {
 	state               S
 	version             uint64
 	baselineGen         atomic.Uint64
+	stateEpoch          atomic.Uint64
 	invalidationEpoch   uint64
 	isReady             bool
 	isClosed            bool
@@ -214,13 +220,14 @@ type Coordinator[S any] struct {
 
 	// wakeupCh has capacity 1: Mutate signals writeBehindLoop with a non-blocking send
 	// so writers never stall even if a debounce cycle or upstream flush is active.
-	wakeupCh    chan struct{}
-	stopCh      chan struct{}
-	startOnce   sync.Once
-	stopOnce    sync.Once
-	loopWG      sync.WaitGroup
-	loopCtx     context.Context
-	cancelLoops context.CancelFunc
+	wakeupCh      chan struct{}
+	refreshWakeCh chan struct{}
+	stopCh        chan struct{}
+	startOnce     sync.Once
+	stopOnce      sync.Once
+	loopWG        sync.WaitGroup
+	loopCtx       context.Context
+	cancelLoops   context.CancelFunc
 }
 
 // New constructs a Coordinator with safe defaults and initializes its SSE broker if omitted.
@@ -267,6 +274,7 @@ func New[S any](opts Options[S]) *Coordinator[S] {
 		pendingAudits: make(map[DomainKey][]PendingAuditRecord),
 		exactDomains:  make(map[DomainKey]DomainSpec[S]),
 		wakeupCh:      make(chan struct{}, 1),
+		refreshWakeCh: make(chan struct{}, 1),
 		stopCh:        make(chan struct{}),
 	}
 }
@@ -281,6 +289,13 @@ func (c *Coordinator[S]) Broker() *Broker {
 // advances on Notify calls.
 func (c *Coordinator[S]) BaselineGen() uint64 {
 	return c.baselineGen.Load()
+}
+
+// StateEpoch returns a monotonic generation that advances whenever the
+// coordinator's projected CPA state is loaded, mutated, reconciled, or
+// invalidated, without advancing on Notify-only local metadata broadcasts.
+func (c *Coordinator[S]) StateEpoch() uint64 {
+	return c.stateEpoch.Load()
 }
 
 // DoIfBaselineGen executes fn synchronously under mu.RLock when the coordinator
@@ -344,6 +359,7 @@ func (c *Coordinator[S]) Bootstrap(ctx context.Context) error {
 		c.version++
 	}
 	baselineGen := c.baselineGen.Add(1)
+	c.stateEpoch.Add(1)
 	c.isReady = true
 	clear(c.dirtyGen)
 	c.mu.Unlock()
@@ -358,7 +374,7 @@ func (c *Coordinator[S]) Start() {
 	c.startOnce.Do(func() {
 		c.loopWG.Add(1)
 		go c.writeBehindLoop()
-		if c.opts.PrepareHasChanged != nil || c.opts.HasChanged != nil {
+		if c.opts.PrepareRefresh != nil || c.opts.PrepareHasChanged != nil || c.opts.HasChanged != nil {
 			c.loopWG.Add(1)
 			go c.refreshLoop()
 		}
@@ -517,6 +533,7 @@ func (c *Coordinator[S]) ensureLoaded(ctx context.Context) error {
 				c.version++
 			}
 			committedBaselineGen = c.baselineGen.Add(1)
+			c.stateEpoch.Add(1)
 			c.isReady = true
 		}
 		stillCold := !c.isReady && len(c.dirtyGen) == 0
@@ -546,6 +563,7 @@ func (c *Coordinator[S]) ensureLoaded(ctx context.Context) error {
 					c.version++
 				}
 				retryBaselineGen = c.baselineGen.Add(1)
+				c.stateEpoch.Add(1)
 				c.isReady = true
 			}
 			c.mu.Unlock()
@@ -615,6 +633,7 @@ func (c *Coordinator[S]) MutateWithAudit(ctx context.Context, domain DomainKey, 
 
 	c.state = candidate
 	c.version++
+	c.stateEpoch.Add(1)
 	version := c.version
 	c.dirtyGen[domain] = version
 	if audit != nil && audit.Action != "" {
@@ -712,11 +731,53 @@ func (c *Coordinator[S]) writeBehindLoop() {
 	}
 }
 
+type scheduledRefreshContextKey struct{}
+type pushRefreshContextKey struct{}
+
+// WithScheduledRefresh marks ctx as originating from a periodic background
+// reconciliation tick.
+func WithScheduledRefresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scheduledRefreshContextKey{}, true)
+}
+
+// IsScheduledRefresh reports whether ctx originated from the periodic
+// refreshLoop ticker (as opposed to an explicit RefreshNow or push-refresh wake).
+func IsScheduledRefresh(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(scheduledRefreshContextKey{}).(bool)
+	return v
+}
+
+// IsPushRefresh reports whether ctx originated from a real-time TriggerRefresh
+// wakeup (such as a CPA RESP refresh frame).
+func IsPushRefresh(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(pushRefreshContextKey{}).(bool)
+	return v
+}
+
+// TriggerRefresh wakes refreshLoop immediately with a non-blocking coalesced
+// signal (e.g. upon receiving a real-time CPA RESP refresh frame).
+func (c *Coordinator[S]) TriggerRefresh() {
+	if c == nil {
+		return
+	}
+	select {
+	case c.refreshWakeCh <- struct{}{}:
+	default:
+	}
+}
+
 // RefreshNow reconciles a clean projection without acquiring the external write gate
 // or flushMu, so periodic upstream probes never block concurrent configuration writes.
-// When PrepareHasChanged is configured, probe metadata is extracted under RLock without
-// deep-cloning state. Any concurrent mutation, flush, invalidation, or state version
-// advance during upstream I/O causes this stale refresh to be discarded safely at commit.
+// When PrepareRefresh or PrepareHasChanged is configured, probe metadata is extracted
+// under RLock without deep-cloning state. Any concurrent mutation, flush, invalidation,
+// or state version advance during upstream I/O causes this stale refresh to be
+// discarded safely at commit.
 func (c *Coordinator[S]) RefreshNow(ctx context.Context) error {
 	if c.opts.IsWriteActive != nil && c.opts.IsWriteActive() {
 		return nil
@@ -727,11 +788,14 @@ func (c *Coordinator[S]) RefreshNow(ctx context.Context) error {
 		return nil
 	}
 	isReady, epoch, observedVersion, observedBaselineGen := c.isReady, c.invalidationEpoch, c.version, c.baselineGen.Load()
+	var refreshFn func(context.Context) (S, bool, error)
 	var checkFn func(context.Context) (bool, error)
 	var snapshot S
 	useSnapshotCheck := false
 	if isReady {
-		if c.opts.PrepareHasChanged != nil {
+		if c.opts.PrepareRefresh != nil {
+			refreshFn = c.opts.PrepareRefresh(c.state, observedBaselineGen)
+		} else if c.opts.PrepareHasChanged != nil {
 			checkFn = c.opts.PrepareHasChanged(c.state, observedBaselineGen)
 		} else if c.opts.HasChanged != nil {
 			snapshot = c.opts.Clone(c.state)
@@ -740,24 +804,38 @@ func (c *Coordinator[S]) RefreshNow(ctx context.Context) error {
 	}
 	c.mu.RUnlock()
 
+	var (
+		fresh    S
+		hasFresh bool
+		err      error
+	)
 	if isReady {
 		switch {
-		case checkFn != nil:
-			hasChanged, err := checkFn(ctx)
+		case refreshFn != nil:
+			var hasChanged bool
+			fresh, hasChanged, err = refreshFn(ctx)
 			if err != nil || !hasChanged {
 				return err
 			}
+			hasFresh = true
+		case checkFn != nil:
+			hasChanged, checkErr := checkFn(ctx)
+			if checkErr != nil || !hasChanged {
+				return checkErr
+			}
 		case useSnapshotCheck:
-			hasChanged, err := c.opts.HasChanged(ctx, snapshot)
-			if err != nil || !hasChanged {
-				return err
+			hasChanged, checkErr := c.opts.HasChanged(ctx, snapshot)
+			if checkErr != nil || !hasChanged {
+				return checkErr
 			}
 		}
 	}
 
-	fresh, err := c.opts.Load(ctx)
-	if err != nil {
-		return err
+	if !hasFresh {
+		fresh, err = c.opts.Load(ctx)
+		if err != nil {
+			return err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -781,6 +859,7 @@ func (c *Coordinator[S]) RefreshNow(ctx context.Context) error {
 	c.pendingInvalidation = false
 	c.invalidationEpoch++
 	c.version++
+	c.stateEpoch.Add(1)
 	version := c.version
 	baselineGen := c.baselineGen.Add(1)
 	c.mu.Unlock()
@@ -803,8 +882,16 @@ func (c *Coordinator[S]) refreshLoop() {
 		select {
 		case <-c.stopCh:
 			return
+		case <-c.refreshWakeCh:
+			pushCtx := context.WithValue(c.loopCtx, pushRefreshContextKey{}, true)
+			ctx, cancel := context.WithTimeout(pushCtx, c.opts.LoadTimeout)
+			if err := c.RefreshNow(ctx); err != nil && c.loopCtx.Err() == nil {
+				c.opts.Logger.Debug("state coordinator push-triggered refresh deferred")
+			}
+			cancel()
 		case <-ticker.C:
-			ctx, cancel := context.WithTimeout(c.loopCtx, c.opts.LoadTimeout)
+			tickCtx := context.WithValue(c.loopCtx, scheduledRefreshContextKey{}, true)
+			ctx, cancel := context.WithTimeout(tickCtx, c.opts.LoadTimeout)
 			// Source errors must never carry upstream configuration or credentials into logs.
 			if err := c.RefreshNow(ctx); err != nil && c.loopCtx.Err() == nil {
 				c.opts.Logger.Debug("state coordinator upstream refresh deferred")
@@ -1018,6 +1105,7 @@ func (c *Coordinator[S]) flushUngatedLocked(ctx context.Context) error {
 			}
 		}
 	}
+	epochChanged := false
 	if hasCleaners {
 		cleaned := c.opts.Clone(c.state)
 		for _, item := range flushedItems {
@@ -1026,10 +1114,15 @@ func (c *Coordinator[S]) flushUngatedLocked(ctx context.Context) error {
 			}
 		}
 		c.state = cleaned
+		epochChanged = true
 	}
 	if len(c.dirtyGen) == 0 && c.pendingInvalidation {
 		c.isReady = false
 		c.pendingInvalidation = false
+		epochChanged = true
+	}
+	if epochChanged {
+		c.stateEpoch.Add(1)
 	}
 	c.mu.Unlock()
 
@@ -1113,6 +1206,7 @@ func (c *Coordinator[S]) reconcileFlushFailure(ctx context.Context, flushErr err
 	}
 	c.invalidationEpoch++
 	c.version++
+	c.stateEpoch.Add(1)
 	newVersion = c.version
 	clear(c.dirtyGen)
 	clear(c.pendingAudits)
@@ -1160,6 +1254,53 @@ func (c *Coordinator[S]) reconcileFlushFailure(ctx context.Context, flushErr err
 	}
 }
 
+// ReplaceBaseline installs a fresh upstream baseline after a direct synchronous
+// write under the external write gate, keeping the projection warm (`isReady = true`)
+// while broadcasting a scoped state_sync event to connected SSE clients.
+// If dirty write-behind domains exist or the coordinator is closed, it falls
+// back to Invalidate so pending mutations are never overwritten.
+func (c *Coordinator[S]) ReplaceBaseline(fresh S, scopes ...string) bool {
+	scopeSet := make(map[string]struct{}, len(scopes))
+	for _, scope := range scopes {
+		if scope != "" {
+			scopeSet[scope] = struct{}{}
+		}
+	}
+	sortedScopes := sortedScopeList(scopeSet)
+	if len(sortedScopes) == 0 {
+		sortedScopes = slices.Clone(c.opts.RefreshScopes)
+	}
+
+	c.publishMu.Lock()
+	c.mu.Lock()
+	if c.isClosed || len(c.dirtyGen) > 0 {
+		c.mu.Unlock()
+		c.publishMu.Unlock()
+		c.Invalidate(sortedScopes...)
+		return false
+	}
+	c.state = c.opts.Clone(fresh)
+	c.isReady = true
+	c.pendingInvalidation = false
+	c.invalidationEpoch++
+	c.version++
+	c.stateEpoch.Add(1)
+	version := c.version
+	baselineGen := c.baselineGen.Add(1)
+	var committed S
+	shouldNotifyCommit := c.opts.OnCommit != nil
+	if shouldNotifyCommit {
+		committed = c.opts.Clone(fresh)
+	}
+	c.mu.Unlock()
+	c.opts.Broker.Publish(Event{Type: EventStateSync, Version: version, Scopes: sortedScopes})
+	c.publishMu.Unlock()
+	if shouldNotifyCommit {
+		c.opts.OnCommit(committed, baselineGen)
+	}
+	return true
+}
+
 // UpdateBaseline updates upstream-owned state while exposing dirty domains so callers
 // can preserve only unflushed optimistic intents when adopting a complete baseline.
 // Advancing the generation also rejects in-flight recovery reads of the old baseline.
@@ -1177,6 +1318,7 @@ func (c *Coordinator[S]) UpdateBaseline(updateFn func(state *S, dirtyDomains []D
 	updateFn(&candidate, dirtyDomains)
 	c.state = candidate
 	c.version++
+	c.stateEpoch.Add(1)
 	baselineGen := c.baselineGen.Add(1)
 	var committed S
 	shouldNotifyCommit := c.opts.OnCommit != nil
@@ -1219,6 +1361,7 @@ func (c *Coordinator[S]) RefreshCleanBaseline(expectedVersion uint64, updateFn f
 	updateFn(&candidate)
 	c.state = candidate
 	c.version++
+	c.stateEpoch.Add(1)
 	version := c.version
 	baselineGen := c.baselineGen.Add(1)
 	var committed S
@@ -1266,6 +1409,7 @@ func (c *Coordinator[S]) Invalidate(scopes ...string) uint64 {
 		c.pendingInvalidation = true
 	}
 	c.version++
+	c.stateEpoch.Add(1)
 	version := c.version
 	c.mu.Unlock()
 

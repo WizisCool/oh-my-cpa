@@ -121,6 +121,23 @@ describe('CommandLauncher', () => {
     await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Search and commands' })).toBeNull());
   });
 
+  it('leads to a model by the name people say, whatever it is called by', async () => {
+    const api = installOmcApi();
+    api.on('GET', '/management/model-square', () => ({
+      models: [{ id: 'coding-best', call_point: 'coding-best', vision: 'unknown' }], providers: [], partial: [],
+      routes: [{ provider_id: 'relay', upstream_model: 'claude-opus-5-6', call_point: 'coding-best' }],
+      model_info: { 'claude-opus-5-6': { id: 'anthropic/claude-opus-5.6', name: 'Anthropic: Claude Opus 5.6', input_modalities: [], output_modalities: [], supported_parameters: [] } },
+    }));
+    const onNavigate = vi.fn();
+    renderWithOmc(<ThemeProvider><CommandLauncher navGroups={navGroups} isGatewayReady onNavigate={onNavigate} onRefresh={vi.fn()} /></ThemeProvider>, { route: '/' });
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const field = await screen.findByRole('combobox', { name: 'Search and commands' });
+    fireEvent.change(field, { target: { value: 'opus 5.6' } });
+    await waitFor(() => expect(screen.getAllByRole('option')[0].textContent).toBe('coding-bestAnthropic'));
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith('/model-square?model=coding-best');
+  });
+
   it('answers to English names in any language, and hands focus back after a command that acts in place', async () => {
     window.localStorage.setItem('omc-lang', 'zh');
     installOmcApi();
@@ -1298,7 +1315,11 @@ describe('Delegated tooltip cards', () => {
     render(
       <div>
         <DelegatedTooltipLayer />
-        <span data-testid="card" {...tipCard({ heading: 'Versus the previous period', rows: [{ label: 'Change', value: '+40.2%', tone: 'up' }], notes: ['Scaled from the robust average'] })}>40.2%</span>
+        <span data-testid="card" {...tipCard({ heading: 'Versus the previous period', rows: [
+          { label: 'Change', value: '+40.2%', tone: 'up' },
+          { label: 'North Relay', value: 'OAuth', mark: { iconId: 'Claude' } },
+          { label: 'Efforts', value: 'Low, xHigh', efforts: ['low', 'xhigh'] },
+        ], notes: ['Scaled from the robust average'] })}>40.2%</span>
         <span data-testid="echo" data-tip="1,234">1,234</span>
       </div>,
     );
@@ -1311,6 +1332,8 @@ describe('Delegated tooltip cards', () => {
     expect(popup.textContent).toContain('Change');
     expect(popup.textContent).toContain('+40.2%');
     expect(popup.textContent).toContain('Scaled from the robust average');
+    await waitFor(() => expect(within(popup as HTMLElement).getByText('North Relay').parentElement?.querySelector('img, svg, [style*="mask"]')).not.toBeNull());
+    expect([...popup.querySelectorAll('.effort-tag')].map(tag => tag.textContent)).toEqual(['Low', 'xHigh']);
 
     // The exact count equals what the element already prints, so the tap closes the card and opens nothing.
     const echo = screen.getByTestId('echo');

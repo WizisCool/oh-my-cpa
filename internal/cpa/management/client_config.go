@@ -187,22 +187,52 @@ func ValueAt(view map[string]any, path []string) (any, bool) {
 // ConfigView returns CPA's v8 view of the stored configuration as JSON. It is
 // the stored document, not the runtime configuration: omitted settings stay
 // omitted. The overview layer must project it into a non-sensitive DTO before
-// sending anything to a browser.
+// sending anything to a browser. Concurrent callers at the same config write
+// sequence coalesce onto a single in-flight request (returning deep clones)
+// unless ctx carries WithFreshConfig.
 func (c *Client) ConfigView(ctx context.Context) (map[string]any, ResponseMeta, error) {
 	if c == nil {
 		return nil, ResponseMeta{}, errors.New("CPA client is not initialized")
 	}
-	readSeq := c.configReadSeq()
-	var response map[string]any
-	meta, err := c.DoJSONWithMeta(ctx, http.MethodGet, "/config", &response)
+	fetch := func(callCtx context.Context) (configViewFetchResult, error) {
+		readSeq := c.configReadSeq()
+		v8Gen := c.managementV8Gen()
+		var response map[string]any
+		meta, err := c.DoJSONWithMeta(callCtx, http.MethodGet, "/config", &response)
+		if err != nil {
+			return configViewFetchResult{meta: meta}, err
+		}
+		if response == nil {
+			response = map[string]any{}
+		}
+		if IsCompleteV8ConfigView(response) {
+			c.recordManagementV8IfGen(v8Gen)
+		}
+		c.observeConfigETagIfSeq(meta.Header.Get("ETag"), readSeq)
+		c.markStrongConfigViewETag(meta.Header.Get("ETag"))
+		return configViewFetchResult{view: response, meta: meta}, nil
+	}
+	if isFreshConfigRequested(ctx) {
+		res, err := fetch(ctx)
+		if err != nil {
+			return nil, res.meta, err
+		}
+		return res.view, res.meta, nil
+	}
+	gw := c.credentialCache().gateway(c.cacheScope(), true)
+	if gw == nil {
+		res, err := fetch(ctx)
+		if err != nil {
+			return nil, res.meta, err
+		}
+		return res.view, res.meta, nil
+	}
+	flightKey := fmt.Sprintf("cfg:%d", c.configReadSeq())
+	res, err := gw.configViewFlight.Do(ctx, flightKey, fetch)
 	if err != nil {
-		return nil, meta, err
+		return nil, cloneResponseMeta(res.meta), err
 	}
-	if response == nil {
-		response = map[string]any{}
-	}
-	c.observeConfigETagIfSeq(meta.Header.Get("ETag"), readSeq)
-	return response, meta, nil
+	return DeepCloneJSONMap(res.view), cloneResponseMeta(res.meta), nil
 }
 
 // ConfigYAML returns CPA's v8 view of the stored configuration as YAML: the
@@ -214,21 +244,38 @@ func (c *Client) ConfigYAML(ctx context.Context) (string, error) {
 }
 
 // ConfigYAMLWithMeta includes CPA's stored-file ETag, which is distinct from
-// the revision of the normalized YAML view.
+// the revision of the normalized YAML view. Concurrent callers at the same
+// config write sequence coalesce onto one in-flight request unless ctx carries
+// WithFreshConfig.
 func (c *Client) ConfigYAMLWithMeta(ctx context.Context) (string, ResponseMeta, error) {
 	if c == nil {
 		return "", ResponseMeta{}, errors.New("CPA client is not initialized")
 	}
-	readSeq := c.configReadSeq()
-	request, err := c.newRequest(ctx, http.MethodGet, "/config.yaml", nil, "")
-	if err != nil {
-		return "", ResponseMeta{}, err
-	}
-	data, meta, err := c.doBytes(request, CONFIG_YAML_LIMIT)
-	if err == nil {
+	fetch := func(callCtx context.Context) (configYAMLFetchResult, error) {
+		readSeq := c.configReadSeq()
+		request, err := c.newRequest(callCtx, http.MethodGet, "/config.yaml", nil, "")
+		if err != nil {
+			return configYAMLFetchResult{}, err
+		}
+		data, meta, err := c.doBytes(request, CONFIG_YAML_LIMIT)
+		if err != nil {
+			return configYAMLFetchResult{meta: meta}, err
+		}
 		c.observeConfigETagIfSeq(meta.Header.Get("ETag"), readSeq)
+		return configYAMLFetchResult{yaml: string(data), meta: meta}, nil
 	}
-	return string(data), meta, err
+	if isFreshConfigRequested(ctx) {
+		res, err := fetch(ctx)
+		return res.yaml, res.meta, err
+	}
+	gw := c.credentialCache().gateway(c.cacheScope(), true)
+	if gw == nil {
+		res, err := fetch(ctx)
+		return res.yaml, res.meta, err
+	}
+	flightKey := fmt.Sprintf("yaml:%d", c.configReadSeq())
+	res, err := gw.configYAMLFlight.Do(ctx, flightKey, fetch)
+	return res.yaml, cloneResponseMeta(res.meta), err
 }
 
 // StoredConfigYAML returns the configuration file exactly as CPA stores it on
@@ -319,6 +366,7 @@ func (c *Client) ConfigETagCheck(ctx context.Context, expectedETag string) (Conf
 	if err := c.requireManagementV8(ctx); err != nil {
 		return ConfigETagCheckResult{}, err
 	}
+	v8Gen := c.managementV8Gen()
 	request, err := c.newRequest(ctx, http.MethodGet, MANAGEMENT_V8_PROBE_ENDPOINT, nil, "")
 	if err != nil {
 		return ConfigETagCheckResult{}, err
@@ -351,6 +399,7 @@ func (c *Client) ConfigETagCheck(ctx context.Context, expectedETag string) (Conf
 		if respETag != "" && (!IsStrongETag(respETag) || respETag != expectedETag) {
 			return ConfigETagCheckResult{Reliable: false, ETag: respETag}, nil
 		}
+		c.extendManagementV8TTLIfGen(v8Gen)
 		return ConfigETagCheckResult{Changed: false, Reliable: true, ETag: expectedETag}, nil
 	}
 
@@ -369,10 +418,12 @@ func (c *Client) ConfigETagCheck(ctx context.Context, expectedETag string) (Conf
 	if json.Unmarshal(bytes.TrimSpace(data), &version) != nil || version != 8 {
 		return ConfigETagCheckResult{Reliable: false, ETag: respETag}, nil
 	}
+	c.recordManagementV8IfGen(v8Gen)
 	if !IsStrongETag(respETag) || !hasStrongExpected {
 		return ConfigETagCheckResult{Reliable: false, ETag: respETag}, nil
 	}
 	c.observeConfigETagIfSeq(respETag, readSeq)
+	c.markStrongConfigViewETag(respETag)
 	return ConfigETagCheckResult{
 		Changed:  respETag != expectedETag,
 		Reliable: true,
@@ -431,6 +482,11 @@ var ErrConfigRevisionProofMissing = errors.New("CPA configuration read lacks a s
 // exact bytes, which is what CPA v8.0.31+ compares If-Match against. The
 // stored file is read before every write for its backup, so sending its tag
 // makes CPA replace exactly the version that was backed up, or refuse.
+// StoredConfigETag computes CPA's strong SHA-256 ETag for raw on-disk config bytes.
+func StoredConfigETag(stored string) string {
+	return storedConfigVersion(stored)
+}
+
 func storedConfigVersion(stored string) string {
 	sum := sha256.Sum256([]byte(stored))
 	return `"` + hex.EncodeToString(sum[:]) + `"`

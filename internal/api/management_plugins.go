@@ -158,7 +158,7 @@ type InstallPluginResponseDTO struct {
 // @Router /v1/management/plugins [get]
 func (h *Handler) loadPluginsSnapshotWithClient(ctx context.Context, client *management.Client) (PluginListResponseDTO, error) {
 	loader := func(loadCtx context.Context) (PluginListResponseDTO, error) {
-		list, err := client.PluginList(loadCtx)
+		list, err := h.readCachedPluginList(loadCtx, client)
 		if err != nil {
 			return PluginListResponseDTO{}, err
 		}

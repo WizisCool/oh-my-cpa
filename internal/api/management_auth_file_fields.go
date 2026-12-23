@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
@@ -35,7 +36,7 @@ var errAuthFileIdentityStale = errors.New("auth file changed; reload and try aga
 // mismatch afterwards.
 func (h *Handler) applyManagementAuthFileFields(ctx context.Context, client *management.Client, name, authIndex string, fields map[string]any) (map[string]any, error) {
 	if strings.TrimSpace(authIndex) != "" || hasVertexOpenAPIField(fields) || hasCredentialScopedPolicyField(fields) {
-		current, err := client.AuthFiles(ctx)
+		current, err := client.AuthFilesBySelector(management.WithFreshAuthFiles(ctx), name, authIndex)
 		if err != nil {
 			return nil, err
 		}
@@ -49,35 +50,63 @@ func (h *Handler) applyManagementAuthFileFields(ctx context.Context, client *man
 			return nil, err
 		}
 	}
+	var expectedBaseGen uint64
+	if h.stateCoord != nil {
+		expectedBaseGen = h.stateCoord.BaselineGen()
+	}
 	if _, err := client.PatchAuthFileFields(ctx, name, fields); err != nil {
 		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 		return nil, err
 	}
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
-	h.requestModelSquareProvenanceRefresh()
-	h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
+	h.notifyModelCatalogChanged()
 	safeFields := managementAuthFileSafeFields{Name: name}
 	hasSafeReadback := managementAuthFileNeedsSafeReadback(fields)
+	var (
+		files       management.AuthFilesResponse
+		filesErr    error
+		downloadRaw []byte
+		downloadErr error
+	)
 	if hasSafeReadback {
-		var readbackErr error
-		safeFields, readbackErr = h.readManagementAuthFileSafeFields(ctx, client, name, authIndex)
-		if readbackErr != nil {
+		// Fetch targeted credential metadata and raw file JSON concurrently in
+		// one round trip instead of listing the entire credential fleet twice.
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			files, filesErr = client.AuthFilesBySelector(management.WithFreshAuthFiles(ctx), name, authIndex)
+		})
+		wg.Go(func() {
+			downloadRaw, _, downloadErr = client.DownloadAuthFile(ctx, name)
+		})
+		wg.Wait()
+		if filesErr != nil || downloadErr != nil {
+			h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
+			return nil, errAuthFileFieldsNotVerified
+		}
+		var parseErr error
+		safeFields, parseErr = projectManagementAuthFileSafeFields(name, downloadRaw)
+		if parseErr != nil {
+			h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
+			return nil, errAuthFileFieldsNotVerified
+		}
+	} else {
+		files, filesErr = client.AuthFilesBySelector(management.WithFreshAuthFiles(ctx), name, authIndex)
+		if filesErr != nil {
+			h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 			return nil, errAuthFileFieldsNotVerified
 		}
 	}
-	files, err := client.AuthFiles(ctx)
-	if err != nil {
-		return nil, errAuthFileFieldsNotVerified
-	}
 	file, ok := findManagementAuthFile(files.Files, name, authIndex)
 	if !ok {
+		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 		return nil, errAuthFileFieldsNotVerified
 	}
 	if mismatch := managementAuthFileFieldMismatch(fields, file, safeFields); mismatch != "" {
+		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 		return nil, fmt.Errorf("%w: CPA did not persist %s", errAuthFileFieldsNotVerified, mismatch)
 	}
+	// Patch the single updated credential into the warm StateCoordinator slice
+	// only if the baseline generation did not advance while our write was in flight.
+	h.updateCoordinatorAuthFile(file, expectedBaseGen)
 	payload := map[string]any{"status": "ok", "file": projectManagementAuthFile(file)}
 	// A zero-valued projection would tell the drawer that untouched safe fields are
 	// empty, so only a verified readback may be published.

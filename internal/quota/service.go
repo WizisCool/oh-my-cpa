@@ -302,7 +302,7 @@ func (s *Service) verifyLiveQuotaCredential(ctx context.Context, file management
 	if targetIndex == "" || s.client == nil {
 		return fmt.Errorf("%s quota credential changed during refresh", provider)
 	}
-	filesResp, err := s.client.AuthFiles(ctx)
+	filesResp, err := s.client.AuthFiles(management.WithFreshAuthFiles(ctx))
 	if err != nil {
 		return sanitizedCauseError{
 			message: fmt.Sprintf("%s quota credential verification failed", provider),
@@ -734,7 +734,7 @@ func (s *Service) RefreshCredentialQuotaWith(ctx context.Context, file managemen
 			fetchErr = errors.New("credential does not resolve to an enabled quota plugin")
 		} else if windows, plan, err := s.fetchPluginQuota(ctx, pluginID, authIndex, nowMS); err != nil {
 			fetchErr = err
-		} else if _, err := VerifyLivePluginQuotaCredential(ctx, s.client.AuthFiles, file); err != nil {
+		} else if _, err := VerifyLivePluginQuotaCredential(management.WithFreshAuthFiles(ctx), s.client.AuthFiles, file); err != nil {
 			fetchErr = err
 			prior = nil
 			result.Plan = nil

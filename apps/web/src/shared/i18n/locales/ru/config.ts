@@ -498,7 +498,7 @@ export default {
   'cfg.f_claude_oauth_create_api_key_desc': 'Включать область org:create_api_key в новых входах OAuth Claude, чтобы разрешить создание ключей API из гранта',
   'cfg.f_claude_tool_search': 'Поиск инструментов Claude',
   'cfg.f_claude_server_side_fallback': 'Серверный запасной вариант Claude',
-  'cfg.f_claude_server_side_fallback_desc': 'Предоставлять запасные варианты отказа Anthropic на стороне сервера для маскируемых запросов, когда ни тело запроса, ни правила полезной нагрузки его не объявляют (сейчас claude-opus-5-5 -> claude-opus-4-8 и claude-fable-5-1 -> claude-opus-5)',
+  'cfg.f_claude_server_side_fallback_desc': 'Предоставлять запасные варианты отказа Anthropic на стороне сервера для маскируемых запросов, когда ни тело запроса, ни правила полезной нагрузки его не объявляют (сейчас claude-opus-5-5 и claude-opus-5-6 -> claude-opus-4-8; claude-fable-5-1 -> claude-opus-5)',
   'cfg.f_claude_upstream_request_compression': 'Сжатие запросов к вышестоящему сервису',
   'cfg.f_claude_upstream_request_compression_desc': 'Сжимать только с помощью gzip тела запросов от 4096 байт при отправке на https://api.anthropic.com (пользовательские Base URL не сжимаются), с автоматическим однократным повтором без сжатия при отклонении',
   'cfg.f_claude_session_date_pin': 'Хранение фиксации даты сессии (дни)',

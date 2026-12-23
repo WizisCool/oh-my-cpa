@@ -14,6 +14,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pluginregistry"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
 /**
@@ -86,51 +87,85 @@ func (h *Handler) pluginSourceEnabled(ctx context.Context) (bool, error) {
 // and reports whether the source is on. It takes the same gate and mutex a
 // configuration save does, so it can never interleave with one.
 func (h *Handler) reconcileOMCPluginSource(ctx context.Context, request *http.Request, client *management.Client) (bool, error) {
+	enabled, _, err := h.reconcileOMCPluginSourceWithYAML(ctx, request, client)
+	return enabled, err
+}
+
+// reconcileOMCPluginSourceWithYAML behaves like reconcileOMCPluginSource and
+// additionally returns the current config YAML when no repair write was needed,
+// letting read callers (such as getPluginSettings) avoid a second ConfigYAML call.
+func (h *Handler) reconcileOMCPluginSourceWithYAML(ctx context.Context, request *http.Request, client *management.Client) (bool, string, error) {
 	if h.cfg.IsDemoMode {
 		// The demonstration serves a fixture and refuses configuration writes; its
 		// dataset already lists the registry.
-		return h.pluginSourceEnabled(ctx)
+		enabled, err := h.pluginSourceEnabled(ctx)
+		return enabled, "", err
+	}
+	// Fast path: when StateCoordinator holds a clean baseline whose plugins
+	// section already matches the operator's preference (and contains no retired
+	// legacy URL), skip acquiring the write gate and avoid a ConfigYAML round trip.
+	if h.stateCoord != nil && !h.stateCoord.IsDirty() {
+		enabled, prefErr := h.pluginSourceEnabled(ctx)
+		if prefErr != nil {
+			return false, "", prefErr
+		}
+		if env, ready, peekErr := statecoord.PeekTyped(h.stateCoord, func(state projectedConfigState, _ uint64) (string, error) {
+			if state.IsBaselineUnknown || state.ViewYAML == "" {
+				return "", errStateSliceUnavailable
+			}
+			return state.ViewYAML, nil
+		}); peekErr == nil && ready {
+			if settings, parseErr := configyaml.ReadPluginSettings(env.Data); parseErr == nil {
+				sources := configyaml.StoreSourcesWith(settings.StoreSources, pluginregistry.LegacyOMCSourceURL, false)
+				sources = configyaml.StoreSourcesWith(sources, pluginregistry.OMCSourceURL, enabled)
+				if slices.Equal(settings.StoreSources, sources) {
+					return enabled, env.Data, nil
+				}
+			}
+		}
 	}
 	if err := h.providerWrites.acquire(ctx); err != nil {
-		return false, err
+		return false, "", err
 	}
 	defer h.providerWrites.release()
 	h.configMu.Lock()
 	defer h.configMu.Unlock()
 	if err := h.flushCoordinatorWithinGate(ctx); err != nil {
-		return false, err
+		return false, "", err
 	}
-	return h.reconcileOMCPluginSourceLocked(ctx, request, client)
+	enabled, rawYAML, _, err := h.reconcileOMCPluginSourceLockedWithYAML(ctx, request, client)
+	return enabled, rawYAML, err
 }
 
-// reconcileOMCPluginSourceLocked assumes the caller already holds the provider write
-// gate and the configuration mutex. A configuration save calls it inside its own
-// lock scope, so repairing what that save removed cannot land between the save and
-// the revision it reports.
-func (h *Handler) reconcileOMCPluginSourceLocked(ctx context.Context, request *http.Request, client *management.Client) (bool, error) {
+// reconcileOMCPluginSourceLockedWithYAML assumes the caller already holds the
+// provider write gate and the configuration mutex, and returns the read
+// ConfigYAML and its response metadata when no repair write was required (empty
+// string after a repair write, signalling the caller to read back the
+// post-repair YAML if needed).
+func (h *Handler) reconcileOMCPluginSourceLockedWithYAML(ctx context.Context, request *http.Request, client *management.Client) (bool, string, management.ResponseMeta, error) {
 	enabled, err := h.pluginSourceEnabled(ctx)
 	if err != nil {
-		return false, err
+		return false, "", management.ResponseMeta{}, err
 	}
-	rawYAML, err := client.ConfigYAML(ctx)
+	rawYAML, yamlMeta, err := client.ConfigYAMLWithMeta(ctx)
 	if err != nil {
-		return false, err
+		return false, "", management.ResponseMeta{}, err
 	}
 	settings, err := configyaml.ReadPluginSettings(rawYAML)
 	if err != nil {
-		return false, err
+		return false, "", management.ResponseMeta{}, err
 	}
 	// The old address was inserted by OMC, not by the operator. Retire it even
 	// when the current address already agrees with the source switch.
 	sources := configyaml.StoreSourcesWith(settings.StoreSources, pluginregistry.LegacyOMCSourceURL, false)
 	sources = configyaml.StoreSourcesWith(sources, pluginregistry.OMCSourceURL, enabled)
 	if slices.Equal(settings.StoreSources, sources) {
-		return enabled, nil
+		return enabled, rawYAML, yamlMeta, nil
 	}
 
 	details := map[string]any{"source": pluginregistry.OMCSourceURL, "enabled": enabled}
 	if auditErr := h.recordAudit(request, "plugin.source", "config", "plugins.store-sources", "attempt", details); auditErr != nil {
-		return false, errPluginSourceAuditUnavailable
+		return false, "", management.ResponseMeta{}, errPluginSourceAuditUnavailable
 	}
 	change := management.ConfigChange{Path: []string{"plugins", "store-sources"}, Value: sources}
 	if len(sources) == 0 {
@@ -142,11 +177,11 @@ func (h *Handler) reconcileOMCPluginSourceLocked(ctx context.Context, request *h
 			h.afterConfigWrite()
 		}
 		_ = h.recordAudit(request, "plugin.source", "config", "plugins.store-sources", "failure", map[string]any{"error": publicCPAErrorMessage(err)})
-		return false, err
+		return false, "", management.ResponseMeta{}, err
 	}
 	h.afterConfigWrite()
 	_ = h.recordAudit(request, "plugin.source", "config", "plugins.store-sources", "success", details)
-	return enabled, nil
+	return enabled, "", management.ResponseMeta{}, nil
 }
 
 // dropOMCPluginSource removes the managed registry and its entries from a store

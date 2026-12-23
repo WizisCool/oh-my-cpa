@@ -14,6 +14,7 @@ import {
   type HoverCorridorSnapshot,
 } from '@/shared/components/common/tooltipCorridor';
 import { hasOpenPopup, hoverIntentDelay, noteHintClosed, repeatsVisibleText } from '@/shared/components/common/tooltipIntent';
+import { EffortTag } from '@/shared/components/common/Tag';
 import { readTipCard, type TipCard, type TipTone } from '@/shared/components/common/tipCard';
 import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
 import { cn } from '@/shared/lib/utils';
@@ -355,6 +356,8 @@ export interface TooltipReadoutRow {
   key?: string;
   name?: React.ReactNode;
   color?: string;
+  /** A brand's own artwork ahead of the name, in the place a swatch would take. */
+  mark?: React.ReactNode;
   indicator?: 'dot' | 'line' | 'dashed';
   value: React.ReactNode;
   share?: React.ReactNode;
@@ -448,7 +451,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
               })}
               className={cn(
                 'flex gap-3 tabular-nums text-caption leading-tight',
-                row.isText ? 'items-baseline' : 'items-center',
+                row.isText && row.mark === undefined ? 'items-baseline' : 'items-center',
                 hasNames ? 'justify-between' : 'justify-start gap-2',
                 row.isTotal && index > 0 && 'mt-0.5 pt-1 border-t-[length:var(--hairline)] border-t-float-rule',
                 // A row a finger can choose is an item in an open menu: it grows to a control's
@@ -463,6 +466,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
             >
               {(hasNames || row.color) && (
                 <span className={cn('inline-flex items-center gap-1.5', row.isText ? 'shrink-0' : 'min-w-0')}>
+                  {row.mark}
                   {row.color ? (
                     indicator === 'dashed' ? (
                       <span
@@ -490,7 +494,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
                     <span
                       className={cn(
                         row.isText ? 'max-w-[196px] truncate' : 'min-w-0 truncate',
-                        row.isTotal || isReceded ? 'text-muted-foreground' : hasSwatches ? 'text-foreground' : 'text-fg-2',
+                        row.isTotal || isReceded ? 'text-muted-foreground' : hasSwatches || row.mark !== undefined ? 'text-foreground' : 'text-fg-2',
                         row.isTotal && 'font-medium',
                       )}
                     >
@@ -557,6 +561,12 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
   );
 }
 
+// This layer is part of the console's first script and the icon catalogue is not. A page that hands
+// over a mark has drawn it already, so by then the catalogue is there.
+const CardMark = React.lazy(() => import('@/shared/components/LobeIcon').then((icons) => ({ default: icons.ProviderBrandIcon })));
+// The caps come with the shell for the same reason.
+const CardKeys = React.lazy(() => import('@/shared/components/common/Kbd').then(({ Kbd }) => ({ default: Kbd })));
+
 /** Draws a serialised `TipCard` (see `shared/components/common/tipCard.ts`) with the shared readout. */
 function TipCardView({ card, leadingRow, heading, footer }: {
   card: TipCard;
@@ -572,9 +582,15 @@ function TipCardView({ card, leadingRow, heading, footer }: {
       // than run past the popup; a row that says it is a figure is short enough never to.
       rows={[...(leadingRow ? [leadingRow] : []), ...(card.rows ?? []).map((row) => ({
         name: row.label,
-        value: row.value,
+        value: row.keys ? <React.Suspense fallback={row.value}><CardKeys keys={row.keys} /></React.Suspense>
+          : row.efforts ? <span className="inline-flex flex-wrap justify-end gap-1">{row.efforts.map((effort) => <EffortTag key={effort} effort={effort} />)}</span> : row.value,
         tone: row.tone,
         color: row.color,
+        mark: row.mark && (
+          <React.Suspense fallback={<span aria-hidden="true" className="size-3.5 shrink-0" />}>
+            <CardMark mark={row.mark} size={14} />
+          </React.Suspense>
+        ),
         share: row.share,
         isText: !row.isFigure,
         isMono: row.isMono,

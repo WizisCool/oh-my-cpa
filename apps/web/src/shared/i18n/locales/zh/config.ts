@@ -495,7 +495,7 @@ export default {
   'cfg.f_claude_oauth_create_api_key_desc': '新建 Claude OAuth 授权时附带 org:create_api_key，允许从授权创建 API 密钥',
   'cfg.f_claude_tool_search': 'Claude 工具搜索',
   'cfg.f_claude_server_side_fallback': 'Claude 服务端回退',
-  'cfg.f_claude_server_side_fallback_desc': '请求体与 Payload 规则均未声明时，为伪装请求补充 Anthropic 服务端拒答回退（当前支持 claude-opus-5-5 -> claude-opus-4-8、claude-fable-5-1 -> claude-opus-5）',
+  'cfg.f_claude_server_side_fallback_desc': '请求体与 Payload 规则均未声明时，为伪装请求补充 Anthropic 服务端拒答回退（当前支持 claude-opus-5-5、claude-opus-5-6 -> claude-opus-4-8；claude-fable-5-1 -> claude-opus-5）',
   'cfg.f_claude_upstream_request_compression': '上游请求压缩',
   'cfg.f_claude_upstream_request_compression_desc': '对发往 https://api.anthropic.com 且不少于 4096 字节的请求体仅启用 gzip 压缩（自定义 Base URL 永不压缩），被拒时自动以未压缩方式重试一次',
   'cfg.f_claude_session_date_pin': '会话日期锚定保留天数',

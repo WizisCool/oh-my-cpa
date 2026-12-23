@@ -219,7 +219,7 @@ func (h *Handler) managementConfigPatch(writer http.ResponseWriter, request *htt
 	h.configMu.Lock()
 	defer h.configMu.Unlock()
 
-	currentYAML, ok := h.currentConfigAtRevision(writer, request, client, expectedRev)
+	currentYAML, expectedStoredETag, ok := h.currentConfigAtRevisionFast(writer, request, client, expectedRev)
 	if !ok {
 		return
 	}
@@ -241,7 +241,16 @@ func (h *Handler) managementConfigPatch(writer http.ResponseWriter, request *htt
 		writeError(writer, http.StatusInternalServerError, "audit log failure; config save aborted")
 		return
 	}
-	if err := client.ApplyConfigChanges(request.Context(), req.Changes); err != nil {
+	applyCtx := request.Context()
+	if expectedStoredETag != "" {
+		applyCtx = management.WithExpectedStoredETag(applyCtx, expectedStoredETag)
+	}
+	if err := client.ApplyConfigChanges(applyCtx, req.Changes); err != nil {
+		if expectedStoredETag != "" && errors.Is(err, management.ErrConfigChanged) && !errors.Is(err, management.ErrConfigPartiallyApplied) {
+			_ = h.recordAudit(request, "config.save_changes", "config", "config_changes", "failure", configWriteFailureDetail(err, map[string]any{"paths": paths}))
+			h.writeConfigRevisionConflict(writer, request, client)
+			return
+		}
 		_ = h.recordAudit(request, "config.save_changes", "config", "config_changes", "failure", configWriteFailureDetail(err, map[string]any{"paths": paths}))
 		if errors.Is(err, management.ErrConfigPartiallyApplied) {
 			h.afterConfigWrite()
@@ -256,30 +265,39 @@ func (h *Handler) managementConfigPatch(writer http.ResponseWriter, request *htt
 		writeCPAFacadeError(writer, scrubConfigRejection(err, currentYAML))
 		return
 	}
-	h.afterConfigWrite()
+	h.afterConfigWriteSideEffects()
 	if touchesGitHubTokenPath(paths) {
 		h.resetReleaseCheckFloor()
 	}
 	// The managed plugin source is a key of this document. A save that removed it is
 	// repaired here, inside the save's own lock scope, so the revision read below is
 	// the document the editor compares its next save against.
-	if _, reconcileErr := h.reconcileOMCPluginSourceLocked(request.Context(), request, client); reconcileErr != nil {
+	_, savedYAML, savedMeta, reconcileErr := h.reconcileOMCPluginSourceLockedWithYAML(request.Context(), request, client)
+	if reconcileErr != nil {
+		h.invalidateCoordinator(stateConfigScopes...)
 		_ = h.recordAudit(request, "config.save_changes", "config", "config_changes", "success", map[string]any{"paths": paths})
 		writePluginSourceError(writer, reconcileErr, true)
 		return
 	}
 	// The write landed. CPA renders what it stored in its own layout, so the
-	// editor's next baseline is read back rather than assumed; when that read
-	// fails the answer carries no baseline and the editor reloads instead.
+	// editor's next baseline is read back rather than assumed; when no plugin
+	// source repair was needed, reuse the YAML already read during reconcile.
 	response := ManagementConfigPatchResponseDTO{Status: "ok"}
 	auditDetail := map[string]any{"paths": paths}
-	if savedYAML, err := client.ConfigYAML(request.Context()); err == nil {
+	var readbackErr error
+	if savedYAML == "" {
+		savedYAML, savedMeta, readbackErr = client.ConfigYAMLWithMeta(request.Context())
+	}
+	if readbackErr == nil && savedYAML != "" {
 		newRev := configyaml.ComputeRevision(savedYAML)
 		safeYAML, _ := configyaml.SanitizeSafeYAML(savedYAML)
 		response.Revision = newRev
 		response.SafeYAML = safeYAML
 		auditDetail["revision"] = newRev
 		writer.Header().Set("ETag", fmt.Sprintf("%q", newRev))
+		h.refreshCoordinatorAfterDirectWrite(request.Context(), savedYAML, savedMeta)
+	} else {
+		h.invalidateCoordinator(stateConfigScopes...)
 	}
 	// The configuration is already stored; recordAudit logs failures, and the
 	// editor still needs the saved baseline to prepare its next change.
@@ -301,6 +319,50 @@ func writeMissingRevision(writer http.ResponseWriter) {
 		"error": "config revision or If-Match header is required for conflict protection",
 		"code":  "missing_revision",
 	})
+}
+
+// currentConfigAtRevisionFast reuses the clean StateCoordinator YAML and strong
+// stored-file ETag when the caller's expectedRev matches, deferring upstream
+// freshness verification to the write's pre-write StoredConfigYAML (?raw=true)
+// check via management.WithExpectedStoredETag. When StateCoordinator is absent,
+// unready, lacks a verified ?raw=true ETag, or disagrees on expectedRev, it
+// falls back to live currentConfigAtRevision.
+func (h *Handler) currentConfigAtRevisionFast(writer http.ResponseWriter, request *http.Request, client *management.Client, expectedRev string) (string, string, bool) {
+	if err := h.flushCoordinatorWithinGate(request.Context()); err != nil {
+		writeCPAFacadeError(writer, err)
+		return "", "", false
+	}
+	if h.stateCoord != nil && !h.stateCoord.IsDirty() {
+		type fastConfigBaseline struct {
+			yaml       string
+			storedETag string
+		}
+		if env, ready, err := statecoord.PeekTyped(h.stateCoord, func(state projectedConfigState, _ uint64) (fastConfigBaseline, error) {
+			if state.IsBaselineUnknown || !state.RawMatchesStoredETag || !management.IsStrongETag(state.StoredETag) || state.ViewYAML == "" {
+				return fastConfigBaseline{}, errStateSliceUnavailable
+			}
+			if !strings.EqualFold(expectedRev, state.Revision) {
+				return fastConfigBaseline{}, errStateSliceUnavailable
+			}
+			return fastConfigBaseline{yaml: state.ViewYAML, storedETag: state.StoredETag}, nil
+		}); err == nil && ready {
+			return env.Data.yaml, env.Data.storedETag, true
+		}
+	}
+	currentYAML, ok := h.currentConfigAtRevision(writer, request, client, expectedRev)
+	return currentYAML, "", ok
+}
+
+func (h *Handler) writeConfigRevisionConflict(writer http.ResponseWriter, request *http.Request, client *management.Client) {
+	h.invalidateCoordinator("management-config")
+	payload := map[string]any{
+		"error": "configuration has been modified by another session",
+		"code":  "config_conflict",
+	}
+	if latestYAML, err := client.ConfigYAML(request.Context()); err == nil {
+		payload["current_revision"] = configyaml.ComputeRevision(latestYAML)
+	}
+	writeJSON(writer, http.StatusConflict, payload)
 }
 
 // currentConfigAtRevision reads the v8 view a save is based on and refuses the
@@ -330,10 +392,7 @@ func (h *Handler) currentConfigAtRevision(writer http.ResponseWriter, request *h
 
 func (h *Handler) afterConfigWriteSideEffects() {
 	h.releaseToken.invalidate()
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
-	h.requestModelSquareProvenanceRefresh()
+	h.notifyModelCatalogChanged()
 	// The saved document may have re-keyed a provider, so the masks resolved from
 	// the credential lists it contains are no longer known to be current.
 	h.providerKeyMasks.invalidate()
@@ -450,9 +509,7 @@ func (h *Handler) managementConfigPutScalar(writer http.ResponseWriter, request 
 		}
 		return
 	}
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
+	h.notifyModelCatalogChanged()
 	if auditErr := h.recordAudit(request, "config.save_scalar", "config", key, "success", map[string]any{"key": key}); auditErr != nil {
 		writeError(writer, http.StatusInternalServerError, "audit log failure; operation aborted")
 		return
@@ -593,7 +650,7 @@ func (h *Handler) managementConfigSourcePut(writer http.ResponseWriter, request 
 	h.configMu.Lock()
 	defer h.configMu.Unlock()
 
-	currentYAML, ok := h.currentConfigAtRevision(writer, request, client, expectedRev)
+	currentYAML, expectedStoredETag, ok := h.currentConfigAtRevisionFast(writer, request, client, expectedRev)
 	if !ok {
 		return
 	}
@@ -608,32 +665,50 @@ func (h *Handler) managementConfigSourcePut(writer http.ResponseWriter, request 
 		writeError(writer, http.StatusInternalServerError, "audit log failure; config save aborted")
 		return
 	}
-	if err := client.UpdateConfigYAML(request.Context(), finalYAML); err != nil {
+	updateCtx := request.Context()
+	if expectedStoredETag != "" {
+		updateCtx = management.WithExpectedStoredETag(updateCtx, expectedStoredETag)
+	}
+	if err := client.UpdateConfigYAML(updateCtx, finalYAML); err != nil {
+		if expectedStoredETag != "" && errors.Is(err, management.ErrConfigChanged) {
+			_ = h.recordAudit(request, "config.save_source", "config", "config_source_yaml", "failure", map[string]any{"error": publicCPAErrorMessage(err)})
+			h.writeConfigRevisionConflict(writer, request, client)
+			return
+		}
 		_ = h.recordAudit(request, "config.save_source", "config", "config_source_yaml", "failure", map[string]any{"error": publicCPAErrorMessage(err)})
 		writeCPAFacadeError(writer, scrubConfigRejection(err, currentYAML))
 		return
 	}
 
-	h.afterConfigWrite()
+	h.afterConfigWriteSideEffects()
 	if githubTokenChangedInYAML(currentYAML, finalYAML) {
 		h.resetReleaseCheckFloor()
 	}
 	// A whole-document save can drop the managed plugin source too; restore it inside
 	// the save's lock scope so the baseline returned here already contains it.
-	if _, reconcileErr := h.reconcileOMCPluginSourceLocked(request.Context(), request, client); reconcileErr != nil {
+	_, savedYAML, savedMeta, reconcileErr := h.reconcileOMCPluginSourceLockedWithYAML(request.Context(), request, client)
+	if reconcileErr != nil {
+		h.invalidateCoordinator(stateConfigScopes...)
 		_ = h.recordAudit(request, "config.save_source", "config", "config_source_yaml", "success", map[string]any{"size_bytes": len(finalYAML)})
 		writePluginSourceError(writer, reconcileErr, true)
 		return
 	}
 	response := ManagementConfigSourcePutResponseDTO{Status: "ok"}
 	auditDetail := map[string]any{"size_bytes": len(finalYAML)}
-	if savedYAML, err := client.ConfigYAML(request.Context()); err == nil {
+	var readbackErr error
+	if savedYAML == "" {
+		savedYAML, savedMeta, readbackErr = client.ConfigYAMLWithMeta(request.Context())
+	}
+	if readbackErr == nil && savedYAML != "" {
 		newRev := configyaml.ComputeRevision(savedYAML)
 		response.Revision = newRev
 		response.YAML = savedYAML
 		response.SizeBytes = len(savedYAML)
 		auditDetail["revision"] = newRev
 		writer.Header().Set("ETag", fmt.Sprintf("%q", newRev))
+		h.refreshCoordinatorAfterDirectWrite(request.Context(), savedYAML, savedMeta)
+	} else {
+		h.invalidateCoordinator(stateConfigScopes...)
 	}
 	// The configuration is already stored; recordAudit logs failures, and the
 	// editor still needs the saved baseline to prepare its next change.

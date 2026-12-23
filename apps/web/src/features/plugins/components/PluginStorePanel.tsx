@@ -181,7 +181,7 @@ export function PluginStorePanel({ store, isLoading, isDemo, onRefresh, isRefres
     return (
       <LoadingRegion className={cn('placeholder-stack', styles.empty)}>
         <ToolbarPlaceholder chips={3} />
-        <CardsPlaceholder count={STORE_SECTION_SHELF} variant="entity" />
+        <CardsPlaceholder count={STORE_SECTION_SHELF} />
       </LoadingRegion>
     );
   }

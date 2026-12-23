@@ -297,8 +297,8 @@ func TestOAuthCatalogCancellationStopsCredentialDiscovery(t *testing.T) {
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("lost cancellation: %v", err)
 			}
-			if reads := modelReads.Load(); reads == 0 || reads > 4 {
-				t.Fatalf("dispatched %d credential reads after cancellation; want at most one in-flight wave", reads)
+			if reads := modelReads.Load(); reads == 0 || reads > credentialCatalogSweepConcurrency {
+				t.Fatalf("dispatched %d credential reads after cancellation; want at most one in-flight wave (<= %d)", reads, credentialCatalogSweepConcurrency)
 			}
 			if isProvenance {
 				if snapshot.Models["inline-model"] != "inline-model" {

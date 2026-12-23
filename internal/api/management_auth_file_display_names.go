@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
@@ -71,7 +72,7 @@ func (h *Handler) putManagementAuthFileDisplayName(writer http.ResponseWriter, r
 	if !ok {
 		return
 	}
-	files, err := client.AuthFiles(request.Context())
+	files, err := client.AuthFiles(management.WithFreshAuthFiles(request.Context()))
 	if err != nil {
 		writeCPAFacadeError(writer, err)
 		return

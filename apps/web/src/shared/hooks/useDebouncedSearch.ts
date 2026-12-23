@@ -1,7 +1,7 @@
 import React from 'react';
 
-import { createDisposableSlot, type DisposableSlot } from '../../../shared/hooks/disposableSlot';
-import { EVENT_SEARCH_DEBOUNCE_MS } from '../../../shared/types/usageEventCadence';
+import { createDisposableSlot, type DisposableSlot } from './disposableSlot';
+import { EVENT_SEARCH_DEBOUNCE_MS } from '../types/usageEventCadence';
 import { createSearchDebounce } from './searchDebounce';
 
 /**
@@ -38,7 +38,6 @@ export function useDebouncedSearch(
     );
   }
   const slot = slotRef.current;
-  const controller = slot.current();
 
   // Read at call time so the timer invokes the current render's commit rather than
   // the one captured when it was scheduled.
@@ -59,10 +58,14 @@ export function useDebouncedSearch(
   // from this box: hydration from saved preferences, Back/Forward, a drill-down, a
   // removed chip. Adopting it also cancels whatever this box had queued against the
   // value it replaces.
+  //
+  // The controller is read as the effect runs, never as the component renders: the first render
+  // comes before there is one, and an effect that saw it arrive with the first keystroke would
+  // take that keystroke back.
   React.useEffect(() => {
-    controller?.sync(committed);
+    slot.current()?.sync(committed);
     setValue(committed);
-  }, [committed, controller]);
+  }, [committed, slot]);
 
   // A clear runs while this box is usually already empty, so nothing observable
   // changes and the committed value cannot signal that queued work must be dropped.
@@ -73,17 +76,23 @@ export function useDebouncedSearch(
   // token's job) *and* empty the box, because a keystroke typed before the clear is
   // still on screen even though the URL it was typed against is gone.
   React.useEffect(() => {
-    controller?.invalidate();
+    slot.current()?.invalidate();
     setValue(committed);
-  }, [resetToken, committed, controller]);
+  }, [resetToken, committed, slot]);
 
   const change = React.useCallback(
     (next: string) => {
       setValue(next);
+      const typedAt = window.location.pathname;
       // Read through the slot rather than closing over the controller: a StrictMode
       // remount replaces the instance, and a handler captured against the old one
       // would write into a controller nobody is draining.
-      slot.current()?.change(next, (value_) => commitRef.current(value_));
+      slot.current()?.change(next, (text) => {
+        // A page left inside the window stays mounted, and its commit would write this
+        // search into the address of the page that took its place.
+        if (window.location.pathname === typedAt) commitRef.current(text);
+        else setValue(slot.current()?.committed() ?? '');
+      });
     },
     [slot],
   );

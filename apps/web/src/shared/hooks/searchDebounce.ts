@@ -1,5 +1,5 @@
 /**
- * The request list's debounced search box, without React.
+ * A list's debounced search box, without React.
  *
  * The rule this encodes is not "wait 350ms before committing". It is that a
  * keystroke belongs to the view it was typed against, and three different events

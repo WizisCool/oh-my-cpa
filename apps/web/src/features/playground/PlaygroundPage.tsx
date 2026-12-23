@@ -25,7 +25,7 @@ import { exportFileName } from '../agent/conversation/export';
 import { useConversationExport } from '../../shared/components/workspace/useConversationExport';
 import { saveBlob } from '../../shared/utils/download';
 import { usePreference } from '../../shared/hooks/usePreference';
-import { useIsRouteActive } from '../../shared/performance/routeContract';
+import { useIsRouteActive, useIsRoutePollingActive } from '../../shared/performance/routeContract';
 import { NARROW_VIEWPORT_QUERY } from '../../shared/hooks/useIsNarrowViewport';
 import { useI18n } from '../../shared/i18n';
 import { getAppConfig } from '../../shared/types/config';
@@ -101,18 +101,21 @@ export const PlaygroundPage: React.FC = () => {
   refuseRef.current = (code) => toast.error(t(playgroundErrorKey(code)), { key: 'playground-refusal' });
   const refuse = React.useCallback((code: string) => refuseRef.current(code), []);
 
+  const isPollingActive = useIsRoutePollingActive();
   // The console's own key list entry, so a key created or renamed on the key page is current here.
   // Only a key with a usage fingerprint can be named to the server, so the rest are not offered.
   const keys = useQuery({
     queryKey: ['management-client-keys'],
     queryFn: () => api.getClientAPIKeys(),
     select: selectNameableKeys,
+    subscribed: isPollingActive,
   });
   const models = useQuery({
     queryKey: ['playground-models', target.fingerprint],
     queryFn: ({ signal }) => api.getGatewayModels(target.fingerprint, signal),
     enabled: !!target.fingerprint,
     staleTime: 60_000,
+    subscribed: isPollingActive,
   });
 
   // ── restoring the stored session ───────────────────────────────────────────

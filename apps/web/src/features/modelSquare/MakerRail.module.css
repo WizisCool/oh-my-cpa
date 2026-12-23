@@ -1,0 +1,71 @@
+/* The rail speaks the console's own rail: a 32px row, a wash of ink for the one in force. It starts on
+   the search's line and stays in reach however far down the list goes. */
+.rail {
+  --thumb-bg: color-mix(in srgb, var(--fg) 8%, transparent);
+  position: sticky;
+  top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-height: calc(100dvh - 84px);
+  margin-inline-start: -10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.rail:global([data-thumb])::before { border-radius: var(--radius-md); box-shadow: none; }
+
+.entry {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--text-body);
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
+}
+.entry:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg); }
+.entry[aria-pressed='true'] { color: var(--fg); font-weight: 500; }
+.entry[aria-pressed='true']:hover { background: transparent; }
+.rail:not(:global([data-thumb])) .entry[aria-pressed='true'] { background: var(--thumb-bg); }
+.entry:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* A maker the search left nothing of stays where it is and steps back, its mark with it. */
+.entry[data-empty]:not([aria-pressed='true']) { color: var(--meta); }
+.entry[data-empty] > :first-child:not(.label) { opacity: 0.45; }
+.entry[data-maker][data-empty] > :global(.count) { visibility: hidden; }
+.label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.entry[aria-pressed='true'] > :global(.count) { color: var(--fg-2); font-weight: 400; }
+.caption { flex: none; padding: 18px 10px 6px; color: var(--muted); font-size: var(--text-caption); }
+
+@container model-square (width >= 860px) {
+  /* A column fades the edges it scrolls past, as the strip does its own. */
+  .rail:global(.scroll-fade-x) {
+    mask:
+      linear-gradient(#000, #000) no-clip subtract,
+      linear-gradient(to bottom, #000, transparent) 0 0 / 100% var(--scroll-fade-start) no-repeat no-clip,
+      linear-gradient(to bottom, transparent, #000) 0 100% / 100% var(--scroll-fade-end) no-repeat no-clip;
+    animation-timeline: scroll(self block);
+  }
+}
+
+/* No room beside the list: the same entries in one line above it, which scrolls inside itself. */
+@container model-square (width < 860px) {
+  .rail {
+    position: relative; top: auto; flex-direction: row; gap: 2px; max-height: none; margin-inline: 0;
+    overflow: auto hidden; overscroll-behavior-x: contain;
+  }
+  .entry { gap: 8px; }
+  .label { flex: none; }
+  .caption { align-self: center; width: 1px; height: 16px; margin-inline: 8px; padding: 0; background: var(--border); }
+  .caption > span { display: none; }
+}

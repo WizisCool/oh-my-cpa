@@ -44,6 +44,7 @@ import { OAuthExcludedModelsPanel, type OAuthModelCatalogState } from './OAuthEx
 import { excludedModelRulesEqual, normalizeExcludedModelRules } from './oauthExcludedModelLogic';
 import { normalizeOAuthModelAliasProvider } from './oauthModelAliasLogic';
 import { api, ApiError, describeError } from '../../../shared/api/client';
+import { QUERY_KEYS } from '../../../shared/api/queryKeys';
 import { useT } from '../../../shared/i18n';
 import type {
   ManagementAuthFile,
@@ -410,7 +411,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
       onSaved(response.file);
       if (Object.keys(variables.patch).length > 0) {
         void queryClient.invalidateQueries({ queryKey: ['auth-file-models', variables.fileName, variables.authIndex], refetchType: 'none' });
-        void queryClient.invalidateQueries({ queryKey: ['model-square'], exact: true, refetchType: 'none' });
+        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.modelSquare, refetchType: 'none' });
         if (!response.fields) {
           void queryClient.invalidateQueries({ queryKey: ['auth-file-safe-fields', variables.fileName, variables.authIndex], refetchType: 'none' });
         }
@@ -547,14 +548,17 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   } = useQuery({
     queryKey: ['auth-file-models', file?.name, file?.auth_index],
     queryFn: () => api.getManagementAuthFileModels(file!.name),
-    enabled: Boolean(file?.name && open && (activeSection === 'models' || activeSection === 'configuration') && !file?.runtime_only),
+    enabled: Boolean(file?.name && open && (activeSection === 'models' || activeSection === 'configuration') && !file?.runtime_only && !isPassing),
     staleTime: 60_000,
     retry: false,
   });
 
+  const modelsWaiting =
+    modelsLoading || (Boolean(file?.name && open && !file?.runtime_only) && isPassing && !modelsData && !modelsIsError);
+
   let catalogState: OAuthModelCatalogState = 'ready';
   if (file?.runtime_only) catalogState = 'unavailable';
-  else if (modelsLoading) catalogState = 'loading';
+  else if (modelsWaiting) catalogState = 'loading';
   else if (modelsIsError) catalogState = 'error';
 
   const priorityInvalid =
@@ -727,7 +731,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
     if (file?.runtime_only) {
       return <span className="text-muted-foreground">{t('af.runtime_only_badge')}</span>;
     }
-    if (modelsLoading) {
+    if (modelsWaiting) {
       return <span className="text-muted-foreground">{t('common.loading')}</span>;
     }
     if (modelsIsError) {

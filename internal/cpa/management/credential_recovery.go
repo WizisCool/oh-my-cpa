@@ -131,6 +131,9 @@ func (c *Client) VerifyAuthFile(ctx context.Context, name, authIndex, model stri
 		Model     string `json:"model,omitempty"`
 	}{name, authIndex, model}
 	if err := c.doJSONBody(ctx, http.MethodPost, "/credentials/verify", payload, &outcome); err != nil {
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateAuthFilesCache()
+		}
 		// CPA v8.1.8+ answers 409 verification_not_applied when upstream completed the
 		// inference request but a racing cooldown or disable prevented applying it.
 		// Match only the closed code before discarding the upstream body.
@@ -146,6 +149,7 @@ func (c *Client) VerifyAuthFile(ctx context.Context, name, authIndex, model stri
 		}
 		return false, safe
 	}
+	c.invalidateAuthFilesCache()
 	return outcome.Verified, nil
 }
 

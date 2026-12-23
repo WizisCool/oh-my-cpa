@@ -134,9 +134,7 @@ func (h *Handler) applyManagementOAuthExcludedModels(ctx context.Context, client
 		return nil, errOAuthExcludedModelsMismatch
 	}
 	// The set of models a provider serves is what pricing membership is read from.
-	if h.pricing != nil {
-		h.pricing.NotifyModelsChanged()
-	}
+	h.notifyModelCatalogChanged()
 	return current, nil
 }
 
@@ -267,7 +265,7 @@ func (h *Handler) listManagementOAuthProviderModels(writer http.ResponseWriter, 
 	if !ok {
 		return
 	}
-	models, isAvailable, err := client.OAuthChannelModelDefinitions(request.Context(), provider)
+	models, isAvailable, err := h.readCachedOAuthChannelModelDefinitions(request.Context(), client, provider)
 	if err != nil {
 		writeCPAFacadeError(writer, err)
 		return

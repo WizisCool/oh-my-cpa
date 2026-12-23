@@ -138,15 +138,17 @@ func (h *Handler) getPluginSettings(writer http.ResponseWriter, request *http.Re
 	}
 	// Settings may be the first plugin page opened after an upgrade. Reconcile
 	// before reading its revision so a retired source cannot become editable.
-	omcSourceEnabled, err := h.reconcileOMCPluginSource(request.Context(), request, client)
+	omcSourceEnabled, rawYAML, err := h.reconcileOMCPluginSourceWithYAML(request.Context(), request, client)
 	if err != nil {
 		writePluginSourceError(writer, err, false)
 		return
 	}
-	rawYAML, err := client.ConfigYAML(request.Context())
-	if err != nil {
-		writeCPAFacadeError(writer, err)
-		return
+	if rawYAML == "" {
+		rawYAML, err = client.ConfigYAML(request.Context())
+		if err != nil {
+			writeCPAFacadeError(writer, err)
+			return
+		}
 	}
 	settings, err := configyaml.ReadPluginSettings(rawYAML)
 	if err != nil {

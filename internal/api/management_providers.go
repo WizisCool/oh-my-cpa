@@ -752,11 +752,57 @@ func (h *Handler) readProviderItemsCore(ctx context.Context, client *management.
 }
 
 func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, client *management.Client) ([]ProviderItemDTO, bool) {
-	items := make([]ProviderItemDTO, 0)
 	customNames := h.loadProviderNames(ctx)
 	customWebsites := h.loadProviderWebsites(ctx)
 	testModels, _ := h.loadStringPreference(ctx, repository.PreferenceProviderTestModels)
 
+	// On real CPA v8 gateways, one root ConfigView contains all 7 native API-key
+	// families plus openai-compatibility with runtime auth_index injected under a
+	// single ConfigV8 lock, replacing 8 parallel subpath requests.
+	if client.HasStrongConfigViewETag() {
+		if view, meta, viewErr := client.ConfigView(ctx); viewErr == nil {
+			if apiKeysView, etag, ok := client.ResolveAuthoritativeAPIKeysView(ctx, view, meta.Header.Get("ETag")); ok {
+				configFamilies := make(map[management.ConfigKeyFamily][]management.ConfigAPIKey, len(providerConfigFamilies))
+				allOK := true
+				for _, spec := range providerConfigFamilies {
+					entries, famErr := management.EditableConfigAPIKeysFromView(apiKeysView, etag, spec.Family)
+					if famErr != nil {
+						allOK = false
+						break
+					}
+					configFamilies[spec.Family] = entries
+				}
+				if allOK {
+					if compat, compatErr := management.EditableOpenAICompatibilityFromView(apiKeysView, etag); compatErr == nil {
+						return projectProviderItemsFromRaw(configFamilies, compat, customNames, customWebsites, testModels), true
+					}
+				}
+			}
+		}
+	}
+	return h.readProviderItemsUpstreamSubpathsWithOverlays(ctx, client, customNames, customWebsites, testModels)
+}
+
+// readProviderItemsUpstreamSubpaths reads every dedicated provider family and
+// openai-compatibility subpath directly without relying on root ConfigView
+// section coverage. Pre-delete identity archiving calls this path so an
+// ambiguous partial root document can never skip archiving a live provider.
+func (h *Handler) readProviderItemsUpstreamSubpaths(ctx context.Context, client *management.Client) ([]ProviderItemDTO, bool) {
+	customNames := h.loadProviderNames(ctx)
+	customWebsites := h.loadProviderWebsites(ctx)
+	testModels, _ := h.loadStringPreference(ctx, repository.PreferenceProviderTestModels)
+	return h.readProviderItemsUpstreamSubpathsWithOverlays(ctx, client, customNames, customWebsites, testModels)
+}
+
+func (h *Handler) readProviderItemsUpstreamSubpathsWithOverlays(
+	ctx context.Context,
+	client *management.Client,
+	customNames map[string]string,
+	customWebsites map[string]string,
+	testModels map[string]string,
+) ([]ProviderItemDTO, bool) {
+
+	items := make([]ProviderItemDTO, 0)
 	// Each family is independent. Read them alongside the compatibility list,
 	// then join by registry position so gateway latency does not accumulate and
 	// completion order cannot reorder positional ids.

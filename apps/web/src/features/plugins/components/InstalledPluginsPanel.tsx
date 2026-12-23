@@ -44,6 +44,12 @@ import { MetaLine } from '../../../shared/components/common/MetaLine';
 
 const pluginKey = (plugin: PluginItem) => plugin.id;
 
+// Module-level toggle coordination survives panel unmount/remount across tab
+// switches so a stale snapshot from an earlier panel instance cannot overwrite
+// a newer toggle confirmed on a remounted instance.
+let pluginToggleSeq = 0;
+let inFlightPluginToggles = 0;
+
 const INSTALLED_STATE_LABELS: Record<InstalledStateFilter, MessageKey> = {
   all: 'plugin.filter_all',
   running: 'plugin.filter_running',
@@ -132,22 +138,43 @@ export function InstalledPluginsPanel({
     // The switch stays busy until the gateway has loaded or unloaded the plugin, so the
     // row and the navigation's plugin pages change together with the acknowledgement.
     mutationFn: async ({ id, enabled }: { id: string; enabled: boolean }) => {
-      await api.setPluginEnabled(id, enabled);
-      // The write is done from here on. A list read that fails afterwards leaves the
-      // running state unconfirmed; it must not be reported as the switch having failed.
+      const seq = ++pluginToggleSeq;
+      const overlapped = inFlightPluginToggles > 0;
+      inFlightPluginToggles += 1;
       try {
-        return await waitForPluginRuntime(id, enabled, api.getPlugins);
-      } catch {
-        return null;
+        await api.setPluginEnabled(id, enabled);
+        // The write is done from here on. A list read that fails afterwards leaves the
+        // running state unconfirmed; it must not be reported as the switch having failed.
+        try {
+          const outcome = await waitForPluginRuntime(id, enabled, api.getPlugins);
+          return { seq, overlapped, outcome };
+        } catch {
+          return { seq, overlapped, outcome: null };
+        }
+      } finally {
+        inFlightPluginToggles = Math.max(0, inFlightPluginToggles - 1);
       }
     },
-    onSuccess: (result, variables) => {
-      if (result) queryClient.setQueryData(['management-plugins'], result.response);
-      if (!result) toast.warning(t('plugin.runtime_unconfirmed'));
-      else if (result.status === 'timeout') toast.warning(t('plugin.runtime_pending'));
-      else if (result.status === 'system-disabled') toast.warning(t('plugin.runtime_system_disabled'));
+    onSuccess: async ({ seq, overlapped, outcome }, variables) => {
+      const isLatestAndIsolated = !overlapped && seq === pluginToggleSeq && inFlightPluginToggles === 0;
+      if (outcome && isLatestAndIsolated) {
+        // Cancel any older in-flight list fetch so its response cannot overwrite
+        // the confirmed snapshot returned by waitForPluginRuntime.
+        await queryClient.cancelQueries({ queryKey: ['management-plugins'] });
+        if (seq === pluginToggleSeq && inFlightPluginToggles === 0) {
+          queryClient.setQueryData(['management-plugins'], outcome.response);
+        }
+      }
+      if (!outcome) toast.warning(t('plugin.runtime_unconfirmed'));
+      else if (outcome.status === 'timeout') toast.warning(t('plugin.runtime_pending'));
+      else if (outcome.status === 'system-disabled') toast.warning(t('plugin.runtime_system_disabled'));
       else toast.success(variables.enabled ? t('plugin.enabled_success') : t('plugin.disabled_success'));
-      invalidate();
+      if (outcome?.status === 'ready' && isLatestAndIsolated && seq === pluginToggleSeq && inFlightPluginToggles === 0) {
+        void queryClient.invalidateQueries({ queryKey: ['management-plugin-store'] });
+        void queryClient.invalidateQueries({ queryKey: UPDATE_STATUS_QUERY_KEY });
+      } else {
+        invalidate();
+      }
       void queryClient.invalidateQueries({ queryKey: ['management-plugin-config', variables.id] });
     },
     onError: (err: unknown) => toast.error(describeError(err)),
@@ -174,7 +201,7 @@ export function InstalledPluginsPanel({
   if (isLoading) {
     return (
       <LoadingRegion className={styles.empty}>
-        <CardsPlaceholder count={3} variant="entity" />
+        <CardsPlaceholder count={3} />
       </LoadingRegion>
     );
   }

@@ -11,6 +11,7 @@ export async function runDirectionAcceptance({ browser, appURL, storageState, ch
     ['/oauth-management', '.oauth-management-page'],
     ['/usage/events', '.usage-events-page'],
     ['/pricing', '[data-testid="pricing-page"]'],
+    ['/model-square', '.model-square-page [role="table"]'],
     ['/config', '.config-page .config-workbench'],
     ['/omc-settings', '.omc-settings-page .terminal-title'],
     ['/agent', '[data-testid="agent-page"]'],

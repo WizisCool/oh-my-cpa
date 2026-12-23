@@ -60,6 +60,79 @@ type credentialMetaResult struct {
 	userAgent string
 }
 
+type authFilesFetchResult struct {
+	response AuthFilesResponse
+	meta     ResponseMeta
+}
+
+type configViewFetchResult struct {
+	view map[string]any
+	meta ResponseMeta
+}
+
+type configYAMLFetchResult struct {
+	yaml string
+	meta ResponseMeta
+}
+
+type apiKeyUsageFetchResult struct {
+	usage APIKeyUsageResponse
+	meta  ResponseMeta
+}
+
+type modelDefsFetchResult struct {
+	models    []AuthModel
+	available bool
+}
+
+type freshAuthFilesContextKey struct{}
+
+// WithFreshAuthFiles marks ctx so AuthFiles and AuthFilesWithMeta bypass any
+// pre-existing in-flight /v8/management/credentials read and start a new
+// request strictly after this call (used for post-download TOCTOU checks,
+// targeted lookups, and write-gate verification).
+func WithFreshAuthFiles(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, freshAuthFilesContextKey{}, true)
+}
+
+func isFreshAuthFilesRequested(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	fresh, _ := ctx.Value(freshAuthFilesContextKey{}).(bool)
+	return fresh
+}
+
+type freshConfigContextKey struct{}
+
+// WithFreshConfig marks ctx so ConfigView and ConfigYAMLWithMeta bypass any
+// pre-existing in-flight flight and issue a fresh read strictly after this call.
+func WithFreshConfig(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, freshConfigContextKey{}, true)
+}
+
+func isFreshConfigRequested(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	fresh, _ := ctx.Value(freshConfigContextKey{}).(bool)
+	return fresh
+}
+
+func cloneResponseMeta(meta ResponseMeta) ResponseMeta {
+	return ResponseMeta{
+		StatusCode: meta.StatusCode,
+		Header:     meta.Header.Clone(),
+		Duration:   meta.Duration,
+	}
+}
+
 type inflightCall[T any] struct {
 	waiters int
 	cancel  context.CancelFunc
@@ -76,15 +149,23 @@ type inflightGroup[T any] struct {
 }
 
 func (g *inflightGroup[T]) Do(ctx context.Context, key string, fn func(context.Context) (T, error)) (T, error) {
+	val, _, err := g.DoShared(ctx, key, fn)
+	return val, err
+}
+
+// DoShared runs fn once per concurrent key, returning shared=true when this
+// caller joined an already-running flight instead of initiating it.
+func (g *inflightGroup[T]) DoShared(ctx context.Context, key string, fn func(context.Context) (T, error)) (T, bool, error) {
 	if err := ctx.Err(); err != nil {
 		var zero T
-		return zero, err
+		return zero, false, err
 	}
 	g.mu.Lock()
 	if g.calls == nil {
 		g.calls = make(map[string]*inflightCall[T])
 	}
 	call, ok := g.calls[key]
+	shared := ok
 	if !ok {
 		callCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		call = &inflightCall[T]{
@@ -111,7 +192,7 @@ func (g *inflightGroup[T]) Do(ctx context.Context, key string, fn func(context.C
 
 	select {
 	case <-call.done:
-		return call.val, call.err
+		return call.val, shared, call.err
 	case <-ctx.Done():
 		g.mu.Lock()
 		call.waiters--
@@ -123,24 +204,36 @@ func (g *inflightGroup[T]) Do(ctx context.Context, key string, fn func(context.C
 		}
 		g.mu.Unlock()
 		var zero T
-		return zero, ctx.Err()
+		return zero, shared, ctx.Err()
 	}
 }
 
 type gatewayCredentialCache struct {
-	mu                 sync.RWMutex
-	models             map[string]cachedCredentialModels
-	meta               map[string]cachedCredentialMeta
-	modelsGen          uint64
-	metaGen            uint64
-	credGen            map[string]uint64
-	lastConfigKey      string
-	lastStrongTag      string
-	writeSeq           uint64
-	pendingReloadTag   string
-	pendingReloadUntil time.Time
-	modelsFlight       inflightGroup[[]AuthModel]
-	metaFlight         inflightGroup[credentialMetaResult]
+	mu                      sync.RWMutex
+	models                  map[string]cachedCredentialModels
+	meta                    map[string]cachedCredentialMeta
+	modelsGen               uint64
+	metaGen                 uint64
+	authFilesGen            uint64 // guarded by credentialCacheStore.mu
+	credGen                 map[string]uint64
+	lastConfigKey           string
+	lastStrongTag           string
+	lastStrongTagAt         time.Time
+	hasStrongConfigViewETag bool
+	writeSeq                uint64
+	pendingReloadTag        string
+	pendingReloadUntil      time.Time
+	observedServerID        string
+	observedVersion         string
+	observedBuildDate       string
+	modelsFlight            inflightGroup[[]AuthModel]
+	metaFlight              inflightGroup[credentialMetaResult]
+	authFilesFlight         inflightGroup[authFilesFetchResult]
+	configViewFlight        inflightGroup[configViewFetchResult]
+	configYAMLFlight        inflightGroup[configYAMLFetchResult]
+	pluginListFlight        inflightGroup[PluginList]
+	apiKeyUsageFlight       inflightGroup[apiKeyUsageFetchResult]
+	modelDefsFlight         inflightGroup[modelDefsFetchResult]
 }
 
 // credentialCacheStore holds ONLY non-secret catalog projections (advertised
@@ -149,9 +242,11 @@ type gatewayCredentialCache struct {
 // management key) and credential name + modification watermark. Raw credential
 // files, tokens, keys, and all other headers never enter this cache.
 type credentialCacheStore struct {
-	mu       sync.Mutex
-	gateways map[string]*gatewayCredentialCache
-	now      func() time.Time
+	mu                sync.Mutex
+	gateways          map[string]*gatewayCredentialCache
+	authFilesSeq      uint64
+	authFilesEvictGen uint64
+	now               func() time.Time
 }
 
 var defaultCredentialCache = newCredentialCacheStore()
@@ -191,20 +286,46 @@ func (s *credentialCacheStore) gateway(scope string, create bool) *gatewayCreden
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.gatewayLocked(scope, create)
+}
+
+func (s *credentialCacheStore) gatewayLocked(scope string, create bool) *gatewayCredentialCache {
 	gw := s.gateways[scope]
 	if gw != nil || !create {
 		return gw
 	}
 	if len(s.gateways) >= maxCredentialCacheGateways {
 		s.gateways = make(map[string]*gatewayCredentialCache)
+		s.authFilesSeq++
+		s.authFilesEvictGen = s.authFilesSeq
 	}
 	gw = &gatewayCredentialCache{
-		models:  make(map[string]cachedCredentialModels),
-		meta:    make(map[string]cachedCredentialMeta),
-		credGen: make(map[string]uint64),
+		models:       make(map[string]cachedCredentialModels),
+		meta:         make(map[string]cachedCredentialMeta),
+		credGen:      make(map[string]uint64),
+		authFilesGen: s.authFilesEvictGen,
 	}
 	s.gateways[scope] = gw
 	return gw
+}
+
+func (s *credentialCacheStore) gatewayAndAuthFilesGen(scope string) (*gatewayCredentialCache, uint64) {
+	if scope == "" {
+		return nil, 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	gw := s.gatewayLocked(scope, true)
+	return gw, gw.authFilesGen
+}
+
+func (s *credentialCacheStore) advanceAuthFilesGenLocked(scope string) {
+	gw := s.gatewayLocked(scope, true)
+	if gw == nil {
+		return
+	}
+	s.authFilesSeq++
+	gw.authFilesGen = s.authFilesSeq
 }
 
 // observeConfigETagIfSeq records the latest strong config ETag seen for scope
@@ -234,9 +355,127 @@ func (s *credentialCacheStore) observeConfigETagIfSeq(scope, etag string, observ
 		gw.pendingReloadUntil = s.clock().Add(configWriteReloadGrace)
 	}
 	gw.lastStrongTag = etag
+	gw.lastStrongTagAt = s.clock()
 	gw.lastConfigKey = configKey
 	gw.mu.Unlock()
 	return true
+}
+
+func (s *credentialCacheStore) lastObservedConfigETag(scope string) (string, time.Time) {
+	gw := s.gateway(scope, false)
+	if gw == nil {
+		return "", time.Time{}
+	}
+	gw.mu.RLock()
+	tag, at := gw.lastStrongTag, gw.lastStrongTagAt
+	gw.mu.RUnlock()
+	return tag, at
+}
+
+func (s *credentialCacheStore) markStrongConfigViewETag(scope, etag string) {
+	if !IsStrongETag(etag) {
+		return
+	}
+	gw := s.gateway(scope, true)
+	if gw == nil {
+		return
+	}
+	gw.mu.Lock()
+	gw.hasStrongConfigViewETag = true
+	gw.mu.Unlock()
+}
+
+func (s *credentialCacheStore) hasStrongConfigViewETag(scope string) bool {
+	gw := s.gateway(scope, false)
+	if gw == nil {
+		return false
+	}
+	gw.mu.RLock()
+	ok := gw.hasStrongConfigViewETag
+	gw.mu.RUnlock()
+	return ok
+}
+
+func (s *credentialCacheStore) modelsGeneration(scope string) uint64 {
+	gw := s.gateway(scope, false)
+	if gw == nil {
+		return 0
+	}
+	gw.mu.RLock()
+	gen := gw.modelsGen
+	gw.mu.RUnlock()
+	return gen
+}
+
+// notifyCPAReloadCompleted is called when CPA emits a real-time RESP
+// {"refresh":true} control frame after completing a reload or auth-file
+// mutation. Because CPA's refresh frame carries no config revision or ETag, it
+// invalidates cached credential models and auth-file listings immediately
+// without lifting an active bounded post-write reload grace window.
+func (s *credentialCacheStore) notifyCPAReloadCompleted(scope string) {
+	if scope == "" {
+		return
+	}
+	s.mu.Lock()
+	gw := s.gatewayLocked(scope, true)
+	s.authFilesSeq++
+	gw.authFilesGen = s.authFilesSeq
+	s.mu.Unlock()
+
+	gw.mu.Lock()
+	gw.modelsGen++
+	clear(gw.models)
+	gw.lastStrongTagAt = time.Time{}
+	gw.mu.Unlock()
+}
+
+func (s *credentialCacheStore) observeGatewayHeaders(scope string, headers map[string][]string) {
+	if scope == "" || headers == nil {
+		return
+	}
+	serverID := SafeServerIDHeader(headers)
+	version := firstHeaderValue(headers, "X-Cpa-Version", "X-Server-Version")
+	buildDate := firstHeaderValue(headers, "X-Cpa-Build-Date", "X-Server-Build-Date")
+	if serverID == "" && version == "" && buildDate == "" {
+		return
+	}
+	gw := s.gateway(scope, true)
+	if gw == nil {
+		return
+	}
+	gw.mu.Lock()
+	if serverID != "" {
+		gw.observedServerID = serverID
+	}
+	if version != "" {
+		gw.observedVersion = version
+	}
+	if buildDate != "" {
+		gw.observedBuildDate = buildDate
+	}
+	gw.mu.Unlock()
+}
+
+func firstHeaderValue(headers map[string][]string, keys ...string) string {
+	for _, k := range keys {
+		if vals := headers[k]; len(vals) > 0 {
+			if trimmed := strings.TrimSpace(vals[0]); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	return ""
+}
+
+func (s *credentialCacheStore) observedGatewayMeta(scope string) (version, buildDate, serverID string) {
+	gw := s.gateway(scope, false)
+	if gw == nil {
+		return "", "", ""
+	}
+	gw.mu.RLock()
+	version, buildDate, serverID = gw.observedVersion, gw.observedBuildDate, gw.observedServerID
+	gw.mu.RUnlock()
+	return version, buildDate, serverID
 }
 
 // observeConfigKeyIfSeq records a config cache key when observedAtSeq has not
@@ -287,10 +526,15 @@ func (s *credentialCacheStore) configReadSeq(scope string) uint64 {
 // after a stored configuration write lands and defers caching briefly while
 // CPA's asynchronous hot reload updates its runtime model registry.
 func (s *credentialCacheStore) invalidateModelsAfterConfigWrite(scope, savedETag string) {
-	gw := s.gateway(scope, true)
-	if gw == nil {
+	if scope == "" {
 		return
 	}
+	s.mu.Lock()
+	gw := s.gatewayLocked(scope, true)
+	s.authFilesSeq++
+	gw.authFilesGen = s.authFilesSeq
+	s.mu.Unlock()
+
 	savedETag = strings.TrimSpace(savedETag)
 	gw.mu.Lock()
 	gw.modelsGen++
@@ -298,6 +542,7 @@ func (s *credentialCacheStore) invalidateModelsAfterConfigWrite(scope, savedETag
 	clear(gw.models)
 	if IsStrongETag(savedETag) {
 		gw.lastStrongTag = savedETag
+		gw.lastStrongTagAt = time.Time{}
 		gw.lastConfigKey = "etag:" + savedETag
 		gw.pendingReloadTag = savedETag
 		gw.pendingReloadUntil = s.clock().Add(configWriteReloadGrace)
@@ -306,10 +551,15 @@ func (s *credentialCacheStore) invalidateModelsAfterConfigWrite(scope, savedETag
 }
 
 func (s *credentialCacheStore) invalidateCredential(scope string, names ...string) {
-	gw := s.gateway(scope, true)
-	if gw == nil {
+	if scope == "" {
 		return
 	}
+	s.mu.Lock()
+	gw := s.gatewayLocked(scope, true)
+	s.authFilesSeq++
+	gw.authFilesGen = s.authFilesSeq
+	s.mu.Unlock()
+
 	gw.mu.Lock()
 	for _, raw := range names {
 		name := strings.TrimSpace(raw)
@@ -321,6 +571,27 @@ func (s *credentialCacheStore) invalidateCredential(scope string, names ...strin
 		delete(gw.meta, name)
 	}
 	gw.mu.Unlock()
+}
+
+func (s *credentialCacheStore) invalidateAuthFiles(scope string) {
+	if scope == "" {
+		return
+	}
+	s.mu.Lock()
+	s.advanceAuthFilesGenLocked(scope)
+	s.mu.Unlock()
+}
+
+func (s *credentialCacheStore) authFilesGeneration(scope string) uint64 {
+	if scope == "" {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if gw := s.gateways[scope]; gw != nil {
+		return gw.authFilesGen
+	}
+	return s.authFilesEvictGen
 }
 
 func (s *credentialCacheStore) invalidateModels(scope string) {
@@ -335,7 +606,16 @@ func (s *credentialCacheStore) invalidateModels(scope string) {
 }
 
 func (s *credentialCacheStore) invalidateAll(scope string) {
-	gw := s.gateway(scope, false)
+	if scope == "" {
+		return
+	}
+	s.mu.Lock()
+	gw := s.gateways[scope]
+	if gw != nil {
+		s.authFilesSeq++
+		gw.authFilesGen = s.authFilesSeq
+	}
+	s.mu.Unlock()
 	if gw == nil {
 		return
 	}
@@ -346,6 +626,11 @@ func (s *credentialCacheStore) invalidateAll(scope string) {
 	clear(gw.meta)
 	gw.pendingReloadTag = ""
 	gw.pendingReloadUntil = time.Time{}
+	gw.lastStrongTagAt = time.Time{}
+	gw.hasStrongConfigViewETag = false
+	gw.observedServerID = ""
+	gw.observedVersion = ""
+	gw.observedBuildDate = ""
 	gw.mu.Unlock()
 }
 
@@ -665,7 +950,100 @@ func (c *Client) cacheScope() string {
 	if c == nil {
 		return ""
 	}
+	if c.cacheScopeVal != "" {
+		return c.cacheScopeVal
+	}
 	return gatewayCacheScope(c.baseURL, c.management)
+}
+
+func (c *Client) observeGatewayHeaders(headers map[string][]string) {
+	if c == nil {
+		return
+	}
+	c.credentialCache().observeGatewayHeaders(c.cacheScope(), headers)
+}
+
+// ObservedServerID returns the last valid X-CPA-SERVER-ID observed on an
+// authenticated 2xx /v8/management/* response for this client's gateway and
+// management credential, or "" if none has been observed yet.
+func (c *Client) ObservedServerID() string {
+	if c == nil {
+		return ""
+	}
+	_, _, id := c.credentialCache().observedGatewayMeta(c.cacheScope())
+	return id
+}
+
+// ObservedGatewayMeta returns the last non-secret X-CPA-Version,
+// X-CPA-Build-Date, and X-CPA-SERVER-ID headers passively harvested from
+// authenticated 2xx /v8/management/* responses.
+func (c *Client) ObservedGatewayMeta() (version, buildDate, serverID string) {
+	if c == nil {
+		return "", "", ""
+	}
+	return c.credentialCache().observedGatewayMeta(c.cacheScope())
+}
+
+// LastObservedConfigETag returns the most recent strong configuration ETag and
+// timestamp recorded on any authenticated config read for this gateway scope.
+func (c *Client) LastObservedConfigETag() (string, time.Time) {
+	if c == nil {
+		return "", time.Time{}
+	}
+	return c.credentialCache().lastObservedConfigETag(c.cacheScope())
+}
+
+// HasStrongConfigViewETag reports whether this gateway has been observed to
+// attach strong ETags to JSON /v8/management/config or config-version reads
+// (as real CPA v8.0.31+ always does), allowing callers to fetch /config and
+// /config.yaml in parallel and verify cross-request consistency by ETag alone.
+func (c *Client) HasStrongConfigViewETag() bool {
+	if c == nil {
+		return false
+	}
+	return c.credentialCache().hasStrongConfigViewETag(c.cacheScope())
+}
+
+func (c *Client) markStrongConfigViewETag(etag string) {
+	if c == nil {
+		return
+	}
+	c.credentialCache().markStrongConfigViewETag(c.cacheScope(), etag)
+}
+
+// NotifyCPAReloadCompleted signals that CPA emitted a real-time RESP refresh
+// frame after completing a config/credential reload, closing any pending reload
+// grace window and advancing read cache generations.
+func (c *Client) NotifyCPAReloadCompleted() {
+	if c == nil {
+		return
+	}
+	c.credentialCache().notifyCPAReloadCompleted(c.cacheScope())
+}
+
+// CacheScope returns an opaque SHA-256 digest of (baseURL, managementKey) so
+// callers outside this package can scope secret-free caches per gateway and
+// management credential without reading the secret itself.
+func (c *Client) CacheScope() string {
+	return c.cacheScope()
+}
+
+// AuthFilesCacheGen returns the monotonic invalidation generation for
+// /v8/management/credentials under this client's gateway+key scope. It
+// advances on every credential, OAuth, cooldown, config, or auth-error
+// invalidation recorded by any Client targeting the same scope.
+func (c *Client) AuthFilesCacheGen() uint64 {
+	if c == nil {
+		return 0
+	}
+	return c.credentialCache().authFilesGeneration(c.cacheScope())
+}
+
+func (c *Client) invalidateAuthFilesCache() {
+	if c == nil {
+		return
+	}
+	c.credentialCache().invalidateAuthFiles(c.cacheScope())
 }
 
 func (c *Client) observeConfigETagIfSeq(etag string, observedAtSeq uint64) {

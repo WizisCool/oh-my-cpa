@@ -790,11 +790,12 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
     }
   };
 
-  emitFrame('ready', { type: 'ready', version: 1 });
+  emitFrame('ready', { type: 'ready', version: 1, epoch: 'epoch-a' });
   assert.equal(channel.getState(), 'live');
   assert.equal(received.length, 1);
   await reconcileStateSyncEvent(queryClient, received[0]!, tracker);
   assert.equal(tracker.lastVersion, 1);
+  assert.equal(tracker.lastEpoch, 'epoch-a');
 
   // Seed optimistic provider state (disabled: false) that upstream will reject via sync_error.
   queryClient.setQueryData(QUERY_KEYS.providers(false), {
@@ -944,9 +945,11 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   assert.equal(tracker.lastVersion, 2);
   assert.equal(queryClient.getQueryState(QUERY_KEYS.providers(false))?.isInvalidated, true);
 
-  // Quota state_sync must invalidate both management-quota and trends-quota caches together.
+  // Quota state_sync must invalidate both management-quota and trends-quota caches together,
+  // without forcing Dashboard management-overview to refetch on routine quota-only updates.
   queryClient.setQueryData(QUERY_KEYS.quota, { quotas: [] });
   queryClient.setQueryData([...QUERY_KEYS.trendsQuota, ''], { items: [] });
+  queryClient.setQueryData(QUERY_KEYS.overview, { status: 'connected' });
   await reconcileStateSyncEvent(
     queryClient,
     { type: 'state_sync', version: 3, scopes: ['management-quota'] },
@@ -954,6 +957,15 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   );
   assert.equal(queryClient.getQueryState(QUERY_KEYS.quota)?.isInvalidated, true);
   assert.equal(queryClient.getQueryState([...QUERY_KEYS.trendsQuota, ''])?.isInvalidated, true);
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.overview)?.isInvalidated, false);
+
+  // Auth-file mutations still invalidate management-overview alongside auth-files.
+  await reconcileStateSyncEvent(
+    queryClient,
+    { type: 'state_sync', version: 4, scopes: ['management-auth-files'] },
+    tracker,
+  );
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.overview)?.isInvalidated, true);
 
   // A saved background balance check invalidates the list and drawer without reloading CPA settings.
   const drawerBalanceKey = QUERY_KEYS.providerBalance('openai-compat-0');
@@ -962,7 +974,7 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   queryClient.setQueryData(QUERY_KEYS.providers(false), { providers: [], total: 0 });
   await reconcileStateSyncEvent(
     queryClient,
-    { type: 'state_sync', version: 4, scopes: ['management-providers-balances'] },
+    { type: 'state_sync', version: 5, scopes: ['management-providers-balances'] },
     tracker,
   );
   assert.equal(queryClient.getQueryState(QUERY_KEYS.providerBalances)?.isInvalidated, true);
@@ -982,11 +994,54 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
     g.window = prevWindow;
   }
 
-  // Hiding the tab closes the active EventSource slot immediately.
+  // Hiding the tab closes the active EventSource slot immediately, and showing
+  // it again reconnects carrying ?since_version=<v>&since_epoch=<epoch> for
+  // epoch-bound incremental server-side missed_scopes reconciliation.
   const closedBeforeHide = closedCount;
   isVisible = false;
   visibilityHandler?.();
   assert.equal(closedCount, closedBeforeHide + 1);
+
+  isVisible = true;
+  visibilityHandler?.();
+  assert.equal(openedUrls[openedUrls.length - 1], '/api/events?since_version=1&since_epoch=epoch-a');
+
+  // Reconnect ready frame with matching epoch and selective missed_scopes
+  // invalidates ONLY the scopes that changed while disconnected.
+  queryClient.setQueryData(QUERY_KEYS.quota, { quotas: [] });
+  queryClient.setQueryData(QUERY_KEYS.providers(false), { providers: [], total: 0 });
+  const selectiveTracker: StateVersionTracker = { lastVersion: 5, lastEpoch: 'epoch-a' };
+  await reconcileStateSyncEvent(
+    queryClient,
+    { type: 'ready', version: 7, epoch: 'epoch-a', missed_scopes: ['management-quota'] },
+    selectiveTracker,
+  );
+  assert.equal(selectiveTracker.lastVersion, 7);
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.quota)?.isInvalidated, true);
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.providers(false))?.isInvalidated, false);
+
+  // Reconnect ready frame with matching epoch and empty missed_scopes performs zero invalidations.
+  queryClient.setQueryData(QUERY_KEYS.quota, { quotas: [] });
+  await reconcileStateSyncEvent(
+    queryClient,
+    { type: 'ready', version: 8, epoch: 'epoch-a', missed_scopes: [] },
+    selectiveTracker,
+  );
+  assert.equal(selectiveTracker.lastVersion, 8);
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.quota)?.isInvalidated, false);
+
+  // Reconnect ready frame after an OMC restart (new server epoch) ALWAYS forces
+  // broad reconciliation even when version numbers overlap or missed_scopes is present.
+  queryClient.setQueryData(QUERY_KEYS.quota, { quotas: [] });
+  queryClient.setQueryData(QUERY_KEYS.providers(false), { providers: [], total: 0 });
+  await reconcileStateSyncEvent(
+    queryClient,
+    { type: 'ready', version: 8, epoch: 'epoch-b', missed_scopes: ['management-quota'] },
+    selectiveTracker,
+  );
+  assert.equal(selectiveTracker.lastEpoch, 'epoch-b');
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.quota)?.isInvalidated, true);
+  assert.equal(queryClient.getQueryState(QUERY_KEYS.providers(false))?.isInvalidated, true);
 
   unsub();
   queryClient.clear();

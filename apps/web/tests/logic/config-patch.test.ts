@@ -845,6 +845,14 @@ test('Claude server-side fallback sits beside tool-search, defaults to false, an
   const fallbackField = field('claudeServerSideFallback');
   assert.equal(fallbackField.type, 'switch');
   assert.equal(fallbackField.legacyYamlPath, undefined);
+  assert.ok(fallbackField.keywords?.includes('claude-opus-5-6'));
+  const t = ((key: string) => key) as Parameters<typeof searchConfigFields>[1];
+  for (const query of ['opus-5-6', 'claude-opus-5-6', '5.6', 'opus 5.6']) {
+    assert.ok(
+      searchConfigFields(query, t).flatMap((result) => result.matchedFieldIds).includes('claudeServerSideFallback'),
+      `expected configuration search for "${query}" to match claudeServerSideFallback`,
+    );
+  }
   const claudeGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_claude_behavior');
   assert.ok(claudeGroup);
   assert.equal(
