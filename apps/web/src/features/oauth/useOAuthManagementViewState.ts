@@ -2,7 +2,7 @@ import React from 'react';
 import { useQueryClient, type QueryCache, type QueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { useViewSearchParams, type ViewChangeOptions } from '../../shared/hooks/useViewSearchParams';
-import { usePreference } from '../../shared/hooks/usePreference';
+import { useLocalPreference } from '../../shared/hooks/useLocalPreference';
 import type { ManagementAuthFile } from '../../shared/types/managementAuthFile';
 import { OAUTH_MANAGEMENT_VIEW_PREFERENCE, writeStoredOAuthLayout } from '../../shared/types/oauth';
 import {
@@ -73,7 +73,7 @@ export function useOAuthManagementViewState(availability?: OAuthViewProviderAvai
   const queryClient = useQueryClient();
   const location = useLocation();
   const [searchParams, setSearchParams] = useViewSearchParams();
-  const preference = usePreference(
+  const preference = useLocalPreference(
     OAUTH_MANAGEMENT_VIEW_PREFERENCE,
     DEFAULT_OAUTH_MANAGEMENT_VIEW,
     parseOAuthManagementView,

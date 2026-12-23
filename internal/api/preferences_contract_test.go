@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -89,9 +90,21 @@ func TestPreferencesSharedWireContract(t *testing.T) {
 			if response.Header.Get("Content-Type") != "application/json; charset=utf-8" {
 				t.Fatalf("unexpected content type %q", response.Header.Get("Content-Type"))
 			}
-			// Authentication returns before the preference handler's cache policy.
-			if entry.Authenticated && response.Header.Get("Cache-Control") != "no-store" {
-				t.Fatal("preference response must remain non-cacheable")
+			// Authenticated preference reads use principal-bound private ETag revalidation
+			// unless the response carries user-authored Playground transcripts/presets
+			// (which remain strictly no-store); writes and error responses always stay no-store.
+			if entry.Authenticated {
+				hasHeavyPlayground := strings.Contains(string(actual), `"playground_session"`) || strings.Contains(string(actual), `"playground_presets"`)
+				if entry.Method == http.MethodGet && entry.Status == http.StatusOK && !hasHeavyPlayground {
+					if cc := response.Header.Get("Cache-Control"); cc != "private, no-cache" {
+						t.Fatalf("preference GET Cache-Control = %q, want private, no-cache", cc)
+					}
+					if response.Header.Get("ETag") == "" {
+						t.Fatal("preference GET must emit a strong ETag")
+					}
+				} else if cc := response.Header.Get("Cache-Control"); cc != "no-store" {
+					t.Fatalf("preference %s (%d) Cache-Control = %q, want no-store", entry.Method, entry.Status, cc)
+				}
 			}
 			var actualValue, expectedValue any
 			if json.Unmarshal(actual, &actualValue) != nil || json.Unmarshal(entry.Response, &expectedValue) != nil || !reflect.DeepEqual(actualValue, expectedValue) {

@@ -117,8 +117,8 @@ func TestModelSquareHTTPUsesDefaultKeyAndSafeProvenance(t *testing.T) {
 	if response.StatusCode != 200 {
 		t.Fatalf("directory: %d %s", response.StatusCode, body)
 	}
-	if response.Header.Get("Cache-Control") != "no-store" {
-		t.Fatal("directory may cache key scopes")
+	if response.Header.Get("Cache-Control") != "private, no-cache" || response.Header.Get("ETag") == "" {
+		t.Fatalf("healthy directory should use private ETag revalidation, got CC=%q ETag=%q", response.Header.Get("Cache-Control"), response.Header.Get("ETag"))
 	}
 	var directory operations.ModelSquareDirectory
 	if err := json.Unmarshal(body, &directory); err != nil {

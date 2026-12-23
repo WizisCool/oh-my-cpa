@@ -20,7 +20,13 @@ import type { ProviderItem } from '../src/shared/types/providers';
 
 let api: OmcApi;
 const writes = () => api.preferenceWrites();
-const refuseWrites = () => api.on('PUT', /^\/preferences\//, () => json({ error: 'write_busy' }, 503));
+const readLocalPref = (key: string) => {
+  const raw = window.localStorage.getItem(`omc:pref:${key}`);
+  return raw === null ? undefined : JSON.parse(raw);
+};
+const writeLocalPref = (key: string, value: unknown) => {
+  window.localStorage.setItem(`omc:pref:${key}`, JSON.stringify(value));
+};
 
 function OAuthView() {
   const { queryState, setSearch, isViewLoaded } = useOAuthManagementViewState();
@@ -78,68 +84,61 @@ describe('list view preference persistence', () => {
     expect(parseOAuthManagementView({ provider: 'CODEX', layout: 'cards', sort: 'quota-asc' })).toMatchObject({ provider: 'codex', layout: 'cards', sort: 'quota-asc' });
   });
 
-  it('saves OAuth filters and sorting with page size, restores them with a fresh cache and persists reset', async () => {
+  it('saves OAuth filters and sorting with page size locally, restores them with a fresh cache and persists reset without server writes', async () => {
     const first = mount(<OAuthView />);
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Filter OAuth' }) as HTMLButtonElement).disabled).toBe(false));
+    expect((screen.getByRole('button', { name: 'Filter OAuth' }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Filter OAuth' }));
-    await waitFor(() => expect(writes()).toHaveLength(1));
     fireEvent.click(screen.getByRole('button', { name: 'Resize OAuth' }));
-    await waitFor(() => expect(writes()).toHaveLength(2));
-    expect(api.state.preferences.oauth_management_view_v1).toEqual({ provider: 'all', pageSize: 24, layout: 'list', status: 'enabled', quota: 'attention', sort: 'priority-desc' });
+    await waitFor(() => expect(readLocalPref('oauth_management_view_v1')).toEqual({ provider: 'all', pageSize: 24, layout: 'list', status: 'enabled', quota: 'attention', sort: 'priority-desc' }));
+    expect(writes()).toHaveLength(0);
     first.unmount();
     const second = mount(<OAuthView />);
     await waitFor(() => expect(readView()).toMatchObject({ provider: 'all', pageSize: 24, status: 'enabled', quota: 'attention', sort: 'priority-desc' }));
-    expect(writes()).toHaveLength(2);
+    expect(writes()).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Reset OAuth' }));
-    await waitFor(() => expect(writes()).toHaveLength(3));
-    expect(api.state.preferences.oauth_management_view_v1).toEqual({ provider: 'all', pageSize: 24, layout: 'list', status: 'all', quota: 'all', sort: 'custom' });
+    await waitFor(() => expect(readLocalPref('oauth_management_view_v1')).toEqual({ provider: 'all', pageSize: 24, layout: 'list', status: 'all', quota: 'all', sort: 'custom' }));
     second.unmount();
     mount(<OAuthView />);
     await waitFor(() => expect(readView()).toMatchObject({ provider: 'all', pageSize: 24, status: 'all', quota: 'all', sort: 'custom' }));
+    expect(writes()).toHaveLength(0);
   });
 
   it('remembers selected OAuth provider including explicit all, while keeping deep links non-destructive', async () => {
     const first = mount(<OAuthView />);
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Select Codex' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Select Codex' }));
-    await waitFor(() => expect(writes()).toHaveLength(1));
-    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex' });
+    await waitFor(() => expect(readLocalPref('oauth_management_view_v1')).toMatchObject({ provider: 'codex' }));
+    expect(writes()).toHaveLength(0);
     first.unmount();
 
     // Entering bare route restores saved provider without writing.
     const second = mount(<OAuthView />);
     await waitFor(() => expect(readView().provider).toBe('codex'));
-    expect(writes()).toHaveLength(1);
     second.unmount();
 
     // Opening a deep link overrides display without clobbering the saved provider, even when editing layout.
     const deepLink = mount(<OAuthView />, '/?provider=antigravity');
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Cards OAuth' }) as HTMLButtonElement).disabled).toBe(false));
     expect(readView().provider).toBe('antigravity');
-    expect(writes()).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Cards OAuth' }));
-    await waitFor(() => expect(writes()).toHaveLength(2));
+    await waitFor(() => expect(readLocalPref('oauth_management_view_v1')).toMatchObject({ provider: 'codex', layout: 'cards' }));
     expect(readView()).toMatchObject({ provider: 'antigravity', layout: 'cards' });
-    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex', layout: 'cards' });
     deepLink.unmount();
 
     // Explicit "all" saves and survives remount; resetting filters keeps the selected provider.
     const third = mount(<OAuthView />);
     await waitFor(() => expect(readView()).toMatchObject({ provider: 'codex', layout: 'cards' }));
     fireEvent.click(screen.getByRole('button', { name: 'Reset OAuth' }));
-    await waitFor(() => expect(writes()).toHaveLength(3));
-    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex', layout: 'cards' });
+    await waitFor(() => expect(readLocalPref('oauth_management_view_v1')).toMatchObject({ provider: 'codex', layout: 'cards' }));
     fireEvent.click(screen.getByRole('button', { name: 'Select All' }));
-    await waitFor(() => expect(writes()).toHaveLength(4));
-    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'all', layout: 'cards' });
+    await waitFor(() => expect(readLocalPref('oauth_management_view_v1')).toMatchObject({ provider: 'all', layout: 'cards' }));
     third.unmount();
 
     mount(<OAuthView />);
     await waitFor(() => expect(readView()).toMatchObject({ provider: 'all', layout: 'cards' }));
+    expect(writes()).toHaveLength(0);
   });
 
   it('preserves browser Back and Forward semantics across restored, switched, and unmounted OAuth routes', async () => {
-    api.state.preferences.oauth_management_view_v1 = { provider: 'codex', pageSize: 12, layout: 'list', status: 'all', quota: 'all', sort: 'custom' };
+    writeLocalPref('oauth_management_view_v1', { provider: 'codex', pageSize: 12, layout: 'list', status: 'all', quota: 'all', sort: 'custom' });
     const router = createMemoryRouter(
       [
         { path: '/oauth-management', element: <OAuthView /> },
@@ -154,7 +153,7 @@ describe('list view preference persistence', () => {
       await waitFor(() => expect(readView().provider).toBe('antigravity'));
       fireEvent.click(screen.getByRole('button', { name: 'Select All' }));
       await waitFor(() => expect(readView().provider).toBe('all'));
-      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'all' });
+      expect(readLocalPref('oauth_management_view_v1')).toMatchObject({ provider: 'all' });
 
       // Leave OAuth management so the route unmounts, then step Back through history.
       await act(async () => { await router.navigate('/dashboard'); });
@@ -169,7 +168,7 @@ describe('list view preference persistence', () => {
       // Refining search while stepped back to the pinned bare entry stays on Codex without overwriting saved "all".
       fireEvent.click(screen.getByRole('button', { name: 'Search OAuth' }));
       await waitFor(() => expect(readView()).toMatchObject({ provider: 'codex', query: 'ops' }));
-      expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'all' });
+      expect(readLocalPref('oauth_management_view_v1')).toMatchObject({ provider: 'all' });
 
       // Leaving again and arriving via a fresh bare navigation reads the latest saved preference ("all").
       await act(async () => { await router.navigate('/dashboard'); });
@@ -190,123 +189,44 @@ describe('list view preference persistence', () => {
   });
 
   it('honors explicit OAuth link dimensions without saving navigation or one-shot intent', async () => {
-    api.state.preferences.oauth_management_view_v1 = { provider: 'codex', pageSize: 24, status: 'enabled', quota: 'attention', sort: 'priority-desc' };
+    writeLocalPref('oauth_management_view_v1', { provider: 'codex', pageSize: 24, status: 'enabled', quota: 'attention', sort: 'priority-desc' });
     mount(<OAuthView />, '/?provider=claude&status=all&sort=name-desc&page=2&action=connect&connect_provider=codex');
     await waitFor(() => expect(readView()).toMatchObject({ provider: 'claude', pageSize: 24, status: 'all', quota: 'attention', sort: 'name-desc', page: 2, action: 'connect' }));
     expect(writes()).toHaveLength(0);
   });
 
-  it('enables URL-only OAuth controls after a failed read without overwriting unread preferences', async () => {
-    const unreadPreference = { provider: 'codex', pageSize: 48, status: 'disabled', quota: 'all', sort: 'name-desc' };
-    api.state.preferences.oauth_management_view_v1 = unreadPreference;
-    const read = api.hold('GET', '/preferences');
-    mount(<OAuthView />);
-    const filterButton = screen.getByRole('button', { name: 'Filter OAuth' }) as HTMLButtonElement;
-    expect(filterButton.disabled).toBe(true);
-    await act(async () => { read.release(json({ error: 'read_unavailable' }, 503)); });
-    await waitFor(() => expect(filterButton.disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Select Antigravity' }));
-    expect(readView().provider).toBe('antigravity');
-    fireEvent.click(filterButton);
-    expect(readView()).toMatchObject({ provider: 'antigravity', status: 'enabled', quota: 'attention', sort: 'priority-desc' });
-    fireEvent.click(screen.getByRole('button', { name: 'Resize OAuth' }));
-    expect(readView().pageSize).toBe(24);
-    fireEvent.click(screen.getByRole('button', { name: 'Reset OAuth' }));
-    expect(readView()).toMatchObject({ provider: 'antigravity', status: 'all', quota: 'all', sort: 'custom', pageSize: 24 });
-    expect(writes()).toHaveLength(0);
-    expect(api.state.preferences.oauth_management_view_v1).toEqual(unreadPreference);
-  });
-
-  it('rolls OAuth controls back when a save fails instead of retaining an unsaved URL override', async () => {
-    api.state.preferences.oauth_management_view_v1 = { provider: 'codex', pageSize: 24, status: 'disabled', quota: 'all', sort: 'name-desc' };
-    mount(<OAuthView />, '/?sort=weight-desc');
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Filter OAuth' }) as HTMLButtonElement).disabled).toBe(false));
-    refuseWrites();
-    fireEvent.click(screen.getByRole('button', { name: 'Filter OAuth' }));
-    await screen.findByText('write_busy');
-    await waitFor(() => expect(readView()).toMatchObject({ provider: 'codex', status: 'disabled', quota: 'all', sort: 'weight-desc' }));
-    expect(api.state.preferences.oauth_management_view_v1).toEqual({ provider: 'codex', pageSize: 24, status: 'disabled', quota: 'all', sort: 'name-desc' });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Select Antigravity' }));
-    await waitFor(() => expect(readView()).toMatchObject({ provider: 'codex', sort: 'weight-desc' }));
-    expect(api.state.preferences.oauth_management_view_v1).toEqual({ provider: 'codex', pageSize: 24, status: 'disabled', quota: 'all', sort: 'name-desc' });
-  });
-
-  it('rolls back every rejected view param when queued OAuth preference writes fail', async () => {
-    api.state.preferences.oauth_management_view_v1 = {
-      provider: 'codex',
-      pageSize: 12,
-      layout: 'list',
-      status: 'all',
-      quota: 'all',
-      sort: 'custom',
-    };
-    const firstView = mount(<OAuthView />);
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Select Antigravity' }) as HTMLButtonElement).disabled).toBe(false));
-
-    // Queue provider then layout while the first PUT is still pending; reject both.
-    const firstWrite = api.hold('PUT', /^\/preferences\/oauth_management_view_v1$/);
-    fireEvent.click(screen.getByRole('button', { name: 'Select Antigravity' }));
-    await firstWrite.arrived;
-    expect(readView()).toMatchObject({ provider: 'antigravity', layout: 'list' });
-
-    refuseWrites();
-    fireEvent.click(screen.getByRole('button', { name: 'Cards OAuth' }));
-    expect(readView()).toMatchObject({ provider: 'antigravity', layout: 'cards' });
-
-    await act(async () => { firstWrite.release(json({ error: 'write_busy' }, 503)); });
-    await waitFor(() => expect(readView()).toMatchObject({ provider: 'codex', layout: 'list' }));
-    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'codex', layout: 'list' });
-    firstView.unmount();
-
-    // When the first queued write succeeds and only the second fails, retain the first confirmed value.
-    api = installOmcApi();
-    api.state.preferences.oauth_management_view_v1 = {
-      provider: 'codex',
-      pageSize: 12,
-      layout: 'list',
-      status: 'all',
-      quota: 'all',
-      sort: 'custom',
-    };
-    mount(<OAuthView />);
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Select Antigravity' }) as HTMLButtonElement).disabled).toBe(false));
-    const okWrite = api.hold('PUT', /^\/preferences\/oauth_management_view_v1$/);
-    fireEvent.click(screen.getByRole('button', { name: 'Select Antigravity' }));
-    const firstReq = await okWrite.arrived;
-    refuseWrites();
-    fireEvent.click(screen.getByRole('button', { name: 'Cards OAuth' }));
-    await act(async () => {
-      api.state.preferences.oauth_management_view_v1 = firstReq.body;
-      okWrite.release(json({ key: 'oauth_management_view_v1', value: firstReq.body }));
-    });
-    await waitFor(() => expect(readView()).toMatchObject({ provider: 'antigravity', layout: 'list' }));
-    expect(api.state.preferences.oauth_management_view_v1).toMatchObject({ provider: 'antigravity', layout: 'list' });
+  it('keeps OAuth controls immediately usable on frame 0 even when browser storage writes throw', async () => {
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota exceeded'); });
+    try {
+      mount(<OAuthView />);
+      const filterButton = screen.getByRole('button', { name: 'Filter OAuth' }) as HTMLButtonElement;
+      expect(filterButton.disabled).toBe(false);
+      fireEvent.click(screen.getByRole('button', { name: 'Select Antigravity' }));
+      expect(readView().provider).toBe('antigravity');
+      fireEvent.click(filterButton);
+      expect(readView()).toMatchObject({ provider: 'antigravity', status: 'enabled', quota: 'attention', sort: 'priority-desc' });
+      fireEvent.click(screen.getByRole('button', { name: 'Resize OAuth' }));
+      expect(readView().pageSize).toBe(24);
+      fireEvent.click(screen.getByRole('button', { name: 'Reset OAuth' }));
+      expect(readView()).toMatchObject({ provider: 'antigravity', status: 'all', quota: 'all', sort: 'custom', pageSize: 24 });
+      expect(writes()).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   for (const route of ['/', '/?preset=24h&model=linked-model']) {
-    it(`restores request grouping and advanced filters after remount from ${route}`, async () => {
+    it(`restores request grouping and advanced filters locally after remount from ${route}`, async () => {
       const first = mount(<RequestView />, route);
-      await waitFor(() => expect((screen.getByRole('button', { name: 'Group requests' }) as HTMLButtonElement).disabled).toBe(false));
+      expect((screen.getByRole('button', { name: 'Group requests' }) as HTMLButtonElement).disabled).toBe(false);
       fireEvent.click(screen.getByRole('button', { name: 'Group requests' }));
-      await waitFor(() => expect(writes()).toHaveLength(1));
       fireEvent.click(screen.getByRole('button', { name: 'Filter requests' }));
-      await waitFor(() => expect(writes()).toHaveLength(2));
+      await waitFor(() => expect(readLocalPref('usage_events_view')).toMatchObject({ grouping: 'source' }));
+      expect(writes()).toHaveLength(0);
       first.unmount();
       mount(<RequestView />);
       await waitFor(() => expect(readView()).toMatchObject({ grouping: 'source', query: { filters: { auth_type: ['oauth'] }, ranges: { latency: { min: 300 } } } }));
-      expect(writes()).toHaveLength(2);
-    });
-
-    it(`rolls request grouping back after refused saves from ${route}`, async () => {
-      mount(<RequestView />, route);
-      await waitFor(() => expect((screen.getByRole('button', { name: 'Group requests' }) as HTMLButtonElement).disabled).toBe(false));
-      await act(async () => { await Promise.resolve(); });
-      refuseWrites();
-      fireEvent.click(screen.getByRole('button', { name: 'Group requests' }));
-      await screen.findByText('write_busy');
-      await waitFor(() => expect(readView().grouping).toBe('time'));
-      if (route !== '/') expect(readView().query).toMatchObject({ preset: '24h', filters: { model: ['linked-model'] } });
+      expect(writes()).toHaveLength(0);
     });
   }
 });
@@ -392,25 +312,24 @@ function UnrelatedThemeWriter() {
 }
 
 describe('request column visibility and ordering preferences', () => {
-  it('persists column visibility and order, aligns headers with rows, preserves custom widths, and separates resets', async () => {
-    api.state.preferences.usage_events_columns = { provider: 240, client: 180 };
+  it('persists column visibility and order locally, aligns headers with rows, preserves custom widths, and separates resets', async () => {
+    writeLocalPref('usage_events_columns', { provider: 240, client: 180 });
     const first = mount(<RequestColumnsHarness />);
     const trigger = screen.getByTestId('request-columns-trigger') as HTMLButtonElement;
-    await waitFor(() => expect(trigger.disabled).toBe(false));
+    expect(trigger.disabled).toBe(false);
 
     // Open popover and hide Client + Key while preserving existing width overrides.
     fireEvent.click(trigger);
     const popover = await screen.findByTestId('request-columns-popover');
     fireEvent.click(within(popover).getByRole('checkbox', { name: 'Client' }));
-    await waitFor(() => expect(writes()).toHaveLength(1));
     fireEvent.click(within(popover).getByRole('checkbox', { name: 'Key' }));
-    await waitFor(() => expect(writes()).toHaveLength(2));
 
-    expect(api.state.preferences.usage_events_columns).toEqual({
+    await waitFor(() => expect(readLocalPref('usage_events_columns')).toEqual({
       provider: 240,
       client: 180,
       hidden: ['key', 'client'],
-    });
+    }));
+    expect(writes()).toHaveLength(0);
     expect(trigger.textContent).toContain('10/12');
     const stream = screen.getByTestId('request-stream');
     expect(stream.getAttribute('data-hidden-columns')).toBe('key client');
@@ -419,7 +338,6 @@ describe('request column visibility and ordering preferences', () => {
     const resultRow = popover.querySelector('[data-column-row="result"]') as HTMLElement;
     const resultHandle = within(resultRow).getByRole('button', { name: /Result/ });
     fireEvent.keyDown(resultHandle, { key: 'ArrowUp' });
-    await waitFor(() => expect(writes()).toHaveLength(3));
 
     const headerLabels = [...stream.querySelectorAll('.req-th-label')].map((el) => el.textContent);
     expect(headerLabels.slice(0, 2)).toEqual(['Result', 'Timestamp']);
@@ -434,8 +352,8 @@ describe('request column visibility and ordering preferences', () => {
     first.unmount();
     mount(<RequestColumnsHarness />);
     const reopenedTrigger = screen.getByTestId('request-columns-trigger') as HTMLButtonElement;
-    await waitFor(() => expect(reopenedTrigger.disabled).toBe(false));
-    await waitFor(() => expect(reopenedTrigger.textContent).toContain('10/12'));
+    expect(reopenedTrigger.disabled).toBe(false);
+    expect(reopenedTrigger.textContent).toContain('10/12');
     expect(screen.getByTestId('request-stream').getAttribute('data-hidden-columns')).toBe('key client');
     expect([...screen.getByTestId('request-stream').querySelectorAll('.req-th-label')].slice(0, 2).map((el) => el.textContent))
       .toEqual(['Result', 'Timestamp']);
@@ -444,31 +362,27 @@ describe('request column visibility and ordering preferences', () => {
     fireEvent.click(reopenedTrigger);
     const reopenedPopover = await screen.findByTestId('request-columns-popover');
     fireEvent.click(within(reopenedPopover).getByTestId('request-columns-show-all'));
-    await waitFor(() => expect(writes()).toHaveLength(4));
-    expect(api.state.preferences.usage_events_columns).toMatchObject({ provider: 240, client: 180 });
-    expect((api.state.preferences.usage_events_columns as Record<string, unknown>).hidden).toBeUndefined();
-    expect(((api.state.preferences.usage_events_columns as { order?: string[] }).order ?? []).slice(0, 2)).toEqual(['result', 'time']);
+    await waitFor(() => expect(readLocalPref('usage_events_columns')).toMatchObject({ provider: 240, client: 180 }));
+    expect((readLocalPref('usage_events_columns') as Record<string, unknown>).hidden).toBeUndefined();
+    expect(((readLocalPref('usage_events_columns') as { order?: string[] }).order ?? []).slice(0, 2)).toEqual(['result', 'time']);
 
     // Reset order restores canonical order while keeping custom widths.
     fireEvent.click(within(reopenedPopover).getByTestId('request-columns-reset-order'));
-    await waitFor(() => expect(writes()).toHaveLength(5));
-    expect(api.state.preferences.usage_events_columns).toEqual({ provider: 240, client: 180 });
+    await waitFor(() => expect(readLocalPref('usage_events_columns')).toEqual({ provider: 240, client: 180 }));
 
     // Hide one column, then reset widths: hidden choice survives width reset.
     fireEvent.click(within(reopenedPopover).getByRole('checkbox', { name: 'Client' }));
-    await waitFor(() => expect(writes()).toHaveLength(6));
     fireEvent.click(within(reopenedPopover).getByTestId('request-columns-reset-widths'));
-    await waitFor(() => expect(writes()).toHaveLength(7));
-    expect(api.state.preferences.usage_events_columns).toEqual({ hidden: ['client'] });
+    await waitFor(() => expect(readLocalPref('usage_events_columns')).toEqual({ hidden: ['client'] }));
+    expect(writes()).toHaveLength(0);
   });
 
   it('prevents hiding the last remaining visible column', async () => {
-    api.state.preferences.usage_events_columns = {
+    writeLocalPref('usage_events_columns', {
       hidden: ['time', 'result', 'provider', 'mode', 'tps', 'latency', 'tokens', 'cost', 'cache', 'key', 'client'],
-    };
+    });
     mount(<RequestColumnsHarness />);
     const trigger = screen.getByTestId('request-columns-trigger') as HTMLButtonElement;
-    await waitFor(() => expect(trigger.disabled).toBe(false));
     fireEvent.click(trigger);
     const popover = await screen.findByTestId('request-columns-popover');
     const modelCheckbox = within(popover).getByRole('checkbox', { name: 'Model' });
@@ -501,7 +415,6 @@ describe('request column visibility and ordering preferences', () => {
 
     mount(<RequestColumnsHarness />);
     const trigger = screen.getByTestId('request-columns-trigger') as HTMLButtonElement;
-    await waitFor(() => expect(trigger.disabled).toBe(false));
 
     // At 1240px, Client, Key, and Cache are auto-folded while still checked by the user.
     await emitWidth(1240);
@@ -517,9 +430,9 @@ describe('request column visibility and ordering preferences', () => {
     fireEvent.click(within(popover).getByRole('checkbox', { name: 'Cost' }));
     await waitFor(() => expect(within(popover).queryByTestId('request-column-folded-client')).toBeNull());
     await waitFor(() => {
-      expect(writes()).toHaveLength(3);
-      expect(api.state.preferences.usage_events_columns).toEqual({ hidden: ['latency', 'tokens', 'cost'] });
+      expect(readLocalPref('usage_events_columns')).toEqual({ hidden: ['latency', 'tokens', 'cost'] });
     });
+    expect(writes()).toHaveLength(0);
 
     // Entering stacked-card width hides the table-columns trigger without altering saved choices.
     await emitWidth(800);
@@ -527,8 +440,8 @@ describe('request column visibility and ordering preferences', () => {
     await emitWidth(1500);
     const restoredTrigger = await screen.findByTestId('request-columns-trigger');
     expect(restoredTrigger.textContent).toContain('9/12');
-    expect(writes()).toHaveLength(3);
-    expect(api.state.preferences.usage_events_columns).toEqual({ hidden: ['latency', 'tokens', 'cost'] });
+    expect(writes()).toHaveLength(0);
+    expect(readLocalPref('usage_events_columns')).toEqual({ hidden: ['latency', 'tokens', 'cost'] });
   });
 
   it('puts each grip on the edge facing the model and stops widening where the row has no room left', async () => {
@@ -540,8 +453,6 @@ describe('request column visibility and ordering preferences', () => {
       disconnect() {}
     });
     mount(<RequestColumnsHarness />);
-    const trigger = screen.getByTestId('request-columns-trigger') as HTMLButtonElement;
-    await waitFor(() => expect(trigger.disabled).toBe(false));
     const stream = screen.getByTestId('request-stream');
     await act(async () => {
       observe?.([{ target: stream, contentRect: { width: 1600 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
@@ -562,12 +473,12 @@ describe('request column visibility and ordering preferences', () => {
     for (let press = 0; press < 12; press += 1) fireEvent.keyDown(grip('provider')!, { key: 'ArrowRight' });
     fireEvent.keyDown(grip('tps')!, { key: 'ArrowRight' });
     // A 1600px list sits 46px above the grid floor, so the provider stops 46px wider and nothing folds.
-    await waitFor(() => expect(api.state.preferences.usage_events_columns).toEqual({ provider: 214, tps: 88 }));
+    await waitFor(() => expect(readLocalPref('usage_events_columns')).toEqual({ provider: 214, tps: 88 }));
     expect(stream.getAttribute('data-hidden-columns')).toBe('');
 
     // On a 2200px wide list (+120px provider bonus), a saturated saved width (450px -> rendered 480px)
     // announces its rendered value and shrinks immediately on the first ArrowLeft without a dead zone.
-    api.state.preferences.usage_events_columns = { provider: 450 };
+    writeLocalPref('usage_events_columns', { provider: 450 });
     await act(async () => {
       observe?.([{ target: stream, contentRect: { width: 2200 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
     });
@@ -575,22 +486,20 @@ describe('request column visibility and ordering preferences', () => {
     expect(grip('provider')!.getAttribute('aria-valuemax')).toBe('480');
   });
 
-  it('keeps local toggles usable after a failed read without writing and rolls back refused writes', async () => {
-    const unread = { provider: 260, hidden: ['mode'] };
-    api.state.preferences.usage_events_columns = unread;
+  it('keeps local column toggles independent of server preference outages and unrelated writes', async () => {
     const read = api.hold('GET', '/preferences');
     const failedReadView = mount(<><RequestColumnsHarness /><UnrelatedThemeWriter /></>);
     const trigger = screen.getByTestId('request-columns-trigger') as HTMLButtonElement;
-    expect(trigger.disabled).toBe(true);
+    // Local column preferences are immediately usable without blocking on `/preferences`.
+    expect(trigger.disabled).toBe(false);
     await act(async () => { read.release(json({ error: 'read_unavailable' }, 503)); });
-    await waitFor(() => expect(trigger.disabled).toBe(false));
     fireEvent.click(trigger);
     const popover = await screen.findByTestId('request-columns-popover');
     fireEvent.click(within(popover).getByRole('checkbox', { name: 'Client' }));
     expect(screen.getByTestId('request-stream').getAttribute('data-hidden-columns')).toBe('client');
     expect(writes()).toHaveLength(0);
 
-    // An unrelated optimistic preference write must not flip `loaded` true or discard session-local edits.
+    // An unrelated server preference write does not disturb local column edits.
     fireEvent.click(screen.getByRole('button', { name: 'Set dark theme' }));
     await waitFor(() => expect(writes().filter((req) => req.key === 'omc_theme')).toHaveLength(1));
     expect(screen.getByTestId('request-stream').getAttribute('data-hidden-columns')).toBe('client');
@@ -599,21 +508,7 @@ describe('request column visibility and ordering preferences', () => {
     fireEvent.click(within(reopenedPopover).getByRole('checkbox', { name: 'Key' }));
     expect(screen.getByTestId('request-stream').getAttribute('data-hidden-columns')).toBe('key client');
     expect(writes().filter((req) => req.key === 'usage_events_columns')).toHaveLength(0);
-    expect(api.state.preferences.usage_events_columns).toEqual(unread);
     failedReadView.unmount();
-
-    // Fresh mount with readable preferences + refused PUT rolls back UI cleanly.
-    api.state.preferences.usage_events_columns = { provider: 260 };
-    mount(<RequestColumnsHarness />);
-    const liveTrigger = screen.getByTestId('request-columns-trigger') as HTMLButtonElement;
-    await waitFor(() => expect(liveTrigger.disabled).toBe(false));
-    refuseWrites();
-    fireEvent.click(liveTrigger);
-    const livePopover = await screen.findByTestId('request-columns-popover');
-    fireEvent.click(within(livePopover).getByRole('checkbox', { name: 'Client' }));
-    await screen.findByText('write_busy');
-    await waitFor(() => expect(screen.getByTestId('request-stream').getAttribute('data-hidden-columns')).toBe(''));
-    expect(within(livePopover).getByRole('checkbox', { name: 'Client' }).getAttribute('aria-checked')).toBe('true');
   });
 
   it('glides surviving columns and fades newly revealed columns in one move while honoring reduced motion', async () => {
@@ -659,7 +554,7 @@ describe('request column visibility and ordering preferences', () => {
 
       // Hiding Timestamp removes it immediately and glides Result & Provider left by 112px.
       fireEvent.click(timeCheckbox);
-      await waitFor(() => expect(writes()).toHaveLength(1));
+      await waitFor(() => expect(readLocalPref('usage_events_columns')).toEqual({ hidden: ['time'] }));
       expect(timeAnimate).not.toHaveBeenCalled();
       expect(resultAnimate).toHaveBeenCalledWith(
         [{ transform: 'translateX(112px)' }, { transform: 'translateX(0)' }],
@@ -672,7 +567,7 @@ describe('request column visibility and ordering preferences', () => {
 
       // Re-showing Timestamp cancels prior animations, fades Timestamp in, and glides others right.
       fireEvent.click(timeCheckbox);
-      await waitFor(() => expect(writes()).toHaveLength(2));
+      await waitFor(() => expect(readLocalPref('usage_events_columns')).toEqual({}));
       expect(cancelSpy).toHaveBeenCalled();
       expect(timeAnimate).toHaveBeenCalledWith(
         [{ opacity: 0 }, { opacity: 1 }],
@@ -689,7 +584,7 @@ describe('request column visibility and ordering preferences', () => {
       providerAnimate.mockClear();
       setReducedMotionPreference('on');
       fireEvent.click(timeCheckbox);
-      await waitFor(() => expect(writes()).toHaveLength(3));
+      await waitFor(() => expect(readLocalPref('usage_events_columns')).toEqual({ hidden: ['time'] }));
       expect(timeAnimate).not.toHaveBeenCalled();
       expect(resultAnimate).not.toHaveBeenCalled();
       expect(providerAnimate).not.toHaveBeenCalled();
@@ -704,20 +599,20 @@ describe('request column visibility and ordering preferences', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: 'Sort connections' }) as HTMLButtonElement).disabled).toBe(false));
     expect(readView()).toEqual({ sort: 'custom', ids: ['openai-compat-0', 'openai-compat-1', 'openai-compat-2'] });
     fireEvent.click(screen.getByRole('button', { name: 'Sort connections' }));
-    await waitFor(() => expect(api.state.preferences.provider_list_view).toEqual({ sort: 'priority-desc' }));
+    await waitFor(() => expect(readLocalPref('provider_list_view')).toEqual({ sort: 'priority-desc' }));
     expect(readView()).toEqual({ sort: 'priority-desc', ids: ['openai-compat-2', 'openai-compat-0', 'openai-compat-1'] });
     first.unmount();
     mount(<ApiConnectionView />);
     await waitFor(() => expect(readView().sort).toBe('priority-desc'));
     // The drop is placed in the order on screen, which then becomes the stored custom order.
     fireEvent.click(screen.getByRole('button', { name: 'Move connection' }));
-    await waitFor(() => expect(api.state.preferences.provider_list_view).toEqual({ sort: 'custom' }));
+    await waitFor(() => expect(readLocalPref('provider_list_view')).toEqual({ sort: 'custom' }));
     expect(api.state.preferences.provider_order).toEqual({ 'openai-compat-1': '0', 'openai-compat-2': '1', 'openai-compat-0': '2' });
     expect(readView()).toEqual({ sort: 'custom', ids: ['openai-compat-1', 'openai-compat-2', 'openai-compat-0'] });
   });
 
   it('keeps the priority sort when a drag under it cannot store the order', async () => {
-    api.state.preferences.provider_list_view = { sort: 'priority-desc' };
+    writeLocalPref('provider_list_view', { sort: 'priority-desc' });
     mount(<ApiConnectionView />);
     await waitFor(() => expect((screen.getByRole('button', { name: 'Move connection' }) as HTMLButtonElement).disabled).toBe(false));
     api.on('PUT', /^\/preferences\/provider_order$/, () => json({ error: 'write_busy' }, 503));
@@ -729,7 +624,7 @@ describe('request column visibility and ordering preferences', () => {
 
   it('draws a drop under the priority sort where it landed while the order is still saving', async () => {
     api.state.preferences.provider_order = { 'openai-compat-0': '0', 'openai-compat-1': '1', 'openai-compat-2': '2' };
-    api.state.preferences.provider_list_view = { sort: 'priority-desc' };
+    writeLocalPref('provider_list_view', { sort: 'priority-desc' });
     const rows = [
       { id: 'openai-compat-0', name: 'First', priority: 5 },
       { id: 'openai-compat-1', name: 'Second', priority: 5 },
@@ -750,12 +645,12 @@ describe('request column visibility and ordering preferences', () => {
     // The stored ranks already put Second ahead of First; the drop keeps First below Low regardless.
     expect(readView()).toEqual(['openai-compat-1', 'openai-compat-2', 'openai-compat-0']);
     await act(async () => { rankWrite.release(); });
-    await waitFor(() => expect(api.state.preferences.provider_list_view).toEqual({ sort: 'custom' }));
+    await waitFor(() => expect(readLocalPref('provider_list_view')).toEqual({ sort: 'custom' }));
     expect(readView()).toEqual(['openai-compat-1', 'openai-compat-2', 'openai-compat-0']);
   });
 
   it('keeps a sort the operator chose while a drag under the priority sort was still saving', async () => {
-    api.state.preferences.provider_list_view = { sort: 'priority-desc' };
+    writeLocalPref('provider_list_view', { sort: 'priority-desc' });
     function ChoosingView() {
       const order = useApiConnectionOrder(API_CONNECTION_ROWS);
       return <>
@@ -772,11 +667,11 @@ describe('request column visibility and ordering preferences', () => {
     await rankWrite.arrived;
     fireEvent.click(screen.getByRole('button', { name: 'Choose custom' }));
     fireEvent.click(screen.getByRole('button', { name: 'Choose priority' }));
-    await waitFor(() => expect(writes().filter((write) => write.key === 'provider_list_view')).toHaveLength(2));
+    await waitFor(() => expect(readLocalPref('provider_list_view')).toEqual({ sort: 'priority-desc' }));
     await act(async () => { rankWrite.release(); });
     await waitFor(() => expect(writes().some((write) => write.key === 'provider_order')).toBe(true));
-    expect(writes().filter((write) => write.key === 'provider_list_view')).toHaveLength(2);
-    expect(api.state.preferences.provider_list_view).toEqual({ sort: 'priority-desc' });
+    expect(writes().filter((write) => write.key === 'provider_list_view')).toHaveLength(0);
+    expect(readLocalPref('provider_list_view')).toEqual({ sort: 'priority-desc' });
     expect(readView()).toBe('priority-desc');
   });
 });

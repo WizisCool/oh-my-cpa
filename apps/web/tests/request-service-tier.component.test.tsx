@@ -681,9 +681,10 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
       ]);
       fireEvent.click(screen.getByRole('option', { name: `${limit} / page` }));
       await waitFor(() => expect(pagination().textContent).toContain('Page 1, 2 records'));
-      await waitFor(() => expect(api.preferenceWrites()).toContainEqual(expect.objectContaining({
-        key: 'usage_events_view', value: expect.objectContaining({ limit }),
-      })));
+      await waitFor(() => expect(JSON.parse(window.localStorage.getItem('omc:pref:usage_events_view')!)).toEqual(
+        expect.objectContaining({ limit }),
+      ));
+      expect(api.preferenceWrites().filter(write => write.key === 'usage_events_view')).toHaveLength(0);
       expect(api.requests.filter(request => request.path === '/usage/events').at(-1)?.query.get('limit')).toBe(String(limit));
       expect(api.requests.filter(request => request.path === '/usage/events').at(-1)?.query.has('cursor')).toBe(false);
     }

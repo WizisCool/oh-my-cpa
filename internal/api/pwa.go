@@ -1,11 +1,14 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/web"
 )
@@ -40,12 +43,18 @@ const (
 // 404 until the console is built, the same way web.IndexHTML falls back to its
 // placeholder for a binary without one; only an invalid sub-path is impossible here,
 // because "dist" is the compile-time constant the build writes into.
-func consoleRootFiles() fs.FS {
+var embeddedConsoleRoot = mustEmbeddedConsoleRoot()
+
+func mustEmbeddedConsoleRoot() fs.FS {
 	root, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
 		panic(fmt.Sprintf("embed the built console at dist: %v", err))
 	}
 	return root
+}
+
+func consoleRootFiles() fs.FS {
+	return embeddedConsoleRoot
 }
 
 func (h *Handler) manifest(writer http.ResponseWriter, request *http.Request) {
@@ -62,6 +71,13 @@ func (h *Handler) appIcon(writer http.ResponseWriter, request *http.Request) {
 	h.serveConsoleFile(writer, request, name, iconMediaType(name))
 }
 
+var pwaETagCache sync.Map
+
+func computeStrongBytesETag(data []byte) string {
+	sum := sha256.Sum256(data)
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
+}
+
 func (h *Handler) serveConsoleFile(writer http.ResponseWriter, request *http.Request, name, mediaType string) {
 	if request.Method != http.MethodGet && request.Method != http.MethodHead {
 		h.methodNotAllowed(writer, request)
@@ -72,7 +88,23 @@ func (h *Handler) serveConsoleFile(writer http.ResponseWriter, request *http.Req
 		h.notFound(writer, request)
 		return
 	}
+	var etag string
+	if h.consoleRoot == embeddedConsoleRoot {
+		if cached, ok := pwaETagCache.Load(name); ok {
+			etag = cached.(string)
+		} else {
+			etag = computeStrongBytesETag(data)
+			pwaETagCache.Store(name, etag)
+		}
+	} else {
+		etag = computeStrongBytesETag(data)
+	}
 	writer.Header().Set("Cache-Control", "no-cache")
+	writer.Header().Set("ETag", etag)
+	if ifNoneMatchMatches(request.Header, etag) {
+		writer.WriteHeader(http.StatusNotModified)
+		return
+	}
 	writer.Header().Set("Content-Type", mediaType)
 	writer.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	if request.Method == http.MethodHead {

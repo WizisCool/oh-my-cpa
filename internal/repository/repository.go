@@ -30,6 +30,7 @@ type Repository struct {
 	pricingSchemaCacheMu    sync.Mutex
 	analyticsRev            atomic.Uint64
 	analyticsMetaRev        atomic.Uint64
+	prefRev                 atomic.Uint64
 	rankingBinding          atomic.Pointer[RankingBinding]
 	rankingBindingMu        sync.Mutex
 	rankingBindingGen       uint64
@@ -72,8 +73,26 @@ func (r *Repository) bumpAnalyticsMetaRevision() {
 	r.analyticsMetaRev.Add(1)
 }
 
+// PreferenceRevision returns a monotonically increasing process-local revision
+// bumped after every committed write to ui_preferences.
+func (r *Repository) PreferenceRevision() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.prefRev.Load()
+}
+
+func (r *Repository) bumpPreferenceRevision() {
+	if r == nil {
+		return
+	}
+	r.prefRev.Add(1)
+}
+
 func New(db *DB) *Repository {
-	return &Repository{db: db, timezone: timezone.New(timezone.ServerLocation()), cache: newUsageReadCache()}
+	repo := &Repository{db: db, timezone: timezone.New(timezone.ServerLocation()), cache: newUsageReadCache()}
+	repo.prefRev.Store(1)
+	return repo
 }
 
 func (r *Repository) SQL() *sql.DB {

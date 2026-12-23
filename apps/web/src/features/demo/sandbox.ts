@@ -2244,13 +2244,37 @@ export async function interceptDemoRequest(
 
     // Preferences
     if (pathname === '/preferences') {
-      const res = await fetchBaseline(pathWithQuery, options);
+      const res = await fetchBaseline('/preferences', options);
       if (!res.ok) return res;
       const base = await readBaselineJson<{ preferences?: Record<string, unknown>; time_zone?: { server_timezone: string } }>('preferences', res);
+      const merged = { ...(base.preferences ?? {}), ...state.preferences };
+      const rawExclude = parsedUrl.searchParams.get('exclude');
+      if (rawExclude) {
+        for (const key of rawExclude.split(',').map((item) => item.trim()).filter(Boolean)) {
+          delete merged[key];
+        }
+      }
       return jsonResponse({
         ...base,
-        preferences: { ...(base.preferences ?? {}), ...state.preferences },
+        preferences: merged,
       });
+    }
+    const prefGetMatch = /^\/preferences\/([^/]+)$/.exec(pathname);
+    if (prefGetMatch) {
+      const key = decodeURIComponent(prefGetMatch[1]);
+      if (Object.prototype.hasOwnProperty.call(state.preferences, key)) {
+        return jsonResponse({ key, found: true, value: state.preferences[key] });
+      }
+      let base = baselineCache.has('preferences')
+        ? (structuredClone(baselineCache.get('preferences')) as { preferences?: Record<string, unknown> })
+        : null;
+      if (!base) {
+        const res = await fetchBaseline('/preferences', { method: 'GET' });
+        if (!res.ok) return res;
+        base = await readBaselineJson<{ preferences?: Record<string, unknown> }>('preferences', res);
+      }
+      const hasBase = Boolean(base.preferences && Object.prototype.hasOwnProperty.call(base.preferences, key));
+      return jsonResponse(hasBase ? { key, found: true, value: base.preferences![key] } : { key, found: false });
     }
 
     // API Keys

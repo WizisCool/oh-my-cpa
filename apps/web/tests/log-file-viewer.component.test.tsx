@@ -406,7 +406,8 @@ describe('LogList', () => {
 
 it('remembers service log wrapping and levels independently of the gateway and the search', async () => {
   const gateway = { levels: ['warn'], wrapLines: true };
-  const api = installOmcApi({ preferences: { log_filters: gateway } });
+  window.localStorage.setItem('omc:pref:log_filters', JSON.stringify(gateway));
+  const api = installOmcApi();
   api.on('GET', '/management/service-logs', () => ({
     capturing: true,
     records: [{ seq: 1, logged_at_ms: 1000, level: 'error', message: 'Failed request' }],
@@ -418,10 +419,11 @@ it('remembers service log wrapping and levels independently of the gateway and t
   expect(wrap().getAttribute('aria-pressed')).toBe('false');
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'private search' } });
   fireEvent.click(wrap());
-  await waitFor(() => expect(api.state.preferences.service_log_filters).toMatchObject({ wrapLines: true }));
+  await waitFor(() => expect(JSON.parse(window.localStorage.getItem('omc:pref:service_log_filters')!)).toMatchObject({ wrapLines: true }));
   fireEvent.click(level());
-  await waitFor(() => expect(api.state.preferences.service_log_filters).toEqual({ levels: ['error'], wrapLines: true }));
-  expect(api.state.preferences.log_filters).toEqual(gateway);
+  await waitFor(() => expect(JSON.parse(window.localStorage.getItem('omc:pref:service_log_filters')!)).toEqual({ levels: ['error'], wrapLines: true }));
+  expect(JSON.parse(window.localStorage.getItem('omc:pref:log_filters')!)).toEqual(gateway);
+  expect(api.preferenceWrites()).toHaveLength(0);
   unmount();
   renderWithOmc(<ServiceLogPanel />);
   await screen.findByText('Failed request');

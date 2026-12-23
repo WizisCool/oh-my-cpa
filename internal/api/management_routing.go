@@ -386,7 +386,9 @@ func (h *Handler) readRoutingBoardProjected(ctx context.Context, client *managem
 // @Produce json
 // @Security CookieAuth
 // @Param fresh query bool false "Bypass projected state cache and read routing board directly from CPA"
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} routingBoardDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
 // @Router /v1/management/routing [get]
@@ -411,7 +413,12 @@ func (h *Handler) getRouting(writer http.ResponseWriter, request *http.Request) 
 		writeCPAFacadeError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, projectRoutingBoard(board))
+	dto := projectRoutingBoard(board)
+	if len(board.Partial) > 0 {
+		writeJSON(writer, http.StatusOK, dto)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "management-routing", dto)
 }
 
 // managementRoutingBodyLimit bounds one routing rearrangement plan.
@@ -858,7 +865,9 @@ func intWeight(weight *int64) *int {
 // @Tags Routing
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} routingModelsDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
 // @Router /v1/management/routing/models [get]
@@ -887,7 +896,11 @@ func (h *Handler) getRoutingModels(writer http.ResponseWriter, request *http.Req
 		writeCPAFacadeError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, result)
+	if len(result.Unknown) > 0 {
+		writeJSON(writer, http.StatusOK, result)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "management-routing-models", result)
 }
 
 func (h *Handler) computeRoutingModels(ctx context.Context, client *management.Client) (routingModelsDTO, error) {

@@ -48,6 +48,7 @@ import {
 import { useTimeZone } from '../../utils/TimeZoneProvider';
 import { collectPluginPages, PLUGIN_PAGE_ROUTE_PREFIX } from '../../../features/plugins/components/pluginPages';
 import { clearMirroredCPAMCCredential } from '../../../features/plugins/components/pluginHostCredential';
+import { clearPersistedQueryCache } from '../../api/queryPersistence';
 import { buildNavGroups } from './navigation';
 import {
   DEFAULT_FOLDED_NAV,
@@ -62,7 +63,7 @@ import {
   type NavEntry,
   type NavGroup,
 } from '../../types/sidebarNav';
-import { usePreference } from '../../hooks/usePreference';
+import { useLocalPreference } from '../../hooks/useLocalPreference';
 import { useNavLayout } from '../../hooks/useNavLayout';
 import { usePendingUpdates } from '../../hooks/useUpdateNotice';
 import { Tooltip } from './Tooltip';
@@ -335,13 +336,12 @@ export const AppLayout: React.FC = () => {
   const routeContext = React.useContext(UNSAFE_RouteContext);
   const queryClient = useQueryClient();
   const timeZone = useTimeZone();
-  const sidebarPreference = usePreference('omc_sidebar_collapsed', false, parseSidebarCollapsed);
+  const sidebarPreference = useLocalPreference('omc_sidebar_collapsed', false, parseSidebarCollapsed);
   const isCollapsed = sidebarPreference.value;
   const setIsCollapsed = (next: boolean) => {
-    // A toggle derived from the fallback must not overwrite a stored choice still being read.
     if (sidebarPreference.loaded) void sidebarPreference.set(next);
   };
-  const siderWidthPreference = usePreference<number>(SIDER_WIDTH_PREFERENCE, SIDER_WIDTH.default, parseSiderWidth);
+  const siderWidthPreference = useLocalPreference<number>(SIDER_WIDTH_PREFERENCE, SIDER_WIDTH.default, parseSiderWidth);
   const siderRef = React.useRef<HTMLElement>(null);
   const [searchSlot, setSearchSlot] = React.useState<HTMLElement | null>(null);
   const [searchResultsSlot, setSearchResultsSlot] = React.useState<HTMLElement | null>(null);
@@ -594,7 +594,7 @@ export const AppLayout: React.FC = () => {
 
   const logoutMutation = useMutation({
     mutationFn: api.logout,
-    onSuccess: () => {
+    onSuccess: async () => {
       isLoggingOutRef.current = true;
       if (scrollSaveTimerRef.current !== null) {
         window.clearTimeout(scrollSaveTimerRef.current);
@@ -603,6 +603,7 @@ export const AppLayout: React.FC = () => {
       pendingBootScrollRef.current = null;
       clearMirroredCPAMCCredential();
       clearReloadRecoveryState();
+      await clearPersistedQueryCache();
       window.location.reload();
     },
     onError: (err: Error) => toast.error(t('shell.logout_failed', { msg: err.message })),
@@ -738,7 +739,7 @@ export const AppLayout: React.FC = () => {
   // Which groups are folded is the operator's, per account. Arriving on a page in a folded group -
   // by a link, the address bar or the collapsed rail's flyout - opens that group once so the rail
   // shows where they are; folding it again afterwards holds until they go somewhere else.
-  const foldPreference = usePreference<readonly string[]>(NAV_FOLDED_PREFERENCE, DEFAULT_FOLDED_NAV, parseFoldedNavGroups);
+  const foldPreference = useLocalPreference<readonly string[]>(NAV_FOLDED_PREFERENCE, DEFAULT_FOLDED_NAV, parseFoldedNavGroups);
   const foldedGroups = foldPreference.value;
   const setFoldedGroups = foldPreference.set;
   const foldedSet = React.useMemo(() => new Set(foldedGroups), [foldedGroups]);

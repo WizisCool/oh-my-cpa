@@ -173,8 +173,42 @@ func TestInstallableAppSurfaceServesEveryMountPath(t *testing.T) {
 			if cache := response.Header.Get("Cache-Control"); cache != "no-cache" {
 				t.Fatalf("manifest cache-control = %q, want no-cache", cache)
 			}
+			manifestETag := response.Header.Get("ETag")
+			if manifestETag == "" {
+				t.Fatal("manifest response missing ETag for conditional revalidation")
+			}
 			if readErr != nil || !bytes.Equal(body, manifestBytes) {
 				t.Fatalf("served manifest is not the committed document (read %d of %d bytes, err %v)", len(body), len(manifestBytes), readErr)
+			}
+
+			revalidateReq, err := http.NewRequest(http.MethodGet, server.URL+manifestURL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			revalidateReq.Header.Set("If-None-Match", manifestETag)
+			revalidateResp, err := http.DefaultClient.Do(revalidateReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			revalidateBody, _ := io.ReadAll(revalidateResp.Body)
+			revalidateResp.Body.Close()
+			if revalidateResp.StatusCode != http.StatusNotModified || len(revalidateBody) != 0 {
+				t.Fatalf("manifest 304 check = %d len=%d, want 304 empty body", revalidateResp.StatusCode, len(revalidateBody))
+			}
+
+			// Quoted ETag containing commas and `*` must never be split into a wildcard match.
+			quotedCommaReq, err := http.NewRequest(http.MethodGet, server.URL+manifestURL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			quotedCommaReq.Header.Set("If-None-Match", `"a,*,b"`)
+			quotedCommaResp, err := http.DefaultClient.Do(quotedCommaReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			quotedCommaResp.Body.Close()
+			if quotedCommaResp.StatusCode != http.StatusOK {
+				t.Fatalf("manifest quoted-comma If-None-Match = %d, want 200", quotedCommaResp.StatusCode)
 			}
 
 			head, err := http.Head(server.URL + manifestURL)

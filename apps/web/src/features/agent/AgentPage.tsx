@@ -31,7 +31,7 @@ import { ThreadPlaceholder } from '../../shared/components/workspace/ThreadPlace
 import { useConversationExport } from '../../shared/components/workspace/useConversationExport';
 import workspace from '../../shared/components/workspace/Workspace.module.css';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
-import { usePreference } from '../../shared/hooks/usePreference';
+import { useLocalPreference } from '../../shared/hooks/useLocalPreference';
 import { useVisibleViewport } from '../../shared/hooks/useVisibleViewport';
 import { useI18n } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n/catalog';
@@ -174,7 +174,7 @@ export function AgentPage() {
   const [endpoint, setEndpoint] = React.useState<InferenceEndpoint>(DEFAULT_INFERENCE_ENDPOINT);
   const [localError, setLocalError] = React.useState('');
   const [rejection, setRejection] = React.useState<{ code: string; text: string }>();
-  const targetPref = usePreference<AgentTarget>(AGENT_TARGET_PREFERENCE, DEFAULT_AGENT_TARGET, parseAgentTarget);
+  const targetPref = useLocalPreference<AgentTarget>(AGENT_TARGET_PREFERENCE, DEFAULT_AGENT_TARGET, parseAgentTarget);
   const { isExporting, exportSnapshot } = useConversationExport('agent');
   const [isExportMenuOpen, setIsExportMenuOpen] = React.useState(false);
 

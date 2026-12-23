@@ -110,7 +110,9 @@ type ClientAPIKeyDeleteResponseDTO struct {
 // @Produce json
 // @Security CookieAuth
 // @Param include_keys query boolean false "Include raw key strings (audited fail-closed; refused in demo)"
+// @Param If-None-Match header string false "ETag from a previous response (applies when include_keys is false)"
 // @Success 200 {object} ClientAPIKeyListResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 500 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
@@ -172,11 +174,18 @@ func (h *Handler) listClientAPIKeys(writer http.ResponseWriter, request *http.Re
 	}
 
 	setStateVersionHeader(writer, version)
-	writeJSON(writer, http.StatusOK, ClientAPIKeyListResponseDTO{
+	responseDTO := ClientAPIKeyListResponseDTO{
 		Keys:    items,
 		Total:   len(items),
 		Version: version,
-	})
+	}
+	// Revealed plaintext caller keys and degraded alias-lookup fallbacks remain strictly
+	// no-store; healthy masked key lists support private ETag revalidation.
+	if includeKeys || aliasErr != nil {
+		writeJSON(writer, http.StatusOK, responseDTO)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "management-api-keys", responseDTO)
 }
 
 // managementClientKeyBodyLimit exceeds the 8192-byte key limit to cover JSON

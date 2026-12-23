@@ -364,7 +364,9 @@ func (h *Handler) refreshModelSquareProvenanceLocked(ctx context.Context) error 
 // @Tags ModelSquare
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} modelSquareDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 409 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
@@ -376,7 +378,12 @@ func (h *Handler) listModelSquare(writer http.ResponseWriter, request *http.Requ
 		writeModelSquareError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, projectModelSquareDTO(directory))
+	dto := projectModelSquareDTO(directory)
+	if len(directory.Partial) > 0 {
+		writeJSON(writer, http.StatusOK, dto)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "model-square", dto)
 }
 
 func writeModelSquareError(writer http.ResponseWriter, err error) {

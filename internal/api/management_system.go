@@ -545,7 +545,9 @@ func gatewayProviderCount(ctx context.Context, client *management.Client) *int {
 // @Tags System
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} SystemRepositoryDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Router /v1/management/system/repository [get]
 func (h *Handler) getSystemRepository(writer http.ResponseWriter, request *http.Request) {
@@ -556,7 +558,7 @@ func (h *Handler) getSystemRepository(writer http.ResponseWriter, request *http.
 			dto.StargazersCount = &count
 		}
 	}
-	writeJSON(writer, http.StatusOK, dto)
+	h.writePrivateCachedJSON(writer, request, "system-repository", dto)
 }
 
 // SystemUpdatesDTO contains the observations used by the shell's update indicators.
@@ -578,17 +580,27 @@ type SystemUpdatesDTO struct {
 // @Tags System
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} SystemUpdatesDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Router /v1/management/system/updates [get]
 func (h *Handler) getSystemUpdates(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 	ctx := request.Context()
-	writeJSON(writer, http.StatusOK, SystemUpdatesDTO{
+	omcDTO, omcOK := h.productVersionDTOWithStatus(ctx, release.ProductOMC, h.omcVersion())
+	cpaVersion, cpaObsOK := h.observedCPAVersionWithStatus(ctx)
+	cpaDTO, cpaOK := h.productVersionDTOWithStatus(ctx, release.ProductCPA, cpaVersion)
+	dto := SystemUpdatesDTO{
 		PluginUpdateAvailable: h.pluginIdentities.hasPendingUpdates(),
-		OMCVersion:            h.productVersionDTO(ctx, release.ProductOMC, h.omcVersion()),
-		CPAVersion:            h.productVersionDTO(ctx, release.ProductCPA, h.observedCPAVersion(ctx)),
-	})
+		OMCVersion:            omcDTO,
+		CPAVersion:            cpaDTO,
+	}
+	if !omcOK || !cpaOK || !cpaObsOK {
+		writeJSON(writer, http.StatusOK, dto)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "system-updates", dto)
 }
 
 // getSystemReleases serves one product's merged change log.
@@ -599,7 +611,9 @@ func (h *Handler) getSystemUpdates(writer http.ResponseWriter, request *http.Req
 // @Produce json
 // @Security CookieAuth
 // @Param product query string false "Product identifier" Enums(omc, cpa)
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} SystemReleasesDTO
+// @Success 304 "Not Modified"
 // @Failure 400 {object} ErrorResponseDTO
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 500 {object} ErrorResponseDTO
@@ -657,7 +671,7 @@ func (h *Handler) getSystemReleases(writer http.ResponseWriter, request *http.Re
 			BodyAvailable: entry.BodyAvailable,
 		})
 	}
-	writeJSON(writer, http.StatusOK, dto)
+	h.writePrivateCachedJSON(writer, request, "system-releases", dto)
 }
 
 // postSystemCheckUpdates reads the feed when `release.CheckFloor` allows it and answers with
@@ -870,7 +884,39 @@ func (h *Handler) omcVersion() string {
 // internet-dependent version lookup, so a deployment that could not reach GitHub
 // could not say which gateway version it was running.
 func (h *Handler) observedCPAVersion(ctx context.Context) string {
+	version, _ := h.observedCPAVersionWithStatus(ctx)
+	return version
+}
+
+// observedCPAVersionWithStatus returns ok=false when reading the instance, client,
+// or credential snapshot fails, distinguishing an upstream failure from an ordinary
+// response that simply omits the version header.
+func (h *Handler) observedCPAVersionWithStatus(ctx context.Context) (string, bool) {
 	if h.repo == nil {
+		return "unknown", false
+	}
+	instance, err := h.repo.GetInstance(ctx, defaultInstanceID())
+	if err != nil {
+		return "unknown", false
+	}
+	client, err := h.clientForInstance(ctx, instance)
+	if err != nil {
+		return "unknown", false
+	}
+	// The version is reported on this endpoint's response headers, and reading it here
+	// shares the coalesced credential-list snapshot used by concurrent reads.
+	snap, err := h.readCachedAuthFilesSnapshot(ctx, client)
+	if err != nil {
+		return "unknown", false
+	}
+	return safeVersionHeader(snap.meta.Header), true
+}
+
+// peekObservedCPAVersion reads the gateway version strictly from an already-warm
+// auth-files read cache without issuing any upstream CPA network request, suitable
+// for non-blocking HTML bootstrap assembly.
+func (h *Handler) peekObservedCPAVersion(ctx context.Context) string {
+	if h == nil || h.repo == nil || h.readCaches == nil {
 		return "unknown"
 	}
 	instance, err := h.repo.GetInstance(ctx, defaultInstanceID())
@@ -878,20 +924,26 @@ func (h *Handler) observedCPAVersion(ctx context.Context) string {
 		return "unknown"
 	}
 	client, err := h.clientForInstance(ctx, instance)
-	if err != nil {
+	if err != nil || client == nil {
 		return "unknown"
 	}
-	// The version is reported on this endpoint's response headers, and reading it here
-	// shares the coalesced credential-list snapshot used by concurrent reads.
-	snap, err := h.readCachedAuthFilesSnapshot(ctx, client)
-	if err != nil {
-		return "unknown"
+	key := h.readCacheStateKey(h.readCaches.authFilesGen.Load(), client.AuthFilesCacheGen()) + "|" + client.CacheScope()
+	if snap, ok := h.readCaches.authFiles.Peek(key); ok {
+		return safeVersionHeader(snap.meta.Header)
 	}
-	return safeVersionHeader(snap.meta.Header)
+	return "unknown"
 }
 
 // productVersionDTO assembles one product's card.
 func (h *Handler) productVersionDTO(ctx context.Context, product, runningVersion string) SystemProductVersionDTO {
+	dto, _ := h.productVersionDTOWithStatus(ctx, product, runningVersion)
+	return dto
+}
+
+// productVersionDTOWithStatus assembles one product's card and returns ok=false
+// only when reading release status from local storage fails (an ordinary stored
+// failed-check outcome still returns ok=true so healthy reads stay cacheable).
+func (h *Handler) productVersionDTOWithStatus(ctx context.Context, product, runningVersion string) (SystemProductVersionDTO, bool) {
 	dto := SystemProductVersionDTO{
 		Product:        product,
 		RunningVersion: runningVersion,
@@ -901,11 +953,11 @@ func (h *Handler) productVersionDTO(ctx context.Context, product, runningVersion
 		RangeComplete:  true,
 	}
 	if h.release == nil {
-		return dto
+		return dto, true
 	}
 	status, err := h.release.Status(ctx, product, runningVersion)
 	if err != nil {
-		return dto
+		return dto, false
 	}
 	dto.LatestVersion = status.LatestVersion
 	dto.State = status.Comparison.State
@@ -919,7 +971,7 @@ func (h *Handler) productVersionDTO(ctx context.Context, product, runningVersion
 	dto.MergeCount = status.MergeCount
 	dto.RangeComplete = status.RangeComplete
 	dto.NotesAvailable = status.NotesAvailable
-	return dto
+	return dto, true
 }
 
 func (h *Handler) releaseProduct(product string) (release.Product, bool) {

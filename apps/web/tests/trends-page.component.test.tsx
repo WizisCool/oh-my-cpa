@@ -541,7 +541,7 @@ describe('trends page', () => {
   });
 
   it('resets bucket=hour to auto when the active range exceeds 14 days', async () => {
-    api.state.preferences.insights_range = { preset: '30d' };
+    window.localStorage.setItem('omc:pref:insights_range', JSON.stringify({ preset: '30d' }));
     mount('/trends?bucket=hour');
     await screen.findByTestId('trends-perf-chart', {}, { timeout: 5000 });
     await waitFor(() => expect(new URLSearchParams(lastSearch).has('bucket')).toBe(false));
