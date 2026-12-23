@@ -269,6 +269,7 @@ test('sidebar nav', () => {
   assert.ok(Object.isFrozen(DEFAULT_FOLDED_NAV));
   assert.deepEqual(parseFoldedNavGroups([]), [], 'an empty document unfolds every group');
   assert.deepEqual(parseFoldedNavGroups(['records', 'records', 7, '']), ['records'], 'repeats and non-keys are dropped');
+  assert.deepEqual(parseFoldedNavGroups(['operate', 'plugins']), ['plugins'], 'the group without a caption cannot stay folded');
   assert.equal(parseFoldedNavGroups('records'), undefined, 'a string is not a fold set');
   assert.deepEqual(setNavGroupFolded(['plugins'], 'records', true), ['plugins', 'records'], 'the fold set is kept sorted');
   assert.deepEqual(setNavGroupFolded(['plugins', 'records'], 'plugins', false), ['records']);

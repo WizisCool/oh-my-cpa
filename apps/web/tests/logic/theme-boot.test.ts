@@ -1558,8 +1558,6 @@ test('a label beside a glyph trims its half-leading so the word centres on the c
   assert.match(indexCss, /\.status-label\s*\{[^}]*align-items:\s*center;/);
   assert.match(indexCss, /\.status-label-text\s*\{[^}]*text-box:\s*trim-both\s+cap\s+alphabetic;/);
   assert.match(indexCss, /\.count\s*\{[^}]*text-box:\s*trim-both\s+cap\s+alphabetic;/);
-  assert.match(indexCss, /\.app-breadcrumb-group\s*\{[^}]*text-box:\s*trim-both\s+cap\s+alphabetic;/);
-  assert.match(indexCss, /\.app-breadcrumb-current\s*\{[^}]*text-box:\s*trim-both\s+cap\s+alphabetic;/);
 
   // Trimming ends the box at the baseline, so clipped labels recover symmetric descender room;
   // guarded by `@supports` so browsers without `text-box` never bloat untrimmed line boxes.
@@ -1568,7 +1566,6 @@ test('a label beside a glyph trims its half-leading so the word centres on the c
   assert.match(supportsClipped, /\.glyph-label\.truncate/);
   assert.match(supportsClipped, /\.status-label-text/);
   assert.match(supportsClipped, /\.selection-bar-note/);
-  assert.match(supportsClipped, /\.app-breadcrumb-current/);
   assert.match(supportsClipped, /padding-block:\s*[\d.]+em;/);
   // Symmetric, so the room for a descender or an accent never moves the word off the middle.
   assert.doesNotMatch(supportsClipped, /padding-(?:top|bottom|block-start|block-end)/);
@@ -2252,7 +2249,7 @@ test('every page stands on the page frame while shell top-bar chrome stays ancho
   assert.match(headerFrame, /width:\s*100%;/);
   assert.doesNotMatch(headerFrame, /max-width:/);
   assert.match(headerFrame, /padding-inline:[^;]*var\(--page-gutter\)/);
-  assert.match(indexCss.match(/(?:^|\n)\.app-breadcrumb\s*\{([^}]*)\}/)?.[1] ?? '', /font-size:\s*var\(--text-body\);/);
+  assert.match(indexCss.match(/(?:^|\n)\.app-header-title\s*\{([^}]*)\}/)?.[1] ?? '', /font-size:\s*var\(--text-body\);/);
   for (const shell of ['shared/components/common/AppLayout.tsx', 'shared/components/common/ShellLoading.tsx']) {
     assert.match(readSource(shell), /className="app-header[^"]*">\s*<div className="app-header-frame">/, shell);
   }

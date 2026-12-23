@@ -386,12 +386,19 @@ export const NAV_FOLDED_PREFERENCE = 'omc_nav_folded';
 export const DEFAULT_FOLDED_NAV: readonly string[] = Object.freeze([]);
 
 /**
+ * The everyday pages open the rail straight under the search, without a caption. The caption is
+ * what folds a group, so this one is always open.
+ */
+export const UNCAPTIONED_NAV_GROUP = 'operate';
+
+/**
  * parseFoldedNavGroups validates a stored folded set: JSON the browser wrote, so anything that is
- * not a bounded group key is dropped and a repeated key is kept once.
+ * not a bounded group key is dropped and a repeated key is kept once. A fold stored for the
+ * uncaptioned group, from when it had a caption, is dropped too: nothing on the rail could open it.
  */
 export function parseFoldedNavGroups(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
-  return [...new Set(raw.filter(isNavKey))];
+  return [...new Set(raw.filter(isNavKey))].filter((key) => key !== UNCAPTIONED_NAV_GROUP);
 }
 
 /** The folded set after folding or opening one group. The result is sorted for stability. */

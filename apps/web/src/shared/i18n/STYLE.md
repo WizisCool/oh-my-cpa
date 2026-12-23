@@ -68,7 +68,7 @@ does and what a control changes; it does not congratulate, apologise, or explain
 ## Names of things
 
 A surface is named once and keeps that name: the same word for the page title, the menu entry, the
-breadcrumb, the empty state, and every cross-reference (`操练场正在处理…`, `open Request Records`).
+top bar, the empty state, and every cross-reference (`操练场正在处理…`, `open Request Records`).
 Name what the operator sees rather than how the code stores it (`统计窗口：{n} 分钟` for the
 dashboard's whole range, `SIWC 绑定` rather than `SIWC 分区`, `协议类型` / `Protocol` rather than
 `协议驱动` / `Driver / protocol`). `GLOSSARY.md` is where the name for a concept is decided; this
@@ -82,7 +82,7 @@ file is only about how a sentence around it is written.
   / `Pengurusan OAuth`, `Audit Trail` / `Jejak Audit`, `Plugin Store` / `Kedai Pemalam`). Minor
   connectors (`and`, `of`, `in`, `for`, `dan`, `di`, `ke`, `yang`) stay lowercase unless first;
   acronyms and brand names (`API`, `OAuth`, `OMC`, `CPA`, `GitHub`) keep their canonical casing.
-- **Sidebar, breadcrumb, and page heading must agree.** Never write Title Case in the sidebar and
+- **Sidebar, top bar, and page heading must agree.** Never write Title Case in the sidebar and
   sentence case in the page heading (or vice versa). When a page has its own `*.title` key instead
   of reusing `nav.*`, it must match the corresponding `nav.*` casing and wording.
 - **Cross-references keep the page's canonical name.** Buttons, hints, and empty states that refer

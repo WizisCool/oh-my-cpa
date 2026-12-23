@@ -1,12 +1,14 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { DeferredMount } from '../../shared/components/common/DeferredMount';
 import { HeaderAction } from '../../shared/components/common/HeaderAction';
 import { Kbd } from '../../shared/components/common/Kbd';
+import { Tooltip } from '../../shared/components/common/Tooltip';
 import { SearchOutlined } from '../../shared/components/icons';
-import { useIsNarrowViewport } from '../../shared/hooks/useIsNarrowViewport';
 import { useT } from '../../shared/i18n';
 import { hasOpenOverlay, useShortcut } from '../../shared/keyboard/shortcuts';
 import { useRecordKeys } from '../../shared/keyboard/useRecordKeys';
+import { cn } from '../../shared/lib/utils';
 import { suppressChunkReload } from '../../shared/utils/chunkRecovery';
 import { createRouteLoader } from '../../shared/utils/routeLoader';
 import type { CommandPaletteProps } from './CommandPalette';
@@ -25,14 +27,22 @@ function focusPageSearch(): boolean {
   return true;
 }
 
+interface CommandLauncherProps extends Omit<CommandPaletteProps, 'isOpen' | 'onClose'> {
+  /** The place at the head of the sidebar the field is drawn in; without one the launcher is an icon where it stands. */
+  railSlot?: HTMLElement | null;
+  /** The rail holding the field is folded down to its icons. */
+  isRailCollapsed?: boolean;
+}
+
 /**
- * The command palette's place in the top bar, and the shell's keys: Command or Control K for the
+ * The command palette's place in the shell - a field at the head of the sidebar, or an icon in the
+ * top bar once the sidebar has become a sheet - and the shell's keys: Command or Control K for the
  * palette, `/` for the search of the page on screen, J and K for its records. The palette itself is
- * fetched when it is first wanted.
+ * fetched when it is first wanted. Only the field moves into the sidebar: the launcher stays mounted
+ * in the top bar, so a palette open while the window is resized stays open.
  */
-export function CommandLauncher(props: Omit<CommandPaletteProps, 'isOpen' | 'onClose'>) {
+export function CommandLauncher({ railSlot = null, isRailCollapsed = false, ...props }: CommandLauncherProps) {
   const t = useT();
-  const isNarrow = useIsNarrowViewport();
   const [isOpen, setIsOpen] = React.useState(false);
   // Asked for, and still so once its chunk has arrived.
   const isWanted = React.useRef(false);
@@ -64,14 +74,24 @@ export function CommandLauncher(props: Omit<CommandPaletteProps, 'isOpen' | 'onC
 
   return (
     <>
-      {isNarrow ? (
+      {railSlot === null ? (
         <HeaderAction label={t('command.title')} icon={<SearchOutlined />} onPointerDown={() => void warm()} onClick={open} data-testid="command-open" />
-      ) : (
-        <button type="button" className={styles.trigger} aria-label={t('command.title')} aria-keyshortcuts="Meta+K Control+K" onPointerEnter={() => void warm()} onFocus={() => void warm()} onClick={open} data-testid="command-open">
-          <SearchOutlined aria-hidden="true" />
-          <span className={`${styles['trigger-label']} glyph-label is-clipped`}>{t('command.trigger')}</span>
-          <Kbd keys="mod+k" />
-        </button>
+      ) : createPortal(
+        <Tooltip
+          placement="right"
+          title={isRailCollapsed ? <span className="tip-shortcut">{t('command.title')}<Kbd keys="mod+k" /></span> : undefined}
+        >
+          <button type="button" className={cn(styles.trigger, isRailCollapsed && styles['trigger-collapsed'])} aria-label={t('command.title')} aria-keyshortcuts="Meta+K Control+K" onPointerEnter={() => void warm()} onFocus={() => void warm()} onClick={open} data-testid="command-open">
+            <SearchOutlined className={styles['trigger-icon']} aria-hidden="true" />
+            {!isRailCollapsed && (
+              <>
+                <span className={`${styles['trigger-label']} glyph-label is-clipped`}>{t('common.search')}</span>
+                <Kbd keys="mod+k" />
+              </>
+            )}
+          </button>
+        </Tooltip>,
+        railSlot,
       )}
       <DeferredMount isActive={isOpen}>
         <CommandPalette {...props} isOpen={isOpen} onClose={close} />

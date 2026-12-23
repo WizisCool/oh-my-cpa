@@ -70,14 +70,15 @@
   .code { display: none; }
 }
 
-/* The way in from the top bar: a field at rest, since what it opens is one. */
+/* The way in from the head of the rail: a field at rest, since what it opens is one, and sunk where
+   the current page's tile is lifted, so the two never read as the same mark. It spans the entries'
+   own box, and its glyph stands on the axis of the wordmark and the group captions. */
 .trigger {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
-  width: 232px;
+  gap: 10px;
+  width: 100%;
   height: 32px;
-  margin-inline-end: 4px;
   padding: 0 7px 0 10px;
   border: 0;
   border-radius: var(--radius-md);
@@ -91,4 +92,6 @@
 }
 .trigger:hover { background: var(--thread-field-hover); color: var(--fg-2); }
 .trigger:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+.trigger-icon { flex: none; font-size: var(--text-title); }
+.trigger-collapsed { justify-content: center; padding: 0; }
 .trigger-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }

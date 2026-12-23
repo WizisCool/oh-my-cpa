@@ -114,7 +114,6 @@ export default {
   "common.record_next": "下一條",
   "common.record_position": "第 {n} 條，共 {total} 條",
   "command.title": "搜尋與指令",
-  "command.trigger": "搜尋或跳轉…",
   "command.placeholder": "搜尋頁面、模型、設定項、憑證和接入",
   "command.pages": "頁面",
   "command.models": "模型",

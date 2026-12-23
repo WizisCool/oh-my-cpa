@@ -114,7 +114,6 @@ export default {
   "common.record_next": "Seterusnya",
   "common.record_position": "{n} daripada {total}",
   "command.title": "Carian dan arahan",
-  "command.trigger": "Cari atau lompat ke…",
   "command.placeholder": "Cari halaman, model, tetapan, kelayakan dan sambungan",
   "command.pages": "Halaman",
   "command.models": "Model",

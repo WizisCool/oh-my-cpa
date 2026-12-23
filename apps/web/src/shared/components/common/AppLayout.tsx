@@ -7,7 +7,6 @@ import {
   DownOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
-  RightOutlined,
 } from '../icons';
 import {
   UNSAFE_DataRouterStateContext,
@@ -60,6 +59,7 @@ import {
   SIDER_COLLAPSED_WIDTH,
   SIDER_WIDTH,
   SIDER_WIDTH_PREFERENCE,
+  UNCAPTIONED_NAV_GROUP,
   type NavEntry,
   type NavGroup,
 } from '../../types/sidebarNav';
@@ -344,6 +344,7 @@ export const AppLayout: React.FC = () => {
   };
   const siderWidthPreference = usePreference<number>(SIDER_WIDTH_PREFERENCE, SIDER_WIDTH.default, parseSiderWidth);
   const siderRef = React.useRef<HTMLElement>(null);
+  const [searchSlot, setSearchSlot] = React.useState<HTMLElement | null>(null);
   const [isMobile, setIsMobile] = React.useState(isNarrowViewport);
   const [isMobileNavOpen, setIsMobileNavOpen] = React.useState(false);
 
@@ -624,19 +625,21 @@ export const AppLayout: React.FC = () => {
   const navEntries = React.useMemo(() => navGroups.flatMap((group) => group.items), [navGroups]);
   // The rail draws the entries the operator has not hidden, in the order they arranged them.
   // Everything else on this shell reads the full model, so a page reached by a URL - or by a link
-  // into it - still names itself in the breadcrumb, the document title and the group it belongs to.
+  // into it - still names itself in the document title and the group it belongs to.
   const { visibleGroups: visibleNavGroups } = useNavLayout(navGroups);
 
   const currentEntry = navEntries
     .filter((entry) => location.pathname === entry.key || location.pathname.startsWith(`${entry.key}/`))
     .sort((a, b) => b.key.length - a.key.length)[0];
   const selectedKey = currentEntry?.key ?? '/dashboard';
-  const currentGroup = navGroups.find((group) => group.items.some((entry) => entry.key === selectedKey));
   const currentLabel = currentEntry ? navEntryLabel(currentEntry, t) : t('common.management');
   useDocumentTitle(currentLabel);
   const { products: pendingProducts, hasPluginUpdate } = usePendingUpdates();
   const hasSystemUpdate = pendingProducts.length > 0;
   const isCollapsedRail = !isMobile && isCollapsed;
+  // A page is named once: by its own heading, or by the top bar where it has none. Under 900px the
+  // rail is away and a heading scrolls off, so there the bar always says where the reader is.
+  const isNamedInTopBar = isMobile || consoleRouteRegistry.resolve(location.pathname)?.isTitledByShell === true;
   const pendingUpdateRoutes = React.useMemo(() => {
     const routes = new Set<string>();
     if (hasSystemUpdate) routes.add('/system');
@@ -889,6 +892,13 @@ export const AppLayout: React.FC = () => {
   });
 
   const renderGroup = (group: NavGroup) => {
+    if (group.key === UNCAPTIONED_NAV_GROUP) {
+      return (
+        <div key={group.key} className="app-menu-group app-menu-group-list" role="group" aria-label={t(group.labelKey)}>
+          {group.items.map(renderNavItem)}
+        </div>
+      );
+    }
     const isFolded = foldedSet.has(group.key);
     const isFlagged = isFolded && flaggedGroups.has(group.key);
     return (
@@ -1025,6 +1035,7 @@ export const AppLayout: React.FC = () => {
               <BrandArtwork shape="mark" height={20} />
             </button>
           ) : brand}
+          <div ref={setSearchSlot} className="app-sider-search" />
           {menu}
         </aside>
       )}
@@ -1055,25 +1066,19 @@ export const AppLayout: React.FC = () => {
                   <Button variant="ghost" icon={isCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={() => setIsCollapsed(!isCollapsed)} disabled={!sidebarPreference.loaded} aria-label={t(isCollapsed ? 'header.expand_sidebar' : 'header.collapse_sidebar')} />
                 </Tooltip>
               )}
-              <nav aria-label="Breadcrumb" className="app-breadcrumb">
-                <ol className="app-breadcrumb-list">
-                  {currentGroup && (
-                    <>
-                      <li className="app-breadcrumb-group">{t(currentGroup.labelKey)}</li>
-                      <li className="app-breadcrumb-sep" aria-hidden="true"><RightOutlined /></li>
-                    </>
-                  )}
-                  <li className="app-breadcrumb-item" aria-current="page">
-                    <span className="app-breadcrumb-current" data-tip={currentLabel} data-tip-overflow="">{currentLabel}</span>
-                  </li>
-                </ol>
-              </nav>
+              {isNamedInTopBar && (
+                <span className="app-header-title glyph-label is-clipped" data-tip={currentLabel} data-tip-overflow="">{currentLabel}</span>
+              )}
             </div>
             <HeaderNav
               launcher={(
+                // Keyed, as the phone's row puts it in another place among its neighbours.
                 <CommandLauncher
+                  key="launcher"
                   navGroups={navGroups}
                   isGatewayReady={isCpaManageable}
+                  railSlot={searchSlot}
+                  isRailCollapsed={isCollapsedRail}
                   onNavigate={runNavigate}
                   onRefresh={refreshAll}
                   onToggleSidebar={isMobile ? undefined : runToggleSidebar}
