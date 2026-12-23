@@ -3,7 +3,7 @@
   align-items: center;
   gap: 12px;
   height: 52px;
-  padding: 0 18px;
+  padding: 0 14px 0 18px;
   border-bottom: var(--hairline) solid var(--float-rule);
 }
 .field-icon { flex: none; color: var(--muted); font-size: var(--text-title); }
@@ -51,7 +51,7 @@
 .label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .detail { flex: none; color: var(--muted); font-size: var(--text-caption); white-space: nowrap; }
 .code {
-  flex: 0 1 auto;
+  flex: 0 2 auto;
   min-width: 0;
   margin-inline-start: auto;
   overflow: hidden;
@@ -70,15 +70,197 @@
   .code { display: none; }
 }
 
-/* The way in from the top bar: a field at rest, since what it opens is one. */
-.trigger {
-  display: inline-flex;
+/* The sidebar's inline search field: a live sunken well (`--shadow-well`) where the current page's
+   tile is lifted, so the two never read as the same mark. Typing searches every page, model,
+   credential, connection, action and setting right inside the sidebar column without opening a
+   modal or overhanging into the content panel; the trailing `⌘K` / `Ctrl K` cap opens the
+   centred 640px command palette directly. */
+.rail-field {
+  display: flex;
   align-items: center;
   gap: 8px;
-  width: 232px;
+  width: 100%;
   height: 32px;
-  margin-inline-end: 4px;
-  padding: 0 7px 0 10px;
+  padding: 0 6px 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--thread-field);
+  box-shadow: var(--shadow-well);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-body);
+  cursor: text;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+.rail-field:hover:not(:focus-within) {
+  background: var(--thread-field-hover);
+  box-shadow: var(--shadow-field-hover);
+  color: var(--fg-2);
+}
+.rail-field:focus-within {
+  background: var(--thread-field);
+  box-shadow: var(--shadow-field-focus);
+  color: var(--fg);
+}
+.rail-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-body);
+}
+.rail-input::placeholder { color: var(--muted); }
+
+/* Clickable shortcut cap on the trailing edge of the sidebar field for one-click palette access. */
+.palette-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
+}
+.palette-btn:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg); }
+.palette-btn:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+
+.clear-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.clear-btn:hover { background: var(--hover-inset); color: var(--fg); }
+
+/* In-sidebar unified search results: strictly contained within the rail's own scroll viewport,
+   echoing the sidebar's quiet group captions while giving entities with YAML paths or providers a
+   clean two-line layout so titles stay readable at 200-320px rail widths. */
+.rail-results { display: flex; flex-direction: column; }
+.rail-group + .rail-group { margin-top: 8px; }
+.rail-caption {
+  padding: 4px 10px 3px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--leading-normal);
+  user-select: none;
+}
+.rail-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--text-body);
+  text-align: start;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.rail-option-rich {
+  align-items: flex-start;
+  padding: 6px 10px;
+}
+.rail-option-rich .icon { margin-top: 2px; }
+.rail-option[data-active] {
+  background: var(--selected-inset);
+  color: var(--fg);
+}
+.rail-option[data-active] .icon { color: var(--fg); }
+.rail-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.rail-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  line-height: var(--leading-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-meta {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-meta-code { font-family: var(--font-mono); }
+.rail-empty {
+  margin: 0;
+  padding: 20px 10px;
+  color: var(--muted);
+  font-size: var(--text-body);
+  text-align: center;
+}
+.rail-sep {
+  height: var(--hairline);
+  margin: 8px 10px 6px;
+  background: var(--border-soft);
+}
+.rail-expand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-caption);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.rail-expand:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg); }
+.rail-expand:hover .icon { color: var(--fg); }
+
+/* Collapsed rail search button: keeps the sunken well material as the folded form of the rail field. */
+.trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 32px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-md);
   background: var(--thread-field);
@@ -87,8 +269,12 @@
   font: inherit;
   font-size: var(--text-body);
   cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
 }
-.trigger:hover { background: var(--thread-field-hover); color: var(--fg-2); }
+.trigger:hover { background: var(--thread-field-hover); box-shadow: var(--shadow-field-hover); color: var(--fg-2); }
 .trigger:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
-.trigger-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.trigger-icon { flex: none; font-size: var(--text-title); }
+.trigger-collapsed { justify-content: center; padding: 0; }

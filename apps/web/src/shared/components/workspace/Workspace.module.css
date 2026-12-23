@@ -7,21 +7,30 @@
 /* ── frame ─────────────────────────────────────────────────────────────────── */
 
 .workspace {
-  /* The reading column: long enough for a code block, short enough that a line of prose is read
-     without the eye losing its place. */
-  --workspace-column: 760px;
-  /* The width the transcript's scrollbar gutter takes (the console's scrollbars are 8px). What
-     sits under the transcript reserves the same, so the composer's edges meet the answers'. */
-  --workspace-gutter: 8px;
-  --workspace-inline-sign: 1;
   height: 100%;
   min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg);
+  font-size: var(--text-body);
+  /* The pane a `.lane` measures itself against. */
+  container-type: inline-size;
 }
 
-.workspace:dir(rtl) { --workspace-inline-sign: -1; }
+/* The one column a conversation stands on. The session bar, the operator's messages, the run
+   ledger, an approval, a drawn answer, a code block and the composer all end on its two edges; a
+   part that is wider or narrower than its neighbours reads as a mistake, however good its reason.
+   It is the console's form measure inside the page gutter, so it lines up with OMC Settings and
+   grows with the large optical tier.
+
+   Its width is asked of the pane (`cqi`) and never of the parent, because a parent that scrolls is
+   narrower by a scrollbar whose width no stylesheet knows. Scrollers here reserve that gutter on
+   both edges, so the column's centre is the pane's wherever it is used. */
+.lane {
+  box-sizing: border-box;
+  width: min(var(--page-form-max), 100cqi - var(--page-gutter) * 2);
+  margin-inline: auto;
+}
 
 .head {
   display: flex;
@@ -29,7 +38,7 @@
   gap: 16px;
   flex-shrink: 0;
   min-height: 64px;
-  padding: 12px 24px;
+  padding: 12px var(--page-gutter);
   border-bottom: 1px solid var(--border);
   box-sizing: border-box;
 }
@@ -64,10 +73,14 @@
 
 .main {
   flex: 1;
-  min-width: 0;
+  /* The conversation is the page's subject, so on a small laptop the panel beside it gives way
+     first, down to its own least width. */
+  min-width: min(480px, 100% - 301px);
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* What a panel beside the conversation leaves of the workspace. */
+  container-type: inline-size;
 }
 
 .notices {
@@ -75,12 +88,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 100%;
-  max-width: calc(var(--workspace-column) + 48px);
-  margin: 0 auto;
-  padding: 16px 24px 0;
-  box-sizing: border-box;
-  transform: translateX(calc(var(--workspace-gutter) / -2 * var(--workspace-inline-sign)));
+  padding-top: 16px;
 }
 
 .notices:empty {
@@ -116,7 +124,7 @@
 }
 
 .aside {
-  flex-shrink: 0;
+  min-width: 300px;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -130,6 +138,8 @@
 /* ── transcript ────────────────────────────────────────────────────────────── */
 
 .conversation {
+  /* Set from TS when the composer grows a tray, so "back to latest" clears it. */
+  --latest-offset: 0px;
   position: relative;
   flex: 1;
   min-height: 0;
@@ -160,22 +170,19 @@
      swipe drag the whole conversation off the screen on a touch device. */
   overflow-x: hidden;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: stable both-edges;
 }
 
-/* The reading column. The scroll box stays full width so its scrollbar sits at the edge of the
-   pane, and the messages centre inside it. */
+/* The messages. The scroll box stays as wide as the pane, so its scrollbar sits at the pane's edge
+   and the lane centres inside it. */
 .transcript-column {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  width: 100%;
-  /* A page that draws wide content sets `--thread-column`; the reading measure stays the
-     fallback, so the Playground's column is unchanged. */
-  max-width: calc(var(--thread-column, var(--workspace-column)) + 48px);
-  margin: 0 auto;
-  padding: 24px 24px 16px;
-  box-sizing: border-box;
+  padding-block: 24px 16px;
+  /* Content that grows above the viewport - a fold opening, reasoning folding, an image loading -
+     keeps the reader's place. */
+  overflow-anchor: auto;
 }
 
 .transcript-column:empty {
@@ -188,36 +195,17 @@
   gap: 6px;
   width: 100%;
   min-width: 0;
-  /* A message is read in the reading lane; one that carries a drawn interface takes the
-     page's wider lane, which is why the lane is a variable and not the message's own width. */
-  max-width: var(--thread-reading-width, none);
-  /* Anchored to the lane's start rather than centred inside it: a heading, its paragraph and a
-     wide interface that follows them then share one left edge, which is what makes an answer read
-     as one document instead of two columns stacked on each other. */
-  margin-inline: 0;
   font-size: var(--text-body);
   line-height: var(--leading-relaxed);
 }
 
-.message[data-wide] {
-  max-width: none;
-}
-
-/* The answer a form was submitted with: it is the operator's own message, so it takes the same
-   right edge theirs do rather than the reading measure of the answer around it. It is not a
-   message of its own - the turn it belongs to is the one still running - so it carries no
-   `data-role`, which every selector that counts what the operator sent would otherwise see. */
+/* What the operator said reads from the right. The answer a form was submitted with is theirs too,
+   but it is not a message of its own - the turn it belongs to is the one still running - so it
+   carries no `data-role`, which every selector that counts what the operator sent would otherwise
+   see. */
+.message[data-role='user'],
 .is-answer {
-  max-width: none;
   align-items: flex-end;
-  margin-inline-start: auto;
-}
-
-.message[data-role='user'] {
-  align-items: flex-end;
-  /* The operator's message is the one part of a conversation that reads from the right, so it
-     takes the column's right edge - the same edge a generated interface and the composer end on. */
-  margin-inline-start: auto;
 }
 
 .user-bubble {
@@ -232,7 +220,7 @@
   border: 0;
   position: absolute;
   left: 50%;
-  bottom: 12px;
+  bottom: calc(12px + var(--latest-offset));
   z-index: 3;
   display: inline-flex;
   align-items: center;
@@ -397,6 +385,24 @@
   color: var(--fg-2);
 }
 
+.reasoning-label {
+  min-width: 0;
+}
+
+/* A step on a run ledger's rail: the row spans the rail's width and holds the control height. */
+.reasoning[data-variant='row'] .reasoning-toggle {
+  width: 100%;
+  min-height: 32px;
+}
+
+.reasoning[data-variant='row'] .reasoning-label {
+  flex: 1;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .reasoning-mark {
   display: inline-flex;
   align-items: center;
@@ -435,11 +441,11 @@
   display: flow-root;
 }
 
-.is-thinking .reasoning-body {
+.reasoning-body[data-live-height] {
   max-height: 168px;
 }
 
-.is-thinking .reasoning-body[data-following][data-hidden-history] {
+.reasoning-body[data-live-height][data-following][data-hidden-history] {
   mask-image: linear-gradient(to bottom, transparent, currentColor 32px);
 }
 
@@ -466,6 +472,13 @@
 
 .markdown > :global(*:last-child) {
   margin-bottom: 0;
+}
+
+/* A line of prose is shorter than the lane: past about sixty ideographs the eye loses its way back
+   to the next line. It starts on the lane's edge, and the blocks between paragraphs - tables, code,
+   a drawn page - run to the other one. */
+.markdown > :global(:is(p, ul, ol, blockquote)) {
+  max-width: 60em;
 }
 
 .markdown :global(h1),
@@ -585,11 +598,7 @@
   align-items: center;
   justify-content: center;
   gap: 16px;
-  width: 100%;
-  max-width: calc(var(--workspace-column) + 48px);
-  margin: 0 auto;
-  padding: 32px 24px;
-  box-sizing: border-box;
+  padding-block: 32px;
   overflow-y: auto;
   text-align: center;
 }
@@ -607,54 +616,12 @@
   line-height: var(--leading-relaxed);
 }
 
-.suggestions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  width: 100%;
-  max-width: 640px;
-  margin-top: 8px;
-}
-
-.suggestion {
-  border: 0;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-height: 56px;
-  padding: 10px 12px;
-  box-shadow: var(--shadow-edge);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--fg-2);
-  font: inherit;
-  font-size: var(--text-body);
-  line-height: var(--leading-normal);
-  text-align: start;
-  cursor: pointer;
-  transition: box-shadow var(--motion-fast), color var(--motion-fast);
-}
-
-.suggestion :global(.omc-icon) {
-  margin-top: 3px;
-  color: var(--muted);
-}
-
-.suggestion:hover {
-  box-shadow: var(--shadow-raised);
-  color: var(--fg);
-}
 
 /* ── composer ──────────────────────────────────────────────────────────────── */
 
 .composer {
   flex-shrink: 0;
-  width: 100%;
-  max-width: calc(var(--workspace-column) + 48px);
-  margin: 0 auto;
-  padding: 8px 24px 16px;
-  box-sizing: border-box;
-  transform: translateX(calc(var(--workspace-gutter) / -2 * var(--workspace-inline-sign)));
+  padding-block: 8px 16px;
 }
 
 /* The `/` and `@` lists open upward from the frame's top edge, over the conversation: the box
@@ -761,9 +728,49 @@
   box-shadow: var(--shadow-raised);
 }
 
-/* Focus is a firmer ring on the raised step, not a coloured one and not a float. */
+/* Focus is the field focus every input in the console takes, never a hand-mixed ring. */
 .composer-frame:focus-within {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 20%, transparent), var(--raised-drop);
+  box-shadow: var(--shadow-field-focus);
+}
+
+/* A drag carrying files anywhere over the pane marks the box it will land in: a dashed outline (a
+   sanctioned stroke for a drop target) on the frame's own corner, and one line under it. */
+.composer[data-drop-target] .composer-frame {
+  outline: 1px dashed var(--accent);
+  outline-offset: 3px;
+}
+
+.drop-caption {
+  margin: 8px 0 0;
+  color: var(--accent);
+  font-size: var(--text-caption);
+  text-align: center;
+}
+
+/* Quotes and hints above the input are wash rows inset 6px from the frame, so their corners stay
+   concentric with it (xl - 6 = lg). A page's own strip loses any ruled edge it drew before. */
+.composer-strips {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 6px 0;
+}
+
+.composer-strips:empty {
+  display: none;
+}
+
+.composer-frame .composer-strips > * {
+  border-bottom: 0;
+  border-radius: var(--radius-lg);
+  background: var(--thread-field);
+}
+
+/* A tooltip that names an action and its key. */
+.tip-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .composer-body {
@@ -1051,20 +1058,22 @@
   color: var(--danger);
 }
 
+/* The note stays centred under the box whether or not a readout stands at the end of its line. */
 .composer-under {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
   margin-top: 8px;
-  padding: 0 4px;
 }
 
 .composer-under .context-readout {
-  margin-inline-start: auto;
+  grid-column: 3;
+  justify-self: end;
+  padding-inline-start: 12px;
 }
 
 .composer-note {
+  grid-column: 2;
   min-width: 0;
   margin: 0;
   color: var(--meta);
@@ -1375,6 +1384,41 @@
   font-size: var(--text-caption);
 }
 
+.picker-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.picker-group + .picker-group {
+  margin-top: 4px;
+}
+
+.picker-group-label {
+  padding: 6px 8px 2px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+
+/* The name over what the catalogue knows about it. */
+.picker-option-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.picker-option-secondary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .picker-option-check {
   flex-shrink: 0;
   width: 14px;
@@ -1584,17 +1628,19 @@
 }
 
 /* On a narrow foot the model's name gives way first: it is the long one, and it is read in full
-   in its list, while the endpoint's short name is the whole of what its chip says. */
-.is-phone .target-chip:global([data-slot='button']) {
-  flex-shrink: 1;
-  min-width: 72px;
-  max-width: 170px;
-}
+   in its list, while the endpoint's short name is the whole of what its chip says. The pane is
+   what is narrow, on a phone or beside an open panel. */
+@container (max-width: 640px) {
+  .composer .target-chip:global([data-slot='button']) {
+    flex-shrink: 1;
+    min-width: 72px;
+    max-width: 170px;
+  }
 
-.is-phone .composer-foot-start {
-  flex: 1 0 auto;
+  .composer .composer-foot-start {
+    flex: 1 0 auto;
+  }
 }
-
 
 .is-phone .composer-under {
   margin-top: 4px;
@@ -1608,10 +1654,6 @@
 /* ── narrow & touch ────────────────────────────────────────────────────────── */
 
 @media (hover: none) {
-  .workspace {
-    --workspace-gutter: 0px;
-  }
-
   .latest:hover {
     color: var(--fg-2);
     box-shadow: var(--shadow-edge);
@@ -1622,29 +1664,19 @@
   .head {
     flex-wrap: wrap;
     gap: 10px 12px;
-    padding: 12px 16px;
   }
 
   .title {
     flex: 1;
   }
 
-  .notices,
-  .composer {
-    padding-inline: 12px;
-  }
-
   .transcript-column {
-    padding: 16px 12px 12px;
-  }
-
-  .suggestions {
-    grid-template-columns: minmax(0, 1fr);
+    padding-block: 16px 12px;
   }
 }
 
 @media (max-width: 640px) {
-  .head { gap: 8px 12px; min-height: 0; padding: 8px 12px; }
+  .head { gap: 8px 12px; min-height: 0; padding-block: 8px; }
   /* The phone's top bar names the page one line above, as it does for every other page, so the
      title stays in the outline and the head keeps only its actions. */
   .head { position: relative; justify-content: flex-end; }

@@ -193,7 +193,54 @@ export function retriedTurn(turn: Turn, id: string, now: number): Turn {
     eventBytes: 0,
     isTruncated: false,
     hasOmittedHistory: turn.hasOmittedHistory,
+    ...(turn.rerunOf ? { rerunOf: turn.rerunOf } : {}),
   };
+}
+
+/** Who a re-run asks instead: a call point, and the key it is reached through. */
+export interface RerunTarget {
+  fingerprint: string;
+  model: string;
+  /** How the key is named in the transcript. */
+  keyLabel: string;
+}
+
+/**
+ * The same question asked of another model, appended after the turn it repeats so both answers
+ * stay in view with their own measurements.
+ *
+ * It replays the turn's request snapshot - history, parameters, images, endpoint - with only the
+ * key and the model replaced. A `model` in the custom body would outrank the new choice and make
+ * the comparison a repeat, so it is dropped. Every member of a re-run family names the first
+ * turn it repeats (`rerunOf`), which is how the inspector finds siblings to compare and how the
+ * next message's history keeps only one answer to the question.
+ */
+export function rerunTurn(turn: Turn, target: RerunTarget, id: string, now: number): Turn {
+  const { model: _model, ...customBody } = turn.request.custom_body ?? {};
+  const request: ChatRequest = {
+    ...turn.request,
+    client_key_fingerprint: target.fingerprint,
+    model: target.model,
+    ...(turn.request.custom_body ? { custom_body: customBody } : {}),
+  };
+  if (turn.request.custom_body && Object.keys(customBody).length === 0) delete request.custom_body;
+  return {
+    ...retriedTurn(turn, id, now),
+    request,
+    keyLabel: target.keyLabel,
+    rerunOf: turn.rerunOf ?? turn.id,
+  };
+}
+
+/** The family a turn belongs to: the turn every re-run of it names. */
+export function rerunFamily(turn: Pick<Turn, 'id' | 'rerunOf'>): string {
+  return turn.rerunOf ?? turn.id;
+}
+
+/** The other settled answers to the same question as `turn`, oldest first. */
+export function rerunSiblings(turns: readonly Turn[], turn: Turn): Turn[] {
+  const family = rerunFamily(turn);
+  return turns.filter(item => item.id !== turn.id && rerunFamily(item) === family && item.status !== 'running');
 }
 
 /**
@@ -204,7 +251,9 @@ export function retriedTurn(turn: Turn, id: string, now: number): Turn {
 export function editedTurn(turn: Turn, text: string, id: string, now: number): Turn {
   const images = turn.user.content.filter(part => part.type === 'image_url');
   const user: Message = { role: 'user', content: [...(text.trim() ? [{ type: 'text' as const, text }] : []), ...images] };
-  return { ...retriedTurn(turn, id, now), user, request: { ...turn.request, messages: [...turn.request.messages.slice(0, -1), user] } };
+  // Different words are a different question, so an edited re-run leaves its family.
+  const { rerunOf: _rerunOf, ...replayed } = retriedTurn(turn, id, now);
+  return { ...replayed, user, request: { ...turn.request, messages: [...turn.request.messages.slice(0, -1), user] } };
 }
 
 /** Whether a stored turn lost an image to storage redaction, so its request can no longer be replayed. */
@@ -238,7 +287,8 @@ function isStoredMessage(value: unknown): value is Message {
 function isStoredEvent(value: unknown): value is StreamEvent {
   if (!isObject(value) || !(PLAYGROUND_EVENT_TYPES as readonly string[]).includes(String(value.type))) return false;
   for (const field of ['content', 'model', 'finish_reason', 'code', 'parameter', 'request_id']) if (value[field] !== undefined && typeof value[field] !== 'string') return false;
-  for (const field of ['started_at_ms', 'duration_ms', 'upstream_status']) if (value[field] !== undefined && (typeof value[field] !== 'number' || !Number.isFinite(value[field]))) return false;
+  for (const field of ['started_at_ms', 'duration_ms', 'upstream_status', 'cost_nanos', 'at_ms']) if (value[field] !== undefined && (typeof value[field] !== 'number' || !Number.isFinite(value[field]))) return false;
+  if (value.priced !== undefined && typeof value.priced !== 'boolean') return false;
   return value.usage === undefined || isStoredUsage(value.usage);
 }
 function isStoredUsage(value: unknown): value is Usage {
@@ -248,8 +298,9 @@ function isStoredTurn(value: unknown): value is Turn {
   if (!isObject(value) || typeof value.id !== 'string' || typeof value.reply !== 'string' || typeof value.keyLabel !== 'string' || !isStoredMessage(value.user) || value.user.role !== 'user') return false;
   if (!['running', 'success', 'error', 'cancelled'].includes(String(value.status)) || typeof value.startedAt !== 'number' || !Number.isFinite(value.startedAt)) return false;
   if (typeof value.eventBytes !== 'number' || !Number.isFinite(value.eventBytes) || typeof value.isTruncated !== 'boolean') return false;
-  for (const field of ['serverStartedAt', 'endedAt', 'firstContentMS', 'durationMS']) if (value[field] !== undefined && (typeof value[field] !== 'number' || !Number.isFinite(value[field]))) return false;
-  for (const field of ['thought', 'finishReason', 'requestID']) if (value[field] !== undefined && typeof value[field] !== 'string') return false;
+  for (const field of ['serverStartedAt', 'endedAt', 'firstContentMS', 'durationMS', 'costNanos']) if (value[field] !== undefined && (typeof value[field] !== 'number' || !Number.isFinite(value[field]))) return false;
+  for (const field of ['thought', 'finishReason', 'requestID', 'rerunOf']) if (value[field] !== undefined && typeof value[field] !== 'string') return false;
+  if (value.isPriced !== undefined && typeof value.isPriced !== 'boolean') return false;
   if (value.usage !== undefined && !isStoredUsage(value.usage) || value.error !== undefined && !isStoredEvent(value.error)) return false;
   const request = value.request;
   if (!isObject(request) || typeof request.model !== 'string' || typeof request.client_key_fingerprint !== 'string' || !Array.isArray(request.messages) || !request.messages.every(isStoredMessage)) return false;
@@ -408,6 +459,14 @@ export interface StreamEvent {
   parameter?: string;
   /** CPA's id for the request, on `request` and on an `error` for a request CPA rejected. */
   request_id?: string;
+  /**
+   * On `done`: what the server's price book quotes for the turn's usage, in USD nanos, and whether
+   * a price existed at all. An absent `priced` is a server that does not report cost yet.
+   */
+  cost_nanos?: number;
+  priced?: boolean;
+  /** When the browser received the event, in ms after the turn started; stamped by `applyEvent`. */
+  at_ms?: number;
 }
 export interface Turn {
   id: string;
@@ -431,9 +490,27 @@ export interface Turn {
   eventBytes: number;
   isTruncated: boolean;
   hasOmittedHistory?: boolean;
+  /** The server's estimated cost of the turn in USD nanos, when it was priced. */
+  costNanos?: number;
+  /** False when the price book had no price for the model; absent when the server did not say. */
+  isPriced?: boolean;
+  /** The turn this one re-ran with another model (`rerunTurn`): its family's first member. */
+  rerunOf?: string;
 }
 export function buildHistory(turns: Turn[]): Message[] {
+  // Re-runs answer the same question side by side; the conversation carries one of those answers
+  // forward - the newest successful reply, or the newest attempt if none succeeded - so a failed
+  // or cancelled re-run never erases an earlier answer and no question is asked twice.
+  const lastOfFamily = new Map<string, string>();
+  const answeredOfFamily = new Map<string, string>();
+  for (const turn of turns) {
+    const family = rerunFamily(turn);
+    lastOfFamily.set(family, turn.id);
+    if (turn.status === 'success' && turn.reply) answeredOfFamily.set(family, turn.id);
+  }
   return turns.flatMap(turn => {
+    const family = rerunFamily(turn);
+    if ((answeredOfFamily.get(family) ?? lastOfFamily.get(family)) !== turn.id) return [];
     // A restored turn may hold a redacted placeholder where an image used to be
     // (`sanitizeTurnsForStorage`). Replaying it would send an unusable URL and the gateway
     // would reject the whole request as `invalid_image`, so the image is dropped rather than
@@ -451,11 +528,32 @@ export function buildHistory(turns: Turn[]): Message[] {
     ];
   });
 }
+/**
+ * The UTF-8 size of a string, counted rather than encoded: a stream applies one event per token,
+ * and allocating an encoder and a byte array for each was the hot path's main garbage.
+ */
+export function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      const low = text.charCodeAt(index + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) { bytes += 4; index += 1; } else bytes += 3;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
 export function applyEvent(turn: Turn, event: StreamEvent, now = Date.now()): Turn {
   if (turn.status !== 'running') return turn;
-  const eventBytes = new TextEncoder().encode(JSON.stringify(event)).byteLength;
-  const canKeep = !turn.isTruncated && turn.events.length < MAX_EVENTS && turn.eventBytes + eventBytes <= MAX_EVENT_BYTES;
-  const next = { ...turn, events: canKeep ? [...turn.events, event] : turn.events,
+  // Only a kept event is measured: once the log is full nothing more is serialised.
+  const canTry = !turn.isTruncated && turn.events.length < MAX_EVENTS;
+  const stamped: StreamEvent = canTry ? { ...event, at_ms: Math.max(0, now - turn.startedAt) } : event;
+  const eventBytes = canTry ? utf8ByteLength(JSON.stringify(stamped)) : 0;
+  const canKeep = canTry && turn.eventBytes + eventBytes <= MAX_EVENT_BYTES;
+  const next = { ...turn, events: canKeep ? [...turn.events, stamped] : turn.events,
     eventBytes: canKeep ? turn.eventBytes + eventBytes : turn.eventBytes, isTruncated: turn.isTruncated || !canKeep };
   if (event.type === 'meta' && event.started_at_ms !== undefined) next.serverStartedAt = event.started_at_ms;
   if ((event.type === 'request' || event.type === 'error') && event.request_id) next.requestID ??= event.request_id;
@@ -470,9 +568,27 @@ export function applyEvent(turn: Turn, event: StreamEvent, now = Date.now()): Tu
   if (event.type === 'done') {
     next.status = 'success'; next.endedAt = now; next.durationMS = event.duration_ms;
     next.firstContentMS = event.first_content_ms ?? undefined; next.finishReason = event.finish_reason;
+    if (typeof event.priced === 'boolean') next.isPriced = event.priced;
+    if (event.priced !== false && typeof event.cost_nanos === 'number' && Number.isFinite(event.cost_nanos)) next.costNanos = event.cost_nanos;
   }
   if (event.type === 'error') { next.status = event.code === 'cancelled' ? 'cancelled' : 'error'; next.error = event; next.endedAt = now; next.durationMS = event.duration_ms ?? now - turn.startedAt; next.firstContentMS ??= event.first_content_ms ?? undefined; }
   return next;
+}
+
+/**
+ * The newest version of each turn: a running turn's events live in the store until it settles,
+ * so the settled list holds the version it was started with. A settled turn always wins, so a
+ * reader one frame behind can never draw a finished answer as still running.
+ */
+export function withLiveTurn(turns: readonly Turn[], live: Turn | undefined): Turn[] {
+  if (!live) return turns as Turn[];
+  let isReplaced = false;
+  const next = turns.map(turn => {
+    if (turn.id !== live.id || turn.status !== 'running') return turn;
+    isReplaced = true;
+    return live;
+  });
+  return isReplaced ? next : turns as Turn[];
 }
 
 /** The endpoint a turn's request was sent to. */
@@ -626,4 +742,225 @@ export function usageLink(turn: Turn, now = Date.now()): string | undefined {
     if (now >= to + USAGE_LINK_INGEST_GRACE_MS) params.set("to", String(to));
   }
   return `/usage/events?${params.toString()}`;
+}
+
+// ── SDK snippets ────────────────────────────────────────────────────────────
+
+/** The environment variables an SDK snippet reads: never a literal key. */
+export const SNIPPET_KEY_VARIABLE = 'OMC_API_KEY';
+export const SNIPPET_BASE_URL_VARIABLE = 'OMC_BASE_URL';
+
+/** The keys an SDK call names on its own; everything else of the body rides as extra fields. */
+function conversationKey(endpoint: PlaygroundEndpoint): 'messages' | 'input' {
+  return endpoint === 'responses' ? 'input' : 'messages';
+}
+
+function pythonLiteral(value: unknown, depth = 0): string {
+  const indent = '    '.repeat(depth + 1);
+  const closing = '    '.repeat(depth);
+  if (value === null || value === undefined) return 'None';
+  if (value === true) return 'True';
+  if (value === false) return 'False';
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : 'None';
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '[]';
+    return `[\n${value.map(item => `${indent}${pythonLiteral(item, depth + 1)}`).join(',\n')},\n${closing}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length === 0) return '{}';
+  return `{\n${entries.map(([key, item]) => `${indent}${JSON.stringify(key)}: ${pythonLiteral(item, depth + 1)}`).join(',\n')},\n${closing}}`;
+}
+
+function indentLines(text: string, prefix: string): string {
+  return text.split('\n').map((line, index) => (index === 0 ? line : `${prefix}${line}`)).join('\n');
+}
+
+/** Splits the body a turn sent into what an SDK call names and what it passes through untouched. */
+function snippetBody(request: ChatRequest) {
+  const endpoint = endpointOf(request);
+  const body = inspectRequest(request) as Record<string, unknown>;
+  const key = conversationKey(endpoint);
+  const { model, stream: _stream, [key]: conversation, ...rest } = body;
+  const maxTokens = endpoint === 'messages' ? rest.max_tokens : undefined;
+  if (endpoint === 'messages') delete rest.max_tokens;
+  return { endpoint, key, model, conversation, maxTokens, rest };
+}
+
+/**
+ * The turn's request as a Python script on the vendor SDK its endpoint speaks: OpenAI's for Chat
+ * Completions and Responses, Anthropic's for Messages. Fields the SDK has no argument for ride in
+ * `extra_body`, so the script sends the body the gateway received, field for field.
+ */
+export function buildPythonSnippet(request: ChatRequest, defaultUserAgent: string): string {
+  const { endpoint, key, model, conversation, maxTokens, rest } = snippetBody(request);
+  const userAgent = request.user_agent?.trim() || defaultUserAgent;
+  const extra = Object.keys(rest).length > 0 ? `    extra_body=${indentLines(pythonLiteral(rest, 1), '')},\n` : '';
+  if (endpoint === 'messages') {
+    return [
+      'import os',
+      '',
+      'from anthropic import Anthropic',
+      '',
+      'client = Anthropic(',
+      `    base_url=os.environ[${JSON.stringify(SNIPPET_BASE_URL_VARIABLE)}],`,
+      `    api_key=os.environ[${JSON.stringify(SNIPPET_KEY_VARIABLE)}],`,
+      `    default_headers={"User-Agent": ${JSON.stringify(userAgent)}},`,
+      ')',
+      '',
+      'stream = client.messages.create(',
+      `    model=${pythonLiteral(model, 1)},`,
+      `    max_tokens=${pythonLiteral(maxTokens ?? DEFAULT_MESSAGES_MAX_TOKENS, 1)},`,
+      `    messages=${pythonLiteral(conversation, 1)},`,
+      '    stream=True,',
+      `${extra})`,
+      '',
+      'for event in stream:',
+      '    if event.type == "content_block_delta" and event.delta.type == "text_delta":',
+      '        print(event.delta.text, end="", flush=True)',
+      '',
+    ].join('\n');
+  }
+  const call = endpoint === 'responses' ? 'client.responses.create' : 'client.chat.completions.create';
+  const loop = endpoint === 'responses'
+    ? ['for event in stream:', '    if event.type == "response.output_text.delta":', '        print(event.delta, end="", flush=True)']
+    : ['for chunk in stream:', '    if chunk.choices and chunk.choices[0].delta.content:', '        print(chunk.choices[0].delta.content, end="", flush=True)'];
+  return [
+    'import os',
+    '',
+    'from openai import OpenAI',
+    '',
+    'client = OpenAI(',
+    `    base_url=os.environ[${JSON.stringify(SNIPPET_BASE_URL_VARIABLE)}] + "/v1",`,
+    `    api_key=os.environ[${JSON.stringify(SNIPPET_KEY_VARIABLE)}],`,
+    `    default_headers={"User-Agent": ${JSON.stringify(userAgent)}},`,
+    ')',
+    '',
+    `stream = ${call}(`,
+    `    model=${pythonLiteral(model, 1)},`,
+    `    ${key}=${pythonLiteral(conversation, 1)},`,
+    '    stream=True,',
+    `${extra})`,
+    '',
+    ...loop,
+    '',
+  ].join('\n');
+}
+
+/** The same request on the vendor's TypeScript SDK; the body is spread as the gateway received it. */
+export function buildTypeScriptSnippet(request: ChatRequest, defaultUserAgent: string): string {
+  const { endpoint } = snippetBody(request);
+  const body = inspectRequest(request) as Record<string, unknown>;
+  const userAgent = request.user_agent?.trim() || defaultUserAgent;
+  const json = indentLines(JSON.stringify({ ...body, stream: true }, null, 2), '');
+  if (endpoint === 'messages') {
+    return [
+      "import Anthropic from '@anthropic-ai/sdk';",
+      '',
+      'const client = new Anthropic({',
+      `  baseURL: process.env.${SNIPPET_BASE_URL_VARIABLE},`,
+      `  apiKey: process.env.${SNIPPET_KEY_VARIABLE},`,
+      `  defaultHeaders: { 'User-Agent': ${JSON.stringify(userAgent)} },`,
+      '});',
+      '',
+      `const stream = await client.messages.create(${json});`,
+      '',
+      'for await (const event of stream) {',
+      "  if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {",
+      '    process.stdout.write(event.delta.text);',
+      '  }',
+      '}',
+      '',
+    ].join('\n');
+  }
+  const call = endpoint === 'responses' ? 'client.responses.create' : 'client.chat.completions.create';
+  const loop = endpoint === 'responses'
+    ? ['for await (const event of stream) {', "  if (event.type === 'response.output_text.delta') process.stdout.write(event.delta);", '}']
+    : ['for await (const chunk of stream) {', "  process.stdout.write(chunk.choices[0]?.delta?.content ?? '');", '}'];
+  return [
+    "import OpenAI from 'openai';",
+    '',
+    'const client = new OpenAI({',
+    `  baseURL: \`\${process.env.${SNIPPET_BASE_URL_VARIABLE}}/v1\`,`,
+    `  apiKey: process.env.${SNIPPET_KEY_VARIABLE},`,
+    `  defaultHeaders: { 'User-Agent': ${JSON.stringify(userAgent)} },`,
+    '});',
+    '',
+    `const stream = await ${call}(${json});`,
+    '',
+    ...loop,
+    '',
+  ].join('\n');
+}
+
+// ── reading a turn ──────────────────────────────────────────────────────────
+
+/**
+ * The reply as JSON, formatted, when it is JSON: the whole answer parses as an object or array, or
+ * the answer is one fenced block that does. Anything else is prose and has no JSON view.
+ */
+export function replyJSON(reply: string): string | undefined {
+  const trimmed = reply.trim();
+  if (!trimmed) return undefined;
+  const fenced = /^(`{3,}|~{3,})[ \t]*(?:json|jsonc|json5)?[ \t]*\n([\s\S]*?)\n\1[ \t]*$/i.exec(trimmed);
+  const candidate = (fenced ? fenced[2] : trimmed).trim();
+  if (!/^[[{]/.test(candidate)) return undefined;
+  try {
+    const value: unknown = JSON.parse(candidate);
+    return typeof value === 'object' && value !== null ? JSON.stringify(value, null, 2) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** One row of the event timeline: a run of streamed text, or one event as it arrived. */
+export type EventRow =
+  | {
+    kind: 'chunks';
+    /** Position of the run's first event in the turn's log, a stable key. */
+    index: number;
+    type: 'delta' | 'thought';
+    count: number;
+    bytes: number;
+    text: string;
+    startMS?: number;
+    endMS?: number;
+  }
+  | { kind: 'event'; index: number; event: StreamEvent; atMS?: number };
+
+/**
+ * The stream as rows a person can read: consecutive `delta` (or `thought`) events fold into one
+ * row with their count, size and time span, and every other event stands alone.
+ */
+export function coalesceEvents(events: readonly StreamEvent[]): EventRow[] {
+  const rows: EventRow[] = [];
+  let run: Extract<EventRow, { kind: 'chunks' }> | undefined;
+  let parts: string[] = [];
+  const close = () => {
+    if (!run) return;
+    run.text = parts.join('');
+    run.bytes = utf8ByteLength(run.text);
+    rows.push(run);
+    run = undefined;
+    parts = [];
+  };
+  events.forEach((event, index) => {
+    if (event.type === 'delta' || event.type === 'thought') {
+      if (!run || run.type !== event.type) {
+        close();
+        run = { kind: 'chunks', index, type: event.type, count: 0, bytes: 0, text: '', startMS: event.at_ms, endMS: event.at_ms };
+      }
+      run.count += 1;
+      if (event.at_ms !== undefined) {
+        run.startMS ??= event.at_ms;
+        run.endMS = event.at_ms;
+      }
+      parts.push(event.content ?? '');
+      return;
+    }
+    close();
+    rows.push({ kind: 'event', index, event, atMS: event.at_ms });
+  });
+  close();
+  return rows;
 }

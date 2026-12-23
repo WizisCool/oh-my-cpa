@@ -118,14 +118,14 @@ func TestOAuthModelAliasCapabilityUsesSharedNormalizationAndRevision(t *testing.
 			return nil
 		},
 	}
-	if err := service.registerOAuth(registry); err != nil {
+	if err := service.registerCredentialsMutate(registry); err != nil {
 		t.Fatal(err)
 	}
-	definition, err := registry.Lookup("oauth_set_model_aliases", capability.Principal{Adapter: "agent", IsAdmin: true})
+	definition, err := registry.Lookup("credentials_mutate", capability.Principal{Adapter: "agent", IsAdmin: true})
 	if err != nil || definition.Permission != "write" || definition.Risk != "high" || definition.Prepare == nil {
 		t.Fatalf("definition: %+v %v", definition, err)
 	}
-	arguments := json.RawMessage(`{"provider":"codex","aliases":[{"name":"gpt-5","alias":"fast"}]}`)
+	arguments := json.RawMessage(`{"action":"oauth_set_aliases","provider":"codex","aliases":[{"name":"gpt-5","alias":"fast"}]}`)
 	preview, err := definition.Prepare(context.Background(), arguments)
 	if err != nil || preview.Target != "codex" || preview.Revision != "r1" {
 		t.Fatalf("preview: %+v %v", preview, err)
@@ -159,21 +159,21 @@ func TestWarmupTaskCapabilityPreviewsWhatTheSaveStores(t *testing.T) {
 		},
 	}
 	registry := capability.NewRegistry()
-	if err := service.registerWarmup(registry); err != nil {
+	if err := service.registerQuotaMutate(registry); err != nil {
 		t.Fatal(err)
 	}
-	definition, err := registry.Lookup("quota_warmup_task_save", capability.Principal{Adapter: "agent", IsAdmin: true})
+	definition, err := registry.Lookup("quota_mutate", capability.Principal{Adapter: "agent", IsAdmin: true})
 	if err != nil || definition.Prepare == nil {
 		t.Fatalf("definition: %+v %v", definition, err)
 	}
-	preview, err := definition.Prepare(context.Background(), json.RawMessage(`{"name":"","enabled":true,"provider":"claude","auth_index":"exact-claude","account":"","model":"","trigger":{"kind":"daily","time":"08:55"}}`))
+	preview, err := definition.Prepare(context.Background(), json.RawMessage(`{"action":"warmup_save","warmup_task":{"name":"","enabled":true,"provider":"claude","auth_index":"exact-claude","account":"","model":"","trigger":{"kind":"daily","time":"08:55"}}}`))
 	if err != nil {
 		t.Fatalf("a daily task without a zone was refused: %v", err)
 	}
 	if raw, _ := json.Marshal(preview.Changes); !strings.Contains(string(raw), `"time_zone":"Asia/Shanghai"`) {
 		t.Fatalf("preview changes = %s", raw)
 	}
-	if _, err := definition.Prepare(context.Background(), json.RawMessage(`{"name":"","enabled":true,"provider":"claude","auth_index":"exact-claude","account":"","model":"","trigger":{"kind":"daily","time":"08:55","time_zone":"Mars/Olympus"}}`)); err == nil || err.Error() != "invalid_parameters" {
+	if _, err := definition.Prepare(context.Background(), json.RawMessage(`{"action":"warmup_save","warmup_task":{"name":"","enabled":true,"provider":"claude","auth_index":"exact-claude","account":"","model":"","trigger":{"kind":"daily","time":"08:55","time_zone":"Mars/Olympus"}}}`)); err == nil || err.Error() != "invalid_parameters" {
 		t.Fatalf("an unknown zone was accepted: %v", err)
 	}
 }
@@ -202,23 +202,26 @@ func TestOAuthExcludedModelsCapabilityIsConfirmedAndRevisioned(t *testing.T) {
 			return nil
 		},
 	}
-	if err := service.registerOAuth(registry); err != nil {
+	if err := service.registerInventory(registry); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.registerCredentialsMutate(registry); err != nil {
 		t.Fatal(err)
 	}
 	principal := capability.Principal{Adapter: "agent", IsAdmin: true}
-	if definition, err := registry.Lookup("oauth_excluded_models_list", principal); err != nil || definition.Permission != "read" {
+	if definition, err := registry.Lookup("inventory_read", principal); err != nil || definition.Permission != "read" {
 		t.Fatalf("list definition: %+v %v", definition, err)
 	}
-	definition, err := registry.Lookup("oauth_set_excluded_models", principal)
+	definition, err := registry.Lookup("credentials_mutate", principal)
 	if err != nil || definition.Permission != "write" || definition.Risk != "high" || definition.Prepare == nil {
 		t.Fatalf("definition: %+v %v", definition, err)
 	}
-	arguments := json.RawMessage(`{"provider":"codex","models":["gpt-5-*"]}`)
+	arguments := json.RawMessage(`{"action":"oauth_set_exclusions","provider":"codex","models":["gpt-5-*"]}`)
 	preview, err := definition.Prepare(context.Background(), arguments)
 	if err != nil || preview.Target != "codex" || preview.Revision != "r1" {
 		t.Fatalf("preview: %+v %v", preview, err)
 	}
-	if _, err := definition.Prepare(context.Background(), json.RawMessage(`{"provider":"","models":[]}`)); err == nil || err.Error() != "invalid_parameters" {
+	if _, err := definition.Prepare(context.Background(), json.RawMessage(`{"action":"oauth_set_exclusions","provider":"","models":[]}`)); err == nil || err.Error() != "invalid_parameters" {
 		t.Fatalf("invalid provider accepted: %v", err)
 	}
 	if _, err := definition.Execute(context.Background(), arguments, "stale", ""); err == nil || err.Error() != "resource_conflict" {
@@ -232,51 +235,21 @@ func TestOAuthExcludedModelsCapabilityIsConfirmedAndRevisioned(t *testing.T) {
 	}
 }
 
-func TestOAuthExclusionCapabilityGuidanceExplainsCredentialPrecedence(t *testing.T) {
-	t.Parallel()
-	registry := capability.NewRegistry()
-	if err := (&Service{}).registerOAuth(registry); err != nil {
-		t.Fatal(err)
-	}
-	for _, adapter := range []string{"agent", "mcp"} {
-		for _, name := range []string{"oauth_excluded_models_list", "oauth_set_excluded_models", "oauth_set_credential_fields"} {
-			definition, err := registry.Lookup(name, capability.Principal{Adapter: adapter, IsAdmin: true})
-			if err != nil {
-				t.Fatal(err)
-			}
-			guidance := []string{"non-empty", "replaces", "missing, empty or null list inherits the current provider rules", "CPA v8.0.33 or later", "upgrade older gateways before relying on", "CPA determines availability"}
-			if name == "oauth_set_credential_fields" {
-				guidance = append(guidance, "replaces provider exclusions, including *", "clearing restores inheritance")
-			} else {
-				guidance = append(guidance, "* blocks all models only for inheriting credentials")
-				if name == "oauth_set_excluded_models" {
-					guidance = append(guidance, "leaving non-empty credential overrides unchanged", "Clearing a credential list restores inheritance, not unrestricted access")
-				}
-			}
-			for _, fragment := range guidance {
-				if !strings.Contains(definition.Description, fragment) {
-					t.Errorf("%s/%s omits %q from guidance: %s", adapter, name, fragment, definition.Description)
-				}
-			}
-		}
-	}
-}
-
 func TestAgentCredentialFieldsRefuseSecretBearingKeys(t *testing.T) {
 	t.Parallel()
 	registry := capability.NewRegistry()
 	service := &Service{NormalizeCredentialFields: func(fields map[string]any) (map[string]any, error) { return fields, nil }}
-	if err := service.registerOAuth(registry); err != nil {
+	if err := service.registerCredentialsMutate(registry); err != nil {
 		t.Fatal(err)
 	}
-	definition, err := registry.Lookup("oauth_set_credential_fields", capability.Principal{ID: "administrator", Adapter: "agent", IsAdmin: true})
+	definition, err := registry.Lookup("credentials_mutate", capability.Principal{ID: "administrator", Adapter: "agent", IsAdmin: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, raw := range []string{
-		`{"name":"a.json","auth_index":"0","fields":{"headers":{"Authorization":"Bearer secret-value"}}}`,
-		`{"name":"a.json","auth_index":"0","fields":{"proxy_url":"http://user:pass@example.org"}}`,
-		`{"name":"a.json","auth_index":"0","fields":{}}`,
+		`{"action":"oauth_set_fields","name":"a.json","auth_index":"0","fields":{"headers":{"Authorization":"Bearer secret-value"}}}`,
+		`{"action":"oauth_set_fields","name":"a.json","auth_index":"0","fields":{"proxy_url":"http://user:pass@example.org"}}`,
+		`{"action":"oauth_set_fields","name":"a.json","auth_index":"0","fields":{}}`,
 	} {
 		if _, err := definition.Prepare(context.Background(), json.RawMessage(raw)); err == nil {
 			t.Fatalf("accepted %s", raw)
@@ -310,17 +283,17 @@ func TestAgentVertexOpenAPIFieldsPreviewOnlyForVertexServiceAccounts(t *testing.
 		NormalizeCredentialFields: func(fields map[string]any) (map[string]any, error) { return fields, nil },
 	}
 	registry := capability.NewRegistry()
-	if err := service.registerOAuth(registry); err != nil {
+	if err := service.registerCredentialsMutate(registry); err != nil {
 		t.Fatal(err)
 	}
-	definition, err := registry.Lookup("oauth_set_credential_fields", capability.Principal{ID: "administrator", Adapter: "agent", IsAdmin: true})
+	definition, err := registry.Lookup("credentials_mutate", capability.Principal{ID: "administrator", Adapter: "agent", IsAdmin: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := definition.Prepare(context.Background(), json.RawMessage(`{"name":"vertex.json","auth_index":"v","fields":{"openapi":true,"openapi_location":"global","openapi_models":["meta/llama-3.3-70b-instruct-maas"]}}`)); err != nil {
+	if _, err := definition.Prepare(context.Background(), json.RawMessage(`{"action":"oauth_set_fields","name":"vertex.json","auth_index":"v","fields":{"openapi":true,"openapi_location":"global","openapi_models":["meta/llama-3.3-70b-instruct-maas"]}}`)); err != nil {
 		t.Fatalf("vertex overrides refused: %v", err)
 	}
-	if _, err := definition.Prepare(context.Background(), json.RawMessage(`{"name":"codex.json","auth_index":"c","fields":{"openapi":true}}`)); err == nil || !strings.Contains(err.Error(), "invalid_parameters") {
+	if _, err := definition.Prepare(context.Background(), json.RawMessage(`{"action":"oauth_set_fields","name":"codex.json","auth_index":"c","fields":{"openapi":true}}`)); err == nil || !strings.Contains(err.Error(), "invalid_parameters") {
 		t.Fatalf("codex override preview = %v, want invalid_parameters", err)
 	}
 }

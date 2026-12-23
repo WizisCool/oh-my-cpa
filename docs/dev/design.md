@@ -78,13 +78,27 @@ screen put a credential's name and its quota a screen apart and flattened the pa
 scan.
 
 The top bar is shell chrome anchored to the full width of the content panel rather than capped to a
-page measure. Keeping `.app-header-frame` full-width keeps the sidebar toggle and breadcrumb beside
+page measure. Keeping `.app-header-frame` full-width keeps the sidebar toggle beside
 the rail seam and pins the global tools to the trailing corner across every route — standard pages,
 narrow forms (`is-form`), the wide request log (`is-wide`) and full-bleed workspaces (Agent,
 Playground, plugin pages) — so shell controls never float into open space on 2K/4K screens or jump
 horizontally when moving between routes. Its inline padding subtracts the ghost button's 8px inset
 from `--page-gutter`, so on standard desktop screens where the frame fills the panel the toggle's
 glyph still stands over the page title's first letter.
+
+A page is named once. Its own heading names it (a plugin's page has its name in its own bar), so the
+top bar prints no path above it; a page that shows no name (the Agent) declares `isTitledByShell` in
+the route registry and the top bar names it instead. Under 900px the sidebar is a sheet and a heading scrolls away, so there the bar
+always carries the name.
+
+The sidebar opens with the wordmark on the top bar's own line, then the search field, which stays put
+while the entries scroll under it. The search is a live sunk field because the current page is a lifted
+tile: two marks of the same material would read as two selections. Typing in it searches every page,
+model, credential, connection, setting and action right inside the sidebar column without opening a
+modal or overhanging into the content panel; its trailing `⌘K` / `Ctrl K` button (or pressing `⌘K` /
+`Ctrl K` anywhere, carrying any active sidebar query across) opens the centred global command palette
+(`PaletteDialog`). Every group carries a caption that folds it, and entries keep their indent under the
+captions.
 
 A page reads the measure of its kind, all centred on the panel's axis:
 
@@ -93,6 +107,7 @@ A page reads the measure of its kind, all centred on the panel's axis:
 | A workspace of tiles, lists, tables or charts | The frame (`--page-max`); grids gain columns inside it through `auto-fill` tracks or container queries |
 | A page of one-line preferences (OMC Settings) | The form measure (`is-form`, `--page-form-max`, about 70 body steps), one column read top to bottom |
 | The configuration workbench | The frame: section rail and card outline at its edges (`--config-rail`, scaling with the optical tier, both rails sharing `--config-nav-row`), the settings column at the form measure centred between them |
+| A conversation (Agent, Playground) | One lane at the form measure (`.lane` in `Workspace.module.css`). The session bar, messages, run ledger, approvals, drawn answers and composer share its two edges and none breaks out of it; only a line of prose stops earlier, at about 60 body steps, from the same left edge |
 | The request list, a dozen columns that each hold a whole value | The wide measure (`is-wide`, `--page-wide-max`, about 135 body steps), still centred; its spare room widens the gaps and the provider column (`requestSpareRoom`) |
 
 A row with its label at one end and its control at the other never spans more than the form
@@ -675,7 +690,9 @@ separators or by stacking ad-hoc `<div>` lines.
   A page's first read keeps its real head and draws that same body, so the shell frame,
   download frame, first-read frame, and content land in one place.
 - A progress estimate is not elapsed-time truth. Do not invent a time remaining or an
-  exact accessibility percentage for work whose total cannot be measured.
+  exact accessibility percentage for work whose total cannot be measured. The global
+  loading bar (`DataProgress`) runs along the shell's top edge, matching sign-in and shell
+  boot without cutting through the borderless header or the inset panel's rounded corners.
 
 Prefer concise, actionable copy. Secondary text explains what the user can do or what
 a value means, not internal version history or defensive disclaimers. A record the server
@@ -835,6 +852,14 @@ A shortcut is printed with [`Kbd`](../../apps/web/src/shared/components/common/K
 is named: in the tooltip of the button that does the same. The shell binds the record keys once; a list takes
 them by spreading `recordProps` on its rows, and a `DataTable` row that opens something already has
 them.
+
+The sidebar's search field searches the full command index right inside the expanded rail — pages,
+models, credentials, connections, settings and actions — with compact two-line rows for entities that
+carry YAML paths or provider details. Pressing `⌘K` / `Ctrl K` anywhere or activating the results
+footer's open-palette button opens the centred global command palette (`PaletteDialog`) with full
+single-row width and carries over any query typed in the sidebar field. The trailing shortcut button
+(shown while the field is empty), the collapsed-rail icon and the top-bar icon under 900px open the
+palette without a query.
 
 The [command palette](../../apps/web/src/features/command/CommandPalette.tsx) finds pages, CPA settings,
 credentials, connections, models and actions by name, in the console's language, in English and by YAML path.

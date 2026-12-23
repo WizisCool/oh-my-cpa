@@ -120,6 +120,15 @@ func (client *Client) StreamAgent(ctx context.Context, request AgentRequest, emi
 		return AgentReply{}, err
 	}
 	response, err := client.send(ctx, http.MethodPost, request.Endpoint.Path(), bytes.NewReader(raw), DefaultUserAgent, request.Endpoint)
+	if err != nil && request.Endpoint == EndpointMessages && agentMessagesMaxTokens(request.ReasoningEffort) > AGENT_MESSAGES_FALLBACK_MAX_TOKENS {
+		var gwErr *Error
+		if errors.As(err, &gwErr) && gwErr.Status == http.StatusBadRequest && gwErr.Parameter == "max_tokens" {
+			fallbackRaw, marshalErr := json.Marshal(agentPayloadWithMaxTokens(request, AGENT_MESSAGES_FALLBACK_MAX_TOKENS))
+			if marshalErr == nil {
+				response, err = client.send(ctx, http.MethodPost, request.Endpoint.Path(), bytes.NewReader(fallbackRaw), DefaultUserAgent, request.Endpoint)
+			}
+		}
+	}
 	if err != nil {
 		return AgentReply{}, err
 	}
@@ -160,6 +169,9 @@ func (client *Client) StreamAgent(ctx context.Context, request AgentRequest, emi
 	}
 	if !stream.isDone || stream.finish == "" {
 		return result, &Error{Code: "stream_incomplete"}
+	}
+	if stream.finish == "length" || stream.finish == "max_tokens" {
+		return result, &Error{Code: "output_truncated"}
 	}
 	if len(stream.calls) > 0 {
 		if stream.finish != "tool_calls" {
@@ -208,9 +220,10 @@ func streamFailureCode(code string) string {
 func decodeAgentStreamError(raw json.RawMessage) *Error {
 	failure := &Error{Code: "upstream_stream_rejected"}
 	var payload struct {
-		Code  string `json:"code"`
-		Type  string `json:"type"`
-		Param string `json:"param"`
+		Code    string `json:"code"`
+		Type    string `json:"type"`
+		Param   string `json:"param"`
+		Message string `json:"message"`
 	}
 	if json.Unmarshal(raw, &payload) != nil {
 		return &Error{Code: "invalid_gateway_response"}
@@ -224,6 +237,11 @@ func decodeAgentStreamError(raw json.RawMessage) *Error {
 	switch payload.Param {
 	case "temperature", "top_p", "max_tokens", "reasoning_effort", "model", "messages":
 		failure.Parameter = payload.Param
+	}
+	// Anthropic's invalid_request_error names max_tokens in the error message rather than a param
+	// field; classify the allowlisted parameter name here without ever forwarding the message.
+	if failure.Parameter == "" && strings.Contains(strings.ToLower(payload.Message), "max_tokens") {
+		failure.Parameter = "max_tokens"
 	}
 	return failure
 }

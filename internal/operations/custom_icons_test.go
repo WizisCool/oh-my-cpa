@@ -23,7 +23,14 @@ func TestCustomIconCapabilitiesAcrossAdapters(t *testing.T) {
 	defer database.Close()
 	repo := repository.New(database)
 	registry := capability.NewRegistry()
-	if err := (&Service{Repo: repo}).registerCustomIcons(registry); err != nil {
+	svc := &Service{Repo: repo}
+	if err := svc.registerSettingsUpdate(registry); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.registerInventory(registry); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.registerResourceDelete(registry); err != nil {
 		t.Fatal(err)
 	}
 	cipher, err := appcrypto.New(strings.Repeat("t", 32))
@@ -34,20 +41,24 @@ func TestCustomIconCapabilitiesAcrossAdapters(t *testing.T) {
 	imageData := base64.StdEncoding.EncodeToString([]byte(`<svg><circle r="10"/></svg>`))
 	for _, adapter := range []string{"agent", "mcp"} {
 		principal := capability.Principal{ID: "administrator", Adapter: adapter, IsAdmin: true}
-		arguments, _ := json.Marshal(map[string]string{"name": "Team", "data": imageData})
-		result, err := executor.Invoke(ctx, principal, "custom_icon_create", arguments, "")
+		arguments, _ := json.Marshal(map[string]any{
+			"setting": "custom_icon_create",
+			"name":    "Team",
+			"data":    imageData,
+		})
+		result, err := executor.Invoke(ctx, principal, "omc_settings_update", arguments, "")
 		if err != nil || result.Status != "success" {
 			t.Fatalf("%+v %v", result, err)
 		}
 		if strings.Contains(string(result.Data), imageData) {
 			t.Fatal("artwork leaked")
 		}
-		var icon repository.CustomIcon
-		if err := json.Unmarshal(result.Data, &icon); err != nil {
-			t.Fatal(err)
+		var out SettingsUpdateOutput
+		if err := json.Unmarshal(result.Data, &out); err != nil || out.CustomIcon == nil {
+			t.Fatalf("decode icon: %s %v", result.Data, err)
 		}
-		target, _ := json.Marshal(map[string]string{"id": icon.ID})
-		result, err = executor.Invoke(ctx, principal, "custom_icons_list", json.RawMessage(`{}`), "")
+		icon := *out.CustomIcon
+		result, err = executor.Invoke(ctx, principal, "inventory_read", json.RawMessage(`{"resource":"icons"}`), "")
 		if err != nil || result.Status != "success" || !strings.Contains(string(result.Data), icon.ID) {
 			t.Fatalf("%+v %v", result, err)
 		}
@@ -57,7 +68,8 @@ func TestCustomIconCapabilitiesAcrossAdapters(t *testing.T) {
 		if err := repo.PutPreference(ctx, repository.PreferenceModelIcons, `{"gpt-5":"custom:`+icon.ID+`"}`); err != nil {
 			t.Fatal(err)
 		}
-		result, err = executor.Invoke(ctx, principal, "custom_icon_delete", target, "")
+		target, _ := json.Marshal(map[string]string{"resource_type": "custom_icon", "id": icon.ID})
+		result, err = executor.Invoke(ctx, principal, "resource_delete", target, "")
 		if err != nil || result.Status != "pending" {
 			t.Fatalf("%+v %v", result, err)
 		}
@@ -82,7 +94,7 @@ func TestCustomIconCapabilitiesAcrossAdapters(t *testing.T) {
 			t.Fatalf("approved deletion left a model override: %s %v", rawModel, err)
 		}
 		forbidden := capability.Principal{ID: "limited", Adapter: adapter}
-		result, err = executor.Invoke(ctx, forbidden, "custom_icons_list", json.RawMessage(`{}`), "")
+		result, err = executor.Invoke(ctx, forbidden, "inventory_read", json.RawMessage(`{"resource":"icons"}`), "")
 		if err == nil || err.Error() != "capability_forbidden" {
 			t.Fatalf("%+v %v", result, err)
 		}

@@ -1,6 +1,7 @@
 import React from 'react';
 import { useDirection } from '@/shared/components/ui/direction';
 import { Button } from '@/shared/components/ui/button';
+import { Segmented } from '@/shared/components/ui/segmented';
 import { Textarea } from '@/shared/components/ui/textarea';
 import { Tag } from '../../../shared/components/common/Tag';
 import { cn } from '@/shared/lib/utils';
@@ -27,11 +28,14 @@ export interface QuestionPanelProps {
 /** Typed answers are bounded on the server at the same length. */
 const MAX_TYPED_ANSWER_CHARS = 2000;
 
+/** Up to this many questions are switched between as one segmented control; more scroll as tabs. */
+const MAX_SEGMENTED_QUESTIONS = 4;
+
 /**
  * The agent's `ask_question`, answered where the operator would otherwise type.
  *
  * It follows the shape the coding agents converged on (Claude Code's AskUserQuestion, Codex's
- * request_user_input, OpenCode's question tool): one question at a time behind a row of tabs,
+ * request_user_input, OpenCode's question tool): one question at a time behind a row of steps,
  * options as numbered rows that a digit key picks, "Something else" as the last option with its
  * text typed in place, and a review step before anything is sent. A single choice moves on by
  * itself, because the pick is the whole answer; several choices wait for Next.
@@ -56,6 +60,7 @@ export function QuestionPanel({ operation, onDecided }: QuestionPanelProps) {
   const isAllAnswered = isQuestionAnswered(replies, questions.length);
   // Several questions end on a review tab; a single one is its own review.
   const hasReview = questions.length > 1;
+  const hasTabs = questions.length > MAX_SEGMENTED_QUESTIONS;
   const lastStep = hasReview ? questions.length : 0;
   const isReview = hasReview && step === questions.length;
   const question = isReview ? undefined : questions[step];
@@ -104,7 +109,7 @@ export function QuestionPanel({ operation, onDecided }: QuestionPanelProps) {
     else if (isAnswered(step)) setStep(step + 1);
   };
 
-  // Digits pick, Enter moves on, and the arrows walk the tabs - but only while the operator is not
+  // Digits pick, Enter moves on, and the arrows walk the steps - but only while the operator is not
   // typing, so a digit in the answer field is a digit.
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
@@ -152,7 +157,25 @@ export function QuestionPanel({ operation, onDecided }: QuestionPanelProps) {
         )}
       </header>
 
-      {hasReview && (
+      {hasReview && !hasTabs && (
+        <div className={styles['question-steps']}>
+          <Segmented
+            size="sm"
+            aria-label={t('agent.question.title')}
+            value={step}
+            onChange={setStep}
+            options={[
+              ...questions.map((item, index) => ({
+                value: index,
+                label: tabLabel(item, index),
+                icon: <span className={styles['question-step-mark']}>{isAnswered(index) ? <CheckOutlined /> : index + 1}</span>,
+              })),
+              { value: questions.length, label: t('agent.question.review') },
+            ]}
+          />
+        </div>
+      )}
+      {hasTabs && (
         <div className={cn(styles['question-tabs'], 'scroll-fade-x')} role="tablist" aria-label={t('agent.question.title')}>
           {questions.map((item, index) => (
             <button
@@ -183,7 +206,7 @@ export function QuestionPanel({ operation, onDecided }: QuestionPanelProps) {
         </div>
       )}
 
-      <div className={styles['question-body']} role={hasReview ? 'tabpanel' : undefined}>
+      <div className={styles['question-body']} role={hasTabs ? 'tabpanel' : undefined}>
         {question && (
           <>
             <p className={styles['question-text']} id={questionID}>

@@ -9,7 +9,7 @@ import (
 // PROMPT_VERSION names the system prompt a turn ran with. It is recorded on the turn, so an
 // operator asking "why did it answer like that" can tell which instructions were in force; change
 // it whenever a section's wording changes.
-const PROMPT_VERSION = "2026-11-27.1"
+const PROMPT_VERSION = "2026-12-23.2"
 
 // MAX_PROMPT_BYTES bounds OMC's own sections of the system prompt. They are resent on every model
 // round of every turn, so they are a per-round cost like the tool catalogue, and a section that
@@ -124,7 +124,7 @@ func promptSections(context PromptContext) []PromptSection {
 		}
 	}
 	if context.TimeZone != "" {
-		dynamic = append(dynamic, "Effective OMC calendar timezone: "+context.TimeZone+". Interpret calendar dates and display timestamps in this zone; call timezone_get if it changes.")
+		dynamic = append(dynamic, "Effective OMC calendar timezone: "+context.TimeZone+". Interpret calendar dates and display timestamps in this zone; call omc_overview (sections:[\"settings\"]) if it changes.")
 	}
 	if name, ok := LANGUAGES[context.Language]; ok {
 		dynamic = append(dynamic, "The operator's console language is "+name+"; use it unless the operator writes in another language.")
@@ -172,7 +172,7 @@ func presentationRules(displayTools []string) string {
 		rules = append(rules, "Lead with the answer; keep it short and use headings only for long answers. Present small comparisons as short Markdown tables and summarise larger results instead of listing them.")
 	}
 	if contains(displayTools, PRESENT_HTML) {
-		rules = append(rules, "When the operator asks for a page itself - a drawing, a diagram, an HTML or SVG document, a small interactive page - the answer is that document: build one complete document and call present_html with it, rather than an OpenUI program or the document written into the answer. Inline its styles, scripts and images (data: URLs), because the frame loads no remote assets.")
+		rules = append(rules, "When the operator asks for a page itself - a drawing, a diagram, an HTML or SVG document, a small interactive page - the answer is that document: build one complete document and call present_html with it, rather than an OpenUI program or the document written into the answer. Inline its styles, scripts and images (data: URLs), because the frame loads no remote assets. For large inventories, group and summarise by tier or provider rather than plotting every raw item, and keep reasoning concise so the output budget goes into the finished document.")
 	}
 	return strings.Join(rules, " ")
 }

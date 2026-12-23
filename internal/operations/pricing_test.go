@@ -134,7 +134,7 @@ func pricingExecutor(t *testing.T) *capability.Executor {
 	}
 	registry := capability.NewRegistry()
 	service := &Service{Pricing: newBookPricing(), Repo: repo, Cipher: cipher}
-	for _, register := range []func(*capability.Registry) error{service.registerPricing, service.registerUsage} {
+	for _, register := range []func(*capability.Registry) error{service.registerPricingCapabilities, service.registerUsageAnalytics} {
 		if err := register(registry); err != nil {
 			t.Fatal(err)
 		}
@@ -153,23 +153,23 @@ func TestPricingSetRefusalsNameWhatToChange(t *testing.T) {
 			arguments  string
 			wantDetail string
 		}{
-			{`{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":30,"utc_end":830,"time_zone":"Beijing"}]}`, "time_zone"},
-			{`{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":30}]}`, "utc_start and utc_end"},
-			{`{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":900,"utc_end":1200,"weekdays":[]}]}`, "weekdays"},
-			{`{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":900,"utc_end":1200,"holiday_calendar":"us"}]}`, "holiday_calendar"},
-			{`{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":900,"utc_end":1200,"exclude_dates":["2026-02-30"]}]}`, "exclude_dates"},
-			{`{"model":"deepseek-chat","mode":"linked"}`, "upstream_id"},
-			{`{"model":"deepseek-chat","mode":"linked","upstream_id":"deepseek/nope"}`, "OpenRouter price list"},
-			{`{"model":"house-model","mode":"auto"}`, "automatically"},
-			{`{"model":"deepseek-chat","mode":"manual"}`, "auto, linked or custom"},
+			{`{"action":"set_model","model_price":{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":30,"utc_end":830,"time_zone":"Beijing"}]}}`, "time_zone"},
+			{`{"action":"set_model","model_price":{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":30}]}}`, "utc_start and utc_end"},
+			{`{"action":"set_model","model_price":{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":900,"utc_end":1200,"weekdays":[]}]}}`, "weekdays"},
+			{`{"action":"set_model","model_price":{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":900,"utc_end":1200,"holiday_calendar":"us"}]}}`, "holiday_calendar"},
+			{`{"action":"set_model","model_price":{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":900,"utc_end":1200,"exclude_dates":["2026-02-30"]}]}}`, "exclude_dates"},
+			{`{"action":"set_model","model_price":{"model":"deepseek-chat","mode":"linked"}}`, "upstream_id"},
+			{`{"action":"set_model","model_price":{"model":"deepseek-chat","mode":"linked","upstream_id":"deepseek/nope"}}`, "OpenRouter price list"},
+			{`{"action":"set_model","model_price":{"model":"house-model","mode":"auto"}}`, "automatically"},
+			{`{"action":"set_model","model_price":{"model":"deepseek-chat","mode":"manual"}}`, "auto, linked or custom"},
 		} {
-			result, err := executor.Invoke(context.Background(), principal, "pricing_set", json.RawMessage(test.arguments), "")
+			result, err := executor.Invoke(context.Background(), principal, "pricing_mutate", json.RawMessage(test.arguments), "")
 			if err != nil || result.Status != "error" || result.Code != "invalid_parameters" || !strings.Contains(result.Detail, test.wantDetail) {
 				t.Errorf("%s %s: %+v %v, want invalid_parameters naming %q", adapter, test.arguments, result, err, test.wantDetail)
 			}
 		}
-		result, err := executor.Invoke(context.Background(), principal, "pricing_set",
-			json.RawMessage(`{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":900,"utc_end":1200,"time_zone":"Asia/Shanghai","weekdays":[1,2,3,4,5],"holiday_calendar":"cn","exclude_dates":["2026-12-25"],"prompt_price_per_1m":4}]}`), "")
+		result, err := executor.Invoke(context.Background(), principal, "pricing_mutate",
+			json.RawMessage(`{"action":"set_model","model_price":{"model":"deepseek-chat","mode":"custom","prompt_price_per_1m":2,"tiers":[{"utc_start":900,"utc_end":1200,"time_zone":"Asia/Shanghai","weekdays":[1,2,3,4,5],"holiday_calendar":"cn","exclude_dates":["2026-12-25"],"prompt_price_per_1m":4}]}}`), "")
 		if err != nil || result.Status != "pending" || result.OperationID == "" {
 			t.Errorf("%s: a valid zoned weekday/holiday tier was not prepared for approval: %+v %v", adapter, result, err)
 		}
@@ -276,17 +276,17 @@ func TestPricingReadsAreOfferedToBothAdapters(t *testing.T) {
 	for _, adapter := range []string{"agent", "mcp"} {
 		principal := capability.Principal{ID: "administrator", Adapter: adapter, IsAdmin: true}
 		for name, arguments := range map[string]string{
-			"pricing_overview":       `{}`,
-			"pricing_get":            `{"model":"deepseek-chat"}`,
-			"pricing_catalog_search": `{"query":"gpt"}`,
-			"pricing_quote":          `{"model":"gpt-5","input_tokens":1000}`,
+			"overview":       `{"mode":"overview"}`,
+			"model":          `{"mode":"model","model":"deepseek-chat"}`,
+			"catalog_search": `{"mode":"catalog_search","query":"gpt"}`,
+			"quote":          `{"mode":"quote","quote":{"model":"gpt-5","input_tokens":1000}}`,
 		} {
-			result, err := executor.Invoke(context.Background(), principal, name, json.RawMessage(arguments), "")
+			result, err := executor.Invoke(context.Background(), principal, "pricing_inspect", json.RawMessage(arguments), "")
 			if err != nil || result.Status != "success" {
 				t.Errorf("%s %s: %+v %v", adapter, name, result, err)
 			}
 		}
-		result, err := executor.Invoke(context.Background(), principal, "requests_cost_breakdown", json.RawMessage(`{"id":404}`), "")
+		result, err := executor.Invoke(context.Background(), principal, "requests_inspect", json.RawMessage(`{"id":404}`), "")
 		if err != nil || result.Status != "error" || result.Code != "resource_missing" {
 			t.Errorf("%s: a missing request must be resource_missing: %+v %v", adapter, result, err)
 		}
@@ -297,7 +297,7 @@ func TestPricingReadsAreOfferedToBothAdapters(t *testing.T) {
 // its inferred schema has to accept what the repository actually returns.
 func TestRequestCostBreakdownResultsPassTheirOwnSchema(t *testing.T) {
 	t.Parallel()
-	definition, err := pricingExecutor(t).Registry.Lookup("requests_cost_breakdown", capability.Principal{Adapter: "mcp", IsAdmin: true})
+	definition, err := pricingExecutor(t).Registry.Lookup("requests_inspect", capability.Principal{Adapter: "mcp", IsAdmin: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,8 @@ func TestRequestCostBreakdownResultsPassTheirOwnSchema(t *testing.T) {
 		"priced": {Status: "priced", StoredNanos: &nanos, StoredTier: &tier, Quote: &quote, RecomputedMatches: true,
 			Version: &repository.PriceVersion{ID: 7, Available: true, Price: repository.VersionPrice{ModelPrice: price}}},
 	} {
-		if _, err := definition.ValidateOutput(breakdown); err != nil {
+		bd := breakdown
+		if _, err := definition.ValidateOutput(RequestsInspectOutput{Mode: "detail", CostBreakdown: &bd}); err != nil {
 			t.Errorf("%s breakdown refused by its schema: %v", name, err)
 		}
 	}
@@ -368,14 +369,15 @@ func TestRequestDetailsExposeStructuredEvidenceOnlyOnSingleReads(t *testing.T) {
 	for _, adapter := range []string{"agent", "mcp"} {
 		principal := capability.Principal{ID: "administrator", Adapter: adapter, IsAdmin: true}
 		for _, row := range page.Items {
-			result, err := executor.Invoke(context.Background(), principal, "requests_get", json.RawMessage(fmt.Sprintf(`{"id":%d}`, row.ID)), "")
+			result, err := executor.Invoke(context.Background(), principal, "requests_inspect", json.RawMessage(fmt.Sprintf(`{"id":%d}`, row.ID)), "")
 			if err != nil || result.Status != "success" {
 				t.Fatalf("%s detail: %+v %v", adapter, result, err)
 			}
-			var detail RequestDetail
-			if err := json.Unmarshal(result.Data, &detail); err != nil || !reflect.DeepEqual(detail.StructuredUsage, event.StructuredUsage) {
+			var out RequestsInspectOutput
+			if err := json.Unmarshal(result.Data, &out); err != nil || out.Detail == nil || !reflect.DeepEqual(out.Detail.StructuredUsage, event.StructuredUsage) {
 				t.Fatalf("%s structured evidence: %s %v", adapter, result.Data, err)
 			}
+			detail := *out.Detail
 			wantCode, wantStatus := codes[row.RequestID], 400
 			if row.RequestID == "unknown" || row.RequestID == "success" {
 				wantCode = ""
@@ -387,7 +389,7 @@ func TestRequestDetailsExposeStructuredEvidenceOnlyOnSingleReads(t *testing.T) {
 				t.Fatalf("%s failure evidence for %s: %s", adapter, row.RequestID, result.Data)
 			}
 		}
-		result, err := executor.Invoke(context.Background(), principal, "requests_list", json.RawMessage(`{}`), "")
+		result, err := executor.Invoke(context.Background(), principal, "requests_inspect", json.RawMessage(`{"mode":"list"}`), "")
 		if err != nil || result.Status != "success" || strings.Contains(string(result.Data), "structured_usage") || strings.Contains(string(result.Data), "fail_code") || strings.Contains(string(result.Data), "fail_body") || strings.Contains(string(result.Data), "fail_status_code") {
 			t.Fatalf("%s list expanded detail: %+v %v", adapter, result, err)
 		}
@@ -440,17 +442,17 @@ func TestPricingWriteRevisionsCoverHistoricalObservedModels(t *testing.T) {
 	}
 	registry := capability.NewRegistry()
 	service := &Service{Pricing: pricingSvc, Repo: repo, Cipher: cipher}
-	if err := service.registerPricing(registry); err != nil {
+	if err := service.Register(registry); err != nil {
 		t.Fatal(err)
 	}
 	executor := &capability.Executor{Registry: registry, Store: repository.AgentStore{Repo: repo, Cipher: cipher}}
 	principal := capability.Principal{ID: "administrator", Adapter: "agent", IsAdmin: true}
 
-	// Prepare a pricing_set edit against legacy-variant.
-	prepared, err := executor.Invoke(ctx, principal, "pricing_set",
-		json.RawMessage(`{"model":"legacy-variant","mode":"custom","prompt_price_per_1m":3,"completion_price_per_1m":6,"price_multiplier":1}`), "")
+	// Prepare a pricing_mutate set_model edit against legacy-variant.
+	prepared, err := executor.Invoke(ctx, principal, "pricing_mutate",
+		json.RawMessage(`{"action":"set_model","model_price":{"model":"legacy-variant","mode":"custom","prompt_price_per_1m":3,"completion_price_per_1m":6,"price_multiplier":1}}`), "")
 	if err != nil || prepared.Status != "pending" || prepared.OperationID == "" {
-		t.Fatalf("prepare pricing_set = %+v, err=%v", prepared, err)
+		t.Fatalf("prepare pricing_mutate = %+v, err=%v", prepared, err)
 	}
 	// A second writer updates the historical model before approval commits.
 	if _, err := pricingSvc.SetModelMode(ctx, pricing.ModeChange{
@@ -465,18 +467,18 @@ func TestPricingWriteRevisionsCoverHistoricalObservedModels(t *testing.T) {
 		t.Fatalf("Decide returned unexpected transport err: %v", err)
 	}
 	if operation.Status != "error" || operation.Result.Code != "resource_conflict" {
-		t.Fatalf("stale historical pricing_set was not rejected: %+v", operation)
+		t.Fatalf("stale historical pricing_mutate was not rejected: %+v", operation)
 	}
 	stored, found, err := pricingSvc.GetPrice(ctx, "legacy-variant")
 	if err != nil || !found || stored.PromptPricePer1M != 5 || stored.CompletionPer1M != 10 {
 		t.Fatalf("concurrent price was overwritten: %+v found=%v err=%v", stored, found, err)
 	}
 
-	// Verify pricing_delete also rejects stale approvals on the historical model.
-	delPrepared, err := executor.Invoke(ctx, principal, "pricing_delete",
-		json.RawMessage(`{"model":"legacy-variant"}`), "")
+	// Verify resource_delete model_price also rejects stale approvals on the historical model.
+	delPrepared, err := executor.Invoke(ctx, principal, "resource_delete",
+		json.RawMessage(`{"resource_type":"model_price","model":"legacy-variant"}`), "")
 	if err != nil || delPrepared.Status != "pending" || delPrepared.OperationID == "" {
-		t.Fatalf("prepare pricing_delete = %+v, err=%v", delPrepared, err)
+		t.Fatalf("prepare resource_delete model_price = %+v, err=%v", delPrepared, err)
 	}
 	if _, err := pricingSvc.SetModelMode(ctx, pricing.ModeChange{
 		Model: "legacy-variant", Mode: pricing.ModeCustom,
@@ -489,17 +491,17 @@ func TestPricingWriteRevisionsCoverHistoricalObservedModels(t *testing.T) {
 		t.Fatalf("Decide delete returned unexpected err: %v", err)
 	}
 	if delOp.Status != "error" || delOp.Result.Code != "resource_conflict" {
-		t.Fatalf("stale historical pricing_delete was not rejected: %+v", delOp)
+		t.Fatalf("stale historical resource_delete was not rejected: %+v", delOp)
 	}
 	if stored, found, err := pricingSvc.GetPrice(ctx, "legacy-variant"); err != nil || !found || stored.PromptPricePer1M != 7 {
 		t.Fatalf("concurrent price was deleted by stale operation: %+v found=%v err=%v", stored, found, err)
 	}
 
-	// A fresh pricing_set without intervening edits succeeds.
-	freshPrepared, err := executor.Invoke(ctx, principal, "pricing_set",
-		json.RawMessage(`{"model":"legacy-variant","mode":"custom","prompt_price_per_1m":9,"completion_price_per_1m":18,"price_multiplier":1}`), "")
+	// A fresh pricing_mutate without intervening edits succeeds.
+	freshPrepared, err := executor.Invoke(ctx, principal, "pricing_mutate",
+		json.RawMessage(`{"action":"set_model","model_price":{"model":"legacy-variant","mode":"custom","prompt_price_per_1m":9,"completion_price_per_1m":18,"price_multiplier":1}}`), "")
 	if err != nil || freshPrepared.Status != "pending" {
-		t.Fatalf("prepare fresh pricing_set = %+v, err=%v", freshPrepared, err)
+		t.Fatalf("prepare fresh pricing_mutate = %+v, err=%v", freshPrepared, err)
 	}
 	freshOp, err := executor.Decide(ctx, principal, freshPrepared.OperationID, true, "")
 	if err != nil || freshOp.Status != "success" {

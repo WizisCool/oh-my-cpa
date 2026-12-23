@@ -34,6 +34,7 @@ var NON_RETRYABLE_FAILURES = map[string]bool{
 	// The answer ended for a length or content-filter reason, or streamed a call this loop cannot
 	// execute: the identical request reaches the same end.
 	"unsupported_output": true,
+	"output_truncated":   true,
 	// Local refusals, not inference failures.
 	"resource_conflict":    true,
 	"resource_missing":     true,
@@ -60,7 +61,7 @@ func (failure *inferenceFailure) Unwrap() error { return failure.cause }
 func describeRunFailure(err error) *RunFailure {
 	failure := &RunFailure{Code: capability.ErrorCode(err)}
 	switch err.Error() {
-	case "gateway_unavailable", "gateway_auth_failed", "upstream_rejected", "upstream_rate_limited", "request_too_large", "context_length_exceeded", "model_not_found", "model_or_endpoint_missing", "unsupported_parameter", "invalid_gateway_response", "stream_incomplete", "unsupported_output", "invalid_image":
+	case "gateway_unavailable", "gateway_auth_failed", "upstream_rejected", "upstream_rate_limited", "request_too_large", "context_length_exceeded", "model_not_found", "model_or_endpoint_missing", "unsupported_parameter", "invalid_gateway_response", "stream_incomplete", "unsupported_output", "output_truncated", "invalid_image":
 		failure.Code = err.Error()
 	}
 	var upstream *gateway.Error
@@ -106,6 +107,14 @@ func (r *Runtime) streamWithRetries(ctx context.Context, clients map[string]Mode
 			endpoint, _ := gateway.ParseEndpoint(conversation.Endpoint)
 			request := gateway.AgentRequest{Endpoint: endpoint, Model: conversation.Model, ReasoningEffort: conversation.ReasoningEffort, Messages: messages, Tools: tools}
 			reply, err = client.StreamAgent(ctx, request, func(event gateway.Event) error {
+				switch event.Type {
+				case "tool_call_start":
+					emissionErr = emit(Event{Type: "tool_call_start", ToolCallID: event.ToolCallID, ToolCallName: event.ToolCallName, Round: turn.Rounds})
+					return emissionErr
+				case "tool_call_delta":
+					emissionErr = emit(Event{Type: "tool_call_delta", ToolCallID: event.ToolCallID, ToolCallName: event.ToolCallName, Content: event.Content, Round: turn.Rounds})
+					return emissionErr
+				}
 				kind := "text"
 				if event.Type == "thought" {
 					kind = "thought"

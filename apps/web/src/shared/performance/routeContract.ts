@@ -26,6 +26,8 @@ export interface RouteDescriptor {
   readonly priority: RoutePriority;
   /** Skeleton geometry frame rendered while the route's chunk downloads. */
   readonly loadingBody?: RouteLoadingBody;
+  /** The page shows no title of its own, so the desktop top bar names it. Every other page is named by its heading. */
+  readonly isTitledByShell?: boolean;
   /** Concurrent transition mode (`React.startTransition`) vs immediate synchronous navigation. */
   readonly transition?: RouteTransitionMode;
   /** Preloads the route's primary chunk and any critical lazy sub-chunks (e.g. ECharts modules). */
@@ -74,8 +76,9 @@ export interface RouteRegistry {
 }
 
 function normalizePathname(raw: string): string {
-  const withoutQuery = raw.split('?')[0]?.split('#')[0] ?? '/';
-  if (!withoutQuery || withoutQuery === '/') return '/dashboard';
+  // The router serves `/agent/` as `/agent`, so the registry has to know it by the same name.
+  const withoutQuery = (raw.split('?')[0]?.split('#')[0] ?? '').replace(/\/+$/, '');
+  if (!withoutQuery) return '/dashboard';
   return withoutQuery.startsWith('/') ? withoutQuery : `/${withoutQuery}`;
 }
 

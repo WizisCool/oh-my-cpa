@@ -127,6 +127,10 @@ type RequestItem struct {
 	UserAgent string `json:"user_agent,omitempty"`
 }
 
+func ProjectRequest(row repository.UsageEventRow) RequestItem {
+	return projectRequest(row)
+}
+
 func projectRequest(row repository.UsageEventRow) RequestItem {
 	callPoint := row.Model
 	if row.ModelAlias != nil && *row.ModelAlias != "" {
@@ -164,60 +168,4 @@ type RequestPage struct {
 	Items      []RequestItem `json:"items"`
 	NextCursor string        `json:"next_cursor,omitempty"`
 	HasMore    bool          `json:"has_more"`
-}
-
-func (s *Service) registerUsage(registry *capability.Registry) error {
-	if err := read(registry, "usage_aggregate", "The first stop for usage questions: requests, tokens, cost and failures over a window (default last 24 hours), grouped by group_by; is_trend groups by time bucket instead (data.groups is then a time series). Covers retained request records only.", s.AnalyzeUsage); err != nil {
-		return err
-	}
-	if err := read(registry, "usage_compare", "Compare the requested window with the immediately preceding equal-length window.", func(ctx context.Context, input UsageInput) (Comparison, error) {
-		current, err := s.AnalyzeUsage(ctx, input)
-		if err != nil {
-			return Comparison{}, err
-		}
-		input.ToMS = current.FromMS
-		input.FromMS = current.FromMS - (current.ToMS - current.FromMS)
-		previous, err := s.AnalyzeUsage(ctx, input)
-		return Comparison{current, previous}, err
-	}); err != nil {
-		return err
-	}
-	if err := read(registry, "requests_list", "Page through individual request records matching the filters, newest first. For counts, totals or trends use usage_aggregate with the same filters.", func(ctx context.Context, input UsageInput) (RequestPage, error) {
-		filter, err := input.filter(ctx)
-		if err != nil {
-			return RequestPage{}, err
-		}
-		ctx, cancel := queryContext(ctx)
-		defer cancel()
-		page, err := s.Repo.ListUsageEvents(ctx, filter)
-		output := RequestPage{Items: []RequestItem{}, NextCursor: page.NextCursor, HasMore: page.HasMore}
-		for _, row := range page.Items {
-			output.Items = append(output.Items, projectRequest(row))
-		}
-		return output, err
-	}); err != nil {
-		return err
-	}
-	if err := read(registry, "requests_get", "Read one request's safe accounting metadata and explicit failure classification; excludes raw logs and network identity.", func(ctx context.Context, input struct {
-		ID int64 `json:"id"`
-	}) (RequestDetail, error) {
-		row, err := s.Repo.GetUsageEvent(ctx, input.ID)
-		return RequestDetail{
-			RequestItem: projectRequest(row), StructuredUsage: usage.SanitizeStructuredUsage(row.StructuredUsage),
-			FailStatusCode: row.FailStatusCode, FailCode: row.FailCode,
-		}, err
-	}); err != nil {
-		return err
-	}
-	return read(registry, "requests_cost_breakdown", "Explain one recorded request's cost: its pricing status, the stored amount in USD nanos, the price and channel versions it locked, the tier that governed it, the service tier it was billed on and each token bucket's rate. Use it to answer why a request cost what it did or why it is unpriced.", func(ctx context.Context, input struct {
-		ID int64 `json:"id"`
-	}) (repository.RequestCostBreakdown, error) {
-		ctx, cancel := queryContext(ctx)
-		defer cancel()
-		breakdown, err := s.Repo.GetUsageEventCostBreakdown(ctx, input.ID)
-		if errors.Is(err, repository.ErrNotFound) {
-			return breakdown, errors.New("resource_missing")
-		}
-		return breakdown, err
-	})
 }

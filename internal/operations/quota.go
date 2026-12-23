@@ -1,9 +1,6 @@
 package operations
 
 import (
-	"context"
-	"errors"
-	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 )
 
@@ -47,37 +44,4 @@ func SafeQuota(value *quota.NormalizedQuota) Quota {
 		result.Plan = &QuotaSubscription{PlanType: safeLabel(value.Plan.PlanType), PlanLabel: safeLabel(value.Plan.PlanLabel), Tier: value.Plan.Tier, IsSubscriptionActive: value.Plan.IsSubscriptionActive}
 	}
 	return result
-}
-func (s *Service) registerQuota(registry *capability.Registry) error {
-	type Input struct {
-		AuthIndex string `json:"auth_index,omitempty"`
-	}
-	type Output struct {
-		Items []Quota `json:"items"`
-	}
-	if err := read(registry, "quota_list", "Read subscription plans, upstream quota percentages and reset times, recorded API-equivalent usage, and estimated full-window capacity. Missing or stale observations remain unknown.", func(ctx context.Context, input Input) (Output, error) {
-		items, err := s.Quotas(ctx)
-		output := Output{Items: []Quota{}}
-		for _, item := range items {
-			if input.AuthIndex == "" || item.AuthIndex == input.AuthIndex {
-				output.Items = append(output.Items, item)
-			}
-		}
-		if len(output.Items) > 100 {
-			return Output{}, errors.New("tool_result_too_large")
-		}
-		return output, err
-	}); err != nil {
-		return err
-	}
-	metadata := Meta("quota_refresh", "Refresh one credential's upstream quota observation, subscription tier and estimated full-window capacity; does not reset or spend quota credits. Meta observes quota through its key-exchange endpoint, which may mint a key; returned keys are discarded.", "write", "low")
-	metadata.Invalidates = []string{"management-quota"}
-	return capability.Register(registry, metadata, nil, func(ctx context.Context, input struct {
-		AuthIndex string `json:"auth_index"`
-	}, _, _ string) (Quota, error) {
-		if input.AuthIndex == "" {
-			return Quota{}, errors.New("invalid_parameters")
-		}
-		return s.RefreshQuota(ctx, input.AuthIndex)
-	})
 }

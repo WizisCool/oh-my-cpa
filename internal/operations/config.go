@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 )
 
@@ -57,33 +56,6 @@ func (s *Service) SetScalar(ctx context.Context, key string, value any, revision
 		s.Notify()
 	}
 	return nil
-}
-func (s *Service) registerConfig(registry *capability.Registry) error {
-	if err := read(registry, "config_read", "Read allowlisted routing and retry settings; no raw YAML or proxy credentials.", s.ReadConfig); err != nil {
-		return err
-	}
-	type Input struct {
-		Key   string `json:"key"`
-		Value any    `json:"value"`
-	}
-	metadata := Meta("config_set", "Change one allowlisted routing or retry setting after confirmation.", "write", "high")
-	metadata.Invalidates = []string{"management-config", "management-config-source"}
-	return capability.Register(registry, metadata, func(ctx context.Context, input Input) (capability.Preview, error) {
-		if !AGENT_CONFIG_KEYS[input.Key] {
-			return capability.Preview{}, errors.New("capability_forbidden")
-		}
-		if _, err := ValidateScalarValue(input.Key, input.Value); err != nil {
-			return capability.Preview{}, errors.New("invalid_parameters")
-		}
-		current, err := s.ReadConfig(ctx, Empty{})
-		return capability.Preview{Target: input.Key, Revision: current.Revision, Changes: map[string]any{"before": current.Values[input.Key], "after": input.Value}}, err
-	}, func(ctx context.Context, input Input, revision, _ string) (Done, error) {
-		if !AGENT_CONFIG_KEYS[input.Key] {
-			return Done{}, errors.New("capability_forbidden")
-		}
-		err := s.SetScalar(ctx, input.Key, input.Value, revision)
-		return Done{err == nil}, err
-	})
 }
 
 // configWriteOutcome reports a failed configuration write. A write CPA refused,

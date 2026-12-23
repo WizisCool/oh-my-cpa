@@ -17,6 +17,7 @@ import { useIsPhoneViewport } from '../../hooks/useIsPhoneViewport';
 import { ArrowUpOutlined, CloseOutlined, PictureOutlined } from '../icons';
 import styles from './Workspace.module.css';
 import { Tooltip } from '../common/Tooltip';
+import { Kbd } from '../common/Kbd';
 
 /**
  * Something `/` runs: an action of the page, or a setting of the next message. A command is listed
@@ -64,7 +65,17 @@ export interface AssistantComposerProps {
   /** A reading under the composer, opposite the note, such as how full the model's context is. */
   status?: React.ReactNode;
   /** Offered when the runtime has an attachment adapter: the picker's label and the remove label. */
-  attachments?: { addLabel: string; removeLabel: string; icon?: React.ReactNode };
+  attachments?: {
+    addLabel: string;
+    removeLabel: string;
+    icon?: React.ReactNode;
+    /**
+     * When set, files dropped anywhere on the composer's pane - the transcript above it included -
+     * are attached, and while a drag is over the pane the frame draws a dashed outline with this
+     * caption under it.
+     */
+    dropLabel?: string;
+  };
   /** Offered when the runtime queues messages sent during a run. */
   queue?: { summary: (count: number) => string; removeLabel: string };
   /** Offered when the page has commands or names to complete: `/` and `@` open a list above the box. */
@@ -112,13 +123,17 @@ const PHONE_ROWS = { minRows: 1, maxRows: 5 };
  * the model, send - and nothing that only reports: readings sit under it with the note, and `/`
  * and `@` are taught by the placeholder rather than by buttons.
  */
-export function AssistantComposer(props: AssistantComposerProps) {
+export const AssistantComposer = React.memo(function AssistantComposer(props: AssistantComposerProps) {
   // The input reads the open list from this root, so it has to sit above the hooks that ask for it.
   return (
     <ComposerPrimitive.TriggerPopoverRoot>
       <ComposerSurface {...props} />
     </ComposerPrimitive.TriggerPopoverRoot>
   );
+});
+
+function hasFiles(event: DragEvent): boolean {
+  return !!event.dataTransfer && Array.from(event.dataTransfer.types).includes('Files');
 }
 
 function ComposerSurface({
@@ -145,6 +160,55 @@ function ComposerSurface({
   const queuedCount = useAuiState(state => state.composer.queue.length);
   const hasDraft = useAuiState(state => state.composer.text.trim().length > 0 || state.composer.attachments.length > 0);
   const shouldShowStop = isRunning && (!hasQueue || !hasDraft);
+  // Escape stops a run only from an empty box: with a draft it belongs to the draft, and an open
+  // `/` or `@` list takes it first.
+  const canCancelOnEscape = isRunning && !hasDraft;
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  const [isDropTarget, setIsDropTarget] = React.useState(false);
+  const dropLabel = attachments?.dropLabel;
+
+  // The pane is the composer's parent: the transcript and the box together. Files dropped on the
+  // frame itself are taken by its own dropzone, which marks the drop handled.
+  React.useEffect(() => {
+    const pane = rootRef.current?.parentElement;
+    if (!pane || !dropLabel) return undefined;
+    let depth = 0;
+    const canAttach = () => aui.thread.getState().capabilities.attachments;
+    const enter = (event: DragEvent) => {
+      if (!hasFiles(event) || !canAttach()) return;
+      event.preventDefault();
+      depth += 1;
+      setIsDropTarget(true);
+    };
+    const over = (event: DragEvent) => {
+      if (!hasFiles(event) || !canAttach()) return;
+      event.preventDefault();
+    };
+    const leave = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setIsDropTarget(false);
+    };
+    const drop = (event: DragEvent) => {
+      depth = 0;
+      setIsDropTarget(false);
+      if (!hasFiles(event) || event.defaultPrevented || !canAttach()) return;
+      event.preventDefault();
+      for (const file of Array.from(event.dataTransfer?.files ?? [])) {
+        void aui.composer.addAttachment(file).catch(() => undefined);
+      }
+    };
+    pane.addEventListener('dragenter', enter);
+    pane.addEventListener('dragover', over);
+    pane.addEventListener('dragleave', leave);
+    pane.addEventListener('drop', drop);
+    return () => {
+      pane.removeEventListener('dragenter', enter);
+      pane.removeEventListener('dragover', over);
+      pane.removeEventListener('dragleave', leave);
+      pane.removeEventListener('drop', drop);
+    };
+  }, [aui, dropLabel]);
 
   const submit = () => {
     const thread = aui.thread.getState();
@@ -201,7 +265,7 @@ function ComposerSurface({
     </Tooltip>
   );
   const stop = (
-    <Tooltip title={stopLabel}>
+    <Tooltip title={<span className={styles['tip-keys']}>{stopLabel}{canCancelOnEscape && <Kbd keys="escape" />}</span>}>
       <ComposerPrimitive.Cancel asChild>
         <button type="button" className={styles['send-button']} data-action="stop" aria-label={stopLabel}>
           <span className={styles['stop-glyph']} aria-hidden="true" />
@@ -257,7 +321,11 @@ function ComposerSurface({
   }, [hasTriggers]);
 
   return (
-    <div className={cn(styles['composer'], isPhone && styles['is-phone'])}>
+    <div
+      ref={rootRef}
+      className={cn(styles['lane'], styles['composer'], isPhone && styles['is-phone'])}
+      data-drop-target={isDropTarget || undefined}
+    >
       {/* Messages sent during a run wait in a tray on the box they were typed in, in the order
           they will go out, each one removable until its turn comes. */}
       {queue && queuedCount > 0 && (
@@ -307,7 +375,9 @@ function ComposerSurface({
             </ComposerPrimitive.Attachments>
           </ComposerPrimitive.AttachmentDropzone>
         )}
-        {header}
+        {/* Each strip - a quote, an awaiting hint - is a wash row inset from the frame, never a ruled
+            line across it. */}
+        {header && <div className={styles['composer-strips']}>{header}</div>}
         {chips && <div className={styles['composer-chips']}>{chips}</div>}
         <div className={styles['composer-body']}>
           <ComposerPrimitive.Input
@@ -315,7 +385,7 @@ function ComposerSurface({
             aria-label={inputLabel}
             placeholder={placeholder}
             submitMode="enter"
-            cancelOnEscape={false}
+            cancelOnEscape={canCancelOnEscape}
             unstable_focusOnRunStart={false}
             onKeyDown={onKeyDown}
             {...(isPhone ? PHONE_ROWS : DESKTOP_ROWS)}
@@ -331,6 +401,7 @@ function ComposerSurface({
           </div>
         )}
       </ComposerPrimitive.Root>
+      {isDropTarget && dropLabel && <p className={styles['drop-caption']} role="status">{dropLabel}</p>}
       {(note || status) && (
         <div className={styles['composer-under']}>
           {note && <p className={styles['composer-note']}>{note}</p>}

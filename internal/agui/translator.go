@@ -22,10 +22,18 @@ type Translator struct {
 	step      string
 	sequence  int
 	started   map[string]bool
+	ended     map[string]bool
+	hasArgs   map[string]bool
 }
 
 func NewTranslator(runID string, emit func(Event) error) *Translator {
-	return &Translator{emit: emit, runID: runID, started: map[string]bool{}}
+	return &Translator{
+		emit:    emit,
+		runID:   runID,
+		started: map[string]bool{},
+		ended:   map[string]bool{},
+		hasArgs: map[string]bool{},
+	}
 }
 
 // Started opens the run. It is sent only once the runtime has persisted the turn, so a client that
@@ -107,22 +115,71 @@ func (t *Translator) closeStep() error {
 	return t.emit(Event{Type: STEP_FINISHED, StepName: step})
 }
 
-// ToolCall announces a call before it executes, with its complete arguments: the operator sees
-// what is being done while it is being done, not after.
-func (t *Translator) ToolCall(id, name, arguments string, metadata map[string]any) error {
+// ToolCallStart opens a tool call as soon as the model begins streaming it, before its full
+// arguments have finished arriving.
+func (t *Translator) ToolCallStart(id, name string, metadata map[string]any) error {
+	if id == "" || t.started[id] {
+		return nil
+	}
 	if err := t.closeMessage(); err != nil {
 		return err
 	}
 	t.started[id] = true
-	if err := t.emit(Event{Type: TOOL_CALL_START, ToolCallID: id, ToolCallName: name, Metadata: metadata}); err != nil {
+	return t.emit(Event{Type: TOOL_CALL_START, ToolCallID: id, ToolCallName: name, Metadata: metadata})
+}
+
+// ToolCallArgs emits one incremental JSON argument chunk for a started tool call.
+func (t *Translator) ToolCallArgs(id, delta string) error {
+	if id == "" || delta == "" || !t.started[id] || t.ended[id] {
+		return nil
+	}
+	t.hasArgs[id] = true
+	return t.emit(Event{Type: TOOL_CALL_ARGS, ToolCallID: id, Delta: delta})
+}
+
+// ToolCallEnd closes a tool call's argument stream once the model's arguments are complete.
+func (t *Translator) ToolCallEnd(id string) error {
+	if id == "" || !t.started[id] || t.ended[id] {
+		return nil
+	}
+	t.ended[id] = true
+	return t.emit(Event{Type: TOOL_CALL_END, ToolCallID: id})
+}
+
+// ResetStreamedToolCalls clears unended tool-call tracking when an upstream attempt is retried.
+func (t *Translator) ResetStreamedToolCalls() {
+	for id := range t.started {
+		if !t.ended[id] {
+			delete(t.started, id)
+			delete(t.hasArgs, id)
+		}
+	}
+}
+
+// ToolCall announces a call before it executes, with its complete arguments: if the call was
+// already streamed live via ToolCallStart/ToolCallArgs, this finalizes it cleanly without
+// duplicating start or already-streamed argument chunks.
+func (t *Translator) ToolCall(id, name, arguments string, metadata map[string]any) error {
+	if err := t.closeMessage(); err != nil {
 		return err
 	}
-	if arguments != "" {
+	if !t.started[id] {
+		t.started[id] = true
+		if err := t.emit(Event{Type: TOOL_CALL_START, ToolCallID: id, ToolCallName: name, Metadata: metadata}); err != nil {
+			return err
+		}
+	}
+	if arguments != "" && !t.hasArgs[id] {
+		t.hasArgs[id] = true
 		if err := t.emit(Event{Type: TOOL_CALL_ARGS, ToolCallID: id, Delta: arguments}); err != nil {
 			return err
 		}
 	}
-	return t.emit(Event{Type: TOOL_CALL_END, ToolCallID: id})
+	if !t.ended[id] {
+		t.ended[id] = true
+		return t.emit(Event{Type: TOOL_CALL_END, ToolCallID: id})
+	}
+	return nil
 }
 
 // ToolResult reports what a call returned, as the exact text the model receives. A resumed run

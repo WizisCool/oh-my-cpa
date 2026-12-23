@@ -58,7 +58,9 @@ function numberOf(value: unknown): number | undefined {
 function upsertTrace(traces: Trace[], id: string, update: (trace: Trace) => Trace): Trace[] {
   const index = traces.findIndex(trace => trace.id === id);
   if (index < 0) return [...traces, update({ id, name: '', result: { status: 'running' } })];
-  return traces.map((trace, position) => (position === index ? update(trace) : trace));
+  const next = traces.slice();
+  next[index] = update(traces[index]);
+  return next;
 }
 
 /** The receipt a tool result carries: the exact JSON the model received. */
@@ -118,7 +120,9 @@ function openMessage(frame: RunFrame, messageId: string, type: 'thought' | 'text
 function appendMessage(frame: RunFrame, messageId: string, type: 'thought' | 'text', delta: string): RunFrame {
   const opened = messageId in frame.messageParts ? frame : openMessage(frame, messageId, type);
   const index = opened.messageParts[messageId];
-  const parts = opened.parts.map((part, position) => (position === index ? { ...part, content: (part.content ?? '') + delta } : part));
+  const parts = opened.parts.slice();
+  const prev = parts[index];
+  parts[index] = { ...prev, content: (prev.content ?? '') + delta };
   return { ...opened, parts };
 }
 
@@ -137,7 +141,7 @@ export function applyAgentEvent(frame: RunFrame, event: AgentEvent): RunFrame {
       if (!Array.isArray(parts)) return { ...frame, retry };
       // The checkpoint replaces the whole turn, so calls the discarded attempt had already
       // started leave with the text it streamed: keeping them would leave a `running` trace
-      // nothing ever settles, and the activity strip would report a call that is already gone.
+      // nothing ever settles, and the run ledger would report a call that is already gone.
       const checkpoint = parts as TurnPart[];
       const referenced = new Set(checkpoint.filter(part => part.type === 'tool' && part.trace_id).map(part => part.trace_id));
       return {
@@ -161,7 +165,8 @@ export function applyAgentEvent(frame: RunFrame, event: AgentEvent): RunFrame {
       return appendMessage({ ...frame, retry: undefined }, event.messageId, 'thought', event.delta);
     case EventType.TOOL_CALL_START: {
       const startedAt = numberOf(metadata.started_at_ms);
-      // A retried request can begin with a call; the strip stops reporting the retry once the
+      const round = numberOf(metadata.round);
+      // A retried request can begin with a call; the ledger stops reporting the retry once the
       // replacement attempt names what it is doing.
       return {
         ...frame,
@@ -174,6 +179,7 @@ export function applyAgentEvent(frame: RunFrame, event: AgentEvent): RunFrame {
           name: event.toolCallName,
           arguments: '',
           result: { status: 'running' },
+          ...(round !== undefined ? { round } : {}),
           ...(startedAt ? { started_at_ms: startedAt } : {}),
         })),
       };
@@ -183,6 +189,7 @@ export function applyAgentEvent(frame: RunFrame, event: AgentEvent): RunFrame {
     case EventType.TOOL_CALL_RESULT: {
       const startedAt = numberOf(metadata.started_at_ms);
       const endedAt = numberOf(metadata.ended_at_ms);
+      const round = numberOf(metadata.round);
       // A resumed run reports a call an earlier run started: the trace is created without a
       // part, because that call already has its place in the stored turn.
       return {
@@ -190,6 +197,7 @@ export function applyAgentEvent(frame: RunFrame, event: AgentEvent): RunFrame {
         traces: upsertTrace(frame.traces, event.toolCallId, trace => ({
           ...trace,
           result: parseReceipt(event.content),
+          ...(round !== undefined ? { round } : {}),
           ...(startedAt ? { started_at_ms: startedAt } : {}),
           ...(endedAt ? { ended_at_ms: endedAt } : {}),
         })),

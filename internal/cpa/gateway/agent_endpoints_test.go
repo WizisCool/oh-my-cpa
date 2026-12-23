@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -63,7 +64,7 @@ func TestAgentResponsesRound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reply.Content != "checking" || len(reply.Calls) != 1 || reply.Calls[0].ID != "call-3" || reply.Calls[0].Function.Arguments != `{"limit":5}` || *reply.Usage.TotalTokens != 12 || len(events) != 2 || events[0].Type != "thought" {
+	if reply.Content != "checking" || len(reply.Calls) != 1 || reply.Calls[0].ID != "call-3" || reply.Calls[0].Function.Arguments != `{"limit":5}` || *reply.Usage.TotalTokens != 12 || len(events) != 4 || events[0].Type != "thought" || events[2].Type != "tool_call_start" || events[3].Type != "tool_call_delta" {
 		t.Fatalf("unexpected reply %#v %#v", reply, events)
 	}
 	var wire struct {
@@ -83,7 +84,7 @@ func TestAgentResponsesRound(t *testing.T) {
 		t.Fatalf("unexpected body %s", mustJSON(t, sent))
 	}
 	for name, test := range map[string]struct{ body, code string }{
-		"truncated": {`data: {"type":"response.incomplete","response":{}}` + "\n\n", "unsupported_output"},
+		"truncated": {`data: {"type":"response.incomplete","response":{}}` + "\n\n", "output_truncated"},
 		"failed":    {`data: {"type":"response.failed","response":{"error":{"code":"context_length_exceeded","message":"secret"}}}` + "\n\n", "context_length_exceeded"},
 		"error":     {`data: {"type":"error","code":"rate_limit_error","message":"secret"}` + "\n\n", "upstream_rejected"},
 		"partial":   {`data: {"type":"response.output_text.delta","delta":"partial"}` + "\n\n", "stream_incomplete"},
@@ -115,7 +116,7 @@ func TestAgentMessagesRound(t *testing.T) {
 		t.Fatal(err)
 	}
 	if reply.Content != "checking" || len(reply.Calls) != 2 || reply.Calls[0].Function.Arguments != `{"limit":5}` || reply.Calls[1].Function.Arguments != "{}" || *reply.Usage.TotalTokens != 12 ||
-		len(reply.Thinking) != 1 || reply.Thinking[0].Thinking != "plan" || reply.Thinking[0].Signature != "signed" || len(events) != 2 || events[0].Type != "thought" {
+		len(reply.Thinking) != 1 || reply.Thinking[0].Thinking != "plan" || reply.Thinking[0].Signature != "signed" || len(events) != 6 || events[0].Type != "thought" || events[2].Type != "tool_call_start" || events[3].Type != "tool_call_delta" || events[5].Type != "tool_call_start" {
 		t.Fatalf("unexpected reply %#v %#v", reply, events)
 	}
 	var wire struct {
@@ -137,7 +138,7 @@ func TestAgentMessagesRound(t *testing.T) {
 		}
 	}
 	json.Unmarshal([]byte(mustJSON(t, sent)), &wire)
-	if wire.System != "Be brief." || wire.MaxTokens != AGENT_MESSAGES_MAX_TOKENS || wire.Thinking.Type != "adaptive" || wire.OutputConfig.Effort != "high" || wire.Tools[0].InputSchema["type"] != "object" || len(wire.Messages) != 3 {
+	if wire.System != "Be brief." || wire.MaxTokens != AGENT_MESSAGES_HIGH_EFFORT_MAX_TOKENS || wire.Thinking.Type != "adaptive" || wire.OutputConfig.Effort != "high" || wire.Tools[0].InputSchema["type"] != "object" || len(wire.Messages) != 3 {
 		t.Fatalf("unexpected body %s", mustJSON(t, sent))
 	}
 	assistant, results := wire.Messages[1], wire.Messages[2]
@@ -147,14 +148,57 @@ func TestAgentMessagesRound(t *testing.T) {
 		t.Fatalf("unexpected messages %s", mustJSON(t, sent["messages"]))
 	}
 	for name, test := range map[string]struct{ body, code string }{
-		"truncated": {`data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}` + "\n\n" + `data: {"type":"message_stop"}` + "\n\n", "unsupported_output"},
-		"error":     {`data: {"type":"error","error":{"type":"overloaded_error","message":"secret"}}` + "\n\n", "upstream_rejected"},
-		"partial":   {`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}` + "\n\n", "stream_incomplete"},
-		"orphan":    {`data: {"type":"content_block_delta","index":4,"delta":{"type":"input_json_delta","partial_json":"{}"}}` + "\n\n", "invalid_gateway_response"},
-		"other":     {`data: {"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use"}}` + "\n\n", "unsupported_output"},
+		"truncated":      {`data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}` + "\n\n" + `data: {"type":"message_stop"}` + "\n\n", "output_truncated"},
+		"truncated-tool": {`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c1","name":"present_html"}}` + "\n\n" + `data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"html\":\"<div"}}` + "\n\n" + `data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}` + "\n\n" + `data: {"type":"message_stop"}` + "\n\n", "output_truncated"},
+		"error":          {`data: {"type":"error","error":{"type":"overloaded_error","message":"secret"}}` + "\n\n", "upstream_rejected"},
+		"partial":        {`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}` + "\n\n", "stream_incomplete"},
+		"orphan":         {`data: {"type":"content_block_delta","index":4,"delta":{"type":"input_json_delta","partial_json":"{}"}}` + "\n\n", "invalid_gateway_response"},
+		"other":          {`data: {"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use"}}` + "\n\n", "unsupported_output"},
 	} {
 		if _, _, _, err := streamAgentRound(t, EndpointMessages, "/v1/messages", test.body); err == nil || ErrorEvent(err).Code != test.code {
 			t.Errorf("%s: error %v, wanted %s", name, err, test.code)
 		}
+	}
+}
+
+func TestAgentMessagesMaxTokensFallbackOnUpstreamCap(t *testing.T) {
+	t.Parallel()
+	var seen []int
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var body struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		seen = append(seen, body.MaxTokens)
+		if body.MaxTokens > AGENT_MESSAGES_FALLBACK_MAX_TOKENS {
+			writer.Header().Set("Content-Type", "application/json")
+			writer.WriteHeader(http.StatusBadRequest)
+			_, _ = writer.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 64000 > 16384, which is the maximum allowed for this model"}}`))
+			return
+		}
+		writer.Header().Set("Content-Type", "text/event-stream")
+		_, _ = writer.Write([]byte("data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\"}}\n\n" +
+			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n" +
+			"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n" +
+			"data: {\"type\":\"message_stop\"}\n\n"))
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, "fixture-client-key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := client.StreamAgent(context.Background(), AgentRequest{
+		Endpoint:        EndpointMessages,
+		Model:           "claude-legacy",
+		ReasoningEffort: "max",
+		Messages:        []AgentMessage{{Role: "user", Content: "hi"}},
+	}, func(Event) error { return nil })
+	if err != nil || reply.Content != "ok" {
+		t.Fatalf("fallback failed: reply=%+v err=%v", reply, err)
+	}
+	if len(seen) != 2 || seen[0] != AGENT_MESSAGES_HIGH_EFFORT_MAX_TOKENS || seen[1] != AGENT_MESSAGES_FALLBACK_MAX_TOKENS {
+		t.Fatalf("seen max_tokens = %v, want [%d %d]", seen, AGENT_MESSAGES_HIGH_EFFORT_MAX_TOKENS, AGENT_MESSAGES_FALLBACK_MAX_TOKENS)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/gateway"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/pricing"
@@ -505,14 +504,4 @@ func matchWildcardFoldRunes(p, s []rune) bool {
 		pi++
 	}
 	return pi == len(p)
-}
-
-func (s *Service) registerModelSquare(registry *capability.Registry) error {
-	return read(registry, "models_list", "List models advertised by CPA /v1/models for an existing client key, with configured route provenance when known. Defaults to the first configured client key. Empty upstream_model or provider_id means unresolved provenance. Enriches model_info from the local OpenRouter cache when available; it never establishes availability. No inference or credential disclosure.", func(ctx context.Context, input ModelSquareQuery) (ModelSquareDirectory, error) {
-		directory, err := s.ListModelSquare(ctx, input)
-		if len(directory.Routes) > 2000 {
-			return ModelSquareDirectory{}, errors.New("tool_result_too_large")
-		}
-		return directory, err
-	})
 }

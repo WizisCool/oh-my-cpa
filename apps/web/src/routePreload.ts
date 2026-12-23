@@ -570,7 +570,7 @@ export const ROUTE_DESCRIPTORS: readonly RouteDescriptor[] = [
   { path: '/auth-files', priority: 'normal', loadingBody: 'fleet', preloadChunk: loadLegacyOAuthManagementRedirect },
   { path: '/oauth', priority: 'normal', loadingBody: 'fleet', preloadChunk: loadLegacyOAuthManagementRedirect },
   { path: '/quota', priority: 'normal', loadingBody: 'fleet', preloadChunk: loadLegacyOAuthManagementRedirect },
-  { path: '/agent', priority: 'normal', loadingBody: 'workspace', preloadChunk: loadAgentPage },
+  { path: '/agent', priority: 'normal', loadingBody: 'workspace', isTitledByShell: true, preloadChunk: loadAgentPage },
   { path: '/plugins/store', priority: 'normal', loadingBody: 'plugins-store', preloadChunk: loadPluginsPage },
   { path: '/plugins/settings', priority: 'normal', loadingBody: 'plugins-settings', preloadChunk: loadPluginsPage },
   { path: '/plugin-pages/', matchPrefix: true, priority: 'normal', loadingBody: 'frame', preloadChunk: loadPluginPageHost },

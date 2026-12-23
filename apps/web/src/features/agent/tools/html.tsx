@@ -8,8 +8,11 @@ import { SandboxedDocument } from '../../../shared/components/common/SandboxedDo
 import { Tooltip } from '../../../shared/components/common/Tooltip';
 import { DownloadOutlined, FullscreenOutlined } from '../../../shared/components/icons';
 import { useI18n } from '../../../shared/i18n';
+import { formatBytes } from '../../../shared/utils/format';
 import { htmlOf } from '../conversation/htmlDocument';
 import styles from '../AgentPage.module.css';
+
+const UTF8 = new TextEncoder();
 
 type HTMLView = 'page' | 'code';
 
@@ -34,7 +37,8 @@ export interface HTMLSurfaceProps {
  *
  * The document is model output and is drawn by `SandboxedDocument`, which fences what it may reach.
  * Until the call settles the frame stays closed: a half-written document would paint a broken page
- * and then repaint it on every token, so the reader waits for one finished drawing.
+ * and then repaint it on every token. The reader sees how much of it has arrived instead, and can
+ * watch the source being written.
  */
 export function HTMLSurface({ argumentsText, isStreaming }: HTMLSurfaceProps) {
   const { t } = useI18n();
@@ -65,12 +69,12 @@ export function HTMLSurface({ argumentsText, isStreaming }: HTMLSurfaceProps) {
   return (
     <div className={styles['html-surface']} data-testid="agent-html" data-streaming={isStreaming || undefined} data-aui-quote-selectable="false">
       <CodeFrame code={source} label="html" actions={actions}>
-        {isStreaming ? (
-          <div className={styles['html-pending']} role="status">{t('agent.html.rendering')}</div>
-        ) : view === 'page' ? (
-          <SandboxedDocument document={source} title={title} />
-        ) : (
+        {view === 'code' ? (
           <CodeBody code={source} lang="html" isStreaming={isStreaming} />
+        ) : isStreaming ? (
+          <div className={styles['html-pending']}>{t('agent.html.progress', { size: formatBytes(UTF8.encode(source).length) })}</div>
+        ) : (
+          <SandboxedDocument document={source} title={title} />
         )}
       </CodeFrame>
       <AppModal open={isExpanded} onCancel={() => setIsExpanded(false)} title={title} size="wide" footer={null} destroyOnHidden>

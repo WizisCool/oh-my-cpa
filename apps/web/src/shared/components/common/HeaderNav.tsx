@@ -23,7 +23,7 @@ const STAR_COUNT_STALE_MS = 60 * 60 * 1000;
 const loadDemoSandbox = () => import('../../../features/demo/sandbox');
 
 interface HeaderNavProps {
-  /** The way into the command palette, first in the row. */
+  /** The way into the command palette: first in the row, unless the rail is there to hold its field. */
   launcher?: React.ReactNode;
   isDiscovering?: boolean;
   onDiscover?: () => void;

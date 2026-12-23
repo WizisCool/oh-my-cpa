@@ -3,74 +3,79 @@
 
 /* ── shell ─────────────────────────────────────────────────────────────────── */
 
-/* The Agent is a conversation and nothing around it: no page head, no panel at rest. The shell
-   carries the measures the shared transcript and composer inside it read: the composer and prose
-   keep a reading measure, while an answer that draws an OpenUI interface takes the wider lane. */
-.shell {
-  --thread-column: 960px;
-  /* The composer takes the column's own width, so the box an operator writes in and the answer it
-     produces share one left and right edge. Prose inside is still set to a reading measure. */
-  --workspace-column: var(--thread-column);
-  --thread-reading-width: 760px;
-  --workspace-gutter: 8px;
-  position: relative;
-  height: 100%;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg);
-}
-
-/* The page's actions sit over the conversation's top edge instead of in a ruled header. The bar
-   itself lets clicks through; only its buttons take them. */
-.shell-bar {
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  padding: 10px 16px;
-  pointer-events: none;
-}
-
-.shell-bar > * {
-  pointer-events: auto;
-}
-
-.shell-bar :global([data-slot='button']) {
-  color: var(--fg-2);
-  background: var(--bg);
-}
-
-.shell-new:global([data-slot='button']) {
-  border: 0;
-  gap: 8px;
-  padding-inline: 10px;
-  box-shadow: var(--shadow-edge);
-  color: var(--fg);
-}
-
-/* Parts the named action from the icons after it. */
-.shell-bar-rule {
-  width: 1px;
-  height: 16px;
-  margin-inline: 4px;
-  background: var(--border);
-}
-
+/* The Agent is a conversation and nothing around it: no page head, no panel at rest. Everything in
+   it, the session bar included, stands on the workspace's one lane. */
 .shell-main {
   flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  /* Clear of the floating actions, so the first message never starts under them. */
-  padding-top: 52px;
 }
 
-/* Notices stay pinned at the top of the workspace column rather than joining the centred empty state. */
+/* ── session bar ───────────────────────────────────────────────────────────── */
+
+/* The conversation's actions, on its lane. The bar stays while the transcript scrolls under its
+   lower edge, which is a short fade of the page's own ground rather than a rule. */
+.session-bar {
+  position: relative;
+  z-index: 3;
+  flex-shrink: 0;
+  background: var(--bg);
+}
+
+.session-bar::after {
+  content: '';
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 12px;
+  background: linear-gradient(to bottom, var(--bg), transparent);
+  pointer-events: none;
+}
+
+.shell[data-hero] .session-bar::after {
+  display: none;
+}
+
+.session-lane {
+  --session-hang: 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+}
+
+/* The ghost buttons' own padding hangs outside the lane, so their glyphs and words end on it. */
+.session-lane > :first-child {
+  margin-inline-start: calc(var(--session-hang) * -1);
+}
+
+.session-lane > :last-child {
+  margin-inline-end: calc(var(--session-hang) * -1);
+}
+
+.session-lane :global([data-slot='button']) {
+  color: var(--fg-2);
+}
+
+.session-lane :global([data-slot='button']:not(:disabled):hover) {
+  color: var(--fg);
+}
+
+.session-action:global([data-slot='button']) {
+  gap: 8px;
+  padding-inline: var(--session-hang);
+}
+
+.session-label {
+  white-space: nowrap;
+}
+
+.session-spacer {
+  flex: 1;
+}
+
+/* Notices stay pinned at the top of the lane rather than joining the centred empty state. */
 .shell-notices,
 .shell .shell-notices {
   padding-bottom: 12px;
@@ -81,6 +86,7 @@
 .shell[data-hero] .shell-main {
   padding-bottom: 12vh;
   overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
 }
 
 .shell[data-hero] .shell-notices {
@@ -102,11 +108,7 @@
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  width: 100%;
-  max-width: calc(var(--workspace-column) + 48px);
-  margin: 0 auto;
-  padding: 0 24px 20px;
-  box-sizing: border-box;
+  padding-bottom: 20px;
   text-align: center;
 }
 
@@ -117,68 +119,82 @@
 }
 
 .hero-text {
-  max-width: 560px;
+  max-width: 40em;
   margin: 0;
   color: var(--muted);
   font-size: var(--text-body);
   line-height: var(--leading-relaxed);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
-/* Starting questions, under the box they fill. */
+/* Starting questions, under the box they fill, each named by what it finds out. Their words start
+   where the composer's do. Six of them stand in two rows of three on the whole lane, and in fewer
+   columns as it narrows, so the block stays as wide as the box and never outweighs it. */
 .examples {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  width: 100%;
-  max-width: calc(var(--workspace-column) + 48px);
-  margin: 4px auto 0;
-  padding: 0 24px;
-  box-sizing: border-box;
-  transform: translateX(calc(var(--workspace-gutter) / -2));
+  grid-template-columns: repeat(auto-fit, minmax(min(20em, 100%), 1fr));
+  gap: 4px 8px;
+  margin-top: 8px;
 }
 
-@media (hover: none) {
-  .shell {
-    --workspace-gutter: 0px;
-  }
+.starter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 18px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--motion-fast);
 }
 
-@media (max-width: 1080px) {
-  .shell {
-    --thread-column: 100%;
-  }
+.starter:hover {
+  background: var(--hover);
 }
 
-@media (max-width: 900px) {
-  .shell-bar {
-    padding: 8px 12px;
-  }
+.starter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 
-  .shell {
-    --thread-reading-width: 100%;
-  }
+.starter-label {
+  font-size: var(--text-body);
+  font-weight: 500;
+}
 
-  .hero,
-  .examples {
-    padding-inline: 12px;
-  }
+.starter-prompt {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+  /* Two short questions: a line ends at their punctuation, never inside a Chinese word. */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 @media (max-width: 640px) {
-  .shell-main {
-    padding-top: 48px;
+  /* The glyph and its accessible name carry an action where the label would crowd the row. */
+  .session-label {
+    display: none;
   }
 
   /* A phone's first screen is given air rather than filled from the top: the greeting starts a
      little down the page, stands clear of the box, and the starting questions are a quiet list
-     under it instead of four more framed boxes beside the composer's own. */
+     under it. */
   .shell[data-hero] .shell-main {
-    padding-top: max(48px, 13dvh);
+    padding-top: 8dvh;
     padding-bottom: 16px;
   }
 
   .shell[data-hero]:not([data-keyboard]) .shell-main:has(> .shell-notices:not(:empty)) {
-    padding-top: 48px;
+    padding-top: 0;
   }
 
   .shell .shell-notices {
@@ -209,18 +225,13 @@
   }
 
   .examples {
-    grid-template-columns: minmax(0, 1fr);
     gap: 0;
-    margin-top: 24px;
+    margin-top: 16px;
   }
 
-  /* The chips become a list here. They are the grid's children, addressed as such because their
-     own class belongs to the shared workspace stylesheet; scoping under `.shell` outranks
-     `.example` regardless of stylesheet order, and clearing `box-shadow` drops the card ring. */
   .shell .examples > * {
     min-height: 48px;
     padding: 10px 6px;
-    border: 0;
     border-top: 1px solid var(--thread-hairline);
     border-radius: 0;
     box-shadow: none;
@@ -230,13 +241,13 @@
     border-top: 0;
   }
 
-  /* With a software keyboard up the transcript is a few lines tall, so the floating actions and
-     the room kept clear for them go to the conversation. */
-  .shell[data-keyboard] .shell-bar {
+  /* With a software keyboard up the transcript is a few lines tall, so the bar's room goes to the
+     conversation. */
+  .shell[data-keyboard] .session-bar {
     display: none;
   }
 
-  .shell[data-keyboard] .shell-main {
+  .shell[data-hero][data-keyboard] .shell-main {
     padding-top: 0;
   }
 
@@ -246,49 +257,55 @@
   }
 
   .shell[data-hero][data-keyboard] .hero {
-    padding: 16px 12px 16px;
-  }
-
-  /* On a phone the label would crowd the actions beside it; the icon and its name for assistive
-     technology carry it. */
-  .shell-new:global([data-slot='button']) > span:not(:global([data-slot='button-icon'])) {
-    display: none;
+    padding-block: 16px;
   }
 }
 
-/* ── work timeline ─────────────────────────────────────────────────────────── */
+/* ── run ledger ────────────────────────────────────────────────────────────── */
 
-/* A stretch of reasoning and calls: a summary line, and under it the steps on a rail. */
-.chain {
+/* A stretch of reasoning and calls: one line that says what the run is doing or how much it did, and
+   under it the steps on a rail. */
+.ledger {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  font-size: var(--text-caption);
 }
 
-.chain-toggle {
-  display: inline-flex;
+.ledger-line {
+  display: flex;
   align-items: center;
-  gap: 8px;
   align-self: flex-start;
-  min-height: 24px;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 28px;
   padding: 2px 0;
   border: 0;
+  border-radius: var(--radius-md);
   background: none;
   color: var(--muted);
   font: inherit;
   font-size: var(--text-caption);
-  cursor: pointer;
+  text-align: start;
   transition: color var(--motion-fast);
 }
 
-.chain-toggle:hover,
-.chain[data-active] > .chain-toggle {
+button.ledger-line {
+  cursor: pointer;
+}
+
+button.ledger-line:hover,
+.ledger[data-active] > .ledger-line {
   color: var(--fg-2);
 }
 
-/* The summary's icon stands where the rail begins, so the steps read as hanging from it. */
-.chain-icon {
+.ledger-line:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The line's icon stands where the rail begins, so the steps read as hanging from it. */
+.ledger-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -296,12 +313,47 @@
   flex-shrink: 0;
 }
 
-.chain-failed {
-  margin-inline-start: 6px;
-  color: var(--danger);
+.ledger-icon[data-tone='warning'],
+.ledger-label[data-tone='warning'] {
+  color: var(--warn);
 }
 
-.chain-caret,
+.ledger-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A new phase settles in over the last one instead of cutting to it. */
+.is-phase {
+  animation: ledger-phase var(--motion-fast) var(--ease-standard);
+}
+
+@keyframes ledger-phase {
+  from { opacity: 0; }
+}
+
+.ledger-elapsed,
+.ledger-sole-elapsed {
+  flex-shrink: 0;
+  color: var(--meta);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.ledger-sole-elapsed {
+  padding-inline-start: 22px;
+}
+
+.ledger-failed {
+  flex-shrink: 0;
+  color: var(--danger);
+  font-variant-numeric: tabular-nums;
+}
+
+.ledger-caret,
 .call-caret {
   flex-shrink: 0;
   color: var(--meta);
@@ -309,7 +361,7 @@
   transition: transform var(--motion-fast) var(--ease-standard);
 }
 
-[aria-expanded='true'] > .chain-caret,
+[aria-expanded='true'] > .ledger-caret,
 [aria-expanded='true'] > .call-caret {
   transform: rotate(90deg);
 }
@@ -366,46 +418,83 @@
 
 /* The rail runs through the centre of every step's mark; each mark clears a little of it, so the
    line reads as joining the steps rather than striking through them. */
-.chain-body {
+.ledger-body {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
-  padding: 6px 0 4px;
+  padding: 4px 0;
+  font-size: var(--text-caption);
 }
 
-.chain-body::before {
+.ledger-body::before {
   content: '';
   position: absolute;
-  inset-block: 0 10px;
+  inset-block: 0 12px;
   inset-inline-start: 6.5px;
   width: 1px;
   background: var(--thread-hairline);
 }
 
-.chain-body [data-step-mark] {
-  position: relative;
-  z-index: 1;
-  background: var(--bg);
-  outline: 3px solid var(--bg);
+/* Reasoning alone is one step: nothing hangs from a rail. */
+.ledger[data-sole] .ledger-body {
+  padding: 0;
 }
 
-.chain-body [data-step-mark] {
+.ledger[data-sole] .ledger-body::before {
+  display: none;
+}
+
+.ledger-body [data-step-mark] {
+  position: relative;
+  z-index: 1;
   width: 14px;
   height: 14px;
   flex-shrink: 0;
   border-radius: 50%;
+  background: var(--bg);
+  outline: 3px solid var(--bg);
 }
 
 /* Reasoning between calls is a step on the same rail, its text at the calls' own text edge. */
-.chain-body [data-reasoning-toggle] {
+.ledger-body [data-reasoning-toggle] {
   gap: 8px;
   min-height: 28px;
 }
 
-.chain-body [data-reasoning-body] {
+.ledger-body [data-reasoning-body] {
   margin: 0 0 6px 22px;
+}
+
+.ledger-batch {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* Calls the model asked for in one breath are held by a bracket in the margin. */
+.ledger-batch[data-together]::before {
+  content: '';
+  position: absolute;
+  inset-block: 14px 8px;
+  left: -10px;
+  width: 5px;
+  --bracket: linear-gradient(var(--thread-hairline), var(--thread-hairline));
+  background:
+    var(--bracket) left / 1px 100% no-repeat,
+    var(--bracket) top right / 4px 1px no-repeat,
+    var(--bracket) bottom right / 4px 1px no-repeat;
+}
+
+.ledger-batch-label {
+  min-height: 24px;
+  padding-inline-start: 22px;
+  color: var(--meta);
+  font-size: var(--text-caption);
+  line-height: 24px;
 }
 
 /* ── capability calls ──────────────────────────────────────────────────────── */
@@ -425,7 +514,7 @@
   width: 100%;
   min-width: 0;
   min-height: 28px;
-  padding: 3px 8px 3px 0;
+  padding: 3px 0;
   border: 0;
   border-radius: var(--radius-md);
   background: none;
@@ -476,45 +565,32 @@
 
 .call-title {
   flex-shrink: 0;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--fg-2);
   font-weight: 500;
   transition: color var(--motion-fast);
 }
 
-.call-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--fg-2);
-  font-size: var(--text-caption);
-}
-
+/* What was typed for the machine. It takes the room that is left, so the times after it line up. */
 .call-args {
   direction: ltr;
   unicode-bidi: isolate;
-  flex: 0 1 auto;
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  /* What was typed for the machine, set as a chip so it never reads as part of the sentence. */
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--thread-field);
-  color: var(--fg-2);
+  color: var(--muted);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
-}
-
-.call-spacer {
-  flex: 1;
 }
 
 .call-status {
   flex-shrink: 0;
   color: var(--muted);
-  font-size: var(--text-caption);
   white-space: nowrap;
 }
 
@@ -524,9 +600,42 @@
 
 .call-duration {
   flex-shrink: 0;
+  min-width: 4em;
   color: var(--meta);
-  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/* Where the call sits in the ledger's time and how much of it it took. The rows share one axis, so
+   calls that ran at once are seen to overlap. */
+.call-bar {
+  position: relative;
+  flex-shrink: 0;
+  width: 96px;
+  height: 4px;
+  border-radius: var(--radius-xs);
+  background: var(--series-track);
+}
+
+/* A call waiting on the operator has no time to show; what it waits for takes the row's end. */
+.call-bar[data-idle],
+.call-duration:empty {
+  display: none;
+}
+
+.call-bar-fill {
+  position: absolute;
+  inset-block: 0;
+  min-width: 2px;
+  border-radius: var(--radius-xs);
+  /* The console's duration ramp (`durationScale.ts`): green at an instant, orange from a minute on. */
+  background: color-mix(in oklch, var(--timing-orange) min(100%, var(--call-seconds) / 60 * 100%), var(--timing-green));
+}
+
+@media (max-width: 640px) {
+  .call-bar {
+    display: none;
+  }
 }
 
 .call-failure {
@@ -535,7 +644,6 @@
   gap: 2px 8px;
   padding: 0 8px 4px 22px;
   color: var(--muted);
-  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 
@@ -555,38 +663,34 @@
   background: var(--thread-field);
 }
 
-.call-facts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  color: var(--muted);
+.call-facts :global(.fact-list-row) {
+  padding: 3px 0;
+}
+
+.call-facts :global(:is(dt, dd)) {
   font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
 }
 
-.call-section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.call-section :global(h4) {
-  margin: 0;
+.call-facts {
+  font-size: var(--text-caption);
 }
 
 /* A large receipt scrolls inside its own block rather than pushing the answer off the screen. */
-.call-section :global(pre) {
+.call-detail :global(pre) {
   max-height: 280px;
   overflow: auto;
+}
+
+.call-ask {
+  align-self: flex-start;
 }
 
 :global(:root[data-reduced-motion='true']) {
   .fold {
     transition: none;
   }
-  .fold[data-open] > .fold-inner {
+  .fold[data-open] > .fold-inner,
+  .is-phase {
     animation: none;
   }
 }
@@ -680,34 +784,27 @@
   object-fit: cover;
 }
 
-/* ── panels ─────────────────────────────────────────────────────── */
-
-/* Figures share one hairline grid instead of each sitting in its own box. */
-
-/* The rail is each step's own left edge, so it joins the marks whatever a step's height. */
-
-/* ── canvases ───────────────────────────────────────────────────── */
-
 /* ── composer additions ────────────────────────────────────────────────────── */
 
-.awaiting {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border-soft);
-  color: var(--warn);
-  font-size: var(--text-caption);
-}
-
+/* What the next message answers or waits for, as a line of its own inside the message box. */
+.awaiting,
 .quote {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px 6px 12px;
-  border-bottom: 1px solid var(--border-soft);
-  color: var(--muted);
+  margin: 6px 6px 0;
+  padding: 4px 6px 4px 10px;
+  border-radius: var(--radius-lg);
+  background: var(--thread-field);
   font-size: var(--text-caption);
+}
+
+.awaiting {
+  color: var(--warn);
+}
+
+.quote {
+  color: var(--muted);
 }
 
 .quote-text {
@@ -760,55 +857,33 @@
   font-size: var(--text-caption);
 }
 
-/* ── running activity ──────────────────────────────────────────────────────── */
-
-.activity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 24px;
-  color: var(--fg-2);
-  font-size: var(--text-caption);
-}
-
-.activity-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ── approval card ─────────────────────────────────────────────────────────── */
 
 .approval {
+  position: relative;
+  z-index: 1;
   border: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-inline-start: 22px;
-  padding: 16px;
+  gap: 12px;
+  margin-block: 6px;
+  /* Its words start where a drawn card's and the composer's do. */
+  padding: 16px 18px;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-xl);
   background: var(--surface);
   font-size: var(--text-body);
 }
 
-/* A destructive request is named by its permission tag and its notice; the frame stays one line. */
-.approval[data-destructive] {
-  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+/* A request that destroys something wears its ring in the danger ink. */
+.approval[data-destructive]:not([data-variant='consent']) {
+  box-shadow: 0 0 0 1px var(--danger), var(--edge-drop);
 }
 
 .approval:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: var(--radius-xl);
-}
-
-/* What will change, as a field inside the card rather than a second box. */
-.approval .operation-fields {
-  padding: 10px 14px;
-  border-radius: var(--radius-lg);
-  background: var(--thread-field);
 }
 
 .approval .operation-actions :global([data-slot='button']) {
@@ -827,12 +902,30 @@
   font-weight: 600;
 }
 
-.approval-lead {
+.approval-expiry {
+  margin-inline-start: auto;
+  color: var(--meta);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.approval-expiry[data-urgent] {
+  color: var(--warn);
+}
+
+.approval-irreversible {
+  margin: 0;
+  color: var(--danger);
+}
+
+.approval-secret-hint {
   margin: 0;
   color: var(--fg-2);
+  font-size: var(--text-caption);
 }
 
 .approval-description {
+  max-width: 60em;
   margin: 0;
   color: var(--muted);
   font-size: var(--text-body);
@@ -867,11 +960,52 @@
   flex-wrap: wrap;
 }
 
-.oauth {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+/* What the field holds now, then what it will hold. */
+.change {
+  display: inline-flex;
+  align-items: baseline;
   flex-wrap: wrap;
+  gap: 2px 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.change-before {
+  color: var(--muted);
+}
+
+.change-arrow {
+  color: var(--meta);
+  font-size: var(--text-caption);
+}
+
+.change-after {
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.oauth-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-inline-start: 20px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.oauth-steps > li {
+  min-height: 28px;
+  line-height: 28px;
+}
+
+.oauth-step {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: 28px;
+  vertical-align: top;
+  color: var(--fg);
 }
 
 .oauth-code {
@@ -884,14 +1018,9 @@
 
 @media (max-width: 640px) {
   /* A phone's column is narrow and a decision is tapped with a thumb: the card spends less of
-     its width on padding, and the two answers share the row as full-height targets. */
+     its width on padding, and the two answers share the row. */
   .approval:not([data-variant='consent']) {
     padding: 12px;
-  }
-
-  .approval:not([data-variant='consent']) .operation-fields {
-    padding: 8px 10px;
-    gap: 6px 12px;
   }
 
   .approval:not([data-variant='consent']) .operation-actions {
@@ -901,10 +1030,6 @@
   .approval:not([data-variant='consent']) .operation-actions > * {
     flex: 1;
     min-width: 0;
-  }
-
-  .approval .operation-actions :global([data-slot='button']) {
-    height: 40px;
   }
 }
 
@@ -916,6 +1041,12 @@
   gap: 10px;
   padding: 16px 20px;
   border-bottom: 1px solid var(--border-soft);
+}
+
+.directory-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .count {
@@ -1011,8 +1142,6 @@
   flex-direction: column;
   gap: 2px;
   margin-top: 6px;
-  padding-inline-start: 10px;
-  border-inline-start: 2px solid var(--border-soft);
   color: var(--muted);
   font-size: var(--text-caption);
   line-height: var(--leading-normal);
@@ -1049,25 +1178,42 @@
   }
 }
 
-@media (max-width: 640px) {
-  .action-label {
-    display: none;
-  }
-}
-
 /* ── external agents ─────────────────────────────────────────────────────── */
 
 .connect {
   display: flex;
   flex-direction: column;
+  gap: 24px;
+  padding: 16px 20px 24px;
+}
+
+.connect-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.connect-section {
+  display: flex;
+  flex-direction: column;
   gap: 10px;
-  padding: 16px 20px 20px;
+  min-width: 0;
+}
+
+/* The drawer already gives the inset a settings group would. */
+.connect-section :global(.setting-row) {
+  padding: 0;
+}
+
+.connect-section :global(.setting-row)::before {
+  display: none;
 }
 
 .connect-label {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: var(--text-caption);
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-body);
   font-weight: 500;
 }
 
@@ -1076,21 +1222,35 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-family: var(--font-mono);
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--thread-field);
 }
 
-.connect-endpoint code {
+.connect-endpoint code,
+.connect-value {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
   font-size: var(--text-caption);
 }
 
-/* One tile per client: each is a bounded target with its mark, so the choice reads as four
+.connect-path {
+  font-family: var(--font-mono);
+}
+
+.connect-activity {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 12px;
+}
+
+/* One tile per client: each is a bounded target with its mark, so the choice reads as
    separate things rather than a run of words. */
 .connect-clients {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -1151,6 +1311,36 @@
   white-space: nowrap;
 }
 
+.connect-profile,
+.connect-client.connect-profile {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.connect-profile-cost {
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .connect-clients {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Three sets and their cost read as rows, not as two tiles and an odd one. */
+  .connect-clients:has(> .connect-profile) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .connect-client.connect-profile {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+
 .connect-notes {
   display: flex;
   flex-direction: column;
@@ -1166,9 +1356,8 @@
    frame, title and permission: it keeps the preview and the decision, and the two answers share
    the row equally so neither is the smaller target. */
 .approval[data-variant='consent'] {
-  margin-inline-start: 0;
+  margin-block: 0;
   padding: 0;
-  border: 0;
   background: none;
   box-shadow: none;
 }
@@ -1182,18 +1371,14 @@
   flex: 1;
 }
 
-/* ── an OpenUI answer ──────────────────────────────────────────────────────── */
+/* ── drawn answers ─────────────────────────────────────────────────────────── */
 
-/* Prose keeps the reading measure even inside a message that took the wide lane, so an answer
-   that leads with a paragraph does not stretch across a monitor. */
 .prose {
   width: 100%;
-  max-width: var(--thread-reading-width);
 }
 
-/* A drawn interface takes the wide lane and is drawn exactly as the official renderer lays it out:
-   no OMC frame, edge or padding around it. The answer is what the model produced, and the
-   components inside it already carry the shape they asked for. */
+/* A drawn interface runs the lane and is drawn as its own components lay it out: no frame, edge or
+   padding around it. */
 .openui {
   display: flex;
   flex-direction: column;
@@ -1204,106 +1389,29 @@
   box-sizing: border-box;
 }
 
-/* A page the model drew takes the wide lane: a drawing is read at the size it was composed for.
-   Its frame is the answer, and the document itself stays one click away in the head. */
+/* A question is filled in, not read: the column narrows to what a control needs. */
+.openui[data-tool='prompt_openui'] :global(.omc-genui-form) {
+  max-width: 34em;
+}
+
+/* A page the model drew. Its frame is the answer; a drawing composed for more room than the lane
+   opens at full size from the head, where the document itself is one click away. */
 .html-surface {
   display: block;
   width: 100%;
   min-width: 0;
 }
 
+/* Holds the room the page will take while its source arrives. */
 .html-pending {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 160px;
+  min-height: 240px;
   padding: 24px;
   color: var(--muted);
   font-size: var(--text-caption);
-}
-
-/* Follow-up questions are the answer's offer to continue, so they read as OMC's own suggestion
-   chips - one line of quiet pills - rather than the library's full-width ruled list. Scoped to the
-   Agent's interface wrapper: the Playground draws no OpenUI answer, and the console's own chip
-   language is what an operator already knows from the composer. */
-.openui :global(.openui-follow-up-block) {
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-.openui :global(.openui-follow-up-block__header) {
-  /* The library labels the block in English; the chips say what they are, and the console's own
-     language is the operator's. */
-  display: none;
-}
-
-/* A question is filled in, not read. The library's form primitives are fluid, so in a prompt the
-   column narrows to what a control needs - a slider, a select and a text field at the width of the
-   answer read as a page of stretched boxes, and a value's companion control drifts away from it. */
-.openui[data-tool='prompt_openui'] :global([role='form']) {
-  max-width: 480px;
-}
-
-/* A program that stacks controls without the Form container is still a question: the same width
-   applies per control, so a field never spans the lane. */
-.openui :global(.openui-input),
-.openui :global(.openui-select-trigger),
-.openui :global(.openui-slider-block) {
-  max-width: 480px;
-}
-
-/* A paragraph inside a wide answer is still read at a reading measure: the lane gives charts and
-   tables room, not a line of text across a monitor. */
-.openui :global(.openui-text-block) {
-  max-width: var(--thread-reading-width);
-}
-
-.openui :global(.openui-follow-up-item) {
-  border: 0;
-  width: auto;
-  max-width: 100%;
-  padding: 6px 12px;
-  box-shadow: var(--shadow-edge);
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--fg-2);
-  font: inherit;
-  font-size: var(--text-caption);
-  line-height: var(--leading-tight);
-  transition: color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
-}
-
-.openui :global(.openui-follow-up-item):hover {
-  color: var(--fg);
-  box-shadow: var(--shadow-raised);
-  background: var(--hover);
-}
-
-.openui :global(.openui-follow-up-item):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-
-/* ── arrival ───────────────────────────────────────────────────────────────── */
-
-/* A call row, and the interface drawn in it, appear where they will stay: opacity and a 4px rise
-   inside `base`, with no fill mode, so a settled answer carries no transform of its own. */
-.call {
-  animation: agent-enter var(--motion-base) var(--ease-standard);
-}
-
-@keyframes agent-enter {
-  from { opacity: 0; transform: translateY(4px); }
-}
-
-:global(:root[data-reduced-motion='true']) {
-  .call {
-    animation: none;
-  }
+  font-variant-numeric: tabular-nums;
 }
 
 /* ── question panel ────────────────────────────────────────────────────────── */
@@ -1316,7 +1424,7 @@
   flex-direction: column;
   gap: 12px;
   max-height: 64vh;
-  padding: 14px 16px 12px;
+  padding: 14px 18px 12px;
   box-shadow: var(--shadow-float);
   border-radius: var(--radius-xl);
   background: var(--surface);
@@ -1360,6 +1468,19 @@
   overflow-y: hidden;
   overscroll-behavior-x: contain;
   border-bottom: 1px solid var(--border-soft);
+}
+
+.question-steps {
+  overflow-x: auto;
+  margin: -2px;
+  padding: 2px;
+}
+
+.question-step-mark {
+  display: inline-flex;
+  justify-content: center;
+  width: 14px;
+  font-variant-numeric: tabular-nums;
 }
 
 .question-tab {
@@ -1538,7 +1659,9 @@
 
 /* "Something else" is an option row whose field opens inside it once chosen. */
 .question-other {
+  box-shadow: var(--shadow-edge);
   border-radius: var(--radius-md);
+  background: var(--bg);
 }
 
 .question-other .question-option {

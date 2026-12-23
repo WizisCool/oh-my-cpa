@@ -1558,8 +1558,6 @@ test('a label beside a glyph trims its half-leading so the word centres on the c
   assert.match(indexCss, /\.status-label\s*\{[^}]*align-items:\s*center;/);
   assert.match(indexCss, /\.status-label-text\s*\{[^}]*text-box:\s*trim-both\s+cap\s+alphabetic;/);
   assert.match(indexCss, /\.count\s*\{[^}]*text-box:\s*trim-both\s+cap\s+alphabetic;/);
-  assert.match(indexCss, /\.app-breadcrumb-group\s*\{[^}]*text-box:\s*trim-both\s+cap\s+alphabetic;/);
-  assert.match(indexCss, /\.app-breadcrumb-current\s*\{[^}]*text-box:\s*trim-both\s+cap\s+alphabetic;/);
 
   // Trimming ends the box at the baseline, so clipped labels recover symmetric descender room;
   // guarded by `@supports` so browsers without `text-box` never bloat untrimmed line boxes.
@@ -1568,7 +1566,6 @@ test('a label beside a glyph trims its half-leading so the word centres on the c
   assert.match(supportsClipped, /\.glyph-label\.truncate/);
   assert.match(supportsClipped, /\.status-label-text/);
   assert.match(supportsClipped, /\.selection-bar-note/);
-  assert.match(supportsClipped, /\.app-breadcrumb-current/);
   assert.match(supportsClipped, /padding-block:\s*[\d.]+em;/);
   // Symmetric, so the room for a descender or an accent never moves the word off the middle.
   assert.doesNotMatch(supportsClipped, /padding-(?:top|bottom|block-start|block-end)/);
@@ -2262,7 +2259,7 @@ test('every page stands on the page frame while shell top-bar chrome stays ancho
   assert.match(headerFrame, /width:\s*100%;/);
   assert.doesNotMatch(headerFrame, /max-width:/);
   assert.match(headerFrame, /padding-inline:[^;]*var\(--page-gutter\)/);
-  assert.match(indexCss.match(/(?:^|\n)\.app-breadcrumb\s*\{([^}]*)\}/)?.[1] ?? '', /font-size:\s*var\(--text-body\);/);
+  assert.match(indexCss.match(/(?:^|\n)\.app-header-title\s*\{([^}]*)\}/)?.[1] ?? '', /font-size:\s*var\(--text-body\);/);
   for (const shell of ['shared/components/common/AppLayout.tsx', 'shared/components/common/ShellLoading.tsx']) {
     assert.match(readSource(shell), /className="app-header[^"]*">\s*<div className="app-header-frame">/, shell);
   }
@@ -2304,6 +2301,45 @@ test('every page stands on the page frame while shell top-bar chrome stays ancho
   }
   assert.ok(pages >= 20, `expected every console route's page root, found ${pages}`);
   assert.deepEqual([...new Set(offenders)], []);
+});
+
+/*
+ * A conversation is one column. Its parts are drawn by several files, and each once carried a width
+ * of its own: a drawn page then broke 180px out of the lane on both sides and left the run ledger,
+ * the operator's message and the session bar hanging inside it.
+ */
+test('every part of a conversation stands on the workspace lane and none sets a width of its own', () => {
+  const workspaceCss = readStrippedSource('shared/components/workspace/Workspace.module.css');
+  const agentCss = readStrippedSource('features/agent/AgentPage.module.css');
+  const ruleOf = (css: string, selector: string) =>
+    css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.[\]]/g, '\\$&')}\\s*\\{([^}]*)\\}`))?.[1];
+
+  const lane = ruleOf(workspaceCss, '.lane') ?? '';
+  assert.match(lane, /width:\s*min\(var\(--page-form-max\),\s*100cqi - var\(--page-gutter\) \* 2\);/);
+  // `cqi` needs the pane as its container, and a scroller that reserved one gutter would centre the
+  // transcript half a scrollbar away from the composer under it.
+  assert.match(ruleOf(workspaceCss, '.workspace') ?? '', /container-type:\s*inline-size;/);
+  assert.match(ruleOf(workspaceCss, '.main') ?? '', /container-type:\s*inline-size;/);
+  assert.match(ruleOf(workspaceCss, '.transcript') ?? '', /scrollbar-gutter:\s*stable both-edges;/);
+
+  const views = [
+    'features/agent/AgentPage.tsx',
+    'features/playground/PlaygroundPage.tsx',
+    'shared/components/workspace/WorkspaceLayout.tsx',
+    'shared/components/workspace/AssistantThread.tsx',
+    'shared/components/workspace/AssistantComposer.tsx',
+  ].map(readStrippedSource).join('\n');
+  for (const part of ['notices', 'transcript-column', 'empty', 'composer', 'session-lane', 'hero', 'examples']) {
+    const drawn = views.match(new RegExp(`(?:styles|workspace)\\['${part}'\\]`, 'g')) ?? [];
+    const onLane = views.match(new RegExp(`\\['lane'\\],\\s*(?:styles|workspace)\\['${part}'\\]`, 'g')) ?? [];
+    assert.ok(drawn.length > 0, `.${part} is drawn`);
+    assert.equal(onLane.length, drawn.length, `.${part} is always drawn on .lane`);
+  }
+  for (const part of ['notices', 'transcript-column', 'empty', 'composer', 'message', 'answer', 'session-lane', 'hero', 'examples', 'ledger', 'approval', 'openui', 'html-surface']) {
+    const rule = ruleOf(workspaceCss, `.${part}`) ?? ruleOf(agentCss, `.${part}`);
+    assert.ok(rule !== undefined, `.${part} is styled`);
+    assert.doesNotMatch(rule, /(?:^|[;\s])(?:max-)?width:(?!\s*100%)|margin(?:-inline)?:[^;]*-|transform:/, `.${part} takes the lane's width`);
+  }
 });
 
 test('ranking scroll pipeline and shared stylesheets avoid global Blink style-invalidation bombs', () => {

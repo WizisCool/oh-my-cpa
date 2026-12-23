@@ -515,7 +515,7 @@ try {
   // responses out of the subsequent per-route audit.
   responseAudit.reset();
   await page.getByRole('combobox', { name: 'Language', exact: true }).click();
-  await page.getByPlaceholder('Search', { exact: true }).fill('tieng');
+  await page.getByRole('combobox', { name: 'Language search', exact: true }).fill('tieng');
   const languageOptions = page.getByRole('listbox', { name: 'Language' }).getByRole('option');
   await checkEventually('the settings language search filters to the matching option',
     async () => (await languageOptions.count()) === 1 && await languageOptions.filter({ hasText: 'Tiếng Việt' }).isVisible());

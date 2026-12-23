@@ -139,7 +139,7 @@ export async function auditGlyphAlignment(page) {
         if (childRect.height > 32) continue;
         // Nested flex/grid rows and composite wrappers are checked at their own level.
         if (childStyle.display === 'flex' || childStyle.display === 'inline-flex' || childStyle.display === 'grid' || childStyle.display === 'inline-grid') continue;
-        // Skip wrappers whose own text lives inside an already-trimmed block child (e.g. breadcrumb `<li><span class="app-breadcrumb-current">`).
+        // Skip wrappers whose own text lives inside an already-trimmed block child.
         if (child.children.length > 0 && [...child.children].every((sub) => isTrimmed(getComputedStyle(sub)))) continue;
         // Skip containers holding nested controls, inputs, tags or status labels.
         if (child.querySelector('button, input, select, textarea, .tag, .status-label')) continue;

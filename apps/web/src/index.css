@@ -419,9 +419,10 @@
      gutter, and a measure the content fills before it centres in the panel. The measure is the
      width a row of tiles, a table row or a band of figures can run before the eye loses the line
      from its first column to its last; past it a wider window adds air on both sides, never
-     longer rows. Two pages read another measure on the same axis (`.terminal-page.is-form`,
+     longer rows. Other pages read another measure on the same axis (`.terminal-page.is-form`,
      `.is-wide`): a page of one-line preferences takes the form measure, so a label and its
-     control stay within one glance, and the request list, whose dozen columns each hold a whole
+     control stay within one glance, a conversation stands on the same measure (`.lane` in
+     `Workspace.module.css`), and the request list, whose dozen columns each hold a whole
      value, takes the wide one. The measures grow with the large optical tier in the type scale's
      own proportion, so a row holds the same number of characters on every screen. */
   --page-gutter: 32px;
@@ -2074,7 +2075,8 @@ html[dir='rtl'] [dir='ltr'].rtl-placeholder:placeholder-shown {
 /* The wordmark is left-aligned with the navigation's own text axis rather than centred.
    Every other row in this rail starts on that axis, so a centred mark is the only element
    off it and reads as detached from the list below it. 20px puts the artwork's ink (which
-   has ~8 units of its own leading margin) on the same axis as the group titles. */
+   has ~8 units of its own leading margin) on the same axis as the group titles. The row is the top
+   bar's own line continued over the rail: the same height, down by the panel's inset. */
 .app-brand {
   border: 0;
   background: transparent;
@@ -2083,11 +2085,14 @@ html[dir='rtl'] [dir='ltr'].rtl-placeholder:placeholder-shown {
   width: 100%;
   display: flex;
   align-items: center;
-  min-height: 60px;
-  height: 60px;
+  flex: none;
+  height: var(--app-header-height);
+  margin-top: var(--app-body-inset);
   padding: 0 20px;
   cursor: pointer;
 }
+/* Holds the search field's place from the first frame, before the launcher draws into it. */
+.app-sider-search { flex: none; height: 32px; margin: 4px 10px 8px; }
 /* Sized by height: the wordmark is about 5.9:1 and the O about 1:1, so both take their own
    width and neither is letterboxed by a fixed box. */
 .app-brand-logo { display: block; flex: none; width: auto; }
@@ -2121,7 +2126,7 @@ html[dir='rtl'] [dir='ltr'].rtl-placeholder:placeholder-shown {
    The pressable box is only the name and chevron: the space between groups is margin, and a thin
    gap separates it from the first entry. A full-width heading took every click that landed
    between sections or just above a section's first page and folded the group instead. The
-   margin and padding sum to the caption's old 16/4 and 10px offsets, so nothing on the rail moves. */
+   padding is part of the caption's offset from the entries' box, so its ink stays on the 20px axis. */
 .app-menu-group-title {
   display: flex;
   align-items: center;
@@ -2137,7 +2142,7 @@ html[dir='rtl'] [dir='ltr'].rtl-placeholder:placeholder-shown {
   font-weight: 500;
   line-height: var(--leading-normal);
   text-align: start;
-  margin: 14px 4px 2px;
+  margin: 12px 4px 2px;
   padding: 2px 6px;
   /* One line while the rail's width animates, so the list below never reflows mid-transition. */
   white-space: nowrap;
@@ -2216,7 +2221,6 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   gap: 10px;
   width: 100%;
   height: 32px;
-  margin: 1px 0;
   padding-block: 0;
   padding-inline: 24px 10px;
   border-radius: var(--radius-md);
@@ -2311,7 +2315,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
    container given a bottom inset scrolls its last line out from under itself. Each inset
    is a floor beneath the design system's own padding, never a replacement for it. */
 /* The top bar is shell chrome anchored to the inset content panel rather than a page-width block:
-   the sidebar toggle and breadcrumb stay beside the rail seam, and the global tools stay pinned
+   the sidebar toggle stays beside the rail seam, and the global tools stay pinned
    to the trailing corner across every route measure (`--page-max`, `is-form`, `is-wide`, and
    full-bleed workspaces) with zero horizontal jump between routes. Subtracting the ghost button's
    8px of inner padding from `--page-gutter` aligns the toggle's glyph with the page title's first
@@ -2326,16 +2330,12 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   height: 100%;
   padding-inline: max(calc(var(--page-gutter) - 8px), env(safe-area-inset-left)) max(calc(var(--page-gutter) - 8px), env(safe-area-inset-right));
 }
-.app-header-left, .app-header-actions, .app-breadcrumb { display: flex; align-items: center; }
+.app-header-left, .app-header-actions { display: flex; align-items: center; }
 .app-header-left { min-width: 0; gap: 10px; }
 .app-header-actions { gap: 6px; flex-shrink: 0; }
 .app-header-left > [data-slot="button"] { flex-shrink: 0; }
-.app-breadcrumb { min-width: 0; font-size: var(--text-body); white-space: nowrap; }
-.app-breadcrumb-list { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; list-style: none; min-width: 0; }
-.app-breadcrumb-group { color: var(--muted); flex: none; text-box: trim-both cap alphabetic; }
-.app-breadcrumb-sep { display: inline-flex; color: var(--meta); flex: none; font-size: var(--text-caption); user-select: none; }
-.app-breadcrumb-item { min-width: 0; }
-.app-breadcrumb-current { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--fg); font-weight: 500; text-box: trim-both cap alphabetic; }
+/* The page's name, where the page does not show one itself (`isTitledByShell`) or the rail is away. */
+.app-header-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-size: var(--text-body); font-weight: 500; }
 /* Neutral, not amber: amber is the console's warning hue, and this star is a count. */
 .header-star-icon { color: var(--fg-2); }
 .header-star-count { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; color: var(--fg-2); font-variant-numeric: tabular-nums; }
@@ -2477,12 +2477,8 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 }
 
 @media (max-width: 900px) {
-  /* Both breadcrumb rows are hidden rather than the whole list: the current page's own name
-     is the one piece of orientation a phone can still use, and it is the *last* item. The
-     group is what the sheet's Highlight already carries when the reader went through it. */
   .app-header-frame { gap: 8px; padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right)); }
   .app-header-actions { gap: 4px; }
-  .app-breadcrumb li:not(:last-child) { display: none; }
 }
 .dashboard-tile {
   border: 0 !important;
@@ -2673,13 +2669,14 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 }
 .progress-bar:not([data-state='running']) .progress-bar-activity-mark { animation: none; opacity: 0; }
 .progress-bar[data-paused] .progress-bar-activity-mark { animation-play-state: paused; }
-/* Pinned to the top of the scrolling column, directly under the header's rule, and taking no
-   height from the page beneath it. */
-.data-progress {
-  position: sticky;
+/* Drawn along the shell's top edge, matching `.auth-progress` across sign-in, shell boot and
+   route loads without cutting through the borderless header or the content panel's top corners.
+   Compounded with `.progress-bar` so its absolute positioning outranks `.progress-bar`'s own. */
+.progress-bar.data-progress {
+  position: absolute;
+  inset-inline: 0;
   top: 0;
-  z-index: 3;
-  margin-bottom: -2px;
+  z-index: 10;
 }
 
 /* A first-load placeholder block: a quiet translucent ink wash with tiered contrast so
@@ -2805,26 +2802,25 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 52px;
-  padding: 0 24px;
-  border-bottom: 1px solid var(--border-soft);
+  min-height: 64px;
+  padding: 0 var(--page-gutter);
+  border-bottom: 1px solid var(--border);
 }
 .thread-placeholder-head-actions {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-/* A conversation's first load, at the thread's reading column. Global because a lazy route draws it
-   before the workspace's own stylesheet has loaded. */
+/* A conversation's first load, on the workspace's lane. Global because a lazy route draws it before
+   the workspace's own stylesheet has loaded. */
 .thread-placeholder {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  width: 100%;
-  max-width: calc(var(--workspace-column, 760px) + 48px);
+  width: min(var(--page-form-max), 100% - var(--page-gutter) * 2);
   margin: 0 auto;
-  padding: 28px 24px 20px;
+  padding-block: 24px 16px;
   box-sizing: border-box;
 }
 .thread-placeholder-column { flex: 1 1 auto; display: flex; flex-direction: column; gap: 24px; overflow: hidden; }
@@ -3214,8 +3210,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   .placeholder-standing .placeholder-standing-bar,
   .placeholder-standing > .placeholder-standing-end { display: none; }
   .placeholder-rhythm-cell:nth-child(n+85) { display: none; }
-  .thread-placeholder-head { padding: 0 16px; }
-  .thread-placeholder { padding: 18px 16px 14px; }
+  .thread-placeholder { padding-block: 16px 12px; }
 }
 
 /* The shell's own placeholder, sharing `AppLayout`'s canvas rail and inset rounded panel so
@@ -3229,13 +3224,24 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   align-items: center;
   height: 17px;
 }
+/* The search field at the head of the rail (`CommandLauncher`), drawn in its own well. */
+.shell-loading-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  background: var(--thread-field);
+  box-shadow: var(--shadow-well);
+}
+.app-sider-collapsed .shell-loading-search { justify-content: center; padding: 0; }
 .shell-loading-nav-item {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
   height: 32px;
-  margin: 1px 0;
   padding-block: 0;
   padding-inline: 24px 10px;
   border-radius: var(--radius-md);
@@ -3271,6 +3277,9 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .shell-loading-phone-only { display: none; }
 .shell-loading-content { overflow-x: hidden; overflow-y: auto; }
 .shell-loading-auth-card { display: flex; flex-direction: column; gap: 14px; }
+@media (min-width: 901px) {
+  .shell-loading-narrow-only { display: none; }
+}
 @media (max-width: 900px) {
   .shell-loading-sider { display: none; }
 }
@@ -3318,7 +3327,6 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   .glyph-label.truncate,
   .status-label-text,
   .selection-bar-note,
-  .app-breadcrumb-current,
   [data-slot="button"]:not([data-icon-only]) > .truncate {
     padding-block: 0.35em;
   }

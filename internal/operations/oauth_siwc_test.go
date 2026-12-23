@@ -47,21 +47,21 @@ func TestAgentCredentialReadProjectsSafeLifecycleSummariesOnly(t *testing.T) {
 			}
 			service := &Service{Cipher: cipher, Client: func(context.Context) (*management.Client, error) { return client, nil }}
 			registry := capability.NewRegistry()
-			if err := service.registerOAuth(registry); err != nil {
+			if err := service.Register(registry); err != nil {
 				t.Fatal(err)
 			}
 			for _, adapter := range []string{"agent", "mcp"} {
 				t.Run(adapter, func(t *testing.T) {
-					definition, err := registry.Lookup("oauth_credentials_list", capability.Principal{Adapter: adapter, IsAdmin: true})
+					definition, err := registry.Lookup("inventory_read", capability.Principal{Adapter: adapter, IsAdmin: true})
 					if err != nil {
-						t.Fatal("credential read missing")
+						t.Fatal("inventory_read missing")
 					}
-					value, err := definition.Execute(context.Background(), json.RawMessage(`{}`), "", "")
+					value, err := definition.Execute(context.Background(), json.RawMessage(`{"resource":"oauth_credentials"}`), "", "")
 					if err != nil {
 						t.Fatal(err)
 					}
-					credentials, ok := value.(Credentials)
-					if !ok || len(credentials.Items) != 1 || credentials.Items[0].RefreshError == nil || credentials.Items[0].RefreshError.Code != test.wantCode || credentials.Items[0].RefreshError.HTTPStatus != 502 {
+					result, ok := value.(InventoryOutput)
+					if !ok || len(result.Credentials) != 1 || result.Credentials[0].RefreshError == nil || result.Credentials[0].RefreshError.Code != test.wantCode || result.Credentials[0].RefreshError.HTTPStatus != 502 {
 						t.Fatalf("refresh error projection: %+v", value)
 					}
 					body, err := json.Marshal(value)
@@ -105,16 +105,16 @@ func TestAgentCredentialReadProjectsSafeLifecycleSummariesOnly(t *testing.T) {
 		}
 		service := &Service{Cipher: cipher, Client: func(context.Context) (*management.Client, error) { return client, nil }}
 		registry := capability.NewRegistry()
-		if err := service.registerOAuth(registry); err != nil {
+		if err := service.Register(registry); err != nil {
 			t.Fatal(err)
 		}
 		for _, adapter := range []string{"agent", "mcp"} {
 			t.Run(adapter, func(t *testing.T) {
-				definition, err := registry.Lookup("oauth_credentials_list", capability.Principal{Adapter: adapter, IsAdmin: true})
+				definition, err := registry.Lookup("inventory_read", capability.Principal{Adapter: adapter, IsAdmin: true})
 				if err != nil {
-					t.Fatal("credential read missing")
+					t.Fatal("inventory_read missing")
 				}
-				value, err := definition.Execute(context.Background(), json.RawMessage(`{}`), "", "")
+				value, err := definition.Execute(context.Background(), json.RawMessage(`{"resource":"oauth_credentials"}`), "", "")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -157,30 +157,30 @@ func TestAgentSIWCUseSwitchPreviewRejectsOtherFamilies(t *testing.T) {
 	}
 	service := &Service{Cipher: cipher, Client: func(context.Context) (*management.Client, error) { return client, nil }, NormalizeCredentialFields: func(fields map[string]any) (map[string]any, error) { return fields, nil }}
 	registry := capability.NewRegistry()
-	if err := service.registerOAuth(registry); err != nil {
+	if err := service.Register(registry); err != nil {
 		t.Fatal(err)
 	}
-	definition, err := registry.Lookup("oauth_set_credential_fields", capability.Principal{Adapter: "mcp", IsAdmin: true})
+	definition, err := registry.Lookup("credentials_mutate", capability.Principal{Adapter: "mcp", IsAdmin: true})
 	if err != nil || definition.Prepare == nil || definition.Risk != "high" {
 		t.Fatalf("confirmed edit missing: %+v %v", definition, err)
 	}
-	preview, err := definition.Prepare(context.Background(), json.RawMessage(`{"name":"codex.json","auth_index":"cx","fields":{"use_siwc":false}}`))
+	preview, err := definition.Prepare(context.Background(), json.RawMessage(`{"action":"oauth_set_fields","name":"codex.json","auth_index":"cx","fields":{"use_siwc":false}}`))
 	if err != nil || preview.Revision == "" {
 		t.Fatalf("Codex switch preview: %+v %v", preview, err)
 	}
-	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"name":"vertex.json","auth_index":"vx","fields":{"use_siwc":false}}`)); err == nil {
+	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"action":"oauth_set_fields","name":"vertex.json","auth_index":"vx","fields":{"use_siwc":false}}`)); err == nil {
 		t.Fatal("non-Codex toggle reached confirmation")
 	}
-	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"name":"unbound.json","auth_index":"empty","fields":{"use_siwc":true}}`)); err == nil {
+	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"action":"oauth_set_fields","name":"unbound.json","auth_index":"empty","fields":{"use_siwc":true}}`)); err == nil {
 		t.Fatal("unbound activation reached confirmation")
 	}
-	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"name":"unbound.json","auth_index":"empty","fields":{"use_siwc":false}}`)); err != nil {
+	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"action":"oauth_set_fields","name":"unbound.json","auth_index":"empty","fields":{"use_siwc":false}}`)); err != nil {
 		t.Fatalf("unbound deactivation preview: %v", err)
 	}
-	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"name":"codex.json","auth_index":"cx","fields":{"http_to_websockets":true}}`)); err != nil {
+	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"action":"oauth_set_fields","name":"codex.json","auth_index":"cx","fields":{"http_to_websockets":true}}`)); err != nil {
 		t.Fatalf("Codex http_to_websockets preview: %v", err)
 	}
-	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"name":"vertex.json","auth_index":"vx","fields":{"http_to_websockets":true}}`)); err == nil {
+	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"action":"oauth_set_fields","name":"vertex.json","auth_index":"vx","fields":{"http_to_websockets":true}}`)); err == nil {
 		t.Fatal("non-Codex http_to_websockets reached confirmation")
 	}
 
@@ -201,16 +201,16 @@ func TestOAuthCapabilitiesExposeCopilot(t *testing.T) {
 	t.Parallel()
 	service := &Service{}
 	registry := capability.NewRegistry()
-	if err := service.registerOAuth(registry); err != nil {
+	if err := service.Register(registry); err != nil {
 		t.Fatal(err)
 	}
 	principal := capability.Principal{Adapter: "agent", IsAdmin: true}
 
-	providersDef, err := registry.Lookup("oauth_providers", principal)
+	providersDef, err := registry.Lookup("inventory_read", principal)
 	if err != nil {
-		t.Fatalf("lookup oauth_providers: %v", err)
+		t.Fatalf("lookup inventory_read: %v", err)
 	}
-	listed, err := providersDef.Execute(context.Background(), json.RawMessage(`{}`), "", "")
+	listed, err := providersDef.Execute(context.Background(), json.RawMessage(`{"resource":"oauth_policies"}`), "", "")
 	if err != nil {
 		t.Fatalf("execute oauth_providers: %v", err)
 	}

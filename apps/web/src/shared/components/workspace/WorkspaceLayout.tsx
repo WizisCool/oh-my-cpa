@@ -45,7 +45,7 @@ export interface WorkspaceLayoutProps {
  *
  * The frame spans the whole content area rather than the 1440px page column, for the same reason
  * the configuration workbench does: the head's rule and the panel's left edge are anchored to the
- * viewport, and the conversation centres its own reading column inside what is left. Capping the
+ * viewport, and the conversation centres its own lane inside what is left. Capping the
  * frame would float the panel in the middle of a wide screen with the transcript beside it.
  *
  * Below the narrow breakpoint the panel becomes a Drawer. What
@@ -90,7 +90,7 @@ export function WorkspaceLayout({ testId, title, actions, notices, aside, childr
       </header>
       <div className={cn(styles['body'], panel.isResizing && styles['is-resizing'])}>
         <main className={styles['main']}>
-          {notices && <div className={styles['notices']}>{notices}</div>}
+          {notices && <div className={cn(styles['lane'], styles['notices'])}>{notices}</div>}
           {children}
         </main>
         {!isNarrow && aside.isOpen && (

@@ -1,6 +1,4 @@
-import type { MessageKey } from '../../shared/i18n/catalog';
 import React from 'react';
-import { cn } from '@/shared/lib/utils';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,86 +7,99 @@ import {
   DropdownMenuTrigger,
 } from '@/shared/components/ui/dropdown-menu';
 import { Button } from '@/shared/components/ui/button';
-import { ThemeProvider as OpenUIThemeProvider } from '@openuidev/react-ui';
-import { AssistantRuntimeProvider, ComposerPrimitive, SelectionToolbarPrimitive, ThreadPrimitive } from '@assistant-ui/react';
+import { SelectionToolbarPrimitive, ThreadPrimitive } from '@assistant-ui/react';
+import type { AssistantRuntime } from '@assistant-ui/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { cn } from '@/shared/lib/utils';
 import { api } from '../../shared/api/client';
 import { QUERY_KEYS } from '../../shared/api/queryKeys';
+import { AppDrawer } from '../../shared/components/common/AppDrawer';
 import { BrandArtwork } from '../../shared/components/common/BrandArtwork';
+import { useDemoArrivalToast } from '../../shared/components/common/DemoNotice';
+import { ListLoading } from '../../shared/components/common/PageLoading';
+import { ToolButton } from '../../shared/components/common/ToolButton';
+import { Tooltip } from '../../shared/components/common/Tooltip';
+import { LoadFailure, Notice, useToast } from '../../shared/components/feedback';
 import {
-  BarChartOutlined, CloseOutlined, DashboardOutlined, DatabaseOutlined, DownloadOutlined, EditOutlined, FileTextOutlined,
-  LinkOutlined, MessageOutlined, PictureOutlined, PlayCircleOutlined, PlusOutlined, QuestionCircleOutlined, QuoteOutlined, ReloadOutlined, StopOutlined, ToolOutlined, WarningOutlined,
+  DownloadOutlined, EditOutlined, LinkOutlined, MessageOutlined, PictureOutlined, QuoteOutlined, ReloadOutlined, StopOutlined, ToolOutlined,
 } from '../../shared/components/icons';
-import { AssistantComposer } from '../../shared/components/workspace/AssistantComposer';
 import type { ComposerCommand, ComposerTriggers } from '../../shared/components/workspace/AssistantComposer';
 import { AssistantThread } from '../../shared/components/workspace/AssistantThread';
-import { EndpointPicker } from '../../shared/components/workspace/EndpointPicker';
-import { ReasoningEffortPicker } from '../../shared/components/workspace/ReasoningEffortPicker';
-import { TargetChip } from '../../shared/components/workspace/TargetChip';
+import type { ModelCatalogueFacts } from '../../shared/components/workspace/TargetChip';
+import { ThreadPlaceholder } from '../../shared/components/workspace/ThreadPlaceholder';
+import { useConversationExport } from '../../shared/components/workspace/useConversationExport';
 import workspace from '../../shared/components/workspace/Workspace.module.css';
-import { exportFileName } from './conversation/export';
-import { openUITheme } from './conversation/openui/theme';
-import { useTheme } from '../../shared/theme/ThemeContext';
-import { ASK_QUESTION } from './conversation/types';
-import type { Presentation, Trace } from './conversation/types';
-import { useTokenDisplayStyle } from '../../shared/types/tokenDisplayContext';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
-import { useVisibleViewport } from '../../shared/hooks/useVisibleViewport';
 import { usePreference } from '../../shared/hooks/usePreference';
+import { useVisibleViewport } from '../../shared/hooks/useVisibleViewport';
+import { useI18n } from '../../shared/i18n';
+import type { MessageKey } from '../../shared/i18n/catalog';
+import { useIsRoutePollingActive } from '../../shared/performance/routeContract';
+import { isDemoMode } from '../../shared/types/demoMode';
 import { gatewayCallPointOf } from '../../shared/types/gatewayModels';
-import { referenceContextWindow } from '../../shared/types/modelSquare';
+import type { GatewayModelItem } from '../../shared/types/gatewayModels';
 import { DEFAULT_INFERENCE_ENDPOINT, parseInferenceEndpoint } from '../../shared/types/inferenceEndpoints';
 import type { InferenceEndpoint } from '../../shared/types/inferenceEndpoints';
-import { ContextReadout } from '../../shared/components/workspace/ContextReadout';
-import { useI18n } from '../../shared/i18n';
-import { isDemoMode } from '../../shared/types/demoMode';
-import { useIsRoutePollingActive } from '../../shared/performance/routeContract';
-import { writeDemoQuestion } from '../demo/session';
-import { useDemoArrivalToast } from '../../shared/components/common/DemoNotice';
+import { referenceContextWindow } from '../../shared/types/modelSquare';
+import type { ClientAPIKeyItem } from '../../shared/types/providers';
+import { useTokenDisplayStyle } from '../../shared/types/tokenDisplayContext';
 import { saveBlob } from '../../shared/utils/download';
-import { ThreadPlaceholder } from '../../shared/components/workspace/ThreadPlaceholder';
+import { createNamedLoader, lazyRoute } from '../../shared/utils/routeLoader';
+import { writeDemoQuestion } from '../demo/session';
+import { PRICING_QUERY_KEYS } from '../pricing/components/pricingQueries';
+import { AgentComposerArea, PRESENTATIONS } from './AgentComposerArea';
+import type { AgentTargetChange } from './AgentComposerArea';
 import { AgentMessage } from './AgentMessage';
-import { QuestionPanel } from './interrupts/QuestionPanel';
 import { decideOperation, failureCode, getCapabilities, getOperation, getSession, readTurnImages, resetSession } from './api';
-import { useOpenUIToolHost } from './useOpenUIToolHost';
-import { CapabilityDirectory } from './CapabilityDirectory';
-import { ExternalAgentGuide } from './ExternalAgentGuide';
-import { agentSnapshot } from './conversation/conversationSnapshot';
-import { useConversationExport } from '../../shared/components/workspace/useConversationExport';
 import { AgentAttachmentAdapter, splitAttachedFiles } from './attachments';
-import { useAgentThreadRuntime } from './runtime';
+import { agentSnapshot } from './conversation/conversationSnapshot';
+import { exportFileName } from './conversation/export';
+import { ASK_QUESTION } from './conversation/types';
+import type { Presentation, Trace } from './conversation/types';
+import { QuestionPanel } from './interrupts/QuestionPanel';
+import { AgentRuntimeProvider } from './runtime';
 import {
   AGENT_TARGET_PREFERENCE, DEFAULT_AGENT_TARGET, failureKey, isAgentSendDisabled, isAwaitingApproval, parseAgentTarget, pendingOperationID, replaceableTurnID,
 } from './state';
-import type { AgentTarget, Conversation, Operation } from './state';
-import { mergeLiveTurn } from './thread';
-import { AgentViewContext } from './tools/AgentViewContext';
-import type { AgentViewState } from './tools/AgentViewContext';
-import { AGENT_AUI_CONFIG } from './tools/registry';
+import type { AgentTarget, Capability, Conversation, Operation, Turn } from './state';
+import { AgentActionsContext, AgentCatalogContext, AgentRunContext } from './tools/AgentViewContext';
+import type { AgentActions, AgentCatalog, AgentRunView } from './tools/AgentViewContext';
 import { RunRejectedError, useAgentRun } from './useAgentRun';
+import { useOpenUIToolHost } from './useOpenUIToolHost';
 import styles from './AgentPage.module.css';
-import { LoadFailure, Notice, useToast } from '../../shared/components/feedback';
-import { AppDrawer } from '../../shared/components/common/AppDrawer';
-import { Tooltip } from '../../shared/components/common/Tooltip';
 
 /**
  * Starting questions, not templates.
  *
  * The composer's placeholder says what to do; an example says what is possible, which is the gap a
- * new operator falls into - the registry is large and its names are machine identifiers. Each is a
- * question this deployment answers without a decision to approve: readings from read capabilities,
- * or a picture the model draws for itself. It teaches the shape of a request and of an answer.
+ * new operator falls into. Each is a question this deployment answers from read capabilities alone,
+ * one per thing an operator comes here to find out, and it fills the composer rather than sending,
+ * so the window or the provider can be changed first.
  */
-const EXAMPLES: readonly { key: MessageKey; icon: React.ReactNode }[] = [
-  { key: 'agent.example.usage', icon: <BarChartOutlined aria-hidden="true" /> },
-  { key: 'agent.example.compare', icon: <PlayCircleOutlined aria-hidden="true" /> },
-  { key: 'agent.example.quota', icon: <DashboardOutlined aria-hidden="true" /> },
-  { key: 'agent.example.daily', icon: <DatabaseOutlined aria-hidden="true" /> },
+const STARTERS: readonly { label: MessageKey; prompt: MessageKey }[] = [
+  { label: 'agent.starter.usage', prompt: 'agent.example.usage' },
+  { label: 'agent.starter.cost', prompt: 'agent.example.cost' },
+  { label: 'agent.starter.failures', prompt: 'agent.example.failures' },
+  { label: 'agent.starter.capacity', prompt: 'agent.example.capacity' },
+  { label: 'agent.starter.routing', prompt: 'agent.example.routing' },
+  { label: 'agent.starter.anomalies', prompt: 'agent.example.anomalies' },
 ];
 
-/** The example the demonstration has a recorded run for. */
+/** The one question the demonstration has a recorded run for; choosing it there sends it. */
 const DEMO_REPLAY_EXAMPLE = 'agent.example.daily';
+const DEMO_STARTERS: typeof STARTERS = [{ label: 'agent.starter.usage', prompt: DEMO_REPLAY_EXAMPLE }];
+
+// Neither drawer is on screen until it is asked for; reaching for its button fetches it.
+const loadCapabilityDirectory = createNamedLoader(() => import('./CapabilityDirectory'), 'CapabilityDirectory');
+const loadExternalAgentGuide = createNamedLoader(() => import('./ExternalAgentGuide'), 'ExternalAgentGuide');
+const CapabilityDirectory = lazyRoute(loadCapabilityDirectory);
+const ExternalAgentGuide = lazyRoute(loadExternalAgentGuide);
+
+const NO_KEYS: ClientAPIKeyItem[] = [];
+const NO_MODELS: GatewayModelItem[] = [];
+const NO_CAPABILITIES: Capability[] = [];
+const NO_TURNS: Turn[] = [];
 
 /**
  * What the drawer beside the conversation shows. It is closed until something is asked of it - the
@@ -102,19 +113,24 @@ const DRAWER_TITLES: Record<DrawerView, MessageKey> = {
   connect: 'agent.connect',
 };
 
-/** How each presentation a command can ask for is drawn on its chip. */
-const PRESENTATIONS: Record<Presentation, { label: MessageKey; icon: React.ReactNode }> = {
-  text: { label: 'agent.present.text', icon: <FileTextOutlined aria-hidden="true" /> },
-};
+/** A failed preload is retried by opening the drawer, which is where it is worth reporting. */
+const warmDirectory = () => { loadCapabilityDirectory().catch(() => undefined); };
+const warmConnect = () => { loadExternalAgentGuide().catch(() => undefined); };
 
 /** The least a visible viewport falls short of the layout by when a software keyboard is up, in
  *  pixels: more than a browser's collapsing toolbars, less than the shortest keyboard. */
 const KEYBOARD_MIN_HEIGHT = 160;
 
+/**
+ * The Agent: one conversation with the model that operates this deployment.
+ *
+ * The page owns what changes when the operator acts or a run starts and ends, and renders only
+ * then. What a run streams lives in its store and reaches the transcript through the runtime
+ * provider and each view's own selector, so the page, its bar and its composer stay still while
+ * tokens arrive.
+ */
 export function AgentPage() {
   const { t, lang } = useI18n();
-  const { themeMode, theme: resolved } = useTheme();
-  const openUIThemeTokens = React.useMemo(() => openUITheme(resolved.palette.series), [resolved.palette.series]);
   const queryClient = useQueryClient();
   const openUIApproval = useOpenUIToolHost();
   const isDemo = isDemoMode();
@@ -126,6 +142,18 @@ export function AgentPage() {
   // The drawer keeps drawing what it showed while it slides shut.
   const shownViewRef = React.useRef<DrawerView>('directory');
   if (drawerView) shownViewRef.current = drawerView;
+  // `?panel=connect` opens a drawer once and leaves the address, so a reload does not open it again.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedPanel = searchParams.get('panel');
+  React.useEffect(() => {
+    if (requestedPanel === null) return;
+    if (requestedPanel in DRAWER_TITLES) setDrawerView(requestedPanel as DrawerView);
+    setSearchParams(current => {
+      const next = new URLSearchParams(current);
+      next.delete('panel');
+      return next;
+    }, { replace: true });
+  }, [requestedPanel, setSearchParams]);
 
   // On a phone the shell ends where the visible viewport does, so the composer stays above a
   // software keyboard and the transcript keeps its own scroll.
@@ -155,7 +183,7 @@ export function AgentPage() {
   const capabilities = useQuery({ queryKey: ['capabilities'], queryFn: ({ signal }) => getCapabilities(signal), subscribed: isPollingActive });
   // The console's own key list entry, so creating a key on the key page refreshes this selector.
   const keys = useQuery({ queryKey: ['management-client-keys'], queryFn: () => api.getClientAPIKeys(), subscribed: isPollingActive });
-  // Shared with the model directory page's cache; only the context window is read from it here.
+  // Shared with the model directory page's cache, for the context window and the picker's facts.
   const reference = useQuery({ queryKey: QUERY_KEYS.modelSquare, queryFn: () => api.getModelSquare(), staleTime: 30_000, subscribed: isPollingActive });
   const directory = useQuery({
     queryKey: ['playground-models', fingerprint],
@@ -164,13 +192,38 @@ export function AgentPage() {
     subscribed: isPollingActive,
   });
 
+  // Prices are read the first time the model list opens: nothing else on the page shows them.
+  const [isCatalogueWanted, setIsCatalogueWanted] = React.useState(false);
+  const onCatalogueWanted = React.useCallback(() => setIsCatalogueWanted(true), []);
+  const pricing = useQuery({
+    queryKey: PRICING_QUERY_KEYS.book,
+    queryFn: () => api.getPricing(),
+    staleTime: 60_000,
+    retry: false,
+    enabled: isCatalogueWanted,
+    subscribed: isPollingActive,
+  });
+  const catalogue = React.useMemo(() => {
+    if (!reference.data && !pricing.data) return undefined;
+    const prices = new Map((pricing.data?.models ?? []).filter(item => !item.channel).map(item => [item.model, item]));
+    return (callPoint: string): ModelCatalogueFacts | undefined => {
+      const price = prices.get(callPoint);
+      const contextTokens = referenceContextWindow(reference.data, callPoint);
+      if (!price && contextTokens === undefined) return undefined;
+      return {
+        contextTokens,
+        ...(price ? { inputPer1M: price.prompt_price_per_1m, outputPer1M: price.completion_price_per_1m } : {}),
+      };
+    };
+  }, [reference.data, pricing.data]);
+
   const acceptConversation = React.useCallback((conversation: Conversation) => {
     queryClient.setQueryData(['agent-session'], conversation);
   }, [queryClient]);
 
   const { style: tokenStyle } = useTokenDisplayStyle();
   const run = useAgentRun({ conversation: session.data, model, fingerprint, reasoningEffort, endpoint, language: lang, tokenStyle, onConversation: acceptConversation });
-  const { isRunning, frame, errorCode, startedAtMS, clearError } = run;
+  const { isRunning, live, errorCode, startedAtMS, clearError, send } = run;
 
   // ── the selector ───────────────────────────────────────────────────────────
   //
@@ -213,8 +266,11 @@ export function AgentPage() {
   }, [isDemo, fingerprint, isTargetRestored, keys.isSuccess, keys.data]);
 
   const { set: persistTarget } = targetPref;
-  const chooseTarget = (change: Partial<{ fingerprint: string; model: string; reasoningEffort: string; endpoint: InferenceEndpoint }>) => {
-    const next = { fingerprint, model, reasoningEffort, endpoint, ...change };
+  const targetRef = React.useRef<AgentTargetChange>({ fingerprint, model, reasoningEffort, endpoint });
+  targetRef.current = { fingerprint, model, reasoningEffort, endpoint };
+  const chooseTarget = React.useCallback((change: Partial<AgentTargetChange>) => {
+    const next = { ...targetRef.current, ...change };
+    targetRef.current = next;
     setFingerprint(next.fingerprint);
     setModel(next.model);
     setReasoningEffort(next.reasoningEffort);
@@ -226,7 +282,7 @@ export function AgentPage() {
       ...(next.reasoningEffort ? { reasoning_effort: next.reasoningEffort } : {}),
       ...(next.endpoint !== DEFAULT_INFERENCE_ENDPOINT ? { endpoint: next.endpoint } : {}),
     });
-  };
+  }, [isDemo, persistTarget]);
 
   useDemoArrivalToast(t('agent.demo'));
   const replayQuestion = t(DEMO_REPLAY_EXAMPLE);
@@ -234,7 +290,7 @@ export function AgentPage() {
     if (isDemo) writeDemoQuestion(replayQuestion);
   }, [isDemo, replayQuestion]);
 
-  const turns = session.data?.turns ?? [];
+  const turns = session.data?.turns ?? NO_TURNS;
   const isAwaiting = isAwaitingApproval(session.data);
   const isFullyConfigured = !!fingerprint && !!model;
 
@@ -303,52 +359,44 @@ export function AgentPage() {
   refuseFileRef.current = kind => toast.warning(t(kind === 'image' ? 'agent.attach.invalid_image' : 'agent.attach.invalid'));
   const fileAdapter = React.useMemo(() => new AgentAttachmentAdapter(kind => refuseFileRef.current(kind)), []);
 
-  const runtime = useAgentThreadRuntime({
-    conversation: session.data,
-    run,
-    attachments: fileAdapter,
-    takeSendOptions: React.useCallback(() => {
-      const options = { ...editingRef.current, present: presentRef.current };
-      setEditTarget('');
-      setPresent(undefined);
-      return options;
-    }, []),
-    isDisabled: !session.data,
-    isSendDisabled: isAgentSendDisabled(isDemo, isFullyConfigured, isAwaiting),
-    onRejected: React.useCallback((text: string, code: string) => {
-      setRejection({ code, text });
-    }, []),
-    onDecided: continueAfter,
-  });
+  const runtimeRef = React.useRef<AssistantRuntime | undefined>(undefined);
+  const composerOf = () => runtimeRef.current?.thread.composer;
+  const takeSendOptions = React.useCallback(() => {
+    const options = { ...editingRef.current, present: presentRef.current };
+    setEditTarget('');
+    setPresent(undefined);
+    return options;
+  }, []);
+  const onRejected = React.useCallback((text: string, code: string) => setRejection({ code, text }), []);
 
   // A message the server refused before accepting goes back into an empty composer: if the operator
   // has started the next one, it wins.
   React.useEffect(() => {
     if (!rejection) return;
-    const composer = runtime.thread.composer;
-    if (!composer.getState().text) composer.setText(rejection.text);
-  }, [rejection, runtime]);
+    const composer = composerOf();
+    if (composer && !composer.getState().text) composer.setText(rejection.text);
+  }, [rejection]);
 
   const newestTurn = session.data?.turns.at(-1);
   const retryTurn = React.useCallback(() => {
     if (!newestTurn) return;
     setEditTarget('');
-    void run.send(newestTurn.user, { replaceTurn: newestTurn.id, present: newestTurn.present === 'text' ? 'text' : undefined }).catch((cause: unknown) => {
+    void send(newestTurn.user, { replaceTurn: newestTurn.id, present: newestTurn.present === 'text' ? 'text' : undefined }).catch((cause: unknown) => {
       if (cause instanceof RunRejectedError) setRejection({ code: cause.code, text: '' });
     });
-  }, [newestTurn, run]);
+  }, [newestTurn, send]);
   const editTurn = React.useCallback(() => {
     if (!newestTurn) return;
     setEditTarget(newestTurn.id);
-    runtime.thread.composer.setText(splitAttachedFiles(newestTurn.user).text);
+    composerOf()?.setText(splitAttachedFiles(newestTurn.user).text);
     focusComposer();
-  }, [newestTurn, runtime, focusComposer]);
+  }, [newestTurn, focusComposer]);
 
   const reset = async () => {
     if (!session.data || isRunning) return;
     try {
       acceptConversation(await resetSession(session.data.revision, session.data));
-      runtime.thread.composer.setText('');
+      composerOf()?.setText('');
       setLocalError('');
       setRejection(undefined);
       clearError();
@@ -360,44 +408,59 @@ export function AgentPage() {
   // The agent's form is answered in the transcript, where prompt_openui renders it; declining it
   // from the composer ends the wait the same way a refused approval does.
   const [isSkipping, setIsSkipping] = React.useState(false);
-  const skipQuestion = (operation: Operation) => {
+  const openOperationID = openOperation?.id ?? '';
+  const skipQuestion = React.useCallback(() => {
+    if (!openOperationID) return;
     setIsSkipping(true);
-    decideOperation(operation.id, false)
+    decideOperation(openOperationID, false)
       .then(continueAfter, (cause: unknown) => setLocalError(failureCode(cause)))
       .finally(() => setIsSkipping(false));
-  };
+  }, [openOperationID, continueAfter]);
+  const showApproval = React.useCallback(() => {
+    const card = pageRef.current?.querySelector<HTMLElement>(`[data-approval-id="${CSS.escape(openOperationID)}"]`);
+    card?.scrollIntoView({ block: 'center' });
+    card?.focus({ preventScroll: true });
+  }, [openOperationID]);
+  const cancelEdit = React.useCallback(() => {
+    setEditTarget('');
+    composerOf()?.setText('');
+  }, []);
+  const clearPresent = React.useCallback(() => setPresent(undefined), []);
 
-  // ── the view context ───────────────────────────────────────────────────────
+  // ── the view contexts ──────────────────────────────────────────────────────
 
-  const lastTurn = turns.at(-1);
-  const traces = React.useMemo(() => {
-    const byID = new Map<string, Trace>();
-    for (const turn of turns) for (const trace of turn.traces) byID.set(trace.id, trace);
-    if (isRunning) for (const trace of mergeLiveTurn(run.isResuming ? lastTurn : undefined, frame).traces) byID.set(trace.id, trace);
-    return byID;
-  }, [turns, isRunning, run.isResuming, lastTurn, frame]);
-
-  const runningCall = isRunning ? frame.traces.find(trace => trace.result.status === 'running')?.name : undefined;
-  const view = React.useMemo<AgentViewState>(() => ({
-    traces,
-    capabilities: capabilities.data ?? [],
-    pendingOperation: openOperation,
-    activity: isRunning ? {
-      retry: frame.retry,
-      startedAtMS,
-      isThinking: frame.parts.at(-1)?.type === 'thought',
-      runningCall,
-    } : undefined,
-    replaceableTurnID: canReplace ? replaceableID : '',
-    retryTurn,
-    editTurn,
+  // The callbacks close over this render's turn; their object never changes, so nothing that offers
+  // one re-renders for it.
+  const actionsRef = React.useRef({ retryTurn, editTurn });
+  actionsRef.current = { retryTurn, editTurn };
+  const actions = React.useMemo<AgentActions>(() => ({
+    retryTurn: () => actionsRef.current.retryTurn(),
+    editTurn: () => actionsRef.current.editTurn(),
     composeMessage: message => {
-      const composer = runtime.thread.composer;
+      const composer = composerOf();
+      if (!composer) return;
       const current = composer.getState().text;
       setEditTarget('');
       composer.setText(current.trim() ? `${current}\n\n${message}` : message);
+      focusComposer();
     },
-  }), [traces, capabilities.data, openOperation, isRunning, frame, startedAtMS, runningCall, canReplace, replaceableID, retryTurn, editTurn, runtime]);
+  }), [focusComposer]);
+  const catalog = React.useMemo<AgentCatalog>(() => ({
+    capabilities: capabilities.data ?? NO_CAPABILITIES,
+    pendingOperation: openOperation,
+    replaceableTurnID: canReplace ? replaceableID : '',
+  }), [capabilities.data, openOperation, canReplace, replaceableID]);
+  // The run was sent to the model chosen when it started; choosing another for the next message must
+  // not rename it.
+  const runModelRef = React.useRef('');
+  if (!isRunning) runModelRef.current = '';
+  else if (!runModelRef.current) runModelRef.current = model;
+  const runModel = runModelRef.current;
+  const runView = React.useMemo<AgentRunView>(() => {
+    const stored = new Map<string, Trace>();
+    for (const turn of turns) for (const trace of turn.traces) stored.set(trace.id, trace);
+    return { live, isRunning, startedAtMS, model: runModel, stored, turns: new Map(turns.map(turn => [turn.id, turn.traces])) };
+  }, [live, isRunning, startedAtMS, runModel, turns]);
 
   // ── exports ────────────────────────────────────────────────────────────────
 
@@ -450,13 +513,14 @@ export function AgentPage() {
 
   // ── frame ──────────────────────────────────────────────────────────────────
 
+  const hasNoKeys = !isDemo && keys.isSuccess && keys.data.keys.length === 0;
   const runError = localError || errorCode;
   const notices = (
     <>
       {session.isError && (
         <LoadFailure title={t('agent.session.failed')} onRetry={() => void session.refetch()} />
       )}
-      {!isDemo && keys.isSuccess && keys.data.keys.length === 0 && (
+      {hasNoKeys && (
         <Notice tone="info" title={t('pg.no_keys')} action={<Link to="/api-keys">{t('pg.manage_keys')}</Link>} />
       )}
       {!!session.data?.omitted && <Notice tone="info" title={t('agent.omitted')} />}
@@ -474,8 +538,8 @@ export function AgentPage() {
               onClick={() => {
                 const text = rejection.text;
                 setRejection(undefined);
-                if (runtime.thread.composer.getState().text === text) runtime.thread.composer.setText('');
-                void runtime.thread.append({ role: 'user', content: [{ type: 'text', text }] });
+                if (composerOf()?.getState().text === text) composerOf()?.setText('');
+                void runtimeRef.current?.thread.append({ role: 'user', content: [{ type: 'text', text }] });
               }}
             >
               {t('common.retry')}
@@ -494,262 +558,184 @@ export function AgentPage() {
     </>
   );
 
-  // The page's own actions float over the conversation's top trailing corner, together: starting
-  // over leads them, named, because it is the one a reader goes looking for; export, the
-  // capability directory and the connection guide follow as icons.
-  const canExport = hasTurns && !isRunning && !isExporting;
-  const bar = (
-    <div className={styles['shell-bar']}>
-      {hasTurns && (
-        <Tooltip title={isPhone ? t('agent.new') : undefined}>
-          <Button variant="ghost" className={styles['shell-new']} data-testid="agent-new" aria-label={t('agent.new')} icon={<MessageOutlined />} disabled={isRunning} onClick={() => void reset()}>
-            <span>{t('agent.new')}</span>
-          </Button>
-        </Tooltip>
-      )}
-      {hasTurns && <span className={styles['shell-bar-rule']} aria-hidden="true" />}
-      {hasTurns && (
-        <DropdownMenu
-          open={isExportMenuOpen}
-          onOpenChange={(next) => {
-            if (!canExport) return;
-            setIsExportMenuOpen(next);
-          }}
-        >
-          <DropdownMenuTrigger
-            disabled={!canExport}
-            render={
-              <Tooltip title={t('agent.export')} open={isExportMenuOpen ? false : undefined}>
-                <Button variant="ghost" aria-label={t('agent.export')} icon={<DownloadOutlined />} loading={isExporting} disabled={!canExport} />
-              </Tooltip>
-            }
-          />
-          <DropdownMenuContent placement="bottomRight">
-            <DropdownMenuGroup>
-              {(['html', 'image', 'json'] as const).map((format) => (
-                <DropdownMenuItem
-                  key={format}
-                  onClick={() => {
-                    setIsExportMenuOpen(false);
-                    exportConversation(format);
-                  }}
-                >
-                  {t(`agent.export.${format}`)}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
-      <Tooltip title={t('agent.directory')}>
-        <Button variant="ghost" data-testid="agent-directory-open" aria-label={t('agent.directory')} icon={<ToolOutlined />} onClick={() => setDrawerView('directory')} />
-      </Tooltip>
-      <Tooltip title={t('agent.connect')}>
-        <Button variant="ghost" aria-label={t('agent.connect')} icon={<LinkOutlined />} onClick={() => setDrawerView('connect')} />
-      </Tooltip>
-    </div>
-  );
-
-  // Sending is the act this line describes: the message, and whatever the agent reads to answer
-  // it, goes to the selected model and on to its upstream provider.
-  // An answer is given in place - in this panel or in the drawn form - so it needs no jump. A
-  // secret or an OAuth flow is still an approval, and its card is what the hint points at.
-  const approvalHint = openOperation && openOperation.human_input !== 'answer' && !isRunning ? (
-    <div className={styles['awaiting']} role="status" data-testid="agent-awaiting">
-      <WarningOutlined aria-hidden="true" />
-      <span>{t('agent.operation.hint')}</span>
-      <Button
-        variant="link"
-        size="sm"
-        onClick={() => {
-          const card = pageRef.current?.querySelector<HTMLElement>(`[data-approval-id="${CSS.escape(openOperation.id)}"]`);
-          card?.scrollIntoView({ block: 'center' });
-          card?.focus({ preventScroll: true });
-        }}
-      >
-        {t('agent.operation.jump')}
-      </Button>
-    </div>
-  ) : null;
-  const questionHint = openOperation && isDrawnQuestion && !isRunning ? (
-    <div className={styles['awaiting']} role="status" data-testid="agent-question">
-      <QuestionCircleOutlined aria-hidden="true" />
-      <span>{t('agent.openui.form_hint')}</span>
-      <Button variant="link" size="sm" loading={isSkipping} onClick={() => skipQuestion(openOperation)}>
-        {t('agent.openui.form_skip')}
-      </Button>
-    </div>
-  ) : null;
-  const quote = (
-    <ComposerPrimitive.Quote className={styles['quote']}>
-      <QuoteOutlined aria-hidden="true" />
-      <ComposerPrimitive.QuoteText className={styles['quote-text']} />
-      <ComposerPrimitive.QuoteDismiss asChild>
-        <Button variant="ghost" size="sm" aria-label={t('agent.quote.dismiss')} icon={<CloseOutlined />} />
-      </ComposerPrimitive.QuoteDismiss>
-    </ComposerPrimitive.Quote>
-  );
-
-  const chips = editingTurnID || present ? (
-    <>
-      {editingTurnID && (
-        <span className={workspace['composer-chip']} data-testid="agent-editing">
-          <EditOutlined aria-hidden="true" />
-          <span className={workspace['composer-chip-text']}>
-            <span className={workspace['composer-chip-title']}>{t('agent.turn.editing')}</span>
-            {editedMessage.files.map(file => <code key={file.name} className={workspace['composer-chip-attachment']}>{file.name}</code>)}
-            {!!newestTurn?.images?.length && <span className={workspace['composer-chip-attachment']}>{t('agent.turn.images', { n: newestTurn.images.length })}</span>}
-          </span>
-          <Tooltip title={t('agent.turn.edit_cancel')}>
-            <Button variant="ghost" size="sm" aria-label={t('agent.turn.edit_cancel')} icon={<CloseOutlined />} onClick={() => { setEditTarget(''); runtime.thread.composer.setText(''); }} />
-          </Tooltip>
-        </span>
-      )}
-      {present && (
-        <span className={workspace['composer-chip']} data-tone="accent" data-testid="agent-present" data-present={present}>
-          {PRESENTATIONS[present].icon}
-          <span className={workspace['composer-chip-text']}>{t(PRESENTATIONS[present].label)}</span>
-          <Tooltip title={t('agent.present.remove')}>
-            <Button variant="ghost" size="sm" aria-label={t('agent.present.remove')} icon={<CloseOutlined />} onClick={() => setPresent(undefined)} />
-          </Tooltip>
-        </span>
-      )}
-    </>
-  ) : null;
-
   // An empty conversation is a place to start, not a frame waiting to be filled: the greeting, the
   // box and a few questions sit together in the middle of the page, and the box takes its place at
   // the bottom once there is a conversation above it.
   const isHero = !session.isPending && !hasTurns && !isRunning;
+
+  // The page's own actions, on the conversation's lane. Starting over and connecting are the two a
+  // reader goes looking for, so they are named where there is room. An empty conversation has
+  // nothing to export or start over; the first question brings both, held until its run ends, so the
+  // bar reaches the lane's two edges from the first word and nothing arrives in it later.
+  const hasConversation = hasTurns || isRunning;
+  const canExport = hasTurns && !isRunning && !isExporting;
+  const bar = (
+    <div className={styles['session-bar']}>
+      <div className={cn(workspace['lane'], styles['session-lane'])}>
+        {hasConversation && (
+          <Button variant="ghost" className={styles['session-action']} data-testid="agent-new" aria-label={t('agent.new')} data-tip={isPhone ? t('agent.new') : undefined} icon={<MessageOutlined />} disabled={isRunning} onClick={() => void reset()}>
+            <span className={styles['session-label']}>{t('agent.new')}</span>
+          </Button>
+        )}
+        <span className={styles['session-spacer']} />
+        {hasConversation && (
+          <DropdownMenu open={isExportMenuOpen} onOpenChange={next => { if (canExport) setIsExportMenuOpen(next); }}>
+            <DropdownMenuTrigger
+              disabled={!canExport}
+              render={(
+                <Tooltip title={t('agent.export')} open={isExportMenuOpen ? false : undefined}>
+                  <Button variant="ghost" aria-label={t('agent.export')} icon={<DownloadOutlined />} loading={isExporting} disabled={!canExport} />
+                </Tooltip>
+              )}
+            />
+            <DropdownMenuContent placement="bottomRight">
+              <DropdownMenuGroup>
+                {(['html', 'image', 'json'] as const).map(format => (
+                  <DropdownMenuItem key={format} onClick={() => { setIsExportMenuOpen(false); exportConversation(format); }}>
+                    {t(`agent.export.${format}`)}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        <ToolButton variant="ghost" data-testid="agent-directory-open" label={t('agent.directory')} icon={<ToolOutlined />} onPointerEnter={warmDirectory} onFocus={warmDirectory} onClick={() => setDrawerView('directory')} />
+        <Button variant="ghost" className={styles['session-action']} data-testid="agent-connect-open" aria-label={t('agent.connect')} icon={<LinkOutlined />} onPointerEnter={warmConnect} onFocus={warmConnect} onClick={() => setDrawerView('connect')}>
+          <span className={styles['session-label']}>{t('agent.connect')}</span>
+        </Button>
+      </div>
+    </div>
+  );
   const hero = (
-    <div className={styles['hero']} data-testid="agent-empty">
-      <BrandArtwork shape="wordmark" height={26} className={styles['hero-mark']} label="Oh My CPA" />
+    <div className={cn(workspace['lane'], styles['hero'])} data-testid="agent-empty">
+      <BrandArtwork shape="wordmark" height={24} className={styles['hero-mark']} label="Oh My CPA" />
       <p className={styles['hero-text']}>{t('agent.empty.description')}</p>
     </div>
   );
-  // The demonstration answers one question, from a recording: it is the only example
-  // offered there, and choosing it sends it.
-  const shownExamples = isDemo ? EXAMPLES.filter(example => example.key === DEMO_REPLAY_EXAMPLE) : EXAMPLES;
   const examples = (
-    <div className={styles['examples']} aria-label={t('agent.examples')}>
-      {shownExamples.map(example => (
-        <ThreadPrimitive.Suggestion key={example.key} prompt={t(example.key)} send={isDemo} className={workspace['example']} data-testid={isDemo ? 'agent-demo-example' : undefined}>
-          {example.icon}
-          <span>{t(example.key)}</span>
+    <div className={cn(workspace['lane'], styles['examples'])} role="group" aria-label={t('agent.examples')}>
+      {(isDemo ? DEMO_STARTERS : STARTERS).map(({ label, prompt }) => (
+        <ThreadPrimitive.Suggestion key={prompt} prompt={t(prompt)} send={isDemo} className={styles['starter']} data-testid={isDemo ? 'agent-demo-example' : 'agent-starter'}>
+          <span className={styles['starter-label']}>{t(label)}</span>
+          <span className={styles['starter-prompt']}>{t(prompt)}</span>
         </ThreadPrimitive.Suggestion>
       ))}
     </div>
   );
+  const transcript = React.useMemo(() => () => <AgentMessage />, []);
+  const { refetch: refetchKeys } = keys;
+  const { refetch: refetchCapabilities } = capabilities;
+  const { refetch: refetchModels } = directory;
+  const refreshTarget = React.useCallback(() => {
+    void refetchKeys();
+    void refetchCapabilities();
+    if (fingerprint) void refetchModels();
+  }, [refetchKeys, refetchCapabilities, refetchModels, fingerprint]);
 
   return (
-    <AssistantRuntimeProvider runtime={runtime} config={AGENT_AUI_CONFIG}>
-      <AgentViewContext.Provider value={view}>
-        {/* Interfaces OpenUI renders take the console's tokens; scoped to the page, not the body. */}
-        <OpenUIThemeProvider mode={themeMode} lightTheme={openUIThemeTokens} darkTheme={openUIThemeTokens} cssSelector={`.${styles['shell']}`}>
-        <div ref={pageRef} className={styles['shell']} data-testid="agent-page" data-hero={isHero || undefined} data-keyboard={isKeyboardOpen || undefined}>
-          {/* The conversation is the page, so its name is not drawn; the outline still has it. */}
-          <h1 className="sr-only">{t('nav.agent')}</h1>
-          {bar}
-          <main className={styles['shell-main']}>
-            <div className={cn(workspace['notices'], styles['shell-notices'])}>{notices}</div>
-            {session.isPending ? (
-              <ThreadPlaceholder testId="agent-loading" hasComposer={false} />
-            ) : (
-              <AssistantThread
-                // The thread is one render behind the stored conversation, and for that render it
-                // is empty: the greeting is offered only when the conversation itself has no turns.
-                empty={isHero ? hero : undefined}
-                isCompact={isHero}
-                latestLabel={t('conversation.latest')}
-                testId="agent-transcript"
-                toolbar={(
-                  <SelectionToolbarPrimitive.Root className={styles['selection-toolbar']}>
-                    <SelectionToolbarPrimitive.Quote asChild>
-                      <Button variant="ghost" size="sm" className={styles['selection-action']} icon={<QuoteOutlined />}>{t('agent.quote')}</Button>
-                    </SelectionToolbarPrimitive.Quote>
-                  </SelectionToolbarPrimitive.Root>
-                )}
-              >
-                {() => <AgentMessage />}
-              </AssistantThread>
-            )}
-            {openOperation && isQuestion ? (
-              <div className={workspace['composer']} data-testid="agent-question-slot">
-                <QuestionPanel key={openOperation.id} operation={openOperation} onDecided={continueAfter} />
-              </div>
-            ) : (
-            <AssistantComposer
-                placeholder={t(isPhone ? 'agent.message' : 'agent.message.placeholder')}
-                inputLabel={t('agent.message')}
-                sendLabel={t(isRunning ? 'agent.queue.send' : 'agent.send')}
-                stopLabel={t('agent.stop')}
-                blockedReason={isAwaiting ? t('agent.operation.hint') : !isDemo && !isFullyConfigured ? t('conversation.target.choose') : undefined}
-                header={<>{approvalHint}{questionHint}{quote}</>}
-                chips={chips}
-                // The endpoint leads the foot, as in the Playground. A turn waiting on a decision
-                // pins it with the rest: its calls are replayed in the schema they were made in.
-                footerStart={<EndpointPicker value={endpoint} isDisabled={isAwaiting} onChange={value => chooseTarget({ endpoint: value })} />}
-                footerEnd={(
-                  <>
-                    {/* Both settings belong to the next message, and a message can be written and
-                        queued while a run works, so both stay open during one. Only a turn waiting
-                        on a decision pins them: it resumes with what it started with. */}
-                    <ReasoningEffortPicker
-                      value={reasoningEffort}
-                      isDisabled={isAwaiting}
-                      onChange={value => chooseTarget({ reasoningEffort: value })}
-                    />
-                    <TargetChip
-                      keys={keys.data?.keys ?? []}
-                      models={directory.data?.models ?? []}
-                      fingerprint={fingerprint}
-                      model={model}
-                      isKeysLoading={keys.isFetching}
-                      isModelsLoading={directory.isFetching}
-                      isDisabled={isAwaiting}
-                      isPending={!isTargetRestored && !session.isError}
-                      onFingerprintChange={value => chooseTarget({ fingerprint: value, model: '' })}
-                      onModelChange={value => chooseTarget({ model: value })}
-                      onRefresh={() => {
-                        void keys.refetch();
-                        void capabilities.refetch();
-                        if (fingerprint) void directory.refetch();
-                      }}
-                      emptyHint={!isDemo && keys.isSuccess && keys.data.keys.length === 0
-                        ? <>{t('pg.no_keys')} <Link to="/api-keys">{t('pg.manage_keys')}</Link></>
-                        : !isDemo && !!fingerprint && directory.isSuccess
-                          ? <>{t('pg.no_models')} <Link to="/api-connections">{t('pg.manage_models')}</Link></>
-                          : undefined}
-                    />
-                  </>
-                )}
-                note={t('agent.data_notice')}
-                status={<ContextReadout usedTokens={turns.at(-1)?.usage?.context_tokens} windowTokens={referenceContextWindow(reference.data, model)} />}
-                attachments={{ addLabel: t('agent.attach.add'), removeLabel: t('agent.attach.remove'), icon: <PlusOutlined /> }}
-                queue={{ summary: count => t('agent.queue.summary', { count: String(count) }), removeLabel: t('agent.queue.remove') }}
-                triggers={triggers}
-              />
-            )}
-            {isHero && examples}
-          </main>
-          <AppDrawer
-            widthKey={`agent_${shownViewRef.current}`}
-            title={t(DRAWER_TITLES[shownViewRef.current])}
-            open={!!drawerView}
-            onClose={closeDrawer}
-            width={shownViewRef.current === 'connect' ? 'medium' : 'narrow'}
-            className={workspace['drawer']}
-            data-testid="agent-drawer"
+    <AgentActionsContext.Provider value={actions}>
+      <AgentCatalogContext.Provider value={catalog}>
+        <AgentRunContext.Provider value={runView}>
+          <AgentRuntimeProvider
+            runtimeRef={runtimeRef}
+            conversation={session.data}
+            run={run}
+            attachments={fileAdapter}
+            takeSendOptions={takeSendOptions}
+            isDisabled={!session.data}
+            isSendDisabled={isAgentSendDisabled(isDemo, isFullyConfigured, isAwaiting)}
+            onRejected={onRejected}
+            onDecided={continueAfter}
           >
-            {shownViewRef.current === 'directory' && (
-              <CapabilityDirectory capabilities={capabilities.data ?? []} isPending={capabilities.isPending} isError={capabilities.isError} onRetry={() => void capabilities.refetch()} />
-            )}
-            {shownViewRef.current === 'connect' && <ExternalAgentGuide isDemo={isDemo} />}
-          </AppDrawer>
-        </div>
-        {openUIApproval}
-        </OpenUIThemeProvider>
-      </AgentViewContext.Provider>
-    </AssistantRuntimeProvider>
+            <div ref={pageRef} className={cn(workspace['workspace'], styles['shell'])} data-testid="agent-page" data-hero={isHero || undefined} data-keyboard={isKeyboardOpen || undefined}>
+              {/* The conversation is the page, so its name is not drawn; the outline still has it. */}
+              <h1 className="sr-only">{t('nav.agent')}</h1>
+              {bar}
+              <main className={styles['shell-main']}>
+                <div className={cn(workspace['lane'], workspace['notices'], styles['shell-notices'])}>{notices}</div>
+                {session.isPending ? (
+                  <ThreadPlaceholder testId="agent-loading" hasComposer={false} />
+                ) : (
+                  <AssistantThread
+                    // The thread is one render behind the stored conversation, and for that render it
+                    // is empty: the greeting is offered only when the conversation itself has no turns.
+                    empty={isHero ? hero : undefined}
+                    isCompact={isHero}
+                    latestLabel={t('conversation.latest')}
+                    testId="agent-transcript"
+                    toolbar={(
+                      <SelectionToolbarPrimitive.Root className={styles['selection-toolbar']}>
+                        <SelectionToolbarPrimitive.Quote asChild>
+                          <Button variant="ghost" size="sm" className={styles['selection-action']} icon={<QuoteOutlined />}>{t('agent.quote')}</Button>
+                        </SelectionToolbarPrimitive.Quote>
+                      </SelectionToolbarPrimitive.Root>
+                    )}
+                  >
+                    {transcript}
+                  </AssistantThread>
+                )}
+                {openOperation && isQuestion ? (
+                  <div className={cn(workspace['lane'], workspace['composer'])} data-testid="agent-question-slot">
+                    <QuestionPanel key={openOperation.id} operation={openOperation} onDecided={continueAfter} />
+                  </div>
+                ) : (
+                  <AgentComposerArea
+                    fingerprint={fingerprint}
+                    model={model}
+                    reasoningEffort={reasoningEffort}
+                    endpoint={endpoint}
+                    isRunning={isRunning}
+                    isAwaiting={isAwaiting}
+                    isTargetPending={!isTargetRestored && !session.isError}
+                    isTargetRequired={!isDemo}
+                    keys={keys.data?.keys ?? NO_KEYS}
+                    models={models ?? NO_MODELS}
+                    isKeysLoading={keys.isFetching}
+                    isModelsLoading={directory.isFetching}
+                    hasNoKeys={hasNoKeys}
+                    hasNoModels={!isDemo && !!fingerprint && directory.isSuccess}
+                    catalogue={catalogue}
+                    onCatalogueWanted={onCatalogueWanted}
+                    onTargetChange={chooseTarget}
+                    onRefresh={refreshTarget}
+                    approvalID={openOperation && openOperation.human_input !== 'answer' ? openOperation.id : ''}
+                    onShowApproval={showApproval}
+                    isFormWaiting={!!isDrawnQuestion}
+                    isSkipping={isSkipping}
+                    onSkipForm={skipQuestion}
+                    editedFiles={editingTurnID ? editedMessage.files : undefined}
+                    editedImageCount={newestTurn?.images?.length ?? 0}
+                    onEditCancel={cancelEdit}
+                    present={present}
+                    onPresentClear={clearPresent}
+                    usedTokens={newestTurn?.usage?.context_tokens}
+                    windowTokens={referenceContextWindow(reference.data, model)}
+                    triggers={triggers}
+                  />
+                )}
+                {isHero && examples}
+              </main>
+              <AppDrawer
+                widthKey={`agent_${shownViewRef.current}`}
+                title={t(DRAWER_TITLES[shownViewRef.current])}
+                open={!!drawerView}
+                onClose={closeDrawer}
+                width={shownViewRef.current === 'connect' ? 'wide' : 'narrow'}
+                className={workspace['drawer']}
+                data-testid="agent-drawer"
+              >
+                <React.Suspense fallback={<ListLoading rows={5} />}>
+                  {shownViewRef.current === 'directory' && (
+                    <CapabilityDirectory capabilities={capabilities.data ?? NO_CAPABILITIES} isPending={capabilities.isPending} isError={capabilities.isError} onRetry={() => void capabilities.refetch()} />
+                  )}
+                  {shownViewRef.current === 'connect' && <ExternalAgentGuide isDemo={isDemo} />}
+                </React.Suspense>
+              </AppDrawer>
+            </div>
+            {openUIApproval}
+          </AgentRuntimeProvider>
+        </AgentRunContext.Provider>
+      </AgentCatalogContext.Provider>
+    </AgentActionsContext.Provider>
   );
 }

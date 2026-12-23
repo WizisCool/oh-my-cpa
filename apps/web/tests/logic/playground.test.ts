@@ -2,11 +2,20 @@ import { createID as sharedCreateID } from '../../src/shared/utils/ids';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import {
-  actualRequest, applyEvent, buildChatRequest, buildCurl, buildHistory, createID, DEFAULT_PLAYGROUND_PARAMETERS,
-  hasCustomParameters, hasOmittedImage, inspectRequest, effectiveModel, MAX_EVENTS, parametersFromSession,
-  parsePlaygroundSession, playgroundTpsEvidence, playgroundUserAgent, readCustomBody, retriedTurn,
-  sanitizeTurnsForStorage, sessionDocument, STORED_IMAGE_URL_LIMIT, usageLink,
+  actualRequest, applyEvent, buildChatRequest, buildCurl, buildHistory, buildPythonSnippet, buildTypeScriptSnippet, coalesceEvents,
+  createID, DEFAULT_PLAYGROUND_PARAMETERS, editedTurn, hasCustomParameters, hasOmittedImage, inspectRequest, effectiveModel, MAX_EVENTS,
+  parametersFromSession, parsePlaygroundSession, playgroundTpsEvidence, playgroundUserAgent, readCustomBody, replyJSON, rerunSiblings,
+  rerunTurn, retriedTurn, sanitizeTurnsForStorage, sessionDocument, STORED_IMAGE_URL_LIMIT, usageLink, utf8ByteLength, withLiveTurn,
 } from '../../src/features/playground/state.ts';
+import {
+  canSavePreset, isPresetEdited, matchingPreset, MAX_PLAYGROUND_PRESETS, parametersFromPreset, parsePlaygroundPresets,
+  PLAYGROUND_PRESETS_PREFERENCE, presetFromParameters, withoutPreset, withPreset,
+} from '../../src/features/playground/presets.ts';
+import { diagnoseError } from '../../src/features/playground/errors.ts';
+import { segmentColor, telemetryText, turnTimeline } from '../../src/features/playground/telemetry.ts';
+import { createRunStore, RUN_STORE_MIN_COMMIT_MS, shallowEqual } from '../../src/shared/components/workspace/runStore.ts';
+import { hasDocumentReferences, mendTail, splitMarkdownBlocks } from '../../src/shared/components/workspace/markdownBlocks.ts';
+import { parseRecentModels, RECENT_MODELS_LIMIT, withRecentModel } from '../../src/shared/components/workspace/recentModels.ts';
 import type { Turn } from '../../src/features/playground/state.ts';
 import { readEventQuery } from '../../src/shared/types/usageEventQuery.ts';
 import { calculateTokensPerSecond, outputTotalWithReasoning } from '../../src/shared/types/tpsCalculation.ts';
@@ -464,4 +473,411 @@ test('a machine error reads as one phrase: code, status in parentheses, then the
   assert.equal(formatErrorCode({ code: 'invalid_grant' }), 'invalid_grant');
   assert.equal(formatErrorCode({ status: 502 }), 'HTTP 502');
   assert.equal(formatErrorCode({ parameter: 'model' }), 'model');
+});
+
+// ── streaming infrastructure ─────────────────────────────────────────────────
+
+function fakeScheduler() {
+  let now = 0;
+  let hidden = false;
+  let nextHandle = 1;
+  const frames = new Map<number, (time: number) => void>();
+  const visibility = new Set<() => void>();
+  return {
+    scheduler: {
+      requestFrame: (callback: (time: number) => void) => { const handle = nextHandle++; frames.set(handle, callback); return handle; },
+      cancelFrame: (handle: number) => { frames.delete(handle); },
+      now: () => now,
+      isHidden: () => hidden,
+      onVisibilityChange: (listener: () => void) => { visibility.add(listener); return () => visibility.delete(listener); },
+    },
+    /** Advances the clock by one 16ms frame and runs the frames that were waiting for it. */
+    frame() {
+      now += 16;
+      const due = [...frames.entries()];
+      frames.clear();
+      for (const [, callback] of due) callback(now);
+    },
+    setHidden(value: boolean) { hidden = value; for (const listener of visibility) listener(); },
+    pendingFrames: () => frames.size,
+  };
+}
+
+test('a run store folds every event but commits at most once per 33ms frame window', () => {
+  const clock = fakeScheduler();
+  const store = createRunStore<string, string>((state, event) => state + event, '', clock.scheduler);
+  let commits = 0;
+  store.subscribe(() => { commits += 1; });
+  for (const token of ['a', 'b', 'c']) store.dispatch(token);
+  assert.equal(store.getSnapshot(), '', 'nothing is committed before a frame');
+  assert.equal(store.getState(), 'abc', 'every event is folded at once');
+  clock.frame();
+  assert.equal(store.getSnapshot(), 'abc');
+  assert.equal(commits, 1, 'three events, one commit');
+  store.dispatch('d');
+  clock.frame();
+  assert.equal(store.getSnapshot(), 'abc', 'a frame inside the floor waits');
+  clock.frame();
+  assert.equal(store.getSnapshot(), 'abcd', 'the frame about 33ms after the last commit commits');
+  assert.equal(commits, 2);
+  assert.ok(RUN_STORE_MIN_COMMIT_MS >= 33);
+  clock.frame();
+  assert.equal(clock.pendingFrames(), 0, 'an idle store schedules no frames');
+});
+
+test('a hidden page commits nothing until it is shown, and flush and reset commit at once', () => {
+  const clock = fakeScheduler();
+  const store = createRunStore<number, number>((state, event) => state + event, 0, clock.scheduler);
+  const stop = store.subscribe(() => {});
+  clock.setHidden(true);
+  store.dispatch(1);
+  store.dispatch(2);
+  clock.frame();
+  assert.equal(store.getSnapshot(), 0, 'a background tab paints nothing');
+  assert.equal(clock.pendingFrames(), 0);
+  clock.setHidden(false);
+  assert.equal(store.getSnapshot(), 3, 'becoming visible commits the trailing state');
+  store.dispatch(4);
+  store.flush();
+  assert.equal(store.getSnapshot(), 7, 'a settle never loses its last frame');
+  store.reset(100);
+  assert.equal(store.getSnapshot(), 100);
+  const identity = store.getSnapshot();
+  store.flush();
+  assert.equal(store.getSnapshot(), identity);
+  stop();
+  store.dispose();
+});
+
+test('shallow equality compares one level of keys', () => {
+  assert.equal(shallowEqual({ a: 1, b: 'x' }, { a: 1, b: 'x' }), true);
+  assert.equal(shallowEqual({ a: 1 }, { a: 2 }), false);
+  assert.equal(shallowEqual([1, 2], [1, 2]), true);
+  assert.equal(shallowEqual({ a: {} }, { a: {} }), false);
+});
+
+test('markdown splits into finished blocks only where a split cannot change the document', () => {
+  const answer = '# Title\n\nFirst paragraph.\n\n```js\nconst a = 1;\n\nconst b = 2;\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nTail still arr';
+  const { stable, tail } = splitMarkdownBlocks(answer);
+  assert.deepEqual(stable, ['# Title', 'First paragraph.', '```js\nconst a = 1;\n\nconst b = 2;\n```', '| a | b |\n| - | - |\n| 1 | 2 |']);
+  assert.equal(tail, 'Tail still arr');
+  assert.equal([...stable, tail].join('\n\n'), answer, 'blocks and tail reassemble the answer');
+
+  assert.deepEqual(splitMarkdownBlocks('```\nopen fence\n\nstill code').stable, [], 'a blank line inside an open fence is not a boundary');
+  assert.deepEqual(splitMarkdownBlocks('- one\n\n- two\n\nAfter\n').stable, ['- one\n\n- two'], 'a loose list stays one list');
+  assert.deepEqual(splitMarkdownBlocks('1. step\n\n   continued\n\nNext\n').stable, ['1. step\n\n   continued'], 'indentation continues the item');
+  assert.deepEqual(splitMarkdownBlocks('- item\n\n1').stable, [], 'after a list, a line still arriving decides nothing');
+  assert.deepEqual(splitMarkdownBlocks('Para\n\n  1').stable, [], 'an indented line continues whatever it is');
+  assert.deepEqual(splitMarkdownBlocks('> quote\n\nText\nmore').stable, ['> quote']);
+  const growing = 'One.\n\nTwo.\n\nThr';
+  const earlier = splitMarkdownBlocks(growing.slice(0, 9)).stable;
+  assert.deepEqual(splitMarkdownBlocks(growing).stable.slice(0, earlier.length), earlier, 'finished blocks never change as text arrives');
+  assert.equal(hasDocumentReferences('See [the docs][1].\n\n[1]: https://example.com'), true);
+  assert.equal(hasDocumentReferences('A footnote[^1].'), true);
+  assert.equal(hasDocumentReferences('Plain [link](https://example.com).'), false);
+});
+
+test('the streaming tail is mended for display without raw syntax flashing', () => {
+  assert.equal(mendTail('```python\nprint(1)'), '```python\nprint(1)\n```');
+  assert.equal(mendTail('~~~~\ncode\n'), '~~~~\ncode\n~~~~');
+  assert.equal(mendTail('This is **bold'), 'This is **bold**');
+  assert.equal(mendTail('Ends with **'), 'Ends with');
+  assert.equal(mendTail('Some *italic'), 'Some *italic*');
+  assert.equal(mendTail('* item one\n* item'), '* item one\n* item', 'list markers are not emphasis');
+  assert.equal(mendTail('Run `npm'), 'Run `npm`');
+  assert.equal(mendTail('See [the docs](https://exa'), 'See the docs');
+  assert.equal(mendTail('See [the do'), 'See the do');
+  assert.equal(mendTail('An image ![chart](https://'), 'An image');
+  assert.equal(mendTail('Done [link](https://example.com) here'), 'Done [link](https://example.com) here');
+  assert.equal(mendTail('snake_case_name stays'), 'snake_case_name stays');
+  assert.equal(mendTail('Para one.\n\nTwo **b'), 'Para one.\n\nTwo **b**', 'only the open paragraph is mended');
+});
+
+test('recent models keep three call points, newest first, and read defensively', () => {
+  assert.deepEqual(withRecentModel(['a', 'b', 'c'], 'b'), ['b', 'a', 'c']);
+  assert.deepEqual(withRecentModel(['a', 'b', 'c'], 'd'), ['d', 'a', 'b']);
+  assert.deepEqual(withRecentModel(['a'], '  '), ['a']);
+  assert.deepEqual(parseRecentModels('["x","x",1,"y","z","w"]'), ['x', 'y', 'z']);
+  assert.deepEqual(parseRecentModels('{"x":1}'), []);
+  assert.deepEqual(parseRecentModels('not json'), []);
+  assert.equal(RECENT_MODELS_LIMIT, 3);
+});
+
+// ── the cockpit ──────────────────────────────────────────────────────────────
+
+test('events are stamped with receive offsets and sized without an encoder', () => {
+  for (const text of ['ascii', 'é', '中文', '😀', 'mixed é 中 😀 end', '\ud800']) {
+    assert.equal(utf8ByteLength(text), new TextEncoder().encode(text).byteLength, text);
+  }
+  let turn = makeTurn();
+  turn = applyEvent(turn, { type: 'meta', started_at_ms: 1 }, turn.startedAt + 120);
+  turn = applyEvent(turn, { type: 'delta', content: 'hé' }, turn.startedAt + 400);
+  assert.deepEqual(turn.events.map(event => event.at_ms), [120, 400]);
+  assert.equal(turn.eventBytes, turn.events.reduce((sum, event) => sum + new TextEncoder().encode(JSON.stringify(event)).byteLength, 0));
+  const early = applyEvent(makeTurn(), { type: 'delta', content: 'x' }, 0);
+  assert.equal(early.events[0].at_ms, 0, 'a clock behind the start never reads negative');
+});
+
+test('the server-quoted cost is kept, an unpriced turn says so, and both survive storage', () => {
+  const priced = applyEvent(makeTurn(), { type: 'done', finish_reason: 'stop', duration_ms: 10, cost_nanos: 4_200_000, priced: true }, 1000100);
+  assert.equal(priced.costNanos, 4_200_000);
+  assert.equal(priced.isPriced, true);
+  const unpriced = applyEvent(makeTurn(), { type: 'done', cost_nanos: 0, priced: false }, 1000100);
+  assert.equal(unpriced.isPriced, false);
+  assert.equal(unpriced.costNanos, undefined, 'an unpriced turn is not free');
+  const silent = applyEvent(makeTurn(), { type: 'done' }, 1000100);
+  assert.equal(silent.isPriced, undefined);
+  assert.equal(silent.costNanos, undefined);
+
+  const rerun = rerunTurn(priced, { fingerprint: 'fingerprint', model: 'other', keyLabel: 'k' }, 'r1', 1);
+  const restored = parsePlaygroundSession(JSON.parse(JSON.stringify({ turns: [priced, unpriced, { ...rerun, status: 'success' }] })));
+  assert.equal(restored?.turns?.[0].costNanos, 4_200_000);
+  assert.equal(restored?.turns?.[0].events.at(-1)?.cost_nanos, 4_200_000);
+  assert.equal(restored?.turns?.[0].events.at(-1)?.at_ms, 100);
+  assert.equal(restored?.turns?.[1].isPriced, false);
+  assert.equal(restored?.turns?.[2].rerunOf, 'test');
+  const malformed = parsePlaygroundSession({ turns: [{ ...priced, costNanos: 'free' }, { ...priced, isPriced: 'yes' }, { ...priced, events: [{ type: 'done', priced: 'no' }] }] });
+  assert.equal(malformed?.turns?.length, 1, 'malformed cost fields reject the turn');
+  assert.deepEqual(malformed?.turns?.[0].events, [], 'a malformed event is dropped from a kept turn');
+});
+
+test('a re-run asks the same question of another model and keeps one answer in the history', () => {
+  const first = { ...applyEvent(applyEvent(makeTurn(), { type: 'delta', content: 'A' }), { type: 'done' }), id: 'first' };
+  first.request.custom_body = { model: 'pinned', seed: 1 };
+  const rerun = rerunTurn(first, { fingerprint: 'other-key', model: 'model-b', keyLabel: 'Other key' }, 'second', 5);
+  assert.equal(rerun.request.model, 'model-b');
+  assert.equal(rerun.request.client_key_fingerprint, 'other-key');
+  assert.deepEqual(rerun.request.custom_body, { seed: 1 }, 'a pinned model would make the comparison a repeat');
+  assert.equal(effectiveModel(rerun.request), 'model-b');
+  assert.equal(rerun.keyLabel, 'Other key');
+  assert.equal(rerun.rerunOf, 'first');
+  assert.deepEqual(rerun.request.messages, first.request.messages);
+  assert.equal(rerun.reply, '');
+  assert.equal(rerun.status, 'running');
+  assert.equal(first.request.custom_body.model, 'pinned', 'the original snapshot is untouched');
+  const onlyPinned = rerunTurn({ ...first, request: { ...first.request, custom_body: { model: 'x' } } }, { fingerprint: 'f', model: 'm', keyLabel: '' }, 'z', 1);
+  assert.equal('custom_body' in onlyPinned.request, false);
+
+  const second = { ...applyEvent(applyEvent(rerun, { type: 'delta', content: 'B' }), { type: 'done' }) };
+  const third = rerunTurn(second, { fingerprint: 'f', model: 'model-c', keyLabel: '' }, 'third', 6);
+  assert.equal(third.rerunOf, 'first', 'every member names the family\'s first turn');
+  const history = buildHistory([first, second]);
+  assert.equal(history.length, 2, 'the question is asked once');
+  assert.deepEqual(history[1].content, [{ type: 'text', text: 'B' }], 'the newest answer carries the conversation on');
+  assert.deepEqual(rerunSiblings([first, second, third], first).map(turn => turn.id), ['second'], 'running siblings are not compared yet');
+  assert.equal(retriedTurn(second, 'again', 7).rerunOf, 'first', 'a retried re-run stays in its family');
+  assert.equal(editedTurn(second, 'Other words', 'edited', 8).rerunOf, undefined, 'different words are a different question');
+});
+
+test('the live turn replaces its running placeholder, never a settled answer', () => {
+  const placeholder = makeTurn();
+  const other = { ...makeTurn(), id: 'other', status: 'success' as const };
+  const live = applyEvent(placeholder, { type: 'delta', content: 'x' });
+  const merged = withLiveTurn([other, placeholder], live);
+  assert.equal(merged[0], other);
+  assert.equal(merged[1], live);
+  const settled = { ...live, status: 'success' as const };
+  assert.equal(withLiveTurn([other, settled], live)[1], settled, 'a stale live frame never draws a finished answer as running');
+  const turns = [other];
+  assert.equal(withLiveTurn(turns, undefined), turns);
+});
+
+test('SDK snippets reproduce the request on the vendor SDK, reading the key from the environment', () => {
+  const turn = makeTurn();
+  turn.request.system_prompt = 'Be brief';
+  turn.request.temperature = 0.2;
+  turn.request.custom_body = { seed: 7, flag: true, nothing: null };
+  turn.request.messages[0].content.push({ type: 'image_url', image_url: { url: 'data:image/png;base64,aW1hZ2UtYnl0ZXM=' } });
+  for (const endpoint of [undefined, 'responses', 'messages'] as const) {
+    const request = { ...turn.request, ...(endpoint ? { endpoint } : {}) };
+    for (const snippet of [buildPythonSnippet(request, playgroundUserAgent()), buildTypeScriptSnippet(request, playgroundUserAgent())]) {
+      assert.ok(snippet.includes('OMC_API_KEY'), 'the key is an environment variable');
+      assert.ok(snippet.includes('OMC_BASE_URL'));
+      assert.ok(!snippet.includes('fingerprint'), 'the console identity never leaves');
+      assert.ok(!snippet.includes('aW1hZ2UtYnl0ZXM='), 'image bytes are omitted');
+      assert.ok(snippet.includes('Oh-My-CPA/0.1.0'), 'the User-Agent the server sends');
+    }
+  }
+  const chat = buildPythonSnippet(turn.request, playgroundUserAgent());
+  assert.ok(chat.includes('from openai import OpenAI'));
+  assert.ok(chat.includes('client.chat.completions.create('));
+  assert.ok(chat.includes('"/v1"'));
+  assert.ok(chat.includes('extra_body={'), 'fields without an SDK argument ride in extra_body');
+  assert.ok(chat.includes('"seed": 7') && chat.includes('"flag": True') && chat.includes('"nothing": None'), 'JSON becomes Python literals');
+  assert.ok(chat.includes('"stream_options"'));
+  const responses = buildPythonSnippet({ ...turn.request, endpoint: 'responses' }, playgroundUserAgent());
+  assert.ok(responses.includes('client.responses.create(') && responses.includes('input=['));
+  assert.ok(responses.includes('"instructions": "Be brief"'));
+  const messages = buildPythonSnippet({ ...turn.request, endpoint: 'messages', max_tokens: 900 }, playgroundUserAgent());
+  assert.ok(messages.includes('from anthropic import Anthropic'));
+  assert.ok(messages.includes('max_tokens=900'));
+  assert.ok(!messages.includes('"max_tokens"'), 'max_tokens is the SDK argument, not an extra field');
+  assert.ok(!messages.includes('+ "/v1"'), 'the Anthropic SDK adds /v1 itself');
+  const typescript = buildTypeScriptSnippet({ ...turn.request, endpoint: 'messages' }, playgroundUserAgent());
+  assert.ok(typescript.includes("import Anthropic from '@anthropic-ai/sdk';"));
+  assert.ok(typescript.includes('"stream": true'));
+  const openai = buildTypeScriptSnippet(turn.request, 'Custom/1');
+  assert.ok(openai.includes("import OpenAI from 'openai';") && openai.includes('client.chat.completions.create({'));
+  assert.ok(openai.includes('"seed": 7'));
+});
+
+test('the event timeline folds streamed text into runs with their size and span', () => {
+  let turn = makeTurn();
+  turn = applyEvent(turn, { type: 'meta', model: 'm' }, turn.startedAt + 50);
+  turn = applyEvent(turn, { type: 'thought', content: 'hm' }, turn.startedAt + 100);
+  turn = applyEvent(turn, { type: 'delta', content: 'Hé' }, turn.startedAt + 410);
+  turn = applyEvent(turn, { type: 'delta', content: 'llo' }, turn.startedAt + 900);
+  turn = applyEvent(turn, { type: 'delta', content: '!' }, turn.startedAt + 3200);
+  turn = applyEvent(turn, { type: 'done', finish_reason: 'stop' }, turn.startedAt + 3300);
+  const rows = coalesceEvents(turn.events);
+  assert.deepEqual(rows.map(row => row.kind === 'chunks' ? `${row.type}x${row.count}` : row.event.type), ['meta', 'thoughtx1', 'deltax3', 'done']);
+  const delta = rows[2];
+  assert.ok(delta.kind === 'chunks');
+  assert.equal(delta.text, 'Héllo!');
+  assert.equal(delta.bytes, 7);
+  assert.equal(delta.startMS, 410);
+  assert.equal(delta.endMS, 3200);
+  assert.equal(delta.index, 2, 'a run is keyed by its first event');
+  assert.deepEqual(coalesceEvents([]), []);
+});
+
+test('a reply that is JSON offers a JSON view; prose does not', () => {
+  assert.equal(replyJSON('{"a":1,"b":[true]}'), '{\n  "a": 1,\n  "b": [\n    true\n  ]\n}');
+  assert.equal(replyJSON('```json\n[1, 2]\n```'), '[\n  1,\n  2\n]');
+  assert.equal(replyJSON('```\n{"k": "v"}\n```'), '{\n  "k": "v"\n}');
+  assert.equal(replyJSON('Here is JSON: {"a":1}'), undefined);
+  assert.equal(replyJSON('42'), undefined, 'a bare value is not structured output');
+  assert.equal(replyJSON('{broken'), undefined);
+  assert.equal(replyJSON('```json\n{"a":1}\n```\nand more'), undefined);
+});
+
+test('the timing waterfall prefers the server clock and never runs backwards', () => {
+  let turn = makeTurn();
+  turn = applyEvent(turn, { type: 'meta' }, turn.startedAt + 80);
+  turn = applyEvent(turn, { type: 'thought', content: 't' }, turn.startedAt + 300);
+  turn = applyEvent(turn, { type: 'delta', content: 'a', first_content_ms: 250 }, turn.startedAt + 700);
+  turn = applyEvent(turn, { type: 'done', duration_ms: 1500, first_content_ms: 250 }, turn.startedAt + 1600);
+  const timeline = turnTimeline(turn);
+  assert.deepEqual(timeline.marks.map(mark => [mark.key, mark.atMS]), [['sent', 0], ['accepted', 80], ['first_thought', 300], ['first_content', 300], ['done', 1500]]);
+  assert.deepEqual(timeline.segments.map(segment => [segment.key, segment.endMS - segment.startMS]), [['accepted', 80], ['first_thought', 220], ['first_content', 0], ['done', 1200]]);
+  assert.equal(timeline.totalMS, 1500);
+  const running = turnTimeline(applyEvent(makeTurn(), { type: 'meta' }, 1000050));
+  assert.deepEqual(running.marks.map(mark => mark.key), ['sent', 'accepted'], 'a running turn has no done mark');
+  assert.ok(segmentColor(500)?.startsWith('color-mix('));
+  assert.equal(telemetryText([{ label: 'TTFT', value: '412ms' }, { label: 'Total', value: '6.2s' }]), 'TTFT: 412ms\nTotal: 6.2s');
+});
+
+test('a failure names its fix: model, conversation, key, wait or setup', () => {
+  assert.deepEqual(diagnoseError({ code: 'model_not_found' }, true), { sentence: 'pg.diagnosis.model', action: 'choose_model' });
+  assert.equal(diagnoseError({ code: 'context_length_exceeded' }, true).action, 'new_chat');
+  assert.equal(diagnoseError({ code: 'upstream_rejected', upstream_status: 401 }, true).action, 'manage_keys');
+  assert.equal(diagnoseError({ code: 'gateway_auth_failed' }, true).action, 'manage_keys');
+  assert.equal(diagnoseError({ code: 'upstream_rate_limited' }, true).action, 'retry');
+  assert.equal(diagnoseError({ code: 'upstream_rejected', upstream_status: 429 }, false).action, undefined, 'retry needs a replayable turn');
+  assert.equal(diagnoseError({ code: 'invalid_json' }, true).action, 'open_setup');
+  assert.equal(diagnoseError({ code: 'invalid_parameters' }, true).action, 'open_setup');
+  assert.equal(diagnoseError({ code: 'invalid_image' }, true).action, undefined);
+  assert.deepEqual(diagnoseError({ code: 'stream_incomplete' }, true), { sentence: 'pg.error.incomplete', action: 'retry' });
+});
+
+test('presets are parsed defensively, capped, and know when the panel has drifted', () => {
+  const parsed = parsePlaygroundPresets([
+    { name: '  Terse  ', system_prompt: 'Be terse', temperature: 0.2, top_p: 'x', max_tokens: 100 },
+    { name: 'Terse', system_prompt: 'duplicate' },
+    { name: '' },
+    'junk',
+    { name: 'Body', custom_body: '{"seed":1}', user_agent: 'UA/1' },
+  ]);
+  assert.deepEqual(parsed, [
+    { name: 'Terse', system_prompt: 'Be terse', temperature: 0.2, max_tokens: 100 },
+    { name: 'Body', user_agent: 'UA/1', custom_body: '{"seed":1}' },
+  ]);
+  assert.equal(parsePlaygroundPresets({}), undefined);
+  assert.equal(parsePlaygroundPresets(Array.from({ length: 30 }, (_, index) => ({ name: `p${index}` })))?.length, MAX_PLAYGROUND_PRESETS);
+
+  const current = { ...DEFAULT_PLAYGROUND_PARAMETERS, reasoningEffort: 'high', temperature: 1.5 };
+  const loaded = parametersFromPreset(parsed?.[0], current);
+  assert.deepEqual(loaded, { ...DEFAULT_PLAYGROUND_PARAMETERS, reasoningEffort: 'high', systemPrompt: 'Be terse', temperature: 0.2, maxTokens: 100 },
+    'every field the preset leaves out returns to the model default; the effort stays');
+  assert.deepEqual(parametersFromPreset(undefined, current), { ...DEFAULT_PLAYGROUND_PARAMETERS, reasoningEffort: 'high' }, 'Model defaults is today\'s Reset');
+  assert.equal(isPresetEdited(parsed?.[0], loaded), false);
+  assert.equal(isPresetEdited(parsed?.[0], { ...loaded, temperature: 0.3 }), true);
+  assert.equal(isPresetEdited(undefined, { ...DEFAULT_PLAYGROUND_PARAMETERS, reasoningEffort: 'low' }), false, 'effort is not part of a preset');
+  assert.equal(matchingPreset(parsed ?? [], loaded)?.name, 'Terse');
+
+  const saved = presetFromParameters(' Mine ', loaded);
+  assert.deepEqual(saved, { name: 'Mine', system_prompt: 'Be terse', temperature: 0.2, max_tokens: 100 });
+  const list = withPreset(parsed ?? [], saved);
+  assert.deepEqual(list.map(preset => preset.name), ['Terse', 'Body', 'Mine']);
+  assert.equal(withPreset(list, { name: 'Terse' })[0].system_prompt, undefined, 'saving under a name replaces in place');
+  assert.deepEqual(withoutPreset(list, 'Body').map(preset => preset.name), ['Terse', 'Mine']);
+  const full = Array.from({ length: MAX_PLAYGROUND_PRESETS }, (_, index) => ({ name: `p${index}` }));
+  assert.equal(canSavePreset(full, 'new'), false);
+  assert.equal(canSavePreset(full, 'p3'), true, 'replacing needs no free slot');
+  assert.equal(canSavePreset([], '   '), false);
+  assert.equal(PLAYGROUND_PRESETS_PREFERENCE, 'playground_presets');
+});
+
+test('buildHistory keeps an earlier successful reply when a later re-run fails or is cancelled', () => {
+  const first: Turn = {
+    ...makeTurn(),
+    id: 'turn-1',
+    status: 'success',
+    reply: 'Good answer from model A',
+  };
+  const failedRerun: Turn = {
+    ...makeTurn(),
+    id: 'turn-2',
+    rerunOf: 'turn-1',
+    status: 'error',
+    reply: '',
+  };
+  const cancelledRerun: Turn = {
+    ...makeTurn(),
+    id: 'turn-3',
+    rerunOf: 'turn-1',
+    status: 'cancelled',
+    reply: 'partial',
+  };
+  const history = buildHistory([first, failedRerun, cancelledRerun]);
+  assert.equal(history.length, 2);
+  assert.equal(history[0].role, 'user');
+  assert.equal(history[1].role, 'assistant');
+  assert.equal(history[1].content[0].type === 'text' ? history[1].content[0].text : '', 'Good answer from model A');
+});
+
+test('runStore survives StrictMode dispose-then-resubscribe and never leaks listeners while unsubscribed', () => {
+  let activeVisibilityListeners = 0;
+  const clock = fakeScheduler();
+  const trackedScheduler = {
+    ...clock.scheduler,
+    onVisibilityChange: (listener: () => void) => {
+      activeVisibilityListeners += 1;
+      const off = clock.scheduler.onVisibilityChange(listener);
+      return () => { activeVisibilityListeners -= 1; off(); };
+    },
+  };
+  const store = createRunStore<number, number>((state, event) => state + event, 0, trackedScheduler);
+  assert.equal(activeVisibilityListeners, 0, 'unsubscribed store attaches no visibility listener');
+  store.dispatch(1);
+  assert.equal(activeVisibilityListeners, 0, 'dispatching without subscribers attaches no visibility listener');
+  store.flush();
+  const stop1 = store.subscribe(() => {});
+  assert.equal(activeVisibilityListeners, 1);
+  stop1();
+  assert.equal(activeVisibilityListeners, 0);
+  store.dispose();
+  // StrictMode remounts and re-subscribes on the same store instance.
+  let commits = 0;
+  const stop2 = store.subscribe(() => { commits += 1; });
+  assert.equal(activeVisibilityListeners, 1);
+  clock.setHidden(true);
+  store.dispatch(5);
+  assert.equal(store.getSnapshot(), 1);
+  clock.setHidden(false);
+  assert.equal(store.getSnapshot(), 6, 'visibility listener re-attached after StrictMode dispose');
+  assert.equal(commits, 1);
+  stop2();
+  assert.equal(activeVisibilityListeners, 0);
+  store.dispose();
 });

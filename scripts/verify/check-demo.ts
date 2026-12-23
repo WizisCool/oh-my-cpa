@@ -67,7 +67,7 @@ export const ROUTE_READS: Record<string, string[]> = {
   '/ranking': ['ranking-status', 'ranking-leaderboard-usage-today', 'ranking-preview-today'],
   '/model-square': ['model-square', 'pricing', 'usage-facets'],
   '/playground': ['api-keys', 'playground-models', 'playground-run-active'],
-  '/agent': ['api-keys', 'capabilities', 'agent-session'],
+  '/agent': ['api-keys', 'capabilities', 'agent-session', 'agent-mcp'],
   '/api-connections': ['providers', 'dashboard-providers-24h', 'provider-balances'],
   '/api-keys': ['api-keys', 'client-key-aliases'],
   '/routing': ['routing', 'routing-models'],

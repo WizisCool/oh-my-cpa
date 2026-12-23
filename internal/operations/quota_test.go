@@ -101,7 +101,7 @@ func TestWarmupTaskSavePreviewAllowsPureDisableOfLegacyCopilotPremium(t *testing
 		},
 	}
 	registry := capability.NewRegistry()
-	if err := svc.registerWarmup(registry); err != nil {
+	if err := svc.registerQuotaMutate(registry); err != nil {
 		t.Fatal(err)
 	}
 	executor := &capability.Executor{
@@ -114,10 +114,10 @@ func TestWarmupTaskSavePreviewAllowsPureDisableOfLegacyCopilotPremium(t *testing
 	// 1. Pure disable (with explicit account or empty account matching auth_index) succeeds preview
 	//    and shows the inherited Account label in Preview.Changes.
 	for _, body := range []string{
-		`{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`,
-		`{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`,
+		`{"action":"warmup_save","warmup_task":{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}}`,
+		`{"action":"warmup_save","warmup_task":{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"","model":"","trigger":{"kind":"window","window":"copilot_premium"}}}`,
 	} {
-		res, err := executor.Invoke(ctx, principal, "quota_warmup_task_save", json.RawMessage(body), "")
+		res, err := executor.Invoke(ctx, principal, "quota_mutate", json.RawMessage(body), "")
 		if err != nil || res.Status != "pending" || res.OperationID == "" {
 			t.Fatalf("expected pure disable preview to produce pending confirmation, body=%s res=%+v err=%v", body, res, err)
 		}
@@ -136,13 +136,13 @@ func TestWarmupTaskSavePreviewAllowsPureDisableOfLegacyCopilotPremium(t *testing
 		name string
 		body string
 	}{
-		{"create disabled copilot_premium", `{"name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`},
-		{"create plugin-window copilot task", `{"name":"","enabled":true,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","model":"","trigger":{"kind":"window","window":"ag_Copilot_premium"}}`},
-		{"re-enable legacy copilot_premium", `{"id":"legacy-copilot-premium","name":"","enabled":true,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`},
-		{"retarget legacy copilot_premium while disabled", `{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"other.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`},
+		{"create disabled copilot_premium", `{"action":"warmup_save","warmup_task":{"name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}}`},
+		{"create plugin-window copilot task", `{"action":"warmup_save","warmup_task":{"name":"","enabled":true,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","model":"","trigger":{"kind":"window","window":"ag_Copilot_premium"}}}`},
+		{"re-enable legacy copilot_premium", `{"action":"warmup_save","warmup_task":{"id":"legacy-copilot-premium","name":"","enabled":true,"provider":"copilot","auth_index":"exact-copilot","account":"copilot.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}}`},
+		{"retarget legacy copilot_premium while disabled", `{"action":"warmup_save","warmup_task":{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"other.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res, err := executor.Invoke(ctx, principal, "quota_warmup_task_save", json.RawMessage(tc.body), "")
+			res, err := executor.Invoke(ctx, principal, "quota_mutate", json.RawMessage(tc.body), "")
 			if err != nil || res.Status != "error" || res.Code != "invalid_parameters" || res.Detail != "invalid_window" {
 				t.Fatalf("expected invalid_parameters/invalid_window preview rejection for %s, got res=%+v err=%v", tc.name, res, err)
 			}

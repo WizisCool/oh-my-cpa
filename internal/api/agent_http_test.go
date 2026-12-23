@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/agent"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/agui"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/auth"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/operations"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/testkit"
 )
 
@@ -19,7 +21,7 @@ func TestAgentHTTPManagementKeyAndCapabilityBoundary(t *testing.T) {
 	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	response, body := getJSON(t, fixture.client, fixture.baseURL+"/omc/api/v1/capabilities")
-	if response.StatusCode != 200 || !strings.Contains(string(body), "usage_aggregate") {
+	if response.StatusCode != 200 || !strings.Contains(string(body), "usage_analyze") {
 		t.Fatalf("catalog %d %s", response.StatusCode, body)
 	}
 	response, body = getJSON(t, fixture.client, fixture.baseURL+"/omc/api/v1/agent/session")
@@ -48,16 +50,16 @@ func TestAgentHTTPManagementKeyAndCapabilityBoundary(t *testing.T) {
 		t.Fatal("invalid management key accepted")
 	}
 	status, body = call("GET", "/capabilities", "", "management-secret-value")
-	if status != 200 || !strings.Contains(string(body), "keys_list") {
+	if status != 200 || !strings.Contains(string(body), "inventory_read") {
 		t.Fatalf("catalog %d %s", status, body)
 	}
-	for _, path := range []string{"/management/client-api-keys", "/agent/session", "/agent/images/any", "/agent/runs/active", "/playground/runs/active", "/agent/runs/private-run", "/playground/runs/private-run"} {
+	for _, path := range []string{"/management/client-api-keys", "/agent/session", "/agent/mcp", "/agent/images/any", "/agent/runs/active", "/playground/runs/active", "/agent/runs/private-run", "/playground/runs/private-run"} {
 		status, _ = call("GET", path, "", "management-secret-value")
 		if status != 401 {
 			t.Fatalf("bearer accepted outside capability API: %s %d", path, status)
 		}
 	}
-	status, body = call("POST", "/capabilities/invoke", `{"name":"keys_list","arguments":{}}`, "management-secret-value")
+	status, body = call("POST", "/capabilities/invoke", `{"name":"inventory_read","arguments":{"resource":"client_keys"}}`, "management-secret-value")
 	if status != 200 || !strings.Contains(string(body), `"status":"success"`) {
 		t.Fatalf("read %d %s", status, body)
 	}
@@ -69,7 +71,7 @@ func TestAgentHTTPManagementKeyAndCapabilityBoundary(t *testing.T) {
 			t.Fatal("key leaked")
 		}
 	}
-	status, body = call("POST", "/capabilities/invoke", `{"name":"keys_create","arguments":{}}`, "management-secret-value")
+	status, body = call("POST", "/capabilities/invoke", `{"name":"secret_provision","arguments":{"target":"client_key"}}`, "management-secret-value")
 	if status != 200 || !strings.Contains(string(body), `"status":"pending"`) {
 		t.Fatalf("prepare %d %s", status, body)
 	}
@@ -91,7 +93,7 @@ func TestAgentHTTPManagementKeyAndCapabilityBoundary(t *testing.T) {
 	if status != 401 {
 		t.Fatal("old management key accepted")
 	}
-	if fixture.handler.agent.executor.Authorize(context.Background(), previousIdentity, "keys_create") {
+	if fixture.handler.agent.executor.Authorize(context.Background(), previousIdentity, "secret_provision") {
 		t.Fatal("old authority operation survived rotation")
 	}
 }
@@ -104,16 +106,16 @@ func TestAgentCatalogueFitsTheSchemaBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	definitions := fixture.handler.agent.executor.Registry.List(agent.PRINCIPAL)
-	if len(definitions) < 20 {
-		t.Fatalf("registry looks truncated: %d definitions", len(definitions))
+	if len(definitions) < 18 || len(definitions) > 25 {
+		t.Fatalf("registry size out of expected consolidated range: %d definitions", len(definitions))
 	}
 	// The whole catalogue a console-declared run can offer: every capability plus the display tools.
 	raw, err := json.Marshal(append(agent.ToolDeclarations(definitions), agent.DisplayToolDeclarations([]string{agent.PRESENT_OPENUI})...))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(raw) > 64<<10 {
-		t.Fatalf("tool catalogue is %d bytes against a %d budget; trim a description deliberately and say why", len(raw), 64<<10)
+	if len(raw) > 28<<10 {
+		t.Fatalf("tool catalogue is %d bytes against a %d budget; trim a description deliberately and say why", len(raw), 28<<10)
 	}
 }
 
@@ -127,7 +129,7 @@ func TestAgentApprovalRequiresBrowserOrigin(t *testing.T) {
 	if err := fixture.handler.ensureAgent(); err != nil {
 		t.Fatal(err)
 	}
-	result, err := fixture.handler.agent.executor.Invoke(context.Background(), capability.Principal{ID: "administrator", Adapter: "agent", IsAdmin: true}, "keys_create", json.RawMessage(`{}`), "")
+	result, err := fixture.handler.agent.executor.Invoke(context.Background(), capability.Principal{ID: "administrator", Adapter: "agent", IsAdmin: true}, "secret_provision", json.RawMessage(`{"target":"client_key"}`), "")
 	if err != nil || result.Status != "pending" {
 		t.Fatalf("prepare %v %+v", err, result)
 	}
@@ -265,5 +267,117 @@ func TestAgentDataRowsWireFormat(t *testing.T) {
 	// capability endpoint, not this one.
 	if bearer.StatusCode != 401 {
 		t.Fatalf("management bearer reached the data-rows endpoint: %d", bearer.StatusCode)
+	}
+}
+
+func TestAgentMCPOverviewEndpoint(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	resp, body := getJSON(t, fixture.client, fixture.baseURL+"/omc/api/v1/agent/mcp")
+	if resp.StatusCode != 200 {
+		t.Fatalf("mcp overview: %d %s", resp.StatusCode, body)
+	}
+	var dto AgentMCPOverviewDTO
+	if err := json.Unmarshal(body, &dto); err != nil {
+		t.Fatalf("decode overview: %v %s", err, body)
+	}
+	if !strings.HasSuffix(dto.HTTPEndpoint, "/omc/api/mcp") || dto.AuthScheme != "bearer" || len(dto.Profiles) != 3 {
+		t.Fatalf("unexpected overview dto: %+v", dto)
+	}
+	if dto.Profiles[0].Name != "standard" || dto.Profiles[2].Name != "readonly" || !dto.Profiles[2].ReadOnly {
+		t.Fatalf("unexpected profiles: %+v", dto.Profiles)
+	}
+}
+
+func TestBuildUsageTimeBucketsExpiredDetailOmitsFailures(t *testing.T) {
+	t.Parallel()
+	day1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	day2 := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC).UnixMilli()
+	day3 := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC).UnixMilli()
+	trends := []TrendsUsageBucketDTO{
+		{StartMS: day1, TrendsUsageGroupMeasuresDTO: TrendsUsageGroupMeasuresDTO{Requests: 100, TotalTokens: 1000}},
+		{StartMS: day2, TrendsUsageGroupMeasuresDTO: TrendsUsageGroupMeasuresDTO{Requests: 50, TotalTokens: 500}},
+		{StartMS: day3, TrendsUsageGroupMeasuresDTO: TrendsUsageGroupMeasuresDTO{Requests: 0, TotalTokens: 0}},
+	}
+	tele := &TrendsTelemetryResponseDTO{
+		Coverage: TrendsTelemetryCoverageDTO{
+			FactRequests:           150,
+			RetainedRequests:       50,
+			RetentionStartMS:       &day2,
+			IsTruncatedByRetention: true,
+		},
+		Buckets: []TrendsTelemetryBucketDTO{
+			{StartMS: day2, TrendsTelemetrySummaryDTO: TrendsTelemetrySummaryDTO{TotalRequests: 50, FailedRequests: 0}},
+		},
+	}
+
+	buckets := buildUsageTimeBuckets(trends, tele, false, time.UTC)
+	if len(buckets) != 3 {
+		t.Fatalf("buckets = %d, want 3", len(buckets))
+	}
+	if buckets[0].Failures != nil || buckets[0].FailureRate != nil {
+		t.Fatalf("expired historical bucket must omit unknown failures, got %+v", buckets[0])
+	}
+	raw0, _ := json.Marshal(buckets[0])
+	if strings.Contains(string(raw0), `"failures"`) {
+		t.Fatalf("expired historical bucket serialized failures field: %s", raw0)
+	}
+	if buckets[1].Failures == nil || *buckets[1].Failures != 0 {
+		t.Fatalf("retained zero-failure bucket should report explicit 0 failures, got %+v", buckets[1])
+	}
+	if buckets[2].Failures == nil || *buckets[2].Failures != 0 {
+		t.Fatalf("zero-request bucket should report explicit 0 failures, got %+v", buckets[2])
+	}
+}
+
+func TestCoarsenUsageTimeBucketsPreservesIntervalAndTotals(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var buckets []operations.UsageTimeBucket
+	var wantReqs, wantTokens int64
+	for i := 0; i < 400; i++ {
+		ts := base.Add(time.Duration(i) * 24 * time.Hour)
+		f := int64(i % 3)
+		r := float64(f) * 100 / 10
+		b := operations.UsageTimeBucket{
+			StartMS: ts.UnixMilli(), Label: ts.Format("2006-01-02"),
+			Requests: 10, Tokens: 100, CostUSD: 0.5, Failures: &f, FailureRate: &r,
+		}
+		if i == 0 {
+			// Unknown failure count in one bucket must not fabricate a merged count.
+			b.Failures, b.FailureRate = nil, nil
+		}
+		buckets = append(buckets, b)
+		wantReqs += 10
+		wantTokens += 100
+	}
+
+	// Small series stays untouched.
+	small, smallSpan := coarsenUsageTimeBuckets(buckets[:10], 20000)
+	if smallSpan != 1 || len(small) != 10 {
+		t.Fatalf("small series altered: span=%d len=%d", smallSpan, len(small))
+	}
+
+	// Oversized series coarsens while preserving start, end, and exact totals.
+	coarsened, span := coarsenUsageTimeBuckets(buckets, 8000)
+	if span <= 1 || len(coarsened) >= len(buckets) {
+		t.Fatalf("expected coarsening, got span=%d len=%d", span, len(coarsened))
+	}
+	if coarsened[0].StartMS != buckets[0].StartMS {
+		t.Fatalf("lost start of interval: got %d want %d", coarsened[0].StartMS, buckets[0].StartMS)
+	}
+	if !strings.HasSuffix(coarsened[len(coarsened)-1].Label, buckets[len(buckets)-1].Label) {
+		t.Fatalf("lost end of interval: last label %q want suffix %q", coarsened[len(coarsened)-1].Label, buckets[len(buckets)-1].Label)
+	}
+	if coarsened[0].Failures != nil {
+		t.Fatalf("merged bucket with unknown failure half must remain unknown, got %+v", coarsened[0])
+	}
+	var gotReqs, gotTokens int64
+	for _, b := range coarsened {
+		gotReqs += b.Requests
+		gotTokens += b.Tokens
+	}
+	if gotReqs != wantReqs || gotTokens != wantTokens {
+		t.Fatalf("totals drifted: reqs=%d/%d tokens=%d/%d", gotReqs, wantReqs, gotTokens, wantTokens)
 	}
 }

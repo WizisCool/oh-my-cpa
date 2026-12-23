@@ -20,11 +20,11 @@ func TestAgentVertexProviderPolicyConfirmedEdit(t *testing.T) {
 	if err := service.Register(registry); err != nil {
 		t.Fatal(err)
 	}
-	definition, err := registry.Lookup("providers_update", capability.Principal{Adapter: "mcp", IsAdmin: true})
+	definition, err := registry.Lookup("credentials_mutate", capability.Principal{Adapter: "mcp", IsAdmin: true})
 	if err != nil || definition.Prepare == nil || definition.Permission != "write" || definition.Risk != "high" {
 		t.Fatalf("confirmed capability: %+v %v", definition, err)
 	}
-	arguments := json.RawMessage(`{"id":"vertex-0","openapi":"disabled","openapi_location":"us-central1","models":[{"name":"partner/model","alias":"one","openapi":"inherit"}]}`)
+	arguments := json.RawMessage(`{"action":"provider_update","provider_update":{"id":"vertex-0","openapi":"disabled","openapi_location":"us-central1","models":[{"name":"partner/model","alias":"one","openapi":"inherit"}]}}`)
 	preview, err := definition.Prepare(context.Background(), arguments)
 	if err != nil || preview.Revision == "" {
 		t.Fatalf("preview: %+v %v", preview, err)
@@ -50,7 +50,7 @@ func TestAgentVertexProviderPolicyConfirmedEdit(t *testing.T) {
 		t.Errorf("model policy patch changed siblings: %#v", stored)
 	}
 	fixture.state.mu.Unlock()
-	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"id":"codex-0","openapi":"enabled"}`)); err == nil {
+	if _, err = definition.Prepare(context.Background(), json.RawMessage(`{"action":"provider_update","provider_update":{"id":"codex-0","openapi":"enabled"}}`)); err == nil {
 		t.Fatal("non-Vertex preview accepted")
 	}
 }
@@ -87,11 +87,11 @@ func TestAgentVertexAliasRenamePreservesOpenAPI(t *testing.T) {
 	if err := service.Register(registry); err != nil {
 		t.Fatal(err)
 	}
-	definition, err := registry.Lookup("providers_update", capability.Principal{Adapter: "mcp", IsAdmin: true})
+	definition, err := registry.Lookup("credentials_mutate", capability.Principal{Adapter: "mcp", IsAdmin: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	arguments := json.RawMessage(`{"id":"vertex-0","models":[{"name":"partner/model","alias":"one-renamed"},{"name":"partner/model","alias":"two"}]}`)
+	arguments := json.RawMessage(`{"action":"provider_update","provider_update":{"id":"vertex-0","models":[{"name":"partner/model","alias":"one-renamed"},{"name":"partner/model","alias":"two"}]}}`)
 	preview, err := definition.Prepare(context.Background(), arguments)
 	if err != nil {
 		t.Fatal(err)
@@ -119,13 +119,13 @@ func TestAgentProviderOpenAPIExecutionRejectsOtherFamilies(t *testing.T) {
 	if err := service.Register(registry); err != nil {
 		t.Fatal(err)
 	}
-	definition, err := registry.Lookup("providers_update", capability.Principal{Adapter: "mcp", IsAdmin: true})
+	definition, err := registry.Lookup("credentials_mutate", capability.Principal{Adapter: "mcp", IsAdmin: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, argument := range []string{
-		`{"id":"codex-0","openapi":"enabled"}`,
-		`{"id":"codex-0","openapi_location":"global"}`,
+		`{"action":"provider_update","provider_update":{"id":"codex-0","openapi":"enabled"}}`,
+		`{"action":"provider_update","provider_update":{"id":"codex-0","openapi_location":"global"}}`,
 	} {
 		_, err = definition.Execute(context.Background(), json.RawMessage(argument), current.Revision, "")
 		if err == nil || err.Error() != "invalid_parameters" {
@@ -156,11 +156,11 @@ func TestAgentVertexAmbiguousAliasRenamesRefuseBeforeWriting(t *testing.T) {
 	if err := service.Register(registry); err != nil {
 		t.Fatal(err)
 	}
-	definition, err := registry.Lookup("providers_update", capability.Principal{Adapter: "mcp", IsAdmin: true})
+	definition, err := registry.Lookup("credentials_mutate", capability.Principal{Adapter: "mcp", IsAdmin: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	arguments := json.RawMessage(`{"id":"vertex-0","models":[{"name":"partner/model","alias":"first-renamed"},{"name":"partner/model","alias":"second-renamed"}]}`)
+	arguments := json.RawMessage(`{"action":"provider_update","provider_update":{"id":"vertex-0","models":[{"name":"partner/model","alias":"first-renamed"},{"name":"partner/model","alias":"second-renamed"}]}}`)
 	_, err = definition.Execute(context.Background(), arguments, current.Revision, "")
 	if err == nil || err.Error() != "invalid_parameters" {
 		t.Fatalf("ambiguous aliases: %v", err)
