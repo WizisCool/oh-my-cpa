@@ -855,10 +855,11 @@ them.
 
 The sidebar's search field searches the full command index right inside the expanded rail — pages,
 models, credentials, connections, settings and actions — with compact two-line rows for entities that
-carry YAML paths or provider details. Pressing `⌘K` / `Ctrl K` anywhere (or clicking the trailing
-shortcut button, the collapsed-rail icon, or the top-bar icon under 900px) opens the centred global
-command palette (`PaletteDialog`) with full single-row width, carrying over any query typed in the
-sidebar field.
+carry YAML paths or provider details. Pressing `⌘K` / `Ctrl K` anywhere or activating the results
+footer's open-palette button opens the centred global command palette (`PaletteDialog`) with full
+single-row width and carries over any query typed in the sidebar field. The trailing shortcut button
+(shown while the field is empty), the collapsed-rail icon and the top-bar icon under 900px open the
+palette without a query.
 
 The [command palette](../../apps/web/src/features/command/CommandPalette.tsx) finds pages, CPA settings,
 credentials, connections, models and actions by name, in the console's language, in English and by YAML path.

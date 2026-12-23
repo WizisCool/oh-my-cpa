@@ -303,6 +303,18 @@ describe('sidebar folds', () => {
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull());
 
+    // Activating the results footer button carries the query and preserves focus return on Escape.
+    fireEvent.change(searchInput, { target: { value: 'proxy' } });
+    const footerButton = await within(sider()).findByTestId('sidebar-open-palette');
+    footerButton.focus();
+    expect(document.activeElement).toBe(footerButton);
+    fireEvent.click(footerButton);
+    const paletteFromFooter = await screen.findByTestId('command-palette');
+    expect(within(paletteFromFooter).getByRole<HTMLInputElement>('combobox', { name: 'Search and commands' }).value).toBe('proxy');
+    fireEvent.keyDown(document.activeElement ?? paletteFromFooter, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(searchInput));
+
     // Typing a page name and pressing Enter navigates directly in place without touching saved folds.
     fireEvent.change(searchInput, { target: { value: 'logs' } });
     await within(sider()).findByTestId('sidebar-search-results');

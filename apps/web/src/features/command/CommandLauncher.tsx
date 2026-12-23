@@ -43,9 +43,11 @@ interface CommandLauncherProps extends CommandSources {
  * Coordinates both search surfaces of the console and its global keyboard shortcuts:
  * - On the expanded desktop sidebar, a live inline field searches every page, model, credential,
  *   connection, setting and action right inside the sidebar column — zero modal and zero overhang
- *   past the sidebar seam. Its trailing `⌘K` / `Ctrl K` cap opens the spacious centred palette.
- * - `⌘K` / `Ctrl K` anywhere (as well as the collapsed-rail icon and narrow top-bar icon) opens
- *   the centred `CommandPalette` (`PaletteDialog`), carrying over any query typed in the sidebar.
+ *   past the sidebar seam. While empty, its trailing `⌘K` / `Ctrl K` cap opens the centred palette
+ *   without a query; while searching, the results footer button carries the query into the palette.
+ * - `⌘K` / `Ctrl K` anywhere opens the centred `CommandPalette` (`PaletteDialog`), carrying over
+ *   any query typed in the sidebar. The collapsed-rail icon and narrow top-bar icon open the
+ *   palette without a query.
  *
  * Only the sidebar field and its inline results portal into `.app-sider`: the launcher stays
  * mounted in the top bar so an open palette survives window resizes across breakpoints.
@@ -68,7 +70,9 @@ export function CommandLauncher({
   const sidebarInputRef = React.useRef<HTMLInputElement | null>(null);
   const railControlRef = React.useRef<SidebarSearchHandle | null>(null);
   const railQueryRef = React.useRef(railQuery);
-  railQueryRef.current = railQuery;
+  React.useLayoutEffect(() => {
+    railQueryRef.current = railQuery;
+  }, [railQuery]);
   // Asked for, and still so once its chunk has arrived.
   const isWanted = React.useRef(false);
 
@@ -111,11 +115,20 @@ export function CommandLauncher({
     });
   }, [close, warm]);
 
-  const promoteRailToPalette = React.useCallback(() => {
+  const promoteRailToPalette = React.useCallback((shouldFocusSidebarInput = false) => {
     const seed = railQueryRef.current.trim();
+    // Move focus off any control inside the inline results slot before clearing unmounts it, so
+    // the palette opened asynchronously can return focus to the persistent sidebar search input.
+    if (shouldFocusSidebarInput || (railResultsSlot !== null && railResultsSlot.contains(document.activeElement))) {
+      sidebarInputRef.current?.focus();
+    }
     clearRailSearch();
     open(seed);
-  }, [clearRailSearch, open]);
+  }, [clearRailSearch, open, railResultsSlot]);
+
+  const openPaletteFromRailResults = React.useCallback(() => {
+    promoteRailToPalette(true);
+  }, [promoteRailToPalette]);
 
   const finishRailCommand = React.useCallback((isInPlace: boolean) => {
     clearRailSearch();
@@ -262,7 +275,7 @@ export function CommandLauncher({
             controlRef={railControlRef}
             onActiveOptionChange={setRailActiveOptionId}
             onFinish={finishRailCommand}
-            onOpenPalette={promoteRailToPalette}
+            onOpenPalette={openPaletteFromRailResults}
           />
         </DeferredMount>,
         railResultsSlot,
