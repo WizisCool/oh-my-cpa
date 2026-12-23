@@ -50,6 +50,10 @@ func (h *Handler) applyManagementAuthFileFields(ctx context.Context, client *man
 			return nil, err
 		}
 	}
+	var expectedBaseGen uint64
+	if h.stateCoord != nil {
+		expectedBaseGen = h.stateCoord.BaselineGen()
+	}
 	if _, err := client.PatchAuthFileFields(ctx, name, fields); err != nil {
 		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 		return nil, err
@@ -101,8 +105,8 @@ func (h *Handler) applyManagementAuthFileFields(ctx context.Context, client *man
 		return nil, fmt.Errorf("%w: CPA did not persist %s", errAuthFileFieldsNotVerified, mismatch)
 	}
 	// Patch the single updated credential into the warm StateCoordinator slice
-	// instead of invalidating the entire configuration projection.
-	h.updateCoordinatorAuthFile(file)
+	// only if the baseline generation did not advance while our write was in flight.
+	h.updateCoordinatorAuthFile(file, expectedBaseGen)
 	payload := map[string]any{"status": "ok", "file": projectManagementAuthFile(file)}
 	// A zero-valued projection would tell the drawer that untouched safe fields are
 	// empty, so only a verified readback may be published.

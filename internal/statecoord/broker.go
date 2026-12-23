@@ -200,12 +200,14 @@ func (b *Broker) ScopesSince(sinceEpoch string, sinceVersion, currentVersion uin
 		return nil, false
 	}
 	scopeSet := make(map[string]struct{})
-	coveredLatest := false
+	expectedVersion := sinceVersion + 1
 	for _, entry := range b.history {
-		if entry.version <= sinceVersion || entry.version > currentVersion {
+		if entry.version <= sinceVersion {
 			continue
 		}
-		if entry.isFull {
+		if entry.version != expectedVersion || entry.isFull {
+			// Interior unpublished version gap (such as a cold baseline reload)
+			// or full-scope/sync_error entry: require broad reconciliation.
 			return nil, false
 		}
 		for _, scope := range entry.scopes {
@@ -213,11 +215,12 @@ func (b *Broker) ScopesSince(sinceEpoch string, sinceVersion, currentVersion uin
 				scopeSet[scope] = struct{}{}
 			}
 		}
+		expectedVersion++
 		if entry.version == currentVersion {
-			coveredLatest = true
+			break
 		}
 	}
-	if !coveredLatest {
+	if expectedVersion != currentVersion+1 {
 		return nil, false
 	}
 	out := make([]string, 0, len(scopeSet))

@@ -44,6 +44,12 @@ import { MetaLine } from '../../../shared/components/common/MetaLine';
 
 const pluginKey = (plugin: PluginItem) => plugin.id;
 
+// Module-level toggle coordination survives panel unmount/remount across tab
+// switches so a stale snapshot from an earlier panel instance cannot overwrite
+// a newer toggle confirmed on a remounted instance.
+let pluginToggleSeq = 0;
+let inFlightPluginToggles = 0;
+
 const INSTALLED_STATE_LABELS: Record<InstalledStateFilter, MessageKey> = {
   all: 'plugin.filter_all',
   running: 'plugin.filter_running',
@@ -128,16 +134,13 @@ export function InstalledPluginsPanel({
     void queryClient.invalidateQueries({ queryKey: UPDATE_STATUS_QUERY_KEY });
   };
 
-  const toggleSeqRef = React.useRef(0);
-  const inFlightTogglesRef = React.useRef(0);
-
   const enabledMutation = useMutation({
     // The switch stays busy until the gateway has loaded or unloaded the plugin, so the
     // row and the navigation's plugin pages change together with the acknowledgement.
     mutationFn: async ({ id, enabled }: { id: string; enabled: boolean }) => {
-      const seq = ++toggleSeqRef.current;
-      const overlapped = inFlightTogglesRef.current > 0;
-      inFlightTogglesRef.current += 1;
+      const seq = ++pluginToggleSeq;
+      const overlapped = inFlightPluginToggles > 0;
+      inFlightPluginToggles += 1;
       try {
         await api.setPluginEnabled(id, enabled);
         // The write is done from here on. A list read that fails afterwards leaves the
@@ -149,16 +152,16 @@ export function InstalledPluginsPanel({
           return { seq, overlapped, outcome: null };
         }
       } finally {
-        inFlightTogglesRef.current = Math.max(0, inFlightTogglesRef.current - 1);
+        inFlightPluginToggles = Math.max(0, inFlightPluginToggles - 1);
       }
     },
     onSuccess: async ({ seq, overlapped, outcome }, variables) => {
-      const isLatestAndIsolated = !overlapped && seq === toggleSeqRef.current && inFlightTogglesRef.current === 0;
+      const isLatestAndIsolated = !overlapped && seq === pluginToggleSeq && inFlightPluginToggles === 0;
       if (outcome && isLatestAndIsolated) {
         // Cancel any older in-flight list fetch so its response cannot overwrite
         // the confirmed snapshot returned by waitForPluginRuntime.
         await queryClient.cancelQueries({ queryKey: ['management-plugins'] });
-        if (seq === toggleSeqRef.current && inFlightTogglesRef.current === 0) {
+        if (seq === pluginToggleSeq && inFlightPluginToggles === 0) {
           queryClient.setQueryData(['management-plugins'], outcome.response);
         }
       }
@@ -166,7 +169,7 @@ export function InstalledPluginsPanel({
       else if (outcome.status === 'timeout') toast.warning(t('plugin.runtime_pending'));
       else if (outcome.status === 'system-disabled') toast.warning(t('plugin.runtime_system_disabled'));
       else toast.success(variables.enabled ? t('plugin.enabled_success') : t('plugin.disabled_success'));
-      if (outcome?.status === 'ready' && isLatestAndIsolated && seq === toggleSeqRef.current && inFlightTogglesRef.current === 0) {
+      if (outcome?.status === 'ready' && isLatestAndIsolated && seq === pluginToggleSeq && inFlightPluginToggles === 0) {
         void queryClient.invalidateQueries({ queryKey: ['management-plugin-store'] });
         void queryClient.invalidateQueries({ queryKey: UPDATE_STATUS_QUERY_KEY });
       } else {

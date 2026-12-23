@@ -667,7 +667,10 @@ func (h *Handler) snapshotProvidersBeforeDelete(ctx context.Context, client *man
 	if h == nil || h.repo == nil || h.cfg.IsDemoMode || client == nil {
 		return nil
 	}
-	items, known := h.readProviderItemsUpstreamWithStatus(ctx, client)
+	// Always read every dedicated family subpath directly before provider
+	// deletion so pre-delete identity archiving never depends on root ConfigView
+	// section completeness on partial gateways.
+	items, known := h.readProviderItemsUpstreamSubpaths(ctx, client)
 	if !known {
 		return newProviderWriteErrorWithCode(
 			http.StatusInternalServerError,

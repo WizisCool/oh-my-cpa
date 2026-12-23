@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -302,6 +301,30 @@ func (c *providerKeyMaskCache) isGeneration(expected uint64) bool {
 	return c.generation == expected
 }
 
+// storeIfGeneration inserts projected masks only when no invalidation occurred
+// since expectedGen, avoiding negative-cache pollution in a newer generation.
+func (c *providerKeyMaskCache) storeIfGeneration(key string, expectedGen uint64, masks map[string]string) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.generation != expectedGen {
+		return false
+	}
+	if existing, found := c.entries[key]; found && existing.refreshing != nil {
+		return true
+	}
+	if _, found := c.entries[key]; !found && len(c.entries) >= maxProviderKeyMaskEntries {
+		c.entries = make(map[string]providerKeyMaskEntry)
+	}
+	c.entries[key] = providerKeyMaskEntry{
+		masks:     masks,
+		expiresAt: time.Now().Add(providerKeyMaskTTL),
+	}
+	return true
+}
+
 // invalidate drops every cached mask. It is called after a write this console
 // makes to a provider or to the configuration document, so an operator who
 // renames or re-keys a credential sees the result on the next request list
@@ -376,18 +399,15 @@ func (h *Handler) resolveProviderKeyMasks(
 	// Fast path: when StateCoordinator holds a clean projection for all needed
 	// namespaces, derive the key masks in memory (<1ms, 0 CPA requests), enrich
 	// unclaimed indexes from the local SQLite identity archive, and store them
-	// in providerKeyMasks so subsequent usage requests skip repeated archive scans.
+	// in providerKeyMasks only if the cache generation has not advanced.
 	if h.stateCoord != nil {
 		if projected, ok := h.resolveProviderKeyMasksFromCoordinator(request.Context(), instance.ID, missed); ok {
 			for ns, masks := range projected {
 				cacheKey := instance.ID + "|" + instance.BaseURL + "|" + string(ns)
-				nsMasks := masks
-				resolved[ns] = h.providerKeyMasks.masks(request.Context(), cacheKey, func(_ context.Context) (map[string]string, error) {
-					if !h.providerKeyMasks.isGeneration(genBefore) {
-						return nil, errors.New("provider key mask cache invalidated during projection")
-					}
-					return nsMasks, nil
-				})
+				if !h.providerKeyMasks.storeIfGeneration(cacheKey, genBefore, masks) {
+					return nil
+				}
+				resolved[ns] = masks
 			}
 			if !h.providerKeyMasks.revalidateMixedHits(instance.ID, instance.BaseURL, resolved, preloaded, genBefore) {
 				return nil

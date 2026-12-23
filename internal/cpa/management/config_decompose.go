@@ -102,7 +102,7 @@ func (c *Client) ResolveAuthoritativeAPIKeysView(ctx context.Context, view map[s
 		return map[string]any{"config-version": 8, "api-keys": map[string]any{}}, trimmedETag, true
 	}
 	sectionETag := strings.TrimSpace(meta.Header.Get("ETag"))
-	if !IsStrongETag(sectionETag) {
+	if !IsStrongETag(sectionETag) || sectionETag != trimmedETag {
 		return nil, "", false
 	}
 	if section == nil {
@@ -113,11 +113,13 @@ func (c *Client) ResolveAuthoritativeAPIKeysView(ctx context.Context, view map[s
 
 // ResolveAuthoritativeOAuthView returns an authoritative view carrying the
 // gateway's "oauth" section, confirming omitted sections via a single
-// GET /v8/management/config/oauth probe before skipping subpath reads.
+// GET /v8/management/config/oauth probe bound to the root strong ETag before
+// skipping subpath reads.
 func (c *Client) ResolveAuthoritativeOAuthView(ctx context.Context, view map[string]any, etag string) (map[string]any, bool) {
 	if !IsAuthoritativeV8ConfigView(view, etag) {
 		return nil, false
 	}
+	trimmedETag := strings.TrimSpace(etag)
 	if HasOAuthSection(view) {
 		return view, true
 	}
@@ -125,12 +127,16 @@ func (c *Client) ResolveAuthoritativeOAuthView(ctx context.Context, view map[str
 		return nil, false
 	}
 	var section map[string]any
-	found, _, err := c.configValueAtWithMeta(ctx, []string{"oauth"}, &section)
+	found, meta, err := c.configValueAtWithMeta(ctx, []string{"oauth"}, &section)
 	if err != nil {
 		return nil, false
 	}
 	if !found {
 		return map[string]any{"config-version": 8, "oauth": map[string]any{}}, true
+	}
+	sectionETag := strings.TrimSpace(meta.Header.Get("ETag"))
+	if !IsStrongETag(sectionETag) || sectionETag != trimmedETag {
+		return nil, false
 	}
 	if section == nil {
 		section = map[string]any{}

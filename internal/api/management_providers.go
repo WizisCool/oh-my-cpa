@@ -780,6 +780,27 @@ func (h *Handler) readProviderItemsUpstreamWithStatus(ctx context.Context, clien
 			}
 		}
 	}
+	return h.readProviderItemsUpstreamSubpathsWithOverlays(ctx, client, customNames, customWebsites, testModels)
+}
+
+// readProviderItemsUpstreamSubpaths reads every dedicated provider family and
+// openai-compatibility subpath directly without relying on root ConfigView
+// section coverage. Pre-delete identity archiving calls this path so an
+// ambiguous partial root document can never skip archiving a live provider.
+func (h *Handler) readProviderItemsUpstreamSubpaths(ctx context.Context, client *management.Client) ([]ProviderItemDTO, bool) {
+	customNames := h.loadProviderNames(ctx)
+	customWebsites := h.loadProviderWebsites(ctx)
+	testModels, _ := h.loadStringPreference(ctx, repository.PreferenceProviderTestModels)
+	return h.readProviderItemsUpstreamSubpathsWithOverlays(ctx, client, customNames, customWebsites, testModels)
+}
+
+func (h *Handler) readProviderItemsUpstreamSubpathsWithOverlays(
+	ctx context.Context,
+	client *management.Client,
+	customNames map[string]string,
+	customWebsites map[string]string,
+	testModels map[string]string,
+) ([]ProviderItemDTO, bool) {
 
 	items := make([]ProviderItemDTO, 0)
 	// Each family is independent. Read them alongside the compatibility list,

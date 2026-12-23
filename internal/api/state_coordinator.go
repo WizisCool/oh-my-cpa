@@ -1498,7 +1498,10 @@ func (h *Handler) refreshCoordinatorAfterDirectWrite(ctx context.Context, savedY
 // updateCoordinatorAuthFile patches a single verified credential entry in
 // StateCoordinator's warm AuthFiles slice without discarding the rest of the
 // projected configuration state, and broadcasts a scoped state_sync event.
-func (h *Handler) updateCoordinatorAuthFile(updated management.AuthFile) {
+// When expectedBaseGen is non-zero and no longer matches the current baseline
+// generation, or when the entry is absent or changed auth_index, it invalidates
+// the affected scopes instead of writing older metadata over a newer baseline.
+func (h *Handler) updateCoordinatorAuthFile(updated management.AuthFile, expectedBaseGen uint64) {
 	scopes := []string{"management-auth-files", "management-routing", "management-quota", stateScopeIdentityDirectory}
 	if h == nil {
 		return
@@ -1507,9 +1510,19 @@ func (h *Handler) updateCoordinatorAuthFile(updated management.AuthFile) {
 	if h.stateCoord == nil {
 		return
 	}
-	indexChanged := false
+	if expectedBaseGen > 0 && h.stateCoord.BaselineGen() != expectedBaseGen {
+		h.stateCoord.Invalidate(scopes...)
+		return
+	}
+	replaced := false
+	staleOrConflict := false
 	applied := h.stateCoord.UpdateBaseline(func(state *projectedConfigState, dirty []statecoord.DomainKey) {
 		if state.AuthFilesUnavailable {
+			staleOrConflict = true
+			return
+		}
+		if expectedBaseGen > 0 && h.stateCoord.BaselineGen() != expectedBaseGen {
+			staleOrConflict = true
 			return
 		}
 		cloned := management.CloneAuthFiles([]management.AuthFile{updated})[0]
@@ -1526,7 +1539,6 @@ func (h *Handler) updateCoordinatorAuthFile(updated management.AuthFile) {
 				cloned.Disabled = entry.Disabled
 			}
 		}
-		replaced := false
 		for idx := range state.AuthFiles {
 			cur := state.AuthFiles[idx]
 			if cur.Name != cloned.Name {
@@ -1535,7 +1547,7 @@ func (h *Handler) updateCoordinatorAuthFile(updated management.AuthFile) {
 			if cloned.AuthIndex != "" && cur.AuthIndex != "" && cur.AuthIndex != cloned.AuthIndex {
 				// Same file name now carries a different runtime auth_index;
 				// invalidate so consoles never observe a duplicate stale identity.
-				indexChanged = true
+				staleOrConflict = true
 				return
 			}
 			state.AuthFiles[idx] = cloned
@@ -1543,10 +1555,12 @@ func (h *Handler) updateCoordinatorAuthFile(updated management.AuthFile) {
 			break
 		}
 		if !replaced {
-			state.AuthFiles = append(state.AuthFiles, cloned)
+			// Entry is no longer present in the current baseline; invalidate
+			// rather than resurrecting a removed credential.
+			staleOrConflict = true
 		}
 	})
-	if applied && !indexChanged {
+	if applied && replaced && !staleOrConflict {
 		h.stateCoord.Notify(scopes...)
 		return
 	}
@@ -1905,9 +1919,12 @@ func (h *Handler) loadUpstreamProjectedStateWithBase(
 	)
 
 	configETag := strings.TrimSpace(configMeta.Header.Get("ETag"))
+	directRootComplete := management.IsAuthoritativeV8ConfigView(configView, configETag) &&
+		management.HasAPIKeysSection(configView) &&
+		management.HasOAuthSection(configView)
 	apiKeysView, apiKeysETag, hasAPIKeysView := client.ResolveAuthoritativeAPIKeysView(ctx, configView, configETag)
 	oauthView, hasOAuthView := client.ResolveAuthoritativeOAuthView(ctx, configView, configETag)
-	completeView := hasAPIKeysView && hasOAuthView
+	completeView := directRootComplete && hasAPIKeysView && hasOAuthView
 
 	if hasAPIKeysView {
 		// Real CPA v8 root GET /v8/management/config includes all API-key families

@@ -4611,6 +4611,7 @@ func TestUpdateCoordinatorAuthFilePreservesPendingToggleAndPushStatusRaceFree(t 
 		t.Fatal(err)
 	}
 
+	baseGen := handler.stateCoord.BaselineGen()
 	handler.updateCoordinatorAuthFile(management.AuthFile{
 		Name:      "codex-a.json",
 		AuthIndex: "idx-a",
@@ -4618,7 +4619,7 @@ func TestUpdateCoordinatorAuthFilePreservesPendingToggleAndPushStatusRaceFree(t 
 		Type:      "codex",
 		Note:      "updated note",
 		Disabled:  false,
-	})
+	}, baseGen)
 
 	env, ready, err := statecoord.PeekTyped(handler.stateCoord, func(state projectedConfigState, _ uint64) (management.AuthFile, error) {
 		for _, f := range state.AuthFiles {
@@ -4635,6 +4636,26 @@ func TestUpdateCoordinatorAuthFilePreservesPendingToggleAndPushStatusRaceFree(t 
 		t.Fatalf("updated auth file = (disabled=%v, note=%q), want (true, 'updated note')", env.Data.Disabled, env.Data.Note)
 	}
 
+	// Updating with a stale baseline generation must not overwrite the current baseline.
+	handler.updateCoordinatorAuthFile(management.AuthFile{
+		Name:      "codex-a.json",
+		AuthIndex: "idx-a",
+		Provider:  "codex",
+		Type:      "codex",
+		Note:      "stale note",
+		Disabled:  false,
+	}, baseGen+99)
+	if envStale, readyStale, _ := statecoord.PeekTyped(handler.stateCoord, func(state projectedConfigState, _ uint64) (string, error) {
+		for _, f := range state.AuthFiles {
+			if f.Name == "codex-a.json" {
+				return f.Note, nil
+			}
+		}
+		return "", nil
+	}); readyStale && envStale.Data == "stale note" {
+		t.Fatal("stale baseline generation unexpectedly overwrote auth file note")
+	}
+
 	// Updating the same file name with a changed auth_index must invalidate rather
 	// than appending a duplicate entry alongside the old index.
 	handler.updateCoordinatorAuthFile(management.AuthFile{
@@ -4642,7 +4663,7 @@ func TestUpdateCoordinatorAuthFilePreservesPendingToggleAndPushStatusRaceFree(t 
 		AuthIndex: "idx-b",
 		Provider:  "codex",
 		Type:      "codex",
-	})
+	}, baseGen)
 	if env2, ready2, _ := statecoord.PeekTyped(handler.stateCoord, func(state projectedConfigState, _ uint64) (int, error) {
 		return len(state.AuthFiles), nil
 	}); ready2 && env2.Data > 1 {
@@ -4669,6 +4690,26 @@ func TestBrokerEpochPreventsStaleSelectiveReconnect(t *testing.T) {
 	missed, ok := broker.ScopesSince(broker.Epoch(), 2, 3)
 	if !ok || !slices.Equal(missed, []string{"management-providers"}) {
 		t.Fatalf("matching epoch ScopesSince = (%v, %v), want ([management-providers], true)", missed, ok)
+	}
+
+	// An interior unpublished version gap (e.g. version 4 reloaded silently before
+	// version 5 published) must reject selective replay and force broad reconciliation.
+	broker.Publish(statecoord.Event{Type: statecoord.EventStateSync, Version: 5, Scopes: []string{"management-quota"}})
+	if _, ok := broker.ScopesSince(broker.Epoch(), 3, 5); ok {
+		t.Fatal("expected interior version gap (missing version 4) to fall back to broad reconciliation")
+	}
+}
+
+func TestProviderKeyMaskStoreIfGenerationAvoidsNegativeCacheOnInvalidation(t *testing.T) {
+	cache := newProviderKeyMaskCache()
+	_, _, genBefore := cache.lookupFresh("default", "http://cpa.test", map[providerKeyMaskNamespace]bool{"codex": true})
+	cache.invalidate()
+	if cache.storeIfGeneration("default|http://cpa.test|codex", genBefore, map[string]string{"idx-1": "sk-•••1"}) {
+		t.Fatal("expected storeIfGeneration to reject obsolete generation")
+	}
+	_, missed, _ := cache.lookupFresh("default", "http://cpa.test", map[providerKeyMaskNamespace]bool{"codex": true})
+	if len(missed) != 1 || missed[0] != "codex" {
+		t.Fatalf("obsolete storeIfGeneration left cached/negative entry in new generation: missed=%v", missed)
 	}
 }
 
