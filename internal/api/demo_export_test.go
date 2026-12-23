@@ -137,6 +137,7 @@ func demoExportCases() []demoExportCase {
 		{Name: "routing", Path: "/api/v1/management/routing"},
 		{Name: "routing-models", Path: "/api/v1/management/routing/models"},
 		{Name: "agent-session", Path: "/api/v1/agent/session"},
+		{Name: "agent-mcp", Path: "/api/v1/agent/mcp"},
 		{Name: "agent-run-active", Path: "/api/v1/agent/runs/active"},
 		{Name: "playground-run-active", Path: "/api/v1/playground/runs/active"},
 		{Name: "capabilities", Path: "/api/v1/capabilities"},

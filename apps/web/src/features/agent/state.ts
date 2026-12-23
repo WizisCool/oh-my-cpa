@@ -12,7 +12,7 @@ import type { InferenceEndpoint } from '../../shared/types/inferenceEndpoints';
 export type {
   AgentInterrupt, CapabilityReceipt, Conversation, InterruptReason, Trace, Turn, TurnPart, TurnUsage,
 } from './conversation/types';
-import { isPresentationTool, PROMPT_OPENUI } from './conversation/types';
+import { ASK_QUESTION, isPresentationTool, PROMPT_OPENUI } from './conversation/types';
 import type { CapabilityReceipt, Conversation, Turn, TurnPart } from './conversation/types';
 
 export interface Operation {
@@ -142,6 +142,8 @@ export interface Capability {
   version: number;
   /** Private operator input the capability waits on: `secret`, `oauth` or `answer`. */
   human_input?: string;
+  /** Who may call it: the built-in Agent (`agent`), an external client (`mcp`), or both. */
+  adapters?: string[];
 }
 
 /**
@@ -164,7 +166,7 @@ export function turnLabelKey(turn: Pick<Turn, 'status' | 'code'>): MessageKey {
  */
 export function isAwaitingAnswer(turn: Pick<Turn, 'status' | 'traces'>): boolean {
   return turn.status === 'pending'
-    && (turn.traces ?? []).some(trace => trace.name === PROMPT_OPENUI && trace.result.status === 'pending');
+    && (turn.traces ?? []).some(trace => (trace.name === PROMPT_OPENUI || trace.name === ASK_QUESTION) && trace.result.status === 'pending');
 }
 
 const PREVIEW_FIELDS_MAX = 8;
@@ -198,6 +200,81 @@ export function previewParts(changes: unknown): PreviewParts {
     else nested[key] = value;
   }
   return { rows, details: Object.keys(nested).length > 0 ? nested : undefined };
+}
+
+export interface ChangeRow {
+  field: string;
+  /** What the field holds now; absent when the change states only what will be. */
+  before?: string;
+  after: string;
+}
+
+export interface ChangeRows {
+  rows: ChangeRow[];
+  /** Whatever is nested, as a document; `undefined` when the rows say everything. */
+  details: unknown;
+}
+
+/**
+ * A prepared change field by field, with what each field holds now beside what it will hold.
+ *
+ * The capabilities state a change in three shapes: `before` and `after` as values of one named key,
+ * the two as objects that share fields, and `changes` beside the record they apply to. Each is read
+ * as the same rows, and only fields that differ are listed. A change that states no earlier value
+ * keeps its fields as plain rows, and a nested difference stays in `details` rather than being
+ * dropped, so everything the approval binds is on the card.
+ */
+export function changeRows(changes: unknown): ChangeRows {
+  const shown = withoutRevisions(changes);
+  if (!isPlainObject(shown)) return { rows: [], details: shown };
+  const rest: Record<string, unknown> = { ...shown };
+  const changed: ChangeRow[] = [];
+  const nested: Record<string, unknown> = {};
+  const compare = (field: string, before: unknown, after: unknown) => {
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    const [from, to] = [flatText(before), flatText(after)];
+    if (from === undefined || to === undefined) nested[field] = { before, after };
+    else changed.push({ field, before: from, after: to });
+  };
+
+  if ('before' in rest && 'after' in rest) {
+    const { before, after } = rest;
+    delete rest.before;
+    delete rest.after;
+    if (isPlainObject(before) && isPlainObject(after)) {
+      for (const field of new Set([...Object.keys(before), ...Object.keys(after)])) compare(field, before[field], after[field]);
+    } else {
+      // The value's own name: the configuration key it is stored under, or the field that repeats it.
+      const field = typeof rest.key === 'string' ? rest.key : Object.keys(rest).find(key => typeof after === 'boolean' && rest[key] === after) ?? 'value';
+      delete rest[typeof rest.key === 'string' ? 'key' : field];
+      compare(field, before, after);
+    }
+  } else if (isPlainObject(rest.changes) && isPlainObject(rest.current_provider)) {
+    const { changes: next, current_provider: current } = rest;
+    delete rest.changes;
+    delete rest.current_provider;
+    // A field the update leaves out is one it does not touch.
+    for (const [field, value] of Object.entries(next)) if (value !== null) compare(field, current[field], value);
+  }
+
+  const { rows, details } = previewParts(rest);
+  const remaining = isPlainObject(details) ? { ...details, ...nested } : nested;
+  return {
+    rows: [...rows.map(([field, after]) => ({ field, after })), ...changed],
+    details: Object.keys(remaining).length > 0 ? remaining : undefined,
+  };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** A value as one line, or undefined when it is nested. A value that is unset or empty reads as a dash. */
+function flatText(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return '—';
+  if (typeof value !== 'object') return String(value);
+  if (!Array.isArray(value) || value.some(item => item !== null && typeof item === 'object')) return undefined;
+  return value.length > 0 ? value.map(String).join(', ') : '—';
 }
 
 function withoutRevisions(value: unknown): unknown {
@@ -248,6 +325,14 @@ export function isAwaitingApproval(conversation: Conversation | undefined): bool
 
 const PERMISSION_ORDER = ['read', 'write', 'destructive'];
 
+export interface CapabilityFilter {
+  query: string;
+  /** One permission, or empty for all of them. */
+  permission?: string;
+  /** One caller, or empty for all of them. */
+  adapter?: string;
+}
+
 export interface CapabilityGroup {
   permission: string;
   items: Capability[];
@@ -261,12 +346,14 @@ export interface CapabilityGroup {
  * place - it is the one that needs reading before approving anything.
  */
 export function groupCapabilities(
-  capabilities: Capability[],
-  query: string,
+  capabilities: readonly Capability[],
+  { query, permission: onlyPermission, adapter }: CapabilityFilter,
   searchText: (capability: Capability) => string = capability => `${capability.name} ${capability.description}`,
 ): CapabilityGroup[] {
   const needle = query.trim().toLowerCase();
-  const matched = capabilities.filter(capability => !needle || searchText(capability).toLowerCase().includes(needle));
+  const matched = capabilities.filter(capability => (!needle || searchText(capability).toLowerCase().includes(needle))
+    && (!onlyPermission || capability.permission === onlyPermission)
+    && (!adapter || !capability.adapters || capability.adapters.includes(adapter)));
   return PERMISSION_ORDER
     .map(permission => ({ permission, items: matched.filter(item => item.permission === permission).sort((left, right) => left.name.localeCompare(right.name)) }))
     .filter(group => group.items.length > 0);

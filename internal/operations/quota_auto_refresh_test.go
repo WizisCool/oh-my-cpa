@@ -24,7 +24,11 @@ func TestQuotaAutoRefreshCapabilitiesSharePreference(t *testing.T) {
 	defer database.Close()
 	repo := repository.New(database)
 	registry := capability.NewRegistry()
-	if err := (&Service{Repo: repo}).registerQuotaAutoRefresh(registry); err != nil {
+	svc := &Service{Repo: repo}
+	if err := svc.registerOverview(registry); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.registerSettingsUpdate(registry); err != nil {
 		t.Fatal(err)
 	}
 	cipher, err := appcrypto.New(strings.Repeat("q", 32))
@@ -40,16 +44,16 @@ func TestQuotaAutoRefreshCapabilitiesSharePreference(t *testing.T) {
 			principal := capability.Principal{ID: "administrator", Adapter: adapter, IsAdmin: true}
 			readSettings := func(want quota.AutoRefreshSettings) {
 				t.Helper()
-				result, err := executor.Invoke(ctx, principal, "quota_auto_refresh_get", json.RawMessage(`{}`), "")
-				var settings quota.AutoRefreshSettings
-				if err != nil || result.Status != "success" || json.Unmarshal(result.Data, &settings) != nil || settings != want {
+				result, err := executor.Invoke(ctx, principal, "omc_overview", json.RawMessage(`{"sections":["settings"]}`), "")
+				var ov OverviewOutput
+				if err != nil || result.Status != "success" || json.Unmarshal(result.Data, &ov) != nil || ov.Settings == nil || ov.Settings.QuotaAutoRefresh != want {
 					t.Fatalf("read: %+v err=%v, want %+v", result, err, want)
 				}
 			}
 			readSettings(quota.DefaultAutoRefreshSettings())
 
 			want := quota.AutoRefreshSettings{IntervalMinutes: 60, IsRefreshOnResetEnabled: false}
-			result, err := executor.Invoke(ctx, principal, "quota_auto_refresh_set", json.RawMessage(`{"interval_minutes":60,"refresh_on_reset":false}`), "")
+			result, err := executor.Invoke(ctx, principal, "omc_settings_update", json.RawMessage(`{"setting":"quota_auto_refresh","interval_minutes":60,"refresh_on_reset":false}`), "")
 			if err != nil || result.Status != "success" || !slices.Contains(result.Invalidates, "preferences") {
 				t.Fatalf("write: %+v err=%v", result, err)
 			}
@@ -59,8 +63,13 @@ func TestQuotaAutoRefreshCapabilitiesSharePreference(t *testing.T) {
 			}
 			readSettings(want)
 
-			for _, input := range []string{`{}`, `{"interval_minutes":60}`, `{"interval_minutes":2,"refresh_on_reset":true}`, `{"interval_minutes":2000,"refresh_on_reset":true}`} {
-				result, err := executor.Invoke(ctx, principal, "quota_auto_refresh_set", json.RawMessage(input), "")
+			for _, input := range []string{
+				`{"setting":"quota_auto_refresh"}`,
+				`{"setting":"quota_auto_refresh","interval_minutes":60}`,
+				`{"setting":"quota_auto_refresh","interval_minutes":2,"refresh_on_reset":true}`,
+				`{"setting":"quota_auto_refresh","interval_minutes":2000,"refresh_on_reset":true}`,
+			} {
+				result, err := executor.Invoke(ctx, principal, "omc_settings_update", json.RawMessage(input), "")
 				if err != nil || result.Status != "error" || result.Code != "invalid_parameters" {
 					t.Fatalf("invalid %s: %+v err=%v", input, result, err)
 				}
@@ -68,8 +77,8 @@ func TestQuotaAutoRefreshCapabilitiesSharePreference(t *testing.T) {
 			}
 
 			principal.IsAdmin = false
-			for _, name := range []string{"quota_auto_refresh_get", "quota_auto_refresh_set"} {
-				result, err := executor.Invoke(ctx, principal, name, json.RawMessage(`{"interval_minutes":30,"refresh_on_reset":true}`), "")
+			for _, name := range []string{"omc_overview", "omc_settings_update"} {
+				result, err := executor.Invoke(ctx, principal, name, json.RawMessage(`{}`), "")
 				if err == nil || err.Error() != "capability_forbidden" {
 					t.Fatalf("unauthorized: %+v err=%v", result, err)
 				}

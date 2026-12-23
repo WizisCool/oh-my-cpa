@@ -26,6 +26,7 @@ type Trace struct {
 	Name      string            `json:"name"`
 	Arguments string            `json:"arguments,omitempty"`
 	Result    capability.Result `json:"result"`
+	Round     int               `json:"round,omitempty"`
 	StartedMS int64             `json:"started_at_ms,omitempty"`
 	EndedMS   int64             `json:"ended_at_ms,omitempty"`
 }
@@ -280,6 +281,8 @@ type Event struct {
 	Attempt        int
 	Type           string
 	Content        string
+	ToolCallID     string
+	ToolCallName   string
 	Round          int
 	ConversationID string
 	TurnID         string
@@ -619,6 +622,22 @@ func (r *Runtime) loop(ctx context.Context, conversation *Conversation, turn *Tu
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			// Run contiguous batches of pure read-only, low-risk, non-human-input capability
+			// calls in parallel (up to 6 concurrent) with one batched conversation save, while
+			// preserving deterministic trace/part/message order. Writes, destructive actions,
+			// presentation calls, and resumed pending operations stay strictly sequential.
+			batchLen := 0
+			for batchLen < len(turn.Pending) && r.isParallelReadCall(turn, turn.Pending[batchLen], offered) {
+				batchLen++
+			}
+			if batchLen >= 2 {
+				if err := r.executeParallelReads(ctx, conversation, turn, turn.Pending[:batchLen], emit); err != nil {
+					return err
+				}
+				turn.Pending = turn.Pending[batchLen:]
+				continue
+			}
+
 			call := turn.Pending[0]
 			index := slices.IndexFunc(turn.Traces, func(trace Trace) bool { return trace.ID == call.ID })
 			if index >= 0 {
@@ -643,10 +662,10 @@ func (r *Runtime) loop(ctx context.Context, conversation *Conversation, turn *Tu
 				}
 			} else {
 				turn.Calls++
-				trace := Trace{ID: call.ID, Name: call.Function.Name, Arguments: call.Function.Arguments, StartedMS: time.Now().UnixMilli()}
+				trace := Trace{ID: call.ID, Name: call.Function.Name, Arguments: call.Function.Arguments, Round: turn.Rounds, StartedMS: time.Now().UnixMilli()}
 				// Announced before it runs, so a slow capability is visibly running rather than
 				// silently absent until it returns.
-				if err := emit(Event{Type: "tool_call", Trace: &trace}); err != nil {
+				if err := emit(Event{Type: "tool_call", Trace: &trace, Round: turn.Rounds}); err != nil {
 					return err
 				}
 				// The answer itself changes nothing and is checked here; everything else is the
@@ -678,7 +697,7 @@ func (r *Runtime) loop(ctx context.Context, conversation *Conversation, turn *Tu
 			if err != nil {
 				return err
 			}
-			if err := emit(Event{Type: "tool_result", Trace: &trace, Content: string(raw)}); err != nil {
+			if err := emit(Event{Type: "tool_result", Trace: &trace, Content: string(raw), Round: trace.Round}); err != nil {
 				return err
 			}
 			if trace.Result.Status == "pending" {
@@ -748,6 +767,103 @@ func (r *Runtime) loop(ctx context.Context, conversation *Conversation, turn *Tu
 		}
 		turn.Pending, answered = calls, calls
 	}
+}
+
+// maxParallelReadTools caps concurrent read-only capability executions in one model round.
+const maxParallelReadTools = 6
+
+func (r *Runtime) isParallelReadCall(turn *Turn, call gateway.ToolCall, offered []string) bool {
+	if contains(offered, call.Function.Name) {
+		return false
+	}
+	if slices.IndexFunc(turn.Traces, func(trace Trace) bool { return trace.ID == call.ID }) >= 0 {
+		return false
+	}
+	definition, err := r.Executor.Registry.Lookup(call.Function.Name, PRINCIPAL)
+	if err != nil {
+		return false
+	}
+	return definition.Permission == "read" && definition.Risk == "low" && definition.HumanInput == ""
+}
+
+func (r *Runtime) executeParallelReads(ctx context.Context, conversation *Conversation, turn *Turn, batch []gateway.ToolCall, emit func(Event) error) error {
+	nowMS := time.Now().UnixMilli()
+	traces := make([]Trace, len(batch))
+	for i, call := range batch {
+		traces[i] = Trace{
+			ID:        call.ID,
+			Name:      call.Function.Name,
+			Arguments: call.Function.Arguments,
+			Round:     turn.Rounds,
+			StartedMS: nowMS,
+		}
+		if err := emit(Event{Type: "tool_call", Trace: &traces[i], Round: turn.Rounds}); err != nil {
+			return err
+		}
+	}
+
+	var (
+		wg      sync.WaitGroup
+		emitMu  sync.Mutex
+		emitErr error
+		sem     = make(chan struct{}, maxParallelReadTools)
+	)
+	for i, call := range batch {
+		wg.Add(1)
+		go func(idx int, c gateway.ToolCall) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				traces[idx].Result = capability.Result{Status: "error", Code: capability.ErrorCode(ctx.Err())}
+				traces[idx].EndedMS = time.Now().UnixMilli()
+				return
+			}
+			traces[idx].StartedMS = time.Now().UnixMilli()
+			result, err := r.Executor.Invoke(ctx, PRINCIPAL, c.Function.Name, json.RawMessage(c.Function.Arguments), conversation.ID)
+			if err != nil {
+				result = capability.Result{Status: "error", Code: capability.ErrorCode(err), Detail: capability.ErrorDetail(err)}
+			}
+			traces[idx].Result = result
+			traces[idx].EndedMS = time.Now().UnixMilli()
+
+			raw, marshalErr := json.Marshal(result)
+			emitMu.Lock()
+			if emitErr == nil {
+				if marshalErr != nil {
+					emitErr = marshalErr
+				} else {
+					snapshot := traces[idx]
+					emitErr = emit(Event{Type: "tool_result", Trace: &snapshot, Content: string(raw), Round: snapshot.Round})
+				}
+			}
+			emitMu.Unlock()
+		}(i, call)
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if emitErr != nil {
+		return emitErr
+	}
+
+	// Commit traces, parts, and tool messages in deterministic call order with one save.
+	for i, call := range batch {
+		trace := traces[i]
+		turn.Calls++
+		turn.Traces = append(turn.Traces, trace)
+		turn.Parts = append(turn.Parts, Part{Type: "tool", TraceID: call.ID})
+		modelResult, err := buildModelToolResult(trace)
+		if err != nil {
+			return err
+		}
+		turn.Messages = append(turn.Messages, gateway.AgentMessage{Role: "tool", ToolCallID: call.ID, Content: string(modelResult)})
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return r.save(saveCtx, conversation)
 }
 
 // appendPart extends the turn's last part when it is the same kind of text from the same round,

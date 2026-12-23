@@ -1,5 +1,6 @@
 import { translateOr } from '../../shared/i18n/catalog';
 import React from 'react';
+import { Segmented } from '@/shared/components/ui/segmented';
 import { cn } from '@/shared/lib/utils';
 import { CopyButton } from '../../shared/components/common/CopyButton';
 import { ListLoading } from '../../shared/components/common/PageLoading';
@@ -16,8 +17,11 @@ import { FilterItem, FilterTransition } from '../../shared/motion/filter';
 /** The pip each permission group carries: reading is not a verdict, changing is a caution, destroying is the alarm. */
 const PERMISSION_TONE: Record<string, string> = { read: 'default', write: 'warning', destructive: 'error' };
 
+const PERMISSIONS = ['read', 'write', 'destructive'] as const;
+const ADAPTERS = ['agent', 'mcp'] as const;
+
 export interface CapabilityDirectoryProps {
-  capabilities: Capability[];
+  capabilities: readonly Capability[];
   isPending: boolean;
   isError: boolean;
   onRetry: () => void;
@@ -41,30 +45,48 @@ export interface CapabilityDirectoryProps {
 export const CapabilityDirectory = React.memo(function CapabilityDirectory({ capabilities, isPending, isError, onRetry }: CapabilityDirectoryProps) {
   const { t } = useI18n();
   const [query, setQuery] = React.useState('');
+  const [permission, setPermission] = React.useState('');
+  const [adapter, setAdapter] = React.useState('');
   const [expanded, setExpanded] = React.useState('');
   const groups = React.useMemo(
-    () => groupCapabilities(capabilities, query, capability => [
+    () => groupCapabilities(capabilities, { query, permission, adapter }, capability => [
       capability.name,
       capabilityTitle(capability.name, t),
       capabilityDescription(capability.name, capability.description, t),
       capability.description,
     ].join(' ')),
-    [capabilities, query, t],
+    [capabilities, query, permission, adapter, t],
   );
+  // The two callers are offered as a filter only when they are not given the same list.
+  const hasAdapters = capabilities.some(item => item.adapters && !ADAPTERS.every(name => item.adapters?.includes(name)));
 
   return (
     <div className={workspace['panel']} data-testid="agent-directory">
       <div className={styles['directory-head']}>
-        <div className={workspace['section-head']}>
-          <h2 className={workspace['section-title']}>{t('agent.directory')}</h2>
-          <span className={styles['count']}>{t('agent.directory.count', { count: String(capabilities.length) })}</span>
-        </div>
         <p className={workspace['field-hint']}>{t('agent.directory.hint')}</p>
         <SearchInput
           label={t('agent.directory.search')}
           value={query}
           onChange={setQuery}
         />
+        <div className={styles['directory-filters']}>
+          <Segmented
+            size="sm"
+            aria-label={t('agent.call.permission')}
+            value={permission}
+            onChange={setPermission}
+            options={[{ value: '', label: t('common.all') }, ...PERMISSIONS.map(value => ({ value, label: t(`agent.permission.${value}`) }))]}
+          />
+          {hasAdapters && (
+            <Segmented
+              size="sm"
+              aria-label={t('agent.directory.adapter')}
+              value={adapter}
+              onChange={setAdapter}
+              options={[{ value: '', label: t('common.all') }, ...ADAPTERS.map(value => ({ value, label: t(`agent.directory.adapter.${value}`) }))]}
+            />
+          )}
+        </div>
       </div>
       {isError && <div className={styles['directory-note']}><LoadFailure title={t('agent.error.gateway')} onRetry={onRetry} /></div>}
       {isPending && <ListLoading rows={5} className={styles['directory-note']} />}

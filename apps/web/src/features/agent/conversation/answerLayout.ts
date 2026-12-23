@@ -25,8 +25,8 @@ export type AnswerSegment =
 /**
  * Lays a turn's parts out as the conversation draws them.
  *
- * The transcript groups its message parts through the chat framework (`GROUP_BY` and
- * `ChainGroup` in `features/agent/AgentMessage.tsx`); this is the same rule as a plain function, for
+ * The transcript groups its message parts through the chat framework (`ledgerPath` and
+ * `RunLedger` in `features/agent/RunLedger.tsx`); this is the same rule as a plain function, for
  * everything that shows an answer without that framework - a saved copy of the conversation
  * first of all. A saved copy that grouped by a rule of its own drew every display at the end of
  * its turn and every call in one list, and so stopped looking like the conversation it was a

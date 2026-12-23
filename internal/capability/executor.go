@@ -41,12 +41,130 @@ type Executor struct {
 	Store       repository.AgentStore
 	Authorize   func(context.Context, string, string) bool
 	VerifyHuman func(context.Context, Operation, bool) error
-	mu          sync.Mutex
+	inflightMu  sync.Mutex
+	inflight    map[string]struct{}
+	waitersMu   sync.Mutex
+	waiters     map[string][]chan struct{}
 	// live holds the operations this process is executing right now, so a concurrent read can
 	// tell work in progress from a record a crash left behind.
 	live          sync.Map
 	admissionOnce sync.Once
 	admission     chan struct{}
+}
+
+func (e *Executor) acquireDecision(id string) bool {
+	e.inflightMu.Lock()
+	defer e.inflightMu.Unlock()
+	if e.inflight == nil {
+		e.inflight = map[string]struct{}{}
+	}
+	if _, busy := e.inflight[id]; busy {
+		return false
+	}
+	e.inflight[id] = struct{}{}
+	return true
+}
+
+func (e *Executor) releaseDecision(id string) {
+	e.inflightMu.Lock()
+	delete(e.inflight, id)
+	e.inflightMu.Unlock()
+}
+
+func (e *Executor) subscribeOperation(id string) (chan struct{}, func()) {
+	ch := make(chan struct{})
+	e.waitersMu.Lock()
+	if e.waiters == nil {
+		e.waiters = map[string][]chan struct{}{}
+	}
+	e.waiters[id] = append(e.waiters[id], ch)
+	e.waitersMu.Unlock()
+	var once sync.Once
+	unsubscribe := func() {
+		once.Do(func() {
+			e.waitersMu.Lock()
+			list := e.waiters[id]
+			for i, candidate := range list {
+				if candidate == ch {
+					list = append(list[:i], list[i+1:]...)
+					break
+				}
+			}
+			if len(list) == 0 {
+				delete(e.waiters, id)
+			} else {
+				e.waiters[id] = list
+			}
+			e.waitersMu.Unlock()
+		})
+	}
+	return ch, unsubscribe
+}
+
+func (e *Executor) notifyOperation(id string) {
+	e.waitersMu.Lock()
+	list := e.waiters[id]
+	delete(e.waiters, id)
+	e.waitersMu.Unlock()
+	for _, ch := range list {
+		close(ch)
+	}
+}
+
+// Wait reads an operation and, while it remains pending and wait > 0, blocks until the operator
+// decides it, it expires, wait elapses, or ctx is cancelled.
+func (e *Executor) Wait(ctx context.Context, p Principal, id string, wait time.Duration) (Operation, error) {
+	if wait <= 0 {
+		return e.Get(ctx, p, id)
+	}
+	ch, unsubscribe := e.subscribeOperation(id)
+	defer unsubscribe()
+	operation, err := e.Get(ctx, p, id)
+	if err != nil || operation.Status != "pending" {
+		return operation, err
+	}
+	effectiveWait := wait
+	if untilExpiry := time.Until(time.UnixMilli(operation.ExpiresAtMS)); untilExpiry <= 0 {
+		operation.Status = "expired"
+		return operation, nil
+	} else if untilExpiry < effectiveWait {
+		effectiveWait = untilExpiry
+	}
+	timer := time.NewTimer(effectiveWait)
+	defer timer.Stop()
+	select {
+	case <-ch:
+	case <-timer.C:
+	case <-ctx.Done():
+		return operation, nil
+	}
+	return e.Get(ctx, p, id)
+}
+
+// PendingOperationIDs returns up to limit pending operation IDs created by the given adapter, newest first.
+func (e *Executor) PendingOperationIDs(ctx context.Context, adapter string, limit int) []string {
+	if limit <= 0 || e.Store.Repo == nil {
+		return []string{}
+	}
+	ids, err := e.Store.ListRecentIDs(ctx, "operation", 32)
+	if err != nil {
+		return []string{}
+	}
+	nowMS := time.Now().UnixMilli()
+	pending := make([]string, 0, min(limit, len(ids)))
+	for _, id := range ids {
+		var op Operation
+		if _, err := e.Store.Load(ctx, "operation", id, &op); err != nil {
+			continue
+		}
+		if op.Adapter == adapter && op.Status == "pending" && op.ExpiresAtMS > nowMS {
+			pending = append(pending, op.ID)
+			if len(pending) >= limit {
+				break
+			}
+		}
+	}
+	return pending
 }
 
 func NewID() string {
@@ -92,7 +210,7 @@ func (e *Executor) Invoke(ctx context.Context, p Principal, name string, raw jso
 			return Result{}, errors.New("tool_result_too_large")
 		}
 		operation := Operation{ID: NewID(), PrincipalID: p.ID, Adapter: p.Adapter, SessionID: sessionID, Capability: name, Permission: definition.Permission, Version: definition.Version, Arguments: canonical, Preview: preview, Status: "pending", ExpiresAtMS: time.Now().Add(pendingLifetime(definition)).UnixMilli(), HumanInput: definition.HumanInput}
-		if err := e.audit(ctx, p, name, operation.ID, "prepared"); err != nil {
+		if err := e.auditDetails(ctx, p, name, operation.ID, "prepared", auditDiscriminators(canonical)); err != nil {
 			return Result{}, err
 		}
 		if _, err := e.Store.Save(ctx, "operation", operation.ID, 0, time.Now().Add(7*24*time.Hour), operation); err != nil {
@@ -171,10 +289,10 @@ func (e *Executor) Decide(ctx context.Context, admin Principal, id string, appro
 	if !admin.IsAdmin || admin.Adapter != "agent" {
 		return Operation{}, errors.New("capability_forbidden")
 	}
-	if !e.mu.TryLock() {
+	if !e.acquireDecision(id) {
 		return Operation{}, errors.New("agent_busy")
 	}
-	defer e.mu.Unlock()
+	defer e.releaseDecision(id)
 	operation, err := e.Get(ctx, admin, id)
 	if err != nil {
 		return operation, err
@@ -239,13 +357,16 @@ func (e *Executor) Decide(ctx context.Context, admin Principal, id string, appro
 	}
 	operation.Status = operation.Result.Status
 	if _, err = e.Store.Save(finishCtx, "operation", id, operation.revision, time.Now().Add(7*24*time.Hour), operation); err != nil {
+		e.notifyOperation(id)
 		return operation, errors.New("operation_outcome_unknown")
 	}
+	e.notifyOperation(id)
 	return operation, nil
 }
 func (e *Executor) execute(ctx context.Context, p Principal, definition *Definition, args json.RawMessage, revision, humanInput, id string) Result {
 	result := Result{Status: "error", OperationID: id}
-	if err := e.audit(ctx, p, definition.Name, id, "attempt"); err != nil {
+	extra := auditDiscriminators(args)
+	if err := e.auditDetails(ctx, p, definition.Name, id, "attempt", extra); err != nil {
 		result.Code = "audit_write_failed"
 		return result
 	}
@@ -274,11 +395,36 @@ func (e *Executor) execute(ctx context.Context, p Principal, definition *Definit
 			result.Invalidates = definition.Invalidates
 		}
 	}
-	if err := e.audit(ctx, p, definition.Name, id, result.Status); err != nil {
+	if err := e.auditDetails(ctx, p, definition.Name, id, result.Status, extra); err != nil {
 		result.Status = "uncertain"
 		result.Code = "audit_write_failed"
 	}
 	return result
+}
+
+// auditDiscriminators extracts safe, closed-vocabulary discriminator tokens (action, resource_type,
+// setting, target, view, mode, resource) from canonical arguments so consolidated capabilities
+// retain granular audit visibility without ever recording business payloads or secrets.
+func auditDiscriminators(raw json.RawMessage) map[string]any {
+	if len(raw) == 0 {
+		return nil
+	}
+	var obj map[string]any
+	if json.Unmarshal(raw, &obj) != nil {
+		return nil
+	}
+	var extra map[string]any
+	for _, key := range []string{"action", "resource_type", "setting", "target", "view", "mode", "resource"} {
+		val, ok := obj[key].(string)
+		if !ok || !namePattern.MatchString(val) {
+			continue
+		}
+		if extra == nil {
+			extra = map[string]any{}
+		}
+		extra[key] = val
+	}
+	return extra
 }
 func (e *Executor) audit(ctx context.Context, p Principal, name, id, status string) error {
 	return e.auditDetails(ctx, p, name, id, status, nil)

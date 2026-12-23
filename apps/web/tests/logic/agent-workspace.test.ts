@@ -17,6 +17,7 @@ import {
   groupCapabilities,
   parseAgentTarget,
   turnParts,
+  changeRows,
   previewParts,
   statusTone,
   turnDuration,
@@ -26,10 +27,14 @@ import {
   callDuration,
 } from '../../src/features/agent/state.ts';
 import { attachedFileBlock, decodeAttachedText, splitAttachedFiles } from '../../src/features/agent/attachments.ts';
+import { programOf } from '../../src/features/agent/conversation/openui/program.ts';
 import { contextShare } from '../../src/shared/components/workspace/contextShare.ts';
+import { DURATION_SCALE_MAX_MS } from '../../src/shared/theme/durationScale.ts';
 import { referenceContextWindow } from '../../src/shared/types/modelSquare.ts';
 import type { ModelSquareDirectory } from '../../src/shared/types/modelSquare.ts';
-import { CONNECT_CLIENTS, connectSnippet, isInsecureOrigin, isOperationID, mcpEndpoint } from '../../src/features/agent/connect.ts';
+import { CONNECT_CLIENTS, CONNECT_PROFILES, connectSnippet, isInsecureOrigin, isOperationID, mcpEndpoint } from '../../src/features/agent/connect.ts';
+import type { ConnectClient, ConnectTransport } from '../../src/features/agent/connect.ts';
+import { axisOf, barOf, isLedgerOpen, ledgerGroups, ledgerSummary, runPhase } from '../../src/features/agent/conversation/ledger.ts';
 import type { Capability, Conversation, Trace, Turn } from '../../src/features/agent/state.ts';
 
 import { applyAgentEvent, EMPTY_FRAME, invalidatedKeys, parseReceipt } from '../../src/features/agent/conversation/runReducer.ts';
@@ -89,26 +94,38 @@ test('agent workspace', async () => {
       capability('zz_destroy', 'destructive'),
       capability('aa_read', 'read'),
       capability('mm_write', 'write'),
-    ], '');
+    ], { query: '' });
     assert.deepEqual(groups.map(group => group.permission), ['read', 'write', 'destructive']);
   });
 
   check('the directory sorts within a group so the list is stable between loads', () => {
-    const groups = groupCapabilities([capability('zz_read', 'read'), capability('aa_read', 'read')], '');
+    const groups = groupCapabilities([capability('zz_read', 'read'), capability('aa_read', 'read')], { query: '' });
     assert.deepEqual(groups[0].items.map(item => item.name), ['aa_read', 'zz_read']);
   });
 
   check('a directory query matches names and descriptions', () => {
     const items = [capability('providers_list', 'read', 'List providers'), capability('keys_list', 'read', 'List keys')];
-    assert.deepEqual(groupCapabilities(items, 'PROVIDERS').map(group => group.items.length), [1]);
-    assert.deepEqual(groupCapabilities(items, 'list providers').map(group => group.items.length), [1]);
-    assert.deepEqual(groupCapabilities(items, 'nothing').length, 0);
+    assert.deepEqual(groupCapabilities(items, { query: 'PROVIDERS' }).map(group => group.items.length), [1]);
+    assert.deepEqual(groupCapabilities(items, { query: 'list providers' }).map(group => group.items.length), [1]);
+    assert.deepEqual(groupCapabilities(items, { query: 'nothing' }).length, 0);
+  });
+
+  check('the directory narrows to one permission and to one caller, and keeps entries that name no caller', () => {
+    const items = [
+      { ...capability('usage_analyze', 'read'), adapters: ['agent', 'mcp'] },
+      { ...capability('prompt_openui', 'read'), adapters: ['agent'] },
+      { ...capability('resource_delete', 'destructive'), adapters: ['agent', 'mcp'] },
+      capability('older_server', 'read'),
+    ];
+    const names = (filter: { permission?: string; adapter?: string }) => groupCapabilities(items, { query: '', ...filter }).flatMap(group => group.items.map(item => item.name));
+    assert.deepEqual(names({ adapter: 'mcp' }), ['older_server', 'usage_analyze', 'resource_delete']);
+    assert.deepEqual(names({ permission: 'destructive' }), ['resource_delete']);
   });
 
   check('a directory query can match the text the operator reads', () => {
     const items = [capability('providers_list', 'read', 'List providers'), capability('keys_list', 'read', 'List keys')];
     const localized: Record<string, string> = { providers_list: '列出提供方', keys_list: '列出客户端密钥' };
-    const groups = groupCapabilities(items, '密钥', item => `${item.name} ${localized[item.name]}`);
+    const groups = groupCapabilities(items, { query: '密钥' }, item => `${item.name} ${localized[item.name]}`);
     assert.deepEqual(groups.flatMap(group => group.items.map(item => item.name)), ['keys_list']);
   });
 
@@ -128,6 +145,7 @@ test('agent workspace', async () => {
     const asking = turn({ status: 'pending', traces: [{ id: 'q', name: 'prompt_openui', result: { status: 'pending', operation_id: 'op-q' } }] });
     const approving = turn({ status: 'pending', traces: [{ id: 'w', name: 'keys_create', result: { status: 'pending', operation_id: 'op-w' } }] });
     assert.equal(isAwaitingAnswer(asking), true);
+    assert.equal(isAwaitingAnswer({ ...asking, traces: [{ ...asking.traces[0], name: 'ask_question' }] }), true);
     assert.equal(isAwaitingAnswer(approving), false);
     assert.equal(isAwaitingAnswer({ ...asking, status: 'success' }), false);
   });
@@ -152,6 +170,63 @@ test('agent workspace', async () => {
     assert.deepEqual(previewParts([1, 2]), { rows: [], details: [1, 2] });
     assert.deepEqual(previewParts({}), { rows: [], details: undefined });
     assert.deepEqual(previewParts(undefined), { rows: [], details: undefined });
+  });
+
+  check('an approval reads each changed field beside what it holds now, whichever shape the change arrives in', () => {
+    assert.deepEqual(changeRows({ action: 'set_config_scalar', key: 'request-retry', before: 3, after: 5 }), {
+      rows: [{ field: 'action', after: 'set_config_scalar' }, { field: 'request-retry', before: '3', after: '5' }], details: undefined,
+    });
+    assert.deepEqual(changeRows({ action: 'provider_set_status', before: false, after: true, is_disabled: true }).rows.at(-1), { field: 'is_disabled', before: 'false', after: 'true' });
+    assert.deepEqual(changeRows({ before: { model: 'a', prompt: 1, revision: 'x' }, after: { model: 'a', prompt: 2, revision: 'y' } }), {
+      rows: [{ field: 'prompt', before: '1', after: '2' }], details: undefined,
+    });
+    // Only what the update names is a change, and what does not read as a row is still on the card.
+    assert.deepEqual(changeRows({ changes: { name: 'B', prefix: '', models: [{ id: 1 }] }, current_provider: { name: 'A', prefix: '', priority: 3, models: [] } }), {
+      rows: [{ field: 'name', before: 'A', after: 'B' }], details: { models: { before: [], after: [{ id: 1 }] } },
+    });
+    assert.deepEqual(changeRows({ before: [], after: ['gpt-*'], action: 'oauth_set_exclusions' }).rows.at(-1), { field: 'value', before: '—', after: 'gpt-*' });
+    assert.deepEqual(changeRows({ model: 'm' }), { rows: [{ field: 'model', after: 'm' }], details: undefined });
+    assert.deepEqual(changeRows(undefined), { rows: [], details: undefined });
+  });
+
+  check('the ledger batches calls by model round and draws the ones that ran at once overlapping', () => {
+    const call = (id: string, started: number, ended: number, extra: Partial<Trace> = {}): Trace => ({
+      id, name: 'usage_analyze', arguments: '{}', result: { status: 'success' }, started_at_ms: started, ended_at_ms: ended, ...extra,
+    } as Trace);
+    const traces = [call('a', 1000, 3000, { round: 1 }), call('b', 1500, 2000, { round: 1 }), call('c', 4000, 5000, { round: 2, result: { status: 'error', code: 'invalid_parameters' } as Trace['result'] })];
+    const parts = [{ type: 'thought' as const, content: 'hm' }, ...traces.map(trace => ({ type: 'tool' as const, trace_id: trace.id })), { type: 'text' as const, content: 'done' }];
+    const [group, ...others] = ledgerGroups(parts, traces);
+    assert.equal(others.length, 0);
+    assert.deepEqual(group.entries.map(entry => (entry.type === 'batch' ? entry.traces.map(trace => trace.id) : entry.content)), ['hm', ['a', 'b'], ['c']]);
+    // Without rounds, neighbours are read as one request.
+    const unmarked = traces.map(trace => ({ ...trace, round: undefined }));
+    assert.equal(ledgerGroups(parts, unmarked)[0].entries.length, 2);
+    // Two seconds and one, with the overlap counted once and the pause between them not at all.
+    assert.deepEqual(ledgerSummary(traces), { calls: 3, failed: 1, busyMS: 3000 });
+    const axis = axisOf(traces);
+    assert.deepEqual(axis, { startMS: 1000, spanMS: 4000 });
+    assert.deepEqual(barOf(traces[1], axis), { offset: 0.125, width: 0.125 });
+  });
+
+  check('the ledger bars read the console\'s one duration ramp', () => {
+    const agentCss = readFileSync(new URL('../../src/features/agent/AgentPage.module.css', import.meta.url), 'utf8');
+    const seconds = /var\(--call-seconds\) \/ (\d+) \* 100%/.exec(agentCss)?.[1];
+    assert.equal(Number(seconds) * 1000, DURATION_SCALE_MAX_MS);
+  });
+
+  check('a ledger is open while it works or waits on the operator, and the reader\'s toggle wins', () => {
+    assert.equal(isLedgerOpen(undefined, true, false), true);
+    assert.equal(isLedgerOpen(undefined, false, true), true);
+    assert.equal(isLedgerOpen(undefined, false, false), false);
+    assert.equal(isLedgerOpen(false, true, true), false);
+    assert.equal(isLedgerOpen(true, false, false), true);
+    assert.equal(runPhase(EMPTY_FRAME).kind, 'connecting');
+  });
+
+  check('a stored call keeps one part object, with its model round, however often the thread is rebuilt', () => {
+    const trace = { id: 't1', name: 'usage_analyze', arguments: '{}', round: 2, result: { status: 'success' } } as Trace;
+    assert.equal(toolCallPart(trace, false), toolCallPart(trace, false));
+    assert.deepEqual((toolCallPart(trace, false) as { artifact?: unknown }).artifact, { round: 2 });
   });
 
   check('the remembered selector keeps only its three fields, trimmed', () => {
@@ -399,15 +474,28 @@ test('agent workspace', async () => {
     assert.equal(mcpEndpoint('https://omc.example.com', '/omc'), 'https://omc.example.com/omc/api/mcp');
     assert.equal(mcpEndpoint('https://omc.example.com/', '/'), 'https://omc.example.com/api/mcp');
     assert.equal(mcpEndpoint('http://127.0.0.1:8080', '/console/'), 'http://127.0.0.1:8080/console/api/mcp');
-    for (const client of CONNECT_CLIENTS) {
-      const { code, lang } = connectSnippet(client, 'https://omc.example.com', '/omc', 'KEY');
-      // The stdio bridge is given the console address; every other client is given the endpoint.
-      assert.ok(code.includes(client === 'stdio' ? '"OMCPA_SERVER_URL": "https://omc.example.com/omc"' : 'https://omc.example.com/omc/api/mcp'), client);
-      if (lang === 'json') assert.doesNotThrow(() => JSON.parse(code), client);
+    const options = { origin: 'https://omc.example.com', basePath: '/omc', binaryPath: '', keyPlaceholder: 'KEY' };
+    for (const client of CONNECT_CLIENTS) for (const profile of CONNECT_PROFILES) {
+      const label = `${client} ${profile}`;
+      const http = connectSnippet({ ...options, client, profile, transport: 'http' });
+      const stdio = connectSnippet({ ...options, client, profile, transport: 'stdio' });
+      // The bridge is given the console address; over HTTP a client is given the endpoint itself.
+      assert.ok(http.code.includes(`"https://omc.example.com/omc/api/mcp${profile === 'standard' ? '' : `?profile=${profile}`}"`), label);
+      assert.match(stdio.code, /OMCPA_SERVER_URL\W+https:\/\/omc\.example\.com\/omc\b(?!\/api)/, label);
+      assert.equal(/OMCPA_MCP_PROFILE/.test(stdio.code), profile !== 'standard', label);
+      for (const { code, lang, isKeyFromEnvironment } of [http, stdio]) {
+        assert.equal(code.includes('<KEY>'), !isKeyFromEnvironment, label);
+        if (isKeyFromEnvironment) assert.ok(code.includes('OMCPA_CPA_MANAGEMENT_KEY'), label);
+        if (lang === 'json') assert.doesNotThrow(() => JSON.parse(code), label);
+      }
     }
-    assert.match(connectSnippet('claude', 'https://omc.example.com', '/omc', 'KEY').code, /--transport http oh-my-cpa \S+ \\\n {2}--header "Authorization: Bearer \$OMCPA_CPA_MANAGEMENT_KEY"$/);
-    assert.match(connectSnippet('codex', 'https://omc.example.com', '/omc', 'KEY').code, /^bearer_token_env_var = "OMCPA_CPA_MANAGEMENT_KEY"$/m);
-    assert.equal(JSON.parse(connectSnippet('other', 'https://omc.example.com', '/omc', 'KEY').code).mcpServers['oh-my-cpa'].headers.Authorization, 'Bearer <KEY>');
+    const of = (client: ConnectClient, transport: ConnectTransport, binaryPath = '') => connectSnippet({ ...options, client, transport, binaryPath, profile: 'readonly' }).code;
+    assert.equal(of('claude', 'http'), `claude mcp add --transport http oh-my-cpa "https://omc.example.com/omc/api/mcp?profile=readonly" \\\n  --header 'Authorization: Bearer \${OMCPA_CPA_MANAGEMENT_KEY}'`);
+    assert.match(of('claude', 'stdio', "/opt/o'mc/oh my cpa"), /--env 'OMCPA_CPA_MANAGEMENT_KEY=\$\{OMCPA_CPA_MANAGEMENT_KEY\}' \\\n  --transport stdio oh-my-cpa -- '\/opt\/o'\\''mc\/oh my cpa' mcp$/);
+    assert.match(of('codex', 'http'), /^bearer_token_env_var = "OMCPA_CPA_MANAGEMENT_KEY"$/m);
+    assert.equal(JSON.parse(of('gemini', 'http')).mcpServers['oh-my-cpa'].headers.Authorization, 'Bearer $OMCPA_CPA_MANAGEMENT_KEY');
+    assert.equal(JSON.parse(of('cursor', 'stdio')).mcpServers['oh-my-cpa'].env.OMCPA_CPA_MANAGEMENT_KEY, '${env:OMCPA_CPA_MANAGEMENT_KEY}');
+    assert.equal(JSON.parse(of('json', 'stdio', '/opt/omc')).mcpServers['oh-my-cpa'].command, '/opt/omc');
   });
 
   check('plain HTTP is flagged only where the key would leave the machine', () => {
@@ -564,5 +652,22 @@ test('agent workspace', async () => {
     assert.doesNotMatch(openuiTsx, /noRemoteAssets|fenceRemoteAssets|MutationObserver/);
     assert.doesNotMatch(staticRenderTsx, /noRemoteAssets|fenceRemoteAssets/);
     assert.match(openuiTsx, /isWebURL\(event\.params\?\.url\)/);
+  });
+
+  check('streaming stringArgument decodes partial escapes and preserves structural sharing on unrelated parts', () => {
+    assert.equal(programOf('{"ui":"root = Card([h])\\nh = CardHeader(\\"hi\\"'), 'root = Card([h])\nh = CardHeader("hi"');
+    assert.equal(programOf('{"ui":"\\u4e2d\\u6587\\u4e'), '中文');
+    const step1 = fold([
+      { type: 'RUN_STARTED', threadId: 'c', runId: 'r' },
+      { type: 'STEP_STARTED', stepName: 'round:1', metadata: { round: 1 } },
+      { type: 'TEXT_MESSAGE_START', messageId: 'm1', role: 'assistant' },
+      { type: 'TEXT_MESSAGE_CONTENT', messageId: 'm1', delta: 'first' },
+      { type: 'TEXT_MESSAGE_END', messageId: 'm1' },
+      { type: 'TEXT_MESSAGE_START', messageId: 'm2', role: 'assistant' },
+      { type: 'TEXT_MESSAGE_CONTENT', messageId: 'm2', delta: 'a' },
+    ]);
+    const step2 = fold([{ type: 'TEXT_MESSAGE_CONTENT', messageId: 'm2', delta: 'b' }], step1);
+    assert.strictEqual(step2.parts[0], step1.parts[0], 'earlier parts keep referential identity');
+    assert.equal(step2.parts[1].content, 'ab');
   });
 });

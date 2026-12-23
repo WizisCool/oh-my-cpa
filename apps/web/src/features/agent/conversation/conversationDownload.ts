@@ -1,6 +1,6 @@
 import { currentFontStack } from '../../../shared/theme/fontLibrary';
 import { saveBlob } from '../../../shared/utils/download';
-import type { Theme, ThemeMode } from '@openuidev/react-ui';
+import type { OpenUITheme, OpenUIThemeMode } from './openui/theme';
 import { exportFileName } from './export';
 import { conversationHTML } from './conversationHtml';
 import type { SnapshotDocumentOptions } from './conversationHtml';
@@ -92,19 +92,19 @@ const INTERFACE_WIDTH = 760;
  * Draws the snapshot's interfaces into it and returns the stylesheet they need. The renderer and
  * OpenUI's stylesheet are loaded only for a conversation that has an interface to draw.
  */
-async function drawInterfaces(options: SnapshotDocumentOptions, openui: { theme: Theme; mode: ThemeMode }): Promise<string> {
+async function drawInterfaces(options: SnapshotDocumentOptions, openui: { theme: OpenUITheme; mode: OpenUIThemeMode }): Promise<string> {
   const segments = snapshotInterfaces(options.snapshot);
   if (!segments.length) return '';
   const [{ renderInterfaces }, { default: componentsCSS }] = await Promise.all([
     import('./openui/staticRender'),
-    import('@openuidev/react-ui/components.css?inline'),
+    import('./openui/library.css?inline'),
   ]);
   const drawn = await renderInterfaces(segments.map(segment => segment.program), { ...openui, width: INTERFACE_WIDTH });
   segments.forEach((segment, index) => { segment.markup = drawn.markup[index] || undefined; });
   return `${componentsCSS}.interface{${drawn.themeCSS}}`;
 }
 
-export async function downloadConversation(options: SnapshotDocumentOptions, format: 'html' | 'image', prefix: string, openui: { theme: Theme; mode: ThemeMode }): Promise<void> {
+export async function downloadConversation(options: SnapshotDocumentOptions, format: 'html' | 'image', prefix: string, openui: { theme: OpenUITheme; mode: OpenUIThemeMode }): Promise<void> {
   const interfaceCSS = await drawInterfaces(options, openui);
   const html = conversationHTML({ ...options, appearance: { ...options.appearance, fontCSS: snapshotFontCSS(), interfaceCSS } });
   if (format === 'html') {

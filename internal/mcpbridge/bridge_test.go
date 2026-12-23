@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -235,5 +236,76 @@ func TestBridgeRepeatsOnlyOMCRefusalCodes(t *testing.T) {
 	body = `<html>upstream secret-looking page</html>`
 	if _, err = bridge.Catalog(context.Background()); err == nil || err.Error() != "omc_request_refused" {
 		t.Fatalf("foreign body repeated: %v", err)
+	}
+}
+
+func TestBridgeGETOmitsBodyAndSupportsWaitSeconds(t *testing.T) {
+	t.Parallel()
+	var gotWait string
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodGet {
+			if request.Header.Get("Content-Type") != "" {
+				t.Errorf("GET set Content-Type: %q", request.Header.Get("Content-Type"))
+			}
+			if raw, _ := io.ReadAll(request.Body); len(raw) != 0 {
+				t.Errorf("GET sent non-empty body: %q", raw)
+			}
+		}
+		if strings.HasPrefix(request.URL.Path, "/api/v1/capabilities/operations/") {
+			gotWait = request.URL.Query().Get("wait_seconds")
+			_ = json.NewEncoder(writer).Encode(capability.Operation{ID: "0123456789abcdef0123456789abcdef0123456789abcdef", Status: "success"})
+			return
+		}
+		_ = json.NewEncoder(writer).Encode(map[string]any{"capabilities": []any{}})
+	}))
+	defer upstream.Close()
+	bridge, err := New(upstream.URL, "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bridge.Catalog(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	op, err := bridge.WaitOperation(context.Background(), "0123456789abcdef0123456789abcdef0123456789abcdef", 12*time.Second)
+	if err != nil || op.Status != "success" || gotWait != "12" {
+		t.Fatalf("wait op: op=%+v wait=%q err=%v", op, gotWait, err)
+	}
+}
+
+func TestMCPProfilesResourcesAndPrompts(t *testing.T) {
+	t.Parallel()
+	backend := &fixtureBackend{result: capability.Result{Status: "success"}}
+	server, err := NewServer(context.Background(), backend, Options{Version: "v-test", Profile: ProfileReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ct := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(context.Background(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	tools, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// fixtureBackend only registers a destructive tool, so readonly profile exposes 0 tools and omits omc_operation_status.
+	if len(tools.Tools) != 0 {
+		t.Fatalf("readonly profile exposed write tools: %+v", tools.Tools)
+	}
+	doc, err := session.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "omc://docs/credential-fields"})
+	if err != nil || len(doc.Contents) != 1 || !strings.Contains(doc.Contents[0].Text, "excluded_models") {
+		t.Fatalf("credential-fields doc: %+v %v", doc, err)
+	}
+	prompts, err := session.ListPrompts(context.Background(), nil)
+	if err != nil || len(prompts.Prompts) != 5 {
+		t.Fatalf("prompts: %+v %v", prompts, err)
+	}
+	gotPrompt, err := session.GetPrompt(context.Background(), &mcp.GetPromptParams{Name: "diagnose-cost-spike", Arguments: map[string]string{"window": "7d"}})
+	if err != nil || len(gotPrompt.Messages) != 1 || !strings.Contains(gotPrompt.Messages[0].Content.(*mcp.TextContent).Text, "7d") {
+		t.Fatalf("get prompt: %+v %v", gotPrompt, err)
 	}
 }

@@ -200,3 +200,26 @@ func (d *Definition) ResultSchema() map[string]any {
 		"approval_url": map[string]any{"type": "string", "format": "uri"},
 	}}
 }
+
+// MCPResultSchema returns the compact output schema advertised in MCP `tools/list`.
+// Read-only and auto-executed low-risk tools omit OutputSchema to avoid inflating external
+// agent context (server-side ValidateOutput still enforces the full Go output schema);
+// approval-gated tools declare a lean envelope carrying `approval_url` so structured-content
+// clients like Claude Code and Codex always surface the approval link.
+func (d *Definition) MCPResultSchema() any {
+	if d.Risk != "high" {
+		return nil
+	}
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"status"},
+		"properties": map[string]any{
+			"status":       map[string]any{"type": "string"},
+			"data":         map[string]any{"type": "object"},
+			"code":         map[string]any{"type": "string"},
+			"detail":       map[string]any{"type": "string"},
+			"operation_id": map[string]any{"type": "string"},
+			"approval_url": map[string]any{"type": "string", "format": "uri"},
+		},
+	}
+}

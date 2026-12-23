@@ -8,19 +8,18 @@ import {
 import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { Button } from '@/shared/components/ui/button';
-import { ActionBarPrimitive, MessagePartPrimitive, MessagePrimitive, groupPartByType, useAuiState } from '@assistant-ui/react';
+import { ActionBarPrimitive, MessagePartPrimitive, MessagePrimitive, useAuiState } from '@assistant-ui/react';
 import type { MessagePartState } from '@assistant-ui/react';
 import { cn } from '@/shared/lib/utils';
 import { useTimeZone } from '../../shared/utils/TimeZoneProvider';
-import { CheckOutlined, ClockCircleOutlined, CopyOutlined, DatabaseOutlined, EditOutlined, FileTextOutlined, PaperClipOutlined, ReloadOutlined, RightOutlined, StepsOutlined } from '../../shared/components/icons';
-import { ModelMarkdown } from '../../shared/components/workspace/ModelMarkdown';
-import { ReasoningBlock } from '../../shared/components/workspace/ReasoningBlock';
+import { CheckOutlined, ClockCircleOutlined, CopyOutlined, DatabaseOutlined, EditOutlined, FileTextOutlined, PaperClipOutlined, ReloadOutlined } from '../../shared/components/icons';
+import { StreamingMarkdown } from '../../shared/components/workspace/StreamingMarkdown';
 import { StatusLabel } from '../../shared/components/common/StatusLabel';
 import { workspaceStatusTone } from '../../shared/components/workspace/conversationLabels';
 import workspace from '../../shared/components/workspace/Workspace.module.css';
 import { agentSnapshot } from './conversation/conversationSnapshot';
 import { useConversationExport } from '../../shared/components/workspace/useConversationExport';
-import { isOpenUITool, PRESENT_HTML, PRESENT_OPENUI, PROMPT_OPENUI } from './conversation/types';
+import { isOpenUITool, PRESENT_HTML, PROMPT_OPENUI } from './conversation/types';
 import { isProgramText } from './conversation/openui/program';
 import type { Turn } from './conversation/types';
 import { useI18n } from '../../shared/i18n';
@@ -30,11 +29,11 @@ import { failureKey, formatClock, formatDuration, isAwaitingAnswer, statusTone, 
 import { readTurnImages } from './api';
 import type { AgentMessageCustom } from './thread';
 import { formatBytes } from '../../shared/utils/format';
-import { useAgentView } from './tools/AgentViewContext';
+import { LedgerBatchRows, LedgerReasoning, ledgerPath, RunLedger, RunLine } from './RunLedger';
+import { useAgentActions, useAgentCatalog, useLedgerSummary } from './tools/AgentViewContext';
 import { ToolFallback } from './tools/registry';
 import { OpenUIText, OpenUISurface } from './tools/openui';
 import { HTMLSurface } from './tools/html';
-import { LiveElapsed } from '../../shared/components/workspace/LiveElapsed';
 import styles from './AgentPage.module.css';
 import { Tooltip } from '../../shared/components/common/Tooltip';
 
@@ -172,106 +171,19 @@ function SentImageGallery({ images }: { images: readonly string[] }) {
 }
 
 /**
- * Reasoning and capability calls form the answer's chain of thought; the answer stays outside it.
- * An OpenUI call is the answer, so it is drawn where the model made it, as the interface itself
- * and never folded into the working above it.
- *
- * `features/agent/conversation/answerLayout.ts` states the same rule as a plain function for a saved copy of the
- * conversation; the two change together.
+ * A settled turn's facts and actions share the conversation's portable export. Memoised on the
+ * stored turn and fed by contexts that do not carry the run, so it stays still while one streams.
  */
-const GROUP_BY = groupPartByType({
-  reasoning: ['group-chain'],
-  'tool-call': ['group-chain'],
-  [`tool-call:${PRESENT_OPENUI}`]: [],
-  [`tool-call:${PRESENT_HTML}`]: [],
-  [`tool-call:${PROMPT_OPENUI}`]: [],
-});
-
-type GroupPart = { readonly type: `group-${string}`; readonly indices: readonly number[] };
-
-/**
- * A stretch of reasoning and calls, as a timeline: one line that says how much work
- * there was, and under it the steps in the order they happened, joined by a rail.
- *
- * The stretch the run is working in right now is open, as is one where a call needs the operator;
- * a stretch the answer has moved past folds to its summary, so the answer is not pushed down by
- * its own working. The reader's toggle wins either way. A stretch of reasoning alone needs no
- * frame around it.
- */
-function ChainGroup({ group, children }: { group: GroupPart; children: React.ReactNode }) {
-  const { t } = useI18n();
-  const parts = useAuiState(state => state.message.parts) as readonly MessagePartState[];
-  const isRunning = useAuiState(state => state.message.status?.type === 'running');
-  const [chosen, setChosen] = React.useState<boolean>();
-  const bodyID = React.useId();
-  const members = group.indices.map(index => parts[index]).filter(Boolean);
-  const calls = members.filter(part => part.type === 'tool-call');
-  const needsOperator = calls.some(part => part.type === 'tool-call' && ((part.approval && part.approval.approved === undefined) || part.interrupt));
-  // Still the end of a running answer: the next step, if there is one, lands here.
-  const isActive = isRunning && group.indices.at(-1) === parts.length - 1;
-  const isOpen = chosen ?? (isActive || needsOperator);
-  // The steps are drawn from the first time the timeline is open and kept, so they are there to
-  // fold away; a settled answer nobody opens draws none of them.
-  const [hasOpened, setHasOpened] = React.useState(isOpen);
-  React.useEffect(() => {
-    if (isOpen) setHasOpened(true);
-  }, [isOpen]);
-  if (calls.length === 0) return <>{children}</>;
-  const failed = calls.filter(part => part.type === 'tool-call' && part.isError).length;
-  return (
-    <div className={styles['chain']} data-testid="agent-chain" data-active={isActive || undefined} data-aui-quote-selectable="false">
-      <button type="button" className={styles['chain-toggle']} aria-expanded={isOpen} aria-controls={bodyID} onClick={() => setChosen(!isOpen)}>
-        <span className={styles['chain-icon']} aria-hidden="true"><StepsOutlined /></span>
-        {/* The open timeline shows which step is running; folded, the summary has to. */}
-        <span className={isActive && !isOpen ? workspace['live-text'] : undefined}>
-          {t(isActive ? 'agent.chain.working' : 'agent.chain.used', { count: String(calls.length) })}
-        </span>
-        {failed > 0 && <span className={styles['chain-failed']}>{t('agent.chain.failed', { count: String(failed) })}</span>}
-        <RightOutlined className={styles['chain-caret']} aria-hidden="true" />
-      </button>
-      <div id={bodyID} className={styles['fold']} data-open={isOpen || undefined}>
-        <div className={styles['fold-inner']}>
-          <div className={styles['fold-bleed']}>
-            {(isOpen || hasOpened) && <div className={styles['chain-body']}>{children}</div>}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/**
- * That the run is alive and for how long: a spinner alone cannot tell working from stuck.
- *
- * Reasoning and a running call say what they are where they are drawn - the disclosure reads
- * "Thinking", the call's row carries its title - so the strip names a phase only when nothing in
- * the answer does: waiting on the model, or retrying it. One mark and one timer for the whole
- * transcript is what keeps the phases from reading as separate widgets.
- */
-function ActivityStrip() {
-  const { t } = useI18n();
-  const { activity } = useAgentView();
-  if (!activity) return null;
-  const label = activity.retry ? t('agent.activity.retry', { retry: activity.retry })
-    : activity.runningCall || activity.isThinking ? '' : t('agent.activity.waiting');
-  return (
-    <div className={styles['activity']} role="status" aria-live="polite" data-testid="agent-activity">
-      {label && <span className={styles['activity-label']}><span className={workspace['live-text']}>{label}</span></span>}
-      <span className={workspace['metric']}><LiveElapsed startedAtMS={activity.startedAtMS} isRunning /></span>
-    </div>
-  );
-}
-
-/** A settled turn's facts and actions share the conversation's portable export. */
-function TurnFooter({ turn }: { turn: Turn }) {
+const TurnFooter = React.memo(function TurnFooter({ turn }: { turn: Turn }) {
   useTimeZone();
   const { t, lang } = useI18n();
   const { style: tokenStyle } = useTokenDisplayStyle();
   const { isExporting, exportSnapshot } = useConversationExport('agent');
   const duration = turnDuration(turn);
   const clock = formatClock(turn.started_at_ms, lang);
-  const calls = turn.traces.length;
-  const { replaceableTurnID, retryTurn, editTurn } = useAgentView();
+  const { calls, failed } = useLedgerSummary(turn.id);
+  const { replaceableTurnID } = useAgentCatalog();
+  const { retryTurn, editTurn } = useAgentActions();
   // The footer answers two questions a reader asks of a finished answer: did it succeed, and how
   // much did it cost. The clock, the round count and the call count stay reachable on the status
   // line instead of standing beside it as a row of unrelated readouts.
@@ -281,6 +193,7 @@ function TurnFooter({ turn }: { turn: Turn }) {
       clock ? { label: t('agent.foot.started'), value: clock } : null,
       hasRounds ? { label: t('agent.foot.rounds_label'), value: String(turn.rounds) } : null,
       hasRounds ? { label: t('agent.foot.calls_label'), value: String(calls) } : null,
+      failed > 0 ? { label: t('agent.status.error'), value: String(failed) } : null,
     ].filter((row) => row !== null),
   } : null;
   return (
@@ -333,7 +246,7 @@ function TurnFooter({ turn }: { turn: Turn }) {
       </ActionBarPrimitive.Root>
     </div>
   );
-}
+});
 
 /**
  * One thread message, drawn by the role of the message it is bound to rather than the role the
@@ -355,45 +268,41 @@ export function AgentAssistantMessage() {
   const turn = custom.turn;
   const isLive = !!custom.isLive;
   const failure = turn?.code && turn.code !== 'cancelled' ? turn.code : '';
-  // A message that draws an interface or a page takes the page's wide lane; one that only speaks
-  // stays in the reading lane, which is what keeps a paragraph from stretching across a monitor.
-  const hasInterface = useAuiState(state => state.message.parts.some(part => (
-    part.type === 'text'
-      ? isProgramText(part.text)
-      : part.type === 'tool-call' && !part.isError && (isOpenUITool(part.toolName) || part.toolName === PRESENT_HTML)
-  )));
   return (
-    <MessagePrimitive.Root className={workspace['message']} data-role="assistant" data-wide={hasInterface || undefined}>
+    <MessagePrimitive.Root className={workspace['message']} data-role="assistant">
       <div className={workspace['answer']} data-testid={isLive ? 'agent-running' : 'agent-turn'}>
-        <MessagePrimitive.GroupedParts groupBy={GROUP_BY} indicator="never">
+        <MessagePrimitive.GroupedParts groupBy={ledgerPath} indicator="never">
           {({ part, children }) => {
+            if ('indices' in part) {
+              return part.type === 'group-ledger'
+                ? <RunLedger group={part}>{children}</RunLedger>
+                : <LedgerBatchRows group={part}>{children}</LedgerBatchRows>;
+            }
             switch (part.type) {
-              case 'group-chain':
-                return <ChainGroup group={part as GroupPart}>{children}</ChainGroup>;
               case 'text':
                 return isProgramText(part.text) ? (
-                  <OpenUISurface tool="text">
+                  <OpenUISurface tool="text" isStreaming={part.status.type === 'running'}>
                     <OpenUIText program={part.text} isStreaming={part.status.type === 'running'} />
                   </OpenUISurface>
                 ) : (
                   <div className={styles['prose']} data-aui-quote-selectable>
-                    <ModelMarkdown content={part.text} isStreaming={part.status.type === 'running'} externalImageLabel={t('conversation.external_image')} />
+                    <StreamingMarkdown content={part.text} isStreaming={part.status.type === 'running'} externalImageLabel={t('conversation.external_image')} />
                   </div>
                 );
               case 'reasoning':
-                return <div className={styles['prose']}><ReasoningBlock text={part.text} isThinking={part.status.type === 'running'} /></div>;
+                return <LedgerReasoning text={part.text} isThinking={part.status.type === 'running'} />;
               case 'tool-call': {
                 // A page is the answer itself: drawn where the model wrote it, and a call the
                 // console refused stays a call row, which is where its code and detail are read.
                 if (part.toolName === PRESENT_HTML && !part.isError) {
-                  return <HTMLSurface argumentsText={part.argsText} isStreaming={part.status.type === 'running'} />;
+                  return <HTMLSurface key={part.toolCallId} argumentsText={part.argsText} isStreaming={part.status.type === 'running'} />;
                 }
                 // A refused program is a call row, which is where its code and detail are read.
                 if (isOpenUITool(part.toolName) && !part.isError && part.toolUI) {
                   const answer = formAnswer(part);
                   return (
                     <>
-                      <OpenUISurface tool={part.toolName}>{part.toolUI}</OpenUISurface>
+                      <OpenUISurface key={part.toolCallId} tool={part.toolName} isStreaming={part.status.type === 'running'}>{part.toolUI}</OpenUISurface>
                       {!!answer && (
                         <div className={cn(workspace['message'], workspace['is-answer'])} data-testid="agent-form-answer">
                           <div className={cn(workspace['user-bubble'], workspace['user-text'])} data-aui-quote-selectable>{answer}</div>
@@ -420,7 +329,7 @@ export function AgentAssistantMessage() {
             </div>
           </MessagePrimitive.Error>
         )}
-        {isLive ? <ActivityStrip /> : turn && <TurnFooter turn={turn} />}
+        {isLive ? <RunLine /> : turn && <TurnFooter turn={turn} />}
       </div>
     </MessagePrimitive.Root>
   );

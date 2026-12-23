@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/capability"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/config"
@@ -971,5 +972,82 @@ func TestAgentLanguagesMatchConsoleLanguages(t *testing.T) {
 		if strings.TrimSpace(name) == "" {
 			t.Fatalf("agent LANGUAGES[%q] is empty", id)
 		}
+	}
+}
+
+func TestParallelReadExecutionRunsConcurrentlyAndPreservesOrder(t *testing.T) {
+	t.Parallel()
+	runtime := newTestRuntime(t)
+	for _, name := range []string{"read_a", "read_b", "read_c", "read_d"} {
+		capName := name
+		if err := capability.Register(runtime.Executor.Registry, capability.Metadata{
+			Name: capName, Description: "Parallel read " + capName, Version: 1,
+			Permission: "read", Risk: "low", Adapters: []string{"agent"},
+		}, nil, func(_ context.Context, _ struct{}, _, _ string) (map[string]string, error) {
+			time.Sleep(60 * time.Millisecond)
+			return map[string]string{"tool": capName}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rounds := 0
+	runtime.Client = func(context.Context, string) (ModelClient, error) {
+		return modelFunc(func(_ context.Context, _ string, _ []gateway.AgentMessage, _ []gateway.AgentTool, _ func(gateway.Event) error) (gateway.AgentReply, error) {
+			rounds++
+			if rounds == 1 {
+				return gateway.AgentReply{Calls: []gateway.ToolCall{
+					{ID: "c1", Type: "function", Function: gateway.ToolFunction{Name: "read_a", Arguments: `{}`}},
+					{ID: "c2", Type: "function", Function: gateway.ToolFunction{Name: "read_b", Arguments: `{}`}},
+					{ID: "c3", Type: "function", Function: gateway.ToolFunction{Name: "read_c", Arguments: `{}`}},
+					{ID: "c4", Type: "function", Function: gateway.ToolFunction{Name: "read_d", Arguments: `{}`}},
+				}}, nil
+			}
+			return gateway.AgentReply{Content: "all four read"}, nil
+		}), nil
+	}
+	start := time.Now()
+	if err := runtime.Run(context.Background(), Input{Message: "parallel", Model: "fixture", Fingerprint: "key"}, func(Event) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(start)
+	// 4 × 60ms serial would be >= 240ms; parallel should finish in ~70-160ms.
+	if elapsed > 200*time.Millisecond {
+		t.Fatalf("4 read calls took %v, expected parallel execution under 200ms", elapsed)
+	}
+	conv, err := runtime.Current(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := conv.Turns[0]
+	if len(turn.Traces) != 4 || turn.Traces[0].ID != "c1" || turn.Traces[1].ID != "c2" || turn.Traces[2].ID != "c3" || turn.Traces[3].ID != "c4" {
+		t.Fatalf("traces lost deterministic order: %+v", turn.Traces)
+	}
+	for _, tr := range turn.Traces {
+		if tr.Round != 1 {
+			t.Fatalf("trace %s missing Round=1: %+v", tr.ID, tr)
+		}
+	}
+}
+
+func TestRuntimeForwardsLiveToolCallDeltasBeforeExecution(t *testing.T) {
+	t.Parallel()
+	runtime := newTestRuntime(t)
+	var seen []string
+	runtime.Client = func(context.Context, string) (ModelClient, error) {
+		return modelFunc(func(_ context.Context, _ string, _ []gateway.AgentMessage, _ []gateway.AgentTool, emit func(gateway.Event) error) (gateway.AgentReply, error) {
+			_ = emit(gateway.Event{Type: "tool_call_start", ToolCallID: "p1", ToolCallName: PRESENT_OPENUI})
+			_ = emit(gateway.Event{Type: "tool_call_delta", ToolCallID: "p1", ToolCallName: PRESENT_OPENUI, Content: `{"ui":"root = Card([t])"}`})
+			return gateway.AgentReply{Calls: []gateway.ToolCall{openUICall("p1", PRESENT_OPENUI, "root = Card([t])")}}, nil
+		}), nil
+	}
+	if err := runtime.Run(context.Background(), Input{Message: "show card", Model: "fixture", Fingerprint: "key", DisplayTools: openUIConsole}, func(e Event) error {
+		seen = append(seen, e.Type)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(seen, ",")
+	if !strings.Contains(joined, "tool_call_start,tool_call_delta,tool_call,tool_result") {
+		t.Fatalf("expected live streaming sequence, got: %s", joined)
 	}
 }

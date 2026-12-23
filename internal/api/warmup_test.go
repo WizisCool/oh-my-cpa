@@ -2090,8 +2090,8 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 
 		principal := capability.Principal{ID: handler.auth.CapabilityIdentity(), Adapter: "agent", IsAdmin: true}
 		// 1. Omitted account succeeds BOTH preview and approved execution, keeping stored Account.
-		omitAccountBody := `{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`
-		previewRes, err := handler.agent.executor.Invoke(ctx, principal, "quota_warmup_task_save", json.RawMessage(omitAccountBody), "")
+		omitAccountBody := `{"action":"warmup_save","warmup_task":{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"","model":"","trigger":{"kind":"window","window":"copilot_premium"}}}`
+		previewRes, err := handler.agent.executor.Invoke(ctx, principal, "quota_mutate", json.RawMessage(omitAccountBody), "")
 		if err != nil || previewRes.Status != "pending" || previewRes.OperationID == "" {
 			t.Fatalf("expected omitted-account pure disable preview to succeed, res=%+v err=%v", previewRes, err)
 		}
@@ -2118,8 +2118,8 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, accountOnlyTask, now.UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
-		accountOnlyBody := `{"id":"legacy-copilot-account-only","name":"","enabled":false,"provider":"copilot","auth_index":"","account":"copilot-live.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`
-		acctPreview, err := handler.agent.executor.Invoke(ctx, principal, "quota_warmup_task_save", json.RawMessage(accountOnlyBody), "")
+		accountOnlyBody := `{"action":"warmup_save","warmup_task":{"id":"legacy-copilot-account-only","name":"","enabled":false,"provider":"copilot","auth_index":"","account":"copilot-live.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}}`
+		acctPreview, err := handler.agent.executor.Invoke(ctx, principal, "quota_mutate", json.RawMessage(accountOnlyBody), "")
 		if err != nil || acctPreview.Status != "pending" || acctPreview.OperationID == "" {
 			t.Fatalf("expected account-only pure disable preview to succeed, res=%+v err=%v", acctPreview, err)
 		}
@@ -2136,8 +2136,8 @@ func TestWarmupQuotaRefusesMetaWithoutAuditAndSkipsCopilotDownload(t *testing.T)
 		if err := handler.repo.WriteWarmupTask(ctx, warmupInstanceID, legacyTask, now.UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
-		tamperBody := `{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"copilot-live.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}`
-		tamperRes, err := handler.agent.executor.Invoke(ctx, principal, "quota_warmup_task_save", json.RawMessage(tamperBody), "")
+		tamperBody := `{"action":"warmup_save","warmup_task":{"id":"legacy-copilot-premium","name":"","enabled":false,"provider":"copilot","auth_index":"exact-copilot","account":"copilot-live.json","model":"","trigger":{"kind":"window","window":"copilot_premium"}}}`
+		tamperRes, err := handler.agent.executor.Invoke(ctx, principal, "quota_mutate", json.RawMessage(tamperBody), "")
 		if err != nil || tamperRes.Status != "error" || tamperRes.Code != "invalid_parameters" || tamperRes.Detail != "invalid_window" {
 			t.Fatalf("expected tampered account disable preview rejection, res=%+v err=%v", tamperRes, err)
 		}

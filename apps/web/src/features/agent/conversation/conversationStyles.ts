@@ -1,4 +1,5 @@
 import { RADIUS } from '../../../shared/theme/radius';
+import { TEXT } from '../../../shared/theme/typography';
 
 /**
  * The two typefaces a snapshot is drawn in when the exporting page does not lend its own: the
@@ -15,7 +16,19 @@ export const SNAPSHOT_CSS = `
   --radius-md: ${RADIUS.md}px;
   --radius-lg: ${RADIUS.lg}px;
   --radius-xl: ${RADIUS.xl}px;
+  --text-caption: ${TEXT.caption}px;
+  --text-body: ${TEXT.body}px;
+  --text-title: ${TEXT.title}px;
+  --text-heading: ${TEXT.heading}px;
+  --text-figure: ${TEXT.figure}px;
+  --text-display: ${TEXT.display}px;
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.65;
   --shadow-edge: 0 0 0 1px color-mix(in srgb, var(--fg) 8%, transparent), 0 1px 2px rgb(0 0 0 / 0.1), 0 2px 6px -2px rgb(0 0 0 / 0.12);
+  --shadow-control: 0 0 0 1px color-mix(in srgb, var(--fg) 10%, transparent), 0 1px 2px rgb(0 0 0 / 0.08);
+  --shadow-well: inset 0 0 0 1px color-mix(in srgb, var(--fg) 11%, transparent);
+  --shadow-float: 0 0 0 1px color-mix(in srgb, var(--fg) 10%, transparent), 0 6px 18px -4px rgb(0 0 0 / 0.18);
   --thread-field: color-mix(in srgb, var(--fg) 5%, transparent);
   --thread-hairline: color-mix(in srgb, var(--fg) 12%, transparent);
 }

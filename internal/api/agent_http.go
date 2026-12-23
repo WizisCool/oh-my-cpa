@@ -22,11 +22,7 @@ import (
 // mcpPrincipal is the authority of a caller holding the management key: every capability
 // declared for the mcp adapter, and never approval.
 func (h *Handler) mcpPrincipal() capability.Principal {
-	principal := capability.Principal{ID: h.auth.CapabilityIdentity(), Adapter: "mcp", Allowed: map[string]bool{}}
-	for _, definition := range h.agent.executor.Registry.List(capability.Principal{Adapter: "mcp", IsAdmin: true}) {
-		principal.Allowed[definition.Name] = true
-	}
-	return principal
+	return capability.Principal{ID: h.auth.CapabilityIdentity(), Adapter: "mcp", Allowed: h.agent.mcpAllowed}
 }
 func (h *Handler) capabilityPrincipal(request *http.Request) (capability.Principal, bool) {
 	if authorization := request.Header.Get("Authorization"); authorization != "" {
@@ -227,12 +223,13 @@ func (h *Handler) invokeCapability(writer http.ResponseWriter, request *http.Req
 }
 
 // @Summary Get capability operation status
-// @Description Retrieve the current status of a pending or completed capability operation.
+// @Description Retrieve the current status of a pending or completed capability operation. Pass wait_seconds (0-30) to long-poll until a pending operation resolves.
 // @Tags Capabilities
 // @Produce json
 // @Security CookieAuth
 // @Security BearerAuth
 // @Param id path string true "Operation ID"
+// @Param wait_seconds query integer false "Seconds to wait for a pending operation to settle (0-30)"
 // @Success 200 {object} capability.Operation
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 404 {object} ErrorResponseDTO
@@ -248,7 +245,32 @@ func (h *Handler) getCapabilityOperation(writer http.ResponseWriter, request *ht
 		writePlaygroundError(writer, 401, "authentication_required")
 		return
 	}
-	operation, err := h.agent.executor.Get(request.Context(), principal, chi.URLParam(request, "id"))
+	var wait time.Duration
+	if rawWait := strings.TrimSpace(request.URL.Query().Get("wait_seconds")); rawWait != "" {
+		secs, err := strconv.Atoi(rawWait)
+		if err != nil || secs < 0 {
+			writePlaygroundError(writer, 400, "invalid_parameters")
+			return
+		}
+		if secs > 30 {
+			secs = 30
+		}
+		wait = time.Duration(secs) * time.Second
+	}
+	id := chi.URLParam(request, "id")
+	var (
+		operation capability.Operation
+		err       error
+	)
+	if wait > 0 {
+		// Long-poll waits up to 30s can exceed http.Server.WriteTimeout (30s) when settling near the limit.
+		if rc := http.NewResponseController(writer); rc != nil {
+			_ = rc.SetWriteDeadline(time.Now().Add(wait + 15*time.Second))
+		}
+		operation, err = h.agent.executor.Wait(request.Context(), principal, id, wait)
+	} else {
+		operation, err = h.agent.executor.Get(request.Context(), principal, id)
+	}
 	if err != nil {
 		writePlaygroundError(writer, 404, "operation_not_found")
 		return
@@ -563,6 +585,7 @@ func translateAgentEvent(translator *agui.Translator, model string, event agent.
 	case "started":
 		return translator.Started(event.ConversationID, map[string]any{"turn_id": event.TurnID})
 	case "retry":
+		translator.ResetStreamedToolCalls()
 		turn := event.Conversation.Turns[len(event.Conversation.Turns)-1]
 		return translator.Custom("omc.upstream_retry", map[string]any{"retry": event.Attempt, "failure": event.Failure, "parts": turn.Parts})
 	case "round":
@@ -571,10 +594,21 @@ func translateAgentEvent(translator *agui.Translator, model string, event agent.
 		return translator.Reasoning(event.Round, event.Content)
 	case "text":
 		return translator.Text(event.Round, event.Content)
+	case "tool_call_start":
+		return translator.ToolCallStart(event.ToolCallID, event.ToolCallName, map[string]any{"round": event.Round})
+	case "tool_call_delta":
+		return translator.ToolCallArgs(event.ToolCallID, event.Content)
 	case "tool_call":
-		return translator.ToolCall(event.Trace.ID, event.Trace.Name, event.Trace.Arguments, map[string]any{"started_at_ms": event.Trace.StartedMS})
+		meta := map[string]any{"started_at_ms": event.Trace.StartedMS}
+		if event.Trace.Round > 0 {
+			meta["round"] = event.Trace.Round
+		}
+		return translator.ToolCall(event.Trace.ID, event.Trace.Name, event.Trace.Arguments, meta)
 	case "tool_result":
 		metadata := map[string]any{}
+		if event.Trace.Round > 0 {
+			metadata["round"] = event.Trace.Round
+		}
 		if event.Trace.StartedMS > 0 {
 			metadata["started_at_ms"] = event.Trace.StartedMS
 		}

@@ -86,6 +86,33 @@ export async function readDataRows(dataRef: string): Promise<CapabilityReceipt> 
   return (await requestResponse('/agent/data-rows', { method: 'POST', body: JSON.stringify({ data_ref: dataRef }) })).json();
 }
 
+export interface MCPProfileSummary {
+  name: string;
+  tool_count: number;
+  /** Size of the profile's tool definitions as JSON, which is what a client puts in its context. */
+  approx_schema_bytes: number;
+  read_only: boolean;
+}
+
+/** What the console's MCP endpoint offers and what it last did. */
+export interface MCPOverview {
+  http_endpoint: string;
+  base_url: string;
+  auth_scheme: string;
+  profiles: MCPProfileSummary[];
+  resource_count: number;
+  resource_templates: number;
+  prompt_count: number;
+  pending_approvals: number;
+  last_mcp_activity_at_ms?: number;
+  last_mcp_action?: string;
+  is_demo_mode: boolean;
+}
+
+export async function getMCPOverview(signal?: AbortSignal): Promise<MCPOverview> {
+  return (await requestResponse('/agent/mcp', { signal })).json();
+}
+
 export async function getCapabilities(signal?: AbortSignal): Promise<Capability[]> {
   const body = await (await requestResponse('/capabilities', { signal })).json() as { capabilities?: Capability[] };
   return body.capabilities ?? [];

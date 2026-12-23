@@ -47,6 +47,28 @@ export interface AgentMessageCustom {
   [key: string]: unknown;
 }
 
+const MERGED = new WeakMap<Trace, { earlier: Trace; merged: Trace }>();
+
+/**
+ * A call the run reported again, over the one the stored turn already holds. The merge is kept per
+ * live trace, so a call that did not change is the same object on every frame.
+ */
+export function mergeTrace(earlier: Trace | undefined, live: Trace | undefined): Trace | undefined {
+  if (!earlier || !live) return live ?? earlier;
+  const cached = MERGED.get(live);
+  if (cached?.earlier === earlier) return cached.merged;
+  const merged = {
+    ...earlier,
+    ...live,
+    name: live.name || earlier.name,
+    arguments: live.arguments || earlier.arguments,
+    round: live.round ?? earlier.round,
+    started_at_ms: live.started_at_ms ?? earlier.started_at_ms,
+  };
+  MERGED.set(live, { earlier, merged });
+  return merged;
+}
+
 /**
  * A stored turn with the live run's output folded in. A resumed run reports the call it stopped on
  * again with its outcome; that call is already a step of the stored turn, so its result updates the
@@ -59,10 +81,7 @@ export function mergeLiveTurn(turn: Turn | undefined, frame: RunFrame): { parts:
   const traces = new Map<string, Trace>();
   for (const trace of turn?.traces ?? []) traces.set(trace.id, trace);
   for (const trace of frame.traces) {
-    const earlier = traces.get(trace.id);
-    traces.set(trace.id, earlier
-      ? { ...earlier, ...trace, name: trace.name || earlier.name, arguments: trace.arguments || earlier.arguments, started_at_ms: trace.started_at_ms ?? earlier.started_at_ms }
-      : trace);
+    traces.set(trace.id, mergeTrace(traces.get(trace.id), trace) as Trace);
   }
   return { parts, traces: [...traces.values()] };
 }
@@ -77,6 +96,12 @@ function parseArguments(text: string | undefined): Record<string, unknown> {
   }
 }
 
+/** What a call's part carries for the ledger beside the framework's own fields. */
+export interface CallArtifact {
+  /** The model round that made the call; calls of one round are drawn as one batch. */
+  round?: number;
+}
+
 const FAILED_STATUSES = new Set(['error', 'rejected', 'expired']);
 
 /**
@@ -87,8 +112,21 @@ const FAILED_STATUSES = new Set(['error', 'rejected', 'expired']);
  * An OpenUI call is shaped the way the official renderers read it: `args.ui` is the program as far
  * as it has streamed, and a settled call's result is the tool's own data - `{displayed: true}`, or
  * the submitted form, whose state the renderer restores on a reload.
+ *
+ * Built once per trace object. The reducer replaces only the trace an event names, so every other
+ * call keeps its part - and the framework, which compares parts by identity, leaves its row alone.
  */
 export function toolCallPart(trace: Trace, isOpen: boolean): ToolCallPart {
+  const cache = isOpen ? OPEN_CALL_PARTS : CALL_PARTS;
+  let part = cache.get(trace);
+  if (!part) cache.set(trace, part = buildToolCallPart(trace, isOpen));
+  return part;
+}
+
+const CALL_PARTS = new WeakMap<Trace, ToolCallPart>();
+const OPEN_CALL_PARTS = new WeakMap<Trace, ToolCallPart>();
+
+function buildToolCallPart(trace: Trace, isOpen: boolean): ToolCallPart {
   const isRunning = trace.result.status === 'running';
   const isPending = trace.result.status === 'pending' && !!trace.result.operation_id;
   // Both asking tools wait on the operator and neither asks permission: a question is answered in
@@ -102,6 +140,7 @@ export function toolCallPart(trace: Trace, isOpen: boolean): ToolCallPart {
     type: 'tool-call',
     toolCallId: trace.id,
     toolName: trace.name,
+    ...(trace.round !== undefined ? { artifact: { round: trace.round } satisfies CallArtifact } : {}),
     argsText: trace.arguments ?? '',
     args: (isOpenUI ? { ui: programOf(trace.arguments) } : isPage ? { html: htmlOf(trace.arguments) } : parseArguments(trace.arguments)) as ToolCallPart['args'],
     // A call waiting on the operator has no result yet: it stays `requires-action` until decided.
@@ -121,15 +160,24 @@ export function assistantContent(parts: TurnPart[], traces: Trace[], isOpen: boo
       const trace = part.trace_id ? byID.get(part.trace_id) : undefined;
       return trace ? [toolCallPart(trace, isOpen)] : [];
     }
-    if (!part.content) return [];
-    if (part.type === 'thought') return [{ type: 'reasoning', text: part.content }];
-    // A provider that reasons inline in `<think>` tags has that part shown as reasoning.
-    const inline = extractThinking(part.content);
-    return [
-      ...(inline.thought ? [{ type: 'reasoning' as const, text: inline.thought }] : []),
-      ...(inline.reply ? [{ type: 'text' as const, text: inline.reply }] : []),
-    ];
+    let written = TEXT_PARTS.get(part);
+    if (!written) TEXT_PARTS.set(part, written = writtenParts(part));
+    return written;
   });
+}
+
+/** Reasoning and text, built once per part object: only the part still being written is rebuilt. */
+const TEXT_PARTS = new WeakMap<TurnPart, MessagePart[]>();
+
+function writtenParts(part: TurnPart): MessagePart[] {
+  if (!part.content) return [];
+  if (part.type === 'thought') return [{ type: 'reasoning', text: part.content }];
+  // A provider that reasons inline in `<think>` tags has that part shown as reasoning.
+  const inline = extractThinking(part.content);
+  return [
+    ...(inline.thought ? [{ type: 'reasoning' as const, text: inline.thought }] : []),
+    ...(inline.reply ? [{ type: 'text' as const, text: inline.reply }] : []),
+  ];
 }
 
 /** How a stored turn ended, in the framework's terms; a stopped run is incomplete, not failed. */

@@ -419,9 +419,10 @@
      gutter, and a measure the content fills before it centres in the panel. The measure is the
      width a row of tiles, a table row or a band of figures can run before the eye loses the line
      from its first column to its last; past it a wider window adds air on both sides, never
-     longer rows. Two pages read another measure on the same axis (`.terminal-page.is-form`,
+     longer rows. Other pages read another measure on the same axis (`.terminal-page.is-form`,
      `.is-wide`): a page of one-line preferences takes the form measure, so a label and its
-     control stay within one glance, and the request list, whose dozen columns each hold a whole
+     control stay within one glance, a conversation stands on the same measure (`.lane` in
+     `Workspace.module.css`), and the request list, whose dozen columns each hold a whole
      value, takes the wide one. The measures grow with the large optical tier in the type scale's
      own proportion, so a row holds the same number of characters on every screen. */
   --page-gutter: 32px;
@@ -2764,26 +2765,25 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 52px;
-  padding: 0 24px;
-  border-bottom: 1px solid var(--border-soft);
+  min-height: 64px;
+  padding: 0 var(--page-gutter);
+  border-bottom: 1px solid var(--border);
 }
 .thread-placeholder-head-actions {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-/* A conversation's first load, at the thread's reading column. Global because a lazy route draws it
-   before the workspace's own stylesheet has loaded. */
+/* A conversation's first load, on the workspace's lane. Global because a lazy route draws it before
+   the workspace's own stylesheet has loaded. */
 .thread-placeholder {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  width: 100%;
-  max-width: calc(var(--workspace-column, 760px) + 48px);
+  width: min(var(--page-form-max), 100% - var(--page-gutter) * 2);
   margin: 0 auto;
-  padding: 28px 24px 20px;
+  padding-block: 24px 16px;
   box-sizing: border-box;
 }
 .thread-placeholder-column { flex: 1 1 auto; display: flex; flex-direction: column; gap: 24px; overflow: hidden; }
@@ -3173,8 +3173,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   .placeholder-standing .placeholder-standing-bar,
   .placeholder-standing > .placeholder-standing-end { display: none; }
   .placeholder-rhythm-cell:nth-child(n+85) { display: none; }
-  .thread-placeholder-head { padding: 0 16px; }
-  .thread-placeholder { padding: 18px 16px 14px; }
+  .thread-placeholder { padding-block: 16px 12px; }
 }
 
 /* The shell's own placeholder, sharing `AppLayout`'s canvas rail and inset rounded panel so

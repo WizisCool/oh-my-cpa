@@ -2,7 +2,9 @@ import React from 'react';
 import { cn } from '@/shared/lib/utils';
 import { useI18n } from '../../i18n';
 import { BulbOutlined, RightOutlined } from '../icons';
-import { ModelMarkdown } from './ModelMarkdown';
+import { Fold } from '../common/Fold';
+import { StreamingMarkdown } from './StreamingMarkdown';
+import { formatDuration } from './conversationLabels';
 import styles from './Workspace.module.css';
 
 export interface ReasoningBlockProps {
@@ -11,6 +13,13 @@ export interface ReasoningBlockProps {
   isThinking: boolean;
   /** False when the caller already names the live phase in a separate status row. */
   shouldShowThinkingLabel?: boolean;
+  /**
+   * `block` sits in an answer above its text; `row` is one step on a run ledger's rail, a full-width
+   * row whose caret closes the line.
+   */
+  variant?: 'block' | 'row';
+  /** How long the model reasoned, once it has finished; the settled label names it. */
+  durationMS?: number;
 }
 
 /**
@@ -19,14 +28,20 @@ export interface ReasoningBlockProps {
  * It opens while reasoning streams, because reading it live is the reason to show it at all, and
  * it starts closed for an answer that has already finished. The initial state is read once, at
  * mount; a live block folds when reasoning finishes, and a settled block stays under the reader's
- * control. The text has no frame: it is the model's own writing, set on the
- * page in a quieter ink.
+ * control. The text has no frame: it is the model's own writing, set on the page in a quieter ink.
+ *
+ * Folding is a transition, never a cut: the body keeps the height it had while live and folds from
+ * it (`Fold`), so the answer below rises with the fold rather than jumping by the reasoning's
+ * height while the reader may be mid-line.
  */
-export const ReasoningBlock = React.memo(function ReasoningBlock({ text, isThinking, shouldShowThinkingLabel = true }: ReasoningBlockProps) {
+export const ReasoningBlock = React.memo(function ReasoningBlock({ text, isThinking, shouldShowThinkingLabel = true, variant = 'block', durationMS }: ReasoningBlockProps) {
   const { t } = useI18n();
   const [isOpen, setIsOpen] = React.useState(isThinking);
+  // The live window is shorter than a settled one; a block folding at the end of reasoning keeps
+  // the live height until it has folded, so it never grows on its way closed.
+  const [isHoldingLiveHeight, setIsHoldingLiveHeight] = React.useState(false);
   const contentID = React.useId();
-  const bodyRef = React.useRef<HTMLDivElement | null>(null);
+  const [body, setBody] = React.useState<HTMLDivElement | null>(null);
   const contentRef = React.useRef<HTMLDivElement | null>(null);
   const isFollowingRef = React.useRef(true);
   const [scrollState, setScrollState] = React.useState({ isFollowing: true, hasHiddenHistory: false });
@@ -34,14 +49,15 @@ export const ReasoningBlock = React.memo(function ReasoningBlock({ text, isThink
   const wasThinkingRef = React.useRef(isThinking);
 
   // Live reasoning is a rolling read: it stays pinned to its newest output until the reader scrolls
-  // up, and a stream that finishes folds the block back so the answer reads first. The initial
-  // state is read once, at mount; a block an operator opens after the fact stays open.
+  // up, and a stream that finishes folds the block back so the answer reads first.
   React.useEffect(() => {
-    if (wasThinkingRef.current && !isThinking) setIsOpen(false);
+    if (wasThinkingRef.current && !isThinking) {
+      setIsHoldingLiveHeight(true);
+      setIsOpen(false);
+    }
     wasThinkingRef.current = isThinking;
   }, [isThinking]);
   React.useLayoutEffect(() => {
-    const body = bodyRef.current;
     const content = contentRef.current;
     if (!isOpen || !isThinking || !body || !content) return;
     let lastScrollTop = body.scrollTop;
@@ -69,9 +85,16 @@ export const ReasoningBlock = React.memo(function ReasoningBlock({ text, isThink
       observer.disconnect();
       body.removeEventListener('scroll', followContent);
     };
-  }, [hasText, isOpen, isThinking]);
+  }, [body, hasText, isOpen, isThinking]);
+
+  const isLiveLabel = isThinking && shouldShowThinkingLabel;
+  const label = isLiveLabel
+    ? t('conversation.thinking')
+    : durationMS !== undefined && !isThinking
+      ? t('conversation.thought_for', { duration: formatDuration(durationMS) })
+      : t('conversation.thought_process');
   return (
-    <div className={cn(styles['reasoning'], isThinking && styles['is-thinking'])}>
+    <div className={cn(styles['reasoning'], isThinking && styles['is-thinking'])} data-variant={variant}>
       <button
         type="button"
         className={styles['reasoning-toggle']}
@@ -80,27 +103,28 @@ export const ReasoningBlock = React.memo(function ReasoningBlock({ text, isThink
         aria-controls={contentID}
         onClick={() => {
           if (!isOpen && isThinking) isFollowingRef.current = true;
+          setIsHoldingLiveHeight(false);
           setIsOpen(value => !value);
         }}
       >
         <span className={styles['reasoning-mark']} data-step-mark aria-hidden="true"><BulbOutlined /></span>
-        <span className={isThinking && shouldShowThinkingLabel ? styles['live-text'] : undefined}>{t(isThinking && shouldShowThinkingLabel ? 'conversation.thinking' : 'conversation.thought_process')}</span>
+        <span className={cn(styles['reasoning-label'], isLiveLabel && styles['live-text'])}>{label}</span>
         <RightOutlined className={styles['reasoning-caret']} aria-hidden="true" />
       </button>
-      {isOpen && text ? (
+      <Fold isOpen={isOpen && hasText} id={contentID}>
         <div
-          id={contentID}
-          ref={bodyRef}
+          ref={setBody}
           className={styles['reasoning-body']}
           data-reasoning-body
+          data-live-height={isThinking || isHoldingLiveHeight || undefined}
           data-following={scrollState.isFollowing || undefined}
           data-hidden-history={scrollState.hasHiddenHistory || undefined}
         >
           <div ref={contentRef} className={styles['reasoning-content']}>
-            <ModelMarkdown content={text} isStreaming={isThinking} externalImageLabel={t('conversation.external_image')} className={styles['reasoning-text']} />
+            <StreamingMarkdown content={text ?? ''} isStreaming={isThinking} externalImageLabel={t('conversation.external_image')} className={styles['reasoning-text']} />
           </div>
         </div>
-      ) : null}
+      </Fold>
     </div>
   );
 });

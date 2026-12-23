@@ -23,6 +23,7 @@ export interface Trace {
   /** The model's own argument text, kept so the operator can audit what was requested. */
   arguments?: string;
   result: CapabilityReceipt;
+  round?: number;
   started_at_ms?: number;
   ended_at_ms?: number;
 }

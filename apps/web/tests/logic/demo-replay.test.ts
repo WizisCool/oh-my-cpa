@@ -85,7 +85,7 @@ test('a generated interface arrives as a draft before it settles', async () => {
   assert.ok(drafts.length > 10, 'the program is written over many frames');
   // The program is readable from the argument stream, which is what draws it while it is written.
   assert.ok(drafts.some(draft => /^root = Card\(/.test(programOf(draft))), 'a program is drawn before its call ends');
-  assert.match(programOf(frame.traces.find(trace => trace.name === 'present_openui')?.arguments), /^root = Card\([\s\S]*OverviewCardBlock/);
+  assert.match(programOf(frame.traces.find(trace => trace.name === 'present_openui')?.arguments), /^root = Card\([\s\S]*KpiGrid/);
 });
 
 test('a message with no recording is refused before it is accepted', async () => {

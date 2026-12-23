@@ -196,3 +196,22 @@ func TestDecodeTakesImagesBesideTheMessage(t *testing.T) {
 		t.Fatalf("empty parts: %+v %v", input, err)
 	}
 }
+
+func TestTranslatorStreamsToolCallArgsWithoutDuplicateBurst(t *testing.T) {
+	t.Parallel()
+	translator, events := record(t)
+	_ = translator.Started("thread", nil)
+	_ = translator.Step(1)
+	_ = translator.ToolCallStart("call_1", "present_openui", map[string]any{"round": 1})
+	_ = translator.ToolCallArgs("call_1", `{"ui":"root = `)
+	_ = translator.ToolCallArgs("call_1", `Card([t])"}`)
+	// Finalizing an already-streamed call must emit only TOOL_CALL_END without duplicating START or ARGS.
+	_ = translator.ToolCall("call_1", "present_openui", `{"ui":"root = Card([t])"}`, map[string]any{"round": 1})
+	_ = translator.ToolResult("call_1", `{"status":"success"}`, map[string]any{"round": 1})
+	_ = translator.Finished(nil, nil)
+
+	want := "RUN_STARTED,STEP_STARTED,TOOL_CALL_START,TOOL_CALL_ARGS,TOOL_CALL_ARGS,TOOL_CALL_END,TOOL_CALL_RESULT,STEP_FINISHED,RUN_FINISHED"
+	if got := types(*events); got != want {
+		t.Fatalf("events\n got %s\nwant %s", got, want)
+	}
+}
