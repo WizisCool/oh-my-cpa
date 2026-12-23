@@ -114,6 +114,8 @@ export default {
   'common.record_next': 'Next',
   'common.record_position': '{n} of {total}',
   'command.title': 'Search and commands',
+  'command.sidebar_search': 'Quick search',
+  'command.open_palette': 'Open in command palette',
   'command.placeholder': 'Search pages, models, settings, credentials and connections',
   'command.pages': 'Pages',
   'command.models': 'Models',

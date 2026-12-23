@@ -59,7 +59,6 @@ import {
   SIDER_COLLAPSED_WIDTH,
   SIDER_WIDTH,
   SIDER_WIDTH_PREFERENCE,
-  UNCAPTIONED_NAV_GROUP,
   type NavEntry,
   type NavGroup,
 } from '../../types/sidebarNav';
@@ -345,6 +344,8 @@ export const AppLayout: React.FC = () => {
   const siderWidthPreference = usePreference<number>(SIDER_WIDTH_PREFERENCE, SIDER_WIDTH.default, parseSiderWidth);
   const siderRef = React.useRef<HTMLElement>(null);
   const [searchSlot, setSearchSlot] = React.useState<HTMLElement | null>(null);
+  const [searchResultsSlot, setSearchResultsSlot] = React.useState<HTMLElement | null>(null);
+  const [isSidebarSearching, setIsSidebarSearching] = React.useState(false);
   const [isMobile, setIsMobile] = React.useState(isNarrowViewport);
   const [isMobileNavOpen, setIsMobileNavOpen] = React.useState(false);
 
@@ -508,9 +509,7 @@ export const AppLayout: React.FC = () => {
           if (!resizeObserver) return;
           const currentChildren = new Set<Element>([node]);
           for (const child of Array.from(node.children)) {
-            if (!child.classList.contains('data-progress')) {
-              currentChildren.add(child);
-            }
+            currentChildren.add(child);
           }
           for (const existing of observedNodes) {
             if (!currentChildren.has(existing)) {
@@ -827,7 +826,7 @@ export const AppLayout: React.FC = () => {
   // A page in a folded group has no row: the collapsed rail marks the group's own mark instead, and
   // the open rail marks nothing, its heading saying the page is inside.
   const isSelectedFolded = selectedGroupKey !== null && foldedSet.has(selectedGroupKey);
-  const highlightKey = !isSelectedFolded ? menuSelectedKey : isCollapsedRail ? `group:${selectedGroupKey}` : '';
+  const highlightKey = isSidebarSearching ? '' : !isSelectedFolded ? menuSelectedKey : isCollapsedRail ? `group:${selectedGroupKey}` : '';
   const navLayoutKey = [
     isCollapsedRail ? 'collapsed' : 'expanded',
     ...visibleNavGroups.map((group) => `${group.key}:${foldedSet.has(group.key) ? '' : group.items.map((entry) => entry.key).join(',')}`),
@@ -892,13 +891,6 @@ export const AppLayout: React.FC = () => {
   });
 
   const renderGroup = (group: NavGroup) => {
-    if (group.key === UNCAPTIONED_NAV_GROUP) {
-      return (
-        <div key={group.key} className="app-menu-group app-menu-group-list" role="group" aria-label={t(group.labelKey)}>
-          {group.items.map(renderNavItem)}
-        </div>
-      );
-    }
     const isFolded = foldedSet.has(group.key);
     const isFlagged = isFolded && flaggedGroups.has(group.key);
     return (
@@ -937,10 +929,11 @@ export const AppLayout: React.FC = () => {
     onTouchStart: preloadMenuTargetImmediate,
   };
 
-  const menu = (
+  const renderMenu = (withRailResults: boolean) => (
     <nav aria-label={t('header.nav_sheet')} className="app-menu-nav" {...navTargets}>
       <OverlayScrollArea className="app-sider-scroll" viewportClassName="app-sider-viewport">
-        <NavSelectionHighlight selectedKey={highlightKey} layoutKey={navLayoutKey}>
+        {withRailResults && <div ref={setSearchResultsSlot} hidden={!isSidebarSearching} />}
+        <NavSelectionHighlight selectedKey={highlightKey} layoutKey={navLayoutKey} hidden={withRailResults && isSidebarSearching}>
           <div className="app-menu">
             {isCollapsedRail ? (
               <CollapsedNavGroups
@@ -1021,6 +1014,8 @@ export const AppLayout: React.FC = () => {
       className="app-shell"
       style={{ '--sider-width': `${siderWidth}px` } as React.CSSProperties}
     >
+      {/* App-wide in-flight indicator along the shell's top edge, so no page needs its own spinner swap. */}
+      <DataProgress activeRouteKey={activeRouteKey} />
       {!isMobile && (
         <aside ref={siderRef} className={cn('app-sider', isCollapsed && 'app-sider-collapsed')}>
           {isCollapsed ? (
@@ -1036,7 +1031,7 @@ export const AppLayout: React.FC = () => {
             </button>
           ) : brand}
           <div ref={setSearchSlot} className="app-sider-search" />
-          {menu}
+          {renderMenu(true)}
         </aside>
       )}
       {/* The handle sits beside the rail rather than in it: the rail clips its contents, and the
@@ -1078,7 +1073,9 @@ export const AppLayout: React.FC = () => {
                   navGroups={navGroups}
                   isGatewayReady={isCpaManageable}
                   railSlot={searchSlot}
+                  railResultsSlot={searchResultsSlot}
                   isRailCollapsed={isCollapsedRail}
+                  onSidebarSearchActiveChange={setIsSidebarSearching}
                   onNavigate={runNavigate}
                   onRefresh={refreshAll}
                   onToggleSidebar={isMobile ? undefined : runToggleSidebar}
@@ -1114,8 +1111,6 @@ export const AppLayout: React.FC = () => {
             }
           }}
         >
-          {/* App-wide in-flight indicator, so no page needs its own spinner swap. */}
-          <DataProgress activeRouteKey={activeRouteKey} />
           {isCpaUnsupported ? (
             <RouteView key={activeRouteKey} isWorkspace={isWorkspaceView}>
               <CpaUpgradeRequired />
@@ -1168,7 +1163,7 @@ export const AppLayout: React.FC = () => {
             <SheetTitle className="sr-only">{t('header.nav_sheet')}</SheetTitle>
             <SheetBody className="flex flex-col p-0">
               {brand}
-              {menu}
+              {renderMenu(false)}
             </SheetBody>
           </SheetContent>
         </Sheet>

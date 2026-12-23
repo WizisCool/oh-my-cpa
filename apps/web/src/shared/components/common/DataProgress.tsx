@@ -22,8 +22,9 @@ export interface DataProgressProps {
 }
 
 /**
- * DataProgress is the app-wide "work in flight" signal: one 2px bar pinned under the header, whose
- * length hints at the active route's reads and module downloads, while a moving marker signals waiting.
+ * DataProgress is the app-wide "work in flight" signal: one 2px bar along the shell's top edge,
+ * whose length hints at the active route's reads and module downloads, while a moving marker
+ * signals waiting.
  *
  * It exists so no view ever has to blank, dim or swap itself out to show that data is loading.
  */

@@ -114,6 +114,8 @@ export default {
   "common.record_next": "Seterusnya",
   "common.record_position": "{n} daripada {total}",
   "command.title": "Carian dan arahan",
+  "command.sidebar_search": "Carian pantas",
+  "command.open_palette": "Buka dalam palet arahan",
   "command.placeholder": "Cari halaman, model, tetapan, kelayakan dan sambungan",
   "command.pages": "Halaman",
   "command.models": "Model",

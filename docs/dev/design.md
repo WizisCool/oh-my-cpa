@@ -91,10 +91,13 @@ top bar prints no path above it; a page that shows no name (the Agent) declares 
 the route registry and the top bar names it instead. Under 900px the sidebar is a sheet and a heading scrolls away, so there the bar
 always carries the name.
 
-The sidebar opens with the wordmark on the top bar's own line, then the global search, which stays put
-while the entries scroll under it. The search is a sunk field because the current page is a lifted
-tile: two marks of the same material would read as two selections. The everyday pages follow it
-without a caption, and every later group has one that folds it. Entries keep their indent under the
+The sidebar opens with the wordmark on the top bar's own line, then the search field, which stays put
+while the entries scroll under it. The search is a live sunk field because the current page is a lifted
+tile: two marks of the same material would read as two selections. Typing in it searches every page,
+model, credential, connection, setting and action right inside the sidebar column without opening a
+modal or overhanging into the content panel; its trailing `⌘K` / `Ctrl K` button (or pressing `⌘K` /
+`Ctrl K` anywhere, carrying any active sidebar query across) opens the centred global command palette
+(`PaletteDialog`). Every group carries a caption that folds it, and entries keep their indent under the
 captions.
 
 A page reads the measure of its kind, all centred on the panel's axis:
@@ -687,7 +690,9 @@ separators or by stacking ad-hoc `<div>` lines.
   A page's first read keeps its real head and draws that same body, so the shell frame,
   download frame, first-read frame, and content land in one place.
 - A progress estimate is not elapsed-time truth. Do not invent a time remaining or an
-  exact accessibility percentage for work whose total cannot be measured.
+  exact accessibility percentage for work whose total cannot be measured. The global
+  loading bar (`DataProgress`) runs along the shell's top edge, matching sign-in and shell
+  boot without cutting through the borderless header or the inset panel's rounded corners.
 
 Prefer concise, actionable copy. Secondary text explains what the user can do or what
 a value means, not internal version history or defensive disclaimers. A record the server
@@ -848,8 +853,13 @@ is named: in the tooltip of the button that does the same. The shell binds the r
 them by spreading `recordProps` on its rows, and a `DataTable` row that opens something already has
 them.
 
-The palette's field stands at the head of the sidebar, an icon on the collapsed rail and in the top
-bar under 900px, apart from the search a page has for its own list.
+The sidebar's search field searches the full command index right inside the expanded rail — pages,
+models, credentials, connections, settings and actions — with compact two-line rows for entities that
+carry YAML paths or provider details. Pressing `⌘K` / `Ctrl K` anywhere or activating the results
+footer's open-palette button opens the centred global command palette (`PaletteDialog`) with full
+single-row width and carries over any query typed in the sidebar field. The trailing shortcut button
+(shown while the field is empty), the collapsed-rail icon and the top-bar icon under 900px open the
+palette without a query.
 
 The [command palette](../../apps/web/src/features/command/CommandPalette.tsx) finds pages, CPA settings,
 credentials, connections, models and actions by name, in the console's language, in English and by YAML path.
