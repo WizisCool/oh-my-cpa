@@ -2628,13 +2628,14 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 }
 .progress-bar:not([data-state='running']) .progress-bar-activity-mark { animation: none; opacity: 0; }
 .progress-bar[data-paused] .progress-bar-activity-mark { animation-play-state: paused; }
-/* Pinned to the top of the scrolling column, directly under the header's rule, and taking no
-   height from the page beneath it. */
-.data-progress {
-  position: sticky;
+/* Drawn along the shell's top edge, matching `.auth-progress` across sign-in, shell boot and
+   route loads without cutting through the borderless header or the content panel's top corners.
+   Compounded with `.progress-bar` so its absolute positioning outranks `.progress-bar`'s own. */
+.progress-bar.data-progress {
+  position: absolute;
+  inset-inline: 0;
   top: 0;
-  z-index: 3;
-  margin-bottom: -2px;
+  z-index: 10;
 }
 
 /* A first-load placeholder block: a quiet translucent ink wash with tiered contrast so

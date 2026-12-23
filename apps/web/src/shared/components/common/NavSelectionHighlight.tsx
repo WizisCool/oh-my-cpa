@@ -91,9 +91,10 @@ function snap(layer: HTMLElement, placement: Placement, opacity: '0' | '1') {
  * wash with no transition, since the selection itself did not change. A reorder can move the
  * selected row without resizing anything, so `layoutKey` names the rail's order for that case.
  */
-export function NavSelectionHighlight({ selectedKey, layoutKey, children }: {
+export function NavSelectionHighlight({ selectedKey, layoutKey, hidden = false, children }: {
   selectedKey: string;
   layoutKey: string;
+  hidden?: boolean;
   children: React.ReactNode;
 }) {
   const frameRef = React.useRef<HTMLDivElement | null>(null);
@@ -194,7 +195,7 @@ export function NavSelectionHighlight({ selectedKey, layoutKey, children }: {
   }, []);
 
   return (
-    <div ref={frameRef} className="app-menu-frame">
+    <div ref={frameRef} className="app-menu-frame" hidden={hidden}>
       <span ref={layerRef} className="app-menu-highlight" aria-hidden="true" />
       {children}
     </div>

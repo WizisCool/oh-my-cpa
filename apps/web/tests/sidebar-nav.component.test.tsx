@@ -240,14 +240,18 @@ describe('sidebar folds', () => {
   const heading = (container: HTMLElement, groupKey: string) =>
     container.querySelector<HTMLElement>(`.app-menu-group-title[data-nav-group="${groupKey}"]`)!;
 
-  it('opens every group by default, the everyday pages without a caption to fold them by', async () => {
-    api.state.preferences.omc_nav_folded = ['operate'];
+  it('opens every group by default with its caption and mounts DataProgress at the shell top edge', async () => {
     const surface = mountShell('/dashboard');
     await waitFor(() => expect(surface.container.querySelector('.app-menu [data-route-path="/plugins/store"]')).not.toBeNull());
     expect([...surface.container.querySelectorAll('.app-menu-group-title[data-nav-group]')].map((node) => node.getAttribute('data-nav-group')))
-      .toEqual(['gateway', 'records', 'observe', 'plugins', 'control']);
+      .toEqual(['operate', 'gateway', 'records', 'observe', 'plugins', 'control']);
     expect(within(screen.getByRole('group', { name: 'Operate' })).getAllByRole('button').map((node) => node.textContent))
       .toEqual(['Dashboard', 'Agent', 'Playground', 'Model Square']);
+    const progress = surface.container.querySelector('.app-shell > .data-progress');
+    expect(progress).not.toBeNull();
+    expect(surface.container.querySelector('main .data-progress')).toBeNull();
+    // NavSelectionHighlight reads its immediate parent as the scrolling viewport.
+    expect(surface.container.querySelector('.app-sider-viewport > .app-menu-frame')).not.toBeNull();
   });
 
   it('opens a folded group on arrival once, keeps a fold made afterwards, and marks the current section', async () => {
@@ -273,15 +277,50 @@ describe('sidebar folds', () => {
     expect(surface.container.querySelector('.app-header-title')?.textContent ?? null).toBe(title);
   });
 
-  it('keeps the search at the head of the rail, open or collapsed', async () => {
+  it('searches pages, settings and actions inside the sidebar and preserves the centred Ctrl+K palette', async () => {
+    api.state.preferences.omc_nav_folded = ['records'];
     const surface = mountShell('/dashboard');
-    const search = () => within(surface.container.querySelector<HTMLElement>('.app-sider')!).getByRole('button', { name: 'Search and commands' });
-    expect(search().textContent).toContain('Search');
+    const sider = () => surface.container.querySelector<HTMLElement>('.app-sider')!;
+    const searchInput = within(sider()).getByTestId<HTMLInputElement>('sidebar-search');
+    expect(searchInput.placeholder).toBe('Search');
     expect(screen.getAllByTestId('command-open')).toHaveLength(1);
+    expect(screen.getByTestId('command-open').closest('.app-sider')).toBeTruthy();
+
+    // Typing a CPA setting searches the unified command index right inside the sidebar with zero modal.
+    fireEvent.focus(searchInput);
+    fireEvent.change(searchInput, { target: { value: 'request-retry' } });
+    const railResults = await within(sider()).findByTestId('sidebar-search-results');
+    expect(screen.queryByTestId('command-palette')).toBeNull();
+    expect(within(railResults).getAllByRole('option')[0].textContent).toContain('request-retry');
+
+    // Pressing Ctrl+K carries the active sidebar query seamlessly into the centred 640px palette.
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const palette = await screen.findByTestId('command-palette');
+    expect(palette.getAttribute('data-slot')).toBe('dialog-content');
+    const paletteInput = within(palette).getByRole<HTMLInputElement>('combobox', { name: 'Search and commands' });
+    expect(paletteInput.value).toBe('request-retry');
+    expect(searchInput.value).toBe('');
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    await waitFor(() => expect(screen.queryByTestId('command-palette')).toBeNull());
+
+    // Typing a page name and pressing Enter navigates directly in place without touching saved folds.
+    fireEvent.change(searchInput, { target: { value: 'logs' } });
+    await within(sider()).findByTestId('sidebar-search-results');
+    await waitFor(() => expect(within(sider()).getAllByRole('option')[0].textContent).toContain('Logs'));
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    await waitFor(() => expect(searchInput.value).toBe(''));
+    await waitFor(() => expect(
+      sider().querySelector('[data-route-path="/logs"]')?.getAttribute('aria-current'),
+    ).toBe('page'));
+
+    // Collapsing folds the rail search down to an icon button that still opens the centred palette.
     await waitFor(() => expect((screen.getByRole('button', { name: 'Collapse sidebar' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
     await screen.findByRole('button', { name: 'Expand sidebar' });
-    expect(search().textContent).toBe('');
+    const collapsedTrigger = within(sider()).getByRole('button', { name: 'Search and commands' });
+    expect(collapsedTrigger.textContent).toBe('');
+    fireEvent.click(collapsedTrigger);
+    expect((await screen.findByTestId('command-palette')).getAttribute('data-slot')).toBe('dialog-content');
   });
 
   it('shows a folded group as one mark on the collapsed rail whose flyout reaches its pages', async () => {
@@ -780,13 +819,15 @@ describe('search across the shell breakpoints', () => {
       renderWithOmc(<ThemeProvider><AppLayout /></ThemeProvider>, { route: '/dashboard', isStrict: true });
       expect(screen.getByTestId('command-open').closest('.app-sider')).toBeTruthy();
       fireEvent.click(screen.getByTestId('command-open'));
-      const field = await screen.findByRole('combobox', { name: 'Search and commands' });
+      await screen.findByTestId('command-palette');
+      const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'Search and commands' });
       fireEvent.change(field, { target: { value: 'quota' } });
 
       width = narrowWidth;
       act(() => { window.dispatchEvent(new Event('resize')); });
 
       expect(screen.getByTestId('command-open').closest('.app-header')).toBeTruthy();
+      expect(screen.getByTestId('command-palette').getAttribute('data-slot')).toBe('dialog-content');
       const kept = screen.getByRole<HTMLInputElement>('combobox', { name: 'Search and commands' });
       expect(kept.value).toBe('quota');
       expect(document.activeElement).toBe(kept);

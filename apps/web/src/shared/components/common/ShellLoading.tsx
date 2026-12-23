@@ -18,7 +18,6 @@ import {
   SIDER_COLLAPSED_WIDTH,
   SIDER_WIDTH,
   SIDER_WIDTH_PREFERENCE,
-  UNCAPTIONED_NAV_GROUP,
   type NavGroupSpec,
 } from '../../types/sidebarNav';
 import { consoleRouteRegistry, currentConsolePathname } from '../../../routePreload';
@@ -156,6 +155,7 @@ export const ShellLoading: React.FC = () => {
       className="app-shell shell-loading"
       style={{ '--sider-width': `${siderWidth}px` } as React.CSSProperties}
     >
+      <ProgressBar source={progressTasks} label={t('common.loading')} className="data-progress" />
       <aside
         className={cn('app-sider shell-loading-sider', isCollapsed && 'app-sider-collapsed')}
         aria-hidden="true"
@@ -190,7 +190,7 @@ export const ShellLoading: React.FC = () => {
                   }
                   return (
                     <div key={group.key} className="app-menu-group">
-                      {group.key !== UNCAPTIONED_NAV_GROUP && renderTitle(groupIndex)}
+                      {renderTitle(groupIndex)}
                       {!isFolded(group.key) && <div className="app-menu-group-list">{group.items.map(renderRow)}</div>}
                     </div>
                   );
@@ -246,7 +246,6 @@ export const ShellLoading: React.FC = () => {
           </div>
         </header>
         <div className="app-content shell-loading-content">
-          <ProgressBar source={progressTasks} label={t('common.loading')} className="data-progress" />
           <RouteSkeleton body={loadingBody} isImmediate />
         </div>
       </div>

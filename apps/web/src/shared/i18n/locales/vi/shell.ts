@@ -114,6 +114,8 @@ export default {
   'common.record_next': 'Mục sau',
   'common.record_position': '{n} trên {total}',
   'command.title': 'Tìm kiếm và lệnh',
+  'command.sidebar_search': 'Tìm kiếm nhanh',
+  'command.open_palette': 'Mở trong bảng lệnh',
   'command.placeholder': 'Tìm trang, model, cài đặt, thông tin xác thực và kết nối',
   'command.pages': 'Trang',
   'command.models': 'Model',
