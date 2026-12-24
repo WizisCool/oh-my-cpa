@@ -55,6 +55,23 @@ func TestCustomIconHTTPCRUDAndCaching(t *testing.T) {
 	if contentResponse.StatusCode != 304 {
 		t.Fatalf("cache: %d", contentResponse.StatusCode)
 	}
+	// Revision-pinned icon requests match the exact stored revision and become immutable.
+	pinnedResponse, err := client.Get(base + "/" + icon.ID + "/content?revision=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinnedResponse.Body.Close()
+	if pinnedResponse.StatusCode != http.StatusOK || pinnedResponse.Header.Get("Cache-Control") != "private, max-age=31536000, immutable" {
+		t.Fatalf("pinned revision cache-control = %d %q, want 200 private immutable", pinnedResponse.StatusCode, pinnedResponse.Header.Get("Cache-Control"))
+	}
+	mismatchedResponse, err := client.Get(base + "/" + icon.ID + "/content?revision=999")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mismatchedResponse.Body.Close()
+	if mismatchedResponse.StatusCode != http.StatusOK || mismatchedResponse.Header.Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("mismatched revision cache-control = %d %q, want 200 private, no-cache", mismatchedResponse.StatusCode, mismatchedResponse.Header.Get("Cache-Control"))
+	}
 	replacement := base64.StdEncoding.EncodeToString([]byte(`<svg><rect width="5" height="5"/></svg>`))
 	response, payload = doJSON(t, client, http.MethodPatch, base+"/"+icon.ID, `{"name":"Renamed","data":"`+replacement+`"}`)
 	if response.StatusCode != 200 {

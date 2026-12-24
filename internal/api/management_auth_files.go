@@ -210,7 +210,9 @@ type AuthFileModelsResponseDTO struct {
 // @Security CookieAuth
 // @Param name query string false "Filter by auth file name or ID"
 // @Param auth_index query string false "Filter by runtime auth_index"
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} managementAuthFilesResponse
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 500 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
@@ -340,7 +342,7 @@ func (h *Handler) listManagementAuthFiles(writer http.ResponseWriter, request *h
 		return
 	}
 	setStateVersionHeader(writer, stateVersion)
-	writeJSON(writer, http.StatusOK, resp)
+	h.writePrivateCachedJSON(writer, request, "management-auth-files", resp)
 }
 
 // @Summary Enable or disable a credential auth file

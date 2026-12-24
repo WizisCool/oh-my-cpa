@@ -394,7 +394,9 @@ type PricingSyncScheduleResponseDTO struct {
 // @Tags Pricing
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} PricingBookResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 500 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
@@ -470,6 +472,7 @@ func (h *Handler) listPricing(writer http.ResponseWriter, request *http.Request)
 	attention := make([]pricingUnpricedDTO, 0, len(unpriced))
 	var batchedSuggestions map[string][]pricing.UpstreamModel
 	useBatch := false
+	suggestFailed := false
 	if batcher, ok := h.pricing.(interface {
 		SuggestionsBatch(context.Context, []string, int) (map[string][]pricing.UpstreamModel, error)
 	}); ok && len(unpriced) > 0 {
@@ -480,10 +483,11 @@ func (h *Handler) listPricing(writer http.ResponseWriter, request *http.Request)
 			slog.Warn("pricing suggestions unavailable", "error", errBatch)
 			// One retry covers a transient store hiccup without re-reading the
 			// catalog once per unpriced model when the store is persistently down.
-			batchedSuggestions, _ = batcher.SuggestionsBatch(ctx, unpriced, pricingSuggestionLimit)
+			if batchedSuggestions, errBatch = batcher.SuggestionsBatch(ctx, unpriced, pricingSuggestionLimit); errBatch != nil {
+				suggestFailed = true
+			}
 		}
 	}
-	suggestFailed := false
 	for _, model := range unpriced {
 		var suggestions []pricing.UpstreamModel
 		if useBatch {
@@ -507,6 +511,7 @@ func (h *Handler) listPricing(writer http.ResponseWriter, request *http.Request)
 			Suggestions: projectPricingUpstreamModels(suggestions),
 		})
 	}
+	degraded := suggestFailed
 	// Sync bookkeeping is auxiliary. Pricing the recorded traffic must not depend
 	// on it, so a state read that still fails degrades to "unknown" with the
 	// reason shown as last_error instead of blanking the whole page.
@@ -515,10 +520,13 @@ func (h *Handler) listPricing(writer http.ResponseWriter, request *http.Request)
 		slog.Warn("pricing sync state unavailable", "error", err)
 		state = pricing.SyncState{Source: pricing.SourceOpenRouter, LastError: err.Error()}
 		known = false
+		degraded = true
 	}
 	upstreamCount := 0
 	if catalog, err := h.pricing.StoredCatalog(ctx); err == nil {
 		upstreamCount = len(catalog)
+	} else {
+		degraded = true
 	}
 	providers := []pricingProviderDTO{}
 	if h.repo != nil {
@@ -590,7 +598,11 @@ func (h *Handler) listPricing(writer http.ResponseWriter, request *http.Request)
 			response.ChannelModels = prices
 		}
 	}
-	writeJSON(writer, http.StatusOK, response)
+	if len(partial) > 0 || degraded {
+		writeJSON(writer, http.StatusOK, response)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "pricing", response)
 }
 
 // mergePricingChannels lists every configured multiplier plus every channel the
@@ -626,7 +638,9 @@ func mergePricingChannels(configured []pricing.ChannelMultiplier, usage map[stri
 // @Tags Pricing
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} PricingAttentionResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/pricing/attention [get]
@@ -640,7 +654,7 @@ func (h *Handler) getPricingAttention(writer http.ResponseWriter, request *http.
 		writeInternalError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, PricingAttentionResponseDTO{Unpriced: unpriced})
+	h.writePrivateCachedJSON(writer, request, "pricing-attention", PricingAttentionResponseDTO{Unpriced: unpriced})
 }
 
 // getPricingCatalog serves the stored OpenRouter snapshot whole; the picker
@@ -651,7 +665,9 @@ func (h *Handler) getPricingAttention(writer http.ResponseWriter, request *http.
 // @Tags Pricing
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} PricingCatalogResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/pricing/catalog [get]
@@ -665,7 +681,7 @@ func (h *Handler) getPricingCatalog(writer http.ResponseWriter, request *http.Re
 		writeInternalError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, PricingCatalogResponseDTO{Models: projectPricingUpstreamModels(models)})
+	h.writePrivateCachedJSON(writer, request, "pricing-catalog", PricingCatalogResponseDTO{Models: projectPricingUpstreamModels(models)})
 }
 
 // getPricingModel is the editor's read: the current row, its version history,
@@ -1214,7 +1230,9 @@ type pricingScheduleRequest struct {
 // @Tags Pricing
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} PricingSyncScheduleResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/pricing/sync-schedule [get]
@@ -1228,7 +1246,7 @@ func (h *Handler) getPricingSyncSchedule(writer http.ResponseWriter, request *ht
 		writeInternalError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, PricingSyncScheduleResponseDTO{
+	h.writePrivateCachedJSON(writer, request, "pricing-sync-schedule", PricingSyncScheduleResponseDTO{
 		IntervalHours: state.AutoSyncIntervalHours,
 		Known:         known,
 		State:         projectPricingSyncState(state),

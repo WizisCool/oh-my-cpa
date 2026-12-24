@@ -6,7 +6,7 @@ import dayjs from '../../../shared/utils/time';
 import { PauseCircleOutlined, PlayCircleOutlined } from '../../../shared/components/icons';
 import { useT } from '../../../shared/i18n';
 import { useIsPhoneViewport } from '../../../shared/hooks/useIsPhoneViewport';
-import { usePreference } from '../../../shared/hooks/usePreference';
+import { useLocalPreference } from '../../../shared/hooks/useLocalPreference';
 import { useServiceLogTail } from '../../../shared/hooks/useServiceLogTail';
 import {
   DEFAULT_SERVICE_LOG_FILTERS, parseServiceLogFilters, SERVICE_LOG_FILTERS_PREFERENCE,
@@ -68,7 +68,7 @@ const ServiceLogLine: React.FC<{ record: ServiceLogRecord }> = ({ record }) => {
 export const ServiceLogPanel: React.FC = () => {
   useTimeZone();
   const t = useT();
-  const filters = usePreference(SERVICE_LOG_FILTERS_PREFERENCE, DEFAULT_SERVICE_LOG_FILTERS, parseServiceLogFilters);
+  const filters = useLocalPreference(SERVICE_LOG_FILTERS_PREFERENCE, DEFAULT_SERVICE_LOG_FILTERS, parseServiceLogFilters);
   const tail = useServiceLogTail(filters.ready);
   const [search, setSearch] = React.useState('');
   const isPhone = useIsPhoneViewport();

@@ -1168,12 +1168,23 @@
           "CustomIcons"
         ],
         "summary": "List custom icons",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.CustomIconListResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -1456,6 +1467,18 @@
             "name": "id",
             "in": "path",
             "required": true
+          },
+          {
+            "type": "string",
+            "description": "Optional icon revision for immutable private caching",
+            "name": "revision",
+            "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -1509,6 +1532,18 @@
             "name": "id",
             "in": "path",
             "required": true
+          },
+          {
+            "type": "string",
+            "description": "Optional icon revision for immutable private caching",
+            "name": "revision",
+            "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -1614,12 +1649,23 @@
           "ExchangeRates"
         ],
         "summary": "List display currency exchange rates",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.exchangeRatesDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -1700,12 +1746,23 @@
           "Fonts"
         ],
         "summary": "List stored font families",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.FontListResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -2108,6 +2165,12 @@
             "description": "Include raw key strings (audited fail-closed; refused in demo)",
             "name": "include_keys",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response (applies when include_keys is false)",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -2116,6 +2179,9 @@
             "schema": {
               "$ref": "#/definitions/api.ClientAPIKeyListResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -2693,6 +2759,12 @@
             "description": "Filter by runtime auth_index",
             "name": "auth_index",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -2701,6 +2773,9 @@
             "schema": {
               "$ref": "#/definitions/api.managementAuthFilesResponse"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -5479,12 +5554,23 @@
           "Providers"
         ],
         "summary": "Get unified identity directory",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.IdentityDirectoryResponse"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -5999,12 +6085,23 @@
           "ModelSquare"
         ],
         "summary": "List Model Square catalog and routes",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.modelSquareDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -6835,12 +6932,23 @@
           "Dashboard"
         ],
         "summary": "Get management overview",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.managementOverviewResponse"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -6878,6 +6986,12 @@
             "description": "Force refresh of remote plugin store registries",
             "name": "refresh",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response (when no source errors are present)",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -6886,6 +7000,9 @@
             "schema": {
               "$ref": "#/definitions/api.PluginStoreResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -7010,12 +7127,23 @@
           "Plugins"
         ],
         "summary": "List installed plugins",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.PluginListResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -7483,6 +7611,12 @@
             "description": "List one API connection per CPA configuration group",
             "name": "connection",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response (applies when include_keys is false)",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -7491,6 +7625,9 @@
             "schema": {
               "$ref": "#/definitions/api.ManagementProviderListResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -8416,12 +8553,23 @@
           "Quota"
         ],
         "summary": "Get credential quota overview",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.quotaOverviewData"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -10416,6 +10564,12 @@
             "description": "Bypass projected state cache and read routing board directly from CPA",
             "name": "fresh",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -10424,6 +10578,9 @@
             "schema": {
               "$ref": "#/definitions/api.routingBoardDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -10528,12 +10685,23 @@
           "Routing"
         ],
         "summary": "Get callable models per routing member",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.routingModelsDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -12254,6 +12422,12 @@
             "description": "Product identifier",
             "name": "product",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -12262,6 +12436,9 @@
             "schema": {
               "$ref": "#/definitions/api.SystemReleasesDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "400": {
             "description": "Bad Request",
@@ -12305,12 +12482,23 @@
           "System"
         ],
         "summary": "Get repository stargazer count",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.SystemRepositoryDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -12454,12 +12642,23 @@
           "System"
         ],
         "summary": "Get cached update indicators",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.SystemUpdatesDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -14657,7 +14856,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Return all allowlisted server-persisted UI preferences and the configured OMC timezone.",
+        "description": "Return allowlisted server-persisted UI preferences and the configured OMC timezone, optionally excluding large keys via comma-separated exclude query parameter.",
         "produces": [
           "application/json"
         ],
@@ -14665,12 +14864,29 @@
           "Preferences"
         ],
         "summary": "List console preferences",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "Comma-separated allowlisted preference keys to omit from the response",
+            "name": "exclude",
+            "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.PreferenceListResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -14688,6 +14904,65 @@
       }
     },
     "/v1/preferences/{key}": {
+      "get": {
+        "security": [
+          {
+            "CookieAuth": []
+          }
+        ],
+        "description": "Return a single allowlisted server-persisted console preference JSON document.",
+        "produces": [
+          "application/json"
+        ],
+        "tags": [
+          "Preferences"
+        ],
+        "summary": "Get a single console preference",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "Allowlisted preference key",
+            "name": "key",
+            "in": "path",
+            "required": true
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/api.PreferenceGetResponseDTO"
+            }
+          },
+          "304": {
+            "description": "Not Modified"
+          },
+          "400": {
+            "description": "Bad Request",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "schema": {
+              "$ref": "#/definitions/api.ErrorResponseDTO"
+            }
+          }
+        }
+      },
       "put": {
         "security": [
           {
@@ -14788,12 +15063,23 @@
           "Pricing"
         ],
         "summary": "List model price book",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.PricingBookResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -14831,12 +15117,23 @@
           "Pricing"
         ],
         "summary": "List unpriced models",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.PricingAttentionResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -14868,12 +15165,23 @@
           "Pricing"
         ],
         "summary": "Get stored OpenRouter pricing catalog",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.PricingCatalogResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -15427,12 +15735,23 @@
           "Pricing"
         ],
         "summary": "Get pricing auto-sync schedule",
+        "parameters": [
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/api.PricingSyncScheduleResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "401": {
             "description": "Unauthorized",
@@ -16008,6 +16327,12 @@
             "description": "Custom window end timestamp in Unix milliseconds",
             "name": "to",
             "in": "query"
+          },
+          {
+            "type": "string",
+            "description": "ETag from a previous response",
+            "name": "If-None-Match",
+            "in": "header"
           }
         ],
         "responses": {
@@ -16016,6 +16341,9 @@
             "schema": {
               "$ref": "#/definitions/api.UsageFacetsResponseDTO"
             }
+          },
+          "304": {
+            "description": "Not Modified"
           },
           "400": {
             "description": "Bad Request",
@@ -18925,6 +19253,18 @@
         "source_url": {
           "type": "string"
         }
+      }
+    },
+    "api.PreferenceGetResponseDTO": {
+      "type": "object",
+      "properties": {
+        "found": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "value": {}
       }
     },
     "api.PreferenceListResponseDTO": {

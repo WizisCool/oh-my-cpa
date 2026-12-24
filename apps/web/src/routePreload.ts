@@ -71,6 +71,7 @@ import {
   parseUsageEventsView,
   urlParamsFromUsageEventsView,
 } from './shared/types/usageEventViewPreference';
+import { readLocalPreferenceValue } from './shared/hooks/useLocalPreference';
 
 function readCachedPreferences(ctx: RoutePrefetchContext): Record<string, unknown> | undefined {
   return ctx.queryClient.getQueryData<Record<string, unknown>>(['preferences']);
@@ -78,9 +79,11 @@ function readCachedPreferences(ctx: RoutePrefetchContext): Record<string, unknow
 
 async function prefetchDashboardData(ctx: RoutePrefetchContext): Promise<void> {
   const prefs = readCachedPreferences(ctx);
-  if (!prefs) return;
-  const range = parseDashboardRange(prefs[DASHBOARD_RANGE_PREFERENCE]) ?? DEFAULT_DASHBOARD_RANGE;
-  const modelView = parseModelChartView(prefs[MODEL_VIEW_PREFERENCE]) ?? DEFAULT_MODEL_CHART_VIEW;
+  const localRange = readLocalPreferenceValue(DASHBOARD_RANGE_PREFERENCE, parseDashboardRange);
+  const localModelView = readLocalPreferenceValue(MODEL_VIEW_PREFERENCE, parseModelChartView);
+  if (!prefs && localRange === undefined && localModelView === undefined) return;
+  const range = localRange ?? parseDashboardRange(prefs?.[DASHBOARD_RANGE_PREFERENCE]) ?? DEFAULT_DASHBOARD_RANGE;
+  const modelView = localModelView ?? parseModelChartView(prefs?.[MODEL_VIEW_PREFERENCE]) ?? DEFAULT_MODEL_CHART_VIEW;
   const query = dashboardRangeParams(range);
   const tasks: Promise<unknown>[] = [
     dashboardWindowSwr.prefetch(ctx.queryClient, query),
@@ -132,8 +135,9 @@ async function prefetchDashboardData(ctx: RoutePrefetchContext): Promise<void> {
 
 async function prefetchInsightsData(ctx: RoutePrefetchContext): Promise<void> {
   const prefs = readCachedPreferences(ctx);
-  if (!prefs) return;
-  const range = parseInsightsRange(prefs[INSIGHTS_RANGE_PREFERENCE]) ?? DEFAULT_INSIGHTS_RANGE;
+  const localRange = readLocalPreferenceValue(INSIGHTS_RANGE_PREFERENCE, parseInsightsRange);
+  if (!prefs && localRange === undefined) return;
+  const range = localRange ?? parseInsightsRange(prefs?.[INSIGHTS_RANGE_PREFERENCE]) ?? DEFAULT_INSIGHTS_RANGE;
   const cubeParams = insightsRangeParams(range, 'auto');
   const rhythmParams = insightsRangeParams(range);
   await Promise.allSettled([
@@ -171,9 +175,10 @@ async function prefetchUsageEventsData(ctx: RoutePrefetchContext): Promise<void>
   const searchParams = new URLSearchParams(ctx.search ?? '');
   let targetParams = searchParams;
   if (!hasExplicitEventQuery(searchParams)) {
+    const localView = readLocalPreferenceValue(USAGE_EVENTS_VIEW_PREFERENCE, parseUsageEventsView);
     const prefs = readCachedPreferences(ctx);
-    if (!prefs) return;
-    const viewPref = parseUsageEventsView(prefs[USAGE_EVENTS_VIEW_PREFERENCE]) ?? DEFAULT_USAGE_EVENTS_VIEW;
+    if (localView === undefined && !prefs) return;
+    const viewPref = localView ?? parseUsageEventsView(prefs?.[USAGE_EVENTS_VIEW_PREFERENCE]) ?? DEFAULT_USAGE_EVENTS_VIEW;
     targetParams = urlParamsFromUsageEventsView(viewPref);
   }
   const query = readEventQuery(targetParams);

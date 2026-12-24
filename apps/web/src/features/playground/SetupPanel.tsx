@@ -95,6 +95,8 @@ export interface SetupPanelProps {
   presetName: string;
   /** Presets cannot be stored (the demonstration). */
   arePresetsReadOnly?: boolean;
+  /** Disable preset save/delete controls until the presets document finishes loading. */
+  arePresetsDisabled?: boolean;
   onChange: (patch: Partial<PlaygroundParameters>) => void;
   /** Loads a preset by name; `''` is Model defaults, which resets every field of the panel. */
   onLoadPreset: (name: string) => void;
@@ -111,7 +113,7 @@ const ADVANCED_FIELDS: (keyof PlaygroundParameters)[] = ['userAgent', 'customBod
  * message; a retry replays its own snapshot.
  */
 export const SetupPanel = React.memo(function SetupPanel({
-  parameters, target, defaultUserAgent, presets, presetName: loadedName, arePresetsReadOnly = false,
+  parameters, target, defaultUserAgent, presets, presetName: loadedName, arePresetsReadOnly = false, arePresetsDisabled = false,
   onChange, onLoadPreset, onSavePreset, onDeletePreset,
 }: SetupPanelProps) {
   const { t } = useI18n();
@@ -169,7 +171,7 @@ export const SetupPanel = React.memo(function SetupPanel({
               <ToolButton
                 label={loaded && isEdited ? t('pg.preset.update', { name: loaded.name }) : t('pg.preset.save_as')}
                 icon={<SaveOutlined />}
-                disabled={!isEdited}
+                disabled={!isEdited || arePresetsDisabled}
                 onClick={() => (loaded ? onSavePreset(loaded.name) : setDraftName(''))}
               />
             )}
@@ -178,15 +180,16 @@ export const SetupPanel = React.memo(function SetupPanel({
                 title={t('pg.preset.delete_confirm', { name: loaded.name })}
                 confirmLabel={t('common.delete')}
                 isDanger
+                disabled={arePresetsDisabled}
                 tooltip={t('pg.preset.delete', { name: loaded.name })}
                 onConfirm={() => onDeletePreset(loaded.name)}
               >
-                <Button variant="ghost" danger aria-label={t('pg.preset.delete', { name: loaded.name })} icon={<DeleteOutlined />} />
+                <Button variant="ghost" danger disabled={arePresetsDisabled} aria-label={t('pg.preset.delete', { name: loaded.name })} icon={<DeleteOutlined />} />
               </ConfirmAction>
             )}
           </div>
           {!arePresetsReadOnly && loaded && isEdited && (
-            <Button variant="link" size="sm" className={styles['preset-save-as']} onClick={() => setDraftName('')}>{t('pg.preset.save_as')}</Button>
+            <Button variant="link" size="sm" disabled={arePresetsDisabled} className={styles['preset-save-as']} onClick={() => setDraftName('')}>{t('pg.preset.save_as')}</Button>
           )}
         </div>
         <div className={workspace['field']}>

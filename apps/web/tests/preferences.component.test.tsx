@@ -1,7 +1,8 @@
 import React from 'react';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { usePreference, type PreferenceWrite } from '../src/shared/hooks/usePreference';
+import { useKeyedPreference, usePreference, type PreferenceWrite } from '../src/shared/hooks/usePreference';
+import { useLocalPreference } from '../src/shared/hooks/useLocalPreference';
 import { installOmcApi, json as jsonResponse, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 import { TokenDisplayProvider, useTokenDisplayStyle } from '../src/shared/types/tokenDisplayContext';
@@ -420,5 +421,105 @@ describe('console motion preference', () => {
     fireEvent.click(retry);
     await waitFor(() => expect(attempts).toBe(2));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull());
+  });
+
+  it('syncs useLocalPreference across sibling components, adopts legacy server values once, and never sends PUT writes', async () => {
+    api.state.preferences.dashboard_range = '7d';
+    function LocalPair() {
+      // Mount one server preference reader alongside two local preference readers to simulate upgrade hydration.
+      usePreference('omc_tps_calculation_mode', 'exclude_ttft', parseString);
+      const a = useLocalPreference('dashboard_range', '24h', parseString);
+      const b = useLocalPreference('dashboard_range', '24h', parseString);
+      return (
+        <div>
+          <output aria-label="local-a">{a.value}</output>
+          <output aria-label="local-b">{b.value}</output>
+          <button onClick={() => void a.set('30d')}>Set 30d</button>
+        </div>
+      );
+    }
+    mount(<LocalPair />);
+    // Legacy SQLite value is adopted once into localStorage.
+    await waitFor(() => expect(screen.getByLabelText('local-a').textContent).toBe('7d'));
+    expect(window.localStorage.getItem('omc:pref:dashboard_range')).toBe('"7d"');
+
+    // Local writes update all readers synchronously with zero server PUTs.
+    fireEvent.click(screen.getByRole('button', { name: 'Set 30d' }));
+    expect(screen.getByLabelText('local-a').textContent).toBe('30d');
+    expect(screen.getByLabelText('local-b').textContent).toBe('30d');
+    expect(window.localStorage.getItem('omc:pref:dashboard_range')).toBe('"30d"');
+    expect(writes.filter((w) => w.key === 'dashboard_range')).toHaveLength(0);
+  });
+
+  it('prefers pending in-memory values when localStorage.setItem throws over an existing stored value', () => {
+    window.localStorage.setItem('omc:pref:dashboard_range', '"7d"');
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+    });
+    function LocalWriter() {
+      const pref = useLocalPreference('dashboard_range', '24h', parseString);
+      return (
+        <div>
+          <output aria-label="local-fallback">{pref.value}</output>
+          <button onClick={() => void pref.set('30d')}>Update range</button>
+        </div>
+      );
+    }
+    try {
+      mount(<LocalWriter />);
+      expect(screen.getByLabelText('local-fallback').textContent).toBe('7d');
+      fireEvent.click(screen.getByRole('button', { name: 'Update range' }));
+      expect(screen.getByLabelText('local-fallback').textContent).toBe('30d');
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it('loads heavy preferences on demand via useKeyedPreference without fetching the full preference bag', async () => {
+    api.state.preferences.playground_session = 'saved-session';
+    function KeyedReader() {
+      const pref = useKeyedPreference('playground_session', 'empty', parseString);
+      return (
+        <div>
+          <output aria-label="keyed-val">{pref.value}</output>
+          <output aria-label="keyed-ready">{String(pref.ready)}</output>
+          <output aria-label="keyed-loaded">{String(pref.loaded)}</output>
+        </div>
+      );
+    }
+    mount(<KeyedReader />);
+    await waitFor(() => expect(screen.getByLabelText('keyed-val').textContent).toBe('saved-session'));
+    expect(screen.getByLabelText('keyed-loaded').textContent).toBe('true');
+    expect(api.requests.some((req) => req.method === 'GET' && req.path === '/preferences/playground_session')).toBe(true);
+    expect(reads()).toBe(0);
+  });
+
+  it('keeps loaded false when useKeyedPreference fails so callers never overwrite saved documents with defaults', async () => {
+    let shouldFail = true;
+    api.on('GET', '/preferences/playground_presets', () => (
+      shouldFail
+        ? jsonResponse({ error: 'database_unavailable' }, 503)
+        : jsonResponse({ key: 'playground_presets', found: true, value: 'saved-presets' })
+    ));
+    function KeyedFailureReader() {
+      const pref = useKeyedPreference('playground_presets', 'fallback-empty', parseString);
+      return (
+        <div>
+          <output aria-label="keyed-fail-val">{pref.value}</output>
+          <output aria-label="keyed-fail-loaded">{String(pref.loaded)}</output>
+          <output aria-label="keyed-fail-err">{pref.error ? 'errored' : 'ok'}</output>
+          <button onClick={pref.retry}>Retry keyed</button>
+        </div>
+      );
+    }
+    mount(<KeyedFailureReader />);
+    await waitFor(() => expect(screen.getByLabelText('keyed-fail-err').textContent).toBe('errored'));
+    expect(screen.getByLabelText('keyed-fail-loaded').textContent).toBe('false');
+    expect(screen.getByLabelText('keyed-fail-val').textContent).toBe('fallback-empty');
+
+    shouldFail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry keyed' }));
+    await waitFor(() => expect(screen.getByLabelText('keyed-fail-loaded').textContent).toBe('true'));
+    expect(screen.getByLabelText('keyed-fail-val').textContent).toBe('saved-presets');
   });
 });

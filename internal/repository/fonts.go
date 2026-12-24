@@ -213,7 +213,11 @@ func (r *Repository) DeleteFont(ctx context.Context, id string) error {
 	} else if count == 0 {
 		return ErrFontMissing
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.bumpPreferenceRevision()
+	return nil
 }
 
 // validateFontReferences keeps the font preference a map of role to a reference the

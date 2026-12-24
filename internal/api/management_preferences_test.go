@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -256,5 +257,94 @@ func TestTpsCalculationPreferenceRoundTrip(t *testing.T) {
 		if response.StatusCode != http.StatusOK || json.Unmarshal(payload, &listed) != nil || string(listed.Preferences["omc_tps_calculation_mode"]) != body {
 			t.Fatalf("read: status=%d body=%s", response.StatusCode, payload)
 		}
+	}
+}
+
+func TestPreferencesExcludeAndSingleKeyReadAndIdentityCacheIsolation(t *testing.T) {
+	t.Parallel()
+	var handlerRef *Handler
+	client, baseURL, repo := startDashboardTestServer(t, nil, func(h *Handler) {
+		handlerRef = h
+	})
+	base := baseURL + "/omc/api/v1/preferences"
+
+	// Missing single key returns found:false rather than 404.
+	resp, payload := getJSON(t, client, base+"/playground_session")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(payload), `"found":false`) {
+		t.Fatalf("missing key read = %d %s", resp.StatusCode, payload)
+	}
+	// Unsupported key still returns 400.
+	resp, payload = getJSON(t, client, base+"/management_key")
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unsupported key read = %d %s", resp.StatusCode, payload)
+	}
+
+	// Store both a lightweight setting and a heavy playground blob.
+	if resp, payload = doJSON(t, client, http.MethodPut, base+"/omc_token_style", `"compact"`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("put token style = %d %s", resp.StatusCode, payload)
+	}
+	if resp, payload = doJSON(t, client, http.MethodPut, base+"/playground_session", `{"model":"gpt-5","turns":[{"id":"t1"}]}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("put playground session = %d %s", resp.StatusCode, payload)
+	}
+
+	// Single-key read returns the stored playground document.
+	resp, payload = getJSON(t, client, base+"/playground_session")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(payload), `"found":true`) || !strings.Contains(string(payload), `"gpt-5"`) {
+		t.Fatalf("get single key = %d %s", resp.StatusCode, payload)
+	}
+
+	// Filtered list excludes heavy playground keys while retaining lightweight settings.
+	resp, payload = getJSON(t, client, base+"?exclude=playground_session,playground_presets")
+	if resp.StatusCode != http.StatusOK || strings.Contains(string(payload), "playground_session") || !strings.Contains(string(payload), `"omc_token_style":"compact"`) {
+		t.Fatalf("excluded list = %d %s", resp.StatusCode, payload)
+	}
+
+	// HTML bootstrap snapshot never embeds heavy playground blobs.
+	htmlResp, err := client.Get(baseURL + "/omc/dashboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlBody, err := io.ReadAll(htmlResp.Body)
+	htmlResp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if htmlResp.StatusCode != http.StatusOK || strings.Contains(string(htmlBody), "playground_session") {
+		t.Fatalf("dashboard HTML bootstrap leaked heavy playground_session blob")
+	}
+
+	// Non-identity preference writes must NOT bump prefGen or invalidate identityDir.
+	beforeGen := handlerRef.readCaches.prefGen.Load()
+	for _, key := range []string{"dashboard_range", "omc_sidebar_width", "playground_session"} {
+		body := `{"preset":"24h"}`
+		if key == "omc_sidebar_width" {
+			body = `260`
+		}
+		if resp, payload = doJSON(t, client, http.MethodPut, base+"/"+key, body); resp.StatusCode != http.StatusOK {
+			t.Fatalf("put %s = %d %s", key, resp.StatusCode, payload)
+		}
+		if got := handlerRef.readCaches.prefGen.Load(); got != beforeGen {
+			t.Fatalf("non-identity write %s bumped prefGen from %d to %d", key, beforeGen, got)
+		}
+	}
+	// Identity preference writes MUST bump prefGen.
+	if resp, payload = doJSON(t, client, http.MethodPut, base+"/model_icons", `{"gpt-5":"OpenAI"}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("put model_icons = %d %s", resp.StatusCode, payload)
+	}
+	if got := handlerRef.readCaches.prefGen.Load(); got != beforeGen+1 {
+		t.Fatalf("identity write model_icons did not bump prefGen: got %d want %d", got, beforeGen+1)
+	}
+
+	// Single-key read of a positional provider overlay pairs the overlay and
+	// provider layout revision from one repository snapshot.
+	if err := repo.PutPreferences(context.Background(), map[string]string{
+		repository.PreferenceProviderIcons:          `{"openai:0":"OpenAI"}`,
+		repository.PreferenceProviderLayoutRevision: `7`,
+	}); err != nil {
+		t.Fatalf("seed positional overlay + layout revision: %v", err)
+	}
+	resp, payload = getJSON(t, client, base+"/"+repository.PreferenceProviderIcons)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(payload), `"openai:0"`) || resp.Header.Get(providerLayoutRevisionHeader) != "7" {
+		t.Fatalf("positional single-key read = %d rev=%q body=%s", resp.StatusCode, resp.Header.Get(providerLayoutRevisionHeader), payload)
 	}
 }

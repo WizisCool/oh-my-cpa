@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/exchangerate"
@@ -55,7 +56,9 @@ func projectExchangeRates(snapshot exchangerate.Snapshot) exchangeRatesDTO {
 // @Tags ExchangeRates
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} exchangeRatesDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/exchange-rates [get]
@@ -72,7 +75,12 @@ func (h *Handler) listExchangeRates(writer http.ResponseWriter, request *http.Re
 		writeInternalError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, projectExchangeRates(snapshot))
+	dto := projectExchangeRates(snapshot)
+	if strings.TrimSpace(snapshot.LastError) != "" {
+		writeJSON(writer, http.StatusOK, dto)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "exchange-rates", dto)
 }
 
 // @Summary Refresh display currency exchange rates

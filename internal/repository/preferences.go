@@ -232,12 +232,78 @@ func (r *Repository) GetPreference(ctx context.Context, key string) (string, boo
 	return value, true, nil
 }
 
-// ListPreferences returns every stored preference, keyed by name.
-func (r *Repository) ListPreferences(ctx context.Context) (map[string]string, error) {
+// GetPreferencesByKeys returns the stored JSON for the specified keys from a
+// single SQLite read snapshot, so paired keys such as a positional provider
+// overlay and provider_layout_revision never skew across concurrent writes.
+func (r *Repository) GetPreferencesByKeys(ctx context.Context, keys ...string) (map[string]string, error) {
 	if r == nil || r.SQL() == nil {
 		return nil, errors.New("repository is not initialized")
 	}
-	rows, err := r.ReadSQL().QueryContext(ctx, `SELECT pref_key, pref_value FROM ui_preferences`)
+	placeholders := make([]string, 0, len(keys))
+	args := make([]any, 0, len(keys))
+	for _, key := range keys {
+		trimmed := strings.TrimSpace(key)
+		if trimmed == "" {
+			continue
+		}
+		placeholders = append(placeholders, "?")
+		args = append(args, trimmed)
+	}
+	result := map[string]string{}
+	if len(placeholders) == 0 {
+		return result, nil
+	}
+	rows, err := r.ReadSQL().QueryContext(
+		ctx,
+		`SELECT pref_key, pref_value FROM ui_preferences WHERE pref_key IN (`+strings.Join(placeholders, ",")+`)`,
+		args...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("read preferences by keys: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k, v string
+		if errScan := rows.Scan(&k, &v); errScan != nil {
+			return nil, fmt.Errorf("scan preference by key: %w", errScan)
+		}
+		result[k] = v
+	}
+	if errRows := rows.Err(); errRows != nil {
+		return nil, fmt.Errorf("iterate preferences by keys: %w", errRows)
+	}
+	return result, nil
+}
+
+// ListPreferences returns every stored preference, keyed by name.
+func (r *Repository) ListPreferences(ctx context.Context) (map[string]string, error) {
+	return r.ListPreferencesExcluding(ctx)
+}
+
+// ListPreferencesExcluding returns every stored preference except the excluded keys.
+// Filtering in SQL avoids reading large blob pages (such as playground_session) on
+// hot console bootstrap and reconciliation reads.
+func (r *Repository) ListPreferencesExcluding(ctx context.Context, excludedKeys ...string) (map[string]string, error) {
+	if r == nil || r.SQL() == nil {
+		return nil, errors.New("repository is not initialized")
+	}
+	query := `SELECT pref_key, pref_value FROM ui_preferences`
+	args := make([]any, 0, len(excludedKeys))
+	if len(excludedKeys) > 0 {
+		placeholders := make([]string, 0, len(excludedKeys))
+		for _, key := range excludedKeys {
+			trimmed := strings.TrimSpace(key)
+			if trimmed == "" {
+				continue
+			}
+			placeholders = append(placeholders, "?")
+			args = append(args, trimmed)
+		}
+		if len(placeholders) > 0 {
+			query += ` WHERE pref_key NOT IN (` + strings.Join(placeholders, ",") + `)`
+		}
+	}
+	rows, err := r.ReadSQL().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list preferences: %w", err)
 	}
@@ -274,11 +340,13 @@ func (r *Repository) putPreferences(ctx context.Context, values map[string]strin
 	if r == nil || r.SQL() == nil {
 		return errors.New("repository is not initialized")
 	}
-	r.timezoneMu.Lock()
-	defer r.timezoneMu.Unlock()
 	var zoneLocation *time.Location
 	zoneRaw, hasTimezone := values[PreferenceTimezone]
 	if hasTimezone {
+		// Serialize timezone writes so the DB row and in-memory location stay linearizable
+		// without forcing unrelated preference writes behind timezoneMu.
+		r.timezoneMu.Lock()
+		defer r.timezoneMu.Unlock()
 		zoneName, err := parseTimezone(zoneRaw)
 		if err != nil {
 			return err
@@ -333,6 +401,9 @@ func (r *Repository) putPreferences(ctx context.Context, values map[string]strin
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit preference transaction: %w", err)
+	}
+	if len(values) > 0 {
+		r.bumpPreferenceRevision()
 	}
 	if hasTimezone {
 		r.timezone.Apply(zoneLocation)

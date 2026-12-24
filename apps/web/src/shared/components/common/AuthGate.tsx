@@ -6,6 +6,7 @@ import { PasswordInput } from '@/shared/components/ui/input';
 import { ArrowRightOutlined, LockOutlined, ReloadOutlined } from '../icons';
 import { api, ApiError, setUnauthorizedHandler } from '../../api/client';
 import { hasAuthenticatedBootstrap } from '../../api/bootstrap';
+import { armAuthenticatedQueryPersistence, clearPersistedQueryCache, hydrateShellQueryCache } from '../../api/queryPersistence';
 import { useQueryClient } from '@tanstack/react-query';
 import { useI18n, useT } from '../../i18n';
 import { BrandArtwork } from './BrandArtwork';
@@ -109,13 +110,15 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   }, [queryClient]);
 
   const warmAuthenticatedBootstrap = React.useCallback(() => {
+    hydrateShellQueryCache(queryClient);
+    armAuthenticatedQueryPersistence(queryClient);
     const pathname = currentConsolePathname();
     const search = typeof window !== 'undefined' ? window.location.search : '';
     if (shouldPreloadChunks) preloadBootChunks(pathname);
     prefetchLandingRouteData(queryClient, pathname, search);
     void queryClient.fetchQuery({
       queryKey: ['preferences'],
-      queryFn: api.getPreferences,
+      queryFn: api.getCorePreferences,
       staleTime: Infinity,
       meta: { silent: true },
     }).then((prefs) => {
@@ -160,6 +163,9 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     clearPendingRetry();
     setIsRetryingSession(false);
     clearReloadRecoveryState();
+    void clearPersistedQueryCache();
+    void queryClient.cancelQueries();
+    queryClient.clear();
     forgetGatewayCredential();
     setError(message);
     if (shouldPreloadChunks) void loadSignInStage().catch(() => undefined);
@@ -272,7 +278,11 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
     try {
       await api.login(values.password, isKeptSignedIn);
       forgetGatewayCredential();
-      await queryClient.invalidateQueries();
+      // Rotate out any prior session epoch and clear/cancel earlier-session queries before
+      // arming the freshly signed-in session so late prior-session responses can never persist.
+      await clearPersistedQueryCache();
+      await queryClient.cancelQueries();
+      queryClient.clear();
       writeAuthShellHint(true);
       setPassword('');
       warmAuthenticatedBootstrap();

@@ -157,8 +157,8 @@ func TestManagementOverviewAggregatesWithoutSecrets(t *testing.T) {
 	if payload.OMCVersion != "test-version" {
 		t.Fatalf("omc_version = %q", payload.OMCVersion)
 	}
-	if response.Header.Get("Cache-Control") != "no-store" {
-		t.Fatalf("overview cache-control = %q", response.Header.Get("Cache-Control"))
+	if response.Header.Get("Cache-Control") != "private, no-cache" || response.Header.Get("ETag") == "" {
+		t.Fatalf("connected overview cache-control = %q etag = %q, want private, no-cache with ETag", response.Header.Get("Cache-Control"), response.Header.Get("ETag"))
 	}
 	if payload.Counts.ManagementKeys == nil || *payload.Counts.ManagementKeys != 1 {
 		t.Fatalf("management key count = %#v", payload.Counts.ManagementKeys)

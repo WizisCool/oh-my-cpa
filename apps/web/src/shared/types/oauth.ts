@@ -1,3 +1,5 @@
+import { readLocalPreferenceValue } from '../hooks/useLocalPreference';
+
 export interface OAuthRecoveryTarget {
   name: string;
   auth_index?: string;
@@ -70,7 +72,14 @@ export function parseOAuthWorkspaceLayout(raw: unknown): OAuthWorkspaceLayout | 
   return raw === 'cards' || raw === 'list' ? raw : undefined;
 }
 
+function parseOAuthViewLayout(raw: unknown): OAuthWorkspaceLayout | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  return parseOAuthWorkspaceLayout((raw as Record<string, unknown>).layout);
+}
+
 export function readStoredOAuthLayout(): OAuthWorkspaceLayout | undefined {
+  const fromLocalPref = readLocalPreferenceValue(OAUTH_MANAGEMENT_VIEW_PREFERENCE, parseOAuthViewLayout);
+  if (fromLocalPref) return fromLocalPref;
   try {
     if (typeof window === 'undefined') return undefined;
     return parseOAuthWorkspaceLayout(window.localStorage.getItem(OAUTH_LAYOUT_STORAGE_KEY));
@@ -90,8 +99,8 @@ export function writeStoredOAuthLayout(layout: OAuthWorkspaceLayout): void {
 
 /**
  * Resolves the OAuth workspace layout for skeletons before the page mounts:
- * explicit URL `?layout=` wins, then cached server preference, then the browser mirror
- * for cold reloads before `/api/preferences` returns, falling back to `'list'`.
+ * explicit URL `?layout=` wins, then the browser-local layout preference, then any
+ * legacy cached server preference before migration, falling back to `'list'`.
  */
 export function resolveOAuthSkeletonLayout(
   preferences?: Record<string, unknown>,
@@ -102,13 +111,14 @@ export function resolveOAuthSkeletonLayout(
     const fromUrl = parseOAuthWorkspaceLayout(new URLSearchParams(querySearch).get('layout'));
     if (fromUrl) return fromUrl;
   }
+  const fromLocal = readStoredOAuthLayout();
+  if (fromLocal) return fromLocal;
   if (preferences !== undefined) {
     const rawPref = preferences[OAUTH_MANAGEMENT_VIEW_PREFERENCE];
     if (rawPref && typeof rawPref === 'object') {
       const fromPref = parseOAuthWorkspaceLayout((rawPref as Record<string, unknown>).layout);
       if (fromPref) return fromPref;
     }
-    return DEFAULT_OAUTH_WORKSPACE_LAYOUT;
   }
-  return readStoredOAuthLayout() ?? DEFAULT_OAUTH_WORKSPACE_LAYOUT;
+  return DEFAULT_OAUTH_WORKSPACE_LAYOUT;
 }

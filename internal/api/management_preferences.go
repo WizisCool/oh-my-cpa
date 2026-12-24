@@ -75,6 +75,15 @@ var knownPreferences = map[string]bool{
 	repository.PreferenceOMCPluginSource:        true,
 }
 
+// heavyPreferenceKeys are large per-workspace documents (up to 1 MiB) that must
+// never be read from SQLite or serialized into HTML bootstrap snapshots or hot
+// cross-page preference reconciliations. They are loaded on demand via
+// GET /api/v1/preferences/{key}.
+var heavyPreferenceKeys = []string{
+	repository.PreferencePlaygroundSession,
+	repository.PreferencePlaygroundPresets,
+}
+
 // PreferenceListResponseDTO returns all allowlisted console UI preferences and the configured timezone.
 // Each stored JSON document is kept as the client sent it; the console owns each key's shape while
 // the server checks only that it parses.
@@ -83,18 +92,48 @@ type PreferenceListResponseDTO struct {
 	TimeZone    repository.TimezoneInfo `json:"time_zone"`
 }
 
+// PreferenceGetResponseDTO returns a single allowlisted console preference key and its JSON value.
+type PreferenceGetResponseDTO struct {
+	Key   string `json:"key"`
+	Found bool   `json:"found"`
+	Value any    `json:"value,omitempty"`
+}
+
 // PreferencePutResponseDTO returns the persisted preference key and JSON value.
 type PreferencePutResponseDTO struct {
 	Key   string `json:"key"`
 	Value any    `json:"value"`
 }
 
+func parseExcludedPreferenceKeys(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var excluded []string
+	seen := map[string]struct{}{}
+	for _, part := range strings.Split(raw, ",") {
+		key := strings.TrimSpace(part)
+		if key == "" || !knownPreferences[key] {
+			continue
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		excluded = append(excluded, key)
+	}
+	return excluded
+}
+
 // @Summary List console preferences
-// @Description Return all allowlisted server-persisted UI preferences and the configured OMC timezone.
+// @Description Return allowlisted server-persisted UI preferences and the configured OMC timezone, optionally excluding large keys via comma-separated exclude query parameter.
 // @Tags Preferences
 // @Produce json
 // @Security CookieAuth
+// @Param exclude query string false "Comma-separated allowlisted preference keys to omit from the response"
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} PreferenceListResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 503 {object} ErrorResponseDTO
 // @Router /v1/preferences [get]
@@ -107,20 +146,97 @@ func (h *Handler) listPreferences(writer http.ResponseWriter, request *http.Requ
 	ctx, cancel := context.WithTimeout(request.Context(), h.queryTimeout())
 	defer cancel()
 
-	dto, layoutRevision, err := h.loadPreferencesSnapshot(ctx)
+	excluded := parseExcludedPreferenceKeys(request.URL.Query().Get("exclude"))
+	dto, layoutRevision, err := h.loadPreferencesSnapshotExcluding(ctx, excluded...)
 	if err != nil {
 		writeInternalError(writer, fmt.Errorf("list preferences: %w", err))
 		return
 	}
 	setProviderLayoutRevisionHeader(writer, layoutRevision)
-	writeJSON(writer, http.StatusOK, dto)
+	// Keep responses carrying user-authored Playground transcripts/prompts/custom bodies
+	// strictly no-store; core preference reads that exclude heavyPreferenceKeys use
+	// private ETag revalidation.
+	for _, heavyKey := range heavyPreferenceKeys {
+		if _, hasHeavy := dto.Preferences[heavyKey]; hasHeavy {
+			writeJSON(writer, http.StatusOK, dto)
+			return
+		}
+	}
+	h.writePrivateCachedJSON(writer, request, "preferences", dto)
 }
 
-// loadPreferencesSnapshot derives allowlisted preferences and the provider layout
-// revision from one ListPreferences snapshot so positional overlays and revision
-// headers cannot skew across concurrent provider reorders.
-func (h *Handler) loadPreferencesSnapshot(ctx context.Context) (PreferenceListResponseDTO, uint64, error) {
-	stored, err := h.repo.ListPreferences(ctx)
+// @Summary Get a single console preference
+// @Description Return a single allowlisted server-persisted console preference JSON document.
+// @Tags Preferences
+// @Produce json
+// @Security CookieAuth
+// @Param key path string true "Allowlisted preference key"
+// @Param If-None-Match header string false "ETag from a previous response"
+// @Success 200 {object} PreferenceGetResponseDTO
+// @Success 304 "Not Modified"
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/preferences/{key} [get]
+func (h *Handler) getPreference(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	key := chi.URLParam(request, "key")
+	if !knownPreferences[key] {
+		writeError(writer, http.StatusBadRequest, "unsupported preference key")
+		return
+	}
+	if h.repo == nil {
+		writeError(writer, http.StatusServiceUnavailable, "database is unavailable")
+		return
+	}
+	ctx, cancel := context.WithTimeout(request.Context(), h.queryTimeout())
+	defer cancel()
+
+	var (
+		raw            string
+		found          bool
+		layoutRevision uint64
+		err            error
+	)
+	if isPositionalProviderOverlay(key) {
+		// Read the positional overlay and provider layout revision in one SQLite
+		// snapshot so a concurrent provider reorder cannot pair an old mapping
+		// with a newer revision.
+		rows, snapErr := h.repo.GetPreferencesByKeys(ctx, key, repository.PreferenceProviderLayoutRevision)
+		if snapErr != nil {
+			writeInternalError(writer, fmt.Errorf("get preference %q: %w", key, snapErr))
+			return
+		}
+		raw, found = rows[key]
+		layoutRevision = parseProviderLayoutRevision(rows[repository.PreferenceProviderLayoutRevision])
+	} else {
+		raw, found, err = h.repo.GetPreference(ctx, key)
+		if err != nil {
+			writeInternalError(writer, fmt.Errorf("get preference %q: %w", key, err))
+			return
+		}
+	}
+	dto := PreferenceGetResponseDTO{Key: key}
+	if found && json.Valid([]byte(raw)) {
+		dto.Found = true
+		dto.Value = json.RawMessage(raw)
+	}
+	if isPositionalProviderOverlay(key) {
+		setProviderLayoutRevisionHeader(writer, layoutRevision)
+	}
+	if slices.Contains(heavyPreferenceKeys, key) {
+		writeJSON(writer, http.StatusOK, dto)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "preferences:"+key, dto)
+}
+
+// loadPreferencesSnapshotExcluding derives allowlisted preferences (omitting
+// excludedKeys) and the provider layout revision from one ListPreferencesExcluding
+// snapshot so positional overlays and revision headers cannot skew across concurrent
+// provider reorders.
+func (h *Handler) loadPreferencesSnapshotExcluding(ctx context.Context, excludedKeys ...string) (PreferenceListResponseDTO, uint64, error) {
+	stored, err := h.repo.ListPreferencesExcluding(ctx, excludedKeys...)
 	if err != nil {
 		return PreferenceListResponseDTO{}, 0, err
 	}
@@ -358,10 +474,6 @@ func (h *Handler) putPreference(writer http.ResponseWriter, request *http.Reques
 	}
 	if releaseProviderGate != nil {
 		releaseProviderGate()
-	}
-	if h.readCaches != nil {
-		h.readCaches.prefGen.Add(1)
-		h.readCaches.identityDir.Invalidate()
 	}
 	if key == repository.PreferenceProviderIcons || key == repository.PreferenceProviderNames {
 		h.identityArchive.reset()

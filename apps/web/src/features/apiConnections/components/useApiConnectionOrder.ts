@@ -1,5 +1,6 @@
 import React from 'react';
 import { usePreference } from '../../../shared/hooks/usePreference';
+import { useLocalPreference } from '../../../shared/hooks/useLocalPreference';
 import { applyKeyOrder, moveKey, parseRankOrder, rankedKeys, ranksOf, type DropSide } from '../../../shared/types/displayOrder';
 import type { ProviderItem } from '../../../shared/types/providers';
 import {
@@ -28,7 +29,7 @@ const NO_RANKS: Record<string, string> = {};
  */
 export function useApiConnectionOrder(apiConnections: readonly ProviderItem[]) {
   const { value: ranks, loaded, set } = usePreference<Record<string, string>>(API_CONNECTION_ORDER_PREFERENCE, NO_RANKS, parseRankOrder);
-  const view = usePreference<ApiConnectionListView>(API_CONNECTION_LIST_VIEW_PREFERENCE, DEFAULT_API_CONNECTION_LIST_VIEW, parseApiConnectionListView);
+  const view = useLocalPreference<ApiConnectionListView>(API_CONNECTION_LIST_VIEW_PREFERENCE, DEFAULT_API_CONNECTION_LIST_VIEW, parseApiConnectionListView);
   const sort = view.value.sort;
   // The dropped order, drawn until both writes settle. Under the priority sort the stored ranks alone
   // reorder equal priorities before the list turns custom, so without it the row would jump back first.

@@ -194,7 +194,9 @@ type CredentialQuotaDetailResponseDTO struct {
 // @Tags Quota
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} quotaOverviewData
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
 // @Router /v1/management/quota [get]
@@ -210,7 +212,11 @@ func (h *Handler) getQuotaOverview(writer http.ResponseWriter, request *http.Req
 		writeCPAFacadeError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, overview)
+	if overview.degraded {
+		writeJSON(writer, http.StatusOK, overview)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "management-quota", overview)
 }
 
 // quotaRefreshStreamWriteDeadline bounds one frame of a batch refresh stream.
@@ -463,17 +469,22 @@ func (h *Handler) recordQuotaReadAttempt(ctx context.Context, file management.Au
 
 // lastQuotaAttempts reads the recorded attempts for the credentials a response describes.
 func (h *Handler) lastQuotaAttempts(ctx context.Context, authIndexes []string) map[string]repository.QuotaRefreshAttemptRecord {
+	attempts, _ := h.lastQuotaAttemptsWithStatus(ctx, authIndexes)
+	return attempts
+}
+
+func (h *Handler) lastQuotaAttemptsWithStatus(ctx context.Context, authIndexes []string) (map[string]repository.QuotaRefreshAttemptRecord, bool) {
 	if h.repo == nil || len(authIndexes) == 0 {
-		return nil
+		return nil, true
 	}
 	attempts, err := h.repo.GetQuotaRefreshAttempts(ctx, authIndexes)
 	if err != nil {
 		if h.logger != nil {
 			h.logger.Warn("quota refresh attempts unavailable", "error", err)
 		}
-		return nil
+		return nil, false
 	}
-	return attempts
+	return attempts, true
 }
 
 // quotaAttemptOf turns a stored attempt into the domain fact the status derivation reads.
@@ -1411,9 +1422,10 @@ func (h *Handler) getCredentialQuotaDetail(writer http.ResponseWriter, request *
 }
 
 type quotaOverviewData struct {
-	Summary quota.QuotaOverviewSummary `json:"summary"`
-	Quotas  []QuotaItemDTO             `json:"quotas"`
-	Total   int                        `json:"total"`
+	Summary  quota.QuotaOverviewSummary `json:"summary"`
+	Quotas   []QuotaItemDTO             `json:"quotas"`
+	Total    int                        `json:"total"`
+	degraded bool
 }
 
 func (h *Handler) quotaSnapshotPlugins(ctx context.Context, client *management.Client) func() []management.PluginItem {
@@ -1423,22 +1435,26 @@ func (h *Handler) quotaSnapshotPlugins(ctx context.Context, client *management.C
 	})
 }
 
+func (h *Handler) quotaOverviewCacheKey(client *management.Client) string {
+	var analyticsRev uint64
+	if h.repo != nil {
+		analyticsRev = h.repo.AnalyticsRevision()
+	}
+	return h.readCacheStateKey(
+		analyticsRev,
+		h.readCaches.authFilesGen.Load(),
+		h.readCaches.quotaGen.Load(),
+		h.readCaches.pluginGen.Load(),
+		client.AuthFilesCacheGen(),
+	) + "|" + client.CacheScope()
+}
+
 func (h *Handler) buildQuotaOverview(ctx context.Context, client *management.Client) (quotaOverviewData, error) {
 	loader := func(loadCtx context.Context) (quotaOverviewData, error) {
 		return h.computeQuotaOverview(loadCtx, client)
 	}
 	if h.readCaches != nil && client != nil {
-		var analyticsRev uint64
-		if h.repo != nil {
-			analyticsRev = h.repo.AnalyticsRevision()
-		}
-		key := h.readCacheStateKey(
-			analyticsRev,
-			h.readCaches.authFilesGen.Load(),
-			h.readCaches.quotaGen.Load(),
-			h.readCaches.pluginGen.Load(),
-			client.AuthFilesCacheGen(),
-		) + "|" + client.CacheScope()
+		key := h.quotaOverviewCacheKey(client)
 		return h.readCaches.quotaOverview.GetOrLoad(ctx, key, h.readCacheTTL(1500*time.Millisecond), loader)
 	}
 	return loader(ctx)
@@ -1470,31 +1486,45 @@ func (h *Handler) computeQuotaOverview(ctx context.Context, client *management.C
 	var activeAutoPauses map[string]repository.QuotaAutoPauseRecord
 	var batchCycles map[string]map[string][]quota.CycleCalibration
 	var hasBatchCycles bool
+	var degraded bool
 
 	if h.repo != nil && len(authIndexes) > 0 {
 		// One alias read serves the whole fleet: it is what a stored cooldown spelling resolves to.
 		cooldownKeys := h.modelCooldownKeyResolver(ctx, client, fileMap)
 		if snapshots, err := h.repo.GetLatestQuotaSnapshots(ctx, authIndexes); err == nil {
 			latestSnapshots = snapshots
+		} else {
+			degraded = true
 		}
 		if cooldowns, err := h.repo.BatchCorrelatedCooldowns(ctx, authIndexes, nowMS); err == nil {
 			h.reconcileCPACredentialCooldowns(ctx, rawFiles, cooldowns, time.UnixMilli(nowMS), snapshotMaxEventID, hasSnapshotWatermark)
 			activeCooldowns = cooldowns
+		} else {
+			degraded = true
 		}
 		if cooldowns, err := h.repo.BatchModelCooldowns(ctx, authIndexes, nowMS, cooldownKeys); err == nil {
 			modelCooldowns = cooldowns
+		} else {
+			degraded = true
 		}
 		if pauses, err := h.repo.BatchActiveQuotaAutoPauses(ctx, authIndexes); err == nil {
 			activeAutoPauses = pauses
+		} else {
+			degraded = true
 		}
 		if loadedCycles, err := h.repo.LoadCapacityCyclesBatch(ctx, authIndexes); err == nil {
 			batchCycles = loadedCycles
 			hasBatchCycles = true
+		} else {
+			degraded = true
 		}
 	}
 	// Every row is read against the last attempt, because a reading alone cannot say whether the
 	// console's own refreshes are still working; see quota.ApplyReadingHealth.
-	lastAttempts := h.lastQuotaAttempts(ctx, authIndexes)
+	lastAttempts, attemptsOK := h.lastQuotaAttemptsWithStatus(ctx, authIndexes)
+	if !attemptsOK {
+		degraded = true
+	}
 
 	items := make([]QuotaItemDTO, 0, len(authIndexes))
 	var soonestRecoveryMS *int64
@@ -1666,5 +1696,5 @@ func (h *Handler) computeQuotaOverview(ctx context.Context, client *management.C
 		SoonestRecoveryMS: soonestRecoveryMS,
 	}
 
-	return quotaOverviewData{summary, items, len(items)}, nil
+	return quotaOverviewData{Summary: summary, Quotas: items, Total: len(items), degraded: degraded}, nil
 }

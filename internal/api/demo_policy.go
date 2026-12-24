@@ -175,6 +175,7 @@ var demoPolicy = []demoPolicyRule{
 	{http.MethodGet, "/api/v1/exchange-rates", demoAllow, ""},
 	{http.MethodPost, "/api/v1/exchange-rates/refresh", demoRefuse, "Exchange rate updates are unavailable in the demo"},
 	{http.MethodGet, "/api/v1/preferences", demoAllow, ""},
+	{http.MethodGet, "/api/v1/preferences/{key}", demoAllow, ""},
 	{http.MethodPut, "/api/v1/preferences/{key}", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/client-key-aliases", demoAllow, ""},
 	{http.MethodPut, "/api/v1/management/client-key-aliases", demoAllow, ""},

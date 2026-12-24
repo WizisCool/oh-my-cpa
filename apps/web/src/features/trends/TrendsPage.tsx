@@ -6,7 +6,7 @@ import { api, apiErrorCode } from '../../shared/api/client';
 import { QUERY_KEYS } from '../../shared/api/queryKeys';
 import { retryTrendsQuery } from '../../routePreload';
 import { useT } from '../../shared/i18n';
-import { usePreference } from '../../shared/hooks/usePreference';
+import { useLocalPreference } from '../../shared/hooks/useLocalPreference';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { useViewSearchParams, type ViewChangeOptions } from '../../shared/hooks/useViewSearchParams';
 import { useVisibleNow } from '../../shared/hooks/useVisibleNow';
@@ -168,7 +168,7 @@ export const TrendsPage: React.FC = () => {
     setSearch((current) => writeTrendsView({ ...readTrendsView(current), ...patch }), options);
   }, [setSearch]);
 
-  const { value: range, ready: isRangeReady, loaded: isRangeStored, set: setRange } = usePreference<InsightsRange>(
+  const { value: range, ready: isRangeReady, loaded: isRangeStored, set: setRange } = useLocalPreference<InsightsRange>(
     INSIGHTS_RANGE_PREFERENCE, DEFAULT_INSIGHTS_RANGE, parseInsightsRange,
   );
 

@@ -262,7 +262,7 @@ export function useIdentityDirectory() {
   // before the directory query round-trip settles.
   const { data: prefIcons } = useQuery({
     queryKey: QUERY_KEYS.preferences,
-    queryFn: api.getPreferences,
+    queryFn: api.getCorePreferences,
     select: selectIcons,
     staleTime: Infinity,
     meta: { silent: true },
@@ -270,7 +270,7 @@ export function useIdentityDirectory() {
 
   const { data: prefModelIcons } = useQuery({
     queryKey: QUERY_KEYS.preferences,
-    queryFn: api.getPreferences,
+    queryFn: api.getCorePreferences,
     select: selectModelIcons,
     staleTime: Infinity,
     meta: { silent: true },

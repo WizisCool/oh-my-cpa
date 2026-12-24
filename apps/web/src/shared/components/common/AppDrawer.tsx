@@ -9,7 +9,7 @@ import {
 } from '@/shared/components/ui/sheet';
 import { useT } from '../../i18n';
 import { useIsNarrowViewport } from '../../hooks/useIsNarrowViewport';
-import { usePreference } from '../../hooks/usePreference';
+import { useLocalPreference } from '../../hooks/useLocalPreference';
 import { DrawerPager, type RecordPager } from './DrawerPager';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import { isTypingTarget, matchesShortcut, type Shortcut } from '../../keyboard/shortcuts';
@@ -102,7 +102,7 @@ export function AppDrawer({
   const sectionId = id ?? generatedId;
   const preset = DRAWER_WIDTHS[width];
   const isNarrow = useIsNarrowViewport();
-  const savedWidths = usePreference(DRAWER_WIDTHS_PREFERENCE, NO_SAVED_WIDTHS, parseDrawerWidths);
+  const savedWidths = useLocalPreference(DRAWER_WIDTHS_PREFERENCE, NO_SAVED_WIDTHS, parseDrawerWidths);
   const savedWidth = savedWidths.value[widthKey];
   const isResizable = !isNarrow && savedWidths.loaded;
   const restingSize = !isNarrow && savedWidth !== undefined

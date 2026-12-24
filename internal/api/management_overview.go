@@ -106,7 +106,9 @@ var errOverviewPartialTimeout = errors.New("overview partial timeout")
 // @Tags Dashboard
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} managementOverviewResponse
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 500 {object} ErrorResponseDTO
 // @Router /v1/management/overview [get]
@@ -289,11 +291,19 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 		return res, nil
 	}
 
+	writeOverview := func(res managementOverviewResponse) {
+		if res.Status == "connected" && len(res.PartialErrors) == 0 {
+			h.writePrivateCachedJSON(writer, request, "management-overview", res)
+			return
+		}
+		writeJSON(writer, http.StatusOK, res)
+	}
+
 	if h.readCaches != nil {
 		key := h.readCacheStateKey(h.readCaches.authFilesGen.Load(), client.AuthFilesCacheGen()) + "|" + client.CacheScope()
 		cached, cacheErr := h.readCaches.overview.GetOrLoad(request.Context(), key, h.readCacheTTL(2*time.Second), loadOverview)
 		if cacheErr == nil || errors.Is(cacheErr, errOverviewPartialTimeout) {
-			writeJSON(writer, http.StatusOK, cached)
+			writeOverview(cached)
 			return
 		}
 		if request.Context().Err() != nil {
@@ -301,7 +311,7 @@ func (h *Handler) managementOverview(writer http.ResponseWriter, request *http.R
 		}
 	}
 	computed, _ := loadOverview(request.Context())
-	writeJSON(writer, http.StatusOK, computed)
+	writeOverview(computed)
 }
 
 func intPointer(value int) *int { return &value }

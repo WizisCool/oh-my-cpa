@@ -152,7 +152,9 @@ type InstallPluginResponseDTO struct {
 // @Tags Plugins
 // @Produce json
 // @Security CookieAuth
+// @Param If-None-Match header string false "ETag from a previous response"
 // @Success 200 {object} PluginListResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
 // @Router /v1/management/plugins [get]
@@ -186,14 +188,6 @@ func (h *Handler) loadPluginsSnapshotWithClient(ctx context.Context, client *man
 	return loader(ctx)
 }
 
-func (h *Handler) loadPluginsSnapshot(ctx context.Context) (PluginListResponseDTO, error) {
-	client, err := h.capabilityClient(ctx)
-	if err != nil {
-		return PluginListResponseDTO{}, err
-	}
-	return h.loadPluginsSnapshotWithClient(ctx, client)
-}
-
 func (h *Handler) listPlugins(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
 	client, ok := h.managementClientOrError(writer, request)
@@ -205,7 +199,7 @@ func (h *Handler) listPlugins(writer http.ResponseWriter, request *http.Request)
 		writePluginFacadeError(writer, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, dto)
+	h.writePrivateCachedJSON(writer, request, "management-plugins", dto)
 }
 
 // enterConfigWrite takes the gate and mutex a configuration save holds. A
@@ -487,7 +481,9 @@ func (h *Handler) deletePlugin(writer http.ResponseWriter, request *http.Request
 // @Produce json
 // @Security CookieAuth
 // @Param refresh query boolean false "Force refresh of remote plugin store registries"
+// @Param If-None-Match header string false "ETag from a previous response (when no source errors are present)"
 // @Success 200 {object} PluginStoreResponseDTO
+// @Success 304 "Not Modified"
 // @Failure 401 {object} ErrorResponseDTO
 // @Failure 502 {object} ErrorResponseDTO
 // @Router /v1/management/plugin-store [get]
@@ -516,14 +512,19 @@ func (h *Handler) listPluginStore(writer http.ResponseWriter, request *http.Requ
 	}
 
 	projected := projectStorePlugins(store.Plugins, h.cfg.IsDemoMode)
-	writeJSON(writer, http.StatusOK, PluginStoreResponseDTO{
+	dto := PluginStoreResponseDTO{
 		PluginsEnabled: store.PluginsEnabled,
 		PluginsDir:     boundedText(store.PluginsDir, pluginTextLimit),
 		Sources:        projectPluginStoreSources(store.Sources),
 		SourceErrors:   projectPluginStoreSourceErrors(store.SourceErrors),
 		Plugins:        projected,
 		Total:          len(projected),
-	})
+	}
+	if len(dto.SourceErrors) > 0 {
+		writeJSON(writer, http.StatusOK, dto)
+		return
+	}
+	h.writePrivateCachedJSON(writer, request, "management-plugin-store", dto)
 }
 
 type installPluginRequest struct {

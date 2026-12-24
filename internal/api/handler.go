@@ -372,6 +372,7 @@ func (h *Handler) routes() chi.Router {
 				v1.Get("/exchange-rates", h.listExchangeRates)
 				v1.Post("/exchange-rates/refresh", h.refreshExchangeRates)
 				v1.Get("/preferences", h.listPreferences)
+				v1.Get("/preferences/{key}", h.getPreference)
 				v1.Put("/preferences/{key}", h.putPreference)
 				v1.Get("/usage/ingest-status", h.dashboardIngestStatus)
 				v1.Post("/usage/ingest/refresh", h.refreshUsageIngest)

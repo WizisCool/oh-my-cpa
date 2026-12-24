@@ -1,6 +1,7 @@
 import React from 'react';
 import { DEFAULT_TPS_CALCULATION_MODE, TPS_CALCULATION_PREFERENCE, parseTpsCalculationMode, type TpsCalculationMode } from './tpsCalculation';
 import { usePreference } from '../hooks/usePreference';
+import { useLocalPreference } from '../hooks/useLocalPreference';
 import { useI18n } from '../i18n';
 import {
   DEFAULT_MODEL_CHART_VIEW,
@@ -69,8 +70,8 @@ export const TokenDisplayProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const parseIcons = React.useRef(parseRequestModelIcons).current;
 
   const stylePref = usePreference<TokenNumberStyle>(TOKEN_STYLE_PREFERENCE, DEFAULT_TOKEN_NUMBER_STYLE, parseStyle);
-  const viewPref = usePreference<ModelChartView>(MODEL_VIEW_PREFERENCE, DEFAULT_MODEL_CHART_VIEW, parseView);
-  const iconsPref = usePreference<boolean>(REQUEST_MODEL_ICONS_PREFERENCE, DEFAULT_REQUEST_MODEL_ICONS, parseIcons);
+  const viewPref = useLocalPreference<ModelChartView>(MODEL_VIEW_PREFERENCE, DEFAULT_MODEL_CHART_VIEW, parseView);
+  const iconsPref = useLocalPreference<boolean>(REQUEST_MODEL_ICONS_PREFERENCE, DEFAULT_REQUEST_MODEL_ICONS, parseIcons);
 
   const tpsPref = usePreference<TpsCalculationMode>(TPS_CALCULATION_PREFERENCE, DEFAULT_TPS_CALCULATION_MODE, parseTpsMode);
 

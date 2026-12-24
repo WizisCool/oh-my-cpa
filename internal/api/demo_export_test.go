@@ -113,6 +113,7 @@ func demoExportCases() []demoExportCase {
 		{Name: "session", Path: "/api/auth/session"},
 		{Name: "resources", Path: "/api/v1/resources"},
 		{Name: "preferences", Path: "/api/v1/preferences"},
+		{Name: "preference-single", Path: "/api/v1/preferences/omc_token_style", Route: "/api/v1/preferences/{key}"},
 		{Name: "exchange-rates", Path: "/api/v1/exchange-rates"},
 		{Name: "custom-icons", Path: "/api/v1/custom-icons"},
 		{Name: "fonts", Path: "/api/v1/fonts"},

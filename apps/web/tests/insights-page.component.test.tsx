@@ -111,7 +111,7 @@ beforeEach(() => {
 
 describe('insights page', () => {
   it('reads one cube for the stored window, narrows to a ranked key without re-reading the cube, and switches metrics', async () => {
-    api.state.preferences.insights_range = { preset: 'this_week' };
+    window.localStorage.setItem('omc:pref:insights_range', JSON.stringify({ preset: 'this_week' }));
     mount('/insights?group=key&metric=cache_rate');
     await waitFor(() => expect(within(tile('requests')).getByText('45')).toBeTruthy());
     expect(within(tile('requests')).getByText('125%')).toBeTruthy();
