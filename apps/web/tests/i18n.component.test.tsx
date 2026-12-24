@@ -53,6 +53,27 @@ describe('the reading language a visit starts in', () => {
     expect(screen.getByRole('button').textContent).toBe('zh');
     expect(window.localStorage.getItem('omc-lang')).toBe('zh');
   });
+
+  it('loads and remembers Persian without changing the document direction', async () => {
+    window.__OMCPA_CONFIG__ = { defaultLanguage: 'en' };
+    function PersianProbe() {
+      const { setLang, t } = useI18n();
+      return <><span>{t('common.save')}</span><button onClick={() => setLang('fa')}>Persian</button></>;
+    }
+    const originalDirection = document.documentElement.dir;
+    const tree = <I18nProvider><PersianProbe /></I18nProvider>;
+    const view = render(tree);
+    fireEvent.click(screen.getByRole('button', { name: 'Persian' }));
+    await waitFor(() => expect(screen.getByText('ذخیره')).toBeTruthy());
+    expect(document.documentElement.lang).toBe('fa-IR');
+    expect(document.documentElement.dir).toBe(originalDirection);
+    expect(window.localStorage.getItem('omc-lang')).toBe('fa');
+    view.unmount();
+    render(tree);
+    await waitFor(() => expect(screen.getByText('ذخیره')).toBeTruthy());
+    expect(document.documentElement.lang).toBe('fa-IR');
+    expect(document.documentElement.dir).toBe(originalDirection);
+  });
 });
 
 describe('LanguageSelect', () => {

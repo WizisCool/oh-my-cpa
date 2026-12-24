@@ -5,6 +5,7 @@ import { languageLocale } from '../../i18n/language';
 import { capabilityTitle } from '../../i18n/capabilities';
 import { useToast } from '../feedback';
 import { getTimeZone } from '../../utils/time';
+import { getDateTimeFormatter } from '../../utils/dateTimeFormat';
 import { useTokenDisplayStyle } from '../../types/tokenDisplayContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { callStatusKey, failureKey, formatDuration, isKnownTurnStatus, playgroundErrorKey } from './conversationLabels';
@@ -41,7 +42,7 @@ export function useConversationExport(kind: 'agent' | 'playground') {
     const keys = ['bg', 'surface', 'hover', 'fg', 'fg-2', 'muted', 'meta', 'border', 'border-soft', 'accent', 'accent-hover', 'accent-active', 'accent-on', 'primary', 'primary-on', 'success', 'warn', 'danger', ...Array.from({ length: 6 }, (_, index) => `series-${index + 1}`)];
     const variables = Object.fromEntries(keys.map(key => [`--${key}`, computedStyle.getPropertyValue(`--${key}`).trim()]));
     const locale = languageLocale(lang);
-    const numberFormat = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 2 });
+    const numberFormat = new Intl.NumberFormat(lang === 'fa' ? 'en' : locale, { notation: 'compact', maximumFractionDigits: 2 });
     const labels: SnapshotLabels = {
       title: t(kind === 'agent' ? 'nav.agent' : 'nav.playground'),
       operator: t('agent.export.operator'), answer: t('agent.export.answer_heading'), model: t('agent.export.model'),
@@ -54,7 +55,7 @@ export function useConversationExport(kind: 'agent' | 'playground') {
       calls: count => t('agent.chain.used', { count: String(count) }),
       turns: count => t('agent.export.turns', { count }),
       number: value => numberFormat.format(value),
-      tokens: count => `${t('pg.total_tokens')} ${new Intl.NumberFormat(locale).format(count)}`, print: t('agent.export.print'), imageOmitted: t('agent.export.image_omitted'), privacy: t('agent.export.privacy'),
+      tokens: count => `${t('pg.total_tokens')} ${new Intl.NumberFormat(locale, { numberingSystem: lang === 'fa' ? 'latn' : undefined }).format(count)}`, print: t('agent.export.print'), imageOmitted: t('agent.export.image_omitted'), privacy: t('agent.export.privacy'),
       omitted: count => t('agent.export.omitted', { count }),
       status: status => t(turnStatusKey(kind, status)),
       capability: name => capabilityTitle(name, t),
@@ -65,7 +66,7 @@ export function useConversationExport(kind: 'agent' | 'playground') {
       tokenCount: count => formatTokens(count, tokenStyle),
       failure: code => t(kind === 'agent' ? failureKey(code) : playgroundErrorKey(code)),
       duration: formatDuration,
-      date: milliseconds => new Intl.DateTimeFormat(locale, { timeZone: getTimeZone(), dateStyle: 'medium', timeStyle: 'short' }).format(milliseconds),
+      date: milliseconds => getDateTimeFormatter(locale, { timeZone: getTimeZone(), dateStyle: 'medium', timeStyle: 'short' }).format(milliseconds),
     };
     try {
       const [{ downloadConversation }, { openUITheme }] = await Promise.all([

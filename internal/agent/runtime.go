@@ -311,6 +311,7 @@ var LANGUAGES = map[string]string{
 	"ms":      "Malay",
 	"vi":      "Vietnamese",
 	"ru":      "Russian",
+	"fa":      "Persian",
 }
 
 type ModelClient interface {

@@ -103,7 +103,7 @@ export const ExternalAgentGuide = React.memo(function ExternalAgentGuide({ isDem
         : overview.data
           ? { tone: 'success', label: 'agent.connect.status.ready' }
           : { tone: 'neutral', label: 'agent.connect.status.checking' };
-  const compact = React.useMemo(() => new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }), [lang]);
+  const compact = React.useMemo(() => new Intl.NumberFormat(lang, { maximumFractionDigits: 1, numberingSystem: lang === 'fa' ? 'latn' : undefined }), [lang]);
   const profileCost = (name: ConnectProfile) => {
     const summary = overview.data?.profiles.find(item => item.name === name);
     if (!summary) return '—';

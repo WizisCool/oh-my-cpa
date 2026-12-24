@@ -10,6 +10,7 @@ const STORE_LOCALES: Record<Lang, readonly string[]> = {
   ms: ['ms-MY', 'ms'],
   vi: ['vi-VN', 'vi'],
   ru: ['ru-RU', 'ru'],
+  fa: ['fa-IR', 'fa'],
 };
 
 type StoreMetadata = Pick<StorePluginItem, 'name' | 'description' | 'author' | 'homepage' | 'license' | 'tags'>;

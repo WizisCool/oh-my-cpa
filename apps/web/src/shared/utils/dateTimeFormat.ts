@@ -78,7 +78,11 @@ export function getDateTimeFormatter(locale: string, options: Intl.DateTimeForma
   const key = serializeOptionsKey(locale, options);
   const cached = FORMATTER_CACHE.get(key);
   if (cached) return cached;
-  const formatter = new Intl.DateTimeFormat(locale, options);
+  // Persian is a reading language, not a change to the console's Gregorian timeline.
+  const formatter = new Intl.DateTimeFormat(locale, {
+    ...options,
+    ...(/^fa(?:-|$)/i.test(locale) ? { calendar: 'gregory', numberingSystem: 'latn' } : {}),
+  });
   if (FORMATTER_CACHE.size >= MAX_CACHED_FORMATTERS) {
     const oldest = FORMATTER_CACHE.keys().next().value;
     if (oldest !== undefined) FORMATTER_CACHE.delete(oldest);

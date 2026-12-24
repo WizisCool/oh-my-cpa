@@ -22,4 +22,5 @@ export const CATALOGS: Record<Lang, Catalog | (() => Promise<Catalog>)> = {
   ms: () => import('./locales/ms').then((module) => module.default),
   vi: () => import('./locales/vi').then((module) => module.default),
   ru: () => import('./locales/ru').then((module) => module.default),
+  fa: () => import('./locales/fa').then((module) => module.default),
 };

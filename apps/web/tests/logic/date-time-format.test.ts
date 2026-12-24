@@ -97,6 +97,18 @@ test('civil dates stay unchanged across browser zones and skipped midnights', ()
   }
 });
 
+test('Persian calendar labels and timestamps retain Gregorian dates and Latin digits', () => {
+  const options = { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' } as const;
+  const formatter = getDateTimeFormatter('fa-IR', options);
+  assert.equal(formatter.resolvedOptions().calendar, 'gregory');
+  assert.equal(formatter.resolvedOptions().numberingSystem, 'latn');
+  const parts = formatter.formatToParts(new Date('2026-12-20T12:00:00Z'));
+  assert.equal(parts.find(part => part.type === 'year')?.value, '2026');
+  assert.equal(parts.find(part => part.type === 'day')?.value, '20');
+  assert.equal(formatCalendarDay('2026-12-20', 'fa-IR', options), formatter.format(new Date('2026-12-20T00:00:00Z')));
+  assert.doesNotMatch(formatClock(Date.parse('2026-12-20T12:00:00Z'), 'fa'), /[۰-۹]/);
+});
+
 test('grid observation converts just two instants and keeps DST and non-UTC states', () => {
   const datePrototype = Object.getPrototypeOf(dayjs(0));
   const originalTz = datePrototype.tz;

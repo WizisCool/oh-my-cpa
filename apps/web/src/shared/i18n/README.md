@@ -73,6 +73,11 @@ capabilities; other families are not, so adding the sentence is part of the serv
    it. Counting numbers in tables and charts do not — `apps/web/src/shared/types/tokenDisplay.ts` groups them
    the same way in every language, for the reason `GLOSSARY.md` gives.
 
+Persian (`fa`, `fa-IR`) uses the existing left-to-right console layout. Prose ICU counts use
+Persian digits; supplied values retain their formatting and technical readings use Latin digits.
+Dates use the Gregorian calendar and the configured time zone. Currency units and billing periods
+do not change with the language. An installed Vazirmatn font is used when available.
+
 ## Files
 
 | File | What it holds |

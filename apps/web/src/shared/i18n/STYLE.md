@@ -47,6 +47,35 @@ does and what a control changes; it does not congratulate, apologise, or explain
   writes `ещё` and `она` as they read). Keep literal YAML values (`5m`, `1h`, `proactive`, `lazy`),
   product names, and protocol acronyms untranslated (`OAuth`, `SSE`, `MCP`, `WAL`); `GLOSSARY.md`
   lists the settled terms.
+- `fa`: Write concise, professional Persian addressed to the operator. Use Persian `ی` and `ک`,
+  standard punctuation and zero-width non-joiners where required (`مدل‌ها`, `می‌شود`). Keep
+  product names, identifiers, configuration literals and protocol acronyms unchanged. Use Persian
+  digits for quantities in natural prose where the formatter owns the number; keep technical
+  metrics, identifiers and machine-readable values in their existing Latin-digit format. Dates
+  retain the Gregorian calendar and the configured time zone. See `GLOSSARY.md` for terminology.
+  Translations require review by a native Persian reader.
+
+  Translate the feature and action, not an isolated word. Write natural Persian familiar to Iranian
+  developers and operators; prefer clarity over literal equivalence and retain established technical
+  terms when helpful. Navigation names stay short and descriptive, and buttons name their actual
+  action. Preserve distinctions between technical concepts, review occurrences in context rather
+  than replacing globally, and use the glossary consistently across pages. Preserve placeholders,
+  ICU expressions and formatting contracts. Technical metrics retain Latin digits and K/M/B/T;
+  prose counts may use Persian digits. Keep TPM/RPM terminology, Gregorian dates, the configured
+  time zone, currency units and formatting, model names and API identifiers unchanged.
+
+  | Avoid | Prefer |
+  | --- | --- |
+  | بینش‌ها | تحلیل مصرف |
+  | روندها (the Trends page name) | پایش عملکرد |
+  | تصویر شطرنجی | تصویر پیکسلی |
+  | نرخ اصابت کش | نرخ استفاده از کش |
+  | پنجره زمینه | ظرفیت کانتکست |
+  | دفتر قیمت | فهرست قیمت |
+  | ارسال بازگشت | ارسال |
+
+  The alternative «نرخ هیت کش» is understandable, but the approved interface term is
+  «نرخ استفاده از کش»; do not mix them for the same metric.
 
 ## What a sentence may contain
 

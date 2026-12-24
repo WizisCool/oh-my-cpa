@@ -6,7 +6,7 @@ import type { UsageEvent } from '../../../shared/types/usageEvents';
 import { tokenAccountingMessage } from './TokenAccountingNote';
 
 const measurementFormatters = new Map(LANGUAGES.map(({ id, locale }) => [
-  id, new Intl.NumberFormat(locale, { maximumSignificantDigits: 17 }),
+  id, new Intl.NumberFormat(locale, { maximumSignificantDigits: 17, numberingSystem: id === 'fa' ? 'latn' : undefined }),
 ]));
 
 type RequestCostReading =
