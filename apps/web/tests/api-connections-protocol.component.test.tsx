@@ -1,7 +1,9 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { useT } from '../src/shared/i18n';
 import { useState } from 'react';
+import { ApiConnectionsPage } from '../src/features/apiConnections/ApiConnectionsPage';
 import { ApiConnectionEditorDrawer } from '../src/features/apiConnections/components/ApiConnectionEditorDrawer';
 import { useApiConnectionManagement } from '../src/features/apiConnections/components/useApiConnectionManagement';
 import { useApiConnectionIconOverrides } from '../src/features/apiConnections/components/useApiConnectionIconOverrides';
@@ -430,5 +432,38 @@ it('shows five primary protocols by default, reveals secondary drivers via Show 
     const reopenedPrimary = await openSelect(protocol);
     expect(reopenedPrimary.querySelectorAll('[role="option"]').length).toBe(5);
     expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy();
+  } finally { view.unmount(); }
+});
+
+function LocationProbe() {
+  const location = useLocation();
+  return <output data-testid="location-probe">{`${location.pathname}${location.search}${location.hash}`}</output>;
+}
+
+it('preserves unrelated query parameters and URL hash when consuming one-shot deep-link params', async () => {
+  const api = installOmcApi({ providers: [PROVIDER] });
+  api.on('GET', '/management/providers/balances', () => ({ providers: [] }));
+  api.on('GET', '/management/dashboard/providers', () => ({ providers: [] }));
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  const view = renderWithOmc(
+    <>
+      <LocationProbe />
+      <ApiConnectionsPage />
+    </>,
+    {
+      client,
+      route: '/api-connections?provider=openai-compat-0&source=acceptance%20route#details',
+    },
+  );
+  try {
+    await waitFor(() => {
+      const current = new URL(screen.getByTestId('location-probe').textContent ?? '', 'http://localhost');
+      expect(current.pathname).toBe('/api-connections');
+      expect(current.searchParams.has('provider')).toBe(false);
+    });
+    const finalUrl = new URL(screen.getByTestId('location-probe').textContent ?? '', 'http://localhost');
+    expect(finalUrl.searchParams.get('source')).toBe('acceptance route');
+    expect(finalUrl.hash).toBe('#details');
   } finally { view.unmount(); }
 });

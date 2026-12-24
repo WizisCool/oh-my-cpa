@@ -1,7 +1,7 @@
 import type { MessageKey } from '../../shared/i18n/catalog';
 import { ClearFiltersButton, FilterDisclosure } from '../../shared/components/common/FilterDisclosure';
 import React, { useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Select } from '@/shared/components/ui/select';
 import { Button } from '@/shared/components/ui/button';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -240,16 +240,30 @@ export const ApiConnectionsPage: React.FC = () => {
 
   // A drill-down link names the connection it wants opened. The effect resolves it against the
   // loaded list and takes it out of the address as it opens, so a closed drawer stays closed and
-  // the same link opens it again.
-  const [searchParams, setSearchParams] = useSearchParams();
+  // the same link opens it again. Replacing via `navigate` instead of `setSearchParams` keeps
+  // `location.hash` intact (`useSearchParams` navigates to `"?" + params`, which clears hash).
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const replaceSearchParamsPreservingHash = React.useCallback((next: URLSearchParams) => {
+    const query = next.toString();
+    navigate(
+      {
+        pathname: location.pathname,
+        search: query ? `?${query}` : '',
+        hash: location.hash,
+      },
+      { replace: true, state: location.state },
+    );
+  }, [location.hash, location.pathname, location.state, navigate]);
   // Consumed as it opens, so closing the editor or coming back does not open it again.
   React.useEffect(() => {
     if (searchParams.get('action') !== 'add') return;
     const next = new URLSearchParams(searchParams);
     next.delete('action');
-    setSearchParams(next, { replace: true });
+    replaceSearchParamsPreservingHash(next);
     handleOpenCreateOwned();
-  }, [handleOpenCreateOwned, searchParams, setSearchParams]);
+  }, [handleOpenCreateOwned, replaceSearchParamsPreservingHash, searchParams]);
   const addressedConnection = searchParams.get('provider');
   React.useEffect(() => {
     if (!addressedConnection) return;
@@ -263,9 +277,9 @@ export const ApiConnectionsPage: React.FC = () => {
     }
     const next = new URLSearchParams(searchParams);
     next.delete('provider');
-    setSearchParams(next, { replace: true });
+    replaceSearchParamsPreservingHash(next);
     if (matched) handleOpenEdit(matched);
-  }, [addressedConnection, apiConnections, handleOpenEdit, isApiConnectionDrawerOpen, isFetchingApiConnections, isPlaintextReady, searchParams, setSearchParams]);
+  }, [addressedConnection, apiConnections, handleOpenEdit, isApiConnectionDrawerOpen, isFetchingApiConnections, isPlaintextReady, replaceSearchParamsPreservingHash, searchParams]);
 
   // Family labels and the picker's options both come from the family registry, so a
   // family the console manages cannot appear in one and not the other.
