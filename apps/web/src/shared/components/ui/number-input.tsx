@@ -249,8 +249,8 @@ export function NumberInput<T extends number | string = number>({
               isWarning && 'shadow-field-warning hover:not-focus-within:not-data-disabled:shadow-field-warning focus-within:shadow-field-warning-focus',
             ],
         disabled && 'cursor-not-allowed opacity-50',
-        isSmall ? 'h-7 pl-2 pr-1.5 text-body' : isLarge ? 'h-9 pl-3 pr-2 text-body' : 'h-8 pl-2.5 pr-1.5 text-body',
-        !controls && (isSmall ? 'pr-2' : isLarge ? 'pr-3' : 'pr-2.5'),
+        isSmall ? 'h-7 ps-2 pe-1.5 text-body' : isLarge ? 'h-9 ps-3 pe-2 text-body' : 'h-8 ps-2.5 pe-1.5 text-body',
+        !controls && (isSmall ? 'pe-2' : isLarge ? 'pe-3' : 'pe-2.5'),
         className,
       )}
     >
@@ -262,6 +262,7 @@ export function NumberInput<T extends number | string = number>({
       <input
         {...props}
         ref={attachInput}
+        dir="ltr"
         type="text"
         inputMode={precision === 0 ? 'numeric' : 'decimal'}
         role="spinbutton"
@@ -294,7 +295,10 @@ export function NumberInput<T extends number | string = number>({
             stepBy(-1);
           }
         }}
-        className="flex-1 min-w-0 w-full h-full border-0 bg-transparent p-0 tabular-nums text-inherit placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed"
+        className={cn(
+          style?.direction !== 'ltr' && !/^[+-]?\d+(?:[.,]\d+)?$/.test((props.placeholder ?? '').trim()) && 'rtl-placeholder',
+          'flex-1 min-w-0 w-full h-full border-0 bg-transparent p-0 tabular-nums text-inherit placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed',
+        )}
       />
       {(suffix !== undefined && suffix !== null) && (
         <span data-slot="number-input-suffix" className="inline-flex items-center shrink-0 text-muted-foreground text-caption font-sans select-none">

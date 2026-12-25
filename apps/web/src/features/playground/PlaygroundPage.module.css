@@ -117,6 +117,8 @@
 }
 
 .fact-value[data-code] {
+  direction: ltr;
+  unicode-bidi: isolate;
   font-family: var(--font-mono);
   font-weight: 400;
 }
@@ -130,12 +132,12 @@
 }
 
 .fact-aside {
-  margin-left: 4px;
+  margin-inline-start: 4px;
   color: var(--muted);
 }
 
 .fact-hint {
-  margin-left: -2px;
+  margin-inline-start: -2px;
 }
 
 .rerun-trigger:global([data-slot='button']) {
@@ -144,6 +146,8 @@
 }
 
 .menu-model {
+  direction: ltr;
+  unicode-bidi: isolate;
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-mono);
@@ -184,7 +188,7 @@
 
 .edit-frame {
   width: min(100%, 560px);
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 /* ── setup ─────────────────────────────────────────────────────────────────── */
@@ -313,6 +317,8 @@
 }
 
 .inspect-model {
+  direction: ltr;
+  unicode-bidi: isolate;
   color: var(--fg);
   font-family: var(--font-mono);
   font-size: var(--text-body);

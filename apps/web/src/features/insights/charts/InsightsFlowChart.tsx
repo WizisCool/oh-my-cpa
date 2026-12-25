@@ -1,5 +1,6 @@
 import React from 'react';
 import { ChartContainer, type ChartConfig } from '@/shared/components/ui/chart';
+import { useDirection } from '@/shared/components/ui/direction';
 import { TooltipContent, TooltipReadout, TooltipRoot, TOOLTIP_HOVER_GRACE_MS } from '@/shared/components/ui/tooltip';
 import { RADIUS } from '../../../shared/theme/radius';
 import { useTheme } from '../../../shared/theme/ThemeContext';
@@ -56,6 +57,7 @@ export function buildSankeyLayout(
   height: number,
   colorOf: (node: FlowNode) => string,
   labelOf: (node: FlowNode) => string,
+  direction: 'ltr' | 'rtl' = 'ltr',
 ): { layoutNodes: LayoutNode[]; ribbons: LayoutRibbon[] } {
   const padRight = width < 480 ? PAD_RIGHT_NARROW : PAD_RIGHT_WIDE;
   if (nodes.length === 0 || width <= PAD_LEFT + padRight) {
@@ -91,7 +93,8 @@ export function buildSankeyLayout(
     const usableH = Math.max(0, innerHeight - totalGaps);
     const minNodeH = count > 0 ? Math.min(4, usableH / count) : 0;
     const extraH = Math.max(0, usableH - count * minNodeH);
-    const x = PAD_LEFT + (maxLevel === 0 ? 0 : (level / maxLevel) * innerWidth);
+    const ltrX = PAD_LEFT + (maxLevel === 0 ? 0 : (level / maxLevel) * innerWidth);
+    const x = direction === 'rtl' ? width - ltrX - NODE_WIDTH : ltrX;
 
     let cursorY = PAD_TOP;
     levelNodes.forEach((node, idx) => {
@@ -128,8 +131,8 @@ export function buildSankeyLayout(
     sourceOffsets.set(source.node.id, sOff + sh);
     targetOffsets.set(target.node.id, tOff + th);
 
-    const x0 = source.x + NODE_WIDTH;
-    const x1 = target.x;
+    const x0 = direction === 'rtl' ? source.x : source.x + NODE_WIDTH;
+    const x1 = direction === 'rtl' ? target.x + NODE_WIDTH : target.x;
     const cx = (x0 + x1) / 2;
     const sy0 = source.y + sOff;
     const sy1 = sy0 + Math.max(1, sh);
@@ -165,6 +168,8 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
   height = 320,
 }) => {
   useTheme();
+  const direction = useDirection();
+  const clipPrefix = React.useId().replace(/:/g, '');
   const { style } = useTokenDisplayStyle();
   const { formatMetric, formatMetricExact } = useInsightsFormat();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
@@ -173,7 +178,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
   const [width, setWidth] = React.useState(680);
   const [hoverTip, setHoverTip] = React.useState<{
     anchor: SVGElement;
-    name: string;
+    name: React.ReactNode;
     color?: string;
     value: number;
   } | null>(null);
@@ -197,7 +202,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
 
   const showTip = React.useCallback((tip: {
     anchor: SVGElement;
-    name: string;
+    name: React.ReactNode;
     color?: string;
     value: number;
   }) => {
@@ -252,8 +257,8 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
 
   const config = React.useMemo<ChartConfig>(() => ({}), []);
   const { layoutNodes, ribbons } = React.useMemo(
-    () => buildSankeyLayout(nodes, links, width, height, colorOf, labelOf),
-    [colorOf, height, labelOf, links, nodes, width],
+    () => buildSankeyLayout(nodes, links, width, height, colorOf, labelOf, direction),
+    [colorOf, height, labelOf, links, nodes, width, direction],
   );
 
   return (
@@ -297,7 +302,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                   if (e.pointerType === 'touch') return;
                   showTip({
                     anchor: e.currentTarget,
-                    name: `${ribbon.source.label} → ${ribbon.target.label}`,
+                    name: <><bdi>{ribbon.source.label}</bdi>{direction === 'rtl' ? ' ← ' : ' → '}<bdi>{ribbon.target.label}</bdi></>,
                     color: ribbon.source.color,
                     value: ribbon.value,
                   });
@@ -314,7 +319,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                       ? null
                       : {
                           anchor: el,
-                          name: `${ribbon.source.label} → ${ribbon.target.label}`,
+                          name: <><bdi>{ribbon.source.label}</bdi>{direction === 'rtl' ? ' ← ' : ' → '}<bdi>{ribbon.target.label}</bdi></>,
                           color: ribbon.source.color,
                           value: ribbon.value,
                         },
@@ -325,10 +330,20 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
           })}
         </g>
         <g>
-          {layoutNodes.map((item) => {
+          {layoutNodes.map((item, index) => {
             const dimmed = Boolean(isDimmed?.(item.node));
             const clickable = !item.node.folded && Boolean(onSelect);
-            const displayLabel = item.label.length > 20 ? `${item.label.slice(0, 19)}…` : item.label;
+            const previousX = Math.max(0, ...layoutNodes.filter((other) => other.x < item.x).map((other) => other.x + NODE_WIDTH + 8));
+            const labelEnd = item.x - 8;
+            const maxChars = direction === 'rtl'
+              ? Math.min(20, Math.max(4, Math.floor(Math.max(0, labelEnd - previousX) / 6.5)))
+              : 20;
+            const displayLabel = item.label.length > maxChars ? `${item.label.slice(0, maxChars - 1)}…` : item.label;
+            const isRtlLabel = /[\u0590-\u08FF]/.test(displayLabel);
+            const textDirection = isRtlLabel ? 'rtl' : 'ltr';
+            const textAnchor = direction === 'rtl'
+              ? (isRtlLabel ? 'start' : 'end')
+              : (isRtlLabel ? 'end' : 'start');
             return (
               <g
                 key={item.node.id}
@@ -358,10 +373,18 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                   fill={item.color}
                   fillOpacity={dimmed ? 0.25 : 1}
                 />
+                {direction === 'rtl' && (
+                  <clipPath id={`${clipPrefix}-${index}`}>
+                    <rect x={previousX} y={0} width={Math.max(0, labelEnd - previousX)} height={height} />
+                  </clipPath>
+                )}
                 <text
-                  x={item.x + NODE_WIDTH + 8}
+                  x={direction === 'rtl' ? labelEnd : item.x + NODE_WIDTH + 8}
                   y={item.y + item.h / 2}
                   dominantBaseline="central"
+                  direction={textDirection}
+                  textAnchor={textAnchor}
+                  clipPath={direction === 'rtl' ? `url(#${clipPrefix}-${index})` : undefined}
                   fill="var(--fg)"
                   fillOpacity={dimmed ? 0.45 : 1}
                 >

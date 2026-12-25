@@ -12,6 +12,8 @@
 }
 
 .drawer-model {
+  direction: ltr;
+  unicode-bidi: isolate;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -72,12 +74,12 @@
 }
 
 .required {
-  margin-left: 2px;
+  margin-inline-start: 2px;
   color: var(--danger);
 }
 
 .match-kind {
-  margin-left: auto;
+  margin-inline-start: auto;
   flex: none;
   color: var(--meta);
   font-size: var(--text-caption);
@@ -106,9 +108,13 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  text-align: start;
 }
 
 .upstream-id {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: match-parent;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -184,7 +190,7 @@
   padding: 6px 10px;
   color: var(--fg-2);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   background: transparent;
   border: 0;
@@ -391,7 +397,7 @@
 }
 
 .tier-window > :last-child:not(.tier-field) {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .tier-weekdays {
@@ -493,11 +499,11 @@
 .tier-card-action {
   position: absolute;
   top: 10px;
-  right: 10px;
+  inset-inline-end: 10px;
 }
 
 .tier-card-action + .tier-group-head {
-  padding-right: 36px;
+  padding-inline-end: 36px;
 }
 
 .tier-condition {
@@ -508,7 +514,7 @@
 }
 
 .tier-condition > :last-child {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .tier-threshold {
@@ -633,7 +639,7 @@
 .schedule th,
 .schedule td {
   padding: 6px 8px;
-  text-align: right;
+  text-align: end;
   font-weight: 400;
   white-space: nowrap;
   border-bottom: 1px solid var(--border-soft);
@@ -645,13 +651,13 @@
 }
 
 .schedule th:first-child {
-  text-align: left;
+  text-align: start;
   color: var(--fg-2);
   white-space: normal;
 }
 
 .schedule tbody th :global(.omc-icon) {
-  margin-right: 4px;
+  margin-inline-end: 4px;
   color: var(--meta);
 }
 
@@ -665,7 +671,7 @@
 }
 
 .schedule-ratio {
-  margin-left: 4px;
+  margin-inline-start: 4px;
   font-size: var(--text-caption);
 }
 
@@ -684,13 +690,13 @@
 .breakdown-table th,
 .breakdown-table td {
   padding: 6px 8px;
-  text-align: right;
+  text-align: end;
   font-weight: 400;
   border-bottom: 1px solid var(--border-soft);
 }
 
 .breakdown-table th:first-child {
-  text-align: left;
+  text-align: start;
   color: var(--fg-2);
 }
 

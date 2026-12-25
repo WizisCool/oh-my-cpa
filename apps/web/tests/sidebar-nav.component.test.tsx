@@ -2,6 +2,7 @@ import React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useBlocker, useNavigate, useSearchParams } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DirectionProvider } from '@base-ui/react/direction-provider';
 import { installOmcApi, type OmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 import { AppLayout } from '../src/shared/components/common/AppLayout';
@@ -115,6 +116,21 @@ describe('sidebar layout panel', () => {
 });
 
 describe('desktop sidebar preference', () => {
+  it('widens the RTL leading rail when its physical left edge moves left', async () => {
+    api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
+    api.on('GET', '/management/system/updates', () => ({ omc_version: { state: 'unchecked' }, cpa_version: { state: 'unchecked' } }));
+    api.state.preferences.omc_sidebar_width = 280;
+    renderWithOmc(<DirectionProvider direction="rtl"><ThemeProvider><AppLayout /></ThemeProvider></DirectionProvider>, { route: '/dashboard' });
+    const edge = await screen.findByRole('separator', { name: 'Resize sidebar' });
+    fireEvent.keyDown(edge, { key: 'Home' });
+    await waitFor(() => expect(window.localStorage.getItem('omc:pref:omc_sidebar_width')).toBe('320'));
+    fireEvent.keyDown(edge, { key: 'ArrowRight' });
+    await waitFor(() => expect(window.localStorage.getItem('omc:pref:omc_sidebar_width')).toBe('296'));
+    fireEvent.keyDown(edge, { key: 'ArrowLeft' });
+    await waitFor(() => expect(window.localStorage.getItem('omc:pref:omc_sidebar_width')).toBe('320'));
+    expect(api.preferenceWrites().filter(({ key }) => key === 'omc_sidebar_width')).toHaveLength(0);
+  });
+
   it('reads sidebar collapse synchronously from localStorage and adopts legacy server values without PUT writes', async () => {
     api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
     api.on('GET', '/management/system/updates', () => ({ omc_version: { state: 'unchecked' }, cpa_version: { state: 'unchecked' } }));
@@ -348,6 +364,26 @@ describe('sidebar folds', () => {
       surface.container.querySelector('.app-menu [data-route-path="/plugins/store"]')?.classList.contains('app-menu-item-selected'),
     ).toBe(true));
     expect(surface.container.querySelector('button[data-nav-group="plugins"]')).toBeNull();
+  });
+
+  it('enters an RTL collapsed flyout with ArrowLeft and returns focus with ArrowRight', async () => {
+    api.state.preferences.omc_nav_folded = ['plugins'];
+    api.state.preferences.omc_sidebar_collapsed = true;
+    api.on('GET', '/management/system/repository', () => ({ stargazers_count: 0 }));
+    api.on('GET', '/management/system/updates', () => ({ omc_version: { state: 'unchecked' }, cpa_version: { state: 'unchecked' } }));
+    const surface = renderWithOmc(<DirectionProvider direction="rtl"><ThemeProvider><AppLayout /></ThemeProvider></DirectionProvider>, { route: '/dashboard' });
+    const mark = await waitFor(() => {
+      const node = surface.container.querySelector<HTMLElement>('button.app-menu-group-icon[data-nav-group="plugins"]');
+      expect(node).not.toBeNull();
+      return node!;
+    });
+    fireEvent.click(mark);
+    const flyout = await screen.findByRole('dialog', { name: mark.getAttribute('aria-label')! });
+    fireEvent.keyDown(mark, { key: 'ArrowLeft' });
+    await waitFor(() => expect(flyout.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+    await waitFor(() => expect(document.activeElement).toBe(mark));
+    expect(screen.queryByRole('dialog', { name: mark.getAttribute('aria-label')! })).toBeNull();
   });
 });
 

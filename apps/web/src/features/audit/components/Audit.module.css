@@ -120,6 +120,8 @@
 }
 
 .audit-target {
+  direction: ltr;
+  unicode-bidi: isolate;
   display: inline-block;
   max-width: 100%;
   padding: 0 6px;
@@ -175,6 +177,8 @@
 }
 
 .audit-mono {
+  direction: ltr;
+  unicode-bidi: isolate;
   font-family: var(--font-mono);
   font-size: var(--text-caption);
 }
@@ -208,7 +212,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background-color var(--motion-fast) ease;
 }

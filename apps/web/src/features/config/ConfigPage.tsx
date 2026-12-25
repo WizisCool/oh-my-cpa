@@ -561,7 +561,7 @@ export const ConfigPage: React.FC = () => {
               </div>
             )}
             <div className="config-source-actions">
-              {isSourceFocused && <Button size="sm" icon={<ArrowLeftOutlined />} onClick={() => setIsSourceFocused(false)}>{t('cfg.source_return')}</Button>}
+              {isSourceFocused && <Button size="sm" icon={<ArrowLeftOutlined className="rtl-mirror" />} onClick={() => setIsSourceFocused(false)}>{t('cfg.source_return')}</Button>}
               <Button
                 size="sm"
                 icon={<SearchOutlined />}

@@ -254,7 +254,7 @@ export const TimeRangePicker: React.FC<TimeRangePickerProps> = ({
         onClick={() => switchMode(mode === 'custom' && !isSheet ? 'quick' : 'custom')}
       >
         <span className="glyph-label">{t('time_range.custom')}</span>
-        <RightOutlined className="time-range-custom-caret" />
+        <RightOutlined className="rtl-mirror time-range-custom-caret" />
       </button>
     </div>
   );
@@ -274,7 +274,7 @@ export const TimeRangePicker: React.FC<TimeRangePickerProps> = ({
       />
       <div className="time-range-fields">
         {renderField('start')}
-        <span className="time-range-fields-arrow" aria-hidden="true">→</span>
+        <span className="rtl-mirror time-range-fields-arrow" aria-hidden="true">→</span>
         {renderField('end')}
       </div>
       <p className="time-range-error" role="alert">{errorKey ? t(errorKey) : ''}</p>
@@ -343,7 +343,7 @@ export const TimeRangePicker: React.FC<TimeRangePickerProps> = ({
                 {mode === 'quick' ? presetList : (
                   <>
                     <button type="button" className="time-range-back" onClick={() => setMode('quick')}>
-                      <LeftOutlined />
+                      <LeftOutlined className="rtl-mirror" />
                       <span className="glyph-label">{t('time_range.quick')}</span>
                     </button>
                     {customForm}

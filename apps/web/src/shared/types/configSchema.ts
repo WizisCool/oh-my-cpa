@@ -129,6 +129,8 @@ export interface ConfigFieldDefinition {
   /** Earlier v8 layout; also the compatible write path when neither spelling is present. */
   legacyYamlPath?: string[];
   type: ConfigFieldType;
+  /** Control direction; omitted or null inherits the surrounding direction. */
+  dir?: 'ltr' | 'rtl' | null;
   /** Optional pre-save string validator matching CPA's config validation rules. */
   stringValidation?: ConfigStringValidation;
   /** Optional pre-save numeric validator matching CPA's config validation rules. */
@@ -725,6 +727,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'string_list',
     placeholder: '127.0.0.1, 192.0.2.0/24',
     keywords: ['proxy', 'trusted', 'forwarded', 'cidr', 'x-forwarded-for'],
+    dir: 'ltr',
   },
   {
     id: 'maxRequestBodyBytes',
@@ -1016,6 +1019,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'string_list',
     placeholderKey: 'cfg.string_list_placeholder',
     keywords: ['affinity', 'session', 'rebind', 'never', 'models', 'pin'],
+    dir: 'ltr',
   },
   {
     id: 'videoResultAuthCacheTTL',
@@ -1423,6 +1427,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'string_list',
     placeholder: 'orca_desktop',
     keywords: ['codex', 'extra-user-agents', 'user-agent', 'originator', 'client'],
+    dir: 'ltr'
   },
   // CPA decodes this mapping strictly: `enabled` must be a boolean, `ttl` a
   // string or whole seconds and `limit` an integer, and any other key is
@@ -1751,6 +1756,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'string_list',
     placeholderKey: 'cfg.string_list_placeholder',
     keywords: ['claude', 'native', 'entrypoint', 'entrypoints', 'header', 'client'],
+    dir: 'ltr',
   },
   // Operator overrides added in CPA v8.0.30. They exist only under the
   // canonical path, so they declare no historical spelling.
@@ -1761,6 +1767,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     yamlPath: ['upstream', 'claude', 'header-defaults', 'anthropic-beta-strip'],
     type: 'string_list',
     keywords: ['claude', 'anthropic-beta', 'beta', 'strip', 'header'],
+    dir: 'ltr',
   },
   {
     id: 'claudeHeaderAnthropicBetaAppend',
@@ -1769,6 +1776,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     yamlPath: ['upstream', 'claude', 'header-defaults', 'anthropic-beta-append'],
     type: 'string_list',
     keywords: ['claude', 'anthropic-beta', 'beta', 'append', 'header'],
+    dir: 'ltr',
   },
   {
     id: 'claudeHeaderInjectDiagnostics',

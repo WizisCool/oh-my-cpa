@@ -88,7 +88,7 @@ export const RequestPagination = React.memo(function RequestPagination({
             <Tooltip title={t('events.prev_page')}>
               <Button
                 aria-label={t('events.prev_page')}
-                icon={<LeftOutlined />}
+                icon={<LeftOutlined className="rtl-mirror" />}
                 disabled={!hasPrev || isFetching}
                 onClick={onPrev}
               />
@@ -96,7 +96,7 @@ export const RequestPagination = React.memo(function RequestPagination({
             <Tooltip title={t('events.next_page')}>
               <Button
                 aria-label={t('events.next_page')}
-                icon={<RightOutlined />}
+                icon={<RightOutlined className="rtl-mirror" />}
                 disabled={!hasMore || !hasNextCursor || isFetching || isError}
                 onClick={onNext}
               />

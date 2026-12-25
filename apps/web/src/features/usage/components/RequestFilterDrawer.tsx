@@ -343,6 +343,7 @@ export const RequestFilterDrawer: React.FC<RequestFilterDrawerProps> = ({
       />
       <Input
         id="req-regex-pattern"
+        dir="ltr"
         className={styles['regex-pattern']}
         aria-label={t('events.regex')}
         placeholder="^claude-.*-(opus|sonnet)"

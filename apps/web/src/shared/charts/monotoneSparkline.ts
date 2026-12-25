@@ -122,6 +122,7 @@ export function buildMonotoneSparkline(
   height: number,
   margin: SparklineMargin = DEFAULT_SPARKLINE_MARGIN,
   domain?: SparklineDomain,
+  direction: 'ltr' | 'rtl' = 'ltr',
 ): SparklineGeometry {
   const x0 = margin.left;
   const x1 = Math.max(x0 + 1, width - margin.right);
@@ -143,7 +144,7 @@ export function buildMonotoneSparkline(
   const measured: SparklineMarker[] = [];
   for (let i = 0; i < n; i += 1) {
     const sample = samples[i]!;
-    const x = n === 1 ? (x0 + x1) / 2 : x0 + (i / (n - 1)) * plotWidth;
+    const x = n === 1 ? (x0 + x1) / 2 : x0 + (direction === 'rtl' ? 1 - i / (n - 1) : i / (n - 1)) * plotWidth;
     if (sample.value === null || !Number.isFinite(sample.value)) {
       points[i] = { x, y: null, t: sample.t, value: null };
       continue;
@@ -213,6 +214,7 @@ export function resolveSparklineIndex(
   count: number,
   margin: SparklineMargin = DEFAULT_SPARKLINE_MARGIN,
   logicalWidth = 240,
+  direction: 'ltr' | 'rtl' = 'ltr',
 ): number | null {
   if (count <= 0) return null;
   if (count === 1) return 0;
@@ -221,7 +223,8 @@ export function resolveSparklineIndex(
   const x0 = margin.left;
   const span = Math.max(1, logicalWidth - margin.left - margin.right);
   const ratio = (viewBoxX - x0) / span;
-  return Math.max(0, Math.min(count - 1, Math.round(ratio * (count - 1))));
+  const index = Math.max(0, Math.min(count - 1, Math.round(ratio * (count - 1))));
+  return direction === 'rtl' ? count - 1 - index : index;
 }
 
 /** Converts a logical SVG viewBox x-coordinate back into host pixel space. */

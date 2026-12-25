@@ -403,7 +403,9 @@ export const TrendsPage: React.FC = () => {
   const rangeControl = <InsightsRangeControl range={range} onChange={changeRange} isDisabled={!isRangeStored} />;
   const subtitle = shownWindow ? (
     <span className={styles['window-span']}>
-      {`${dayjs(shownWindow.from).format('MM-DD HH:mm')} – ${shownWindow.open_end ? t('dash.range.until_now') : dayjs(shownWindow.to).format('MM-DD HH:mm')}`}
+      <bdi dir="ltr">{dayjs(shownWindow.from).format('MM-DD HH:mm')}</bdi>
+      {' – '}
+      {shownWindow.open_end ? t('dash.range.until_now') : <bdi dir="ltr">{dayjs(shownWindow.to).format('MM-DD HH:mm')}</bdi>}
     </span>
   ) : t('dash.loading');
   const header = (

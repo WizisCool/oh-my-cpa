@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDirection } from '@/shared/components/ui/direction';
 import { cn } from '@/shared/lib/utils';
 import { AppModal } from '../../shared/components/common/AppModal';
 import { Notice } from '../../shared/components/feedback';
@@ -35,6 +36,7 @@ export interface RedeemResetCreditDialogProps {
  */
 export function RedeemResetCreditDialog({ open, credits, targetName, nowMS, onConfirm, onClose }: RedeemResetCreditDialogProps) {
   const t = useT();
+  const direction = useDirection();
   const optionRefs = React.useRef(new Map<string, HTMLButtonElement>());
   const isLiveClock = nowMS === undefined;
 
@@ -139,7 +141,9 @@ export function RedeemResetCreditDialog({ open, credits, targetName, nowMS, onCo
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, position: number) => {
     let next: number;
-    switch (event.key) {
+    const key = direction === 'rtl' && event.key === 'ArrowLeft' ? 'ArrowRight'
+      : direction === 'rtl' && event.key === 'ArrowRight' ? 'ArrowLeft' : event.key;
+    switch (key) {
       case 'ArrowDown':
       case 'ArrowRight':
         next = (position + 1) % eligible.length;

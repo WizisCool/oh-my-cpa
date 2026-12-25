@@ -760,7 +760,7 @@
   }
   .omc-sheet-surface[data-side='left'][data-starting-style],
   .omc-sheet-surface[data-side='left'][data-ending-style] {
-    transform: translateX(-100%);
+    transform: translateX(calc(-100% - 16px));
   }
   .omc-sheet-surface[data-side='bottom'][data-starting-style],
   .omc-sheet-surface[data-side='bottom'][data-ending-style] {
@@ -877,7 +877,7 @@
     transform: translateX(calc(100% + 16px));
   }
   :root:not([data-reduced-motion='true']) .omc-sheet-surface[data-open][data-side='left'] {
-    transform: translateX(-100%);
+    transform: translateX(calc(-100% - 16px));
   }
   :root:not([data-reduced-motion='true']) .omc-sheet-surface[data-open][data-side='bottom'] {
     transform: translateY(100%);
@@ -994,6 +994,7 @@
 .rolling-number-static {
   display: inline-block;
   direction: ltr;
+  unicode-bidi: isolate;
   white-space: nowrap;
   line-height: 1;
   font-kerning: none;
@@ -1503,9 +1504,9 @@ h1, h2, h3, h4 { font-family: inherit; }
 }
 /* The resize cursor arrives with the grip, not before it (elasticEdge.ts arms both at once). */
 .panel-resize[data-armed] { cursor: ew-resize; }
-/* A drawer's handle is its own child on its left side; the rail's is the shell's, on the seam. */
-.panel-resize[data-edge='left'] { left: -12px; }
-.app-shell > .panel-resize { left: calc(var(--sider-live, var(--sider-width)) - 12px); }
+/* A drawer's handle is its own child on its leading side; the rail's is the shell's, on the seam. */
+.panel-resize[data-edge='start'] { inset-inline-start: -12px; }
+.app-shell > .panel-resize { inset-inline-start: calc(var(--sider-live, var(--sider-width)) - 12px); }
 .panel-resize-grip {
   position: absolute;
   top: 0;
@@ -1619,7 +1620,7 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
 }
 .reorder-handle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .reorder-handle.is-edge {
-  position: absolute; inset-block: 0; left: 0; z-index: 1; width: 12px; font-size: var(--text-caption);
+  position: absolute; inset-block: 0; inset-inline-start: 0; z-index: 1; width: 12px; font-size: var(--text-caption);
   opacity: 0; transform: translateX(-4px);
   transition: opacity var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard),
     background-color var(--motion-fast) var(--ease-standard);
@@ -1866,7 +1867,7 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   max-width: 65%;
   margin: 0;
   font-size: var(--text-body);
-  text-align: right;
+  text-align: end;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -1917,6 +1918,12 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
     linear-gradient(to right, transparent, #000) 100% 0 / var(--scroll-fade-end) 100% no-repeat no-clip;
   animation-timeline: scroll(self inline);
 }
+.scroll-fade-x:dir(rtl) {
+  mask:
+    linear-gradient(#000, #000) no-clip subtract,
+    linear-gradient(to left, #000, transparent) 100% 0 / var(--scroll-fade-start) 100% no-repeat no-clip,
+    linear-gradient(to left, transparent, #000) 0 0 / var(--scroll-fade-end) 100% no-repeat no-clip;
+}
 .scroll-fade-x::-webkit-scrollbar { display: none; }
 /* The same cue down a column that scrolls under an overlay thumb (`OverlayScrollArea`): its top
    edge fades once something has scrolled behind it and its bottom edge while more lies below.
@@ -1933,7 +1940,8 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
 @keyframes scroll-fade-start { to { --scroll-fade-start: var(--scroll-fade-size); } }
 @keyframes scroll-fade-end { from { --scroll-fade-end: var(--scroll-fade-size); } }
 @supports not (animation-timeline: scroll()) {
-  .scroll-fade-x { mask: none; scrollbar-width: thin !important; }
+  .scroll-fade-x,
+  .scroll-fade-x:dir(rtl) { mask: none; scrollbar-width: thin !important; }
   .scroll-fade-x::-webkit-scrollbar { display: block; }
   .scroll-fade-y { mask: none; }
 }
@@ -1968,6 +1976,33 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
 .terminal-muted { color: var(--muted); }
 /* A machine identifier or code token outside `<code>`: the mono role. */
 .terminal-mono { font-family: var(--font-mono); }
+
+/* Isolate exact values without inserting formatting characters into copyable data. Keep these
+   roles on the token, not on a layout row that also holds translated labels or controls. */
+:is(code, pre, kbd, samp, .terminal-mono, .font-mono) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+pre { text-align: left; }
+
+/* The placeholder follows the interface; entered technical values keep their explicit LTR direction. */
+html[dir='rtl'] :is([dir='ltr'].rtl-placeholder, .rtl-placeholder [dir='ltr']):placeholder-shown {
+  direction: rtl;
+  text-align: right;
+}
+
+/* Only semantic navigation glyphs opt in; brands, status and technical drawings never mirror. */
+:root[dir='rtl'] .rtl-mirror { scale: -1 1; }
+
+/* These are physical data coordinate systems, not reading-order layouts. */
+.recharts-surface, .omc-sparkline-surface { direction: ltr; unicode-bidi: isolate; }
+.app-menu-group-title:not([data-panel-open]):dir(rtl) .app-menu-group-chevron { rotate: 90deg; }
+.reorder-handle.is-edge:dir(rtl) { transform: translateX(4px); }
+.reorder-handle.is-edge:dir(rtl):is(:hover, :focus-visible, .is-active) { transform: none; }
+@media (hover: none) {
+  .reorder-handle.is-edge:dir(rtl) { transform: none; }
+}
+.app-sider:dir(rtl), .mobile-nav-drawer:dir(rtl) [data-slot='sheet-body'] { padding-inline-start: env(safe-area-inset-right); }
 
 /* A scrollbar is a quiet wash of the ink on no track, so an inner list's bar reads as part of the
    panel rather than as a grey slab beside it. Engines that honour the standard properties use
@@ -2011,7 +2046,8 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   flex-direction: column;
   border: 0;
   height: calc(100% - var(--app-body-inset) * 2);
-  margin: var(--app-body-inset) var(--app-body-inset) var(--app-body-inset) 0;
+  margin-block: var(--app-body-inset);
+  margin-inline: 0 var(--app-body-inset);
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -2030,7 +2066,7 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
   width: var(--sider-live, var(--sider-width, 236px));
   height: 100%;
   overflow: hidden;
-  padding-left: env(safe-area-inset-left);
+  padding-inline-start: env(safe-area-inset-left);
   background: var(--canvas);
   transition: width var(--motion-base) var(--ease-standard);
   contain: layout style paint;
@@ -2122,7 +2158,8 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   button.app-menu-group-title::before {
     content: '';
     position: absolute;
-    inset: -12px -24px -2px -4px;
+    inset-block: -12px -2px;
+    inset-inline: -4px -24px;
   }
   .app-menu-group:first-child button.app-menu-group-title::before { top: -2px; }
 }
@@ -2147,6 +2184,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .app-menu-group-title:not([data-panel-open]) .app-menu-group-chevron { rotate: -90deg; }
 @media (hover: hover) {
   .app-menu-group-title[data-panel-open] .app-menu-group-chevron { opacity: 0; translate: -4px 0; }
+  .app-menu-group-title[data-panel-open]:where(:dir(rtl)) .app-menu-group-chevron { translate: 4px 0; }
   .app-menu-group:hover .app-menu-group-chevron,
   button.app-menu-group-title:focus-visible .app-menu-group-chevron {
     opacity: 0.5;
@@ -2185,7 +2223,8 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   gap: 10px;
   width: 100%;
   height: 32px;
-  padding: 0 10px 0 24px;
+  padding-block: 0;
+  padding-inline: 24px 10px;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--fg-2);
@@ -2263,7 +2302,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 /* Stands in for every page while the gateway is older than CPA v8. The steps read
    left-aligned under the centred result, like instructions rather than a slogan. */
 .cpa-blocked { max-width: 680px; margin: 48px auto; padding: 0 16px; }
-.cpa-blocked-steps { text-align: left; display: flex; flex-direction: column; gap: 12px; }
+.cpa-blocked-steps { text-align: start; display: flex; flex-direction: column; gap: 12px; }
 /* Collapsed: center the icon structurally inside its 38x32 pill. */
 .app-sider-collapsed .app-menu-item {
   justify-content: center;
@@ -2301,7 +2340,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .app-header-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-size: var(--text-body); font-weight: 500; }
 /* Neutral, not amber: amber is the console's warning hue, and this star is a count. */
 .header-star-icon { color: var(--fg-2); }
-.header-star-count { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.header-star-count { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; color: var(--fg-2); font-variant-numeric: tabular-nums; }
 .app-header-divider { flex: none; width: 1px; height: 16px; margin: 0 2px; background: var(--border); }
 /* The demonstration's marker. It borrows the credential card's own badge language -
    accent text on the surface with a border edge - rather than introducing a hue, so it
@@ -2350,7 +2389,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .mobile-nav-drawer { background: var(--canvas); }
 .mobile-nav-drawer [data-slot='sheet-body'] {
   padding: 0;
-  padding-left: env(safe-area-inset-left);
+  padding-inline-start: env(safe-area-inset-left);
 }
 .mobile-nav-drawer .app-brand { cursor: default; }
 /* ── sign-in ──────────────────────────────────────────────────────────────
@@ -2374,8 +2413,10 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 0 max(20px, env(safe-area-inset-right)) 0 max(28px, env(safe-area-inset-left));
+  padding-block: 0;
+  padding-inline: max(28px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
 }
+.auth-header:dir(rtl) { padding-inline: max(28px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-left)); }
 .auth-header-menus { display: flex; align-items: center; gap: 6px; }
 .auth-main {
   min-height: 0;
@@ -2412,8 +2453,10 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 
 @media (max-width: 640px) {
   .auth-header {
-    padding: 0 16px 0 20px;
+    padding-block: 0;
+    padding-inline: 20px 16px;
   }
+  .auth-header:dir(rtl) { padding-inline: 20px 16px; }
   .auth-main {
     padding: 8px 20px 56px;
   }
@@ -2830,7 +2873,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   min-width: 0;
 }
 .placeholder-toolbar-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.placeholder-toolbar-trailing { margin-left: auto; }
+.placeholder-toolbar-trailing { margin-inline-start: auto; }
 .placeholder-chip-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 /* Model Square's own tracks (`ModelSquarePage.module.css`), so the list lands where its frame stood. */
 .placeholder-catalog { container: placeholder-catalog / inline-size; }
@@ -3032,7 +3075,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 }
 .placeholder-routing-board { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .placeholder-routing-entry { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; }
-.placeholder-routing-lens { margin-left: auto; }
+.placeholder-routing-lens { margin-inline-start: auto; }
 .placeholder-routing-tier {
   display: grid;
   grid-template-columns: 148px minmax(0, 1fr);
@@ -3106,7 +3149,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 }
 .placeholder-system-product-head { display: flex; flex-direction: column; gap: 6px; }
 .placeholder-system-versions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
-.placeholder-system-action { margin-left: auto; }
+.placeholder-system-action { margin-inline-start: auto; }
 .placeholder-system-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .placeholder-plugins-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; padding-top: 2px; }
 .placeholder-plugin-host { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; }
@@ -3156,7 +3199,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   .placeholder-stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .placeholder-toolbar-search { flex: 1 1 100%; width: 100%; }
   .placeholder-anatomy-parts { grid-template-columns: minmax(0, 1fr); }
-  .placeholder-toolbar-trailing { margin-left: 0; }
+  .placeholder-toolbar-trailing { margin-inline-start: 0; }
   .placeholder-routing-tier { grid-template-columns: 1fr; }
   .placeholder-routing-lens { display: none; }
   .placeholder-chart-rhythm { grid-template-columns: repeat(12, minmax(0, 1fr)); }
@@ -3201,7 +3244,8 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
   gap: 10px;
   width: 100%;
   height: 32px;
-  padding: 0 10px 0 24px;
+  padding-block: 0;
+  padding-inline: 24px 10px;
   border-radius: var(--radius-md);
 }
 .shell-loading-nav-item.is-selected {
@@ -3579,6 +3623,11 @@ label.setting-title,
 .config-mono-input {
   font-family: var(--font-mono);
 }
+:is(input, textarea).config-mono-input:not([dir='rtl']),
+.config-mono-input:not([dir='rtl']) :is(input, textarea):not([dir='rtl']) {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
 
 /* At the shell's narrow width the toolbar stacks: the title row above, the search and its tools
    below. The title and the status pills wrap rather than share one squeezed line, and the title does
@@ -3683,7 +3732,7 @@ label.setting-title,
   border-radius: var(--radius-lg);
   background: var(--bg);
   color: var(--fg);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: var(--select-transition);
 }
@@ -3820,7 +3869,7 @@ label.setting-title,
 .palette-editor-actions {
   display: flex;
   gap: 8px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 /* One row per authored token: what it paints, its colour, and what it measures against the page.
@@ -3845,7 +3894,7 @@ label.setting-title,
   justify-content: flex-end;
   gap: 4px;
   font-size: var(--text-caption);
-  text-align: right;
+  text-align: end;
   font-variant-numeric: tabular-nums;
 }
 
@@ -3899,8 +3948,8 @@ label.setting-title,
   /* The editor's three columns become a stack: a 132px colour control beside a fixed ratio column
      cannot also hold a token name on a phone, and the ratio belongs under the colour it measures. */
   .palette-token-row { grid-template-columns: minmax(0, 1fr) 132px; }
-  .palette-token-ratio { grid-column: 1 / -1; justify-content: flex-start; text-align: left; }
-  .palette-editor-actions { margin-left: 0; }
+  .palette-token-ratio { grid-column: 1 / -1; justify-content: flex-start; text-align: start; }
+  .palette-editor-actions { margin-inline-start: 0; }
 }
 /* The config panel's rows hand every control a fixed 380px column, which suits its own text inputs
    and switches. These are segmented pickers three or four items wide and measure 456px, so that

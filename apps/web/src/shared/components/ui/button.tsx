@@ -41,9 +41,9 @@ const buttonVariants = cva(
         link: 'h-auto px-0 py-0 bg-transparent text-brand hover:enabled:underline shadow-none',
       },
       size: {
-        default: 'h-8 px-3 text-body gap-1.5 has-data-[icon=inline-end]:pr-2.5 has-data-[icon=inline-start]:pl-2.5',
-        sm: 'h-7 px-2.5 text-body gap-1.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2',
-        lg: 'h-9 px-4 text-body gap-2 has-data-[icon=inline-end]:pr-3 has-data-[icon=inline-start]:pl-3',
+        default: 'h-8 px-3 text-body gap-1.5 has-data-[icon=inline-end]:pe-2.5 has-data-[icon=inline-start]:ps-2.5',
+        sm: 'h-7 px-2.5 text-body gap-1.5 has-data-[icon=inline-end]:pe-2 has-data-[icon=inline-start]:ps-2',
+        lg: 'h-9 px-4 text-body gap-2 has-data-[icon=inline-end]:pe-3 has-data-[icon=inline-start]:ps-3',
         // A glyph standing alone is drawn a step above the label size it would sit beside.
         icon: "size-8 p-0 gap-0 text-title [&_[data-slot=button-icon]_svg:not([class*='size-'])]:size-4",
         'icon-sm': "size-7 p-0 gap-0 text-title [&_[data-slot=button-icon]_svg:not([class*='size-'])]:size-4",
@@ -52,7 +52,7 @@ const buttonVariants = cva(
     compoundVariants: [
       {
         variant: 'link',
-        className: 'has-data-[icon=inline-start]:pl-0 has-data-[icon=inline-end]:pr-0',
+        className: 'has-data-[icon=inline-start]:ps-0 has-data-[icon=inline-end]:pe-0',
       },
     ],
     defaultVariants: {
@@ -69,7 +69,7 @@ export interface ButtonProps
   extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'title'>,
     VariantProps<typeof buttonVariants> {
   'data-tip'?: string;
-  'data-tip-side'?: 'top' | 'bottom' | 'left' | 'right';
+  'data-tip-side'?: 'top' | 'bottom' | 'left' | 'right' | 'inline-start' | 'inline-end';
   'data-tip-overflow'?: string;
   type?: 'button' | 'submit' | 'reset';
   href?: string;

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useDirection } from '../components/ui/direction';
 import { cn } from '@/shared/lib/utils';
 import { TooltipReadout, type TooltipReadoutRow } from '../components/common/Tooltip';
 import { SPRINGS, animate, useMotionValue } from '../motion';
@@ -137,7 +138,9 @@ export function StackedColumns({
   style,
   ...rest
 }: StackedColumnsProps) {
+  const direction = useDirection();
   const count = values.length;
+  const physicalIndex = (index: number) => direction === 'rtl' ? count - 1 - index : index;
   const hasAxis = formatValue !== undefined;
   const maxTotal = React.useMemo(
     () => values.reduce((max, column) => Math.max(max, column.reduce<number>((sum, value) => sum + Math.max(0, value ?? 0), 0)), 0),
@@ -240,19 +243,20 @@ export function StackedColumns({
       const roomBelow = window.innerHeight - box.bottom - DOCK_GAP_PX;
       card.dataset.dock = roomAbove >= card.offsetHeight || roomAbove >= roomBelow ? 'above' : 'below';
     }
+    const position = physicalIndex(at);
     const x = isDocked
-      ? dockedReadoutLeft(at, count, width, card.offsetWidth)
-      : readoutLeft(at, count, width, card.offsetWidth);
+      ? dockedReadoutLeft(position, count, width, card.offsetWidth)
+      : readoutLeft(position, count, width, card.offsetWidth);
     const top = shownLayouts[at]?.top ?? 0;
     // The plate is where the hand is, so it lands at once. The readout glides after it on the
     // shortest spring, and is placed at once when a reading starts: flying in from where the last
     // reading ended would cross the plot for nothing.
-    plateAt.jump(at);
+    plateAt.jump(position);
     plateTop.jump(top);
     if (wasReadingRef.current && !isMotionReduced()) animate(readoutX, x, SPRINGS.answer);
     else readoutX.jump(x);
     wasReadingRef.current = true;
-  }, [at, count, shownLayouts, plotSize.width, isDocked, isPinned, plateAt, plateTop, readoutX]);
+  }, [at, count, direction, shownLayouts, plotSize.width, isDocked, isPinned, plateAt, plateTop, readoutX]);
 
   React.useLayoutEffect(() => {
     const column = at === null ? null : columnsRef.current?.children[at] ?? null;
@@ -283,7 +287,8 @@ export function StackedColumns({
     const plot = plotRef.current;
     if (!plot) return null;
     const box = plot.getBoundingClientRect();
-    return columnAt(clientX - box.left, box.width, count);
+    const index = columnAt(clientX - box.left, box.width, count);
+    return index === null ? null : physicalIndex(index);
   };
 
   const isInReadout = (target: EventTarget) => target instanceof Node && readoutRef.current?.contains(target) === true;
@@ -297,7 +302,7 @@ export function StackedColumns({
     const box = plot.getBoundingClientRect();
     // The axes beside and under the plot read nothing, so a click there clears rather than chooses.
     if (clientX < box.left || clientX > box.right || clientY > box.bottom) return null;
-    const index = columnAt(clientX - box.left, box.width, count);
+    const index = columnAtClient(clientX);
     if (index === null || box.height <= 0) return null;
     const hit = target instanceof HTMLElement && target.dataset.rank !== undefined && target.parentElement?.parentElement === columnsRef.current
       ? target
@@ -325,8 +330,8 @@ export function StackedColumns({
     const sweep = sweepRef.current;
     const band = brushRef.current;
     if (!sweep || !band) return;
-    band.style.setProperty('--from', String(Math.min(sweep.start, sweep.current)));
-    band.style.setProperty('--to', String(Math.max(sweep.start, sweep.current)));
+    band.style.setProperty('--from', String(Math.min(physicalIndex(sweep.start), physicalIndex(sweep.current))));
+    band.style.setProperty('--to', String(Math.max(physicalIndex(sweep.start), physicalIndex(sweep.current))));
   };
   const endSweep = (shouldCommit: boolean) => {
     const sweep = sweepRef.current;
@@ -436,7 +441,8 @@ export function StackedColumns({
       read({ at, id: idAt(stepSegment(shownLayouts[at], rank, event.key)) });
       return;
     }
-    const next = stepColumn(at, event.key, count);
+    const key = direction === 'rtl' ? (event.key === 'ArrowLeft' ? 'ArrowRight' : event.key === 'ArrowRight' ? 'ArrowLeft' : event.key) : event.key;
+    const next = stepColumn(at, key, count);
     if (next === null) return;
     event.preventDefault();
     read({ at: next, id: null });
@@ -451,6 +457,8 @@ export function StackedColumns({
 
   return (
     <div
+      dir="ltr"
+      data-direction={direction}
       ref={rootRef}
       className={cn(styles['chart'], hasAxis && styles['has-axis'], className)}
       style={{ ...style, height, '--n': Math.max(1, count) } as React.CSSProperties}
@@ -515,16 +523,17 @@ export function StackedColumns({
           <span
             key={band.from}
             className={styles['band']}
-            style={{ '--from': band.from, '--to': band.to } as React.CSSProperties}
+            style={{ '--from': Math.min(physicalIndex(band.from), physicalIndex(band.to)), '--to': Math.max(physicalIndex(band.from), physicalIndex(band.to)) } as React.CSSProperties}
             aria-hidden="true"
           >
             {band.label}
           </span>
         ))}
         <span ref={ringRef} className={styles['plate']} style={{ '--at': 0, '--top': 0 } as React.CSSProperties} aria-hidden="true" />
-        <Columns ref={columnsRef} layouts={shownLayouts} series={series} focusedId={focusedId} restColumns={restColumns} />
+        <Columns ref={columnsRef} layouts={shownLayouts} series={series} focusedId={focusedId} restColumns={restColumns} direction={direction} />
         {onBrush && <span ref={brushRef} className={styles['brush']} style={{ '--from': 0, '--to': 0 } as React.CSSProperties} aria-hidden="true" />}
         <div
+          dir={direction}
           ref={readoutRef}
           className={styles['readout']}
           data-shown={current ? '' : undefined}
@@ -547,8 +556,8 @@ export function StackedColumns({
           <span
             key={index}
             className={styles['time-tick']}
-            data-edge={count > 1 ? (index === 0 ? 'start' : index === count - 1 ? 'end' : undefined) : undefined}
-            style={{ '--i': index } as React.CSSProperties}
+            data-edge={count > 1 ? (physicalIndex(index) === 0 ? 'start' : physicalIndex(index) === count - 1 ? 'end' : undefined) : undefined}
+            style={{ '--i': physicalIndex(index) } as React.CSSProperties}
           >
             {tickLabel(index)}
           </span>
@@ -559,13 +568,14 @@ export function StackedColumns({
 }
 
 interface ColumnsProps {
+  direction: 'ltr' | 'rtl';
   layouts: readonly ColumnLayout[];
   series: readonly StackedSeries[];
   focusedId: string | null;
   restColumns?: ReadonlySet<number>;
 }
 
-const Columns = React.memo(React.forwardRef<HTMLDivElement, ColumnsProps>(function Columns({ layouts, series, focusedId, restColumns }, ref) {
+const Columns = React.memo(React.forwardRef<HTMLDivElement, ColumnsProps>(function Columns({ layouts, series, focusedId, restColumns, direction }, ref) {
   return (
     <div ref={ref} className={styles['columns']}>
       {layouts.map((layout, index) => (
@@ -573,7 +583,7 @@ const Columns = React.memo(React.forwardRef<HTMLDivElement, ColumnsProps>(functi
           key={index}
           className={styles['column']}
           data-rest={restColumns?.has(index) || undefined}
-          style={{ '--i': index } as React.CSSProperties}
+          style={{ '--i': direction === 'rtl' ? layouts.length - 1 - index : index } as React.CSSProperties}
         >
           {layout.segments.map((segment, rank) => {
             const item = series[rank];

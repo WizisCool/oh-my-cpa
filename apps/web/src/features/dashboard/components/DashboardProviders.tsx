@@ -258,7 +258,7 @@ function ProviderRow({ provider, blocks, isPhone, hasActivityGrid, activityLabel
           {provider.disabled && (
             <StatusLabel size="small" tone="danger">{t('dash.providers_status_disabled')}</StatusLabel>
           )}
-          <RightOutlined className="provider-jump-arrow" aria-hidden="true" />
+          <RightOutlined className="rtl-mirror provider-jump-arrow" aria-hidden="true" />
         </div>
       </div>
 

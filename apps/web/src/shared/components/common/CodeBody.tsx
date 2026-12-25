@@ -157,7 +157,7 @@ export function CodeBody({ code, lang, isStreaming = false }: CodeBodyProps) {
     };
   }, [id, code]);
   return (
-    <pre className={styles['code-body']}>
+    <pre className={styles['code-body']} dir="ltr">
       <code>{tree ? renderNodes(tree) : code}</code>
     </pre>
   );

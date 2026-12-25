@@ -372,7 +372,7 @@ export const YamlSourceEditor: React.FC<YamlSourceEditorProps> = ({
   }, [editorRef]);
 
   return (
-    <div className="config-monaco-shell">
+    <div className="config-monaco-shell" dir="ltr">
       <Editor
         path="config.yaml"
         height="100%"

@@ -1,5 +1,6 @@
 import type { MessageKey } from '../../../shared/i18n/catalog';
 import React from 'react';
+import { useDirection } from '@/shared/components/ui/direction';
 import { cn } from '@/shared/lib/utils';
 import { Button } from '@/shared/components/ui/button';
 import { EyeInvisibleOutlined, HolderOutlined, LeftOutlined, PlusOutlined, RightOutlined } from '../../../shared/components/icons';
@@ -76,6 +77,8 @@ export const DashboardBoardEditor: React.FC<DashboardBoardProps> = ({
   onChange,
 }) => {
   const t = useT();
+  const direction = useDirection();
+  const inlineSign = direction === 'rtl' ? -1 : 1;
   const [dragId, setDragId] = React.useState<DashboardWidgetId | null>(null);
   const [preview, setPreview] = React.useState<DashboardWidgetId[] | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
@@ -150,8 +153,8 @@ export const DashboardBoardEditor: React.FC<DashboardBoardProps> = ({
     let rows = current.rows;
     if ('key' in input) {
       const index = spec.spans.indexOf(current.span);
-      if (canWiden && input.key === 'ArrowRight') span = spec.spans[Math.min(index + 1, spec.spans.length - 1)];
-      if (canWiden && input.key === 'ArrowLeft') span = spec.spans[Math.max(index - 1, 0)];
+      if (canWiden && input.key === (direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight')) span = spec.spans[Math.min(index + 1, spec.spans.length - 1)];
+      if (canWiden && input.key === (direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft')) span = spec.spans[Math.max(index - 1, 0)];
       if (canHeighten && input.key === 'ArrowDown') rows = current.rows + 1;
       if (canHeighten && input.key === 'ArrowUp') rows = current.rows - 1;
     } else {
@@ -179,7 +182,7 @@ export const DashboardBoardEditor: React.FC<DashboardBoardProps> = ({
       if (!isMoving && Math.hypot(moveEvent.clientX - origin.x, moveEvent.clientY - origin.y) < RESIZE_START_PX) return;
       isMoving = true;
       const now = cell.getBoundingClientRect();
-      resize(item, cell, axis, { dx: moveEvent.clientX - origin.x - (now.width - start.width), dy: moveEvent.clientY - origin.y, startRows });
+      resize(item, cell, axis, { dx: inlineSign * (moveEvent.clientX - origin.x) - (now.width - start.width), dy: moveEvent.clientY - origin.y, startRows });
     };
     const end = () => {
       window.removeEventListener('pointermove', move);
@@ -271,7 +274,7 @@ export const DashboardBoardEditor: React.FC<DashboardBoardProps> = ({
                       <Button
                         size="sm"
                         variant="ghost"
-                        icon={<LeftOutlined />}
+                        icon={<LeftOutlined className="rtl-mirror" />}
                         aria-label={t('common.action_on', { action: t('dash.layout.move_earlier'), target: label })}
                         disabled={index === 0}
                         onClick={() => onChange(stepDashboardWidget(layout, item.id, -1, isShown))}
@@ -281,7 +284,7 @@ export const DashboardBoardEditor: React.FC<DashboardBoardProps> = ({
                       <Button
                         size="sm"
                         variant="ghost"
-                        icon={<RightOutlined />}
+                        icon={<RightOutlined className="rtl-mirror" />}
                         aria-label={t('common.action_on', { action: t('dash.layout.move_later'), target: label })}
                         disabled={index === ordered.length - 1}
                         onClick={() => onChange(stepDashboardWidget(layout, item.id, 1, isShown))}

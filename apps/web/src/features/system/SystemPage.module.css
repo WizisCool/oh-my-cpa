@@ -462,7 +462,7 @@
 .markdown-body ul,
 .markdown-body ol {
   margin: 0 0 8px 0;
-  padding-left: 20px;
+  padding-inline-start: 20px;
 }
 
 .markdown-body li {
@@ -773,14 +773,14 @@
 /* The close control sits on the trailing edge of the verdict line, so dismissing the result reads
    as belonging to the result rather than to the card. */
 .maintenance-outcome-close {
-  margin-left: auto;
+  margin-inline-start: auto;
   flex: 0 0 auto;
   color: var(--meta);
 }
 
 .maintenance-outcome-reason {
   margin: 0;
-  padding-left: 22px;
+  padding-inline-start: 22px;
   color: var(--outcome-tone);
   font-size: var(--text-caption);
   line-height: var(--leading-relaxed);
@@ -792,7 +792,7 @@
   flex-wrap: wrap;
   gap: 8px 32px;
   margin: 0;
-  padding-left: 22px;
+  padding-inline-start: 22px;
 }
 .maintenance-outcome-facts > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .maintenance-outcome-facts dt { color: var(--muted); font-size: var(--text-caption); }

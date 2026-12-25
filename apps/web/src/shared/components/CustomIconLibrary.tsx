@@ -270,7 +270,7 @@ export const CustomIconLibrary: React.FC<Props> = ({
         <header className={styles['view-header']}>
           <Button
             variant="ghost"
-            icon={<ArrowLeftOutlined />}
+            icon={<ArrowLeftOutlined className="rtl-mirror" />}
             disabled={isBusy}
             onClick={returnToLibrary}
           >
@@ -451,7 +451,7 @@ export const CustomIconLibrary: React.FC<Props> = ({
             <span>
               {t('icons.references', { n: deletingIcon.reference_count })}
             </span>
-            <ArrowLeftOutlined />
+            <ArrowLeftOutlined className="rtl-mirror" />
             <span>{t('icons.default_artwork')}</span>
           </div>
         )}

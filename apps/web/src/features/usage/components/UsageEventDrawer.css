@@ -434,6 +434,11 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.request-header-group :is(dt, dd), .req-model-step strong,
+.req-settings-mono {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
 .request-raw-log-notice {
   margin: 0 0 12px;
 }

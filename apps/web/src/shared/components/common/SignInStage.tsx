@@ -64,7 +64,7 @@ function readInks(probes: HTMLElement, isLight: boolean) {
 
 export const SignInStage: React.FC<SignInStageProps> = ({ state, failures, isKeyVisible, cue }) => {
   const { theme, themeMode } = useTheme();
-  const { lang } = useI18n();
+  const { lang, direction } = useI18n();
   const isReduced = usePrefersReducedMotion();
   const stageRef = React.useRef<HTMLElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
@@ -72,6 +72,7 @@ export const SignInStage: React.FC<SignInStageProps> = ({ state, failures, isKey
   const painterRef = React.useRef<SignalPainter | undefined>(undefined);
   const activeUntilRef = React.useRef(0);
   const wakeRef = React.useRef<() => void>(() => undefined);
+  const measureRef = React.useRef<() => void>(() => undefined);
   const centreRef = React.useRef({ x: 0, y: 0 });
   const pointerRef = React.useRef({ x: -9999, y: -9999, isDown: false });
   const spanRef = React.useRef(1);
@@ -195,10 +196,12 @@ export const SignInStage: React.FC<SignInStageProps> = ({ state, failures, isKey
         centreX: centreRef.current.x,
         centreY: centreRef.current.y,
         markHalf: Math.min(box.width, box.height) * MARK_HALF_SHARE,
-        quietEdge: box.left,
+        quietEdge: document.documentElement.dir === 'rtl' ? box.right : box.left,
+        isRtl: document.documentElement.dir === 'rtl',
       });
       if (!isLost && document.visibilityState === 'visible') paint(performance.now());
     };
+    measureRef.current = measure;
     const stopResize = sharedResizeObserverHub.observe(stage, measure, { freezeOnTransition: false });
     window.addEventListener('resize', measure);
 
@@ -238,10 +241,18 @@ export const SignInStage: React.FC<SignInStageProps> = ({ state, failures, isKey
       canvas.removeEventListener('webglcontextlost', lose);
       unsubscribe.forEach((off) => off());
       wakeRef.current = () => undefined;
+      measureRef.current = () => undefined;
       painter.dispose();
       painterRef.current = undefined;
     };
   }, [isReduced, intro, form, energy, alarm, open, shake, press, pointerForce, stir]);
+
+  // Direction moves the column without resizing it; I18nProvider has already updated
+  // document.documentElement.dir in its layout effect, so measure synchronously before the lang
+  // effect dispatches its language-switch ripple.
+  React.useEffect(() => {
+    measureRef.current();
+  }, [direction]);
 
   // The field appears and the mark gathers out of its cloud at once; a check loosens it again.
   React.useEffect(() => {

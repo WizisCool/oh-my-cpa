@@ -13,7 +13,8 @@
   justify-content: space-between;
   gap: 8px;
   height: 32px;
-  padding: 0 4px 0 12px;
+  padding-block: 0;
+  padding-inline: 12px 4px;
   border-bottom: 1px solid var(--border-soft);
   color: var(--muted);
   font-size: var(--text-caption);

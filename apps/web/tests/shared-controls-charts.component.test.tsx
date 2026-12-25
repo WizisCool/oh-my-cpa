@@ -17,6 +17,8 @@ import { Select } from '../src/shared/components/ui/select';
 import { DeclarativeTabs } from '../src/shared/components/common/DeclarativeTabs';
 import { Combobox } from '../src/shared/components/ui/combobox';
 import { AutoComplete } from '../src/shared/components/ui/autocomplete';
+import { DirectionProvider } from '../src/shared/components/ui/direction';
+import { TooltipReadout } from '../src/shared/components/ui/tooltip';
 import { Sheet, SheetBody, SheetContent, SheetTitle } from '../src/shared/components/ui/sheet';
 import { DataTable } from '../src/shared/components/common/DataTable';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle, OVERLAY_Z } from '../src/shared/components/ui/dialog';
@@ -42,6 +44,17 @@ import { createTestQueryClient, openSelect, renderWithOmc } from './support/rend
 import { installOmcApi, json } from './support/omcApi';
 
 describe('Base UI Select, Tabs, Combobox & AutoComplete contracts', () => {
+  it('inherits input direction by default and accepts explicit direction changes', () => {
+    const view = renderWithOmc(<AutoComplete aria-label="Direction" />);
+    const direction = () => screen.getByRole('combobox', { name: 'Direction' }).getAttribute('dir');
+    expect(direction()).toBeNull();
+    view.rerender(<AutoComplete aria-label="Direction" dir="ltr" />);
+    expect(direction()).toBe('ltr');
+    view.rerender(<AutoComplete aria-label="Direction" dir="rtl" />);
+    expect(direction()).toBe('rtl');
+    view.rerender(<AutoComplete aria-label="Direction" dir={null} />);
+    expect(direction()).toBeNull();
+  });
   it('keeps an initially empty controlled Select synchronized across external updates and clear', () => {
     function Harness() {
       const [val, setVal] = React.useState<string | undefined>(undefined);
@@ -1909,6 +1922,51 @@ describe('DashboardTrendChart native SVG sparkline', () => {
     const updatedPath = surface.container.querySelector('svg path[fill="none"]')?.getAttribute('d');
     expect(updatedPath).not.toBe(initialPath);
     expect(startViewTransition).not.toHaveBeenCalled();
+  });
+
+  it('starts RTL keyboard navigation from the leading edge and keeps TooltipReadout localized values bidirectional', () => {
+    renderWithOmc(
+      <DirectionProvider direction="rtl">
+        <ThemeProvider>
+          <DashboardTrendChart
+            ariaLabel="RTL sparkline"
+            height={44}
+            points={[
+              { t: 1_700_000_000_000, v: 10 },
+              { t: 1_700_000_060_000, v: 20 },
+              { t: 1_700_000_120_000, v: 30 },
+            ]}
+            pick={(p) => p.v ?? 0}
+            label={(t) => `slot-${t}`}
+          />
+          <TooltipReadout
+            rows={[
+              { key: 'model', name: 'Model', value: 'gpt-5', isMono: true },
+              { key: 'rate', name: 'Burn', value: '12.50%/ساعت' },
+              { key: 'status', value: 'ناموفق' },
+            ]}
+          />
+        </ThemeProvider>
+      </DirectionProvider>,
+    );
+
+    const chart = screen.getByRole('img', { name: 'RTL sparkline' });
+    // In RTL, slot 0 sits at the right (leading) edge: ArrowLeft steps forward (0 -> 1).
+    fireEvent.keyDown(chart, { key: 'ArrowLeft' });
+    expect(screen.getByText('slot-1700000000000')).toBeTruthy();
+    fireEvent.keyDown(chart, { key: 'ArrowLeft' });
+    expect(screen.getByText('slot-1700000060000')).toBeTruthy();
+
+    // Clearing and pressing ArrowRight starts at the trailing (leftmost) slot and steps back (2 -> 1).
+    fireEvent.keyDown(chart, { key: 'Escape' });
+    fireEvent.keyDown(chart, { key: 'ArrowRight' });
+    expect(screen.getByText('slot-1700000120000')).toBeTruthy();
+    fireEvent.keyDown(chart, { key: 'ArrowRight' });
+    expect(screen.getByText('slot-1700000060000')).toBeTruthy();
+
+    expect(screen.getByText('gpt-5').getAttribute('dir')).toBe('ltr');
+    expect(screen.getByText('12.50%/ساعت').getAttribute('dir')).toBe('auto');
+    expect(screen.getByText('ناموفق').getAttribute('dir')).toBe('auto');
   });
 });
 

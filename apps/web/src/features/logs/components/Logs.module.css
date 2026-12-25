@@ -26,7 +26,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .toolbar-actions {
@@ -34,7 +34,7 @@
   flex: none;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 /* ── request filters: disclosed below the toolbar, one labelled field per filter ── */
@@ -77,12 +77,12 @@
 }
 
 .filter-clear {
-  margin-left: auto;
+  margin-inline-start: auto;
   padding-inline: 0;
 }
 
 .method-count {
-  margin-left: 5px;
+  margin-inline-start: 5px;
 }
 
 .path-select {
@@ -97,6 +97,8 @@
 }
 
 .path-option-name {
+  direction: ltr;
+  unicode-bidi: isolate;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -166,7 +168,7 @@
 
   .toolbar-summary {
     flex: 1 1 100%;
-    margin-left: 0;
+    margin-inline-start: 0;
   }
 
   .toolbar-summary,
@@ -191,7 +193,7 @@
   }
 
   .filter-clear {
-    margin-left: 0;
+    margin-inline-start: 0;
   }
 }
 
@@ -219,6 +221,8 @@
 
 .file-name,
 .viewer-title {
+  direction: ltr;
+  unicode-bidi: isolate;
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }

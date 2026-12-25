@@ -23,7 +23,10 @@
 
 /* The grip runs down the card's leading edge, so it takes the card's own corners there. */
 .entity-card > :global(.reorder-handle.is-edge) {
-  border-radius: var(--radius-xl) 0 0 var(--radius-xl);
+  border-start-start-radius: var(--radius-xl);
+  border-end-start-radius: var(--radius-xl);
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
 }
 
 .head {
@@ -80,7 +83,7 @@
 }
 
 .subline :global(.meta-line-item) + :global(.meta-line-item) {
-  margin-left: 12px;
+  margin-inline-start: 12px;
 }
 
 .aside {

@@ -18,7 +18,7 @@ export interface FactListProps {
 }
 
 /**
- * A label/value list: the label on the left in muted ink, the value right-aligned and tabular.
+ * A label/value list: the label leads in muted ink, the value is end-aligned and tabular.
  *
  * It is a description list because that is what the content is - a screen reader then reads
  * each label with its value rather than a column of labels followed by a column of values.

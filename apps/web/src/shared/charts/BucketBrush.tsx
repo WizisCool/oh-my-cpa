@@ -7,6 +7,8 @@ export interface BucketBrushProps {
   bucketCount: number;
   /** A span of at least two buckets was swept: `from` and `to` are inclusive bucket indexes. */
   onBrush: (from: number, to: number) => void;
+  /** Mirrors physical sweep coordinates when the category axis runs right-to-left. */
+  reversed?: boolean;
 }
 
 /** Travel, in pixels, before a press becomes a sweep rather than a click on a mark. */
@@ -21,12 +23,12 @@ const SWEEP_THRESHOLD = 4;
  * React render per bucket crossed - and it follows the pointer outside the plot until release.
  * Escape abandons it.
  */
-export function BucketBrush({ bucketCount, onBrush }: BucketBrushProps) {
+export function BucketBrush({ bucketCount, onBrush, reversed = false }: BucketBrushProps) {
   const plot = usePlotArea();
   const bandRef = React.useRef<SVGRectElement | null>(null);
-  const latest = React.useRef({ plot, bucketCount, onBrush });
+  const latest = React.useRef({ plot, bucketCount, onBrush, reversed });
   React.useLayoutEffect(() => {
-    latest.current = { plot, bucketCount, onBrush };
+    latest.current = { plot, bucketCount, onBrush, reversed };
   });
 
   React.useEffect(() => {
@@ -37,19 +39,21 @@ export function BucketBrush({ bucketCount, onBrush }: BucketBrushProps) {
     let sweep: { pointerId: number; originX: number; start: number; current: number; isActive: boolean } | null = null;
 
     const bucketAt = (clientX: number) => {
-      const { plot: area, bucketCount: count } = latest.current;
+      const { plot: area, bucketCount: count, reversed: isReversed } = latest.current;
       if (!area || count <= 0) return undefined;
       const x = clientX - surface.getBoundingClientRect().left - area.x;
-      return Math.min(count - 1, Math.max(0, Math.floor((x / area.width) * count)));
+      const physical = Math.min(count - 1, Math.max(0, Math.floor((x / area.width) * count)));
+      return isReversed ? count - 1 - physical : physical;
     };
 
     const draw = () => {
-      const { plot: area, bucketCount: count } = latest.current;
+      const { plot: area, bucketCount: count, reversed: isReversed } = latest.current;
       if (!sweep || !area) return;
       const step = area.width / count;
       const from = Math.min(sweep.start, sweep.current);
       const to = Math.max(sweep.start, sweep.current);
-      band.setAttribute('x', String(area.x + from * step));
+      const leftIndex = isReversed ? count - 1 - to : from;
+      band.setAttribute('x', String(area.x + leftIndex * step));
       band.setAttribute('width', String((to - from + 1) * step));
       band.setAttribute('y', String(area.y));
       band.setAttribute('height', String(area.height));

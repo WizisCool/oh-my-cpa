@@ -105,7 +105,7 @@ const Figures: React.FC<{ listing: ModelListing; ledger: ModelLedgerEntry; metad
     ['input-price', t('models.input_price'), reading.status === 'priced' ? formatPriceSpan(reading.input) : missing],
     ['output-price', t('models.output_price'), reading.status === 'priced' ? formatPriceSpan(reading.output) : missing],
     ...(price.status === 'priced' ? [['cache-price', t('models.cache_price'), formatRatePer1M(price.price.cache_read_price_per_1m)] satisfies [string, string, React.ReactNode]] : []),
-    ['requests', t('models.requests_24h'), recentRequests === undefined ? <NotGiven /> : <Link to={modelRequestsLink(listing.identity)} aria-label={t('common.action_on', { action: t('models.view_requests'), target: listing.identity })}>{formatCount(recentRequests)}<RightOutlined /></Link>],
+    ['requests', t('models.requests_24h'), recentRequests === undefined ? <NotGiven /> : <Link to={modelRequestsLink(listing.identity)} aria-label={t('common.action_on', { action: t('models.view_requests'), target: listing.identity })}>{formatCount(recentRequests)}<RightOutlined className="rtl-mirror" /></Link>],
   ];
   return (
     <dl className={styles.figures}>

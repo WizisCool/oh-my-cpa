@@ -252,7 +252,7 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = React.memo(({
                       <span className={styles['seat-card-head']}>
                         <span className={styles['seat-card-mark']} aria-hidden="true">{BOARD_ICONS[item]}</span>
                         <span className={styles['seat-card-label']}>{t(BOARD_LABEL_KEYS[item])}</span>
-                        {!isCurrent && <RightOutlined className={styles['seat-card-cue']} aria-hidden="true" />}
+                        {!isCurrent && <RightOutlined className={`rtl-mirror ${styles['seat-card-cue']}`} aria-hidden="true" />}
                       </span>
                       <span className={styles['seat-card-metric']}>{t(BOARD_METRIC_KEYS[item])}</span>
                       <span
@@ -268,7 +268,7 @@ export const RankingSeatDrawer: React.FC<RankingSeatDrawerProps> = React.memo(({
                           <span className={styles['seat-card-unranked']}>{t('ranking.seat.unranked')}</span>
                         )}
                       </span>
-                      <span className={styles['seat-card-bar']} aria-hidden="true">
+                      <span className={`rtl-mirror ${styles['seat-card-bar']}`} aria-hidden="true">
                         <span style={{ transform: `scaleX(${ratio})` }} />
                       </span>
                       <span className={styles['seat-card-foot']}>

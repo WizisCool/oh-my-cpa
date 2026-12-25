@@ -432,7 +432,7 @@ button.ledger-line:hover,
   content: '';
   position: absolute;
   inset-block: 0 12px;
-  left: 6.5px;
+  inset-inline-start: 6.5px;
   width: 1px;
   background: var(--thread-hairline);
 }
@@ -464,7 +464,8 @@ button.ledger-line:hover,
 }
 
 .ledger-body [data-reasoning-body] {
-  margin: 0 0 6px 22px;
+  margin-block: 0 6px;
+  margin-inline: 22px 0;
 }
 
 .ledger-batch {
@@ -480,13 +481,19 @@ button.ledger-line:hover,
   content: '';
   position: absolute;
   inset-block: 14px 8px;
-  left: -10px;
+  inset-inline-start: -10px;
   width: 5px;
   --bracket: linear-gradient(var(--thread-hairline), var(--thread-hairline));
   background:
     var(--bracket) left / 1px 100% no-repeat,
     var(--bracket) top right / 4px 1px no-repeat,
     var(--bracket) bottom right / 4px 1px no-repeat;
+}
+.ledger-batch[data-together]:dir(rtl)::before {
+  background:
+    var(--bracket) right / 1px 100% no-repeat,
+    var(--bracket) top left / 4px 1px no-repeat,
+    var(--bracket) bottom left / 4px 1px no-repeat;
 }
 
 .ledger-batch-label {
@@ -521,7 +528,7 @@ button.ledger-line:hover,
   color: var(--fg-2);
   font: inherit;
   font-size: var(--text-caption);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: color var(--motion-fast);
 }
@@ -576,6 +583,8 @@ button.ledger-line:hover,
 
 /* What was typed for the machine. It takes the room that is left, so the times after it line up. */
 .call-args {
+  direction: ltr;
+  unicode-bidi: isolate;
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -734,6 +743,8 @@ button.ledger-line:hover,
 }
 
 .sent-file-name {
+  direction: ltr;
+  unicode-bidi: isolate;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1102,7 +1113,7 @@ button.ledger-line:hover,
   background: none;
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -1264,7 +1275,7 @@ button.ledger-line:hover,
   color: var(--fg);
   font: inherit;
   font-size: var(--text-caption);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: var(--select-transition);
 }
@@ -1342,7 +1353,7 @@ button.ledger-line:hover,
   flex-direction: column;
   gap: 6px;
   margin: 0;
-  padding-left: 16px;
+  padding-inline-start: 16px;
   color: var(--muted);
   font-size: var(--text-caption);
   line-height: var(--leading-relaxed);
@@ -1450,7 +1461,7 @@ button.ledger-line:hover,
 }
 
 .question-progress {
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--meta);
   font-variant-numeric: tabular-nums;
 }
@@ -1583,7 +1594,7 @@ button.ledger-line:hover,
   background: var(--bg);
   color: var(--fg);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: var(--select-transition);
 }
@@ -1714,7 +1725,7 @@ button.ledger-line:hover,
   color: var(--fg);
   font: inherit;
   font-size: var(--text-body);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   overflow-wrap: anywhere;
 }

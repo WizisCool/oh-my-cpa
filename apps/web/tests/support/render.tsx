@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { expect, onTestFinished } from 'vitest';
 import { DEFAULT_REDUCED_MOTION, setReducedMotionPreference } from '../../src/shared/utils/motionPreference';
 import { I18nProvider } from '../../src/shared/i18n';
+import { ConsoleDirectionProvider } from '../../src/shared/i18n/ConsoleDirectionProvider';
 import {
   clearActiveConfirmModal,
   clearAllToasts,
@@ -112,11 +113,13 @@ export function renderWithOmc(ui: React.ReactNode, options: RenderOptions = {}):
   const tree = (
     <QueryClientProvider client={client}>
       <I18nProvider>
-        <TooltipProvider delay={350}>
-          <Toaster />
-          <ConfirmDialogHost />
-          {routed}
-        </TooltipProvider>
+        <ConsoleDirectionProvider>
+          <TooltipProvider delay={350}>
+            <Toaster />
+            <ConfirmDialogHost />
+            {routed}
+          </TooltipProvider>
+        </ConsoleDirectionProvider>
       </I18nProvider>
     </QueryClientProvider>
   );

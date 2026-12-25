@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDirection } from '@/shared/components/ui/direction';
 import { Flame, Leaf } from 'lucide-react';
 import { Tooltip } from '../../../shared/components/common/Tooltip';
 import { GlyphBadge } from '../../../shared/components/common/GlyphBadge';
@@ -130,6 +131,7 @@ function BalanceCard({ item, startIndex, pinnedKeyIndex, period, priceLabel, now
 }) {
   const t = useT();
   const [root, setRoot] = React.useState<HTMLDivElement | null>(null);
+  const direction = useDirection();
   const [browsed, setBrowsed] = React.useState(startIndex);
   const total = item.keys.length;
   const isMultiKey = total > 1;
@@ -175,10 +177,10 @@ function BalanceCard({ item, startIndex, pinnedKeyIndex, period, priceLabel, now
       className={styles['key-browser-card']}
       data-testid="balance-key-card"
       onKeyDown={isMultiKey ? (event) => {
-        if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+        if (event.key === (direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft') || event.key === 'ArrowUp') {
           event.preventDefault();
           step(-1);
-        } else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+        } else if (event.key === (direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight') || event.key === 'ArrowDown') {
           event.preventDefault();
           step(1);
         }
@@ -219,7 +221,7 @@ function BalanceCard({ item, startIndex, pinnedKeyIndex, period, priceLabel, now
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  icon={<LeftOutlined />}
+                  icon={<LeftOutlined className="rtl-mirror" />}
                   aria-label={t('pro.balance_key_prev')}
                   disabled={position <= 0}
                   // At either end the arrow stays focusable, so the card keeps the keyboard and
@@ -231,7 +233,7 @@ function BalanceCard({ item, startIndex, pinnedKeyIndex, period, priceLabel, now
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  icon={<RightOutlined />}
+                  icon={<RightOutlined className="rtl-mirror" />}
                   aria-label={t('pro.balance_key_next')}
                   disabled={position >= total - 1}
                   focusableWhenDisabled

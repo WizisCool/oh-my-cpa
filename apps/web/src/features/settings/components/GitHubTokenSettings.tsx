@@ -203,7 +203,7 @@ function GitHubTokenForm({ status }: { status: GitHubTokenStatus }) {
           aria-controls="github-token-create-guide"
           onClick={() => setIsGuideOpen((open) => !open)}
         >
-          {isGuideOpen ? <DownOutlined aria-hidden="true" /> : <RightOutlined aria-hidden="true" />}
+          {isGuideOpen ? <DownOutlined aria-hidden="true" /> : <RightOutlined className="rtl-mirror" aria-hidden="true" />}
           <span className="glyph-label">{t('omc.github_token_guide_toggle')}</span>
         </button>
         <Fold isOpen={isGuideOpen} id="github-token-create-guide" className={styles['guide-body']}>

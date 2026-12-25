@@ -50,7 +50,8 @@
   min-width: 0;
   max-width: 240px;
   min-height: 26px;
-  padding: 2px 8px 2px 7px;
+  padding-block: 2px;
+  padding-inline: 7px 8px;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-md);
   background: transparent;

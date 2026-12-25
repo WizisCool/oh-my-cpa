@@ -114,7 +114,7 @@ export const RankingPodium: React.FC<RankingPodiumProps> = React.memo(({ board, 
             </div>
             <div className={styles['stand-reading']}>
               <span className={styles['stand-value']} data-tip={reading.tip}>{reading.shown}</span>
-              <span className={styles['stand-bar']} aria-hidden="true">
+              <span className={`rtl-mirror ${styles['stand-bar']}`} aria-hidden="true">
                 <span style={{ transform: `scaleX(${ratio})` }} />
               </span>
             </div>

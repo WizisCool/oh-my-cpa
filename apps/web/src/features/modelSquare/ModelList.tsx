@@ -396,7 +396,7 @@ const ModelRow = React.memo(function ModelRow({ rowIndex, top, listing, view, is
       heading: identity.length >= LONG_NAME ? identity : undefined,
       rows: [...specs.rows ?? [], ...(isSelecting ? [] : [{ label: t('models.copy_model'), value: 'C', keys: 'c' }])],
     }),
-    'data-tip-side': 'right',
+    'data-tip-side': 'inline-end',
   };
   const name = <CallName listing={listing} highlight={highlight} hasOwnTip={!specs} />;
 
@@ -425,8 +425,8 @@ const ModelRow = React.memo(function ModelRow({ rowIndex, top, listing, view, is
         {isSelecting || isPhone ? <span className={styles.copy} {...nameTip}>{name}</span> : <button type="button" className={styles.copy} {...nameTip} data-row-action="copy" data-copy-model={identity} data-copied={hasCopied || undefined} aria-label={copyLabel}>{name}</button>}
         {listing.upstreams.length > 0 && (
           <span className={styles.upstream} data-tip={listing.upstreams.join('\n')} data-tip-overflow="">
-            <ArrowRightOutlined aria-hidden="true" /><span className="sr-only">{t('models.upstream_model')}</span>
-            <Marked text={listing.upstreams.join(', ')} highlight={highlight} />
+            <ArrowRightOutlined className="rtl-mirror" aria-hidden="true" /><span className="sr-only">{t('models.upstream_model')}</span>
+            <bdi dir="ltr"><Marked text={listing.upstreams.join(', ')} highlight={highlight} /></bdi>
           </span>
         )}
         <button type="button" className={styles.details} data-row-action="open" data-model-identity={identity} aria-label={t('models.details_for', { model: identity })} />

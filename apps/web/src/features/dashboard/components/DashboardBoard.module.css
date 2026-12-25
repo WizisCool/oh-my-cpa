@@ -69,16 +69,18 @@
   transition: opacity var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
 
-.grip-x { top: 16px; right: -10px; bottom: 16px; width: 12px; cursor: ew-resize; }
+.grip-x { top: 16px; inset-inline-end: -10px; bottom: 16px; width: 12px; cursor: ew-resize; }
 .grip-x::after { top: 50%; left: 5px; width: 3px; height: 28px; transform: translateY(-50%); }
 .grip-y { right: 16px; bottom: -10px; left: 16px; height: 12px; cursor: ns-resize; }
 .grip-y::after { top: 5px; left: 50%; width: 28px; height: 3px; transform: translateX(-50%); }
-.grip-xy { right: -10px; bottom: -10px; width: 18px; height: 18px; cursor: nwse-resize; }
+.grip-xy { inset-inline-end: -10px; bottom: -10px; width: 18px; height: 18px; cursor: nwse-resize; }
+.grip-xy:dir(rtl) { cursor: nesw-resize; }
 .grip-xy::after {
   inset: 3px;
-  border-radius: 0 0 var(--radius-md) 0;
+  border-radius: 0;
+  border-end-end-radius: var(--radius-md);
   background: transparent;
-  border-right: 3px solid var(--fg-2);
+  border-inline-end: 3px solid var(--fg-2);
   border-bottom: 3px solid var(--fg-2);
 }
 
@@ -93,7 +95,7 @@
 /* The size a resize has reached, read out where the hand is. */
 .size-badge {
   position: absolute;
-  right: 12px;
+  inset-inline-end: 12px;
   bottom: 12px;
   z-index: 3;
   padding: 3px 8px;
@@ -110,6 +112,7 @@
 :global(body.is-resizing-x) * { cursor: ew-resize !important; }
 :global(body.is-resizing-y) * { cursor: ns-resize !important; }
 :global(body.is-resizing-xy) * { cursor: nwse-resize !important; }
+:global(:root[dir='rtl'] body.is-resizing-xy) * { cursor: nesw-resize !important; }
 
 /* What follows the pointer: the widget itself on the floating surface, at its own size, so the
    operator sees what is being moved rather than its name standing in for it. */
@@ -135,7 +138,7 @@
   align-items: center;
   gap: 8px;
   min-height: 24px;
-  padding-left: 4px;
+  padding-inline-start: 4px;
 }
 
 .lifted-head :global(.omc-icon) { color: var(--muted); }
@@ -174,7 +177,7 @@
   justify-content: center;
   width: 24px;
   height: 24px;
-  margin-right: 2px;
+  margin-inline-end: 2px;
   border-radius: var(--radius-xs);
   color: var(--muted);
   cursor: grab;
@@ -187,7 +190,7 @@
 .name {
   flex: 1 1 auto;
   min-width: 0;
-  margin-right: 4px;
+  margin-inline-end: 4px;
   overflow: hidden;
   color: var(--fg);
   font-size: var(--text-caption);

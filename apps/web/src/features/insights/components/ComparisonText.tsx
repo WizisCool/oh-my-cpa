@@ -22,7 +22,7 @@ export const ComparisonText: React.FC<ComparisonTextProps> = ({ comparison, comp
     : comparison.kind === 'change' ? formatChange(comparison.change) ?? '—' : '—';
   const isNoise = comparison.kind === 'change' && comparison.isNoise;
   return (
-    <span className={className} data-trend={changeTrend(comparison)} {...tipCard(comparisonTip({ comparison, compare }))}>
+    <span dir={comparison.kind === 'change' ? 'ltr' : undefined} className={className} data-trend={changeTrend(comparison)} {...tipCard(comparisonTip({ comparison, compare }))}>
       {text}
       {isNoise && <span className="sr-only">{t('insights.change_noise')}</span>}
     </span>

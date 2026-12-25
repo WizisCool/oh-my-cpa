@@ -189,11 +189,11 @@ const RankingRow = React.memo<RankingRowProps>(function RankingRow({
         </span>
       </span>
       <span role="cell" className={styles['metric']}>
-        <span className={styles['bar']} aria-hidden="true">
+        <span className={`rtl-mirror ${styles['bar']}`} aria-hidden="true">
           <span style={{ transform: `scaleX(${ratio})` }} />
         </span>
         <span className={`${styles['metric-value']} glyph-label`} data-tip={reading.tip}>{reading.shown}</span>
-        {onOpenSeat && <RightOutlined className={styles['row-cue']} aria-hidden="true" />}
+        {onOpenSeat && <RightOutlined className={`rtl-mirror ${styles['row-cue']}`} aria-hidden="true" />}
       </span>
     </div>
   );

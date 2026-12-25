@@ -126,7 +126,7 @@ export function AuthorizePage() {
           )}
 
           {data && <p className={styles['fine']}>{isPending ? <PendingNote operation={data} /> : t('agent.authorize.settled')}</p>}
-          <Button variant="link" className={styles['console']} icon={<RightOutlined />} iconPlacement="end" render={<Link to="/agent" />}>
+          <Button variant="link" className={styles['console']} icon={<RightOutlined className="rtl-mirror" />} iconPlacement="end" render={<Link to="/agent" />}>
             {t('agent.authorize.console')}
           </Button>
         </section>

@@ -6,10 +6,12 @@ import { parseDocument } from 'yaml';
 import { useConfigDraft } from '../src/features/config/components/useConfigDraft';
 import { ConfigGroupPanel } from '../src/features/config/components/ConfigGroupPanel';
 import { ConfigChangesButton } from '../src/features/config/components/ConfigChangesButton';
+import { ConfigFieldRow } from '../src/features/config/components/ConfigFieldRow';
+import type { ConfigFieldActions } from '../src/features/config/components/ConfigFieldControl';
 import { ConfigDirtyBar } from '../src/features/config/components/ConfigDirtyBar';
 import { ConfigSaveDialog } from '../src/features/config/components/ConfigSaveDialog';
 import { ConfigOutline } from '../src/features/config/components/ConfigOutline';
-import { CONFIG_GROUPS } from '../src/shared/types/configSchema';
+import { CONFIG_GROUPS, type ConfigFieldDefinition } from '../src/shared/types/configSchema';
 import { getGoogleUltraPreset } from '../src/features/config/components/googleUltraPresets';
 import { I18nProvider } from '../src/shared/i18n';
 import { ApiError, api } from '../src/shared/api/client';
@@ -37,6 +39,32 @@ const TEST_SCALARS_STUB: Pick<ConfigScalarsResponse, 'scalars' | 'supported_keys
 
 beforeEach(() => {
   window.localStorage.setItem('omc-lang', 'en');
+});
+
+it('inherits field direction by default and applies explicit direction to controls, not labels', () => {
+  const actions = { update: vi.fn(), revert: vi.fn() } as unknown as ConfigFieldActions;
+  const field: ConfigFieldDefinition = {
+    id: 'direction-test', sectionId: 'network', labelKey: 'cfg.sec_network', yamlPath: ['test'], type: 'string',
+  };
+  const row = (field: ConfigFieldDefinition, dir: 'ltr' | 'rtl') => (
+    <I18nProvider><div dir={dir}><ConfigFieldRow field={field} value="value" storedValue="value" isChanged={false} query="" actions={actions} /></div></I18nProvider>
+  );
+  const { container, rerender } = render(row(field, 'rtl'));
+  let input = container.querySelector('input')!;
+  expect(input.closest('[dir]')?.getAttribute('dir')).toBe('rtl');
+
+  rerender(row({ ...field, dir: 'ltr' }, 'rtl'));
+  input = container.querySelector('input')!;
+  expect(input.getAttribute('dir')).toBe('ltr');
+  expect(input.closest('[dir]')?.getAttribute('dir')).toBe('ltr');
+  expect(container.querySelector('label')?.closest('[dir]')?.getAttribute('dir')).toBe('rtl');
+
+  rerender(row({ ...field, dir: 'rtl' }, 'ltr'));
+  expect(container.querySelector('input')?.getAttribute('dir')).toBe('rtl');
+  expect(container.querySelector('input')?.closest('[dir]')?.getAttribute('dir')).toBe('rtl');
+  rerender(row({ ...field, dir: null }, 'ltr'));
+  expect(container.querySelector('input')?.getAttribute('dir')).toBeNull();
+  expect(container.querySelector('input')?.closest('[dir]')?.getAttribute('dir')).toBe('ltr');
 });
 
 function ConfigPayloadDraft() {

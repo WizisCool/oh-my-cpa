@@ -498,6 +498,22 @@ test('dashboard receipt ledger and calendar windows', () => {
   assert.ok(col0.every((item) => item.h >= 4), 'every small node retains the 4px floor');
   const col0Bottom = Math.max(...col0.map((item) => item.y + item.h));
   assert.ok(col0Bottom <= chartHeight - 10 + 1e-6, `skewed column fits inside innerHeight (bottom=${col0Bottom})`);
+  const ltr = buildSankeyLayout(skewedNodes, skewedLinks, 640, chartHeight, () => '#00a2fb', (node) => node.value);
+  const rtl = buildSankeyLayout(skewedNodes, skewedLinks, 640, chartHeight, () => '#00a2fb', (node) => node.value, 'rtl');
+  ltr.layoutNodes.forEach((node, index) => {
+    assert.equal(rtl.layoutNodes[index]!.x, 640 - node.x - 10);
+    assert.equal(rtl.layoutNodes[index]!.h, node.h);
+    assert.equal(rtl.layoutNodes[index]!.y, node.y);
+  });
+  ltr.ribbons.forEach((ribbon, index) => {
+    const mirrored = rtl.ribbons[index]!;
+    assert.equal(mirrored.key, ribbon.key);
+    assert.equal(mirrored.value, ribbon.value);
+    assert.equal(mirrored.sy1 - mirrored.sy0, ribbon.sy1 - ribbon.sy0);
+    assert.equal(mirrored.ty1 - mirrored.ty0, ribbon.ty1 - ribbon.ty0);
+    assert.ok(mirrored.path.startsWith(`M ${mirrored.source.x} ${mirrored.sy0} `));
+    assert.ok(mirrored.path.includes(`, ${mirrored.target.x + 10} ${mirrored.ty0} `));
+  });
 });
 
 test('a tooltip card travels as one fact per line plus its structure, and an empty card adds no hint', async () => {

@@ -29,7 +29,7 @@ export function EditorSection({ title, count, summary, isOpen, onToggle, childre
     <section className={styles['section']}>
       <button type="button" className={styles['section-head']} aria-expanded={isOpen} onClick={onToggle}>
         <span className={styles['section-title']}>
-          {title}
+          <span>{title}</span>
           {count !== undefined && <Count className={styles['section-count']}>{count}</Count>}
         </span>
         <span className={styles['section-end']}>

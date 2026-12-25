@@ -14,7 +14,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 8px 8px 12px;
+  padding-block: 10px 8px;
+  padding-inline: 12px 8px;
   border-bottom: var(--hairline) solid var(--float-rule);
 }
 
@@ -42,7 +43,8 @@
   align-items: center;
   gap: 4px;
   min-height: 32px;
-  padding: 2px 8px 2px 2px;
+  padding-block: 2px;
+  padding-inline: 2px 8px;
   border-radius: var(--radius-md);
   transition: background-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
 }

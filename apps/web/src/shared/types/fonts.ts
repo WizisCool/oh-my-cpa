@@ -246,6 +246,10 @@ export const COMMON_LOCAL_FONTS: readonly { family: string; category: FontCatego
   { family: 'Arial', category: 'sans' },
   { family: 'Verdana', category: 'sans' },
   { family: 'Tahoma', category: 'sans' },
+  // Persian and Arabic-script faces, discovered locally without downloading fonts.
+  { family: 'Vazirmatn', category: 'sans' },
+  { family: 'Noto Sans Arabic', category: 'sans' },
+  { family: 'Noto Naskh Arabic', category: 'serif' },
   // Chinese, Japanese and Korean faces
   { family: 'PingFang SC', category: 'sans', isCjk: true },
   { family: 'PingFang TC', category: 'sans', isCjk: true },
@@ -317,6 +321,9 @@ export const COMMON_LOCAL_FONTS: readonly { family: string; category: FontCatego
  * Latin-only family leaves every Chinese label to the fallback face.
  */
 export const GOOGLE_FONT_SUGGESTIONS: readonly { family: string; category: FontCategory; isCjk?: boolean }[] = [
+  { family: 'Vazirmatn', category: 'sans' },
+  { family: 'Noto Sans Arabic', category: 'sans' },
+  { family: 'Noto Naskh Arabic', category: 'serif' },
   { family: 'Noto Sans SC', category: 'sans', isCjk: true },
   { family: 'Noto Serif SC', category: 'serif', isCjk: true },
   { family: 'Noto Sans TC', category: 'sans', isCjk: true },

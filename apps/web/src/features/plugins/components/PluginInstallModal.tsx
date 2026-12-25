@@ -150,7 +150,8 @@ export function PluginInstallModal({ entry, isPluginSystemEnabled, onClose, onOp
                 placeholder={t('plugin.version_placeholder')}
                 status={version.trim() && !isVersionValid ? 'error' : undefined}
                 aria-label={t('plugin.version_pinned')}
-                className={styles['version-input']}
+                className={`rtl-placeholder ${styles['version-input']}`}
+                dir='ltr'
               />
             </div>
           )}

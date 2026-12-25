@@ -86,7 +86,7 @@ export const ProductChangelog: React.FC<ProductChangelogProps> = ({ product }) =
               {/* The arrow is drawn for the eye; a screen reader hears which version is which. */}
               <span className="sr-only">{t('sys.current_version')}</span>
               {data.running_version}
-              <ArrowRightOutlined aria-hidden="true" />
+              <ArrowRightOutlined className="rtl-mirror" aria-hidden="true" />
               <span className="sr-only">{t('sys.latest_version')}</span>
               <span className={styles['version-target']}>{data.latest_version}</span>
             </span>

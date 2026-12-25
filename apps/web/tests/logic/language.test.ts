@@ -12,10 +12,27 @@ import {
   DEFAULT_LANG,
   LANGUAGES,
   languageExonym,
+  languageDirection,
+  type Lang,
   matchBrowserLanguage,
   matchesLanguageQuery,
   resolveInitialLang,
 } from '../../src/shared/i18n/language.ts';
+import { parseDirectionPreferences } from '../../src/shared/i18n/directionPreference';
+
+test('direction preferences accept only registered languages with explicit LTR or RTL values', () => {
+  assert.deepEqual(parseDirectionPreferences({ en: 'rtl', zh: 'ltr', ru: 'auto', fa: 'rtl', ms: null }), { en: 'rtl', zh: 'ltr' });
+  for (const raw of [null, undefined, 'rtl', [], 42]) assert.deepEqual(parseDirectionPreferences(raw), {});
+});
+
+test('every existing language explicitly retains LTR, including the resolved fallback', () => {
+  for (const language of LANGUAGES) {
+    assert.equal(language.dir, 'ltr');
+    assert.equal(languageDirection(language.id), language.dir);
+  }
+  assert.equal(languageDirection(resolveInitialLang(null, undefined, ['und'])), 'ltr');
+  assert.equal(languageDirection('unknown' as Lang), 'ltr');
+});
 
 test('a saved choice outranks the deployment pin and the browser', () => {
   assert.equal(resolveInitialLang('ms', 'en', ['zh-CN']), 'ms');

@@ -246,7 +246,7 @@ export const PriceBookList: React.FC<PriceBookListProps> = ({
           size="sm"
           variant="ghost"
           className={cn('row-action-btn', styles['open-cue'])}
-          icon={<RightOutlined />}
+          icon={<RightOutlined className="rtl-mirror" />}
           onClick={() => onOpen(row.model)}
           aria-label={`${t(row.price ? 'pricing.edit' : 'pricing.set_price')}: ${row.model}`}
           data-testid="pricing-row-edit"

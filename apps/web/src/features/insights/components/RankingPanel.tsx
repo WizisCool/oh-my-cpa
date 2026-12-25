@@ -117,7 +117,7 @@ export const RankingPanel: React.FC<RankingPanelProps> = ({
                       {formatMetric(ranking, group.value, style)}
                     </span>
                     <span className={styles['ranking-share']}>
-                      <span className={styles['ranking-bar']} aria-hidden="true">
+                      <span className={`rtl-mirror ${styles['ranking-bar']}`} aria-hidden="true">
                         <span style={{ transform: `scaleX(${width / 100})`, background: color }} />
                       </span>
                       {formatShare(group.share)}
@@ -134,7 +134,7 @@ export const RankingPanel: React.FC<RankingPanelProps> = ({
                       aria-label={t('insights.open_detail')}
                       data-tip={t('insights.open_detail')}
                     >
-                      <RightOutlined />
+                      <RightOutlined className="rtl-mirror" />
                     </button>
                   )}
                 </FilterItem>

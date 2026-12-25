@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDirection } from '@/shared/components/ui/direction';
 import { Button } from '@/shared/components/ui/button';
 import { Segmented } from '@/shared/components/ui/segmented';
 import { Textarea } from '@/shared/components/ui/textarea';
@@ -44,6 +45,7 @@ const MAX_SEGMENTED_QUESTIONS = 4;
  * declines every question at once, and the agent is told it was declined.
  */
 export function QuestionPanel({ operation, onDecided }: QuestionPanelProps) {
+  const direction = useDirection();
   const { t } = useI18n();
   const questions = React.useMemo(() => operationQuestions(operation), [operation]);
   const [drafts, setDrafts] = React.useState<QuestionDraft[]>(() => questions.map(() => EMPTY_DRAFT));
@@ -124,7 +126,8 @@ export function QuestionPanel({ operation, onDecided }: QuestionPanelProps) {
       advance();
     } else if (isTab && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
       event.preventDefault();
-      setStep(Math.min(lastStep, Math.max(0, step + (event.key === 'ArrowRight' ? 1 : -1))));
+      const forwardKey = direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
+      setStep(Math.min(lastStep, Math.max(0, step + (event.key === forwardKey ? 1 : -1))));
     }
   };
 

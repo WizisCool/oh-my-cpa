@@ -37,9 +37,17 @@ const CONVERSATION: Conversation = { id: 'private-session', revision: 1, model: 
       { id: 'display', name: 'present_openui', arguments: JSON.stringify({ ui: PROGRAM }), result: { status: 'success', data: { displayed: true } } }],
   }] };
 
-function htmlFor(snapshot = agentSnapshot(CONVERSATION)) {
-  return conversationHTML({ snapshot, labels: LABELS, exportedAt: new Date(0), language: 'en', appearance: { variables: { '--bg': '#121214', '--surface': '#1c1c1f', '--fg': '#f4f4f6', '--accent': '#00b8db' } } });
+function htmlFor(snapshot = agentSnapshot(CONVERSATION), direction: 'ltr' | 'rtl' = 'ltr') {
+  return conversationHTML({ snapshot, labels: LABELS, exportedAt: new Date(0), language: 'en', direction, appearance: { variables: { '--bg': '#121214', '--surface': '#1c1c1f', '--fg': '#f4f4f6', '--accent': '#00b8db' } } });
 }
+
+test('exported HTML propagates document direction and mirrors disclosure carets in RTL', () => {
+  const ltr = htmlFor(agentSnapshot(CONVERSATION), 'ltr');
+  const rtl = htmlFor(agentSnapshot(CONVERSATION), 'rtl');
+  assert.ok(ltr.includes('<html lang="en" dir="ltr">'));
+  assert.ok(rtl.includes('<html lang="en" dir="rtl">'));
+  assert.ok(rtl.includes(":root[dir='rtl'] .caret{scale:-1 1}"));
+});
 
 test('Agent exports ordered reasoning, calls and answers, metrics and the interface where the model drew it, not execution identities or SQL rows', () => {
   const snapshot = agentSnapshot(CONVERSATION);

@@ -239,7 +239,7 @@ function ComboboxItem({
       data-slot="combobox-item"
       className={mergeClassName(
         cn(
-          'flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-left text-body text-foreground outline-none transition-colors select-none [@media(pointer:coarse)]:min-h-10',
+          'flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md border-0 bg-transparent px-2.5 py-1.5 text-start text-body text-foreground outline-none transition-colors select-none [@media(pointer:coarse)]:min-h-10',
           'data-[highlighted]:bg-hover-inset data-[selected]:bg-selected data-[selected]:font-medium',
           'data-[disabled]:pointer-events-none data-[disabled]:opacity-45',
         ),
@@ -787,7 +787,7 @@ export function Combobox<
     const opt = byValue.get(current);
     const fallbackLabel = opt?.label ?? String(current);
     return (
-      <LineSlot className="flex-1 text-left">
+      <LineSlot className="flex-1 text-start">
         {labelRender ? labelRender({ value: current, label: fallbackLabel }) : fallbackLabel}
       </LineSlot>
     );
@@ -1230,17 +1230,17 @@ export function Combobox<
               'shadow-field-invalid focus-visible:shadow-field-invalid-focus data-[popup-open]:shadow-field-invalid-focus',
             status === 'warning' &&
               'shadow-field-warning hover:not-data-[popup-open]:shadow-field-warning focus-visible:shadow-field-warning-focus focus-visible:not-data-[popup-open]:shadow-field-warning-focus data-[popup-open]:shadow-field-warning-focus',
-            !isMultiple && size === 'sm' && 'h-7 pl-2.5 pr-2 text-body',
-            !isMultiple && size === 'default' && 'h-8 pl-3 pr-2.5 text-body',
-            !isMultiple && size === 'lg' && 'h-10 pl-3.5 pr-3 text-body',
-            isMultiple && 'min-h-8 py-1 pl-2 pr-2.5',
+            !isMultiple && size === 'sm' && 'h-7 ps-2.5 pe-2 text-body',
+            !isMultiple && size === 'default' && 'h-8 ps-3 pe-2.5 text-body',
+            !isMultiple && size === 'lg' && 'h-10 ps-3.5 pe-3 text-body',
+            isMultiple && 'min-h-8 py-1 ps-2 pe-2.5',
           )}
         >
         {isMultiple ? (
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
             {selected.length === 0 ? (
               placeholder ? (
-                <span className="truncate pl-1 text-muted-foreground glyph-label is-clipped">{placeholder}</span>
+                <span className="truncate ps-1 text-muted-foreground glyph-label is-clipped">{placeholder}</span>
               ) : null
             ) : (
               <>
@@ -1336,15 +1336,15 @@ export function Combobox<
             'absolute top-1/2 z-[1] inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-xs border-0 bg-transparent p-0 text-muted-foreground transition-colors hover:bg-hover-inset hover:text-foreground focus-visible:outline-none focus-visible:shadow-focus',
             suffixIcon !== null
               ? !isMultiple && size === 'sm'
-                ? 'right-6'
+                ? 'end-6'
                 : !isMultiple && size === 'lg'
-                  ? 'right-7'
-                  : 'right-[26px]'
+                  ? 'end-7'
+                  : 'end-[26px]'
               : !isMultiple && size === 'sm'
-                ? 'right-2'
+                ? 'end-2'
                 : !isMultiple && size === 'lg'
-                  ? 'right-3'
-                  : 'right-2.5',
+                  ? 'end-3'
+                  : 'end-2.5',
           )}
         >
           <X className="size-3" aria-hidden="true" />

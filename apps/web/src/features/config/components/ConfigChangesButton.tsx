@@ -70,7 +70,7 @@ export function ConfigChangesButton({ changes, onOpen, onRevert, onEmptied, isSa
                   {canRevert && (
                     <span className={styles.values}>
                       <span className={styles.before}>{describeConfigValue(field, before, t)}</span>
-                      <ArrowRightOutlined aria-hidden="true" className={styles.arrow} />
+                      <ArrowRightOutlined aria-hidden="true" className={`rtl-mirror ${styles.arrow}`} />
                       <span className={styles.after}>{isSettled ? describeConfigValue(field, after, t) : t('cfg.value_incomplete')}</span>
                     </span>
                   )}

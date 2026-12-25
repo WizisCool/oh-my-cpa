@@ -14,7 +14,7 @@ export const LanguageOptionLabel: FC<{
   const exonym = languageExonym(language, displayLang);
   return (
     <span className={styles['language-option']}>
-      <span className={styles['language-endonym']} lang={language.locale}>
+      <span className={styles['language-endonym']} lang={language.locale} dir={language.dir}>
         {language.name}
       </span>
       {exonym && <span className={styles['language-exonym']}>{exonym}</span>}

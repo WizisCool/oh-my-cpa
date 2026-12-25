@@ -218,18 +218,18 @@ export const PluginsPage: React.FC = () => {
         {pluginsQuery.data && (
           <div className={styles['status-strip']} data-plugin-status>
             <span>
-              {t('plugin.status_system')}
-              <span className={styles['status-strip-value']}>
+              <bdi dir="auto">{t('plugin.status_system')}</bdi>
+              <bdi dir="auto" className={styles['status-strip-value']}>
                 {isSystemEnabled ? t('plugin.system_enabled') : t('plugin.system_disabled')}
-              </span>
+              </bdi>
             </span>
             <span>
-              {t('plugin.status_dir')}
+              <bdi dir="auto">{t('plugin.status_dir')}</bdi>
               <code className={styles['status-strip-path']}>{pluginsQuery.data.plugins_dir || 'plugins'}</code>
             </span>
             <span>
-              {t('plugin.status_running')}
-              <span className={styles['status-strip-value']}>{effectiveCount} / {plugins.length}</span>
+              <bdi dir="auto">{t('plugin.status_running')}</bdi>
+              <span dir="ltr" className={styles['status-strip-value']}>{effectiveCount} / {plugins.length}</span>
             </span>
           </div>
         )}

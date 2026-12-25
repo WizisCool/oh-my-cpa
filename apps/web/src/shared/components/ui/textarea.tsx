@@ -49,6 +49,7 @@ export function Textarea({
   const textarea = (
     <textarea
       ref={ref}
+      dir={monospace ? 'ltr' : undefined}
       data-slot="textarea"
       data-status={status}
       rows={autoSize ? minRows : rows}

@@ -32,7 +32,7 @@ function SelectValue({ className, ...props }: SelectPrimitive.Value.Props) {
   return (
     <SelectPrimitive.Value
       data-slot="select-value"
-      className={cn(LINE_SLOT_CLASS, 'flex-1 text-left data-[placeholder]:text-muted-foreground', className)}
+      className={cn(LINE_SLOT_CLASS, 'flex-1 text-start data-[placeholder]:text-muted-foreground', className)}
       {...props}
     />
   );
@@ -79,9 +79,9 @@ function SelectTrigger({
         status === 'error' && 'shadow-field-invalid focus-visible:shadow-field-invalid-focus data-[popup-open]:shadow-field-invalid-focus',
         status === 'warning'
           && 'shadow-field-warning hover:enabled:not-data-[popup-open]:shadow-field-warning focus-visible:shadow-field-warning-focus focus-visible:not-data-[popup-open]:shadow-field-warning-focus data-[popup-open]:shadow-field-warning-focus',
-        size === 'sm' && 'h-7 pl-2.5 pr-2 text-body',
-        size === 'default' && 'h-8 pl-3 pr-2.5 text-body',
-        size === 'lg' && 'h-10 pl-3.5 pr-3 text-body',
+        size === 'sm' && 'h-7 ps-2.5 pe-2 text-body',
+        size === 'default' && 'h-8 ps-3 pe-2.5 text-body',
+        size === 'lg' && 'h-10 ps-3.5 pe-3 text-body',
         className,
       )}
       {...props}

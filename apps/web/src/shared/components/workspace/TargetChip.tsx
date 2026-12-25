@@ -133,7 +133,7 @@ export function TargetChip({
       {close => (
         <div ref={contentRef} className={styles['picker-body']}>
           <div className={styles['picker-head']}>
-            {isChoosingKey && <Button variant="ghost" size="sm" aria-label={t('conversation.target.back')} icon={<ArrowLeftOutlined />} onClick={() => { setIsChoosingKey(false); setQuery(''); }} />}
+            {isChoosingKey && <Button variant="ghost" size="sm" aria-label={t('conversation.target.back')} icon={<ArrowLeftOutlined className="rtl-mirror" />} onClick={() => { setIsChoosingKey(false); setQuery(''); }} />}
             <span className="glyph-label">{t(isChoosingKey ? 'conversation.client_key' : 'conversation.model')}</span>
             {!isChoosingKey && <span className={cn(styles['picker-count'], 'glyph-label')}>{isModelsLoading ? <LoadingOutlined /> : callPoints.length}</span>}
             {!isChoosingKey && <Tooltip title={t('common.refresh')}><Button variant="ghost" size="sm" className={styles['picker-refresh']} aria-label={t('common.refresh')} icon={<ReloadOutlined />} loading={isLoading} onClick={onRefresh} /></Tooltip>}

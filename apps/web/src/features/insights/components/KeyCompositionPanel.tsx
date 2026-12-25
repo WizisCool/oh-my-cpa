@@ -384,7 +384,7 @@ function ModelProfileTable({ profiles, totalCount, search, onSearch, dimension, 
               <InsightsValue dimension={dimension} id={profile.id} labels={labels} />
             </span>
           )}
-          {onOpen && <RightOutlined className={styles['profile-card-open']} aria-hidden="true" />}
+          {onOpen && <RightOutlined className={`rtl-mirror ${styles['profile-card-open']}`} aria-hidden="true" />}
         </div>
         <dl className={styles['profile-card-grid']}>
           {phoneMetrics.map((item) => (

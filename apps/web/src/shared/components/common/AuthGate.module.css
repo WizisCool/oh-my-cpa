@@ -27,10 +27,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 max(20px, env(safe-area-inset-right)) 0 max(28px, env(safe-area-inset-left));
+  padding-block: 0;
+  padding-inline: max(28px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
   animation: sign-in-fade 320ms var(--ease-out) backwards;
 }
 .menus { display: flex; align-items: center; gap: 6px; }
+.header:dir(rtl) { padding-inline: max(28px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-left)); }
 
 /* The mark's column runs the full height, under the header, so the mark centres in the window as
    the form does. */
@@ -159,6 +161,6 @@
 }
 
 @media (max-width: 640px) {
-  .header { padding: 0 16px 0 20px; }
+  .header, .header:dir(rtl) { padding-block: 0; padding-inline: 20px 16px; }
   .main { padding: 8px 20px 56px; }
 }

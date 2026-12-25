@@ -559,7 +559,7 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
                   {isSuccess && (
                     <Button
                       variant="primary"
-                      icon={<ArrowRightOutlined />}
+                      icon={<ArrowRightOutlined className="rtl-mirror" />}
                       iconPlacement="end"
                       onClick={() => onViewCredentials(choice.id)}
                     >

@@ -26,7 +26,7 @@ function turnStatusKey(kind: 'playground' | 'agent', status: string): MessageKey
 }
 
 export function useConversationExport(kind: 'agent' | 'playground') {
-  const { t, lang } = useI18n();
+  const { t, lang, direction } = useI18n();
   const { style: tokenStyle } = useTokenDisplayStyle();
   const toast = useToast();
   const { themeMode, theme: resolved } = useTheme();
@@ -74,7 +74,7 @@ export function useConversationExport(kind: 'agent' | 'playground') {
       ]);
       // Interfaces are drawn in the theme the conversation shows them in.
       const openui = { theme: openUITheme(resolved.palette.series), mode: themeMode };
-      await downloadConversation({ snapshot, labels, appearance: { variables, isDark: themeMode === 'dark' }, exportedAt, language: lang }, format, `omc-${kind}`, openui);
+      await downloadConversation({ snapshot, labels, appearance: { variables, isDark: themeMode === 'dark' }, exportedAt, language: locale, direction }, format, `omc-${kind}`, openui);
     } catch { toast.error(t('agent.export.failed')); }
     finally { isExportingRef.current = false; setIsExporting(false); }
   };

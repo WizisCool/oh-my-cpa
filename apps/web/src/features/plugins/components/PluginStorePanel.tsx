@@ -429,7 +429,7 @@ function StoreMoreCard({ hidden, isFeatured, onOpen }: StoreMoreCardProps) {
           ))}
         </span>
         <span className={styles['more-text']}>
-          <span className={styles['more-title']}>{t('plugin.section_more')}<ArrowRightOutlined /></span>
+          <span className={styles['more-title']}>{t('plugin.section_more')}<ArrowRightOutlined className="rtl-mirror" /></span>
           <span className={styles['more-count']}>{t('plugin.section_more_count', { n: hidden.length })}</span>
         </span>
       </span>

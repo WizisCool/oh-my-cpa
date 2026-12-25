@@ -538,6 +538,7 @@ export function ApiConnectionEditorDrawer({
                 }
               }}
               placeholder={familyMeta?.baseURLPlaceholder ?? 'https://example.com/v1'}
+              dir="ltr"
             />
           </Field>
 
@@ -637,6 +638,8 @@ export function ApiConnectionEditorDrawer({
                   value={formPrefix}
                   onChange={(e) => setFormPrefix(e.target.value)}
                   placeholder="e.g. prefix"
+                  dir='ltr'
+                  className='rtl-placeholder'
                 />
               </Field>
             </div>
@@ -899,6 +902,7 @@ export function ApiConnectionEditorDrawer({
                               }
                               placeholder="http://127.0.0.1:7890"
                               className={styles['full-width']}
+                              dir="ltr"
                             />
                           </div>
 
@@ -981,6 +985,7 @@ export function ApiConnectionEditorDrawer({
                             )
                           }
                           placeholder="X-Custom-Header"
+                          dir='ltr'
                           className={styles['header-input']}
                         />
                         <Input
@@ -993,7 +998,8 @@ export function ApiConnectionEditorDrawer({
                             )
                           }
                           placeholder="value"
-                          className={styles['header-input']}
+                          dir="ltr"
+                          className={`rtl-placeholder ${styles['header-input']}`}
                         />
                         <Button
                           size="sm"
@@ -1119,6 +1125,8 @@ export function ApiConnectionEditorDrawer({
                                 );
                               }}
                               className={styles['model-input']}
+                              inputClassName='rtl-placeholder'
+                              dir="ltr"
                             />
                             <Input
                               value={m.alias}
@@ -1130,7 +1138,8 @@ export function ApiConnectionEditorDrawer({
                                 )
                               }
                               placeholder={t('pro.alias_optional')}
-                              className={styles['model-input']}
+                              dir="ltr"
+                              className={`rtl-placeholder ${styles['model-input']}`}
                             />
                             <Button
                               variant="ghost"

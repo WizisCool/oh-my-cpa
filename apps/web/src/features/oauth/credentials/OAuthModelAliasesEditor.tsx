@@ -58,7 +58,7 @@ const AliasRow: React.FC<{
             aria-label={`${t('af.alias_col_name')} ${position + 1}`}
             onChange={(name) => onPatch(entry.rowKey, { name })}
           />
-          <ArrowRightOutlined className={styles['alias-arrow']} aria-hidden />
+          <ArrowRightOutlined className={`rtl-mirror ${styles['alias-arrow']}`} aria-hidden />
           <Input
             data-alias-field="alias"
             autoCapitalize="off"
