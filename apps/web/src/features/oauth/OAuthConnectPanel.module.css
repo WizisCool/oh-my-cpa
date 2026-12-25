@@ -41,7 +41,7 @@
   border-radius: var(--radius-lg);
   background: var(--surface);
   cursor: pointer;
-  text-align: left;
+  text-align: start;
   transition: background var(--motion-fast), box-shadow var(--motion-fast);
   width: 100%;
 }

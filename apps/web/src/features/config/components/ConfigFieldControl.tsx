@@ -63,7 +63,12 @@ function numberBoxValue(field: ConfigFieldDefinition, value: unknown): number | 
 }
 
 /** The one control a setting is edited with, chosen by its type. */
-export function ConfigFieldControl({
+export function ConfigFieldControl(props: ConfigFieldControlProps) {
+  const control = <ConfigFieldControlContent {...props} />;
+  return props.field.dir == null ? control : <div className="w-full" dir={props.field.dir}>{control}</div>;
+}
+
+function ConfigFieldControlContent({
   field,
   value,
   storedValue,
@@ -100,6 +105,7 @@ export function ConfigFieldControl({
           {...invalid}
           id={id}
           aria-describedby={describedBy}
+          dir={field.dir ?? undefined}
           className="config-mono-input"
           allowClear
           disabled={isDisabled}

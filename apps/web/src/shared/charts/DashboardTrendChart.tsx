@@ -1,5 +1,6 @@
 import React from 'react';
 import { claimTouchChartDismiss, releaseTouchChartDismiss } from '@/shared/components/ui/chart';
+import { useDirection } from '@/shared/components/ui/direction';
 import { TooltipReadout } from '../components/common/Tooltip';
 import { useMotionPreference } from '@/shared/utils/motionPreference';
 import dayjs from '../utils/time';
@@ -46,6 +47,7 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
   useTimeZone();
   const { theme } = useTheme();
   const { isReducedMotion } = useMotionPreference();
+  const direction = useDirection();
   const gradientId = React.useId().replace(/:/g, '');
   const color = sparkColor(theme.palette, tone);
 
@@ -132,8 +134,8 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
   // and no scoped view-transition snapshotting (which shifts non-uniformly scaled SVG strokes
   // on fractional DPR and races initial loading layout).
   const geometry = React.useMemo(
-    () => buildMonotoneSparkline(samples, LOGICAL_WIDTH, height, undefined, fit ? fitSparklineDomain(samples, fit) : undefined),
-    [samples, height, fit],
+    () => buildMonotoneSparkline(samples, LOGICAL_WIDTH, height, undefined, fit ? fitSparklineDomain(samples, fit) : undefined, direction),
+    [samples, height, fit, direction],
   );
 
   const clampedActiveIndex =
@@ -197,7 +199,7 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
     if (!host) return null;
     const rect = host.getBoundingClientRect();
     const hostWidth = rect.width > 0 ? rect.width : LOGICAL_WIDTH;
-    const idx = resolveSparklineIndex(clientX - rect.left, hostWidth, geometry.points.length, undefined, LOGICAL_WIDTH);
+    const idx = resolveSparklineIndex(clientX - rect.left, hostWidth, geometry.points.length, undefined, LOGICAL_WIDTH, direction);
     return idx === null ? null : { index: idx, hostWidth };
   };
 
@@ -247,9 +249,13 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
             }
             let nextIndex: number | null = null;
             if (event.key === 'ArrowLeft') {
-              nextIndex = clampedActiveIndex === null ? count - 1 : Math.max(0, clampedActiveIndex - 1);
+              nextIndex = clampedActiveIndex === null
+                ? (direction === 'rtl' ? 0 : count - 1)
+                : Math.max(0, Math.min(count - 1, clampedActiveIndex + (direction === 'rtl' ? 1 : -1)));
             } else if (event.key === 'ArrowRight') {
-              nextIndex = clampedActiveIndex === null ? 0 : Math.min(count - 1, clampedActiveIndex + 1);
+              nextIndex = clampedActiveIndex === null
+                ? (direction === 'rtl' ? count - 1 : 0)
+                : Math.max(0, Math.min(count - 1, clampedActiveIndex + (direction === 'rtl' ? -1 : 1)));
             } else if (event.key === 'Home') {
               nextIndex = 0;
             } else if (event.key === 'End') {

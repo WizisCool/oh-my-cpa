@@ -156,7 +156,7 @@ export function RunLedger({ group, children }: { group: LedgerGroupPart; childre
             </span>
           )}
           {summary.failed > 0 && <span className={styles['ledger-failed']}>{t('agent.chain.failed', { count: String(summary.failed) })}</span>}
-          <RightOutlined className={styles['ledger-caret']} aria-hidden="true" />
+          <RightOutlined className={`rtl-mirror ${styles['ledger-caret']}`} aria-hidden="true" />
         </button>
       )}
       <div id={bodyID} className={styles['fold']} data-open={isOpen || undefined}>

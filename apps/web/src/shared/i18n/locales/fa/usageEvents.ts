@@ -436,7 +436,7 @@ export default {
   'events.filter_chip_reasoning': 'شدت استدلال: {val}',
   'events.filter_chip_service_tier': 'سطح سرویس: {val}',
   'events.filter_chip_resolved_service_tier': 'سطح سرویس تشخیص‌داده‌شده: {val}',
-  'events.filter_chip_ua': 'عامل کاربر: {val}',
+  'events.filter_chip_ua': 'User-Agent: {val}',
   'events.filter_chip_endpoint': 'نقطهٔ پایانی: {val}',
   'events.filter_chip_request_id': 'شناسهٔ درخواست: {val}',
   'events.filter_chip_latency_min': 'تأخیر ≥ {val} ms',

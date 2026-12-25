@@ -20,7 +20,7 @@
   background: var(--bg);
   color: inherit;
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: var(--select-transition);
 }

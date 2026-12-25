@@ -366,7 +366,7 @@
 }
 
 .omc-genui-table th {
-  text-align: left;
+  text-align: start;
   padding: 8px 12px;
   font-weight: 600;
   color: var(--muted);
@@ -386,7 +386,7 @@
 
 .omc-genui-table th[data-numeric='true'],
 .omc-genui-table td[data-numeric='true'] {
-  text-align: right;
+  text-align: end;
 }
 
 .omc-genui-table td {
@@ -512,7 +512,7 @@
   font-family: var(--font-ui);
   font-size: var(--text-body);
   font-weight: 500;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -666,7 +666,7 @@
   color: var(--fg);
   border: 0;
   width: 100%;
-  text-align: left;
+  text-align: start;
   font-family: var(--font-ui);
 }
 

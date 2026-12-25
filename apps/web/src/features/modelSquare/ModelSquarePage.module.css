@@ -12,7 +12,7 @@
 /* As wide as the rows' own washes, which would otherwise pass beside it. */
 .dock { position: sticky; top: 0; z-index: 4; height: 48px; margin: -8px -10px 0; padding: 8px 10px; background: var(--bg); }
 
-.drawer-title { font-family: var(--font-mono); font-size: var(--text-title); font-weight: 500; overflow-wrap: anywhere; }
+.drawer-title { font-family: var(--font-mono); font-size: var(--text-title); font-weight: 500; overflow-wrap: anywhere; direction: ltr; unicode-bidi: isolate; }
 .selection { position: sticky; bottom: 16px; z-index: 5; display: flex; justify-content: center; margin-top: 16px; pointer-events: none; }
 .selection > * { min-width: min(460px, 100%); pointer-events: auto; }
 

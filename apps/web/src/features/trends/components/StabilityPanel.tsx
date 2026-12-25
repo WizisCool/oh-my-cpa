@@ -1,6 +1,7 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/shared/components/ui/button';
+import { useDirection } from '@/shared/components/ui/direction';
 import { Segmented } from '@/shared/components/ui/segmented';
 import { Spinner } from '@/shared/components/ui/spinner';
 import { api, apiErrorCode } from '../../../shared/api/client';
@@ -159,6 +160,7 @@ export const StabilityPanel: React.FC<StabilityPanelProps> = ({
   isUnavailable,
 }) => {
   const timeZone = useTimeZone();
+  const direction = useDirection();
   const t = useT();
   const [trackNode, setTrackNode] = React.useState<HTMLSpanElement | null>(null);
   const [trackWidth, setTrackWidth] = React.useState<number | null>(null);
@@ -390,8 +392,9 @@ export const StabilityPanel: React.FC<StabilityPanelProps> = ({
     if (count === 0) return null;
     if (key === 'Home') return 0;
     if (key === 'End') return count - 1;
-    if (key === 'ArrowLeft') return Math.max(0, currentIndex - 1);
-    if (key === 'ArrowRight') return Math.min(count - 1, currentIndex + 1);
+    const step = direction === 'rtl' ? -1 : 1;
+    if (key === 'ArrowLeft') return Math.max(0, Math.min(count - 1, currentIndex - step));
+    if (key === 'ArrowRight') return Math.max(0, Math.min(count - 1, currentIndex + step));
     return null;
   };
 
@@ -1033,7 +1036,7 @@ export const StabilityPanel: React.FC<StabilityPanelProps> = ({
                               <span className={styles['pair-models']}>
                                 <ModelMark model={pair.requested_model} size={15} />
                                 <span className={`${styles['pair-model']} glyph-label is-clipped`} data-tip={pair.requested_model} data-tip-overflow="">{pair.requested_model}</span>
-                                <ArrowRightOutlined className={styles['pair-arrow']} aria-label={t('trends.stability.served_as')} />
+                                <ArrowRightOutlined className={`rtl-mirror ${styles['pair-arrow']}`} aria-label={t('trends.stability.served_as')} />
                                 <ModelMark model={pair.served_model} size={15} />
                                 <span className={`${styles['pair-model']} ${styles['pair-served']} glyph-label is-clipped`} data-tip={pair.served_model} data-tip-overflow="">{pair.served_model}</span>
                               </span>

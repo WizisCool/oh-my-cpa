@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDirection } from '@/shared/components/ui/direction';
 
 import { useLocalPreference } from '../../../shared/hooks/useLocalPreference';
 import { useTextSize } from '../../../shared/hooks/useTextSize';
@@ -61,6 +62,8 @@ import {
  * grip's travel is divided by it, so a column holds the same characters on every screen.
  */
 export function useRequestColumnLayout(isSelecting: boolean) {
+  const direction = useDirection();
+  const inlineSign = direction === 'rtl' ? -1 : 1;
   const scale = useTextSize('caption') / TEXT.caption;
   const scaleRef = React.useRef(scale);
   const {
@@ -312,12 +315,12 @@ export function useRequestColumnLayout(isSelecting: boolean) {
     const grip = requestColumnGrip(colId, widths, excluded, width === null ? null : width / scaleRef.current);
     return {
       width: grip.start,
-      // A grip on a column's left edge widens it when it moves left.
-      direction: edges.get(colId) === 'start' ? -1 : 1,
+      // Moving toward inline-start widens a leading grip; physical travel reverses in RTL.
+      direction: (edges.get(colId) === 'start' ? -1 : 1) * inlineSign,
       min: grip.min,
       max: grip.max,
     };
-  }, []);
+  }, [inlineSign]);
 
   const handleResizeStart = React.useCallback(
     (colId: RequestColumnId, e: React.PointerEvent<HTMLSpanElement>) => {

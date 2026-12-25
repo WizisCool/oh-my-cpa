@@ -92,7 +92,7 @@ export const RankingSpecialties: React.FC<RankingSpecialtiesProps> = React.memo(
                       {t('ranking.specialty.rank', { rank: String(myRank) })}
                     </span>
                   )}
-                  <RightOutlined className={styles['specialty-cue']} aria-hidden="true" />
+                  <RightOutlined className={`rtl-mirror ${styles['specialty-cue']}`} aria-hidden="true" />
                 </span>
                 {/* The three places keep their height while the board loads, stands empty or fails. */}
                 <span className={styles['specialty-places']}>

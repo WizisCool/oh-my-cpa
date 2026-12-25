@@ -418,7 +418,7 @@ export default {
   'pg.error.response_large': 'پاسخ از سقف ایمنی 8 MiB بیشتر شد و دریافت آن متوقف شد.',
   'pg.error.response': 'درگاه پاسخ نامعتبر برگرداند.',
   'pg.error.incomplete': 'جریان غیرمنتظره پایان یافت. محتوای ناقص حفظ شده؛ دستی دوباره امتحان کنید.',
-  'pg.error.streaming': "استریم در دسترس نیست. پیکربندی پراکسی معکوس را بررسی کنید.",
+  'pg.error.streaming': "استریم در دسترس نیست. پیکربندی پروکسی معکوس را بررسی کنید.",
   "conversation.thought_for": "استدلال به مدت {duration}",
   "conversation.target.recent": "اخیر",
   "conversation.target.all": "همهٔ مدل‌ها",

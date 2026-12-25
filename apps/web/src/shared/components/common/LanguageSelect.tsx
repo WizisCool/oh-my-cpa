@@ -103,7 +103,7 @@ export const LanguageSelect: React.FC<LanguageSelectProps> = ({
         const matched = byId.get(current as Lang);
         if (!matched) return String(current);
         return (
-          <span className={cn(styles['language-selected'], 'glyph-label is-clipped')} lang={matched.locale}>
+          <span className={cn(styles['language-selected'], 'glyph-label is-clipped')} lang={matched.locale} dir={matched.dir}>
             {matched.name}
           </span>
         );

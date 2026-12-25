@@ -87,7 +87,7 @@
 :global(:root[data-reduced-motion='true']) .check { animation: none; }
 
 .name { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.identity { min-width: 0; color: var(--fg); font-family: var(--font-mono); font-size: var(--text-body); white-space: nowrap; }
+.identity { min-width: 0; color: var(--fg); font-family: var(--font-mono); font-size: var(--text-body); white-space: nowrap; direction: ltr; unicode-bidi: isolate; }
 /* Words of three sizes and two faces share the row with marks, so each centres by its own capitals. */
 .identity, .upstream, .figure, .connection-name, .more { text-box: trim-both cap alphabetic; }
 /* A clip is a layer to compose on every scrolled frame, so only a text that may need one has it. */
@@ -133,6 +133,7 @@ button.copy:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); c
 .details { position: absolute; inset-inline-end: 4px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-md); background: transparent; pointer-events: none; }
 .details:focus-visible { background: var(--bg); outline: 2px solid var(--accent); outline-offset: -2px; }
 .details:focus-visible::after { content: ''; position: absolute; inset: 6px; background: var(--fg); mask: var(--glyph-open) center / contain no-repeat; }
+.details:dir(rtl)::after { scale: -1 1; }
 
 /* Room to spare is shared out along the line, so a name never stands a screen away from its figures. */
 @container model-list (width >= 1080px) {

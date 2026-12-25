@@ -204,6 +204,8 @@
   background: var(--warn);
 }
 .config-mono-textarea {
+  direction: ltr;
+  unicode-bidi: isolate;
   width: 100%;
   font-family: var(--font-mono);
   font-size: var(--text-body);
@@ -446,7 +448,7 @@
 .config-dirty-error {
   color: var(--danger);
   font-size: var(--text-caption);
-  margin-left: 4px;
+  margin-inline-start: 4px;
 }
 .payload-rules-container {
   display: flex;
@@ -489,7 +491,7 @@
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding-right: 12px;
+  padding-inline-end: 12px;
   gap: 12px;
 }
 .payload-panel-title-wrap {

@@ -88,7 +88,7 @@ export const InsightsFilterBar: React.FC<InsightsFilterBarProps> = ({ cube, filt
   ) : (
     <div className={styles['filter-values']}>
       <div className={styles['filter-values-head']}>
-        <Button variant="ghost" size="sm" icon={<LeftOutlined />} aria-label={t('insights.filter_back')} onClick={() => { setDimension(null); setSearch(''); }} />
+        <Button variant="ghost" size="sm" icon={<LeftOutlined className="rtl-mirror" />} aria-label={t('insights.filter_back')} onClick={() => { setDimension(null); setSearch(''); }} />
         <span>{t(`insights.dim.${dimension}`)}</span>
       </div>
       <SearchInput value={search} onChange={setSearch} label={t('insights.filter_search')} autoFocus />
@@ -127,7 +127,7 @@ export const InsightsFilterBar: React.FC<InsightsFilterBarProps> = ({ cube, filt
               data-tip={t('insights.open_detail')}
               onClick={() => onOpen(detail, chip.value)}
             >
-              <RightOutlined />
+              <RightOutlined className="rtl-mirror" />
             </button>
           )}
           <button

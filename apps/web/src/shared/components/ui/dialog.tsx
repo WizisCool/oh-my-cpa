@@ -79,7 +79,7 @@ export function DialogContent({
             <DialogClose
               data-slot="dialog-close"
               aria-label={closeLabel}
-              className="absolute top-4 right-4 inline-flex size-8 items-center justify-center rounded-md border-0 bg-transparent p-0 text-fg-2 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:shadow-focus cursor-pointer transition-colors [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-1 [@media(pointer:coarse)]:before:content-['']"
+              className="absolute top-4 end-4 inline-flex size-8 items-center justify-center rounded-md border-0 bg-transparent p-0 text-fg-2 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:shadow-focus cursor-pointer transition-colors [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-1 [@media(pointer:coarse)]:before:content-['']"
             >
               <X className="size-4" aria-hidden="true" />
             </DialogClose>

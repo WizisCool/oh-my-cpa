@@ -150,7 +150,7 @@ export default {
   'oauth.devin_hint': 'به Devin وارد شوید و نشانی کامل بازگشت مرورگر را جای‌گذاری کنید (۵ دقیقه اعتبار دارد).',
   'oauth.devin_login': 'شروع ورود به Devin',
   'oauth.devin_callback_hint': 'نشانی کامل بازگشت را همراه پارامترهای code و state از نوار نشانی جای‌گذاری کنید.',
-  'oauth.devin_callback_placeholder': 'http://127.0.0.1:<CPA port>/callback?code=...&state=... (or /devin/callback)',
+  'oauth.devin_callback_placeholder': 'http://127.0.0.1:<پورت CPA>/callback?code=...&state=... (یا /devin/callback)',
   'oauth.devin_callback_invalid': 'نشانی کامل بازگشت http/https شامل state و کد مجوز یا خطا را جای‌گذاری کنید',
   'oauth.devin_callback_state_mismatch': 'این بازگشت متعلق به ورود فعلی Devin نیست. به‌جای بازگشت قدیمی، نشانی نهایی همین تلاش را استفاده کنید.',
   'oauth.meta_title': 'Meta Muse OAuth',

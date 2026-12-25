@@ -17,6 +17,7 @@ import {
   type ChartConfig,
 } from '@/shared/components/ui/chart';
 import { TooltipReadout } from '../../../shared/components/common/Tooltip';
+import { useDirection } from '../../../shared/components/ui/direction';
 import { useMorphedProps } from '../../../shared/charts/useChartMorph';
 import { clampSparklineTooltipX } from '../../../shared/charts/monotoneSparkline';
 import { sharedResizeObserverHub } from '../../../shared/performance/resizeObserverHub';
@@ -181,6 +182,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
   onPlotChange,
 }) => {
   const t = useT();
+  const direction = useDirection();
   const { theme } = useTheme();
   const span = Math.max(1, cycleReset - cycleStart);
   const nowMarker = nowMs ?? divider;
@@ -212,7 +214,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
   );
 
   return (
-    <ComposedChart data={data as BurnRow[]} margin={{ top: 26, right: 48, bottom: 4, left: 4 }}>
+    <ComposedChart data={data as BurnRow[]} margin={direction === 'rtl' ? { top: 26, right: 4, bottom: 4, left: 48 } : { top: 26, right: 48, bottom: 4, left: 4 }}>
       <defs>
         <linearGradient id={`${id}-measured`} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={theme.palette.success} stopOpacity={0.28} />
@@ -226,6 +228,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
       <CartesianGrid vertical={false} />
       <XAxis
         dataKey="t"
+        reversed={direction === 'rtl'}
         type="number"
         scale="time"
         domain={[cycleStart, cycleReset]}
@@ -237,6 +240,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
         tickFormatter={(value: number) => dayjs(value).format(isSameDay ? 'HH:mm' : tickFormat)}
       />
       <YAxis
+        orientation={direction === 'rtl' ? 'right' : 'left'}
         domain={[0, QUOTA_AXIS_MAX]}
         ticks={Y_TICKS}
         allowDataOverflow
@@ -250,7 +254,7 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
         stroke={theme.palette.danger}
         strokeOpacity={0.7}
         strokeDasharray="5 4"
-        label={{ value: t('trends.quota.limit_line'), position: 'right', fill: theme.palette.danger }}
+        label={{ value: t('trends.quota.limit_line'), position: direction === 'rtl' ? 'left' : 'right', fill: theme.palette.danger }}
       />
       <Area
         dataKey="actualShown"
@@ -317,7 +321,9 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
             });
             const textY = vertical === 'bottom' ? vy + vh - 8 : vy + 14;
             const stemY = textY - 3.5;
-            const isLeft = side === 'left';
+            // `computeNowLineLabelLayout` reasons in chronological order ('left' = measured side,
+            // 'right' = forecast side); mirror only the rendered side when the X axis is reversed.
+            const isLeft = direction === 'rtl' ? side === 'right' : side === 'left';
             return (
               <g pointerEvents="none">
                 <line
@@ -365,7 +371,8 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
             const vx = viewBox?.x;
             const vy = viewBox?.y;
             if (vx === undefined || vy === undefined) return null;
-            const ratio = (projectedExhaustAtMs - cycleStart) / span;
+            const rawRatio = (projectedExhaustAtMs - cycleStart) / span;
+            const ratio = direction === 'rtl' ? 1 - rawRatio : rawRatio;
             const anchor = ratio >= 0.72 ? 'end' : ratio <= 0.28 ? 'start' : 'middle';
             const dx = anchor === 'end' ? -6 : anchor === 'start' ? 6 : 0;
             const timeLabel = dayjs(projectedExhaustAtMs).format(isSameDay ? 'HH:mm' : 'MM-DD HH:mm');
@@ -402,9 +409,9 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
             const dy = yShown >= 90 ? 14 : 4;
             return (
               <text
-                x={vx + 6}
+                x={vx + (direction === 'rtl' ? -6 : 6)}
                 y={vy + dy}
-                textAnchor="start"
+                textAnchor={direction === 'rtl' ? 'end' : 'start'}
                 fill={theme.palette.warn}
                 fontWeight={600}
               >
@@ -434,6 +441,7 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
   height = 260,
 }) => {
   useTimeZone();
+  const direction = useDirection();
   const t = useT();
   const { theme } = useTheme();
   const { style } = useTokenDisplayStyle();
@@ -560,7 +568,8 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
       dot.setAttribute('display', 'none');
       return;
     }
-    const cx = plot.x + ((active.t - cycleStart) / span) * plot.width;
+    const ratio = (active.t - cycleStart) / span;
+    const cx = plot.x + (direction === 'rtl' ? 1 - ratio : ratio) * plot.width;
     const cy = plot.y + (1 - (clampAxis(active.used) ?? 0) / QUOTA_AXIS_MAX) * plot.height;
     const color = active.isForecast ? theme.palette.warn : theme.palette.success;
 
@@ -580,14 +589,15 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
     dot.setAttribute('cy', String(cy));
     dot.setAttribute('fill', color);
     dot.removeAttribute('display');
-  }, [active, cycleStart, plotBox, span, theme.palette.fg2, theme.palette.success, theme.palette.warn]);
+  }, [active, cycleStart, direction, plotBox, span, theme.palette.fg2, theme.palette.success, theme.palette.warn]);
 
   const instantAt = (clientX: number, clampToCycle = false): number | null => {
     const plot = plotRef.current;
     const host = hostRef.current;
     if (!plot || !host || plot.width <= 0) return null;
     const x = clientX - host.getBoundingClientRect().left;
-    const raw = cycleStart + ((x - plot.x) / plot.width) * span;
+    const ratio = (x - plot.x) / plot.width;
+    const raw = cycleStart + (direction === 'rtl' ? 1 - ratio : ratio) * span;
     return clampToCycle ? Math.min(cycleReset, Math.max(cycleStart, raw)) : raw;
   };
 
@@ -763,7 +773,8 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
         point.t === active.t && Boolean(point.isExhaustMilestone) === Boolean(active.isExhaustMilestone)
       ))
       : -1;
-    const next = stepPointIndex(position < 0 ? null : position, event.key, visiblePoints.length);
+    const key = direction === 'rtl' ? (event.key === 'ArrowLeft' ? 'ArrowRight' : event.key === 'ArrowRight' ? 'ArrowLeft' : event.key) : event.key;
+    const next = stepPointIndex(position < 0 ? null : position, key, visiblePoints.length);
     if (next === position || (next === null && position < 0)) return;
     event.preventDefault();
     isTouchReadingRef.current = false;
@@ -784,13 +795,13 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
     if (!active) return { x: 0, y: 0 };
     const plot = plotBox ?? plotRef.current;
     const anchorX = plot && plot.width > 0
-      ? plot.x + ((active.t - cycleStart) / span) * plot.width
+      ? plot.x + (direction === 'rtl' ? 1 - (active.t - cycleStart) / span : (active.t - cycleStart) / span) * plot.width
       : 0;
     const hostWidth = hostRef.current?.clientWidth || hostWidthRef.current || 760;
     const x = clampSparklineTooltipX(anchorX, hostWidth, readoutSize.width, READOUT_OFFSET);
     const y = Math.max(8, Math.round((plot?.y ?? 16) - 4));
     return { x, y };
-  }, [active, cycleStart, plotBox, readoutSize.width, span]);
+  }, [active, cycleStart, direction, plotBox, readoutSize.width, span]);
 
   return (
     <div className={styles['burn-chart']} ref={hostRef} onPointerDownCapture={onHostPointerDownCapture}>
@@ -849,7 +860,7 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
         {active && (
           active.isExhaustMilestone ? (
             <TooltipReadout
-              heading={dayjs(active.t).format('MM-DD HH:mm')}
+              heading={<bdi dir="ltr">{dayjs(active.t).format('MM-DD HH:mm')}</bdi>}
               rows={[
                 { key: 'used', name: t('trends.quota.used'), value: formatPercent(active.used), tone: 'danger' },
               ]}
@@ -866,7 +877,7 @@ const QuotaBurnChartView: React.FC<QuotaBurnChartProps> = ({
             ];
             return (
               <TooltipReadout
-                heading={formatSpan(active)}
+                heading={<bdi dir="ltr">{formatSpan(active)}</bdi>}
                 rows={[
                   { key: 'used', name: t('trends.quota.used'), value: formatPercent(active.used), tone: active.used >= 100 ? 'danger' : undefined },
                   { key: 'delta', name: t('trends.quota.delta'), value: `+${formatPercent(active.delta)}` },

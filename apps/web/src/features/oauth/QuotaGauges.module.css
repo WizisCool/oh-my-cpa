@@ -130,7 +130,7 @@
 
 .reset {
   grid-area: reset;
-  text-align: right;
+  text-align: end;
 }
 
 /* A reading nobody can act on - out of date, failed, or of a credential turned off - reads in one

@@ -256,7 +256,7 @@ export function OperationPreview({ operation, capability }: { operation: Operati
               {row.before === undefined ? row.after : (
                 <span className={styles['change']}>
                   <del className={styles['change-before']}>{row.before}</del>
-                  <ArrowRightOutlined className={styles['change-arrow']} aria-hidden="true" />
+                  <ArrowRightOutlined className={`rtl-mirror ${styles['change-arrow']}`} aria-hidden="true" />
                   <ins className={styles['change-after']}>{row.after}</ins>
                 </span>
               )}

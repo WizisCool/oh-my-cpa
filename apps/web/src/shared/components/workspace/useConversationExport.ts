@@ -27,7 +27,7 @@ function turnStatusKey(kind: 'playground' | 'agent', status: string): MessageKey
 }
 
 export function useConversationExport(kind: 'agent' | 'playground') {
-  const { t, lang } = useI18n();
+  const { t, lang, direction } = useI18n();
   const { style: tokenStyle } = useTokenDisplayStyle();
   const toast = useToast();
   const { themeMode, theme: resolved } = useTheme();
@@ -43,6 +43,7 @@ export function useConversationExport(kind: 'agent' | 'playground') {
     const variables = Object.fromEntries(keys.map(key => [`--${key}`, computedStyle.getPropertyValue(`--${key}`).trim()]));
     const locale = languageLocale(lang);
     const numberFormat = new Intl.NumberFormat(lang === 'fa' ? 'en' : locale, { notation: 'compact', maximumFractionDigits: 2 });
+    const tokenNumberFormat = new Intl.NumberFormat(locale, { numberingSystem: lang === 'fa' ? 'latn' : undefined });
     const labels: SnapshotLabels = {
       title: t(kind === 'agent' ? 'nav.agent' : 'nav.playground'),
       operator: t('agent.export.operator'), answer: t('agent.export.answer_heading'), model: t('agent.export.model'),
@@ -55,7 +56,7 @@ export function useConversationExport(kind: 'agent' | 'playground') {
       calls: count => t('agent.chain.used', { count: String(count) }),
       turns: count => t('agent.export.turns', { count }),
       number: value => numberFormat.format(value),
-      tokens: count => `${t('pg.total_tokens')} ${new Intl.NumberFormat(locale, { numberingSystem: lang === 'fa' ? 'latn' : undefined }).format(count)}`, print: t('agent.export.print'), imageOmitted: t('agent.export.image_omitted'), privacy: t('agent.export.privacy'),
+      tokens: count => `${t('pg.total_tokens')} ${tokenNumberFormat.format(count)}`, print: t('agent.export.print'), imageOmitted: t('agent.export.image_omitted'), privacy: t('agent.export.privacy'),
       omitted: count => t('agent.export.omitted', { count }),
       status: status => t(turnStatusKey(kind, status)),
       capability: name => capabilityTitle(name, t),
@@ -75,7 +76,7 @@ export function useConversationExport(kind: 'agent' | 'playground') {
       ]);
       // Interfaces are drawn in the theme the conversation shows them in.
       const openui = { theme: openUITheme(resolved.palette.series), mode: themeMode };
-      await downloadConversation({ snapshot, labels, appearance: { variables, isDark: themeMode === 'dark' }, exportedAt, language: lang }, format, `omc-${kind}`, openui);
+      await downloadConversation({ snapshot, labels, appearance: { variables, isDark: themeMode === 'dark' }, exportedAt, language: locale, direction }, format, `omc-${kind}`, openui);
     } catch { toast.error(t('agent.export.failed')); }
     finally { isExportingRef.current = false; setIsExporting(false); }
   };

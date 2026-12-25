@@ -17,7 +17,7 @@
 
 .seat-button {
   max-width: 200px;
-  padding-left: 6px;
+  padding-inline-start: 6px;
 }
 
 .seat-button-name {
@@ -37,7 +37,7 @@
 .seat-button-avatar[data-tone='danger']::after {
   content: '';
   position: absolute;
-  right: -2px;
+  inset-inline-end: -2px;
   bottom: -2px;
   width: 8px;
   height: 8px;
@@ -1438,7 +1438,7 @@
   color: var(--fg);
   font-variant-numeric: tabular-nums;
   font-weight: 400;
-  text-align: right;
+  text-align: end;
   white-space: nowrap;
 }
 
@@ -1902,7 +1902,7 @@ a.terms-destination-name:focus-visible {
   min-width: 44px;
   color: var(--muted);
   font-size: var(--text-caption);
-  text-align: right;
+  text-align: end;
 }
 
 .preview-bar {
@@ -1919,6 +1919,9 @@ a.terms-destination-name:focus-visible {
   border-radius: var(--radius-xs);
   background: var(--muted);
   transform-origin: left center;
+}
+.preview-bar:dir(rtl) > span {
+  transform-origin: right center;
 }
 
 :global(:root:not([data-reduced-motion='true'])) .preview-bar > span {
@@ -2303,7 +2306,7 @@ button.seat-card[data-podium]:hover {
 .day-num {
   color: var(--fg);
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  text-align: end;
   white-space: nowrap;
 }
 

@@ -214,7 +214,7 @@ export default {
   'audit.action.auth_file.display_name_set': 'نام‌گذاری اطلاعات احراز هویت',
   'audit.action.auth_file.display_name_clear': 'پاک کردن نام اطلاعات احراز هویت',
   'audit.action.cpa_credential.reveal': 'نمایش کلید مدیریت CPA',
-  'audit.action.outbound_proxy.save': 'تغییر پراکسی خروجی',
+  'audit.action.outbound_proxy.save': 'تغییر پروکسی خروجی',
   'audit.action.github_token.save': 'به‌روزرسانی توکن GitHub',
   'audit.action.github_token.clear': 'پاک کردن توکن GitHub',
   'audit.action.routing.apply': 'اعمال چیدمان مسیریابی',

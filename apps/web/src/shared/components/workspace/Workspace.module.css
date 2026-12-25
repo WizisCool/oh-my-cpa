@@ -55,7 +55,7 @@
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .body {
@@ -266,6 +266,8 @@
 }
 
 .message-model {
+  direction: ltr;
+  unicode-bidi: isolate;
   color: var(--fg-2);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -319,7 +321,7 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  margin-right: -6px;
+  margin-inline-end: -6px;
 }
 
 .foot-actions :global([data-slot='button']) {
@@ -499,7 +501,7 @@
 
 .markdown :global(ul),
 .markdown :global(ol) {
-  padding-left: 20px;
+  padding-inline-start: 20px;
 }
 
 .markdown :global(li + li) {
@@ -513,8 +515,8 @@
 }
 
 .markdown :global(blockquote) {
-  padding-left: 12px;
-  border-left: 2px solid var(--border);
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border);
   color: var(--fg-2);
 }
 
@@ -681,6 +683,8 @@
 }
 
 .trigger-name {
+  direction: ltr;
+  unicode-bidi: isolate;
   flex-shrink: 0;
   min-width: 96px;
   max-width: 60%;
@@ -773,7 +777,8 @@
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 12px 10px 4px 18px;
+  padding-block: 12px 4px;
+  padding-inline: 18px 10px;
 }
 
 .composer-input {
@@ -824,7 +829,8 @@
   min-width: 0;
   max-width: 100%;
   min-height: 24px;
-  padding: 0 2px 0 8px;
+  padding-block: 0;
+  padding-inline: 8px 2px;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-md);
   background: var(--bg);
@@ -916,7 +922,7 @@
   gap: 4px;
   max-width: 240px;
   min-height: 28px;
-  padding-left: 8px;
+  padding-inline-start: 8px;
 }
 
 .attachment-name {
@@ -935,7 +941,7 @@
 .attachment-remove:global([data-slot='button']) {
   position: absolute;
   top: 2px;
-  right: 2px;
+  inset-inline-end: 2px;
   width: 20px;
   min-width: 20px;
   height: 20px;
@@ -968,7 +974,8 @@
   align-items: center;
   gap: 8px;
   min-height: 28px;
-  padding: 0 2px 0 6px;
+  padding-block: 0;
+  padding-inline: 6px 2px;
   border-radius: var(--radius-md);
   color: var(--fg-2);
   animation: workspace-enter var(--motion-base) var(--ease-standard);
@@ -999,7 +1006,8 @@
   align-items: center;
   gap: 8px;
   min-height: 30px;
-  padding: 2px 6px 6px 16px;
+  padding-block: 2px 6px;
+  padding-inline: 16px 6px;
   font-size: var(--text-caption);
   color: var(--muted);
 }
@@ -1133,7 +1141,8 @@
   gap: 6px;
   height: 28px;
   min-width: 0;
-  padding: 0 7px 0 9px;
+  padding-block: 0;
+  padding-inline: 9px 7px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   color: var(--fg-2);
@@ -1285,7 +1294,7 @@
 }
 
 .picker-refresh:global([data-slot='button']) {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .picker-search {
@@ -1330,7 +1339,7 @@
   color: var(--fg-2);
   font: inherit;
   font-size: var(--text-caption);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background-color var(--motion-fast), color var(--motion-fast);
 }
@@ -1363,6 +1372,8 @@
 }
 
 .picker-option-detail {
+  direction: ltr;
+  unicode-bidi: isolate;
   flex-shrink: 0;
   max-width: 100px;
   overflow: hidden;
@@ -1437,7 +1448,7 @@
   color: var(--muted);
   font: inherit;
   font-size: var(--text-caption);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background-color var(--motion-fast), color var(--motion-fast);
 }
@@ -1602,7 +1613,8 @@
 
 .is-phone .composer-body {
   align-items: flex-end;
-  padding: 6px 6px 6px 12px;
+  padding-block: 6px;
+  padding-inline: 12px 6px;
 }
 
 .is-phone .composer-input {
@@ -1611,7 +1623,8 @@
 
 .is-phone .composer-foot {
   min-height: 28px;
-  padding: 0 6px 6px 8px;
+  padding-block: 0 6px;
+  padding-inline: 8px 6px;
 }
 
 /* On a narrow foot the model's name gives way first: it is the long one, and it is read in full
@@ -1748,7 +1761,7 @@
   display: inline-block;
   width: 2px;
   height: 1em;
-  margin-left: 3px;
+  margin-inline-start: 3px;
   border-radius: var(--radius-xs);
   background: var(--accent);
   vertical-align: -0.15em;
@@ -1783,7 +1796,7 @@
   font: inherit;
   font-size: var(--text-body);
   line-height: var(--leading-normal);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   transition: background-color var(--motion-fast), color var(--motion-fast), transform var(--motion-fast);
 }

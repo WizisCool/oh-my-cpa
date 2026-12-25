@@ -35,7 +35,7 @@
 .link > :global(.omc-icon) { flex: none; color: var(--muted); font-size: var(--text-caption); }
 
 .disclosure {
-  display: inline-flex; align-items: center; gap: 8px; height: 28px; margin: 4px 0 0 -8px; padding: 0 8px;
+  display: inline-flex; align-items: center; gap: 8px; height: 28px; margin-block: 4px 0; margin-inline: -8px 0; padding: 0 8px;
   border: 0; border-radius: var(--radius-md); background: transparent; color: var(--muted); font: inherit; cursor: pointer;
 }
 .disclosure:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg); }

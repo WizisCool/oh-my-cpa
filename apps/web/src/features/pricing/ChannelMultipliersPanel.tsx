@@ -70,7 +70,7 @@ export const ChannelMultipliersPanel: React.FC<{
         return count === 0 ? <span className={styles.dimmed}>—</span> : (
           <Button size="sm" variant="link" className={styles['own-prices']} onClick={() => onShowModels(channel.channel)} data-testid="pricing-channel-own-prices">
             {t('pricing.channels.own_prices', { n: count })}
-            <RightOutlined />
+            <RightOutlined className="rtl-mirror" />
           </Button>
         );
       },

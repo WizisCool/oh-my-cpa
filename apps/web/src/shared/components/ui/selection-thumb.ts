@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useDirection } from '@base-ui/react/direction-provider';
 
 /**
  * Draws a group's selection as one thumb that glides from the option that was on to the one that
@@ -15,7 +16,15 @@ import * as React from 'react';
  * host is what turns that fill off).
  */
 export function useSelectionThumb<T extends HTMLElement>(selector: string, attribute: string, isEnabled = true) {
+  const direction = useDirection();
   const hostRef = React.useRef<T | null>(null);
+
+  // Ancestor layout effects synchronize html.dir after children's layout effects. Re-read the
+  // physical offset once that commit has finished, even when switching direction changes no size.
+  React.useEffect(() => {
+    const host = hostRef.current;
+    if (host && isEnabled) placeThumb(host, selector, true);
+  }, [direction, isEnabled, selector]);
 
   React.useLayoutEffect(() => {
     const host = hostRef.current;
@@ -46,7 +55,7 @@ export function useSelectionThumb<T extends HTMLElement>(selector: string, attri
       mutations.disconnect();
       resizes?.disconnect();
     };
-  }, [selector, attribute, isEnabled]);
+  }, [selector, attribute, isEnabled, direction]);
 
   return hostRef;
 }

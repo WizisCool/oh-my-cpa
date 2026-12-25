@@ -107,6 +107,8 @@ test('Persian calendar labels and timestamps retain Gregorian dates and Latin di
   assert.equal(parts.find(part => part.type === 'day')?.value, '20');
   assert.equal(formatCalendarDay('2026-12-20', 'fa-IR', options), formatter.format(new Date('2026-12-20T00:00:00Z')));
   assert.doesNotMatch(formatClock(Date.parse('2026-12-20T12:00:00Z'), 'fa'), /[۰-۹]/);
+  // RangeCalendar uses `weekday: 'narrow'` for Persian so headers fit the 32px column track.
+  assert.ok(formatCalendarDay('2026-12-23', 'fa-IR', { weekday: 'narrow' }).length <= 2);
 });
 
 test('grid observation converts just two instants and keeps DST and non-UTC states', () => {

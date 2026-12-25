@@ -64,7 +64,7 @@
 
 .timezone-offset {
   color: var(--fg-2);
-  text-align: right;
+  text-align: end;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }

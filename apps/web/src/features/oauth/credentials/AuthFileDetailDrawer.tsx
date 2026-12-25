@@ -865,7 +865,7 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
           <dl className={styles['hero-metrics']}>
             <div>
               <dt>{t('af.detail_total_requests')}</dt>
-              <dd>{totalRequests.toLocaleString()}</dd>
+              <dd>{totalRequests.toLocaleString('en')}</dd>
             </div>
             <div>
               <dt>{t('dash.success_rate_short')}</dt>

@@ -16,7 +16,7 @@
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  text-align: left;
+  text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -69,7 +69,7 @@
 }
 .time-range-custom-caret { color: var(--meta); font-size: var(--text-caption); }
 .time-range-custom-toggle[aria-expanded="true"] { background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg); }
-.time-range-panel[data-mode="custom"] > .time-range-rail { border-right: var(--hairline) solid var(--float-rule); }
+.time-range-panel[data-mode="custom"] > .time-range-rail { border-inline-end: var(--hairline) solid var(--float-rule); }
 .time-range-option {
   display: block;
   width: 100%;
@@ -79,7 +79,7 @@
   background: transparent;
   color: var(--fg-2);
   font: inherit;
-  text-align: left;
+  text-align: start;
   white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
@@ -195,6 +195,14 @@
   background: linear-gradient(to left, transparent 50%, var(--time-range-band) 50%);
 }
 .time-range-day.is-picked.is-range-start.is-range-end { background: transparent; }
+.time-range-day.is-picked.is-in-range.is-range-start:not(.is-range-end):dir(rtl),
+.time-range-day.is-picked.is-in-range.is-range-start:not(.is-range-end):dir(rtl):hover:not(:disabled) {
+  background: linear-gradient(to left, transparent 50%, var(--time-range-band) 50%);
+}
+.time-range-day.is-picked.is-in-range.is-range-end:not(.is-range-start):dir(rtl),
+.time-range-day.is-picked.is-in-range.is-range-end:not(.is-range-start):dir(rtl):hover:not(:disabled) {
+  background: linear-gradient(to right, transparent 50%, var(--time-range-band) 50%);
+}
 .time-range-day.is-picked:focus-visible { box-shadow: 0 0 0 1px var(--elevated), 0 0 0 3px var(--accent); }
 
 /* The calendar unfolds out of the preset list: the panel eases to its new size in
@@ -206,6 +214,9 @@
   :root:not([data-reduced-motion='true']) .time-range-popover .time-range-custom {
     opacity: 0;
     translate: 8px 0;
+  }
+  :root:not([data-reduced-motion='true']) .time-range-popover .time-range-custom:dir(rtl) {
+    translate: -8px 0;
   }
 }
 
@@ -231,9 +242,11 @@
 .time-range-field-value { color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .time-range-field-value.is-empty { color: var(--meta); }
 .time-range-time {
+  direction: ltr;
+  unicode-bidi: isolate;
   width: 5ch;
   min-width: 0;
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 0;
   border: 0;
   background: transparent;
@@ -249,7 +262,7 @@
 .time-range-footer { display: flex; align-items: center; gap: 12px; }
 .time-range-open-end { font-size: var(--text-caption); }
 .time-range-zone { color: var(--meta); font-size: var(--text-caption); }
-.time-range-actions { display: flex; gap: 8px; margin-left: auto; }
+.time-range-actions { display: flex; gap: 8px; margin-inline-start: auto; }
 
 /* ── narrow viewports: a bottom sheet ── */
 .time-range-sheet [data-slot='sheet-body'] {
@@ -275,7 +288,8 @@
   align-self: flex-start;
   gap: 6px;
   min-height: 44px;
-  padding: 0 12px 0 4px;
+  padding-block: 0;
+  padding-inline: 4px 12px;
   border: 0;
   background: transparent;
   color: var(--fg-2);

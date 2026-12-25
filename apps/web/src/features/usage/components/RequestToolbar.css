@@ -45,7 +45,7 @@
   justify-content: center;
   min-width: 20px;
   height: 20px;
-  margin-left: 6px;
+  margin-inline-start: 6px;
   padding: 0 7px;
   border-radius: var(--radius-sm);
   background: var(--primary);

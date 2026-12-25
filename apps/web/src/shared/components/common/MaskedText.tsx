@@ -32,7 +32,7 @@ export function MaskedText({ masked, value, revealLabel, hideLabel, className }:
     setForm({ masked, value });
     setIsRevealed(false);
   }
-  if (masked === value) return <span className={className}>{value}</span>;
+  if (masked === value) return <span className={className}><bdi dir="ltr">{value}</bdi></span>;
   const label = isRevealed ? hideLabel : revealLabel;
   return (
     <button
@@ -45,7 +45,7 @@ export function MaskedText({ masked, value, revealLabel, hideLabel, className }:
       onPointerDown={(event) => event.stopPropagation()}
       onClick={() => setIsRevealed((shown) => !shown)}
     >
-      {isRevealed ? value : masked}
+      <bdi dir="ltr">{isRevealed ? value : masked}</bdi>
     </button>
   );
 }

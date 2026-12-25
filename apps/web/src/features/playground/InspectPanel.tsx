@@ -268,7 +268,7 @@ const EventRowView = React.memo(function EventRowView({ row }: { row: EventRow }
         <span className={styles['event-at']}>{durationText(at) ?? ''}</span>
         <code className={styles['event-type']}>{type}</code>
         <span className={styles['event-summary']}>{eventSummary(row, t)}</span>
-        <RightOutlined className={styles['event-caret']} aria-hidden="true" />
+        <RightOutlined className={`rtl-mirror ${styles['event-caret']}`} aria-hidden="true" />
       </button>
       <Fold isOpen={isOpen} id={bodyID}>
         {body && (

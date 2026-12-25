@@ -372,7 +372,7 @@ export const CredentialQuotaPanel: React.FC<CredentialQuotaPanelProps> = ({
           <EmptyState size="compact" title={t('dash.quota.empty')}>
             <Link to="/oauth-management?action=connect" className="quota-foot-link">
               <span>{t('dash.quota.connect')}</span>
-              <RightOutlined className="quota-link-icon" />
+              <RightOutlined className="rtl-mirror quota-link-icon" />
             </Link>
           </EmptyState>
         )}

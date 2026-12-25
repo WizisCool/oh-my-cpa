@@ -13,6 +13,7 @@ import {
 } from '@/shared/components/ui/dialog';
 import { OVERLAY_Z } from '@/shared/components/ui/overlay-z';
 import { Button, type ButtonProps } from '@/shared/components/ui/button';
+import { useDirection } from '../ui/direction';
 import { CloseOutlined, LeftOutlined } from '../icons';
 import { useVisibleViewport } from '../../hooks/useVisibleViewport';
 import { useT } from '../../i18n';
@@ -208,7 +209,7 @@ export function AppModal({
                     variant="ghost"
                     size="sm"
                     className={styles['back']}
-                    icon={<LeftOutlined />}
+                    icon={<LeftOutlined className="rtl-mirror" />}
                     aria-label={t('common.back')}
                     onClick={onBack}
                   />
@@ -282,21 +283,25 @@ const SPAN_GUTTER = 16;
  * keep the window's centre.
  */
 function useOpenSheetSpan(open: boolean, width: number) {
+  const direction = useDirection();
   const [span, setSpan] = React.useState<{ start: number; end: number } | null>(null);
   const isOpenRef = React.useRef(open);
   React.useLayoutEffect(() => {
     isOpenRef.current = open;
     if (!open) return undefined;
     const measure = () => {
-      const sheets = document.querySelectorAll<HTMLElement>('[data-slot="sheet-content"][data-side="right"][data-open]');
+      const side = direction === 'rtl' ? 'left' : 'right';
+      const sheets = document.querySelectorAll<HTMLElement>(`[data-slot="sheet-content"][data-side="${side}"][data-open]`);
       const box = sheets[sheets.length - 1]?.getBoundingClientRect();
       const fits = box && window.innerWidth > 640 && box.width >= width + 2 * SPAN_GUTTER;
-      setSpan(fits ? { start: box.left, end: window.innerWidth - box.right } : null);
+      setSpan(fits ? direction === 'rtl'
+        ? { start: window.innerWidth - box.right, end: box.left }
+        : { start: box.left, end: window.innerWidth - box.right } : null);
     };
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
-  }, [open, width]);
+  }, [open, width, direction]);
   // Preserve the sheet span while the dialog exit transition runs so it fades out in place
   // over the drawer instead of jumping to the window centre, then clear once closed.
   const clearSpan = React.useCallback(() => {

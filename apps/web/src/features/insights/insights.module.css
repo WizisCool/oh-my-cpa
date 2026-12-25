@@ -45,7 +45,8 @@
   gap: 6px;
   max-width: 320px;
   height: 26px;
-  padding: 0 4px 0 8px;
+  padding-block: 0;
+  padding-inline: 8px 4px;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -101,7 +102,7 @@
 /* ── Metric tiles: the shared StatTiles strip; this is only its change line ── */
 .tile-change { display: inline-flex; align-items: center; gap: 4px; }
 .tile-change-none { color: var(--meta); }
-.tile-change-was { margin-left: 6px; color: var(--meta); }
+.tile-change-was { margin-inline-start: 6px; color: var(--meta); }
 .change-text { color: var(--muted); }
 
 /* ── Token anatomy: five parts of the selection's tokens on one bar ──────── */
@@ -148,7 +149,7 @@
 }
 .anatomy-part-name > i { flex: none; width: 8px; height: 8px; border-radius: var(--radius-xs); }
 /* A full reading wider than its column puts its share on the next line rather than over a neighbour. */
-.anatomy-part-reading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding-left: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.anatomy-part-reading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding-inline-start: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .anatomy-part-value { color: var(--fg); font-size: var(--text-title); font-weight: 500; line-height: var(--leading-tight); letter-spacing: var(--tracking-tight); }
 .anatomy-part-share { color: var(--muted); font-size: var(--text-caption); }
 /* Too narrow for five columns (a drawer, a phone), each part is a row: its name, then its reading. */
@@ -156,9 +157,9 @@
   .anatomy { gap: 12px; }
   .anatomy-parts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .anatomy-parts > li { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
-  .anatomy-part-reading { padding-left: 0; }
+  .anatomy-part-reading { padding-inline-start: 0; }
   .anatomy-part-value { font-size: var(--text-body); font-weight: 400; }
-  .anatomy-part-share { min-width: 44px; text-align: right; }
+  .anatomy-part-share { min-width: 44px; text-align: end; }
 }
 
 /* A rate on its two-token ramp; the component supplies the stops and the weight. */
@@ -237,7 +238,7 @@
   font: inherit;
   font-size: var(--text-body);
   font-variant-numeric: tabular-nums;
-  text-align: left;
+  text-align: start;
 }
 .ranking-list-plain .ranking-row { grid-template-columns: minmax(0, 1fr) minmax(56px, auto) 104px; }
 .ranking-row-interactive { cursor: pointer; transition: background-color var(--motion-fast) var(--ease-standard); }
@@ -254,9 +255,9 @@
 .ranking-list-expanded { max-height: 432px; margin: -2px -12px -4px; padding: 2px 4px 4px; overflow-y: auto; overscroll-behavior: contain; }
 .ranking-search { width: 100%; margin-bottom: 8px; }
 .ranking-clear { height: auto; padding: 0; font-size: var(--text-caption); }
-.ranking-value { color: var(--fg); text-align: right; white-space: nowrap; }
+.ranking-value { color: var(--fg); text-align: end; white-space: nowrap; }
 .ranking-share { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--fg-2); font-size: var(--text-caption); white-space: nowrap; }
-.ranking-change { color: var(--muted); font-size: var(--text-caption); text-align: right; white-space: nowrap; }
+.ranking-change { color: var(--muted); font-size: var(--text-caption); text-align: end; white-space: nowrap; }
 .ranking-bar { flex: none; display: block; width: 48px; height: 4px; border-radius: var(--radius-xs); background: var(--border-soft); overflow: hidden; }
 .ranking-bar > span { display: block; width: 100%; height: 100%; background: var(--fg-2); transform-origin: left center; transition: transform var(--motion-fast) var(--ease-standard); }
 .ranking-open {
@@ -363,7 +364,7 @@
   font: inherit;
   font-size: var(--text-body);
   font-weight: 500;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .profile-card-title:focus-visible {
@@ -441,12 +442,12 @@
   background: transparent;
   color: var(--fg);
   font: inherit;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .key-row { cursor: pointer; }
 .key-name:hover .value-name { text-decoration: underline; text-underline-offset: 3px; }
-.key-mask { padding-left: 23px; color: var(--muted); font-size: var(--text-caption); font-family: var(--font-mono); }
+.key-mask { padding-inline-start: 23px; color: var(--muted); font-size: var(--text-caption); font-family: var(--font-mono); direction: ltr; unicode-bidi: isolate; }
 .sparkline { display: block; overflow: visible; }
 .sparkline line { stroke: var(--border); stroke-width: 1; }
 .sparkline-area { fill: var(--fg-2); opacity: .12; }
@@ -462,9 +463,9 @@
 }
 .matrix-scroll:focus-visible { outline: none; border-radius: var(--radius-md); box-shadow: var(--shadow-focus); }
 .matrix { border-collapse: separate; border-spacing: 2px; font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
-.matrix th { position: sticky; z-index: 1; background: var(--bg); color: var(--fg-2); font-weight: 500; text-align: left; white-space: nowrap; }
+.matrix th { position: sticky; z-index: 1; background: var(--bg); color: var(--fg-2); font-weight: 500; text-align: start; white-space: nowrap; }
 .matrix thead th { inset-block-start: 0; padding: 4px 6px 6px; vertical-align: bottom; }
-.matrix tbody th { inset-inline-start: 0; max-width: 200px; padding: 0 10px 0 0; overflow: hidden; text-overflow: ellipsis; }
+.matrix tbody th { inset-inline-start: 0; max-width: 200px; padding-block: 0; padding-inline: 0 10px; overflow: hidden; text-overflow: ellipsis; }
 .matrix-corner { inset-inline-start: 0; z-index: 2 !important; color: var(--muted) !important; font-size: var(--text-caption); }
 .matrix-column-label { display: inline-block; max-width: 120px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .matrix td { padding: 0; }
@@ -479,7 +480,7 @@
   background: color-mix(in oklch, var(--heatmap-quiet) var(--heatmap-quiet-share, 0%), var(--heatmap-busy));
   color: var(--fg);
   font: inherit;
-  text-align: right;
+  text-align: end;
   cursor: pointer;
 }
 .matrix-cell-dense { color: var(--accent-on); }
@@ -488,7 +489,7 @@
 .matrix td[data-selected] .matrix-cell { box-shadow: var(--shadow-selected); }
 .matrix td[data-dimmed] { opacity: .3; }
 .matrix-empty { min-width: 72px; height: 28px; border-radius: var(--radius-xs); background: var(--heatmap-quiet); }
-.matrix-total { padding: 0 6px !important; color: var(--fg-2); text-align: right !important; white-space: nowrap; }
+.matrix-total { padding: 0 6px !important; color: var(--fg-2); text-align: end !important; white-space: nowrap; }
 @container matrix (max-width: 520px) {
   .matrix tbody th { max-width: 112px; padding-inline-end: 8px; }
   .matrix-column-label { max-width: 88px; }

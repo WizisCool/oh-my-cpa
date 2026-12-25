@@ -587,6 +587,7 @@ export const PriceEditorDrawer: React.FC<PriceEditorDrawerProps> = ({ model, cha
                         onChange={(next) => setRates((previous) => ({ ...previous, [field]: next == null ? '' : String(next) }))}
                         placeholder={isRequired ? '0.00' : t('pricing.editor.cache_inherit')}
                         prefix="$"
+                        style={{ direction: 'ltr' }}
                         data-testid={`pricing-rate-${field}`}
                       />
                       {reference && (

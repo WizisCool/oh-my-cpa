@@ -88,6 +88,8 @@ export function CredentialHeadersEditor({ rows, isDisabled, error, onChange }: P
               disabled={isDisabled}
               readOnly={row.isStored}
               onChange={(e) => update(row, { name: e.target.value })}
+              dir='ltr'
+              className='rtl-placeholder'
             />
             <ValueInput
               monospace
@@ -100,6 +102,8 @@ export function CredentialHeadersEditor({ rows, isDisabled, error, onChange }: P
               maxLength={4096}
               disabled={isDisabled}
               onChange={(e) => update(row, { value: e.target.value })}
+              dir='ltr'
+              className='rtl-placeholder'
             />
             <ToolButton variant="ghost" danger size="sm" icon={<DeleteOutlined />}
               label={`${t('common.delete')}: ${row.name || t('pro.section_headers')}`}

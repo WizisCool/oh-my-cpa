@@ -19,8 +19,8 @@ export function InputGroup({ className, ...props }: InputGroupProps) {
         'has-[>textarea]:h-auto',
         'has-[>[data-align=block-start]]:h-auto has-[>[data-align=block-start]]:flex-col',
         'has-[>[data-align=block-end]]:h-auto has-[>[data-align=block-end]]:flex-col',
-        'has-[>[data-align=inline-start]]:[&>[data-slot=input-group-control]]:pl-1.5',
-        'has-[>[data-align=inline-end]]:[&>[data-slot=input-group-control]]:pr-1.5',
+        'has-[>[data-align=inline-start]]:[&>[data-slot=input-group-control]]:ps-1.5',
+        'has-[>[data-align=inline-end]]:[&>[data-slot=input-group-control]]:pe-1.5',
         'has-[>[data-align=block-start]]:[&>[data-slot=input-group-control]]:pt-1.5',
         'has-[>[data-align=block-end]]:[&>[data-slot=input-group-control]]:pb-1.5',
         'hover:not-focus-within:bg-field-hover hover:not-focus-within:shadow-field-hover',
@@ -46,8 +46,8 @@ const inputGroupAddonVariants = cva(
   {
     variants: {
       align: {
-        'inline-start': 'order-first pl-2.5 has-[>button]:ml-[-0.25rem] has-[>kbd]:ml-[-0.15rem]',
-        'inline-end': 'order-last pr-2.5 has-[>button]:mr-[-0.25rem] has-[>kbd]:mr-[-0.15rem]',
+        'inline-start': 'order-first ps-2.5 has-[>button]:ms-[-0.25rem] has-[>kbd]:ms-[-0.15rem]',
+        'inline-end': 'order-last pe-2.5 has-[>button]:me-[-0.25rem] has-[>kbd]:me-[-0.15rem]',
         'block-start': 'order-first w-full justify-start px-2.5 pt-2 [.border-b]:pb-2',
         'block-end': 'order-last w-full justify-start px-2.5 pb-2 [.border-t]:pt-2',
       },
@@ -185,6 +185,7 @@ export function InputGroupInput({
     <input
       ref={ref}
       type={type}
+      dir={monospace || ['password', 'url', 'email'].includes(type) ? 'ltr' : undefined}
       data-slot="input-group-control"
       data-status={dataStatus}
       aria-invalid={isInvalid || ariaInvalid}
@@ -231,6 +232,7 @@ export function InputGroupTextarea({
   return (
     <textarea
       ref={ref}
+      dir={monospace ? 'ltr' : undefined}
       data-slot="input-group-control"
       data-status={dataStatus}
       rows={autoSize ? minRows : rows}

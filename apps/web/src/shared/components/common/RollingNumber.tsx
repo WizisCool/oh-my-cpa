@@ -99,6 +99,7 @@ const RollingNumberView: React.FC<RollingNumberProps> = ({ readout }) => {
 
   return (
     <NumberFlow
+      dir="ltr"
       value={readout.number}
       locales="en"
       format={readout.format}

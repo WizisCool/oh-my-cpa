@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDirection } from '../ui/direction';
 
 export interface ResizablePanelOptions {
   defaultWidth: number;
@@ -31,7 +32,7 @@ const KEYBOARD_STEP = 16;
 const MAX_VIEWPORT_SHARE = 0.5;
 
 /**
- * A right-hand panel the reader can resize with a pointer or the keyboard.
+ * A trailing panel the reader can resize with a pointer or the keyboard.
  *
  * A drag writes the width straight onto the panel element and commits it to state once, when the
  * pointer is released. Committing on every `pointermove` would re-render the whole workspace - the
@@ -43,6 +44,8 @@ const MAX_VIEWPORT_SHARE = 0.5;
  * bounds, and a double click restores the default.
  */
 export function useResizablePanel({ defaultWidth, minWidth, maxWidth }: ResizablePanelOptions): ResizablePanel {
+  const direction = useDirection();
+  const inlineSign = direction === 'rtl' ? -1 : 1;
   const [width, setWidth] = React.useState(defaultWidth);
   const [isResizing, setIsResizing] = React.useState(false);
   const panelRef = React.useRef<HTMLElement>(null);
@@ -65,7 +68,7 @@ export function useResizablePanel({ defaultWidth, minWidth, maxWidth }: Resizabl
     setIsResizing(true);
 
     const onMove = (move: PointerEvent) => {
-      latest = clamp(startWidth + startX - move.clientX);
+      latest = clamp(startWidth + inlineSign * (startX - move.clientX));
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
@@ -84,20 +87,20 @@ export function useResizablePanel({ defaultWidth, minWidth, maxWidth }: Resizabl
     handle.addEventListener('pointermove', onMove);
     handle.addEventListener('pointerup', onEnd);
     handle.addEventListener('pointercancel', onEnd);
-  }, [clamp, width]);
+  }, [clamp, width, inlineSign]);
 
   const onKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
     let next: number;
     switch (event.key) {
-      case 'ArrowLeft': next = width + KEYBOARD_STEP; break;
-      case 'ArrowRight': next = width - KEYBOARD_STEP; break;
+      case 'ArrowLeft': next = width + inlineSign * KEYBOARD_STEP; break;
+      case 'ArrowRight': next = width - inlineSign * KEYBOARD_STEP; break;
       case 'Home': next = minWidth; break;
       case 'End': next = maxWidth; break;
       default: return;
     }
     event.preventDefault();
     setWidth(clamp(next));
-  }, [clamp, maxWidth, minWidth, width]);
+  }, [clamp, maxWidth, minWidth, width, inlineSign]);
 
   const onDoubleClick = React.useCallback(() => setWidth(clamp(defaultWidth)), [clamp, defaultWidth]);
 

@@ -63,7 +63,7 @@
   color: var(--muted);
   font: inherit;
   font-size: var(--text-caption);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 .log-more:hover { color: var(--fg); }
@@ -71,6 +71,10 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   border-bottom: 1px solid var(--border-soft);
+}
+.log-row {
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 .log-row:hover { background: var(--surface); }
 .log-header { display: inline-flex; flex: none; align-items: baseline; gap: var(--log-gap); word-spacing: normal; }
@@ -140,7 +144,7 @@
 }
 .log-list.is-wrapped .log-content { min-width: 0; }
 .log-list.is-wrapped .log-content > :not(.log-method, .log-path) { white-space: pre-wrap; }
-.logs-jump { position: absolute; right: 14px; bottom: 14px; }
+.logs-jump { position: absolute; inset-inline-end: 14px; bottom: 14px; }
 .log-files { min-height: 220px; }
 .log-files-state { color: var(--muted); font-size: var(--text-caption); padding: 24px 0; }
 .log-state { padding: 24px 12px; color: var(--muted); font-size: var(--text-caption); }

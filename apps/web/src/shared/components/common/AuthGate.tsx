@@ -450,7 +450,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     type="submit"
                     block
                     loading={isSubmitting}
-                    icon={<ArrowRightOutlined />}
+                    icon={<ArrowRightOutlined className="rtl-mirror" />}
                     iconPlacement="end"
                     className={`auth-submit ${styles['submit']}`}
                   >

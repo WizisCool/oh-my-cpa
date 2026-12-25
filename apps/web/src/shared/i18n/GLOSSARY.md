@@ -16,7 +16,7 @@ not enforce them, and a translator who settles one moves it up.
 
 ## Persian terminology
 
-Terms for `fa`, reviewed by the native Persian-speaking repository owner. A credential is not
+Terms for `fa`, reviewed by the native Persian-speaking contributor. A credential is not
 necessarily an API key; quota, rate limit, balance and credit are distinct. Preserve technical
 identifiers and brands. New entries added while synchronizing upstream still need native review.
 
@@ -178,6 +178,14 @@ do not conflate them with timeout, fallback or ordinary sign-in.
 | `ru` | auth index | индекс авторизации | auth index | Unified across OMC Settings diagnostics and quota skip reasons. |
 | `ru` | healthy | исправно | здорово | `Здорово` reads colloquially as "Cool!". |
 | `ru` | off-peak | внепиковая | вне пиковая | Correct Russian compound adjective spelling. |
+| `fa` | Insights | تحلیل مصرف | بینش‌ها | Approved Persian name for the usage-analysis page; avoids literal translation. |
+| `fa` | raster image | تصویر پیکسلی | تصویر شطرنجی | Natural technical Persian; `شطرنجی` reads as checkered/pixelated. |
+| `fa` | cache hit rate | نرخ استفاده از کش | نرخ اصابت کش | Standard Persian operator wording; avoids literal "impact/hit" phrasing. |
+| `fa` | cache hit rate | نرخ استفاده از کش | نرخ هیت کش | Avoids mixing colloquial loanword with the approved interface term. |
+| `fa` | context window | ظرفیت کانتکست | پنجره زمینه | Approved technical Persian distinguishing context capacity from literal "window". |
+| `fa` | price book | فهرست قیمت | دفتر قیمت | Natural Persian list naming rather than literal "book". |
+| `fa` | submit | ارسال | ارسال بازگشت | Avoids malformed calque for form submission actions. |
+| `fa` | proxy | پروکسی | پراکسی | Standardizes Persian spelling across Config, Logs, API Connections, OAuth, and Settings. |
 
 The machine-readable half of the table is the `glossary-enforced` block at the end of this file. A
 row here without a line there is a row the gate does not check.
@@ -350,4 +358,12 @@ ru	auth индекс	индекс авторизации
 ru	auth index	индекс авторизации
 ru	здорово	исправно
 ru	вне пиковая	внепиковая
+fa	بینش‌ها	تحلیل مصرف
+fa	تصویر شطرنجی	تصویر پیکسلی
+fa	نرخ اصابت کش	نرخ استفاده از کش
+fa	نرخ هیت کش	نرخ استفاده از کش
+fa	پنجره زمینه	ظرفیت کانتکست
+fa	دفتر قیمت	فهرست قیمت
+fa	ارسال بازگشت	ارسال
+fa	پراکسی	پروکسی
 ```

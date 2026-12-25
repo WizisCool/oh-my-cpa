@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDirection } from '../ui/direction';
 import { cn } from '@/shared/lib/utils';
 import {
   DndContext,
@@ -223,9 +224,10 @@ export function ReorderHandle({
   isEnabled, layout = 'list', isDragging, activatorRef, onPointerDown, onStep, name, variant = 'edge', className,
 }: ReorderHandleProps & { name: string; variant?: 'edge' | 'inline'; className?: string }) {
   const t = useT();
+  const direction = useDirection();
   if (!isEnabled) return null;
   const steps: Record<string, -1 | 1> = layout === 'grid'
-    ? { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }
+    ? { ArrowUp: -1, ArrowLeft: direction === 'rtl' ? 1 : -1, ArrowDown: 1, ArrowRight: direction === 'rtl' ? -1 : 1 }
     : { ArrowUp: -1, ArrowDown: 1 };
   const button = (
     <button

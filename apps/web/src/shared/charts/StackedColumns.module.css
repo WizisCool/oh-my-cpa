@@ -19,6 +19,11 @@
   user-select: none;
 }
 .has-axis { grid-template-columns: 56px minmax(0, 1fr); }
+.has-axis[data-direction='rtl'] { grid-template-columns: minmax(0, 1fr) 56px; }
+.has-axis[data-direction='rtl'] .value-axis { grid-column: 2; }
+.has-axis[data-direction='rtl'] .plot,
+.has-axis[data-direction='rtl'] .time-axis { grid-column: 1; }
+.has-axis[data-direction='rtl'] .value-tick { left: 10px; right: auto; }
 
 .value-axis { position: relative; grid-row: 1; grid-column: 1; }
 .value-tick,

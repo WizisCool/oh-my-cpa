@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDirection } from '../../ui/direction';
 import { LeftOutlined, RightOutlined } from '../../icons';
 import { useT } from '../../../i18n';
 import { formatCalendarDay } from '../../../utils/dateTimeFormat';
@@ -52,6 +53,7 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
   onPick,
 }) => {
   const t = useT();
+  const direction = useDirection();
   const containerRef = React.useRef<HTMLDivElement>(null);
   const [hoverDay, setHoverDay] = React.useState<CivilDay>();
   const [focusDay, setFocusDay] = React.useState<CivilDay>();
@@ -93,7 +95,8 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
     if (day === undefined) return;
     if (event.key in KEY_STEPS) {
       event.preventDefault();
-      moveFocus(shiftDay(day, KEY_STEPS[event.key]));
+      const isHorizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+      moveFocus(shiftDay(day, KEY_STEPS[event.key] * (isHorizontal && direction === 'rtl' ? -1 : 1)));
     } else if (event.key === 'PageUp' || event.key === 'PageDown') {
       event.preventDefault();
       // The day of the month is kept where the target month has it; the 31st lands on the
@@ -122,7 +125,7 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
                 aria-label={t('time_range.prev_month')}
                 onClick={() => onViewMonthChange(shiftMonth(viewMonth, -1))}
               >
-                <LeftOutlined />
+                <LeftOutlined className="rtl-mirror" />
               </button>
             ) : <span className="time-range-month-step is-spacer" />}
             <span className="time-range-month-title" aria-live="polite">
@@ -136,14 +139,19 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
                 disabled={viewMonth >= currentMonth}
                 onClick={() => onViewMonthChange(shiftMonth(viewMonth, 1))}
               >
-                <RightOutlined />
+                <RightOutlined className="rtl-mirror" />
               </button>
             ) : <span className="time-range-month-step is-spacer" />}
           </div>
           <div className="time-range-weekdays" aria-hidden="true">
             {Array.from({ length: DAYS_PER_WEEK }, (_, weekday) => (
               <span key={weekday}>
-                {formatCalendarDay(shiftDay(REFERENCE_SUNDAY, firstWeekday + weekday), locale, { weekday: 'short' })}
+                {formatCalendarDay(
+                  shiftDay(REFERENCE_SUNDAY, firstWeekday + weekday),
+                  locale,
+                  // Persian `weekday: 'short'` returns full names (e.g. چهارشنبه) that overflow 32px columns.
+                  { weekday: /^fa(?:-|$)/i.test(locale) ? 'narrow' : 'short' },
+                )}
               </span>
             ))}
           </div>

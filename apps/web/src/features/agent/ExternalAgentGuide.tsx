@@ -15,7 +15,7 @@ import { LobeIcon } from '../../shared/components/LobeIcon';
 import { CodeBlock } from '../../shared/components/workspace/ModelMarkdown';
 import workspace from '../../shared/components/workspace/Workspace.module.css';
 import { useVisibleNow } from '../../shared/hooks/useVisibleNow';
-import { useI18n } from '../../shared/i18n';
+import { languageLocale, useI18n } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n/catalog';
 import { getAppConfig } from '../../shared/types/config';
 import { toBrowserTime } from '../../shared/types/serverClock';
@@ -103,7 +103,7 @@ export const ExternalAgentGuide = React.memo(function ExternalAgentGuide({ isDem
         : overview.data
           ? { tone: 'success', label: 'agent.connect.status.ready' }
           : { tone: 'neutral', label: 'agent.connect.status.checking' };
-  const compact = React.useMemo(() => new Intl.NumberFormat(lang, { maximumFractionDigits: 1, numberingSystem: lang === 'fa' ? 'latn' : undefined }), [lang]);
+  const compact = React.useMemo(() => new Intl.NumberFormat(languageLocale(lang), { maximumFractionDigits: 1, numberingSystem: lang === 'fa' ? 'latn' : undefined }), [lang]);
   const profileCost = (name: ConnectProfile) => {
     const summary = overview.data?.profiles.find(item => item.name === name);
     if (!summary) return '—';

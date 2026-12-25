@@ -14,6 +14,7 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from '@/shared/components/ui/chart';
+import { useDirection } from '@/shared/components/ui/direction';
 import { BucketBrush } from '../../../shared/charts/BucketBrush';
 import { StackedColumns, type StackedReadout, type StackedSeries } from '../../../shared/charts/StackedColumns';
 import { evenTickIndices } from '../../../shared/charts/stackedColumnsLayout';
@@ -201,6 +202,7 @@ const InsightsTrendLinesView: React.FC<InsightsTrendChartProps> = (props) => {
     height = 280,
   } = props;
   useTimeZone();
+  const direction = useDirection();
   const t = useT();
   const { theme } = useTheme();
   const { style } = useTokenDisplayStyle();
@@ -278,10 +280,11 @@ const InsightsTrendLinesView: React.FC<InsightsTrendChartProps> = (props) => {
     >
       <ComposedChart
         data={data}
-        margin={{ top: 14, right: 12, bottom: 4, left: 4 }}
+        margin={direction === 'rtl' ? { top: 14, right: 4, bottom: 4, left: 12 } : { top: 14, right: 12, bottom: 4, left: 4 }}
       >
         <CartesianGrid vertical={false} />
         <XAxis
+          reversed={direction === 'rtl'}
           dataKey="bucketIndex"
           // Bands, so the brush reads the plot as equal bucket bands rather than a point scale.
           scale="band"
@@ -292,6 +295,7 @@ const InsightsTrendLinesView: React.FC<InsightsTrendChartProps> = (props) => {
           tickFormatter={(idx: number) => categories[idx] ?? ''}
         />
         <YAxis
+          orientation={direction === 'rtl' ? 'right' : 'left'}
           width={56}
           tickCount={4}
           tickLine={false}
@@ -391,7 +395,7 @@ const InsightsTrendLinesView: React.FC<InsightsTrendChartProps> = (props) => {
             isAnimationActive={false}
           />
         )}
-        {onBrush && <BucketBrush bucketCount={data.length} onBrush={onBrush} />}
+        {onBrush && <BucketBrush bucketCount={data.length} onBrush={onBrush} reversed={direction === 'rtl'} />}
       </ComposedChart>
     </ChartContainer>
   );

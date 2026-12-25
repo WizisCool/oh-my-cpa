@@ -46,7 +46,7 @@ export function ConfigGroupPanel({ group, draft, visibleFieldIds, query = '', on
 
   const section = CONFIG_SECTIONS.find((entry) => entry.id === group.sectionId);
   const origin = query && onOpenGroup && section ? (
-    <Button size="sm" variant="link" onClick={() => onOpenGroup(group)} icon={<RightOutlined />} iconPlacement="end">
+    <Button size="sm" variant="link" onClick={() => onOpenGroup(group)} icon={<RightOutlined className="rtl-mirror" />} iconPlacement="end">
       {t(section.labelKey)}
     </Button>
   ) : undefined;

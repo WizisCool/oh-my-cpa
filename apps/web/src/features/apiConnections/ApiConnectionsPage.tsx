@@ -605,7 +605,7 @@ export const ApiConnectionsPage: React.FC = () => {
             <span className={styles['window-label']}>{t('pro.window_24h')}</span>
             {windowTotals ? (
               <>
-                <span>{t('pro.traffic_requests', { n: windowTotals.total.toLocaleString() })}</span>
+                <span>{t('pro.traffic_requests', { n: windowTotals.total.toLocaleString('en') })}</span>
                 {windowTotals.successRate !== null && (
                   <StatusLabel tone={rateTone}>
                     {t('pro.window_success_rate', { rate: windowTotals.successRate.toFixed(1) })}

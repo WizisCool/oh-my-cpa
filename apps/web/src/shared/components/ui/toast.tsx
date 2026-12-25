@@ -133,7 +133,7 @@ function ToastList({
               onLostPointerCapture={() => onToastSwipeChange?.(toast.id, false)}
               className={cn(
                 'pointer-events-auto omc-toast flex max-w-full rounded-xl bg-elevated text-foreground shadow-float outline-none focus-visible:shadow-focus',
-                isRich ? 'w-full items-start gap-2.5 px-3.5 py-3 omc-toast-rich' : 'w-fit items-center gap-2.5 py-2 pr-2.5 pl-3.5 omc-toast-compact',
+                isRich ? 'w-full items-start gap-2.5 px-3.5 py-3 omc-toast-rich' : 'w-fit items-center gap-2.5 py-2 pe-2.5 ps-3.5 omc-toast-compact',
                 `omc-toast-${tone}`,
                 'data-limited:hidden',
               )}
@@ -166,7 +166,7 @@ function ToastList({
                   aria-label={closeLabel}
                   className={cn(
                     'omc-toast-close inline-flex size-6 shrink-0 items-center justify-center rounded-md border-0 bg-transparent p-0 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:shadow-focus focus-visible:outline-none cursor-pointer',
-                    isRich && '-mt-0.5 -mr-0.5',
+                    isRich && '-mt-0.5 -me-0.5',
                   )}
                 >
                   <X className="size-3.5" aria-hidden="true" />

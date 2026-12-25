@@ -256,7 +256,7 @@ export const SetupPanel = React.memo(function SetupPanel({
           aria-controls="playground-advanced"
           onClick={() => setIsAdvancedOpen(value => !value)}
         >
-          <RightOutlined className={styles['advanced-caret']} aria-hidden="true" />
+          <RightOutlined className={`rtl-mirror ${styles['advanced-caret']}`} aria-hidden="true" />
           <span className="glyph-label">{t('pg.advanced')}</span>
         </button>
         <Fold isOpen={isAdvancedOpen} id="playground-advanced" className={styles['advanced-body']}>
@@ -272,6 +272,7 @@ export const SetupPanel = React.memo(function SetupPanel({
               value={parameters.userAgent}
               placeholder={defaultUserAgent}
               onChange={event => onChange({ userAgent: event.target.value })}
+              dir="ltr"
             />
           </div>
           <div className={workspace['field']}>
@@ -292,6 +293,7 @@ export const SetupPanel = React.memo(function SetupPanel({
               autoSize={{ minRows: 3, maxRows: 10 }}
               spellCheck={false}
               onChange={event => onChange({ customBody: event.target.value })}
+              dir="ltr"
             />
             {!customBody.ok && <p id="playground-custom-body-error" className={workspace['field-error']}>{t('pg.invalid_json')}</p>}
           </div>

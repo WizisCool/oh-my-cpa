@@ -28,18 +28,20 @@ export interface LanguageOption {
   readonly name: string;
   readonly code: string;
   readonly locale: string;
+  /** Reading-order layout, independent of Intl number formatting and physical chart coordinates. */
+  readonly dir: 'ltr' | 'rtl';
 }
 
 export const LANGUAGES = [
-  { id: 'zh', name: '简体中文', code: '中', locale: 'zh-CN' },
+  { id: 'zh', name: '简体中文', code: '中', locale: 'zh-CN', dir: 'ltr' },
   // Hong Kong usage (軟件, 網絡, 密鑰, 帳戶). The id stays `zh-Hant` because stored preferences
   // already name it; the locale says which Traditional Chinese the catalog is written in.
-  { id: 'zh-Hant', name: '繁體中文', code: '繁', locale: 'zh-HK' },
-  { id: 'en', name: 'English', code: 'EN', locale: 'en' },
-  { id: 'ms', name: 'Bahasa Melayu', code: 'MS', locale: 'ms-MY' },
-  { id: 'vi', name: 'Tiếng Việt', code: 'VI', locale: 'vi-VN' },
-  { id: 'ru', name: 'Русский', code: 'RU', locale: 'ru' },
-  { id: 'fa', name: 'فارسی', code: 'FA', locale: 'fa-IR' },
+  { id: 'zh-Hant', name: '繁體中文', code: '繁', locale: 'zh-HK', dir: 'ltr' },
+  { id: 'en', name: 'English', code: 'EN', locale: 'en', dir: 'ltr' },
+  { id: 'ms', name: 'Bahasa Melayu', code: 'MS', locale: 'ms-MY', dir: 'ltr' },
+  { id: 'vi', name: 'Tiếng Việt', code: 'VI', locale: 'vi-VN', dir: 'ltr' },
+  { id: 'ru', name: 'Русский', code: 'RU', locale: 'ru', dir: 'ltr' },
+  { id: 'fa', name: 'فارسی', code: 'FA', locale: 'fa-IR', dir: 'rtl' },
 ] as const satisfies readonly LanguageOption[];
 
 export type Lang = (typeof LANGUAGES)[number]['id'];
@@ -112,6 +114,11 @@ export function isChineseLanguage(lang: Lang): boolean {
 /** The BCP 47 tag for a reading language, for Intl and the document element. */
 export function languageLocale(lang: Lang): string {
   return LANGUAGES.find((language) => language.id === lang)?.locale ?? 'en';
+}
+
+/** Layout direction belongs to the rendered language, not the requested catalog or browser. */
+export function languageDirection(lang: Lang): LanguageOption['dir'] {
+  return LANGUAGES.find((language) => language.id === lang)?.dir ?? 'ltr';
 }
 
 const displayNameCache = new Map<string, Intl.DisplayNames | null>();

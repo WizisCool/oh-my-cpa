@@ -53,6 +53,7 @@ export interface SignalLayout {
   markHalf: number;
   /** Where the form's side ends: streams over the form are kept faint so the copy reads. */
   quietEdge: number;
+  isRtl: boolean;
 }
 
 /** What Motion animates and the hand moves, read once a frame. */
@@ -161,6 +162,7 @@ attribute vec4 a_meta;
 uniform vec2 u_view;
 uniform vec3 u_mark;
 uniform float u_quiet;
+uniform float u_rtl;
 uniform float u_flow;
 uniform float u_churn;
 uniform float u_intro;
@@ -286,7 +288,9 @@ void main() {
     float edges = smoothstep(-MARGIN, 40.0, x) * (1.0 - smoothstep(u_view.x - 40.0, u_view.x + MARGIN, x));
     // Everything drawn behind the form - traffic, a request leaving it, the hand's light - stays
     // faint, so the form's text and focus ring keep their contrast; it brightens past the form.
-    float quiet = mix(0.3, 1.0, smoothstep(u_quiet - 160.0, u_quiet + 40.0, x));
+    float quietX = mix(x, u_view.x - x, u_rtl);
+    float quietEdge = mix(u_quiet, u_view.x - u_quiet, u_rtl);
+    float quiet = mix(0.3, 1.0, smoothstep(quietEdge - 160.0, quietEdge + 40.0, quietX));
     if (kind < 0.5) alpha *= 1.0 + approach * (1.8 + u_open);
     alpha *= edges * (1.0 - within(x)) * (1.0 - isTail);
     alpha += handLight(at) * 0.3 * (1.0 - isTail) * (1.0 - within(x));
@@ -421,7 +425,7 @@ export function createSignalPainter(canvas: HTMLCanvasElement, initialInks: Sign
   }
 
   const u = Object.fromEntries(
-    ['u_view', 'u_mark', 'u_quiet', 'u_flow', 'u_churn', 'u_intro', 'u_form', 'u_energy', 'u_alarm', 'u_open', 'u_shake', 'u_light',
+    ['u_view', 'u_mark', 'u_quiet', 'u_rtl', 'u_flow', 'u_churn', 'u_intro', 'u_form', 'u_energy', 'u_alarm', 'u_open', 'u_shake', 'u_light',
       'u_density', 'u_pointer', 'u_rings', 'u_couriers', 'u_point', 'u_ink', 'u_accent', 'u_ring', 'u_alarmInk']
       .map((name) => [name, gl.getUniformLocation(program, name)]),
   );
@@ -454,6 +458,7 @@ export function createSignalPainter(canvas: HTMLCanvasElement, initialInks: Sign
       gl.uniform2f(u.u_view, next.width, next.height);
       gl.uniform3f(u.u_mark, next.centreX, next.centreY, next.markHalf);
       gl.uniform1f(u.u_quiet, next.quietEdge);
+      gl.uniform1f(u.u_rtl, next.isRtl ? 1 : 0);
       gl.uniform1f(u.u_point, 1.6 * ratio);
     },
     setInks,
