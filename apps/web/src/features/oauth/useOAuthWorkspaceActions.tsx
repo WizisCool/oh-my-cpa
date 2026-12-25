@@ -11,6 +11,10 @@ import {
 } from './credentials/authFileLogic';
 import {
   buildQuotaRefreshTargets,
+  executeBatchReleaseSessionAffinity,
+  maskedCredentialLabel,
+  sessionAffinityReservationKeyOf,
+  sessionAffinitySelectorOf,
   type OAuthWorkspaceRecord,
 } from './oauthWorkspaceLogic';
 import {
@@ -40,6 +44,7 @@ export interface OAuthWorkspaceActions {
   isTogglingStatus: (record: OAuthWorkspaceRecord) => boolean;
   batchStatus: (disabled: boolean, records: OAuthWorkspaceRecord[]) => Promise<void>;
   batchRefresh: (records: OAuthWorkspaceRecord[]) => Promise<void>;
+  batchReleaseSessionAffinity: (records: OAuthWorkspaceRecord[]) => Promise<void>;
   batchDelete: (records: OAuthWorkspaceRecord[]) => Promise<void>;
   refreshQuotaForRecord: (record: OAuthWorkspaceRecord) => Promise<void>;
   refreshQuota: (
@@ -62,6 +67,10 @@ function apiErrorCode(error: unknown): string | undefined {
   if (!(error instanceof ApiError) || !error.data || typeof error.data !== 'object') return undefined;
   const code = (error.data as { code?: unknown }).code;
   return typeof code === 'string' && code.trim() !== '' ? code.trim() : undefined;
+}
+
+function isAffinityUnsupportedError(error: unknown): boolean {
+  return apiErrorCode(error) === 'session_affinity_release_unsupported' || (error instanceof ApiError && error.status === 501);
 }
 
 function errorMessage(error: unknown, t: TFunc): string {
@@ -753,11 +762,9 @@ export function useOAuthWorkspaceActions(
   }, [markQuotaBusy, toast, queryClient, releaseTargets, reserveTargets, t]);
 
   const releaseSessionAffinity = React.useCallback(async (record: OAuthWorkspaceRecord) => {
-    if (!record.canReleaseSessionAffinity) return;
-    const selector = record.authIndex && record.hasUniqueAuthIndex
-      ? { auth_index: record.authIndex, ...(record.hasUniqueFileName && record.fileName ? { name: record.fileName } : {}) }
-      : { name: record.fileName };
-    const reservationKey = record.authIndex ? `affinity:${record.authIndex}` : `affinity:file:${record.fileName}`;
+    const selector = sessionAffinitySelectorOf(record);
+    if (!selector) return;
+    const reservationKey = sessionAffinityReservationKeyOf(record);
     const reserved = reserveTargets([reservationKey]);
     if (reserved.length === 0) {
       toast.warning(t('omc.operation_conflict'));
@@ -774,7 +781,7 @@ export function useOAuthWorkspaceActions(
         toast.info(t('orch.affinity_release_none'));
       }
     } catch (error) {
-      if (apiErrorCode(error) === 'session_affinity_release_unsupported' || (error instanceof ApiError && error.status === 501)) {
+      if (isAffinityUnsupportedError(error)) {
         toast.error(t('orch.affinity_release_unsupported'));
       } else {
         toast.error(t('orch.affinity_release_failed', { msg: errorMessage(error, t) }));
@@ -784,6 +791,86 @@ export function useOAuthWorkspaceActions(
       releaseTargets(reserved);
     }
   }, [markAffinityBusy, releaseTargets, reserveTargets, t, toast]);
+
+  const batchReleaseSessionAffinity = React.useCallback(async (selectedRecords: OAuthWorkspaceRecord[]) => {
+    const eligible = selectedRecords.filter((record) => record.canReleaseSessionAffinity);
+    if (eligible.length === 0 || !acquireFileLock()) return;
+    const targetRecords: OAuthWorkspaceRecord[] = [];
+    const reservedKeys: string[] = [];
+    const conflictFailures: ToastItem[] = [];
+    for (const record of eligible) {
+      const reserved = reserveTargets([sessionAffinityReservationKeyOf(record)]);
+      if (reserved.length === 0) {
+        conflictFailures.push({
+          name: maskedCredentialLabel(record),
+          reason: t('omc.operation_conflict'),
+        });
+        continue;
+      }
+      reservedKeys.push(...reserved);
+      targetRecords.push(record);
+    }
+    if (targetRecords.length === 0) {
+      toast.warning(t('omc.operation_conflict'));
+      releaseFileLock();
+      return;
+    }
+    markAffinityBusy(targetRecords.map((record) => record.key), true);
+    try {
+      const outcome = await executeBatchReleaseSessionAffinity(
+        targetRecords,
+        (selector) => api.releaseSessionAffinity(selector),
+        isAffinityUnsupportedError,
+      );
+      if (outcome.succeededKeys.length > 0) {
+        const succeededSet = new Set(outcome.succeededKeys);
+        setSelectedKeys((previous) => previous.filter((key) => !succeededSet.has(key)));
+      }
+      if (outcome.unsupported && conflictFailures.length === 0) {
+        toast.error(t('orch.affinity_release_unsupported'));
+        return;
+      }
+      const failures: ToastItem[] = [
+        ...conflictFailures,
+        ...(outcome.unsupported
+          ? targetRecords.map((record) => ({
+            name: maskedCredentialLabel(record),
+            reason: t('orch.affinity_release_unsupported'),
+          }))
+          : outcome.failures.map((item) => ({
+            name: item.name,
+            reason: isAffinityUnsupportedError(item.error)
+              ? t('orch.affinity_release_unsupported')
+              : errorMessage(item.error, t),
+          }))),
+      ];
+      if (failures.length > 0) {
+        if (outcome.succeededKeys.length > 0) {
+          toast.warning(
+            t('af.batch_release_affinity_partial', { n: outcome.removed, failed: failures.length }),
+            { items: failures },
+          );
+        } else {
+          toast.error(
+            t('af.batch_release_affinity_failed', { failed: failures.length }),
+            { items: failures },
+          );
+        }
+        return;
+      }
+      if (!outcome.active) {
+        toast.info(t('orch.affinity_release_inactive'));
+      } else if (outcome.removed > 0) {
+        toast.success(t('orch.affinity_release_success', { n: outcome.removed }));
+      } else {
+        toast.info(t('orch.affinity_release_none'));
+      }
+    } finally {
+      markAffinityBusy(targetRecords.map((record) => record.key), false);
+      releaseTargets(reservedKeys);
+      releaseFileLock();
+    }
+  }, [acquireFileLock, markAffinityBusy, releaseFileLock, releaseTargets, reserveTargets, setSelectedKeys, t, toast]);
 
   const redeemCredit = React.useCallback(async (record: OAuthWorkspaceRecord, creditId?: string) => {
     // Redemption spends an entitlement, so the target is re-resolved from the latest
@@ -845,6 +932,7 @@ export function useOAuthWorkspaceActions(
     resumeOne: (record) => setStatusOne(record, false, true),
     batchStatus,
     batchRefresh,
+    batchReleaseSessionAffinity,
     batchDelete,
     refreshQuotaForRecord,
     refreshQuota,

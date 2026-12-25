@@ -199,6 +199,8 @@ export default {
   "af.batch_refresh": "Segar semula",
   "af.batch_refresh_success": "{n} kelayakan disegarkan semula",
   "af.batch_refresh_partial": "{ok} kelayakan disegarkan semula; {failed} gagal",
+  "af.batch_release_affinity_partial": "Melepaskan {n} ikatan pertalian sesi; {failed} kelayakan gagal",
+  "af.batch_release_affinity_failed": "Gagal melepaskan pertalian sesi bagi {failed} kelayakan",
   "af.refresh": "Segar semula sekarang",
   "af.refresh_desc": "Memperbaharui token kelayakan ini dengan huluan sekarang tanpa menunggu penyegaran berjadual",
   "af.refresh_success": "Kelayakan disegarkan semula",

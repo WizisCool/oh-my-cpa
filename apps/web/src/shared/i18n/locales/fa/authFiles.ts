@@ -199,6 +199,8 @@ export default {
   'af.batch_refresh': 'به‌روزرسانی',
   'af.batch_refresh_success': '{n} مورد اطلاعات احراز هویت به‌روزرسانی شد',
   'af.batch_refresh_partial': '{ok} مورد اطلاعات احراز هویت به‌روزرسانی شد؛ {failed} مورد ناموفق بود',
+  'af.batch_release_affinity_partial': '{n, plural, other {# اتصال وابستگی نشست آزاد شد}}؛ {failed, plural, other {# مورد اطلاعات احراز هویت ناموفق بود}}',
+  'af.batch_release_affinity_failed': 'آزادسازی وابستگی نشست برای {failed, plural, other {# مورد اطلاعات احراز هویت}} ناموفق بود',
   'af.refresh': 'به‌روزرسانی اکنون',
   'af.refresh_desc': 'توکن‌های این اطلاعات احراز هویت را بدون انتظار برای به‌روزرسانی زمان‌بندی‌شده، اکنون با بالادست تمدید می‌کند',
   'af.refresh_success': 'اطلاعات احراز هویت به‌روزرسانی شد',

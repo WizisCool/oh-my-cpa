@@ -5,6 +5,7 @@ import { DropdownCaret } from '@/shared/components/ui/dropdown-caret';
 import {
   CheckCircleOutlined,
   CheckSquareOutlined,
+  DisconnectOutlined,
   StopOutlined,
   DeleteOutlined,
   SyncOutlined,
@@ -33,11 +34,13 @@ interface BatchActionBarProps {
   onDisable: () => Promise<unknown> | void;
   onRefresh: () => Promise<unknown> | void;
   canRefresh: boolean;
+  onReleaseSessionAffinity: () => Promise<unknown> | void;
+  canReleaseSessionAffinity: boolean;
   onDelete: () => Promise<unknown> | void;
   hiddenCount?: number;
 }
 
-type BatchAction = 'enable' | 'disable' | 'refresh' | 'delete';
+type BatchAction = 'enable' | 'disable' | 'refresh' | 'release-affinity' | 'delete';
 
 /**
  * The OAuth list's selection bar. Desktop and phone share one anatomy - the way out, the count,
@@ -60,6 +63,8 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
   onDisable,
   onRefresh,
   canRefresh,
+  onReleaseSessionAffinity,
+  canReleaseSessionAffinity,
   onDelete,
   hiddenCount = 0,
 }) => {
@@ -93,6 +98,13 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
     { key: 'enable', icon: <CheckCircleOutlined />, label: t('af.batch_enable'), onClick: run('enable', onEnable) },
     { key: 'disable', icon: <StopOutlined />, label: t('af.batch_disable'), onClick: run('disable', onDisable) },
     { key: 'refresh', icon: <SyncOutlined />, label: t('af.batch_refresh'), onClick: run('refresh', onRefresh), isDisabled: !canRefresh },
+    {
+      key: 'release-affinity',
+      icon: <DisconnectOutlined />,
+      label: t('orch.release_affinity'),
+      onClick: run('release-affinity', onReleaseSessionAffinity),
+      isDisabled: !canReleaseSessionAffinity,
+    },
   ];
   const isRunning = (action: BatchAction) => isMutating && runningAction === action;
   const deleteButton = isPhone ? (
@@ -105,6 +117,7 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
 
   return (
     <SelectionBar
+      className={styles.bar}
       label={t('af.selected_n', { n: selectedCount })}
       summary={t('af.selected_n', { n: selectedCount })}
       note={hiddenCount > 0 ? t('omc.hidden_selection', { n: hiddenCount }) : undefined}

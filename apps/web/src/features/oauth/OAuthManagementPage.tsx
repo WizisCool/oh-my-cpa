@@ -1116,6 +1116,8 @@ export const OAuthManagementPage: React.FC = () => {
             onDisable={() => actions.batchStatus(true, selectedRecords)}
             onRefresh={() => actions.batchRefresh(selectedRecords)}
             canRefresh
+            onReleaseSessionAffinity={() => actions.batchReleaseSessionAffinity(selectedRecords)}
+            canReleaseSessionAffinity={selectedRecords.some((record) => record.canReleaseSessionAffinity)}
             onDelete={() => actions.batchDelete(selectedRecords)}
           />
         </div>

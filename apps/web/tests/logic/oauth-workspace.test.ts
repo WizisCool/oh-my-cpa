@@ -34,7 +34,10 @@ import {
   buildOAuthWorkspaceProjection,
   buildQuotaRefreshTargets,
   consumeOneShotIntent,
+  executeBatchReleaseSessionAffinity,
   pageOfRecord,
+  sessionAffinityReservationKeyOf,
+  sessionAffinitySelectorOf,
   withoutListFilters,
   DEFAULT_OAUTH_MANAGEMENT_VIEW,
   filterOAuthWorkspaceRecords,
@@ -2319,4 +2322,161 @@ test('Copilot Premium formats one decimal, suppresses numeric share when unlimit
   );
   assert.equal(board.blockedCount, 0);
   assert.equal(board.servingCount, 2);
+});
+
+test('session affinity selector and reservation key match identity uniqueness rules', () => {
+  const unique = buildOAuthWorkspaceProjection(
+    [file({ name: 'alpha.json', auth_index: 'idx-a' })],
+    [],
+    choices,
+  ).records[0]!;
+  assert.deepEqual(sessionAffinitySelectorOf(unique), { auth_index: 'idx-a', name: 'alpha.json' });
+  assert.equal(sessionAffinityReservationKeyOf(unique), 'affinity:idx-a');
+
+  const duplicateNames = buildOAuthWorkspaceProjection(
+    [
+      file({ name: 'dup.json', auth_index: 'idx-1' }),
+      file({ name: 'dup.json', auth_index: 'idx-2' }),
+    ],
+    [],
+    choices,
+  ).records;
+  assert.deepEqual(sessionAffinitySelectorOf(duplicateNames[0]!), { auth_index: 'idx-1' });
+  assert.equal(sessionAffinityReservationKeyOf(duplicateNames[0]!), 'affinity:idx-1');
+
+  // Duplicate auth_index with distinct filenames falls back to unique filename for both selector and reservation key.
+  const duplicateIndexes = buildOAuthWorkspaceProjection(
+    [
+      file({ name: 'first.json', auth_index: 'shared-idx' }),
+      file({ name: 'second.json', auth_index: 'shared-idx' }),
+    ],
+    [],
+    choices,
+  ).records;
+  assert.deepEqual(sessionAffinitySelectorOf(duplicateIndexes[0]!), { name: 'first.json' });
+  assert.deepEqual(sessionAffinitySelectorOf(duplicateIndexes[1]!), { name: 'second.json' });
+  assert.notEqual(
+    sessionAffinityReservationKeyOf(duplicateIndexes[0]!),
+    sessionAffinityReservationKeyOf(duplicateIndexes[1]!),
+  );
+
+  const ambiguous = buildOAuthWorkspaceProjection(
+    [
+      file({ name: 'same.json', auth_index: undefined }),
+      file({ name: 'same.json', auth_index: undefined }),
+    ],
+    [],
+    choices,
+  ).records[0]!;
+  assert.equal(ambiguous.canReleaseSessionAffinity, false);
+  assert.equal(sessionAffinitySelectorOf(ambiguous), undefined);
+});
+
+test('executeBatchReleaseSessionAffinity runs sequentially, totals removed bindings, masks failure names, and stops on unsupported CPA', async () => {
+  const projection = buildOAuthWorkspaceProjection(
+    [
+      file({ name: 'cred-a.json', auth_index: 'idx-a', display_name: 'Primary A' }),
+      file({ name: 'cred-b.json', auth_index: 'idx-b', email: 'bob@example.com' }),
+      file({ name: 'cred-c.json', auth_index: 'idx-c' }),
+    ],
+    [],
+    choices,
+  );
+  const [recA, recB, recC] = projection.records;
+  const isUnsupported = (error: unknown) => error instanceof ApiError && error.status === 501;
+
+  // Clean subset release: only A and C are sent, sequentially, preserving B untouched.
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const seen: Array<{ auth_index?: string; name?: string }> = [];
+  const clean = await executeBatchReleaseSessionAffinity(
+    [recA!, recC!],
+    async (selector) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      seen.push(selector);
+      await Promise.resolve();
+      inFlight -= 1;
+      return {
+        status: 'ok',
+        auth_index: selector.auth_index,
+        removed: selector.auth_index === 'idx-a' ? 2 : 3,
+        cache_removed: 1,
+        lcp_removed: 0,
+        active: true,
+      };
+    },
+    isUnsupported,
+  );
+  assert.equal(maxInFlight, 1);
+  assert.deepEqual(seen, [
+    { auth_index: 'idx-a', name: 'cred-a.json' },
+    { auth_index: 'idx-c', name: 'cred-c.json' },
+  ]);
+  assert.deepEqual(clean, {
+    removed: 5,
+    active: true,
+    succeededKeys: [recA!.key, recC!.key],
+    failures: [],
+    unsupported: false,
+  });
+
+  // Partial failure preserves completed releases and reports masked credential labels.
+  const notFound = new ApiError('credential not found', 404, { code: 'credential_not_found' });
+  const partial = await executeBatchReleaseSessionAffinity(
+    [recA!, recB!, recC!],
+    async (selector) => {
+      if (selector.auth_index === 'idx-b') throw notFound;
+      return {
+        status: 'ok',
+        auth_index: selector.auth_index,
+        removed: selector.auth_index === 'idx-a' ? 2 : 1,
+        cache_removed: 0,
+        lcp_removed: 0,
+        active: true,
+      };
+    },
+    isUnsupported,
+  );
+  assert.equal(partial.removed, 3);
+  assert.equal(partial.active, true);
+  assert.equal(partial.unsupported, false);
+  assert.deepEqual(partial.succeededKeys, [recA!.key, recC!.key]);
+  assert.equal(partial.failures.length, 1);
+  assert.equal(partial.failures[0]!.key, recB!.key);
+  assert.equal(partial.failures[0]!.name, 'b•••@example.com');
+  assert.equal(partial.failures[0]!.error, notFound);
+
+  // Immediate unsupported short-circuit: stops after the first 501 without probing remaining targets.
+  const unsupportedCalls: string[] = [];
+  const unsupportedErr = new ApiError('unsupported', 501, { code: 'session_affinity_release_unsupported' });
+  const unsupported = await executeBatchReleaseSessionAffinity(
+    [recA!, recB!, recC!],
+    async (selector) => {
+      unsupportedCalls.push(selector.auth_index ?? selector.name ?? '');
+      throw unsupportedErr;
+    },
+    isUnsupported,
+  );
+  assert.deepEqual(unsupportedCalls, ['idx-a']);
+  assert.equal(unsupported.unsupported, true);
+  assert.deepEqual(unsupported.succeededKeys, []);
+  assert.deepEqual(unsupported.failures, []);
+
+  // Mid-batch unsupported records remaining targets as failures without calling past the 501.
+  const midBatchCalls: string[] = [];
+  const midBatch = await executeBatchReleaseSessionAffinity(
+    [recA!, recB!, recC!],
+    async (selector) => {
+      midBatchCalls.push(selector.auth_index ?? selector.name ?? '');
+      if (selector.auth_index === 'idx-b') throw unsupportedErr;
+      return { status: 'ok', auth_index: selector.auth_index, removed: 1, cache_removed: 0, lcp_removed: 0, active: true };
+    },
+    isUnsupported,
+  );
+  assert.deepEqual(midBatchCalls, ['idx-a', 'idx-b']);
+  assert.equal(midBatch.unsupported, false);
+  assert.equal(midBatch.removed, 1);
+  assert.deepEqual(midBatch.succeededKeys, [recA!.key]);
+  assert.deepEqual(midBatch.failures.map((item) => item.key), [recB!.key, recC!.key]);
 });

@@ -199,6 +199,8 @@ export default {
   'af.batch_refresh': 'Làm mới',
   'af.batch_refresh_success': 'Đã làm mới {n} thông tin xác thực',
   'af.batch_refresh_partial': 'Đã làm mới {ok} thông tin xác thực, {failed} thất bại',
+  'af.batch_release_affinity_partial': 'Đã gỡ {n} gắn kết phiên, {failed} thông tin xác thực thất bại',
+  'af.batch_release_affinity_failed': 'Không thể gỡ gắn kết phiên cho {failed} thông tin xác thực',
   'af.refresh': 'Làm mới ngay',
   'af.refresh_desc': 'Gia hạn token của thông tin xác thực này với upstream ngay, không chờ lần làm mới theo lịch',
   'af.refresh_success': 'Đã làm mới thông tin xác thực',

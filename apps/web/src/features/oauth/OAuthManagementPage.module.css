@@ -47,6 +47,7 @@
   justify-content: center;
   margin-top: 16px;
   pointer-events: none;
+  container: oauth-selection-dock / inline-size;
 }
 
 .dock > * {
