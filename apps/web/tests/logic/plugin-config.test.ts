@@ -224,6 +224,7 @@ test('plugin config', () => {
     ['zh-Hant', 'zh-HK'], ['zh-Hant', 'zh-Hant'], ['zh-Hant', 'zh-TW'],
     ['en', 'en'], ['ms', 'ms-MY'], ['ms', 'ms'],
     ['vi', 'vi-VN'], ['vi', 'vi'], ['ru', 'ru-RU'], ['ru', 'ru'],
+    ['fa', 'fa-IR'], ['fa', 'fa'],
   ] as const) {
     const translated: NonNullable<StorePluginItem['locales']>[string] = { ...baseMetadata, name: `Title ${locale}`, description: `Text ${locale}`, author: `Author ${locale}`, homepage: `https://publisher.example/${locale}`, license: `License ${locale}`, tags: [locale] };
     assert.deepEqual(selectStorePluginMetadata({ ...base, locales: { [locale]: translated } }, lang), translated);

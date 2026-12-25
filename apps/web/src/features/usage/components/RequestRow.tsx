@@ -56,7 +56,7 @@ import './requestMarks.css';
 import { StatusLabel } from '../../../shared/components/common/StatusLabel';
 import { EffortTag, Tag } from '../../../shared/components/common/Tag';
 
-const DEFAULT_INT_FORMATTER = new Intl.NumberFormat();
+const DEFAULT_INT_FORMATTER = new Intl.NumberFormat('en');
 
 export function buildRequestModelTipCard(event: UsageEvent, isCallView: boolean, t: TFunc): TipCard | null {
   const rows: TipRow[] = [];

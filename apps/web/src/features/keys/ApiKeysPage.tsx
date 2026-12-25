@@ -513,7 +513,7 @@ export const ApiKeysPage: React.FC = () => {
             <span className={styles['window-label']}>{t('pro.window_24h')}</span>
             {overview.window ? (
               <>
-                <span>{t('pro.traffic_requests', { n: overview.window.requests.toLocaleString() })}</span>
+                <span>{t('pro.traffic_requests', { n: overview.window.requests.toLocaleString('en') })}</span>
                 {overview.window.successRate !== null && (
                   <StatusLabel tone={successRateTone(overview.window.successRate)}>
                     {t('pro.window_success_rate', { rate: overview.window.successRate.toFixed(1) })}

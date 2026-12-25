@@ -31,7 +31,12 @@ export function formatInstant(iso: string | null | undefined, timeZone: string, 
   if (!iso) return '';
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return iso;
-  const options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+  // Keep this small formatter independent of the shared calendar cache: warmup status is read
+  // across routes, and joining those module graphs promotes deferred route CSS into startup.
+  const options: Intl.DateTimeFormatOptions = {
+    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    ...(/^fa(?:-|$)/i.test(locale) ? { calendar: 'gregory', numberingSystem: 'latn' } : {}),
+  };
   try {
     return new Intl.DateTimeFormat(locale, { ...options, timeZone: timeZone || 'UTC' }).format(ms);
   } catch {

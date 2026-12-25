@@ -69,6 +69,37 @@ describe('the reading language a visit starts in', () => {
     expect(screen.getByRole('button').textContent).toBe('zh');
     expect(window.localStorage.getItem('omc-lang')).toBe('zh');
   });
+
+  it('loads and remembers Persian with its default RTL direction and allows per-browser override', async () => {
+    window.__OMCPA_CONFIG__ = { defaultLanguage: 'en' };
+    function PersianProbe() {
+      const { direction, setDirection, setLang, t } = useI18n();
+      return (
+        <>
+          <span>{t('common.save')}</span>
+          <output aria-label="Persian direction">{direction}</output>
+          <button onClick={() => setLang('fa')}>Persian</button>
+          <button onClick={() => setDirection('ltr')}>Force LTR</button>
+        </>
+      );
+    }
+    const tree = <I18nProvider><PersianProbe /></I18nProvider>;
+    const view = render(tree);
+    fireEvent.click(screen.getByRole('button', { name: 'Persian' }));
+    await waitFor(() => expect(screen.getByText('ذخیره')).toBeTruthy(), { timeout: 5000 });
+    expect(document.documentElement.lang).toBe('fa-IR');
+    expect(document.documentElement.dir).toBe('rtl');
+    expect(screen.getByLabelText('Persian direction').textContent).toBe('rtl');
+    expect(window.localStorage.getItem('omc-lang')).toBe('fa');
+    view.unmount();
+    render(tree);
+    await waitFor(() => expect(screen.getByText('ذخیره')).toBeTruthy(), { timeout: 5000 });
+    expect(document.documentElement.lang).toBe('fa-IR');
+    expect(document.documentElement.dir).toBe('rtl');
+    fireEvent.click(screen.getByRole('button', { name: 'Force LTR' }));
+    expect(document.documentElement.dir).toBe('ltr');
+    expect(JSON.parse(window.localStorage.getItem(DIRECTION_STORAGE_KEY)!)).toEqual({ fa: 'ltr' });
+  });
 });
 
 /** Exercise production resolution without registering a fake locale or shipping a debug switch. */

@@ -495,6 +495,14 @@
   --font-system-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace;
 }
 
+/* Prefer an installed Persian face while keeping each platform's own fallback stack intact. */
+:root:lang(fa) {
+  --font-system-ui: "Vazirmatn", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+}
+:root[data-font-platform='windows']:lang(fa) {
+  --font-system-ui: "Vazirmatn", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+
 /* The green-up delta convention, chosen in Settings → Appearance: swaps which state hue marks a
    rise and which marks a fall once at the root, so every tile, comparison and tooltip follows the
    convention without knowing which one is in force. */

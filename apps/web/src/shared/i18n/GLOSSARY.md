@@ -14,6 +14,64 @@ an unrelated word (for example, `zh-Hant` avoids enforcing `型別` because `模
 Rows under **Under review** record splits still waiting on a native reader to settle; the gate does
 not enforce them, and a translator who settles one moves it up.
 
+## Persian terminology
+
+Terms for `fa`, reviewed by the native Persian-speaking contributor. A credential is not
+necessarily an API key; quota, rate limit, balance and credit are distinct. Preserve technical
+identifiers and brands. New entries added while synchronizing upstream still need native review.
+
+| Concept | Persian |
+| --- | --- |
+| dashboard | داشبورد |
+| provider / upstream | ارائه‌دهنده / بالادست |
+| credential / API key | اطلاعات احراز هویت / کلید API |
+| authentication / authorization | احراز هویت / مجوزدهی |
+| model alias / model ID | نام سفارشی مدل / شناسهٔ مدل |
+| request header | Header درخواست |
+| inherit | طبق تنظیمات اصلی |
+| tokens / requests per minute (TPM / RPM) | توکن در دقیقه / درخواست در دقیقه |
+| request / response | درخواست / پاسخ |
+| quota / rate limit | سهمیه / محدودیت نرخ |
+| reset credit / balance | اعتبار بازنشانی / موجودی |
+| routing / fallback | مسیریابی / جایگزین پشتیبان |
+| cached / reasoning tokens | توکن‌های کش‌شده / توکن‌های استدلال |
+| pricing / cost | قیمت‌گذاری / هزینه |
+| configuration / settings | پیکربندی / تنظیمات |
+| agent / plugin | ایجنت / افزونه |
+| audit trail / request records | تاریخچه فعالیت‌ها / سوابق درخواست‌ها |
+| data retention | نگهداری داده‌ها |
+| credential warmup / cooldown / timeout | آماده‌سازی / دورهٔ انتظار / مهلت پاسخ |
+| session affinity / failover / BYOK | وابستگی نشست / جابه‌جایی هنگام خرابی / استفاده از کلید شخصی |
+| cache hit rate / uncached tokens | نرخ استفاده از کش / توکن‌های کش‌نشده |
+| locked price / estimated cost / actual usage | قیمت تثبیت‌شده / هزینهٔ برآوردی / مصرف واقعی |
+| Insights / Trends / Ranking | تحلیل مصرف / پایش عملکرد / رتبه‌بندی |
+| workspace / playground | فضای کاری / محیط آزمایش |
+| streaming / latency / throughput | استریم / تأخیر / توان عملیاتی |
+| context / context window | کانتکست / ظرفیت کانتکست |
+| auth index | شناسه احراز هویت (Auth Index) |
+| idle connection / disabled connection | اتصال بی‌کار / اتصال غیرفعال |
+| price book / tooltip / raster image | فهرست قیمت / راهنمای شناور / تصویر پیکسلی |
+
+Credential warmup, cooldown, session affinity, failover and BYOK depend on their actual workflows;
+do not conflate them with timeout, fallback or ordinary sign-in.
+
+- Insights analyzes consumption, cost and attribution; Trends monitors performance, quota and
+  reliability over time. Use their approved names for the pages, not for ordinary trends in charts.
+- A credential is authentication material; an auth index identifies its CPA association and is not
+  an authentication method, credential ID or resource ID. Use the English parenthetical when helpful.
+- Context is the material given to a model; context window is its capacity. Use «کانتکست» and
+  «ظرفیت کانتکست» respectively, not one term for both. Keep unrelated contexts natural.
+- Usage is consumption; remaining quota is the allowance left. Do not call used amounts remaining
+  quota, and preserve credit, balance and rate-limit distinctions.
+- An idle connection remains open but unused; a disabled connection is turned off. Never use
+  «اتصال غیرفعال» for idle. Fallback is a backup alternative; failover is switching after failure.
+- Prefer «نرخ استفاده از کش» for cache hit rate, not «نرخ اصابت کش»; describe the actual
+  numerator and denominator where precision matters. Use «تصویر پیکسلی» for raster, not
+  «تصویر شطرنجی». A tooltip is «راهنمای شناور» when its UI location matters.
+- In technical UI prefer «استریم» for streaming; explanatory prose may describe the flow naturally.
+  Preserve technical identifiers, model names, K/M/B/T, TPM and RPM, currency units, Gregorian
+  dates and the configured time zone; language selection does not convert them.
+
 ## Enforced
 
 | Language | Concept | Use | Not | Why |
@@ -120,6 +178,14 @@ not enforce them, and a translator who settles one moves it up.
 | `ru` | auth index | индекс авторизации | auth index | Unified across OMC Settings diagnostics and quota skip reasons. |
 | `ru` | healthy | исправно | здорово | `Здорово` reads colloquially as "Cool!". |
 | `ru` | off-peak | внепиковая | вне пиковая | Correct Russian compound adjective spelling. |
+| `fa` | Insights | تحلیل مصرف | بینش‌ها | Approved Persian name for the usage-analysis page; avoids literal translation. |
+| `fa` | raster image | تصویر پیکسلی | تصویر شطرنجی | Natural technical Persian; `شطرنجی` reads as checkered/pixelated. |
+| `fa` | cache hit rate | نرخ استفاده از کش | نرخ اصابت کش | Standard Persian operator wording; avoids literal "impact/hit" phrasing. |
+| `fa` | cache hit rate | نرخ استفاده از کش | نرخ هیت کش | Avoids mixing colloquial loanword with the approved interface term. |
+| `fa` | context window | ظرفیت کانتکست | پنجره زمینه | Approved technical Persian distinguishing context capacity from literal "window". |
+| `fa` | price book | فهرست قیمت | دفتر قیمت | Natural Persian list naming rather than literal "book". |
+| `fa` | submit | ارسال | ارسال بازگشت | Avoids malformed calque for form submission actions. |
+| `fa` | proxy | پروکسی | پراکسی | Standardizes Persian spelling across Config, Logs, API Connections, OAuth, and Settings. |
 
 The machine-readable half of the table is the `glossary-enforced` block at the end of this file. A
 row here without a line there is a row the gate does not check.
@@ -292,4 +358,12 @@ ru	auth индекс	индекс авторизации
 ru	auth index	индекс авторизации
 ru	здорово	исправно
 ru	вне пиковая	внепиковая
+fa	بینش‌ها	تحلیل مصرف
+fa	تصویر شطرنجی	تصویر پیکسلی
+fa	نرخ اصابت کش	نرخ استفاده از کش
+fa	نرخ هیت کش	نرخ استفاده از کش
+fa	پنجره زمینه	ظرفیت کانتکست
+fa	دفتر قیمت	فهرست قیمت
+fa	ارسال بازگشت	ارسال
+fa	پراکسی	پروکسی
 ```

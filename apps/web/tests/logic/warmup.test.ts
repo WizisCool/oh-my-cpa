@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
 import { defaultWarmupTaskInput, groupWarmupAccounts, groupWarmupTasks, type WarmupCatalog, type WarmupCatalogAccount, type WarmupRun, type WarmupStateView, type WarmupTask } from '../../src/shared/types/warmup';
 import type { ManagementAuthFile } from '../../src/shared/types/managementAuthFile';
+import { formatInstant } from '../../src/features/oauth/credentials/warmupFormat';
+import { getDateTimeFormatter } from '../../src/shared/utils/dateTimeFormat';
 import { buildOAuthWorkspaceProjection } from '../../src/features/oauth/oauthWorkspaceLogic';
 import {
   credentialWarmupByRecord,
@@ -25,6 +27,20 @@ function account(authIndex: string, provider: string, patch: Partial<WarmupCatal
     ...patch,
   };
 }
+
+test('warmup timestamps preserve shared calendar formatting without a route-level formatter dependency', () => {
+  const instant = '2026-12-20T22:45:00Z';
+  const options = { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
+  for (const locale of ['en', 'fa-IR', 'fa', 'zh-CN', 'ru']) {
+    for (const zone of ['UTC', 'Asia/Tehran', '', 'invalid-zone']) {
+      const timeZone = !zone || zone === 'invalid-zone' ? 'UTC' : zone;
+      expect(formatInstant(instant, zone, locale)).toBe(getDateTimeFormatter(locale, { ...options, timeZone }).format(Date.parse(instant)));
+    }
+  }
+  expect(formatInstant(instant, 'Asia/Tehran', 'fa-IR')).not.toMatch(/[۰-۹]/);
+  expect(formatInstant(null, 'UTC', 'fa-IR')).toBe('');
+  expect(formatInstant('invalid-date', 'UTC', 'en')).toBe('invalid-date');
+});
 
 test('groupWarmupAccounts keeps the catalogue order and names each provider', () => {
   const catalog: WarmupCatalog = {

@@ -140,12 +140,12 @@ function formatCellValue(value: unknown, type?: string): React.ReactNode {
   if (typeof value === 'number' && Number.isFinite(value)) {
     if (type === 'currency') {
       const decimals = Math.abs(value) > 0 && Math.abs(value) < 0.01 ? 4 : 2;
-      return `$${value.toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
+      return `$${value.toLocaleString('en', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
     }
     if (type === 'percent') {
-      return `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
+      return `${value.toLocaleString('en', { maximumFractionDigits: 2 })}%`;
     }
-    return value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+    return value.toLocaleString('en', { maximumFractionDigits: 2 });
   }
   const text = String(value);
   if (type === 'code') return <code className="omc-genui-cell-code">{text}</code>;
@@ -314,7 +314,7 @@ const MetricView: ComponentRenderer<z.infer<typeof MetricSchema>> = ({ props }) 
     <span className="omc-genui-metric-label" data-tip={props.label} data-tip-overflow>{props.label}</span>
     <div className="omc-genui-metric-row">
       <span className="omc-genui-metric-value">
-        {typeof props.value === 'number' ? props.value.toLocaleString(undefined, { maximumFractionDigits: 2 }) : props.value}
+        {typeof props.value === 'number' ? props.value.toLocaleString('en', { maximumFractionDigits: 2 }) : props.value}
       </span>
       {props.delta ? (
         <span className="omc-genui-metric-delta" data-tone={props.tone ?? 'neutral'}>{props.delta}</span>

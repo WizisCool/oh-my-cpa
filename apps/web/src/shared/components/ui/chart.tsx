@@ -408,7 +408,7 @@ export function ChartTooltipContent({
       const formatted = valueFormatter && Number.isFinite(numeric)
         ? valueFormatter(numeric, key, item)
         : typeof item.value === 'number'
-          ? item.value.toLocaleString()
+          ? item.value.toLocaleString('en')
           : String(item.value);
 
       return {

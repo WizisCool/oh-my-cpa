@@ -77,8 +77,8 @@ function GitHubTokenForm({ status }: { status: GitHubTokenStatus }) {
       <MetaLine className={styles['toast-quota']}>
         <span>
           {t('omc.github_token_quota_remaining', {
-            remaining: result.remaining.toLocaleString(),
-            limit: result.limit.toLocaleString(),
+            remaining: result.remaining.toLocaleString('en'),
+            limit: result.limit.toLocaleString('en'),
           })}
         </span>
         {result.reset_at_ms ? (

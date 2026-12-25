@@ -103,14 +103,18 @@ Code, Monaco, secret/URL fields and machine tokens retain their original values:
 Unicode directional controls into data to repair presentation. Free-form conversation prose uses
 `dir="auto"`; numerical formatting is independent of layout direction.
 
-The i18n component tests temporarily override a registered language's direction and restore it
-after each test. This exercises the real registry, document synchronization, direction provider,
-portals and keyboard interactions without a fake production locale or a runtime test setting.
-Built-artifact acceptance changes the real Direction setting, checks switching and reload
-persistence, and visits representative routes in desktop/phone viewports and both themes.
-Registry-default fixtures remain in component tests; browser checks do not rewrite compiled code.
-Future RTL catalogs opt in by setting `dir: 'rtl'` on their registry row, then follow the normal
-catalog-loading and locale-verification workflow above.
+Persian (`fa`, `fa-IR`) is registered with `dir: 'rtl'` and can be overridden to LTR per browser in
+OMC Settings. Prose ICU counts use Persian digits; supplied values retain their formatting and
+technical readings use Latin digits. Dates use the Gregorian calendar and the configured time zone.
+Currency units and billing periods do not change with the language. An installed Vazirmatn font is
+preferred in the system UI stack when available.
+
+The i18n component tests exercise registry defaults, browser overrides, document synchronization,
+direction provider propagation, portals and keyboard interactions without a fake production locale
+or a runtime test setting. Built-artifact acceptance changes the real Direction setting, verifies
+switching and reload persistence, and visits representative routes in desktop/phone viewports and
+both themes. Future RTL catalogs opt in by setting `dir: 'rtl'` on their registry row, then follow
+the normal catalog-loading and locale-verification workflow above.
 
 ## Files
 

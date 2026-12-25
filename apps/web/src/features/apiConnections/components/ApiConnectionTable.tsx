@@ -697,7 +697,7 @@ export function ApiConnectionTable({
           {row && (
             <MetaLine>
               {t('pro.window_24h')}
-              {row.total === 0 ? t('pro.traffic_none') : t('pro.traffic_requests', { n: row.total.toLocaleString() })}
+              {row.total === 0 ? t('pro.traffic_none') : t('pro.traffic_requests', { n: row.total.toLocaleString('en') })}
               {row.total > 0 && <span className={cn(isLowRate && styles[`tone-${tone}`])}>{`${(row.successRate ?? 0).toFixed(1)}%`}</span>}
             </MetaLine>
           )}

@@ -146,7 +146,12 @@ export const RangeCalendar: React.FC<RangeCalendarProps> = ({
           <div className="time-range-weekdays" aria-hidden="true">
             {Array.from({ length: DAYS_PER_WEEK }, (_, weekday) => (
               <span key={weekday}>
-                {formatCalendarDay(shiftDay(REFERENCE_SUNDAY, firstWeekday + weekday), locale, { weekday: 'short' })}
+                {formatCalendarDay(
+                  shiftDay(REFERENCE_SUNDAY, firstWeekday + weekday),
+                  locale,
+                  // Persian `weekday: 'short'` returns full names (e.g. چهارشنبه) that overflow 32px columns.
+                  { weekday: /^fa(?:-|$)/i.test(locale) ? 'narrow' : 'short' },
+                )}
               </span>
             ))}
           </div>

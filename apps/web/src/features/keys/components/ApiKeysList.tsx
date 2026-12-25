@@ -252,7 +252,7 @@ export const ApiKeysList: React.FC<ApiKeysListProps> = ({
             ) : (
               <>
                 <span className={styles['reading-value']}>
-                  {t('pro.traffic_requests', { n: traffic.total.toLocaleString() })}
+                  {t('pro.traffic_requests', { n: traffic.total.toLocaleString('en') })}
                   <b className={styles[`tone-${tone}`]}>{`${(traffic.successRate ?? 0).toFixed(1)}%`}</b>
                 </span>
                 <Meter

@@ -492,7 +492,7 @@ const Node = React.memo(function Node({ node, phase, isCompact, nowMs, skewMs, s
     tileRef(element);
   }, [tileRef]);
   const face = nodeFace(node, sources, t);
-  const rate = t('routing.rate', { count: node.count.toLocaleString() });
+  const rate = t('routing.rate', { count: node.count.toLocaleString('en') });
   const isResting = node.stage === 'target' && Boolean(node.cooldown && node.cooldown.until_at_ms > nowMs);
   const isRefusing = node.stage === 'target' && node.failures > 0 && !isResting;
   // A compact card shows its mark alone, so everything the wide card says is one focus or tap away,

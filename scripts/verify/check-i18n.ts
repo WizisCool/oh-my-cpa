@@ -218,6 +218,19 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
     }
   }
 
+  // Persian orthography (STYLE.md): use Persian `ی`/`ک` and Persian/Latin digits rather than
+  // Arabic-only `ي`/`ى`/`ك`/`ة` or Arabic-Indic digits `٠-٩`.
+  const faCatalog = catalogs.get('fa');
+  if (faCatalog) {
+    const ARABIC_ONLY = /[\u064a\u0649\u0643\u0629\u0660-\u0669]/;
+    for (const [key, value] of Object.entries(faCatalog)) {
+      const match = ARABIC_ONLY.exec(value);
+      if (match) {
+        fail('script', `fa: "${key}" uses Arabic character "${match[0]}" (U+${match[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}); use Persian ی/ک and standard digits (see STYLE.md)`);
+      }
+    }
+  }
+
   // Every id is referenced, by its literal or by a computed prefix such as `insights.metric.${...}`.
   const webRoot = path.join(ROOT, 'apps', 'web');
   const strippedSources = sourceFiles(path.join(webRoot, 'src')).map((file) => ({
@@ -377,7 +390,7 @@ export async function checkCatalogs(): Promise<{ problems: Problem[]; report: st
   }
 
   // Review hints: a translation identical to its most likely origin may simply not be translated yet.
-  const origins: Record<string, string> = { 'zh-Hant': 'zh', ms: 'en', vi: 'en', ru: 'en' };
+  const origins: Record<string, string> = { 'zh-Hant': 'zh', ms: 'en', vi: 'en', ru: 'en', fa: 'en' };
   for (const [lang, origin] of Object.entries(origins)) {
     const catalog = catalogs.get(lang);
     const base = catalogs.get(origin);

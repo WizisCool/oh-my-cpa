@@ -151,15 +151,15 @@ export function formatCycleCardFigures(cycle: QuotaCapacityCycle | null, tokenSt
     cost = `≥ ${formatUsd(usd)}`;
     costReadout = withPrefix(currencyReadout(usd), '≥ ');
     costHint = t('quota.capacity_partial_priced_hint', {
-      priced: usage.priced_requests.toLocaleString(),
-      total: usage.requests.toLocaleString(),
+      priced: usage.priced_requests.toLocaleString('en'),
+      total: usage.requests.toLocaleString('en'),
     });
   }
   return {
     cost,
     costReadout,
     costHint,
-    requests: usage.requests.toLocaleString(),
+    requests: usage.requests.toLocaleString('en'),
     requestsReadout: resolveCountFlowReadout(usage.requests),
     tokens: formatTokens(usage.tokens, tokenStyle),
     tokensReadout: resolveTokenFlowReadout(usage.tokens, tokenStyle),
@@ -188,8 +188,8 @@ function capacityCostReading(capacity: QuotaWindowCapacity, t: TFunc): Pick<Cycl
       cost: `≥ ${formatUsd(usd)}`,
       costReadout: withPrefix(currencyReadout(usd), '≥ '),
       costHint: t('quota.capacity_partial_priced_hint', {
-        priced: priced.toLocaleString(),
-        total: capacity.sample_requests.toLocaleString(),
+        priced: priced.toLocaleString('en'),
+        total: capacity.sample_requests.toLocaleString('en'),
       }),
     };
   }
@@ -224,7 +224,7 @@ export function describeCapacityCard(
   const tokens = Math.max(0, Math.round(capacity.tokens));
   return {
     ...capacityCostReading(capacity, t),
-    requests: requests === 0 ? '0' : `≈ ${requests.toLocaleString()}`,
+    requests: requests === 0 ? '0' : `≈ ${requests.toLocaleString('en')}`,
     requestsReadout: withPrefix(resolveCountFlowReadout(requests), requests > 0 ? '≈ ' : ''),
     tokens: tokens === 0 ? '0' : `≈ ${formatTokens(tokens, tokenStyle)}`,
     tokensReadout: withPrefix(resolveTokenFlowReadout(tokens, tokenStyle), tokens > 0 ? '≈ ' : ''),

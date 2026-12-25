@@ -62,7 +62,7 @@ export function TrafficCell({ traffic, activity }: TrafficCellProps) {
   return (
     <div className={styles['traffic']}>
       <div className={styles['line']}>
-        <span className={styles['requests']}>{t('pro.traffic_requests', { n: traffic.total.toLocaleString() })}</span>
+        <span className={styles['requests']}>{t('pro.traffic_requests', { n: traffic.total.toLocaleString('en') })}</span>
         <span className={cn(styles['rate'], styles[`tone-${tone}`])}>{`${rate.toFixed(1)}%`}</span>
       </div>
       {strip ?? <Meter className={styles['meter']} value={rate} color={`var(--${tone === 'neutral' ? 'meta' : tone})`} />}

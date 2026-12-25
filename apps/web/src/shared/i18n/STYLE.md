@@ -47,6 +47,15 @@ does and what a control changes; it does not congratulate, apologise, or explain
   writes `ещё` and `она` as they read). Keep literal YAML values (`5m`, `1h`, `proactive`, `lazy`),
   product names, and protocol acronyms untranslated (`OAuth`, `SSE`, `MCP`, `WAL`); `GLOSSARY.md`
   lists the settled terms.
+- `fa`: Write concise, natural technical Persian addressed to the operator, translating concepts
+  and actions rather than isolated words. Use Persian `ی` and `ک` (never Arabic `ي`/`ى`/`ك`/`ة`),
+  `«...»` quotes, standard punctuation, and zero-width non-joiners where required (`مدل‌ها`,
+  `می‌شود`). Keep navigation labels short and descriptive, buttons actionable, and product names,
+  model IDs, API identifiers, configuration literals, `K`/`M`/`B`/`T`, `TPM`/`RPM`, and protocol
+  acronyms unchanged. Use Persian digits for quantities in natural prose where the formatter owns
+  the number, and keep technical metrics, currency units, and machine-readable values in Latin
+  digits. Dates retain the Gregorian calendar and the configured time zone. `GLOSSARY.md` lists
+  the settled and enforced terms.
 
 ## What a sentence may contain
 
@@ -55,8 +64,8 @@ does and what a control changes; it does not congratulate, apologise, or explain
   the sentence.
 - **The same placeholders as the source sentence, exactly once each.** `pnpm check-i18n` compares
   the sets; a translation that drops `{n}` silently loses the number.
-- **An ICU plural only where the language inflects.** English and Malay take `one`/`other`; Chinese
-  and Vietnamese take `other` alone, because they have no plural form. Russian takes
+- **An ICU plural only where the language inflects.** English and Malay take `one`/`other`; Chinese,
+  Vietnamese, and Persian take `other` alone (counted nouns stay singular in Persian). Russian takes
   `one`/`few`/`many` (`1 ключ`, `2 ключа`, `5 ключей`) and `Intl.PluralRules` picks the branch.
   Every plural keeps `other`.
 - **No leading or trailing whitespace**, and no double space. The layout owns spacing.
@@ -136,9 +145,9 @@ interface, not a legal disclaimer, an architecture manual, or an agent safety cu
    word for word.
 2. **Consistent punctuation and casing.**
    - Ordinary labels, group headings, and single-clause captions/subtitles carry **no trailing
-     period** across all locales (`en`, `ms`, `vi`, `ru`, `zh`, `zh-Hant`).
+     period** across all locales (`en`, `ms`, `vi`, `ru`, `fa`, `zh`, `zh-Hant`).
    - Full multi-clause sentences explaining a consequence, warning, notice, or confirmation keep
-     standard sentence-ending punctuation (`。` in Chinese, `.` in Latin and Cyrillic scripts), consistently
+     standard sentence-ending punctuation (`。` in Chinese, `.` in Latin, Cyrillic, and Persian scripts), consistently
      across all locales for the same catalog key.
    - `en` and `ms` use sentence case for all field labels, buttons, dialog/drawer headings, table
      headers, and group headings (Title Case is reserved for `nav.*`, page titles, and explicit

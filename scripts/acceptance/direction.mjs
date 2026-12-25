@@ -72,12 +72,16 @@ export async function runDirectionAcceptance({ browser, appURL, storageState, ch
       await rtl.click();
       await page.locator('html[dir="rtl"]').waitFor();
       await page.screenshot({ path: path.join(artifactDirectory, `direction-settings-rtl-${mode}-${viewport.width}.png`) });
-      // A language with no override starts from its own default; returning to English restores RTL.
+      // A language with no override starts from its own default (LTR for Chinese, RTL for Persian); returning to English restores RTL.
       await settings.getByRole('combobox', { name: 'Language', exact: true }).click();
       await page.getByRole('option', { name: /简体中文/ }).click();
       await page.locator('html[lang="zh-CN"][dir="ltr"]').waitFor();
       check(`switching language restores its own direction (${mode}, ${viewport.width})`, await settings.getByRole('radio', { name: '从左到右', exact: true }).getAttribute('aria-checked') === 'true');
       await settings.getByRole('combobox', { name: '界面语言', exact: true }).click();
+      await page.getByRole('option', { name: /فارسی/ }).click();
+      await page.locator('html[lang="fa-IR"][dir="rtl"]').waitFor();
+      check(`switching to Persian defaults to RTL (${mode}, ${viewport.width})`, await settings.getByRole('radio', { name: 'راست به چپ', exact: true }).getAttribute('aria-checked') === 'true');
+      await settings.getByRole('combobox', { name: 'زبان', exact: true }).click();
       await page.getByRole('option', { name: /English/ }).click();
       await page.locator('html[lang="en"][dir="rtl"]').waitFor();
       check(`returning to English restores its saved RTL choice (${mode}, ${viewport.width})`, await rtl.getAttribute('aria-checked') === 'true');

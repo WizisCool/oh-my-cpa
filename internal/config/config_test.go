@@ -411,6 +411,14 @@ func TestLoadReadsTheConsoleDefaultLanguage(t *testing.T) {
 	if cfg.DefaultLanguage != "en" {
 		t.Fatalf("configured default language = %q, want en", cfg.DefaultLanguage)
 	}
+	t.Setenv(DefaultLanguageEnv, "fa")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DefaultLanguage != "fa" {
+		t.Fatalf("configured default language = %q, want fa", cfg.DefaultLanguage)
+	}
 }
 
 // A configured language the console cannot read is an operator mistake the page would show to every
