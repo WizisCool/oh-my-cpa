@@ -55,12 +55,15 @@ it('inherits field direction by default and applies explicit direction to contro
 
   rerender(row({ ...field, dir: 'ltr' }, 'rtl'));
   input = container.querySelector('input')!;
+  expect(input.getAttribute('dir')).toBe('ltr');
   expect(input.closest('[dir]')?.getAttribute('dir')).toBe('ltr');
   expect(container.querySelector('label')?.closest('[dir]')?.getAttribute('dir')).toBe('rtl');
 
   rerender(row({ ...field, dir: 'rtl' }, 'ltr'));
+  expect(container.querySelector('input')?.getAttribute('dir')).toBe('rtl');
   expect(container.querySelector('input')?.closest('[dir]')?.getAttribute('dir')).toBe('rtl');
   rerender(row({ ...field, dir: null }, 'ltr'));
+  expect(container.querySelector('input')?.getAttribute('dir')).toBeNull();
   expect(container.querySelector('input')?.closest('[dir]')?.getAttribute('dir')).toBe('ltr');
 });
 

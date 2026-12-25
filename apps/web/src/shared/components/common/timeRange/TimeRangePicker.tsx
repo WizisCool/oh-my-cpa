@@ -274,7 +274,7 @@ export const TimeRangePicker: React.FC<TimeRangePickerProps> = ({
       />
       <div className="time-range-fields">
         {renderField('start')}
-        <span className="time-range-fields-arrow" aria-hidden="true">→</span>
+        <span className="rtl-mirror time-range-fields-arrow" aria-hidden="true">→</span>
         {renderField('end')}
       </div>
       <p className="time-range-error" role="alert">{errorKey ? t(errorKey) : ''}</p>

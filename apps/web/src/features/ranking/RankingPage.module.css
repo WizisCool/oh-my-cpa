@@ -1920,6 +1920,9 @@ a.terms-destination-name:focus-visible {
   background: var(--muted);
   transform-origin: left center;
 }
+.preview-bar:dir(rtl) > span {
+  transform-origin: right center;
+}
 
 :global(:root:not([data-reduced-motion='true'])) .preview-bar > span {
   transition: transform var(--motion-slow) var(--ease-out);

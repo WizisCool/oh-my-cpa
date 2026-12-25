@@ -113,7 +113,7 @@ export const CapabilityCall = React.memo(function CapabilityCall({ trace, permis
             : duration !== undefined && status !== 'pending' && formatDuration(duration)}
         </span>
         <DurationBar trace={trace} />
-        <RightOutlined className={styles['call-caret']} aria-hidden="true" />
+        <RightOutlined className={`rtl-mirror ${styles['call-caret']}`} aria-hidden="true" />
       </button>
       {status === 'error' && code && (
         <div className={styles['call-failure']}>

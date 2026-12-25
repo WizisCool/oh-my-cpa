@@ -5,6 +5,7 @@ import { DEFAULT_LANG, languageDirection, languageLocale, resolveInitialLang, ty
 import { CATALOGS } from './resources';
 import { getAppConfig } from '../types/config';
 import { readDirectionPreferences, storeDirectionPreferences, type InterfaceDirection } from './directionPreference';
+import { registerTestResetter } from '../utils/testReset';
 
 export {
   LANGUAGES,
@@ -20,6 +21,11 @@ export { hasMessage, messageKey, translateOr, prefixedKey } from './catalog';
 
 const loadedCatalogs = new Map<Lang, Catalog>();
 const catalogPromises = new Map<Lang, Promise<Catalog>>();
+
+registerTestResetter(() => {
+  loadedCatalogs.clear();
+  catalogPromises.clear();
+});
 
 function bundledCatalog(lang: Lang): Catalog | undefined {
   const entry = CATALOGS[lang];
@@ -200,13 +206,16 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const activeLang = lang ?? FALLBACK_LANG;
   const direction = directionPreferences[activeLang] ?? languageDirection(activeLang);
+  const directionPreferencesRef = React.useRef(directionPreferences);
+  directionPreferencesRef.current = directionPreferences;
   const setDirection = React.useCallback((next: InterfaceDirection | undefined) => {
-    const preferences = { ...directionPreferences };
+    const preferences = { ...directionPreferencesRef.current };
     if (next === undefined) delete preferences[activeLang];
     else preferences[activeLang] = next;
+    directionPreferencesRef.current = preferences;
     setDirectionPreferences(preferences);
     storeDirectionPreferences(preferences);
-  }, [activeLang, directionPreferences]);
+  }, [activeLang]);
 
   // A layout effect, not a passive one: the document's own language is what a screen reader picks
   // its voice from, and it has to be right on the first painted frame rather than one frame later.

@@ -249,9 +249,13 @@ export const DashboardTrendChart: React.FC<DashboardTrendChartProps> = React.mem
             }
             let nextIndex: number | null = null;
             if (event.key === 'ArrowLeft') {
-              nextIndex = clampedActiveIndex === null ? count - 1 : Math.max(0, Math.min(count - 1, clampedActiveIndex + (direction === 'rtl' ? 1 : -1)));
+              nextIndex = clampedActiveIndex === null
+                ? (direction === 'rtl' ? 0 : count - 1)
+                : Math.max(0, Math.min(count - 1, clampedActiveIndex + (direction === 'rtl' ? 1 : -1)));
             } else if (event.key === 'ArrowRight') {
-              nextIndex = clampedActiveIndex === null ? 0 : Math.max(0, Math.min(count - 1, clampedActiveIndex + (direction === 'rtl' ? -1 : 1)));
+              nextIndex = clampedActiveIndex === null
+                ? (direction === 'rtl' ? count - 1 : 0)
+                : Math.max(0, Math.min(count - 1, clampedActiveIndex + (direction === 'rtl' ? -1 : 1)));
             } else if (event.key === 'Home') {
               nextIndex = 0;
             } else if (event.key === 'End') {

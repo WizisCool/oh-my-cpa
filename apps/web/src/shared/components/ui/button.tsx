@@ -69,7 +69,7 @@ export interface ButtonProps
   extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'title'>,
     VariantProps<typeof buttonVariants> {
   'data-tip'?: string;
-  'data-tip-side'?: 'top' | 'bottom' | 'left' | 'right';
+  'data-tip-side'?: 'top' | 'bottom' | 'left' | 'right' | 'inline-start' | 'inline-end';
   'data-tip-overflow'?: string;
   type?: 'button' | 'submit' | 'reset';
   href?: string;

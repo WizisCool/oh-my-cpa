@@ -597,7 +597,7 @@ const TierRateFields: React.FC<{
                 value={draft[key] === '' ? null : draft[key]}
                 status={isInvalid ? 'error' : undefined}
                 prefix={isMultiple ? '×' : '$'}
-                style={isMultiple ? undefined : { direction: 'ltr' }}
+                style={{ direction: 'ltr' }}
                 onChange={(next) => onChange({ [key]: next == null ? '' : String(next) })}
                 placeholder={isMultiple ? '1' : (from === null ? '' : formatRatePer1M(from).slice(1))}
                 data-testid={`pricing-tier-${key}`}

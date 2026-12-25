@@ -457,7 +457,7 @@ export const RequestRowView = React.memo<RequestRowViewProps>(
               data-testid="request-routed-model"
               data-request-tooltip={`${t('events.request_model')}: ${requestModel}`}
             >
-              <RightOutlined className="req-model-served-icon" aria-hidden />
+              <RightOutlined className="rtl-mirror req-model-served-icon" aria-hidden />
               <span className="req-model-served-name">{requestModel}</span>
             </span>
           ) : null}

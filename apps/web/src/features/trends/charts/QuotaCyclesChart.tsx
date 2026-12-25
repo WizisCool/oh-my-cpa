@@ -48,7 +48,7 @@ const QuotaCyclesChartView: React.FC<QuotaCyclesChartProps> = ({ cycles, measure
       style={{ height }}
       initialDimension={{ width: 760, height }}
     >
-      <BarChart data={data} margin={{ top: 14, right: 12, bottom: 4, left: 4 }} barGap={2}>
+      <BarChart data={data} margin={direction === 'rtl' ? { top: 14, right: 4, bottom: 4, left: 12 } : { top: 14, right: 12, bottom: 4, left: 4 }} barGap={2}>
         <CartesianGrid vertical={false} />
         <XAxis
           reversed={direction === 'rtl'}

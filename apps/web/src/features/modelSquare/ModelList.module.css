@@ -113,7 +113,6 @@ button.copy:hover { background: color-mix(in srgb, var(--fg) 7%, transparent); c
 /* It gives way entirely before the name it explains gives up a letter. */
 .upstream { flex: 0 999 auto; min-width: 0; overflow: hidden; color: var(--muted); font-family: var(--font-mono); font-size: var(--text-caption); text-overflow: ellipsis; white-space: nowrap; }
 .upstream > :global(.omc-icon) { margin-inline-end: 8px; color: var(--meta); vertical-align: -1px; }
-.upstream { direction: ltr; unicode-bidi: isolate; }
 
 .figure { color: var(--fg-2); font-size: var(--text-body); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
 .requests { color: var(--fg); }

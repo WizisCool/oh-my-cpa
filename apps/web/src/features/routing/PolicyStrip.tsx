@@ -138,7 +138,7 @@ export const PolicyStrip: React.FC<PolicyStripProps> = ({
         aria-controls="routing-failover"
         onClick={() => setIsFailoverOpen((isOpen) => !isOpen)}
       >
-        {isFailoverOpen ? <DownOutlined /> : <RightOutlined />}
+        {isFailoverOpen ? <DownOutlined /> : <RightOutlined className="rtl-mirror" />}
         <span className="glyph-label">{t('orch.failover')}</span>
         <span className={`${styles['policy-hint']} glyph-label`}>
           {t('orch.failover_summary', { rounds: settings.request_retry })}

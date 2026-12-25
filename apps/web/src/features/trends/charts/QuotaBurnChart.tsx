@@ -308,10 +308,9 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
             const vh = viewBox?.height;
             if (vx === undefined || vy === undefined || vh === undefined) return null;
             const nowLabel = t('trends.quota.now_line');
-            const rawNowRatio = (nowMarker - cycleStart) / span;
-            const nowRatio = direction === 'rtl' ? 1 - rawNowRatio : rawNowRatio;
+            const nowRatio = (nowMarker - cycleStart) / span;
             const exhaustRatio = showExhaustMilestone && projectedExhaustAtMs !== undefined
-              ? (direction === 'rtl' ? 1 - (projectedExhaustAtMs - cycleStart) / span : (projectedExhaustAtMs - cycleStart) / span)
+              ? (projectedExhaustAtMs - cycleStart) / span
               : undefined;
             const { side, vertical } = computeNowLineLabelLayout({
               nowRatio,
@@ -322,7 +321,9 @@ const QuotaBurnPlot = React.memo<QuotaBurnPlotProps>(({
             });
             const textY = vertical === 'bottom' ? vy + vh - 8 : vy + 14;
             const stemY = textY - 3.5;
-            const isLeft = side === 'left';
+            // `computeNowLineLabelLayout` reasons in chronological order ('left' = measured side,
+            // 'right' = forecast side); mirror only the rendered side when the X axis is reversed.
+            const isLeft = direction === 'rtl' ? side === 'right' : side === 'left';
             return (
               <g pointerEvents="none">
                 <line

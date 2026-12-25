@@ -55,6 +55,7 @@
   transform-origin: left center;
   transition: transform var(--motion-slow) var(--ease-out);
 }
+.step:dir(rtl)::after { transform-origin: right center; }
 
 .step[data-state]::after { transform: scaleX(1); }
 .step[data-state='active']::after { animation: stage-breathe 1.4s var(--ease-standard) infinite; }

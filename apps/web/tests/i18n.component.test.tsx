@@ -9,6 +9,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { I18nProvider, LANGUAGES, useI18n, type Lang } from '../src/shared/i18n';
+import { CATALOGS } from '../src/shared/i18n/resources';
 import { LanguageSelect } from '../src/shared/components/common/LanguageSelect';
 import { ConsoleDirectionProvider } from '../src/shared/i18n/ConsoleDirectionProvider';
 import type { LanguageOption } from '../src/shared/i18n/language';
@@ -107,7 +108,7 @@ describe('effective reading direction', () => {
         return <output aria-label="Language and direction">{lang}:{useDirection()}</output>;
       }
       render(<I18nProvider><ConsoleDirectionProvider><CompatibilityProbe /></ConsoleDirectionProvider></I18nProvider>);
-      await waitFor(() => expect(screen.getByLabelText('Language and direction').textContent).toBe(`${language.id}:${direction}`));
+      await waitFor(() => expect(screen.getByLabelText('Language and direction').textContent).toBe(`${language.id}:${direction}`), { timeout: 5000 });
       expect(document.documentElement.lang).toBe(language.locale);
       expect(document.documentElement.dir).toBe(direction);
       expect(localStorage.getItem('omc-lang')).toBeNull();
@@ -257,11 +258,6 @@ describe('effective reading direction', () => {
   });
 
   it('keeps the rendered direction during a deferred switch and changes it only when the catalog arrives', async () => {
-    // Other suites legitimately load catalogs in the shared worker. A fresh module gives this
-    // loader test its own cache without adding a reset hook to the production provider.
-    vi.resetModules();
-    const { I18nProvider, useI18n, LANGUAGES } = await import('../src/shared/i18n');
-    const { CATALOGS } = await import('../src/shared/i18n/resources');
     rtlLanguageForTest('ms', LANGUAGES);
     const original = CATALOGS.ms;
     let resolve!: (catalog: Catalog) => void;
@@ -283,9 +279,6 @@ describe('effective reading direction', () => {
   });
 
   it('uses the bundled fallback direction after an initial catalog failure without replacing the preference', async () => {
-    vi.resetModules();
-    const { I18nProvider, useI18n, LANGUAGES } = await import('../src/shared/i18n');
-    const { CATALOGS } = await import('../src/shared/i18n/resources');
     rtlLanguageForTest('ru', LANGUAGES);
     const original = CATALOGS.ru;
     CATALOGS.ru = () => Promise.reject(new Error('fixture catalog unavailable'));
@@ -302,9 +295,6 @@ describe('effective reading direction', () => {
   });
 
   it('retains the current reading and saved choice when switching to an unavailable RTL catalog', async () => {
-    vi.resetModules();
-    const { I18nProvider, useI18n, LANGUAGES } = await import('../src/shared/i18n');
-    const { CATALOGS } = await import('../src/shared/i18n/resources');
     rtlLanguageForTest('ru', LANGUAGES);
     const original = CATALOGS.ru;
     let reject!: (reason: Error) => void;

@@ -75,10 +75,10 @@ export const MoversPanel: React.FC<MoversPanelProps> = ({ data, groupControl, is
           <span className={styles['mover-kept']} style={{ width: share(Math.min(current, baseline)) }} />
           <span className={styles['mover-moved']} data-trend={trend} style={{ width: share(Math.abs(delta)) }} />
         </span>
-        <b className={styles['mover-delta']} data-trend={trend}>
+        <b dir="ltr" className={styles['mover-delta']} data-trend={trend}>
           {`${delta > 0 ? '+' : delta < 0 ? '−' : ''}${format(Math.abs(delta))}`}
         </b>
-        <span className={styles['mover-relative']}>{relative}</span>
+        <span dir="auto" className={styles['mover-relative']}>{relative}</span>
         <ToolButton
           size="sm"
           variant="ghost"

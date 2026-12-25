@@ -434,8 +434,8 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-.request-header-group :is(dt, dd), .request-detail-id, .req-model-step strong,
-.req-settings-mono, .req-failure-evidence {
+.request-header-group :is(dt, dd), .req-model-step strong,
+.req-settings-mono {
   direction: ltr;
   unicode-bidi: isolate;
 }

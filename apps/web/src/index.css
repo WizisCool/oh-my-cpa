@@ -760,7 +760,7 @@
   }
   .omc-sheet-surface[data-side='left'][data-starting-style],
   .omc-sheet-surface[data-side='left'][data-ending-style] {
-    transform: translateX(-100%);
+    transform: translateX(calc(-100% - 16px));
   }
   .omc-sheet-surface[data-side='bottom'][data-starting-style],
   .omc-sheet-surface[data-side='bottom'][data-ending-style] {
@@ -877,7 +877,7 @@
     transform: translateX(calc(100% + 16px));
   }
   :root:not([data-reduced-motion='true']) .omc-sheet-surface[data-open][data-side='left'] {
-    transform: translateX(-100%);
+    transform: translateX(calc(-100% - 16px));
   }
   :root:not([data-reduced-motion='true']) .omc-sheet-surface[data-open][data-side='bottom'] {
     transform: translateY(100%);
@@ -1918,6 +1918,12 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
     linear-gradient(to right, transparent, #000) 100% 0 / var(--scroll-fade-end) 100% no-repeat no-clip;
   animation-timeline: scroll(self inline);
 }
+.scroll-fade-x:dir(rtl) {
+  mask:
+    linear-gradient(#000, #000) no-clip subtract,
+    linear-gradient(to left, #000, transparent) 100% 0 / var(--scroll-fade-start) 100% no-repeat no-clip,
+    linear-gradient(to left, transparent, #000) 0 0 / var(--scroll-fade-end) 100% no-repeat no-clip;
+}
 .scroll-fade-x::-webkit-scrollbar { display: none; }
 /* The same cue down a column that scrolls under an overlay thumb (`OverlayScrollArea`): its top
    edge fades once something has scrolled behind it and its bottom edge while more lies below.
@@ -1934,7 +1940,8 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
 @keyframes scroll-fade-start { to { --scroll-fade-start: var(--scroll-fade-size); } }
 @keyframes scroll-fade-end { from { --scroll-fade-end: var(--scroll-fade-size); } }
 @supports not (animation-timeline: scroll()) {
-  .scroll-fade-x { mask: none; scrollbar-width: thin !important; }
+  .scroll-fade-x,
+  .scroll-fade-x:dir(rtl) { mask: none; scrollbar-width: thin !important; }
   .scroll-fade-x::-webkit-scrollbar { display: block; }
   .scroll-fade-y { mask: none; }
 }
@@ -1979,7 +1986,7 @@ body.is-row-dragging, body.is-row-dragging * { cursor: grabbing !important; user
 pre { text-align: left; }
 
 /* The placeholder follows the interface; entered technical values keep their explicit LTR direction. */
-html[dir='rtl'] [dir='ltr'].rtl-placeholder:placeholder-shown {
+html[dir='rtl'] :is([dir='ltr'].rtl-placeholder, .rtl-placeholder [dir='ltr']):placeholder-shown {
   direction: rtl;
   text-align: right;
 }
@@ -1996,12 +2003,6 @@ html[dir='rtl'] [dir='ltr'].rtl-placeholder:placeholder-shown {
   .reorder-handle.is-edge:dir(rtl) { transform: none; }
 }
 .app-sider:dir(rtl), .mobile-nav-drawer:dir(rtl) [data-slot='sheet-body'] { padding-inline-start: env(safe-area-inset-right); }
-.scroll-fade-x:dir(rtl) {
-  mask:
-    linear-gradient(#000, #000) no-clip subtract,
-    linear-gradient(to left, #000, transparent) 100% 0 / var(--scroll-fade-start) 100% no-repeat no-clip,
-    linear-gradient(to left, transparent, #000) 0 0 / var(--scroll-fade-end) 100% no-repeat no-clip;
-}
 
 /* A scrollbar is a quiet wash of the ink on no track, so an inner list's bar reads as part of the
    panel rather than as a grey slab beside it. Engines that honour the standard properties use
@@ -2183,6 +2184,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .app-menu-group-title:not([data-panel-open]) .app-menu-group-chevron { rotate: -90deg; }
 @media (hover: hover) {
   .app-menu-group-title[data-panel-open] .app-menu-group-chevron { opacity: 0; translate: -4px 0; }
+  .app-menu-group-title[data-panel-open]:where(:dir(rtl)) .app-menu-group-chevron { translate: 4px 0; }
   .app-menu-group:hover .app-menu-group-chevron,
   button.app-menu-group-title:focus-visible .app-menu-group-chevron {
     opacity: 0.5;
@@ -3619,9 +3621,12 @@ label.setting-title,
 }
 
 .config-mono-input {
+  font-family: var(--font-mono);
+}
+:is(input, textarea).config-mono-input:not([dir='rtl']),
+.config-mono-input:not([dir='rtl']) :is(input, textarea):not([dir='rtl']) {
   direction: ltr;
   unicode-bidi: isolate;
-  font-family: var(--font-mono);
 }
 
 /* At the shell's narrow width the toolbar stacks: the title row above, the search and its tools

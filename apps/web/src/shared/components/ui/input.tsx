@@ -54,6 +54,7 @@ export function Input({
   onKeyDown,
   onPressEnter,
   'aria-invalid': ariaInvalid,
+  dir,
   ref,
   ...props
 }: InputProps) {
@@ -93,7 +94,7 @@ export function Input({
       <input
         ref={attachRef}
         type={type}
-        dir={monospace || ['password', 'url', 'email'].includes(type) ? 'ltr' : undefined}
+        dir={dir ?? (monospace || ['password', 'url', 'email'].includes(type) ? 'ltr' : undefined)}
         data-slot="input"
         data-status={status}
         disabled={disabled}
@@ -179,7 +180,7 @@ export function Input({
       <input
         ref={attachRef}
         type={type}
-        dir={monospace || ['password', 'url', 'email'].includes(type) ? 'ltr' : undefined}
+        dir={dir ?? (monospace || ['password', 'url', 'email'].includes(type) ? 'ltr' : undefined)}
         disabled={disabled}
         readOnly={readOnly}
         value={value}

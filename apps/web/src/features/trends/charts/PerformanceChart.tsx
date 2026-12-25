@@ -129,9 +129,9 @@ const PerformanceChartView: React.FC<PerformanceChartProps> = ({
           onClearFocus?.();
         }}
       >
-        <ScatterChart margin={{ top: 14, right: 12, bottom: 4, left: 4 }}>
+        <ScatterChart margin={direction === 'rtl' ? { top: 14, right: 4, bottom: 4, left: 12 } : { top: 14, right: 12, bottom: 4, left: 4 }}>
           <CartesianGrid />
-          <XAxis dataKey="ttft_ms" type="number" name="TTFT" tickLine={false} axisLine={false} tickMargin={6} tickFormatter={(value: number) => formatLatency(value)} />
+          <XAxis reversed={direction === 'rtl'} dataKey="ttft_ms" type="number" name="TTFT" tickLine={false} axisLine={false} tickMargin={6} tickFormatter={(value: number) => formatLatency(value)} />
           <YAxis orientation={direction === 'rtl' ? 'right' : 'left'} dataKey="latency_ms" type="number" width={56} tickLine={false} axisLine={false} tickFormatter={(value: number) => formatLatency(value)} />
           <ZAxis range={[18, 18]} />
           <ChartTooltip
@@ -199,7 +199,7 @@ const PerformanceChartView: React.FC<PerformanceChartProps> = ({
         onClearFocus?.();
       }}
     >
-      <ComposedChart data={lineData} margin={{ top: 14, right: 12, bottom: 4, left: 4 }}>
+      <ComposedChart data={lineData} margin={direction === 'rtl' ? { top: 14, right: 4, bottom: 4, left: 12 } : { top: 14, right: 12, bottom: 4, left: 4 }}>
         <CartesianGrid vertical={false} />
         <XAxis reversed={direction === 'rtl'} dataKey="bucketIndex" scale="band" tickLine={false} axisLine={false} tickMargin={6} minTickGap={24} tickFormatter={tick} />
         <YAxis

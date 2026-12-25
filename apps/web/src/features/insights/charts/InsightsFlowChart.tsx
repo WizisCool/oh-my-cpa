@@ -178,7 +178,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
   const [width, setWidth] = React.useState(680);
   const [hoverTip, setHoverTip] = React.useState<{
     anchor: SVGElement;
-    name: string;
+    name: React.ReactNode;
     color?: string;
     value: number;
   } | null>(null);
@@ -202,7 +202,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
 
   const showTip = React.useCallback((tip: {
     anchor: SVGElement;
-    name: string;
+    name: React.ReactNode;
     color?: string;
     value: number;
   }) => {
@@ -302,7 +302,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                   if (e.pointerType === 'touch') return;
                   showTip({
                     anchor: e.currentTarget,
-                    name: `${ribbon.source.label} → ${ribbon.target.label}`,
+                    name: <><bdi>{ribbon.source.label}</bdi>{direction === 'rtl' ? ' ← ' : ' → '}<bdi>{ribbon.target.label}</bdi></>,
                     color: ribbon.source.color,
                     value: ribbon.value,
                   });
@@ -319,7 +319,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                       ? null
                       : {
                           anchor: el,
-                          name: `${ribbon.source.label} → ${ribbon.target.label}`,
+                          name: <><bdi>{ribbon.source.label}</bdi>{direction === 'rtl' ? ' ← ' : ' → '}<bdi>{ribbon.target.label}</bdi></>,
                           color: ribbon.source.color,
                           value: ribbon.value,
                         },
@@ -333,9 +333,17 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
           {layoutNodes.map((item, index) => {
             const dimmed = Boolean(isDimmed?.(item.node));
             const clickable = !item.node.folded && Boolean(onSelect);
-            const displayLabel = item.label.length > 20 ? `${item.label.slice(0, 19)}…` : item.label;
             const previousX = Math.max(0, ...layoutNodes.filter((other) => other.x < item.x).map((other) => other.x + NODE_WIDTH + 8));
             const labelEnd = item.x - 8;
+            const maxChars = direction === 'rtl'
+              ? Math.min(20, Math.max(4, Math.floor(Math.max(0, labelEnd - previousX) / 6.5)))
+              : 20;
+            const displayLabel = item.label.length > maxChars ? `${item.label.slice(0, maxChars - 1)}…` : item.label;
+            const isRtlLabel = /[\u0590-\u08FF]/.test(displayLabel);
+            const textDirection = isRtlLabel ? 'rtl' : 'ltr';
+            const textAnchor = direction === 'rtl'
+              ? (isRtlLabel ? 'start' : 'end')
+              : (isRtlLabel ? 'end' : 'start');
             return (
               <g
                 key={item.node.id}
@@ -374,8 +382,8 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                   x={direction === 'rtl' ? labelEnd : item.x + NODE_WIDTH + 8}
                   y={item.y + item.h / 2}
                   dominantBaseline="central"
-                  direction="ltr"
-                  textAnchor={direction === 'rtl' ? 'end' : 'start'}
+                  direction={textDirection}
+                  textAnchor={textAnchor}
                   clipPath={direction === 'rtl' ? `url(#${clipPrefix}-${index})` : undefined}
                   fill="var(--fg)"
                   fillOpacity={dimmed ? 0.45 : 1}

@@ -505,11 +505,11 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
               )}
               <span className={cn('inline-flex items-baseline gap-1.5', row.isText ? 'min-w-0 shrink' : 'shrink-0', hasNames && 'ms-auto')}>
                 <span
-                  dir={row.isMono || !row.isText ? 'ltr' : undefined}
+                  dir={row.isMono ? 'ltr' : !row.isText ? 'auto' : undefined}
                   className={cn(
                     isReceded ? 'text-muted-foreground' : 'text-foreground',
                     row.isMono
-                      ? 'font-mono text-end [overflow-wrap:anywhere]'
+                      ? cn('font-mono [overflow-wrap:anywhere]', direction === 'rtl' ? 'text-left' : 'text-right')
                       : row.isText
                         ? 'font-medium text-end [overflow-wrap:anywhere]'
                         : 'tabular-nums whitespace-nowrap',
@@ -519,7 +519,7 @@ function TooltipReadout({ heading, rows = [], notes, footer, activeKey, pick, cl
                   {row.value}
                 </span>
                 {hasMeta && (row.share !== undefined || row.note !== undefined) && (
-                  <span className="min-w-[4ch] text-end tabular-nums text-fg-2 whitespace-nowrap">
+                  <span dir="auto" className="min-w-[4ch] text-end tabular-nums text-fg-2 whitespace-nowrap">
                     {row.share ?? row.note}
                   </span>
                 )}
@@ -750,6 +750,8 @@ function DelegatedTooltipLayer() {
 
     const resolveSide = (element: HTMLElement): TooltipPrimitive.Positioner.Props['side'] => {
       const raw = element.dataset.tipSide;
+      if (raw === 'inline-end') return document.documentElement.dir === 'rtl' ? 'left' : 'right';
+      if (raw === 'inline-start') return document.documentElement.dir === 'rtl' ? 'right' : 'left';
       if (raw === 'bottom' || raw === 'left' || raw === 'right' || raw === 'top') return raw;
       return 'top';
     };

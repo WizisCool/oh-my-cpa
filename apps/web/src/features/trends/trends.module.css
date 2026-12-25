@@ -36,7 +36,8 @@
   gap: 6px;
   max-width: 320px;
   height: 26px;
-  padding: 0 4px 0 8px;
+  padding-block: 0;
+  padding-inline: 8px 4px;
   border: 0;
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-edge);
@@ -637,6 +638,7 @@
 .stability-event-summary:hover { background: var(--hover); }
 .stability-event-summary:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
 .stability-event-chevron { flex: none; color: var(--muted); font-size: 12px; /* glyph */ rotate: -90deg; }
+.stability-event-chevron:dir(rtl) { rotate: 90deg; }
 .stability-event-item[open] > .stability-event-summary .stability-event-chevron { rotate: 0deg; }
 :global(:root:not([data-reduced-motion='true'])) .stability-event-chevron { transition: rotate var(--motion-fast) var(--ease-standard); }
 .stability-event-time { color: var(--fg-2); font-variant-numeric: tabular-nums; white-space: nowrap; }

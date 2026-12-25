@@ -89,16 +89,19 @@ load failure renders the bundled fallback without replacing the reader's saved c
 and directional keyboard navigation. Keep new overlays under this provider.
 
 Use logical spacing, alignment, borders and insets for reading-order layout. Keep physical
-coordinates for SVG/canvas drawings, pointer geometry, selection-thumb offsets and chronological
-chart axes. Sheets accept `start`/`end`; panel resize handles resolve these logical edges before
-passing physical coordinates to the drag engine. Mirror only semantic navigation glyphs with
-`rtl-mirror`, never brands or status marks.
+coordinates for SVG/canvas drawings, pointer geometry and selection-thumb offsets; charts that
+mirror their horizontal axes in RTL (sparklines, stacked columns, Trends time-series charts and
+Traffic Flow Sankey) adapt axis orientation, coordinates and keyboard navigation while preserving
+the underlying chronological data order, whereas the 2D/3D token heatmap stage stays LTR. Sheets
+accept `start`/`end`; panel resize handles resolve these logical edges before passing physical
+coordinates to the drag engine. Mirror only opted-in directional icons and horizontal fill bars
+with `rtl-mirror`, never brands or status marks.
 
 Keep exact technical values LTR and isolated on the value element (`<bdi dir="ltr">`,
 `<code>`, `.terminal-mono`, or `font-mono`), not on the surrounding translated row.
 Code, Monaco, secret/URL fields and machine tokens retain their original values: never insert
 Unicode directional controls into data to repair presentation. Free-form conversation prose uses
-`dir="auto"`; numerical formatting and chart time ordering are independent of layout direction.
+`dir="auto"`; numerical formatting is independent of layout direction.
 
 The i18n component tests temporarily override a registered language's direction and restore it
 after each test. This exercises the real registry, document synchronization, direction provider,

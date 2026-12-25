@@ -256,7 +256,7 @@ export const SetupPanel = React.memo(function SetupPanel({
           aria-controls="playground-advanced"
           onClick={() => setIsAdvancedOpen(value => !value)}
         >
-          <RightOutlined className={styles['advanced-caret']} aria-hidden="true" />
+          <RightOutlined className={`rtl-mirror ${styles['advanced-caret']}`} aria-hidden="true" />
           <span className="glyph-label">{t('pg.advanced')}</span>
         </button>
         <Fold isOpen={isAdvancedOpen} id="playground-advanced" className={styles['advanced-body']}>

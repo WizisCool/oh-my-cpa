@@ -1,4 +1,4 @@
-import { Segmented } from '@/shared/components/ui/segmented';
+import { Segmented } from '../../../shared/components/ui/segmented';
 import { SettingRow } from '../../../shared/components/common/SettingRow';
 import { useIsNarrowViewport } from '../../../shared/hooks/useIsNarrowViewport';
 import { useI18n } from '../../../shared/i18n';

@@ -763,13 +763,13 @@ export const DashboardPage: React.FC = () => {
             </div>
             <div className="tile-caption">
               {costCaption.kind === 'per_request' ? (
-                <span>{t('dash.cost_per_request')} <b>{formatCurrency(costCaption.perRequestUsd, currency)}</b></span>
+                <span>{t('dash.cost_per_request')} <bdi dir="ltr"><b>{formatCurrency(costCaption.perRequestUsd, currency)}</b></bdi></span>
               ) : costCaption.kind === 'partial' ? (
                 <>
                   <Tooltip title={t('dash.cost_partial_note')}>
                     <span className="tile-caption-note is-partial" tabIndex={0}>
                       {!costCaption.showUnpricedLink && costCaption.pricedRequests !== null ? (
-                        <>{t('dash.cost_priced_label')} <b>{formatCount(costCaption.pricedRequests)}/{formatCount(costCaption.totalRequests)}</b></>
+                        <>{t('dash.cost_priced_label')} <bdi dir="ltr"><b>{formatCount(costCaption.pricedRequests)}/{formatCount(costCaption.totalRequests)}</b></bdi></>
                       ) : (
                         t('dash.cost_partial_short')
                       )}

@@ -376,7 +376,7 @@ export const PricingPage: React.FC = () => {
           <Toolbar
             end={(
               <>
-                <bdi dir="ltr" className={styles.unit}>{t('pricing.unit')}</bdi>
+                <bdi dir="auto" className={styles.unit}>{t('pricing.unit')}</bdi>
                 <Select
                   className={styles['channel-filter']}
                   value={channelFilter}

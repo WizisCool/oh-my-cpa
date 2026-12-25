@@ -215,6 +215,9 @@
     opacity: 0;
     translate: 8px 0;
   }
+  :root:not([data-reduced-motion='true']) .time-range-popover .time-range-custom:dir(rtl) {
+    translate: -8px 0;
+  }
 }
 
 /* ── the two ends, as picked ── */

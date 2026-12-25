@@ -295,7 +295,10 @@ export function NumberInput<T extends number | string = number>({
             stepBy(-1);
           }
         }}
-        className="rtl-placeholder flex-1 min-w-0 w-full h-full border-0 bg-transparent p-0 tabular-nums text-inherit placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed"
+        className={cn(
+          style?.direction !== 'ltr' && !/^[+-]?\d+(?:[.,]\d+)?$/.test((props.placeholder ?? '').trim()) && 'rtl-placeholder',
+          'flex-1 min-w-0 w-full h-full border-0 bg-transparent p-0 tabular-nums text-inherit placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed',
+        )}
       />
       {(suffix !== undefined && suffix !== null) && (
         <span data-slot="number-input-suffix" className="inline-flex items-center shrink-0 text-muted-foreground text-caption font-sans select-none">

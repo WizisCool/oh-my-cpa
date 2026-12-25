@@ -214,16 +214,18 @@ describe('AppDrawer', () => {
   beforeEach(() => { window.localStorage.setItem('omc-lang', 'en'); });
 
   it('resizes a trailing RTL drawer from its physical right edge and preserves other saved widths', async () => {
-    const omc = installOmcApi({ preferences: { omc_drawer_widths: { price: 700, audit: 680 } } });
+    window.localStorage.setItem('omc:pref:omc_drawer_widths', JSON.stringify({ price: 700, audit: 680 }));
+    const omc = installOmcApi();
     renderWithOmc(<DirectionProvider direction="rtl"><AppDrawer open widthKey="price" title="Edit price">body</AppDrawer></DirectionProvider>);
     const edge = await screen.findByRole('separator', { name: 'Resize panel' });
     const popup = screen.getByRole('dialog', { name: 'Edit price' });
     expect(popup.getAttribute('data-side')).toBe('left');
     // jsdom measures no width, so Home first establishes the physical resize engine's upper bound.
     fireEvent.keyDown(edge, { key: 'Home' });
-    await waitFor(() => expect(omc.preferenceWrites()).toContainEqual({ key: 'omc_drawer_widths', value: { price: 776, audit: 680 } }));
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem('omc:pref:omc_drawer_widths')!)).toEqual({ price: 776, audit: 680 }));
     fireEvent.keyDown(edge, { key: 'ArrowLeft' });
-    await waitFor(() => expect(omc.preferenceWrites().at(-1)).toEqual({ key: 'omc_drawer_widths', value: { price: 752, audit: 680 } }));
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem('omc:pref:omc_drawer_widths')!)).toEqual({ price: 752, audit: 680 }));
+    expect(omc.preferenceWrites()).toHaveLength(0);
   });
 
   it('names its close control and lays the footer out as two slots', () => {

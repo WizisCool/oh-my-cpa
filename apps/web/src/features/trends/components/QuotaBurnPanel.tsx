@@ -323,12 +323,12 @@ export const QuotaBurnPanel: React.FC<QuotaBurnPanelProps> = ({
           {isExhausted ? (
             <div className={styles['quota-figure']}>
               <dt>{t('trends.quota.fact.exhausted')}</dt>
-              <dd data-tone="danger">{instant(window.exhausted_at_ms!)}</dd>
+              <dd data-tone="danger"><bdi dir="ltr">{instant(window.exhausted_at_ms!)}</bdi></dd>
             </div>
           ) : projectedExhaustAt !== undefined ? (
             <div className={styles['quota-figure']}>
               <dt>{t('trends.quota.fact.exhaust')}</dt>
-              <dd data-tone="warn">{instant(projectedExhaustAt)}</dd>
+              <dd data-tone="warn"><bdi dir="ltr">{instant(projectedExhaustAt)}</bdi></dd>
             </div>
           ) : window.projected_end_percent !== undefined ? (
             <div className={styles['quota-figure']}>
@@ -345,7 +345,7 @@ export const QuotaBurnPanel: React.FC<QuotaBurnPanelProps> = ({
           {window.burn_rate_per_hour !== undefined && (
             <div className={styles['quota-figure']}>
               <dt>{t('trends.quota.fact.burn')}</dt>
-              <dd><bdi dir="ltr">{t('trends.quota.fact.burn_value', { rate: formatPercent(window.burn_rate_per_hour, 2) })}</bdi></dd>
+              <dd><bdi dir="auto">{t('trends.quota.fact.burn_value', { rate: formatPercent(window.burn_rate_per_hour, 2) })}</bdi></dd>
             </div>
           )}
         </dl>

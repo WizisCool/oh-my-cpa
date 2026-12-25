@@ -124,10 +124,10 @@ describe('desktop sidebar preference', () => {
     const edge = await screen.findByRole('separator', { name: 'Resize sidebar' });
     fireEvent.keyDown(edge, { key: 'Home' });
     await waitFor(() => expect(window.localStorage.getItem('omc:pref:omc_sidebar_width')).toBe('320'));
-    fireEvent.keyDown(edge, { key: 'ArrowLeft' });
-    await waitFor(() => expect(window.localStorage.getItem('omc:pref:omc_sidebar_width')).toBe('320'));
     fireEvent.keyDown(edge, { key: 'ArrowRight' });
     await waitFor(() => expect(window.localStorage.getItem('omc:pref:omc_sidebar_width')).toBe('296'));
+    fireEvent.keyDown(edge, { key: 'ArrowLeft' });
+    await waitFor(() => expect(window.localStorage.getItem('omc:pref:omc_sidebar_width')).toBe('320'));
     expect(api.preferenceWrites().filter(({ key }) => key === 'omc_sidebar_width')).toHaveLength(0);
   });
 

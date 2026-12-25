@@ -189,7 +189,7 @@ const ProductBlock: React.FC<ProductBlockProps> = ({
           <span className={`${styles['version-figure']} glyph-label`}>{running}</span>
           {isTransition && (
             <>
-              <ArrowRightOutlined className={styles['version-arrow']} />
+              <ArrowRightOutlined className={`rtl-mirror ${styles['version-arrow']}`} />
               <span className={`${styles['version-figure']} ${styles['version-target']} glyph-label`} data-testid="sys-latest-release">{latest}</span>
             </>
           )}

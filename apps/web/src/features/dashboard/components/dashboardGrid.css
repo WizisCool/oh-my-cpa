@@ -172,7 +172,7 @@
 .dash-skeleton-heatmap-months {
   display: flex;
   justify-content: space-between;
-  padding-left: 28px;
+  padding-inline-start: 28px;
 }
 .dash-skeleton-heatmap-matrix {
   display: flex;

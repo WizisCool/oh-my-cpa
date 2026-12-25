@@ -45,7 +45,8 @@
   gap: 6px;
   max-width: 320px;
   height: 26px;
-  padding: 0 4px 0 8px;
+  padding-block: 0;
+  padding-inline: 8px 4px;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -446,7 +447,7 @@
 }
 .key-row { cursor: pointer; }
 .key-name:hover .value-name { text-decoration: underline; text-underline-offset: 3px; }
-.key-mask { padding-inline-start: 23px; color: var(--muted); font-size: var(--text-caption); font-family: var(--font-mono); unicode-bidi: isolate; }
+.key-mask { padding-inline-start: 23px; color: var(--muted); font-size: var(--text-caption); font-family: var(--font-mono); direction: ltr; unicode-bidi: isolate; }
 .sparkline { display: block; overflow: visible; }
 .sparkline line { stroke: var(--border); stroke-width: 1; }
 .sparkline-area { fill: var(--fg-2); opacity: .12; }
@@ -464,7 +465,7 @@
 .matrix { border-collapse: separate; border-spacing: 2px; font-size: var(--text-caption); font-variant-numeric: tabular-nums; }
 .matrix th { position: sticky; z-index: 1; background: var(--bg); color: var(--fg-2); font-weight: 500; text-align: start; white-space: nowrap; }
 .matrix thead th { inset-block-start: 0; padding: 4px 6px 6px; vertical-align: bottom; }
-.matrix tbody th { inset-inline-start: 0; max-width: 200px; padding: 0 10px 0 0; overflow: hidden; text-overflow: ellipsis; }
+.matrix tbody th { inset-inline-start: 0; max-width: 200px; padding-block: 0; padding-inline: 0 10px; overflow: hidden; text-overflow: ellipsis; }
 .matrix-corner { inset-inline-start: 0; z-index: 2 !important; color: var(--muted) !important; font-size: var(--text-caption); }
 .matrix-column-label { display: inline-block; max-width: 120px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .matrix td { padding: 0; }

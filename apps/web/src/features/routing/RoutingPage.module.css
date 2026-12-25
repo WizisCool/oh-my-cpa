@@ -73,19 +73,22 @@
 }
 .link-label { position: relative; color: var(--muted); font-size: var(--text-caption); }
 .link-active::after {
-  content: ''; position: absolute; inset: 3px 0 3px 36px;
+  content: ''; position: absolute; inset-block: 3px; inset-inline: 36px 0;
   border: 1px dashed var(--border); border-radius: var(--radius-md);
   transform-origin: left center;
   transition: border-color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
   animation: link-open var(--motion-base) var(--ease-standard) both;
 }
+.link-active:dir(rtl)::after { transform-origin: right center; }
 /* The places for a new tier open as the card is lifted: the strip unrolls from the route's line and
    its label follows a beat behind, both inside the link's own height. */
 .link-active .link-label { animation: link-label-in var(--motion-base) var(--ease-standard) 40ms both; }
+.link-active:dir(rtl) .link-label { animation-name: link-label-in-rtl; }
 .link-over::after { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .link-over .link-label { color: var(--accent); transition: color var(--motion-fast) var(--ease-standard); }
 @keyframes link-open { from { opacity: 0; transform: scaleX(0.92); } }
 @keyframes link-label-in { from { opacity: 0; transform: translateX(-6px); } }
+@keyframes link-label-in-rtl { from { opacity: 0; transform: translateX(6px); } }
 
 /* The row a tier folds in: Motion owns its height and opacity (`useFold`), and it has no padding or
    border for that fold to measure, so the band it holds keeps its whole box until the row closes. */
@@ -110,7 +113,7 @@
 .tier-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .tier-role { column-gap: 8px; color: var(--muted); font-size: var(--text-caption); }
 .tier-primary .tier-role { color: var(--accent); }
-.tier-cards { display: flex; flex-wrap: wrap; min-width: 0; margin: 0 -8px -8px 0; padding: 0; list-style: none; }
+.tier-cards { display: flex; flex-wrap: wrap; min-width: 0; margin-block: 0 -8px; margin-inline: 0 -8px; padding: 0; list-style: none; }
 /* A tier whose only card is in hand elsewhere keeps a card's height, so the route does not close up
    under the pointer. */
 .tier-cards-vacant { min-height: 52px; }
@@ -118,7 +121,7 @@
 /* ── Cards ──────────────────────────────────────────────────────────────── */
 .card {
   interpolate-size: allow-keywords;
-  min-width: 0; inline-size: auto; block-size: auto; max-width: 360px; margin: 0 8px 8px 0; border-radius: var(--radius-lg); outline: none;
+  min-width: 0; inline-size: auto; block-size: auto; max-width: 360px; margin-block: 0 8px; margin-inline: 0 8px; border-radius: var(--radius-lg); outline: none;
   transition: opacity var(--motion-base) var(--ease-standard),
               transform var(--motion-base) var(--ease-standard),
               inline-size var(--motion-base) var(--ease-standard),

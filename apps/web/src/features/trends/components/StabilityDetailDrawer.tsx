@@ -134,7 +134,7 @@ const StabilityEventBody: React.FC<{ event: UsageEvent; isDemo: boolean }> = ({ 
           <span className={styles['stability-event-meta-label']}>{t('events.served_model')}</span>
           <span className={styles['pair-models']}>
             <span className={`${styles['pair-model']} glyph-label is-clipped`}>{event.model}</span>
-            <ArrowRightOutlined className={styles['pair-arrow']} aria-hidden="true" />
+            <ArrowRightOutlined className={`rtl-mirror ${styles['pair-arrow']}`} aria-hidden="true" />
             <span className={`${styles['pair-model']} ${styles['pair-served']} glyph-label is-clipped`}>{event.response_model}</span>
           </span>
         </div>

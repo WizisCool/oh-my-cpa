@@ -986,7 +986,7 @@ export function ApiConnectionEditorDrawer({
                           }
                           placeholder="X-Custom-Header"
                           dir='ltr'
-                          className={`rtl-placeholder ${styles['header-input']}`}
+                          className={styles['header-input']}
                         />
                         <Input
                           value={h.value}

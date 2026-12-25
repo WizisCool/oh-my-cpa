@@ -105,6 +105,7 @@ function ConfigFieldControlContent({
           {...invalid}
           id={id}
           aria-describedby={describedBy}
+          dir={field.dir ?? undefined}
           className="config-mono-input"
           allowClear
           disabled={isDisabled}

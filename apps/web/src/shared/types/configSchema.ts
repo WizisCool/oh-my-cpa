@@ -727,6 +727,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'string_list',
     placeholder: '127.0.0.1, 192.0.2.0/24',
     keywords: ['proxy', 'trusted', 'forwarded', 'cidr', 'x-forwarded-for'],
+    dir: 'ltr',
   },
   {
     id: 'maxRequestBodyBytes',
@@ -1018,6 +1019,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'string_list',
     placeholderKey: 'cfg.string_list_placeholder',
     keywords: ['affinity', 'session', 'rebind', 'never', 'models', 'pin'],
+    dir: 'ltr',
   },
   {
     id: 'videoResultAuthCacheTTL',
@@ -1754,6 +1756,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     type: 'string_list',
     placeholderKey: 'cfg.string_list_placeholder',
     keywords: ['claude', 'native', 'entrypoint', 'entrypoints', 'header', 'client'],
+    dir: 'ltr',
   },
   // Operator overrides added in CPA v8.0.30. They exist only under the
   // canonical path, so they declare no historical spelling.
@@ -1764,6 +1767,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     yamlPath: ['upstream', 'claude', 'header-defaults', 'anthropic-beta-strip'],
     type: 'string_list',
     keywords: ['claude', 'anthropic-beta', 'beta', 'strip', 'header'],
+    dir: 'ltr',
   },
   {
     id: 'claudeHeaderAnthropicBetaAppend',
@@ -1772,6 +1776,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     yamlPath: ['upstream', 'claude', 'header-defaults', 'anthropic-beta-append'],
     type: 'string_list',
     keywords: ['claude', 'anthropic-beta', 'beta', 'append', 'header'],
+    dir: 'ltr',
   },
   {
     id: 'claudeHeaderInjectDiagnostics',

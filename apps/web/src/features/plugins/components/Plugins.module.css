@@ -517,9 +517,15 @@
 :global(:root:not([data-reduced-motion='true'])) .more-card:hover .more-mark:first-child:not(:only-child) {
   transform: translateX(-6px) rotate(-12deg);
 }
+:global(:root:not([data-reduced-motion='true'])) .more-card:dir(rtl):hover .more-mark:first-child:not(:only-child) {
+  transform: translateX(6px) rotate(12deg);
+}
 
 :global(:root:not([data-reduced-motion='true'])) .more-card:hover .more-mark:last-child:not(:only-child) {
   transform: translateX(6px) rotate(12deg);
+}
+:global(:root:not([data-reduced-motion='true'])) .more-card:dir(rtl):hover .more-mark:last-child:not(:only-child) {
+  transform: translateX(-6px) rotate(-12deg);
 }
 
 :global(:root:not([data-reduced-motion='true'])) .more-card:hover .more-mark:nth-child(2):not(:last-child),

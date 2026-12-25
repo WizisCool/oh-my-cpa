@@ -74,6 +74,7 @@
 .grip-y { right: 16px; bottom: -10px; left: 16px; height: 12px; cursor: ns-resize; }
 .grip-y::after { top: 5px; left: 50%; width: 28px; height: 3px; transform: translateX(-50%); }
 .grip-xy { inset-inline-end: -10px; bottom: -10px; width: 18px; height: 18px; cursor: nwse-resize; }
+.grip-xy:dir(rtl) { cursor: nesw-resize; }
 .grip-xy::after {
   inset: 3px;
   border-radius: 0;
@@ -111,6 +112,7 @@
 :global(body.is-resizing-x) * { cursor: ew-resize !important; }
 :global(body.is-resizing-y) * { cursor: ns-resize !important; }
 :global(body.is-resizing-xy) * { cursor: nwse-resize !important; }
+:global(:root[dir='rtl'] body.is-resizing-xy) * { cursor: nesw-resize !important; }
 
 /* What follows the pointer: the widget itself on the floating surface, at its own size, so the
    operator sees what is being moved rather than its name standing in for it. */

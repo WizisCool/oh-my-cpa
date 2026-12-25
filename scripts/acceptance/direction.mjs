@@ -3,7 +3,7 @@ import path from 'node:path';
 import { guardBrowserContext } from './browser-guard.mjs';
 
 /** Exercise browser-owned direction through the shipped settings UI and embedded console. */
-export async function runDirectionAcceptance({ browser, appURL, storageState, check, artifactDirectory, allowedOrigins, registerLogoRoutes }) {
+export async function runDirectionAcceptance({ browser, appURL, storageState, check, artifactDirectory, allowedOrigins, registerLogoRoutes, smokeOnly = false }) {
   const routes = [
     ['/dashboard', '.dashboard-page .tile-head'],
     ['/api-connections', '.api-connections-page'],
@@ -17,12 +17,18 @@ export async function runDirectionAcceptance({ browser, appURL, storageState, ch
     ['/agent', '[data-testid="agent-page"]'],
     ['/playground', '[data-testid="playground-empty"]'],
   ];
-  for (const [mode, viewport] of [
-    ['light', { width: 1440, height: 900 }],
-    ['dark', { width: 1440, height: 900 }],
-    ['light', { width: 390, height: 844 }],
-    ['dark', { width: 390, height: 844 }],
-  ]) {
+  const matrix = smokeOnly
+    ? [
+        ['light', { width: 1440, height: 900 }],
+        ['dark', { width: 390, height: 844 }],
+      ]
+    : [
+        ['light', { width: 1440, height: 900 }],
+        ['dark', { width: 1440, height: 900 }],
+        ['light', { width: 390, height: 844 }],
+        ['dark', { width: 390, height: 844 }],
+      ];
+  for (const [mode, viewport] of matrix) {
     const context = await browser.newContext({ viewport, storageState, serviceWorkers: 'block', colorScheme: mode });
     try {
       const network = await guardBrowserContext(context, allowedOrigins);
@@ -108,7 +114,7 @@ export async function runDirectionAcceptance({ browser, appURL, storageState, ch
       await context.clearCookies();
       // AuthGate probes the preference bootstrap while checking the deliberately expired session.
       // Admit only that exact, bounded authentication refusal, not failures on signed-in routes.
-      network.expect({ kind: 'console', url: new RegExp(`^${appURL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/api/v1/preferences$`), message: /^Failed to load resource: the server responded with a status of 401 \(Unauthorized\)$/, count: 1 });
+      network.expect({ kind: 'console', url: new RegExp(`^${appURL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/api/v1/preferences(?:\\?exclude=[^#]+)?$`), message: /^Failed to load resource: the server responded with a status of 401 \(Unauthorized\)$/, count: 1 });
       await page.goto(`${appURL}/dashboard`, { waitUntil: 'domcontentloaded' });
       await page.locator('input[type="password"]').waitFor({ state: 'visible' });
       check(`sign-in resolves RTL before authentication (${mode}, ${viewport.width})`, await page.locator('html[lang="en"][dir="rtl"]').count() === 1);

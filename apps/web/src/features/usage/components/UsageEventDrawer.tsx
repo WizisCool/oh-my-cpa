@@ -347,7 +347,7 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
             <div className="request-detail-heading">
               <div className="request-detail-model-row">
                 <ModelMark model={displayModel} fallbackModel={event.model} size={22} className="req-model-mark" />
-                <h2>{displayModel || t('events.not_captured')}</h2>
+                <h2>{displayModel ? <bdi dir="ltr">{displayModel}</bdi> : t('events.not_captured')}</h2>
                 {isFastTierEvent(event) && (
                   <Tooltip title={t(fastTierHintKey(event), { tier: event.resolved_service_tier ?? '' })}>
                     <span
@@ -379,10 +379,14 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
               </StatusLabel>
             </div>
             <div className="request-detail-id">
-              <time dateTime={new Date(event.timestamp_ms).toISOString()}>
-                {dayjs(event.timestamp_ms).format('YYYY-MM-DD HH:mm:ss.SSS')}
-              </time>
-              <span className="request-detail-id-text">{event.request_id || t('events.no_request_id')}</span>
+              <bdi dir="ltr">
+                <time dateTime={new Date(event.timestamp_ms).toISOString()}>
+                  {dayjs(event.timestamp_ms).format('YYYY-MM-DD HH:mm:ss.SSS')}
+                </time>
+              </bdi>
+              <span className="request-detail-id-text">
+                {event.request_id ? <bdi dir="ltr">{event.request_id}</bdi> : t('events.no_request_id')}
+              </span>
               {event.request_id && <CopyButton text={event.request_id} label={t('events.copy_id')} />}
             </div>
             <dl className="request-detail-metrics">

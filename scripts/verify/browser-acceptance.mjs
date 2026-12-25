@@ -587,7 +587,7 @@ try {
   await runDirectionAcceptance({
     browser, appURL, storageState: await context.storageState(), check,
     artifactDirectory: path.join(root, 'tmp/browser-direction'),
-    allowedOrigins, registerLogoRoutes,
+    allowedOrigins, registerLogoRoutes, smokeOnly,
   });
 
   // Controlled optional-chunk fault injection (Three.js / WebGL software render in headless Chromium)

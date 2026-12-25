@@ -247,10 +247,11 @@ export const SignInStage: React.FC<SignInStageProps> = ({ state, failures, isKey
     };
   }, [isReduced, intro, form, energy, alarm, open, shake, press, pointerForce, stir]);
 
-  // Direction moves the column without resizing it; measure after the document's dir is updated.
+  // Direction moves the column without resizing it; I18nProvider has already updated
+  // document.documentElement.dir in its layout effect, so measure synchronously before the lang
+  // effect dispatches its language-switch ripple.
   React.useEffect(() => {
-    const frame = requestAnimationFrame(() => measureRef.current());
-    return () => cancelAnimationFrame(frame);
+    measureRef.current();
   }, [direction]);
 
   // The field appears and the mark gathers out of its cloud at once; a check loosens it again.
