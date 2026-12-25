@@ -1036,8 +1036,10 @@ describe('credential list row', () => {
 describe('OAuth selection bar', () => {
   it('spins only the batch action it started, and only until that action settles', async () => {
     let settleRefresh = () => {};
+    let settleAffinity = () => {};
     const onRefresh = vi.fn(() => new Promise<void>((resolve) => { settleRefresh = resolve; }));
-    const bar = (isMutating: boolean) => (
+    const onReleaseSessionAffinity = vi.fn(() => new Promise<void>((resolve) => { settleAffinity = resolve; }));
+    const bar = (isMutating: boolean, canReleaseSessionAffinity = true) => (
       <BatchActionBar
         selectedCount={2}
         selectablePageCount={4}
@@ -1053,6 +1055,8 @@ describe('OAuth selection bar', () => {
         onDisable={vi.fn()}
         onRefresh={onRefresh}
         canRefresh
+        onReleaseSessionAffinity={onReleaseSessionAffinity}
+        canReleaseSessionAffinity={canReleaseSessionAffinity}
         onDelete={vi.fn()}
       />
     );
@@ -1065,9 +1069,19 @@ describe('OAuth selection bar', () => {
 
     await act(async () => { settleRefresh(); });
     view.rerender(bar(false));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Release session affinity' }));
+    view.rerender(bar(true));
+    expect(busyLabels()).toEqual(['Release session affinity']);
+
+    await act(async () => { settleAffinity(); });
+    view.rerender(bar(false));
     // The workspace's busy flag is shared with uploads and row actions; a later one spins nothing here.
     view.rerender(bar(true));
     expect(busyLabels()).toEqual([]);
+
+    view.rerender(bar(false, false));
+    expect((screen.getByRole('button', { name: 'Release session affinity' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('offers the page scope as a release once the whole page is chosen', () => {
@@ -1088,6 +1102,8 @@ describe('OAuth selection bar', () => {
         onDisable={vi.fn()}
         onRefresh={vi.fn()}
         canRefresh
+        onReleaseSessionAffinity={vi.fn()}
+        canReleaseSessionAffinity
         onDelete={vi.fn()}
       />
     );
@@ -1099,6 +1115,144 @@ describe('OAuth selection bar', () => {
     view.rerender(bar(4));
     fireEvent.click(screen.getByRole('button', { name: 'Deselect page' }));
     expect(onSelectPage).toHaveBeenLastCalledWith(false);
+  });
+
+  it('releases session affinity only for selected credentials, totals bindings, and preserves status and config', async () => {
+    const files = [
+      file('cred-a.json', { auth_index: 'idx-a', display_name: 'Seat A' }),
+      file('cred-b.json', { auth_index: 'idx-b', display_name: 'Seat B' }),
+      file('cred-c.json', { auth_index: 'idx-c', display_name: 'Seat C', disabled: true }),
+    ];
+    const api = installOmcApi({ authFiles: files.map((entry) => ({ file: entry, fields: {} })) });
+    api.on('GET', '/management/quota', () => ({ quotas: [] }));
+    api.on('DELETE', '/management/routing/session-affinity', (request) => {
+      const authIndex = request.query.get('auth_index');
+      return {
+        status: 'ok',
+        auth_index: authIndex,
+        removed: authIndex === 'idx-a' ? 2 : 3,
+        cache_removed: 1,
+        lcp_removed: 0,
+        active: true,
+      };
+    });
+    const router = createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] });
+    const view = renderWithOmc(<RouterProvider router={router} />);
+    try {
+      await screen.findByText('Seat A');
+      fireEvent.click(screen.getByTestId('oauth-select-mode'));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select cred-a.json' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select cred-c.json' }));
+
+      const selectionRegion = screen.getByRole('region', { name: '2 selected' });
+      fireEvent.click(within(selectionRegion).getByRole('button', { name: 'Release session affinity' }));
+
+      expect(await screen.findByText('Released 5 session-affinity bindings')).toBeTruthy();
+      await waitFor(() => expect(screen.queryByRole('region', { name: /selected/i })).toBeNull());
+
+      const deletes = api.requests.filter((request) => request.method === 'DELETE' && request.path === '/management/routing/session-affinity');
+      expect(deletes.map((request) => [request.query.get('auth_index'), request.query.get('name')])).toEqual([
+        ['idx-a', 'cred-a.json'],
+        ['idx-c', 'cred-c.json'],
+      ]);
+      // Neither credential enabled/disabled states nor global routing config were mutated.
+      expect(api.requests.filter((request) => request.method === 'PATCH' || request.method === 'PUT')).toEqual([]);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('lists failed credentials on partial and total batch affinity release failures and keeps only failed ones selected', async () => {
+    const files = [
+      file('cred-a.json', { auth_index: 'idx-a', display_name: 'Seat A' }),
+      file('cred-b.json', { auth_index: 'idx-b', email: 'bob@example.com' }),
+      file('cred-c.json', { auth_index: 'idx-c', display_name: 'Seat C' }),
+    ];
+    let failAll = false;
+    const api = installOmcApi({ authFiles: files.map((entry) => ({ file: entry, fields: {} })) });
+    api.on('GET', '/management/quota', () => ({ quotas: [] }));
+    api.on('DELETE', '/management/routing/session-affinity', (request) => {
+      const authIndex = request.query.get('auth_index');
+      if (failAll || authIndex === 'idx-b') {
+        return json({ error: 'credential not found', code: 'credential_not_found' }, 404);
+      }
+      return {
+        status: 'ok',
+        auth_index: authIndex,
+        removed: 2,
+        cache_removed: 1,
+        lcp_removed: 0,
+        active: true,
+      };
+    });
+    const router = createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] });
+    const view = renderWithOmc(<RouterProvider router={router} />);
+    try {
+      await screen.findByText('Seat A');
+      fireEvent.click(screen.getByTestId('oauth-select-mode'));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select cred-a.json' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select cred-b.json' }));
+
+      fireEvent.click(within(screen.getByRole('region', { name: '2 selected' })).getByRole('button', { name: 'Release session affinity' }));
+
+      const partialTitle = await screen.findByText('Released 2 session-affinity bindings; 1 credential failed');
+      const partialToast = partialTitle.closest('[data-slot="toast"]') as HTMLElement;
+      expect(partialToast.classList.contains('omc-toast-warning')).toBe(true);
+      expect(partialToast.textContent).toContain('b•••@example.com');
+      expect(partialToast.textContent).not.toContain('bob@example.com');
+      // Seat A succeeded and was deselected; Seat B remains selected for immediate retry.
+      expect(screen.getByRole('region', { name: '1 selected' })).toBeTruthy();
+
+      // Now simulate a total failure across Seat B and Seat C.
+      failAll = true;
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select cred-c.json' }));
+      fireEvent.click(within(screen.getByRole('region', { name: '2 selected' })).getByRole('button', { name: 'Release session affinity' }));
+
+      const failedTitle = await screen.findByText('Failed to release session affinity for 2 credentials');
+      const failedToast = failedTitle.closest('[data-slot="toast"]') as HTMLElement;
+      expect(failedToast.classList.contains('omc-toast-error')).toBe(true);
+      expect(failedToast.textContent).toContain('b•••@example.com');
+      expect(failedToast.textContent).toContain('Seat C');
+      expect(screen.getByRole('region', { name: '2 selected' })).toBeTruthy();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('short-circuits batch affinity release on unsupported CPA and reports inactive state cleanly', async () => {
+    const files = [
+      file('cred-a.json', { auth_index: 'idx-a', display_name: 'Seat A' }),
+      file('cred-b.json', { auth_index: 'idx-b', display_name: 'Seat B' }),
+    ];
+    let mode: 'unsupported' | 'inactive' = 'unsupported';
+    const api = installOmcApi({ authFiles: files.map((entry) => ({ file: entry, fields: {} })) });
+    api.on('GET', '/management/quota', () => ({ quotas: [] }));
+    api.on('DELETE', '/management/routing/session-affinity', () => {
+      if (mode === 'unsupported') {
+        return json({ error: 'unsupported', code: 'session_affinity_release_unsupported' }, 501);
+      }
+      return { status: 'ok', removed: 0, cache_removed: 0, lcp_removed: 0, active: false };
+    });
+    const router = createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] });
+    const view = renderWithOmc(<RouterProvider router={router} />);
+    try {
+      await screen.findByText('Seat A');
+      fireEvent.click(screen.getByTestId('oauth-select-mode'));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select cred-a.json' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select cred-b.json' }));
+
+      fireEvent.click(within(screen.getByRole('region', { name: '2 selected' })).getByRole('button', { name: 'Release session affinity' }));
+      expect(await screen.findByText('This CPA version does not support releasing session-affinity bindings')).toBeTruthy();
+      expect(api.requests.filter((request) => request.method === 'DELETE')).toHaveLength(1);
+      expect(screen.getByRole('region', { name: '2 selected' })).toBeTruthy();
+
+      mode = 'inactive';
+      fireEvent.click(within(screen.getByRole('region', { name: '2 selected' })).getByRole('button', { name: 'Release session affinity' }));
+      expect(await screen.findByText('Session affinity is currently inactive on CPA')).toBeTruthy();
+      await waitFor(() => expect(screen.queryByRole('region', { name: /selected/i })).toBeNull());
+    } finally {
+      view.unmount();
+    }
   });
 });
 

@@ -199,6 +199,8 @@ export default {
   'af.batch_refresh': 'Refresh',
   'af.batch_refresh_success': 'Refreshed {n} credentials',
   'af.batch_refresh_partial': 'Refreshed {ok} credentials; {failed} failed',
+  'af.batch_release_affinity_partial': '{n, plural, one {Released # session-affinity binding} other {Released # session-affinity bindings}}; {failed, plural, one {# credential failed} other {# credentials failed}}',
+  'af.batch_release_affinity_failed': '{failed, plural, one {Failed to release session affinity for # credential} other {Failed to release session affinity for # credentials}}',
   'af.refresh': 'Refresh now',
   'af.refresh_desc': 'Renews this credential\'s tokens with the upstream now instead of waiting for the scheduled refresh',
   'af.refresh_success': 'Credential refreshed',

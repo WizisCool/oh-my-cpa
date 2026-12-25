@@ -196,6 +196,8 @@ export default {
   'af.batch_refresh': '刷新',
   'af.batch_refresh_success': '已刷新 {n} 个凭据',
   'af.batch_refresh_partial': '已刷新 {ok} 个凭据，{failed} 个失败',
+  'af.batch_release_affinity_partial': '已释放 {n} 条会话亲和性绑定，{failed} 个凭据失败',
+  'af.batch_release_affinity_failed': '未能释放 {failed} 个凭据的会话亲和性',
   'af.refresh': '立即刷新',
   'af.refresh_desc': '立即向上游续期该凭据的令牌，不等待定时刷新',
   'af.refresh_success': '凭据已刷新',

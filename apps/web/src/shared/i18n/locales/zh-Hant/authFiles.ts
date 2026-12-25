@@ -199,6 +199,8 @@ export default {
   "af.batch_refresh": "重新整理",
   "af.batch_refresh_success": "已重新整理 {n} 個憑證",
   "af.batch_refresh_partial": "已重新整理 {ok} 個憑證，{failed} 個失敗",
+  "af.batch_release_affinity_partial": "已釋放 {n} 條會話親和性綁定，{failed} 個憑證失敗",
+  "af.batch_release_affinity_failed": "未能釋放 {failed} 個憑證的會話親和性",
   "af.refresh": "立即重新整理",
   "af.refresh_desc": "立即向上游續期該憑證的權杖，不等待定時重新整理",
   "af.refresh_success": "憑證已重新整理",

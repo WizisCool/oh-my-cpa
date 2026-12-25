@@ -8,6 +8,10 @@ import { OAUTH_PROVIDER_PATTERN } from '../../shared/types/pluginOAuthProviders'
 import type { OAuthProviderChoice } from './oauthProviderLogic';
 import type { QuotaItem } from '../../shared/types/quota';
 import { evaluateQuotaWindows, quotaExhaustedPoolsOf } from '../../shared/types/quotaPolicy';
+import type {
+  SessionAffinityReleaseResponse,
+  SessionAffinityReleaseSelector,
+} from '../../shared/types/routing';
 import {
   DEFAULT_OAUTH_WORKSPACE_LAYOUT,
   OAUTH_MANAGEMENT_VIEW_PREFERENCE,
@@ -718,4 +722,97 @@ export function maskedCredentialLabel(record: OAuthWorkspaceRecord): string {
   if (!identity.isAccountPrimary) return identity.primary;
   const formatted = formatCredentialAccount(identity.primary, record.file, record.displayProvider);
   return formatted !== ACCOUNT_MASK ? formatted : maskAccountIn(record.file.name, identity.primary);
+}
+
+/**
+ * Resolves the CPA session-affinity release selector for one workspace credential,
+ * preferring a unique `auth_index` (paired with a unique filename when present) and
+ * falling back to a unique filename when `auth_index` is missing or ambiguous.
+ */
+export function sessionAffinitySelectorOf(
+  record: OAuthWorkspaceRecord,
+): SessionAffinityReleaseSelector | undefined {
+  if (!record.canReleaseSessionAffinity) return undefined;
+  if (record.authIndex && record.hasUniqueAuthIndex) {
+    return {
+      auth_index: record.authIndex,
+      ...(record.hasUniqueFileName && record.fileName ? { name: record.fileName } : {}),
+    };
+  }
+  return record.fileName ? { name: record.fileName } : undefined;
+}
+
+export function sessionAffinityReservationKeyOf(record: OAuthWorkspaceRecord): string {
+  return record.authIndex && record.hasUniqueAuthIndex
+    ? `affinity:${record.authIndex}`
+    : `affinity:file:${record.fileName}`;
+}
+
+export interface BatchSessionAffinityFailure {
+  key: string;
+  name: string;
+  error: unknown;
+}
+
+export interface BatchSessionAffinityOutcome {
+  removed: number;
+  active: boolean;
+  succeededKeys: string[];
+  failures: BatchSessionAffinityFailure[];
+  unsupported: boolean;
+}
+
+/**
+ * Releases CPA sticky session-affinity bindings sequentially across selected credentials.
+ *
+ * Kept sequential because `DELETE /api/v1/management/routing/session-affinity` acquires
+ * the server's single global write permit (5s admission timeout); concurrent browser calls
+ * risk `write_busy` failures without improving upstream throughput.
+ */
+export async function executeBatchReleaseSessionAffinity(
+  records: readonly OAuthWorkspaceRecord[],
+  releaseFn: (selector: SessionAffinityReleaseSelector) => Promise<SessionAffinityReleaseResponse>,
+  isUnsupportedError: (error: unknown) => boolean,
+): Promise<BatchSessionAffinityOutcome> {
+  let removed = 0;
+  let active = false;
+  const succeededKeys: string[] = [];
+  const failures: BatchSessionAffinityFailure[] = [];
+  let unsupported = false;
+
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index]!;
+    const selector = sessionAffinitySelectorOf(record);
+    if (!selector) continue;
+    try {
+      const result = await releaseFn(selector);
+      removed += result.removed;
+      if (result.active) active = true;
+      succeededKeys.push(record.key);
+    } catch (error) {
+      if (isUnsupportedError(error)) {
+        if (succeededKeys.length === 0 && failures.length === 0) {
+          unsupported = true;
+        } else {
+          for (let remaining = index; remaining < records.length; remaining += 1) {
+            const target = records[remaining]!;
+            if (!sessionAffinitySelectorOf(target)) continue;
+            failures.push({
+              key: target.key,
+              name: maskedCredentialLabel(target),
+              error,
+            });
+          }
+        }
+        break;
+      }
+      failures.push({
+        key: record.key,
+        name: maskedCredentialLabel(record),
+        error,
+      });
+    }
+  }
+
+  return { removed, active, succeededKeys, failures, unsupported };
 }
