@@ -471,10 +471,11 @@ const usageEventInsertPrefix = `
 			cache_read_tokens, cache_creation_tokens, total_tokens, created_at_ms, cost_nanos, price_version_id, pricing_status,
 			stream, channel_version_id, price_tier, response_model, model_substituted,
 			fail_status_code, fail_body, fail_code, response_headers, access_provider, is_native_key,
-			billed_service_tier, billed_service_tier_source, token_accounting, structured_usage
+			billed_service_tier, billed_service_tier_source, token_accounting, structured_usage,
+			upstream_endpoint, upstream_origin, upstream_transport
 		) VALUES `
 
-const usageEventColumnCount = 55
+const usageEventColumnCount = 58
 
 var usageEventPlaceholders = "(" + strings.TrimSuffix(strings.Repeat("?, ", usageEventColumnCount), ", ") + ")"
 
@@ -509,6 +510,7 @@ func appendUsageEventValues(dst []any, event usage.Event, locked lockedPrice, cr
 		locked.channelVersion, locked.tier, event.ResponseModel, boolInt(event.ModelSubstituted),
 		event.FailStatusCode, event.FailBody, event.FailCode, event.ResponseHeaders, event.AccessProvider, boolInt(event.IsNativeKey),
 		locked.serviceTier, locked.serviceTierSource, accountingVal, structuredVal,
+		event.UpstreamEndpoint, event.UpstreamOrigin, event.UpstreamTransport,
 	)
 }
 
@@ -721,6 +723,9 @@ func (r *Repository) sanitizeUsageEvent(event usage.Event) usage.Event {
 	if event.ResponseHeaders != "" {
 		event.ResponseHeaders = usage.EncodeResponseHeaders(usage.DecodeResponseHeaders(event.ResponseHeaders))
 	}
+	event.UpstreamEndpoint = usage.NormalizeUpstreamEndpoint(event.UpstreamEndpoint)
+	event.UpstreamOrigin = usage.NormalizeUpstreamOrigin(event.UpstreamOrigin)
+	event.UpstreamTransport = usage.NormalizeUpstreamTransport(event.UpstreamTransport)
 	event.ExecutorType = persistedText(event.ExecutorType, 128)
 	event.Source = r.persistedFingerprint("usage-source", event.Source)
 	event.APIGroupKey, event.APIGroupLabel = r.persistedAPIGroup(event.APIGroupKey, event.APIGroupLabel, event.Provider, event.Endpoint)

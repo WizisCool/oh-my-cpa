@@ -53,7 +53,12 @@ import {
   fastTierHintKey,
   requestTransport,
 } from '../../src/shared/types/usageEventMetrics.ts';
-import { requestFailureCause, tokenComposition } from '../../src/shared/types/requestDetailSummary.ts';
+import {
+  observedUpstreamTarget,
+  requestFailureCause,
+  tokenComposition,
+  upstreamTransportLabelKey,
+} from '../../src/shared/types/requestDetailSummary.ts';
 import {
   eventProviderIdentity,
   eventCredentialIdentity,
@@ -1172,6 +1177,35 @@ test('usage event view preferences, grouping, filter draft, and cache scales', (
   assert.equal(requestFailureCause(undefined, 'future_classification'), 'unknown');
   assert.equal(requestFailureCause(undefined, ''), 'unknown');
   assert.equal(requestFailureCause(401, ''), 'auth');
+
+  // Observed upstream target preserves present hops, keeps absent/legacy records null,
+  // and ignores unallowlisted transports without substituting a configured base URL.
+  assert.equal(observedUpstreamTarget(undefined), null);
+  assert.equal(observedUpstreamTarget({}), null);
+  assert.equal(observedUpstreamTarget({ upstream_origin: '   ', upstream_endpoint: '', upstream_transport: 'grpc' as never }), null);
+  assert.deepEqual(
+    observedUpstreamTarget({
+      upstream_origin: 'https://api.anthropic.com',
+      upstream_endpoint: 'POST /v1/messages',
+      upstream_transport: 'http',
+    }),
+    { origin: 'https://api.anthropic.com', endpoint: 'POST /v1/messages', transport: 'http' },
+  );
+  assert.deepEqual(
+    observedUpstreamTarget({
+      upstream_origin: 'wss://chatgpt.com',
+      upstream_endpoint: '/backend-api/codex/responses',
+      upstream_transport: 'websocket',
+    }),
+    { origin: 'wss://chatgpt.com', endpoint: '/backend-api/codex/responses', transport: 'websocket' },
+  );
+  assert.deepEqual(
+    observedUpstreamTarget({ upstream_origin: ' https://relay.example.com:8443 ', upstream_transport: 'websocket_relay' }),
+    { origin: 'https://relay.example.com:8443', endpoint: undefined, transport: 'websocket_relay' },
+  );
+  assert.equal(upstreamTransportLabelKey('http'), 'events.upstream_transport_http');
+  assert.equal(upstreamTransportLabelKey('websocket'), 'events.upstream_transport_websocket');
+  assert.equal(upstreamTransportLabelKey('websocket_relay'), 'events.upstream_transport_websocket_relay');
 
   // The badge paints a continuous scale, so the numeric rate must keep its
   // fraction while the printed reading stays rounded to one decimal.

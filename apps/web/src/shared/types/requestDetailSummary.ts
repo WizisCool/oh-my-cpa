@@ -1,5 +1,5 @@
 import type { MessageKey } from '../i18n/catalog';
-import type { UsageEvent } from './usageEvents';
+import { isUpstreamTransport, type UpstreamTransport, type UsageEvent, type UsageEventDetail } from './usageEvents';
 import { outputTotalWithReasoning } from './tpsCalculation';
 
 /**
@@ -35,6 +35,35 @@ export function requestFailureCause(status: number | null | undefined, code?: st
   if (status >= 500) return 'upstream';
   if (status >= 400) return 'bad_request';
   return 'unknown';
+}
+
+export interface ObservedUpstreamTarget {
+  origin?: string;
+  endpoint?: string;
+  transport?: UpstreamTransport;
+}
+
+/**
+ * Extracts CPA's observed upstream hop evidence when present. Returns null when
+ * no target field was recorded (older CPA build or rejected target); callers
+ * must keep absence unknown and never substitute a configured provider base URL.
+ */
+export function observedUpstreamTarget(
+  event?: Pick<UsageEventDetail['event'], 'upstream_origin' | 'upstream_endpoint' | 'upstream_transport'> | null,
+): ObservedUpstreamTarget | null {
+  const origin = event?.upstream_origin?.trim() || undefined;
+  const endpoint = event?.upstream_endpoint?.trim() || undefined;
+  const transport = isUpstreamTransport(event?.upstream_transport) ? event.upstream_transport : undefined;
+  if (!origin && !endpoint && !transport) return null;
+  return { origin, endpoint, transport };
+}
+
+export function upstreamTransportLabelKey(transport: UpstreamTransport): MessageKey {
+  switch (transport) {
+    case 'http': return 'events.upstream_transport_http';
+    case 'websocket': return 'events.upstream_transport_websocket';
+    case 'websocket_relay': return 'events.upstream_transport_websocket_relay';
+  }
 }
 
 export type TokenSegmentKey = 'cache_read' | 'input' | 'reasoning' | 'output';

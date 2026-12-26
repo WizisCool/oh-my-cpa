@@ -499,6 +499,12 @@ type UsageEventDetailDTO struct {
 	XForwardedFor   string                          `json:"x_forwarded_for"`
 	FailCode        string                          `json:"fail_code,omitempty"`
 	StructuredUsage *structuredUsageDetailsResponse `json:"structured_usage,omitempty"`
+	// UpstreamEndpoint, UpstreamOrigin and UpstreamTransport hold CPA's last
+	// observed safe upstream hop for this attempt. Absent means no safe target
+	// was observed (older CPA or rejected target), never the configured base URL.
+	UpstreamEndpoint  string `json:"upstream_endpoint,omitempty"`
+	UpstreamOrigin    string `json:"upstream_origin,omitempty"`
+	UpstreamTransport string `json:"upstream_transport,omitempty" enums:"http,websocket,websocket_relay"`
 }
 
 // UsageEventDetailResponseDTO wraps a single usage event detail, correlated errors, and cost breakdown.
@@ -847,6 +853,15 @@ func projectUsageEventDetail(row repository.UsageEventRow, item usageEventRespon
 	}
 	if details := projectStructuredUsage(row.StructuredUsage); details != nil {
 		detail["structured_usage"] = details
+	}
+	if endpoint := usage.NormalizeUpstreamEndpoint(row.UpstreamEndpoint); endpoint != "" {
+		detail["upstream_endpoint"] = endpoint
+	}
+	if origin := usage.NormalizeUpstreamOrigin(row.UpstreamOrigin); origin != "" {
+		detail["upstream_origin"] = origin
+	}
+	if transport := usage.NormalizeUpstreamTransport(row.UpstreamTransport); transport != "" {
+		detail["upstream_transport"] = transport
 	}
 	if item.AccountID != "" {
 		detail["account_id"] = item.AccountID

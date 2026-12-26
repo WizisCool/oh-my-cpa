@@ -1051,4 +1051,98 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
     fireEvent.click(within(dialog).getByRole('tab', { name: 'Raw fields' }));
     expect(within(dialog).queryByText('Account ID')).toBeNull();
   });
+
+  it('shows observed upstream targets beside route facts and keeps legacy records unknown without substituting base URLs', async () => {
+    const withTarget = {
+      id: 901,
+      event_key: 'evt-upstream-901',
+      request_id: 'req-upstream-901',
+      timestamp_ms: 1_800_000_000_000,
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-5',
+      endpoint: 'POST /v1/chat/completions',
+      upstream_origin: 'https://relay.example.com:8443',
+      upstream_endpoint: 'POST /v1/messages',
+      upstream_transport: 'websocket_relay' as const,
+      failed: false,
+      generate: true,
+      latency_ms: 600,
+      has_request_log: false,
+      tokens: { input: 50, output: 20, reasoning: 0, cached: 0, cache_read: 0, cache_creation: 0, total: 70 },
+    };
+    const legacyRecord: UsageEvent = {
+      id: 902,
+      event_key: 'evt-upstream-legacy',
+      request_id: 'req-upstream-legacy',
+      timestamp_ms: 1_800_000_001_000,
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-5',
+      endpoint: 'POST /v1/chat/completions',
+      failed: false,
+      generate: true,
+      latency_ms: 500,
+      has_request_log: false,
+      tokens: { input: 30, output: 10, reasoning: 0, cached: 0, cache_read: 0, cache_creation: 0, total: 40 },
+    };
+    const configuredProviders = [
+      { id: 'anthropic', type: 'claude', name: 'Anthropic', base_url: 'https://configured-intent.example.invalid' },
+    ];
+    installOmcApi({ preferences: { omc_models_view: 'model', omc_request_model_icons: false } });
+    const client = createTestQueryClient();
+    client.setDefaultOptions({ queries: { retry: false, gcTime: Infinity, staleTime: Infinity } });
+    client.setQueryData(['usage-event', 901], { event: withTarget, related_errors: [] });
+    client.setQueryData(['usage-event', 902], { event: legacyRecord, related_errors: [] });
+
+    const PagedDrawer = () => {
+      const [eventId, setEventId] = React.useState(901);
+      return (
+        <UsageEventDrawer
+          eventId={eventId}
+          events={[withTarget, legacyRecord]}
+          onSelectEvent={setEventId}
+          credentials={new Map()}
+          configuredProviders={configuredProviders}
+          onClose={() => undefined}
+        />
+      );
+    };
+    renderWithOmc(<TokenDisplayProvider><PagedDrawer /></TokenDisplayProvider>, { client });
+
+    // Present target appears in the Overview Route card with mono identifiers and localized transport.
+    const overviewTarget = await screen.findByTestId('detail-upstream-target');
+    const originEl = within(overviewTarget).getByText('https://relay.example.com:8443');
+    const endpointEl = within(overviewTarget).getByText('POST /v1/messages');
+    expect(originEl.className).toContain('terminal-mono');
+    expect(originEl.getAttribute('dir')).toBe('ltr');
+    expect(endpointEl.className).toContain('terminal-mono');
+    expect(endpointEl.getAttribute('dir')).toBe('ltr');
+    expect(within(overviewTarget).getByText('WebSocket relay')).toBeTruthy();
+
+    // Raw fields tab also lists all three upstream fields with mono identifiers.
+    fireEvent.click(screen.getByRole('tab', { name: 'Raw fields' }));
+    const rawPanel = await screen.findByRole('tabpanel', { name: 'Raw fields' });
+    const rawOrigin = within(rawPanel).getByText('https://relay.example.com:8443');
+    const rawEndpoint = within(rawPanel).getByText('POST /v1/messages');
+    expect(rawOrigin.className).toContain('terminal-mono');
+    expect(rawOrigin.getAttribute('dir')).toBe('ltr');
+    expect(rawEndpoint.className).toContain('terminal-mono');
+    expect(rawEndpoint.getAttribute('dir')).toBe('ltr');
+    expect(within(rawPanel).getByText('WebSocket relay')).toBeTruthy();
+
+    // Legacy / absent record keeps Raw fields honest ("Not captured"), omits Overview target,
+    // and never substitutes the provider's configured base URL.
+    fireEvent.click(screen.getByTestId('drawer-next'));
+    await waitFor(() => expect(screen.getByText('req-upstream-legacy')).toBeTruthy());
+    const rawOriginRow = within(rawPanel).getByText('Upstream origin').parentElement!;
+    expect(within(rawOriginRow).getByText('Not captured')).toBeTruthy();
+    const rawEndpointRow = within(rawPanel).getByText('Upstream endpoint').parentElement!;
+    expect(within(rawEndpointRow).getByText('Not captured')).toBeTruthy();
+    const rawTransportRow = within(rawPanel).getByText('Upstream transport').parentElement!;
+    expect(within(rawTransportRow).getByText('Not captured')).toBeTruthy();
+    expect(screen.queryByText(/configured-intent\.example\.invalid/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    expect(screen.queryByTestId('detail-upstream-target')).toBeNull();
+    expect(screen.queryByText(/configured-intent\.example\.invalid/)).toBeNull();
+  });
 });

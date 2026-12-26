@@ -343,7 +343,7 @@ func TestRequestDetailsExposeStructuredEvidenceOnlyOnSingleReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	event, err := usage.DecodeEvent(`{"request_id":"structured-agent","failed":true,"fail":{"status_code":400,"code":"request_scoped","body":"Use the Images API; api_key=sk-fixture-private"},"tokens":{"input_tokens":3,"total_tokens":3,"audio_input_tokens":0},"tool_usage_details":{"web_search_calls":0},"iterations":[{"output_tokens":0}],"cost_details":{"cost":0,"is_byok":false},"image_details":{"size":"1024x1024"}}`, "default", now)
+	event, err := usage.DecodeEvent(`{"request_id":"structured-agent","failed":true,"fail":{"status_code":400,"code":"request_scoped","body":"Use the Images API; api_key=sk-fixture-private"},"upstream_endpoint":"POST /v1/responses","upstream_origin":"https://relay.example.com:8443","upstream_transport":"websocket_relay","tokens":{"input_tokens":3,"total_tokens":3,"audio_input_tokens":0},"tool_usage_details":{"web_search_calls":0},"iterations":[{"output_tokens":0}],"cost_details":{"cost":0,"is_byok":false},"image_details":{"size":"1024x1024"}}`, "default", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,6 +357,9 @@ func TestRequestDetailsExposeStructuredEvidenceOnlyOnSingleReads(t *testing.T) {
 		copy := event
 		copy.EventKey, copy.RequestID, copy.FailCode = name, name, code
 		copy.Failed = name != "success"
+		if name == "absent" {
+			copy.UpstreamEndpoint, copy.UpstreamOrigin, copy.UpstreamTransport = "", "", ""
+		}
 		events = append(events, copy)
 	}
 	if _, err := store.Repo.InsertUsageEvents(context.Background(), events); err != nil {
@@ -388,9 +391,22 @@ func TestRequestDetailsExposeStructuredEvidenceOnlyOnSingleReads(t *testing.T) {
 			if detail.FailCode != wantCode || detail.FailStatusCode != wantStatus || strings.Contains(string(result.Data), "fail_body") || strings.Contains(string(result.Data), "sk-fixture-private") {
 				t.Fatalf("%s failure evidence for %s: %s", adapter, row.RequestID, result.Data)
 			}
+			if row.RequestID == "absent" {
+				if detail.UpstreamEndpoint != "" || detail.UpstreamOrigin != "" || detail.UpstreamTransport != "" ||
+					strings.Contains(string(result.Data), "upstream_endpoint") ||
+					strings.Contains(string(result.Data), "upstream_origin") ||
+					strings.Contains(string(result.Data), "upstream_transport") {
+					t.Fatalf("%s absent record invented upstream target: %s", adapter, result.Data)
+				}
+			} else if detail.UpstreamEndpoint != "POST /v1/responses" ||
+				detail.UpstreamOrigin != "https://relay.example.com:8443" ||
+				detail.UpstreamTransport != usage.UpstreamTransportWebsocketRelay {
+				t.Fatalf("%s upstream target for %s: %+v", adapter, row.RequestID, detail)
+			}
 		}
 		result, err := executor.Invoke(context.Background(), principal, "requests_inspect", json.RawMessage(`{"mode":"list"}`), "")
-		if err != nil || result.Status != "success" || strings.Contains(string(result.Data), "structured_usage") || strings.Contains(string(result.Data), "fail_code") || strings.Contains(string(result.Data), "fail_body") || strings.Contains(string(result.Data), "fail_status_code") {
+		if err != nil || result.Status != "success" || strings.Contains(string(result.Data), "structured_usage") || strings.Contains(string(result.Data), "fail_code") || strings.Contains(string(result.Data), "fail_body") || strings.Contains(string(result.Data), "fail_status_code") ||
+			strings.Contains(string(result.Data), "upstream_endpoint") || strings.Contains(string(result.Data), "upstream_origin") || strings.Contains(string(result.Data), "upstream_transport") {
 			t.Fatalf("%s list expanded detail: %+v %v", adapter, result, err)
 		}
 	}

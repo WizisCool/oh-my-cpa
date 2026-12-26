@@ -150,9 +150,21 @@ export interface UsageEventResponseHeader {
 
 export type RequestFailureCode = 'request_scoped' | 'stream_truncated' | 'force_cooldown';
 
+/** Allowlisted upstream hop transport published by CPA v8.1.38+. */
+export type UpstreamTransport = 'http' | 'websocket' | 'websocket_relay';
+
+export function isUpstreamTransport(value: unknown): value is UpstreamTransport {
+  return value === 'http' || value === 'websocket' || value === 'websocket_relay';
+}
+
 export interface UsageEventDetail {
   event: UsageEvent & {
     endpoint?: string;
+    /** Last safe upstream hop CPA observed for this attempt; absent means no safe
+     *  target was observed (older CPA or rejected target), never the configured base URL. */
+    upstream_endpoint?: string;
+    upstream_origin?: string;
+    upstream_transport?: UpstreamTransport;
     /** CPA's explicit request-level classification; absent means unknown. */
     fail_code?: RequestFailureCode;
     /** The upstream's own error body for a failed request; single-record view only. */

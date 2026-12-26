@@ -910,4 +910,107 @@ test('request sheet, JSON export, and record log handle file-backed API-key plug
     }).requests[0].account_id,
     undefined,
   );
+
+  // Single-record diagnostic log preserves observed upstream target when present and omits it when absent.
+  const observedUpstreamDoc = buildRequestRecordLog({
+    detail: {
+      event: {
+        ...apiKeyWithAccount,
+        upstream_origin: 'https://relay.example.com:8443',
+        upstream_endpoint: 'POST /v1/responses',
+        upstream_transport: 'websocket_relay',
+      },
+    },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.equal(observedUpstreamDoc.routing.upstream_origin, 'https://relay.example.com:8443');
+  assert.equal(observedUpstreamDoc.routing.upstream_endpoint, 'POST /v1/responses');
+  assert.equal(observedUpstreamDoc.routing.upstream_transport, 'websocket_relay');
+  const observedUpstreamText = formatRequestRecordLog(observedUpstreamDoc, (key) => enCatalog[key]);
+  assert.ok(observedUpstreamText.includes('Upstream origin: https://relay.example.com:8443'));
+  assert.ok(observedUpstreamText.includes('Upstream endpoint: POST /v1/responses'));
+  assert.ok(observedUpstreamText.includes('Upstream transport: WebSocket relay'));
+
+  // Any email or credential identity embedded in an upstream path/origin (literal or
+  // percent-encoded) stays masked in both JSON and text record exports.
+  for (const endpoint of [
+    'POST /accounts/alice@example.com/v1/responses',
+    'POST /accounts/alice%40example.com/v1/responses',
+    'POST /accounts/%61lice%40example.com/v1/responses',
+  ]) {
+    const identityUpstreamDoc = buildRequestRecordLog({
+      detail: {
+        event: {
+          ...apiKeyWithAccount,
+          upstream_origin: 'https://relay.example.com',
+          upstream_endpoint: endpoint,
+          upstream_transport: 'http',
+        },
+      },
+      tpsMode: 'exclude_ttft',
+      exportedAt: new Date(0),
+      credentials: indexCredentialFiles([]),
+    });
+    assert.equal(identityUpstreamDoc.routing.upstream_origin, 'https://relay.example.com');
+    assert.equal(identityUpstreamDoc.routing.upstream_endpoint, 'POST /accounts/al•••e@example.com/v1/responses');
+    const serializedJson = JSON.stringify(identityUpstreamDoc);
+    assert.ok(!serializedJson.includes('alice@example.com') && !serializedJson.includes('alice%40example.com') && !serializedJson.includes('%61lice%40example.com'));
+    const serializedText = formatRequestRecordLog(identityUpstreamDoc, (key) => enCatalog[key]);
+    assert.ok(!serializedText.includes('alice@example.com') && !serializedText.includes('alice%40example.com') && !serializedText.includes('%61lice%40example.com'));
+  }
+
+  // Encoded separators (%2F) stay encoded when masking an identity segment and on ordinary paths.
+  const encodedSlashIdentity = buildRequestRecordLog({
+    detail: {
+      event: {
+        ...apiKeyWithAccount,
+        upstream_endpoint: 'POST /accounts/alice%40example.com%2Ftrace',
+        upstream_transport: 'http',
+      },
+    },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.equal(encodedSlashIdentity.routing.upstream_endpoint, 'POST /accounts/al•••e@example.com%2Ftrace');
+
+  const encodedSlashPlain = buildRequestRecordLog({
+    detail: {
+      event: {
+        ...apiKeyWithAccount,
+        upstream_endpoint: '/v1%2Fresponses',
+        upstream_transport: 'websocket',
+      },
+    },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.equal(encodedSlashPlain.routing.upstream_endpoint, '/v1%2Fresponses');
+
+  // Invalid percent-encoded UTF-8 fails closed by omitting upstream_endpoint from exports.
+  const invalidUtf8Endpoint = buildRequestRecordLog({
+    detail: {
+      event: {
+        ...apiKeyWithAccount,
+        upstream_endpoint: 'POST /accounts/%FFalice%40example.com/v1/responses',
+        upstream_transport: 'http',
+      },
+    },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.equal(invalidUtf8Endpoint.routing.upstream_endpoint, undefined);
+  assert.ok(!formatRequestRecordLog(invalidUtf8Endpoint, (key) => enCatalog[key]).includes('alice'));
+
+  assert.equal(acctRecordLog.routing.upstream_origin, undefined);
+  assert.equal(acctRecordLog.routing.upstream_endpoint, undefined);
+  assert.equal(acctRecordLog.routing.upstream_transport, undefined);
+  const legacyUpstreamText = formatRequestRecordLog(acctRecordLog, (key) => enCatalog[key]);
+  assert.ok(!legacyUpstreamText.includes('Upstream origin:'));
+  assert.ok(!legacyUpstreamText.includes('Upstream endpoint:'));
+  assert.ok(!legacyUpstreamText.includes('Upstream transport:'));
 });

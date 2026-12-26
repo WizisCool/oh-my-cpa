@@ -14,8 +14,10 @@ import {
 } from '../../../shared/types/usageEventIdentity';
 import { requestGroupName } from '../../../shared/types/usageEventLabels';
 import { eventTokensPerSecond, hasMeasurableTTFT, requestTransport, resolvedTierHintKey } from '../../../shared/types/usageEventMetrics';
+import { observedUpstreamTarget, upstreamTransportLabelKey } from '../../../shared/types/requestDetailSummary';
 import type {
   RequestFailureCode,
+  UpstreamTransport,
   UsageEventDetail,
   UsageEventDetailSection,
   UsageEventResponseHeader,
@@ -96,6 +98,9 @@ export interface RequestRecordLogDocument {
     auth_index?: string;
     account_id?: string;
     executor_type?: string;
+    upstream_origin?: string;
+    upstream_endpoint?: string;
+    upstream_transport?: UpstreamTransport;
     source?: string;
     provider_key_mask?: string;
     access_provider?: string;
@@ -143,6 +148,41 @@ export interface RequestRecordLogDocument {
 function nonEmpty(value: string | null | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+/**
+ * Masks credential identities and email addresses in an observed upstream endpoint
+ * path, including percent-encoded forms such as `%40`, while keeping ordinary API
+ * paths and encoded path separators (`%2F`) intact. Returns undefined if a segment
+ * cannot be decoded as valid UTF-8 so exports fail closed.
+ */
+function maskUpstreamEndpoint(raw: string, maskText: (value: string) => string): string | undefined {
+  const space = raw.indexOf(' ');
+  const prefix = space > 0 ? raw.slice(0, space + 1) : '';
+  const path = space > 0 ? raw.slice(space + 1) : raw;
+  const maskedSegments: string[] = [];
+  for (const segment of path.split('/')) {
+    if (!segment) {
+      maskedSegments.push(segment);
+      continue;
+    }
+    let decoded = segment;
+    if (segment.includes('%')) {
+      try {
+        decoded = decodeURIComponent(segment);
+      } catch {
+        return undefined;
+      }
+    }
+    const maskedParts = decoded.split('/').map(maskText).join('/');
+    const maskedDecoded = maskText(maskedParts);
+    if (maskedDecoded !== decoded) {
+      maskedSegments.push(maskedDecoded.replace(/\//g, '%2F'));
+    } else {
+      maskedSegments.push(maskText(segment));
+    }
+  }
+  return `${prefix}${maskedSegments.join('/')}`;
 }
 
 function sanitizeRecordFileStem(requestId: string): string {
@@ -207,6 +247,10 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
   const apiKeyMask = nonEmpty(maskKeyText(event.api_key_mask));
   const caller = nonEmpty(requestGroupName(event));
   const transport = requestTransport(event);
+  const upstreamTarget = observedUpstreamTarget(event);
+  const maskedUpstreamEndpoint = upstreamTarget?.endpoint
+    ? maskUpstreamEndpoint(upstreamTarget.endpoint, maskText)
+    : undefined;
   const rate = eventTokensPerSecond(event, input.tpsMode);
 
   const request: RequestRecordLogDocument['request'] = {
@@ -249,6 +293,9 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
     ...(nonEmpty(event.auth_index) ? { auth_index: nonEmpty(event.auth_index) } : {}),
     ...(accountId ? { account_id: accountId } : {}),
     ...(nonEmpty(event.executor_type) ? { executor_type: nonEmpty(event.executor_type) } : {}),
+    ...(upstreamTarget?.origin ? { upstream_origin: maskText(upstreamTarget.origin) } : {}),
+    ...(maskedUpstreamEndpoint ? { upstream_endpoint: maskedUpstreamEndpoint } : {}),
+    ...(upstreamTarget?.transport ? { upstream_transport: upstreamTarget.transport } : {}),
     ...(source ? { source } : {}),
     ...(providerKeyMask ? { provider_key_mask: providerKeyMask } : {}),
     ...(nonEmpty(event.access_provider) ? { access_provider: nonEmpty(event.access_provider) } : {}),
@@ -427,6 +474,12 @@ export function formatRequestRecordLog(doc: RequestRecordLogDocument, t: TFunc):
     kv(t('events.auth_index'), doc.routing.auth_index),
     kv(t('events.account_id'), doc.routing.account_id),
     kv(t('events.executor'), doc.routing.executor_type),
+    kv(t('events.upstream_origin'), doc.routing.upstream_origin),
+    kv(t('events.upstream_endpoint'), doc.routing.upstream_endpoint),
+    kv(
+      t('events.upstream_transport'),
+      doc.routing.upstream_transport ? t(upstreamTransportLabelKey(doc.routing.upstream_transport)) : undefined,
+    ),
     kv(t('events.credential'), doc.routing.credential),
     kv(t('events.identity_basis'), doc.routing.identity_basis ? t(`events.credential_${doc.routing.identity_basis}`) : undefined),
     kv(t('events.resource_id'), doc.routing.resource_id),

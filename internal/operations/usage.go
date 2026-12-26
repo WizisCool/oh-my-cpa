@@ -159,9 +159,12 @@ func projectRequest(row repository.UsageEventRow) RequestItem {
 // Full upstream evidence is detail-only; request pages remain bounded summaries.
 type RequestDetail struct {
 	RequestItem
-	StructuredUsage *usage.StructuredUsageDetails `json:"structured_usage,omitempty"`
-	FailStatusCode  int                           `json:"fail_status_code,omitempty"`
-	FailCode        usage.FailureCode             `json:"fail_code,omitempty"`
+	StructuredUsage   *usage.StructuredUsageDetails `json:"structured_usage,omitempty"`
+	FailStatusCode    int                           `json:"fail_status_code,omitempty"`
+	FailCode          usage.FailureCode             `json:"fail_code,omitempty"`
+	UpstreamEndpoint  string                        `json:"upstream_endpoint,omitempty"`
+	UpstreamOrigin    string                        `json:"upstream_origin,omitempty"`
+	UpstreamTransport usage.UpstreamTransport       `json:"upstream_transport,omitempty"`
 }
 
 type RequestPage struct {

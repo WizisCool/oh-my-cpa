@@ -685,6 +685,9 @@ func TestUsageEventFailureDetailStaysOnTheDetailView(t *testing.T) {
 	event.ResponseHeaders = `{"cf-ray":"fixture-ray-NRT","set-cookie":"fixture=1"}`
 	event.AccessProvider = "config-inline"
 	event.IsNativeKey = true
+	event.UpstreamEndpoint = "POST /v1/messages"
+	event.UpstreamOrigin = "https://api.anthropic.com"
+	event.UpstreamTransport = usage.UpstreamTransportHTTP
 	observed, err := usage.DecodeEvent(`{"request_id":"detail-evidence","tokens":{"text_input_tokens":0},"web_search_requests":0,"tool_usage_details":{"web_search_calls":0,"private_payload":"fixture-private-evidence"},"requested_image_details":{"size":"1024x1024"},"image_details":{"size":"1536x1024"},"iterations":[{"output_tokens":0,"cache_creation":{"by_ttl":{"5m":0}}}],"cost_details":{"cost":0,"is_byok":false}}`, "default", now)
 	if err != nil {
 		t.Fatal(err)
@@ -711,8 +714,9 @@ func TestUsageEventFailureDetailStaysOnTheDetailView(t *testing.T) {
 	}
 	if strings.Contains(string(payload), "server_is_overloaded") || strings.Contains(string(payload), "fail_body") ||
 		strings.Contains(string(payload), "response_headers") || strings.Contains(string(payload), "access_provider") ||
-		strings.Contains(string(payload), "is_native_key") || strings.Contains(string(payload), "structured_usage") || strings.Contains(string(payload), "fail_code") {
-		t.Fatalf("list leaked the upstream error body: %s", payload)
+		strings.Contains(string(payload), "is_native_key") || strings.Contains(string(payload), "structured_usage") || strings.Contains(string(payload), "fail_code") ||
+		strings.Contains(string(payload), "upstream_endpoint") || strings.Contains(string(payload), "upstream_origin") || strings.Contains(string(payload), "upstream_transport") {
+		t.Fatalf("list leaked detail-only fields: %s", payload)
 	}
 	response, payload = getJSON(t, client, fmt.Sprintf("%s/omc/api/v1/usage/events/%d", baseURL, list.Items[0].ID))
 	if response.StatusCode != http.StatusOK {
@@ -720,13 +724,16 @@ func TestUsageEventFailureDetailStaysOnTheDetailView(t *testing.T) {
 	}
 	var detail struct {
 		Event struct {
-			FailCode        usage.FailureCode             `json:"fail_code"`
-			FailStatusCode  int                           `json:"fail_status_code"`
-			FailBody        string                        `json:"fail_body"`
-			ResponseHeaders []usage.ResponseHeader        `json:"response_headers"`
-			AccessProvider  string                        `json:"access_provider"`
-			IsNativeKey     bool                          `json:"is_native_key"`
-			StructuredUsage *usage.StructuredUsageDetails `json:"structured_usage"`
+			FailCode          usage.FailureCode             `json:"fail_code"`
+			FailStatusCode    int                           `json:"fail_status_code"`
+			FailBody          string                        `json:"fail_body"`
+			ResponseHeaders   []usage.ResponseHeader        `json:"response_headers"`
+			AccessProvider    string                        `json:"access_provider"`
+			IsNativeKey       bool                          `json:"is_native_key"`
+			StructuredUsage   *usage.StructuredUsageDetails `json:"structured_usage"`
+			UpstreamEndpoint  string                        `json:"upstream_endpoint"`
+			UpstreamOrigin    string                        `json:"upstream_origin"`
+			UpstreamTransport usage.UpstreamTransport       `json:"upstream_transport"`
 		} `json:"event"`
 	}
 	if err := json.Unmarshal(payload, &detail); err != nil {
@@ -737,6 +744,10 @@ func TestUsageEventFailureDetailStaysOnTheDetailView(t *testing.T) {
 	}
 	if detail.Event.AccessProvider != "config-inline" || !detail.Event.IsNativeKey {
 		t.Fatalf("detail access = (%q, %v), want (config-inline, true)", detail.Event.AccessProvider, detail.Event.IsNativeKey)
+	}
+	if detail.Event.UpstreamEndpoint != "POST /v1/messages" || detail.Event.UpstreamOrigin != "https://api.anthropic.com" || detail.Event.UpstreamTransport != usage.UpstreamTransportHTTP {
+		t.Fatalf("detail upstream target = (%q, %q, %q), want (POST /v1/messages, https://api.anthropic.com, http)",
+			detail.Event.UpstreamEndpoint, detail.Event.UpstreamOrigin, detail.Event.UpstreamTransport)
 	}
 	if detail.Event.FailStatusCode != 502 || detail.Event.FailCode != usage.FailureForceCooldown || detail.Event.FailBody != event.FailBody {
 		t.Fatalf("detail failure = %d %q", detail.Event.FailStatusCode, detail.Event.FailBody)
@@ -770,6 +781,43 @@ func TestUsageEventDetailFailureClassificationAllowlist(t *testing.T) {
 	}
 	if row := (repository.UsageEventRow{FailCode: usage.FailureRequestScoped}); projectUsageEventDetail(row, projectUsageEvent(row))["fail_code"] != nil {
 		t.Fatal("success projected a failure code")
+	}
+}
+
+func TestUsageEventDetailUpstreamTargetProjection(t *testing.T) {
+	t.Parallel()
+	// Present valid fields are projected on detail and omitted from list.
+	present := repository.UsageEventRow{
+		UpstreamEndpoint:  "POST /v1/responses",
+		UpstreamOrigin:    "https://relay.example.com:8443",
+		UpstreamTransport: usage.UpstreamTransportWebsocketRelay,
+	}
+	detail := projectUsageEventDetail(present, projectUsageEvent(present))
+	if detail["upstream_endpoint"] != "POST /v1/responses" ||
+		detail["upstream_origin"] != "https://relay.example.com:8443" ||
+		detail["upstream_transport"] != usage.UpstreamTransportWebsocketRelay {
+		t.Fatalf("present upstream detail projection = %+v", detail)
+	}
+
+	// Absent / legacy rows omit all three keys rather than emitting empty strings.
+	legacy := projectUsageEventDetail(repository.UsageEventRow{}, projectUsageEvent(repository.UsageEventRow{}))
+	for _, key := range []string{"upstream_endpoint", "upstream_origin", "upstream_transport"} {
+		if _, exists := legacy[key]; exists {
+			t.Fatalf("legacy detail emitted %s: %+v", key, legacy)
+		}
+	}
+
+	// Projection boundary enforces sanitization even for manually constructed rows.
+	unsafe := repository.UsageEventRow{
+		UpstreamEndpoint:  "POST /v1/keys/sk-fixture-secret",
+		UpstreamOrigin:    "https://user:pass@api.example.com",
+		UpstreamTransport: usage.UpstreamTransport("grpc"),
+	}
+	projectedUnsafe := projectUsageEventDetail(unsafe, projectUsageEvent(unsafe))
+	for _, key := range []string{"upstream_endpoint", "upstream_origin", "upstream_transport"} {
+		if _, exists := projectedUnsafe[key]; exists {
+			t.Fatalf("unsafe row projected %s: %+v", key, projectedUnsafe)
+		}
 	}
 }
 
