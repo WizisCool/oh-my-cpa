@@ -1256,6 +1256,225 @@ describe('OAuth selection bar', () => {
   });
 });
 
+describe('OAuth workspace sync diagnostics', () => {
+  it('waits for post-delete quota refresh before reporting quota-only observations', async () => {
+    const initialFiles = [
+      file('cred-a.json', { auth_index: 'idx-a', display_name: 'Seat A' }),
+      file('cred-b.json', { auth_index: 'idx-b', display_name: 'Seat B' }),
+      file('cred-c.json', { auth_index: 'idx-c', display_name: 'Seat C' }),
+    ];
+    let currentQuotas: QuotaItem[] = [
+      quota('idx-a', [quotaWindow('five_hour', 90, 3)], { name: 'cred-a.json' }),
+      quota('idx-b', [quotaWindow('five_hour', 80, 3)], { name: 'cred-b.json' }),
+      quota('idx-c', [quotaWindow('five_hour', 70, 3)], { name: 'cred-c.json' }),
+    ];
+    const api = installOmcApi({ authFiles: initialFiles.map((entry) => ({ file: entry, fields: {} })) });
+    api.on('GET', '/management/quota', () => ({ quotas: currentQuotas }));
+    api.on('DELETE', '/management/auth-files', (request, state) => {
+      const names = (request.body as { names?: string[] })?.names ?? [];
+      const removed = new Set(names);
+      state.authFiles = state.authFiles.filter((entry) => !removed.has(entry.file.name));
+      currentQuotas = [
+        quota('idx-a', [quotaWindow('five_hour', 75, 3)], { name: 'cred-a.json' }),
+      ];
+      return { status: 'ok', deleted: names.length, files: names };
+    });
+
+    const router = createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] });
+    const view = renderWithOmc(<RouterProvider router={router} />);
+    try {
+      await screen.findByText('Seat A');
+      await waitFor(() => {
+        const quotaState = view.client.getQueryState(['management-quota']);
+        expect(quotaState?.status).toBe('success');
+        expect(quotaState?.fetchStatus).toBe('idle');
+      });
+      const initialQuotaUpdatedAt = view.client.getQueryState(['management-quota'])?.dataUpdatedAt ?? 0;
+      expect(screen.queryByText(/Duplicate auth indexes:/i)).toBeNull();
+
+      // Hold the post-delete quota refetch so GET /management/auth-files returns first while
+      // the page still holds the pre-delete quota snapshot containing idx-b and idx-c.
+      const heldQuota = api.hold('GET', '/management/quota');
+
+      fireEvent.click(screen.getByTestId('oauth-select-mode'));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select cred-b.json' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select cred-c.json' }));
+      fireEvent.click(within(screen.getByRole('region', { name: '2 selected' })).getByRole('button', { name: 'Delete' }));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+
+      expect(await screen.findByText('Deleted 2 auth files')).toBeTruthy();
+      await waitFor(() => {
+        expect(screen.queryByText('Seat B')).toBeNull();
+        expect(screen.queryByText('Seat C')).toBeNull();
+      });
+      await heldQuota.arrived;
+
+      expect(screen.getByText('Seat A')).toBeTruthy();
+      expect(screen.queryByText(/Duplicate auth indexes:/i)).toBeNull();
+
+      heldQuota.release();
+      await waitFor(() => {
+        const quotaState = view.client.getQueryState(['management-quota']);
+        expect(quotaState?.status).toBe('success');
+        expect(quotaState?.fetchStatus).toBe('idle');
+        expect(quotaState?.dataUpdatedAt).toBeGreaterThan(initialQuotaUpdatedAt);
+      });
+      expect(await screen.findByText('75%')).toBeTruthy();
+      expect(screen.queryByText(/Duplicate auth indexes:/i)).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('keeps independent file diagnostics visible during refresh and reports persistent quota-only anomalies once settled', async () => {
+    const initialFiles = [
+      file('dup.json', { auth_index: 'idx-d1', display_name: 'Dup One' }),
+      file('dup.json', { auth_index: 'idx-d2', display_name: 'Dup Two' }),
+      file('cred-b.json', { auth_index: 'idx-b', display_name: 'Seat B' }),
+      file('cred-c.json', { auth_index: 'idx-c', display_name: 'Seat C' }),
+    ];
+    const initialQuotas: QuotaItem[] = [
+      quota('idx-d1', [quotaWindow('five_hour', 90, 3)], { name: 'dup.json' }),
+      quota('idx-d2', [quotaWindow('five_hour', 85, 3)], { name: 'dup.json' }),
+      quota('idx-b', [quotaWindow('five_hour', 80, 3)], { name: 'cred-b.json' }),
+      quota('idx-c', [quotaWindow('five_hour', 70, 3)], { name: 'cred-c.json' }),
+    ];
+    let currentQuotas = initialQuotas;
+    const api = installOmcApi({ authFiles: initialFiles.map((entry) => ({ file: entry, fields: {} })) });
+    api.on('GET', '/management/quota', () => ({ quotas: currentQuotas }));
+    api.on('DELETE', '/management/auth-files', (request, state) => {
+      const names = (request.body as { names?: string[] })?.names ?? [];
+      const removed = new Set(names);
+      state.authFiles = state.authFiles.filter((entry) => !removed.has(entry.file.name));
+      currentQuotas = [
+        quota('idx-d1', [quotaWindow('five_hour', 90, 3)], { name: 'dup.json' }),
+        quota('idx-d2', [quotaWindow('five_hour', 85, 3)], { name: 'dup.json' }),
+        quota('idx-orphan', [quotaWindow('five_hour', 60, 3)], { name: 'orphan.json' }),
+      ];
+      return { status: 'ok', deleted: names.length, files: names };
+    });
+
+    const router = createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] });
+    const view = renderWithOmc(<RouterProvider router={router} />);
+    try {
+      expect(await screen.findByText('Duplicate auth indexes: 0; duplicate filenames: 1; missing auth indexes: 0; quota-only observations: 0.')).toBeTruthy();
+      await waitFor(() => {
+        const quotaState = view.client.getQueryState(['management-quota']);
+        expect(quotaState?.status).toBe('success');
+        expect(quotaState?.fetchStatus).toBe('idle');
+      });
+
+      const heldQuota = api.hold('GET', '/management/quota');
+
+      fireEvent.click(screen.getByTestId('oauth-select-mode'));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select cred-b.json' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select cred-c.json' }));
+      fireEvent.click(within(screen.getByRole('region', { name: '2 selected' })).getByRole('button', { name: 'Delete' }));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+
+      await waitFor(() => {
+        expect(screen.queryByText('Seat B')).toBeNull();
+        expect(screen.queryByText('Seat C')).toBeNull();
+      });
+      await heldQuota.arrived;
+
+      // Duplicate filename diagnostic remains visible without misreporting deleted credentials as quota-only.
+      expect(screen.getByText('Duplicate auth indexes: 0; duplicate filenames: 1; missing auth indexes: 0; quota-only observations: 0.')).toBeTruthy();
+
+      // Once the quota refresh completes, the genuine persistent orphan surfaces.
+      heldQuota.release();
+      expect(await screen.findByText('Duplicate auth indexes: 0; duplicate filenames: 1; missing auth indexes: 0; quota-only observations: 1.')).toBeTruthy();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('does not misreport stale quotas as quota-only anomalies when a post-delete quota refresh fails', async () => {
+    const initialFiles = [
+      file('cred-a.json', { auth_index: 'idx-a', display_name: 'Seat A' }),
+      file('cred-b.json', { auth_index: 'idx-b', display_name: 'Seat B' }),
+    ];
+    const initialQuotas: QuotaItem[] = [
+      quota('idx-a', [quotaWindow('five_hour', 90, 3)], { name: 'cred-a.json' }),
+      quota('idx-b', [quotaWindow('five_hour', 80, 3)], { name: 'cred-b.json' }),
+    ];
+    const api = installOmcApi({ authFiles: initialFiles.map((entry) => ({ file: entry, fields: {} })) });
+    api.on('GET', '/management/quota', () => ({ quotas: initialQuotas }));
+    api.on('DELETE', '/management/auth-files', (request, state) => {
+      const names = (request.body as { names?: string[] })?.names ?? [];
+      const removed = new Set(names);
+      state.authFiles = state.authFiles.filter((entry) => !removed.has(entry.file.name));
+      return { status: 'ok', deleted: names.length, files: names };
+    });
+
+    const router = createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] });
+    const view = renderWithOmc(<RouterProvider router={router} />);
+    try {
+      await screen.findByText('Seat A');
+      await waitFor(() => {
+        const quotaState = view.client.getQueryState(['management-quota']);
+        expect(quotaState?.status).toBe('success');
+        expect(quotaState?.fetchStatus).toBe('idle');
+      });
+
+      const heldQuota = api.hold('GET', '/management/quota');
+
+      fireEvent.click(screen.getByTestId('oauth-select-mode'));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Select cred-b.json' }));
+      fireEvent.click(within(screen.getByRole('region', { name: '1 selected' })).getByRole('button', { name: 'Delete' }));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+
+      await waitFor(() => expect(screen.queryByText('Seat B')).toBeNull());
+      await heldQuota.arrived;
+      heldQuota.release(json({ error: 'quota upstream unavailable' }, 502));
+
+      expect(await screen.findByText('Quota read failed; credential management remains available')).toBeTruthy();
+      expect(screen.queryByText(/Duplicate auth indexes:/i)).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('keeps an established quota-only warning mounted while a background refetch is in flight', async () => {
+    const initialFiles = [
+      file('cred-a.json', { auth_index: 'idx-a', display_name: 'Seat A' }),
+    ];
+    let currentQuotas: QuotaItem[] = [
+      quota('idx-a', [quotaWindow('five_hour', 90, 3)], { name: 'cred-a.json' }),
+      quota('idx-orphan', [quotaWindow('five_hour', 60, 3)], { name: 'orphan.json' }),
+    ];
+    const api = installOmcApi({ authFiles: initialFiles.map((entry) => ({ file: entry, fields: {} })) });
+    api.on('GET', '/management/quota', () => ({ quotas: currentQuotas }));
+
+    const router = createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] });
+    const view = renderWithOmc(<RouterProvider router={router} />);
+    try {
+      expect(await screen.findByText('Duplicate auth indexes: 0; duplicate filenames: 0; missing auth indexes: 0; quota-only observations: 1.')).toBeTruthy();
+
+      const heldFiles = api.hold('GET', '/management/auth-files');
+      const heldQuota = api.hold('GET', '/management/quota');
+
+      void view.client.refetchQueries({ queryKey: ['management-auth-files'] });
+      void view.client.refetchQueries({ queryKey: ['management-quota'] });
+      await Promise.all([heldFiles.arrived, heldQuota.arrived]);
+
+      // Established warning stays mounted while background polling refetches both queries.
+      expect(screen.getByText('Duplicate auth indexes: 0; duplicate filenames: 0; missing auth indexes: 0; quota-only observations: 1.')).toBeTruthy();
+
+      currentQuotas = [
+        quota('idx-a', [quotaWindow('five_hour', 85, 3)], { name: 'cred-a.json' }),
+      ];
+      heldFiles.release();
+      heldQuota.release();
+
+      expect(await screen.findByText('85%')).toBeTruthy();
+      await waitFor(() => expect(screen.queryByText(/Duplicate auth indexes:/i)).toBeNull());
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
 describe('provider navigation', () => {
   it('clears provider search when the provider list is closed and reopened', async () => {
     const summaries = Array.from({ length: 8 }, (_, index) => ({ provider: `provider-${index}`, total: 1, attention: 0, disabled: 0, warmupAttention: 0 }));

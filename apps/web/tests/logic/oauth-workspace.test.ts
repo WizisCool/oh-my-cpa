@@ -47,6 +47,7 @@ import {
   parseOAuthWorkspaceQuery,
   quotaConditionOf,
   resolveAuthorizationProviderId,
+  resolveOAuthWorkspaceDiagnostics,
   resolveOAuthWorkspaceProvider,
   quotaRefreshOutcomeKind,
   sortOAuthWorkspaceRecords,
@@ -212,6 +213,67 @@ test('join: duplicate quota observations are ambiguous and quota-only races stay
   assert.equal(projection.records[0].quota, undefined);
   assert.equal(projection.records[1].quotaMatch, 'missing-quota');
   assert.equal(projection.quotaOnly.length, 1, 'the racing index remains a diagnostic without creating a row');
+});
+
+test('diagnostics: quota-only waits until both queries settle while file diagnostics stay immediate', () => {
+  const transientMismatch = buildOAuthWorkspaceProjection(
+    [file({ name: 'a.json', auth_index: 'idx-a' })],
+    [
+      quota({ auth_index: 'idx-a', name: 'a.json' }),
+      quota({ auth_index: 'idx-b', name: 'b.json' }),
+      quota({ auth_index: 'idx-c', name: 'c.json' }),
+    ],
+    choices,
+  );
+  assert.deepEqual(
+    resolveOAuthWorkspaceDiagnostics(transientMismatch, { isFilesSettled: true, isQuotaSettled: false }),
+    { duplicateIndexes: 0, duplicateFiles: 0, missingIndexes: 0, quotaOnly: 0, hasIssues: false },
+  );
+  assert.deepEqual(
+    resolveOAuthWorkspaceDiagnostics(transientMismatch, { isFilesSettled: false, isQuotaSettled: true }),
+    { duplicateIndexes: 0, duplicateFiles: 0, missingIndexes: 0, quotaOnly: 0, hasIssues: false },
+  );
+  assert.deepEqual(
+    resolveOAuthWorkspaceDiagnostics(transientMismatch, { isFilesSettled: true, isQuotaSettled: true }),
+    { duplicateIndexes: 0, duplicateFiles: 0, missingIndexes: 0, quotaOnly: 2, hasIssues: true },
+  );
+
+  const mixed = buildOAuthWorkspaceProjection(
+    [
+      file({ name: 'dup.json', auth_index: 'idx-dup' }),
+      file({ name: 'dup.json', auth_index: 'idx-dup' }),
+      file({ name: 'runtime.json', auth_index: undefined, runtime_only: true }),
+    ],
+    [quota({ auth_index: 'idx-deleted', name: 'deleted.json' })],
+    choices,
+  );
+  assert.deepEqual(
+    resolveOAuthWorkspaceDiagnostics(mixed, { isFilesSettled: true, isQuotaSettled: false }),
+    { duplicateIndexes: 1, duplicateFiles: 1, missingIndexes: 1, quotaOnly: 0, hasIssues: true },
+  );
+  assert.deepEqual(
+    resolveOAuthWorkspaceDiagnostics(mixed, { isFilesSettled: true, isQuotaSettled: true }),
+    { duplicateIndexes: 1, duplicateFiles: 1, missingIndexes: 1, quotaOnly: 1, hasIssues: true },
+  );
+
+  // Holds an established quota-only count during routine refreshes, and clears it on query error.
+  assert.deepEqual(
+    resolveOAuthWorkspaceDiagnostics(transientMismatch, {
+      isFilesSettled: false,
+      isQuotaSettled: false,
+      previousQuotaOnly: 1,
+    }),
+    { duplicateIndexes: 0, duplicateFiles: 0, missingIndexes: 0, quotaOnly: 1, hasIssues: true },
+  );
+  assert.deepEqual(
+    resolveOAuthWorkspaceDiagnostics(transientMismatch, {
+      isFilesSettled: true,
+      isQuotaSettled: false,
+      hasError: true,
+      previousQuotaOnly: 1,
+    }),
+    { duplicateIndexes: 0, duplicateFiles: 0, missingIndexes: 0, quotaOnly: 0, hasIssues: false },
+  );
 });
 
 test('identity: duplicate filenames disable writes even when auth indexes differ', () => {
