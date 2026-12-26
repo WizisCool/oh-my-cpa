@@ -23082,6 +23082,21 @@
         "ttft_ms": {
           "type": "integer"
         },
+        "upstream_endpoint": {
+          "description": "UpstreamEndpoint, UpstreamOrigin and UpstreamTransport hold CPA's last\nobserved safe upstream hop for this attempt. Absent means no safe target\nwas observed (older CPA or rejected target), never the configured base URL.",
+          "type": "string"
+        },
+        "upstream_origin": {
+          "type": "string"
+        },
+        "upstream_transport": {
+          "type": "string",
+          "enum": [
+            "http",
+            "websocket",
+            "websocket_relay"
+          ]
+        },
         "user_agent": {
           "type": "string"
         },

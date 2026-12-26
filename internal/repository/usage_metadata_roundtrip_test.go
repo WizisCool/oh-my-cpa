@@ -19,6 +19,7 @@ const rawCommandCodePayload = `{"accounting_version":2,"alias":"fixture-alias",`
 	`"api_key":"sk-fixture-caller-key","auth_index":"fixture-auth-index","auth_type":"apikey",` +
 	`"access_provider":"config-inline","is_native_key":true,` +
 	`"client_ip":"192.0.2.10","endpoint":"POST /v1/chat/completions",` +
+	`"upstream_endpoint":"POST /v1/messages","upstream_origin":"https://relay.example.com:8443","upstream_transport":"websocket_relay",` +
 	`"executor_type":"OpenAICompatExecutor","failed":false,"generate":true,"latency_ms":3614,` +
 	`"model":"fixture-vendor/fixture-model","provider":"openai-compatible-fixture vendor",` +
 	`"reasoning_effort":"high","request_id":"fixture-request-1","service_tier":"auto",` +
@@ -117,6 +118,14 @@ func TestRequestMetadataSurvivesIngestAndPersistence(t *testing.T) {
 	if detail.AccessProvider != "config-inline" || !detail.IsNativeKey {
 		t.Fatalf("detail access = (%q, %v), want (config-inline, true)", detail.AccessProvider, detail.IsNativeKey)
 	}
+	// Observed upstream target is single-record evidence only, never loaded on list pages.
+	if row.UpstreamEndpoint != "" || row.UpstreamOrigin != "" || row.UpstreamTransport != "" {
+		t.Fatalf("list upstream target = (%q, %q, %q), want omitted", row.UpstreamEndpoint, row.UpstreamOrigin, row.UpstreamTransport)
+	}
+	if detail.UpstreamEndpoint != "POST /v1/messages" || detail.UpstreamOrigin != "https://relay.example.com:8443" || detail.UpstreamTransport != usage.UpstreamTransportWebsocketRelay {
+		t.Fatalf("detail upstream target = (%q, %q, %q), want (POST /v1/messages, https://relay.example.com:8443, websocket_relay)",
+			detail.UpstreamEndpoint, detail.UpstreamOrigin, detail.UpstreamTransport)
+	}
 }
 
 // TestCommitUsageDecodedKeepsRequestMetadata covers the inbox-backed ingest path,
@@ -180,6 +189,12 @@ func TestCommitUsageDecodedKeepsRequestMetadata(t *testing.T) {
 	if row.ResponseModel != "fixture-model-mini" || !row.ModelSubstituted {
 		t.Fatalf("stored served model = %q substituted = %v", row.ResponseModel, row.ModelSubstituted)
 	}
+	if row.UpstreamEndpoint != "" || row.UpstreamOrigin != "" || row.UpstreamTransport != "" {
+		t.Fatalf("inbox list upstream target = (%q, %q, %q), want omitted", row.UpstreamEndpoint, row.UpstreamOrigin, row.UpstreamTransport)
+	}
+	if detail.UpstreamEndpoint != "POST /v1/messages" || detail.UpstreamOrigin != "https://relay.example.com:8443" || detail.UpstreamTransport != usage.UpstreamTransportWebsocketRelay {
+		t.Fatalf("inbox detail upstream target = (%q, %q, %q)", detail.UpstreamEndpoint, detail.UpstreamOrigin, detail.UpstreamTransport)
+	}
 }
 
 // TestMissingRequestMetadataStaysNull keeps absence honest: a payload without
@@ -208,8 +223,61 @@ func TestMissingRequestMetadataStaysNull(t *testing.T) {
 	// The row still has to be readable, which is the history-compatibility
 	// guarantee the console relies on.
 	detail, err := repo.GetUsageEvent(context.Background(), row.ID)
-	if err != nil || detail.StructuredUsage != nil {
-		t.Fatalf("legacy detail invented structured evidence: %+v %v", detail.StructuredUsage, err)
+	if err != nil || detail.StructuredUsage != nil || detail.UpstreamEndpoint != "" || detail.UpstreamOrigin != "" || detail.UpstreamTransport != "" {
+		t.Fatalf("legacy detail invented evidence: structured=%+v upstream=(%q,%q,%q) err=%v",
+			detail.StructuredUsage, detail.UpstreamEndpoint, detail.UpstreamOrigin, detail.UpstreamTransport, err)
+	}
+}
+
+func TestUpstreamTargetPersistenceBoundary(t *testing.T) {
+	t.Parallel()
+	repo := usageTestRepository(t)
+	ctx := context.Background()
+
+	id, err := repo.InsertUsageEvents(ctx, []usage.Event{{
+		InstanceID:        "default",
+		EventKey:          "upstream-dirty",
+		RequestID:         "upstream-dirty",
+		Provider:          "anthropic",
+		Model:             "claude-sonnet-4-5",
+		UpstreamEndpoint:  "POST /v1/messages?beta=true&key=fixture",
+		UpstreamOrigin:    "https://user:pass@api.anthropic.com",
+		UpstreamTransport: usage.UpstreamTransport("grpc"),
+		TimestampMS:       time.Now().UnixMilli(),
+	}})
+	if err != nil {
+		t.Fatalf("insert dirty upstream target: %v", err)
+	}
+	detail, err := repo.GetUsageEvent(ctx, id)
+	if err != nil {
+		t.Fatalf("get usage event: %v", err)
+	}
+	if detail.UpstreamEndpoint != "POST /v1/messages" || detail.UpstreamOrigin != "" || detail.UpstreamTransport != "" {
+		t.Fatalf("persisted dirty upstream target = (%q, %q, %q), want (POST /v1/messages, \"\", \"\")",
+			detail.UpstreamEndpoint, detail.UpstreamOrigin, detail.UpstreamTransport)
+	}
+
+	queryID, err := repo.InsertUsageEvents(ctx, []usage.Event{{
+		InstanceID:        "default",
+		EventKey:          "upstream-query-secret",
+		RequestID:         "upstream-query-secret",
+		Provider:          "anthropic",
+		Model:             "claude-sonnet-4-5",
+		UpstreamEndpoint:  "POST /v1/responses?api_key=sk-fixture-secret",
+		UpstreamOrigin:    "https://relay.example.com?api_key=sk-fixture-secret",
+		UpstreamTransport: usage.UpstreamTransportHTTP,
+		TimestampMS:       time.Now().UnixMilli() + 1,
+	}})
+	if err != nil {
+		t.Fatalf("insert query-bearing upstream target: %v", err)
+	}
+	queryDetail, err := repo.GetUsageEvent(ctx, queryID)
+	if err != nil {
+		t.Fatalf("get query usage event: %v", err)
+	}
+	if queryDetail.UpstreamEndpoint != "POST /v1/responses" || queryDetail.UpstreamOrigin != "https://relay.example.com" || queryDetail.UpstreamTransport != usage.UpstreamTransportHTTP {
+		t.Fatalf("persisted query-stripped upstream target = (%q, %q, %q), want (POST /v1/responses, https://relay.example.com, http)",
+			queryDetail.UpstreamEndpoint, queryDetail.UpstreamOrigin, queryDetail.UpstreamTransport)
 	}
 }
 

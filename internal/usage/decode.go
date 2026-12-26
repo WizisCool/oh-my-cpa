@@ -143,6 +143,13 @@ type Payload struct {
 	ResponseServiceTier  string          `json:"response_service_tier,omitempty"`
 	ResponseModel        string          `json:"response_model,omitempty"`
 	ResponseHeaders      json.RawMessage `json:"response_headers,omitempty"`
+	// UpstreamEndpoint, UpstreamOrigin and UpstreamTransport carry CPA v8.1.38+'s
+	// last observed safe upstream hop for this attempt. Absence means no safe
+	// target was observed (older gateway or rejected target), never the
+	// configured credential base URL.
+	UpstreamEndpoint  string            `json:"upstream_endpoint,omitempty"`
+	UpstreamOrigin    string            `json:"upstream_origin,omitempty"`
+	UpstreamTransport UpstreamTransport `json:"upstream_transport,omitempty"`
 }
 
 // FailDetail is how CPA reports why a request failed. A successful record
@@ -235,7 +242,12 @@ type Event struct {
 	FailCode FailureCode
 	// ResponseHeaders is the diagnostic part of the upstream's response headers
 	// in its stored form (EncodeResponseHeaders); empty when none were kept.
-	ResponseHeaders     string
+	ResponseHeaders string
+	// UpstreamEndpoint, UpstreamOrigin and UpstreamTransport retain CPA's last
+	// observed safe upstream hop as request-detail evidence only.
+	UpstreamEndpoint    string
+	UpstreamOrigin      string
+	UpstreamTransport   UpstreamTransport
 	ExecutorType        string
 	TimestampMS         int64
 	Source              string
@@ -356,6 +368,9 @@ func DecodeEventWithFingerprinter(raw string, instanceID string, observedAt time
 	event.FailStatusCode, event.FailBody, event.FailCode = failDetail(payload)
 	event.QuotaSignal = ExtractQuotaSignal(payload.ResponseHeaders, event.Provider, event.TimestampMS)
 	event.ResponseHeaders = responseHeadersFromPayload(payload.ResponseHeaders)
+	event.UpstreamEndpoint = NormalizeUpstreamEndpoint(payload.UpstreamEndpoint)
+	event.UpstreamOrigin = NormalizeUpstreamOrigin(payload.UpstreamOrigin)
+	event.UpstreamTransport = NormalizeUpstreamTransport(payload.UpstreamTransport)
 	return event, nil
 }
 

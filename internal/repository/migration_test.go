@@ -2623,3 +2623,90 @@ func TestMigration082UsageEventsAccountID(t *testing.T) {
 		t.Fatalf("CommitUsageDecoded account_id page = %+v (err=%v)", ingestPage.Items, err)
 	}
 }
+
+func TestMigration083UsageEventsUpstreamTarget(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cipher, err := crypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := t.TempDir()
+	db, err := Open(ctx, filepath.Join(directory, "upstream-target-upgrade.db"), withMigrationsUntil(82),
+		WithMigrationBackup(cipher, filepath.Join(directory, "backups"), 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	if _, err := db.SQL.ExecContext(ctx, `INSERT INTO cpa_instances
+		(id, name, base_url, usage_addr, management_key_ciphertext, management_key_nonce, created_at, updated_at)
+		VALUES ('default', 'Default', 'http://127.0.0.1:8317', '', x'00', x'00', 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	nowMS := time.Now().UTC().UnixMilli()
+	res, err := db.SQL.ExecContext(ctx, `INSERT INTO usage_events
+		(instance_id, event_key, api_group_key, request_id, provider, model, auth_index, timestamp_ms, created_at_ms)
+		VALUES ('default', 'legacy-pre-083', '', 'req-pre-083', 'codex', 'gpt-5', 'idx-1', ?, ?)`,
+		nowMS-2000, nowMS-2000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyID, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	db.migrateUntil = 0
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate(082->083) failed: %v", err)
+	}
+	repo := New(db)
+
+	// Historical pre-083 row keeps absent upstream target evidence (never backfilled).
+	legacyDetail, err := repo.GetUsageEvent(ctx, legacyID)
+	if err != nil || legacyDetail.UpstreamEndpoint != "" || legacyDetail.UpstreamOrigin != "" || legacyDetail.UpstreamTransport != "" {
+		t.Fatalf("legacy row after 083 = (%q, %q, %q) err=%v, want empty",
+			legacyDetail.UpstreamEndpoint, legacyDetail.UpstreamOrigin, legacyDetail.UpstreamTransport, err)
+	}
+
+	// Post-083 observed upstream target persists on GetUsageEvent and stays omitted from ListUsageEvents.
+	newID, err := repo.InsertUsageEvents(ctx, []usage.Event{{
+		InstanceID:        "default",
+		EventKey:          "observed-083",
+		RequestID:         "req-observed-083",
+		Provider:          "codex",
+		Model:             "gpt-5",
+		AuthIndex:         "idx-1",
+		UpstreamEndpoint:  "/backend-api/codex/responses",
+		UpstreamOrigin:    "wss://chatgpt.com",
+		UpstreamTransport: usage.UpstreamTransportWebsocket,
+		TimestampMS:       nowMS - 1000,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := repo.GetUsageEvent(ctx, newID)
+	if err != nil || detail.UpstreamEndpoint != "/backend-api/codex/responses" || detail.UpstreamOrigin != "wss://chatgpt.com" || detail.UpstreamTransport != usage.UpstreamTransportWebsocket {
+		t.Fatalf("GetUsageEvent after 083 = (%q, %q, %q) err=%v",
+			detail.UpstreamEndpoint, detail.UpstreamOrigin, detail.UpstreamTransport, err)
+	}
+	page, err := repo.ListUsageEvents(ctx, UsageEventFilter{InstanceID: "default", Limit: 10})
+	if err != nil || len(page.Items) != 2 {
+		t.Fatalf("ListUsageEvents after 083 = %d items (err=%v)", len(page.Items), err)
+	}
+	for _, item := range page.Items {
+		if item.UpstreamEndpoint != "" || item.UpstreamOrigin != "" || item.UpstreamTransport != "" {
+			t.Fatalf("ListUsageEvents leaked upstream target on %s: (%q, %q, %q)",
+				item.RequestID, item.UpstreamEndpoint, item.UpstreamOrigin, item.UpstreamTransport)
+		}
+	}
+
+	// SQLite CHECK constraint enforces the upstream_transport allowlist directly at storage level.
+	if _, err := db.SQL.ExecContext(ctx, `INSERT INTO usage_events
+		(instance_id, event_key, api_group_key, request_id, provider, model, timestamp_ms, created_at_ms, upstream_transport)
+		VALUES ('default', 'bad-transport', '', 'req-bad', 'codex', 'gpt-5', ?, ?, 'grpc')`,
+		nowMS, nowMS); err == nil {
+		t.Fatal("expected CHECK constraint failure for invalid upstream_transport")
+	}
+}

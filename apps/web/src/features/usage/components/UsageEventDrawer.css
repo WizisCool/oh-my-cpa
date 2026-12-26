@@ -178,6 +178,28 @@
   color: var(--meta);
   font-size: var(--text-caption);
 }
+.req-route-target {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  gap: 10px 16px;
+  margin-block: 14px 0;
+  margin-inline: 0;
+}
+.req-route-target > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-inline-size: 0;
+}
+.req-route-target dt {
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+.req-route-target dd {
+  margin: 0;
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
+}
 
 /* A bar of parts, each a share of the whole, with its legend underneath. */
 .req-bar {
@@ -402,6 +424,9 @@
     justify-content: center;
     width: 34px;
     transform: rotate(90deg);
+  }
+  .req-route-target {
+    grid-template-columns: minmax(0, 1fr);
   }
   .req-settings {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -23,7 +23,13 @@ import {
   type EventTokensPerSecondResult,
 } from '../../../shared/types/usageEventMetrics';
 import { clientDisplayName, eventClientId } from '../../../shared/types/clientAgents';
-import { requestFailureCause, tokenComposition, TOKEN_SEGMENT_LABELS } from '../../../shared/types/requestDetailSummary';
+import {
+  observedUpstreamTarget,
+  requestFailureCause,
+  tokenComposition,
+  TOKEN_SEGMENT_LABELS,
+  upstreamTransportLabelKey,
+} from '../../../shared/types/requestDetailSummary';
 import './RequestList.css';
 import { EffortTag, Tag } from '../../../shared/components/common/Tag';
 
@@ -58,6 +64,7 @@ export function RequestOverview({
 }: RequestOverviewProps) {
   const t = useT();
   const clientId = eventClientId(event);
+  const upstreamTarget = observedUpstreamTarget(event);
   return (
     <div className="req-overview">
       {event.failed && <FailureSummary event={event} onShowDiagnostics={onShowDiagnostics} />}
@@ -92,6 +99,28 @@ export function RequestOverview({
               : undefined}
           />
         </ol>
+        {upstreamTarget && (
+          <dl className="req-route-target" data-testid="detail-upstream-target">
+            {upstreamTarget.origin && (
+              <div>
+                <dt>{t('events.upstream_origin')}</dt>
+                <dd><bdi dir="ltr" className="terminal-mono">{upstreamTarget.origin}</bdi></dd>
+              </div>
+            )}
+            {upstreamTarget.endpoint && (
+              <div>
+                <dt>{t('events.upstream_endpoint')}</dt>
+                <dd><bdi dir="ltr" className="terminal-mono">{upstreamTarget.endpoint}</bdi></dd>
+              </div>
+            )}
+            {upstreamTarget.transport && (
+              <div>
+                <dt>{t('events.upstream_transport')}</dt>
+                <dd>{t(upstreamTransportLabelKey(upstreamTarget.transport))}</dd>
+              </div>
+            )}
+          </dl>
+        )}
       </section>
       <TimingCard event={event} rate={rate} durationScaleStyle={durationScaleStyle} />
       <TokenCard event={event} tokenStyle={tokenStyle} />

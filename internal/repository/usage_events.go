@@ -243,17 +243,24 @@ type UsageEventRow struct {
 	// IsNativeKey reports a native (API-key) credential. Empty and false mean
 	// the publishing gateway predates them. Only the single-record read loads
 	// them, like the other diagnostic fields.
-	AccessProvider string           `json:"access_provider,omitempty"`
-	IsNativeKey    bool             `json:"is_native_key,omitempty"`
-	Generate       bool             `json:"generate"`
-	Stream         *bool            `json:"stream,omitempty"`
-	LatencyMS      int64            `json:"latency_ms"`
-	TTFTMS         *int64           `json:"ttft_ms,omitempty"`
-	ClientIP       *string          `json:"client_ip,omitempty"`
-	XForwardedFor  *string          `json:"x_forwarded_for,omitempty"`
-	UserAgent      *string          `json:"user_agent,omitempty"`
-	ClientAgent    string           `json:"client_agent,omitempty"`
-	Tokens         usage.TokenStats `json:"tokens"`
+	AccessProvider string `json:"access_provider,omitempty"`
+	IsNativeKey    bool   `json:"is_native_key,omitempty"`
+	// UpstreamEndpoint, UpstreamOrigin and UpstreamTransport hold CPA's last
+	// observed safe upstream hop for this attempt. Empty means no safe target
+	// was observed (older gateway or rejected target), never the configured
+	// credential base URL. Loaded only by the single-record read.
+	UpstreamEndpoint  string                  `json:"upstream_endpoint,omitempty"`
+	UpstreamOrigin    string                  `json:"upstream_origin,omitempty"`
+	UpstreamTransport usage.UpstreamTransport `json:"upstream_transport,omitempty"`
+	Generate          bool                    `json:"generate"`
+	Stream            *bool                   `json:"stream,omitempty"`
+	LatencyMS         int64                   `json:"latency_ms"`
+	TTFTMS            *int64                  `json:"ttft_ms,omitempty"`
+	ClientIP          *string                 `json:"client_ip,omitempty"`
+	XForwardedFor     *string                 `json:"x_forwarded_for,omitempty"`
+	UserAgent         *string                 `json:"user_agent,omitempty"`
+	ClientAgent       string                  `json:"client_agent,omitempty"`
+	Tokens            usage.TokenStats        `json:"tokens"`
 	// ResourceID and ResourceName join the event back to the user-owned Oh My
 	// CPA resource record, which is what turns a raw request into something a
 	// user recognises. Both are null until the credential is triaged.
@@ -632,7 +639,8 @@ func (r *Repository) GetUsageEvent(ctx context.Context, id int64) (UsageEventRow
 		       e.cache_read_tokens, e.cache_creation_tokens, e.total_tokens,
 		       e.cost_nanos / 1000000000.0 AS cost_usd, e.pricing_status, e.price_version_id,
 		       e.response_model, e.model_substituted, e.fail_status_code, e.fail_body, e.fail_code, e.response_headers,
-		       e.access_provider, e.is_native_key, e.token_accounting, e.structured_usage
+		       e.access_provider, e.is_native_key, e.token_accounting, e.structured_usage,
+		       e.upstream_endpoint, e.upstream_origin, e.upstream_transport
 		FROM usage_events e
 		WHERE e.id = ?`, id).Scan(
 		&row.ID, &row.InstanceID, &row.EventKey, &row.RequestID, &row.TimestampMS,
@@ -644,7 +652,8 @@ func (r *Repository) GetUsageEvent(ctx context.Context, id int64) (UsageEventRow
 		&row.Tokens.CachedTokens, &row.Tokens.CacheReadTokens, &row.Tokens.CacheCreationTokens,
 		&row.Tokens.TotalTokens, &costUSD, &row.PricingStatus, &row.PriceVersionID,
 		&row.ResponseModel, &row.ModelSubstituted, &row.FailStatusCode, &row.FailBody, &row.FailCode, &row.ResponseHeaders,
-		&row.AccessProvider, &isNativeKey, &accounting, &structuredUsage)
+		&row.AccessProvider, &isNativeKey, &accounting, &structuredUsage,
+		&row.UpstreamEndpoint, &row.UpstreamOrigin, &row.UpstreamTransport)
 	if errors.Is(err, sql.ErrNoRows) {
 		return row, ErrNotFound
 	}
@@ -659,6 +668,9 @@ func (r *Repository) GetUsageEvent(ctx context.Context, id int64) (UsageEventRow
 	if err != nil {
 		return row, err
 	}
+	row.UpstreamEndpoint = usage.NormalizeUpstreamEndpoint(row.UpstreamEndpoint)
+	row.UpstreamOrigin = usage.NormalizeUpstreamOrigin(row.UpstreamOrigin)
+	row.UpstreamTransport = usage.NormalizeUpstreamTransport(row.UpstreamTransport)
 	row.Failed = failed == 1
 	row.Generate = generate == 1
 	row.ClientAgent = usage.ClientAgentFromPersisted(storedClientAgent)

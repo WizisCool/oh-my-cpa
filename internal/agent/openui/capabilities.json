@@ -6959,6 +6959,15 @@
             },
             "fail_code": {
               "type": "string"
+            },
+            "upstream_endpoint": {
+              "type": "string"
+            },
+            "upstream_origin": {
+              "type": "string"
+            },
+            "upstream_transport": {
+              "type": "string"
             }
           },
           "required": [

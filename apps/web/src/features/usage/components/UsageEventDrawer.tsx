@@ -71,7 +71,11 @@ import {
   requestTransport,
 } from '../../../shared/types/usageEventMetrics';
 import { requestGroupName } from '../../../shared/types/usageEventLabels';
-import { requestFailureCause } from '../../../shared/types/requestDetailSummary';
+import {
+  observedUpstreamTarget,
+  requestFailureCause,
+  upstreamTransportLabelKey,
+} from '../../../shared/types/requestDetailSummary';
 import { CostBreakdownView } from '../../pricing/components/CostBreakdownView';
 import { useToast } from '../../../shared/components/feedback';
 import { LoadFailure, Notice } from '../../../shared/components/feedback';
@@ -199,7 +203,11 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
   const isRelatedErrorsPartial = !!result.data?.partial_errors?.includes('related_errors');
   const missing = <span className="terminal-muted">{t('events.not_captured')}</span>;
   const value = (text: string | null | undefined) => text || missing;
+  const monoValue = (text: string | null | undefined) => (
+    text ? <bdi dir="ltr" className="terminal-mono">{text}</bdi> : missing
+  );
   const transport = requestTransport(event);
+  const upstreamTarget = observedUpstreamTarget(event);
   const fields = (items: Array<[string, React.ReactNode]>) => (
     <FactList
       emphasis="quiet"
@@ -648,6 +656,12 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
                         [t('events.transport'), value(transport && t(`events.transport_${transport}`))],
                         [t('events.executor'), value(event.executor_type)],
                         [t('events.endpoint'), value(event.endpoint)],
+                        [t('events.upstream_origin'), monoValue(upstreamTarget?.origin)],
+                        [t('events.upstream_endpoint'), monoValue(upstreamTarget?.endpoint)],
+                        [
+                          t('events.upstream_transport'),
+                          upstreamTarget?.transport ? t(upstreamTransportLabelKey(upstreamTarget.transport)) : missing,
+                        ],
                       ]),
                     )}
                     {section(

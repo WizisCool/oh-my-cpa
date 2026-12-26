@@ -674,10 +674,13 @@ func (s *Service) registerUsageAnalytics(registry *capability.Registry) error {
 				return RequestsInspectOutput{}, err
 			}
 			detail := RequestDetail{
-				RequestItem:     projectRequest(row),
-				StructuredUsage: usage.SanitizeStructuredUsage(row.StructuredUsage),
-				FailStatusCode:  row.FailStatusCode,
-				FailCode:        row.FailCode,
+				RequestItem:       projectRequest(row),
+				StructuredUsage:   usage.SanitizeStructuredUsage(row.StructuredUsage),
+				FailStatusCode:    row.FailStatusCode,
+				FailCode:          row.FailCode,
+				UpstreamEndpoint:  usage.NormalizeUpstreamEndpoint(row.UpstreamEndpoint),
+				UpstreamOrigin:    usage.NormalizeUpstreamOrigin(row.UpstreamOrigin),
+				UpstreamTransport: usage.NormalizeUpstreamTransport(row.UpstreamTransport),
 			}
 			out := RequestsInspectOutput{Mode: "detail", Detail: &detail}
 			if input.IncludeCostBreakdown == nil || *input.IncludeCostBreakdown {

@@ -14,8 +14,10 @@ import {
 } from '../../../shared/types/usageEventIdentity';
 import { requestGroupName } from '../../../shared/types/usageEventLabels';
 import { eventTokensPerSecond, hasMeasurableTTFT, requestTransport, resolvedTierHintKey } from '../../../shared/types/usageEventMetrics';
+import { observedUpstreamTarget, upstreamTransportLabelKey } from '../../../shared/types/requestDetailSummary';
 import type {
   RequestFailureCode,
+  UpstreamTransport,
   UsageEventDetail,
   UsageEventDetailSection,
   UsageEventResponseHeader,
@@ -96,6 +98,9 @@ export interface RequestRecordLogDocument {
     auth_index?: string;
     account_id?: string;
     executor_type?: string;
+    upstream_origin?: string;
+    upstream_endpoint?: string;
+    upstream_transport?: UpstreamTransport;
     source?: string;
     provider_key_mask?: string;
     access_provider?: string;
@@ -207,6 +212,7 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
   const apiKeyMask = nonEmpty(maskKeyText(event.api_key_mask));
   const caller = nonEmpty(requestGroupName(event));
   const transport = requestTransport(event);
+  const upstreamTarget = observedUpstreamTarget(event);
   const rate = eventTokensPerSecond(event, input.tpsMode);
 
   const request: RequestRecordLogDocument['request'] = {
@@ -249,6 +255,9 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
     ...(nonEmpty(event.auth_index) ? { auth_index: nonEmpty(event.auth_index) } : {}),
     ...(accountId ? { account_id: accountId } : {}),
     ...(nonEmpty(event.executor_type) ? { executor_type: nonEmpty(event.executor_type) } : {}),
+    ...(upstreamTarget?.origin ? { upstream_origin: maskText(upstreamTarget.origin) } : {}),
+    ...(upstreamTarget?.endpoint ? { upstream_endpoint: maskText(upstreamTarget.endpoint) } : {}),
+    ...(upstreamTarget?.transport ? { upstream_transport: upstreamTarget.transport } : {}),
     ...(source ? { source } : {}),
     ...(providerKeyMask ? { provider_key_mask: providerKeyMask } : {}),
     ...(nonEmpty(event.access_provider) ? { access_provider: nonEmpty(event.access_provider) } : {}),
@@ -427,6 +436,12 @@ export function formatRequestRecordLog(doc: RequestRecordLogDocument, t: TFunc):
     kv(t('events.auth_index'), doc.routing.auth_index),
     kv(t('events.account_id'), doc.routing.account_id),
     kv(t('events.executor'), doc.routing.executor_type),
+    kv(t('events.upstream_origin'), doc.routing.upstream_origin),
+    kv(t('events.upstream_endpoint'), doc.routing.upstream_endpoint),
+    kv(
+      t('events.upstream_transport'),
+      doc.routing.upstream_transport ? t(upstreamTransportLabelKey(doc.routing.upstream_transport)) : undefined,
+    ),
     kv(t('events.credential'), doc.routing.credential),
     kv(t('events.identity_basis'), doc.routing.identity_basis ? t(`events.credential_${doc.routing.identity_basis}`) : undefined),
     kv(t('events.resource_id'), doc.routing.resource_id),

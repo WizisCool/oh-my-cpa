@@ -910,4 +910,51 @@ test('request sheet, JSON export, and record log handle file-backed API-key plug
     }).requests[0].account_id,
     undefined,
   );
+
+  // Single-record diagnostic log preserves observed upstream target when present and omits it when absent.
+  const observedUpstreamDoc = buildRequestRecordLog({
+    detail: {
+      event: {
+        ...apiKeyWithAccount,
+        upstream_origin: 'https://relay.example.com:8443',
+        upstream_endpoint: 'POST /v1/responses',
+        upstream_transport: 'websocket_relay',
+      },
+    },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.equal(observedUpstreamDoc.routing.upstream_origin, 'https://relay.example.com:8443');
+  assert.equal(observedUpstreamDoc.routing.upstream_endpoint, 'POST /v1/responses');
+  assert.equal(observedUpstreamDoc.routing.upstream_transport, 'websocket_relay');
+  const observedUpstreamText = formatRequestRecordLog(observedUpstreamDoc, (key) => enCatalog[key]);
+  assert.ok(observedUpstreamText.includes('Upstream origin: https://relay.example.com:8443'));
+  assert.ok(observedUpstreamText.includes('Upstream endpoint: POST /v1/responses'));
+  assert.ok(observedUpstreamText.includes('Upstream transport: WebSocket relay'));
+
+  // Any email or credential identity embedded in an upstream path/origin stays masked in record exports.
+  const identityUpstreamDoc = buildRequestRecordLog({
+    detail: {
+      event: {
+        ...apiKeyWithAccount,
+        upstream_origin: 'https://relay.example.com',
+        upstream_endpoint: 'POST /accounts/alice@example.com/v1/responses',
+        upstream_transport: 'http',
+      },
+    },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.ok(identityUpstreamDoc.routing.upstream_endpoint && !identityUpstreamDoc.routing.upstream_endpoint.includes('alice@example.com'));
+  assert.ok(!formatRequestRecordLog(identityUpstreamDoc, (key) => enCatalog[key]).includes('alice@example.com'));
+
+  assert.equal(acctRecordLog.routing.upstream_origin, undefined);
+  assert.equal(acctRecordLog.routing.upstream_endpoint, undefined);
+  assert.equal(acctRecordLog.routing.upstream_transport, undefined);
+  const legacyUpstreamText = formatRequestRecordLog(acctRecordLog, (key) => enCatalog[key]);
+  assert.ok(!legacyUpstreamText.includes('Upstream origin:'));
+  assert.ok(!legacyUpstreamText.includes('Upstream endpoint:'));
+  assert.ok(!legacyUpstreamText.includes('Upstream transport:'));
 });

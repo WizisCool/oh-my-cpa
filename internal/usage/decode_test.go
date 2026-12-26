@@ -360,3 +360,128 @@ func TestDecodeEventAccountIDAndSourceFingerprint(t *testing.T) {
 		t.Fatalf("secret-shaped account_id was not redacted: %q", scrubbed.AccountID)
 	}
 }
+
+func TestDecodeEventUpstreamTarget(t *testing.T) {
+	t.Parallel()
+	now := time.Now().UTC()
+	longHost := "https://" + strings.Repeat("a", MaxUpstreamHostBytes) + ".example.com"
+	longPath := "POST /" + strings.Repeat("a", MaxUpstreamPathBytes)
+
+	for _, tc := range []struct {
+		name          string
+		raw           string
+		wantEndpoint  string
+		wantOrigin    string
+		wantTransport UpstreamTransport
+	}{
+		{
+			name:          "http hop",
+			raw:           `{"request_id":"up-http","endpoint":"POST /v1/chat/completions","upstream_endpoint":"POST /v1/messages","upstream_origin":"https://api.anthropic.com","upstream_transport":"http","tokens":{"total_tokens":12}}`,
+			wantEndpoint:  "POST /v1/messages",
+			wantOrigin:    "https://api.anthropic.com",
+			wantTransport: UpstreamTransportHTTP,
+		},
+		{
+			name:          "websocket handshake",
+			raw:           `{"request_id":"up-ws","upstream_endpoint":"/backend-api/codex/responses","upstream_origin":"wss://chatgpt.com","upstream_transport":"websocket"}`,
+			wantEndpoint:  "/backend-api/codex/responses",
+			wantOrigin:    "wss://chatgpt.com",
+			wantTransport: UpstreamTransportWebsocket,
+		},
+		{
+			name:          "websocket relay with port",
+			raw:           `{"request_id":"up-relay","upstream_endpoint":"POST /v1/responses","upstream_origin":"https://relay.example.com:8443","upstream_transport":"websocket_relay"}`,
+			wantEndpoint:  "POST /v1/responses",
+			wantOrigin:    "https://relay.example.com:8443",
+			wantTransport: UpstreamTransportWebsocketRelay,
+		},
+		{
+			name:          "ipv6 origin and safe colon/token-count paths",
+			raw:           `{"request_id":"up-v6","upstream_endpoint":"POST /v1beta/models/gemini-2.5-pro:streamGenerateContent","upstream_origin":"HTTP://[::1]:8317/","upstream_transport":"http"}`,
+			wantEndpoint:  "POST /v1beta/models/gemini-2.5-pro:streamGenerateContent",
+			wantOrigin:    "http://[::1]:8317",
+			wantTransport: UpstreamTransportHTTP,
+		},
+		{
+			name:          "count_tokens path is not falsely treated as secret",
+			raw:           `{"request_id":"up-count","upstream_endpoint":"POST /v1/messages/count_tokens","upstream_origin":"https://api.anthropic.com","upstream_transport":"http"}`,
+			wantEndpoint:  "POST /v1/messages/count_tokens",
+			wantOrigin:    "https://api.anthropic.com",
+			wantTransport: UpstreamTransportHTTP,
+		},
+		{
+			name:          "legacy record without upstream fields stays empty",
+			raw:           `{"request_id":"up-legacy","provider":"openai","model":"gpt-5","tokens":{"total_tokens":5}}`,
+			wantEndpoint:  "",
+			wantOrigin:    "",
+			wantTransport: "",
+		},
+		{
+			name:          "query strings and fragments are stripped from endpoint and origin",
+			raw:           `{"request_id":"up-query","upstream_endpoint":"POST /v1/messages?beta=true&key=fixture#frag","upstream_origin":"https://api.anthropic.com?mode=test#top","upstream_transport":"http"}`,
+			wantEndpoint:  "POST /v1/messages",
+			wantOrigin:    "https://api.anthropic.com",
+			wantTransport: UpstreamTransportHTTP,
+		},
+		{
+			name:          "unknown transport and unsafe origin/endpoint are omitted",
+			raw:           `{"request_id":"up-unsafe","upstream_endpoint":"POST /v1/keys/sk-fixture-secret/messages","upstream_origin":"https://user:pass@api.example.com","upstream_transport":"grpc"}`,
+			wantEndpoint:  "",
+			wantOrigin:    "",
+			wantTransport: "",
+		},
+		{
+			name:          "origin with path or unsupported scheme is omitted",
+			raw:           `{"request_id":"up-origin-path","upstream_endpoint":"//evil.example/v1/messages","upstream_origin":"https://api.example.com/v1/messages","upstream_transport":"HTTP"}`,
+			wantEndpoint:  "",
+			wantOrigin:    "",
+			wantTransport: "",
+		},
+		{
+			name:          "oversized host and path are omitted rather than truncated",
+			raw:           fmt.Sprintf(`{"request_id":"up-big","upstream_endpoint":%q,"upstream_origin":%q,"upstream_transport":"http"}`, longPath, longHost),
+			wantEndpoint:  "",
+			wantOrigin:    "",
+			wantTransport: UpstreamTransportHTTP,
+		},
+		{
+			name:          "encoded query/delimiter and oauth token paths are omitted",
+			raw:           `{"request_id":"up-encoded","upstream_endpoint":"POST /v1/messages%3Fkey%3Dsecret","upstream_origin":"ftp://api.example.com","upstream_transport":"http"}`,
+			wantEndpoint:  "",
+			wantOrigin:    "",
+			wantTransport: UpstreamTransportHTTP,
+		},
+		{
+			name:          "opaque long segment and full URL in endpoint are omitted",
+			raw:           fmt.Sprintf(`{"request_id":"up-opaque","upstream_endpoint":"POST /v1/%s","upstream_origin":"https://api.example.com:99999","upstream_transport":"http"}`, strings.Repeat("x", 84)),
+			wantEndpoint:  "",
+			wantOrigin:    "",
+			wantTransport: UpstreamTransportHTTP,
+		},
+		{
+			name:          "invalid method and secret-shaped host omitted",
+			raw:           `{"request_id":"up-method","upstream_endpoint":"POST1 /v1/oauth/token","upstream_origin":"https://sk-fixture-secret.example.com","upstream_transport":"websocket"}`,
+			wantEndpoint:  "",
+			wantOrigin:    "",
+			wantTransport: UpstreamTransportWebsocket,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			event, err := DecodeEvent(tc.raw, "default", now)
+			if err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if event.UpstreamEndpoint != tc.wantEndpoint || event.UpstreamOrigin != tc.wantOrigin || event.UpstreamTransport != tc.wantTransport {
+				t.Fatalf("upstream target = (%q, %q, %q), want (%q, %q, %q)",
+					event.UpstreamEndpoint, event.UpstreamOrigin, event.UpstreamTransport,
+					tc.wantEndpoint, tc.wantOrigin, tc.wantTransport)
+			}
+			// Sanitization is idempotent across decode, persistence and read boundaries.
+			if NormalizeUpstreamEndpoint(event.UpstreamEndpoint) != event.UpstreamEndpoint ||
+				NormalizeUpstreamOrigin(event.UpstreamOrigin) != event.UpstreamOrigin ||
+				NormalizeUpstreamTransport(event.UpstreamTransport) != event.UpstreamTransport {
+				t.Fatalf("normalizers are not idempotent for (%q, %q, %q)", event.UpstreamEndpoint, event.UpstreamOrigin, event.UpstreamTransport)
+			}
+		})
+	}
+}
