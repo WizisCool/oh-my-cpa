@@ -98,6 +98,8 @@ export interface OAuthWorkspaceDiagnostics {
 export interface OAuthWorkspaceDiagnosticReadiness {
   isFilesSettled: boolean;
   isQuotaSettled: boolean;
+  hasError?: boolean;
+  previousQuotaOnly?: number;
 }
 
 export interface OAuthWorkspaceQueryState {
@@ -479,8 +481,11 @@ export function buildOAuthWorkspaceProjection(
  *
  * Auth-file diagnostics (`duplicateIndexes`, `duplicateFiles`, `missingIndexes`) come from a
  * single response and remain visible immediately. `quotaOnly` compares two independent queries
- * (`management-auth-files` and `management-quota`), so it waits until both reads have settled
- * without error to avoid flagging deleted credentials while the quota read is still refreshing.
+ * (`management-auth-files` and `management-quota`), so it updates only once both reads have
+ * settled without error: while either query is refreshing it holds the last settled count
+ * (starting at 0), preventing transient post-delete warnings while keeping an established
+ * warning mounted during routine background polls. When either query errors, `quotaOnly` clears
+ * to 0 so the dedicated load-failure banner owns the error.
  */
 export function resolveOAuthWorkspaceDiagnostics(
   projection: OAuthWorkspaceProjection,
@@ -489,9 +494,11 @@ export function resolveOAuthWorkspaceDiagnostics(
   const duplicateIndexes = projection.duplicateAuthIndexes.length;
   const duplicateFiles = projection.duplicateFileNames.length;
   const missingIndexes = projection.missingAuthIndexCount;
-  const quotaOnly = readiness.isFilesSettled && readiness.isQuotaSettled
-    ? projection.quotaOnly.length
-    : 0;
+  const quotaOnly = readiness.hasError
+    ? 0
+    : readiness.isFilesSettled && readiness.isQuotaSettled
+      ? projection.quotaOnly.length
+      : (readiness.previousQuotaOnly ?? 0);
   return {
     duplicateIndexes,
     duplicateFiles,

@@ -198,10 +198,19 @@ export const OAuthManagementPage: React.FC = () => {
     ),
     [choices, filesQuery.data?.files, multiPortalKeys, quotaQuery.data?.quotas],
   );
+  const isFilesSettled = filesQuery.isSuccess && filesQuery.fetchStatus === 'idle' && !filesQuery.isPlaceholderData;
+  const isQuotaSettled = quotaQuery.isSuccess && quotaQuery.fetchStatus === 'idle' && !quotaQuery.isPlaceholderData;
+  const hasDiagnosticQueryError = filesQuery.isError || quotaQuery.isError;
+  const [settledQuotaOnly, setSettledQuotaOnly] = React.useState(0);
   const diagnostics = resolveOAuthWorkspaceDiagnostics(projection, {
-    isFilesSettled: filesQuery.isSuccess && filesQuery.fetchStatus === 'idle' && !filesQuery.isPlaceholderData,
-    isQuotaSettled: quotaQuery.isSuccess && quotaQuery.fetchStatus === 'idle' && !quotaQuery.isPlaceholderData,
+    isFilesSettled,
+    isQuotaSettled,
+    hasError: hasDiagnosticQueryError,
+    previousQuotaOnly: settledQuotaOnly,
   });
+  if (diagnostics.quotaOnly !== settledQuotaOnly) {
+    setSettledQuotaOnly(diagnostics.quotaOnly);
+  }
   const records = projection.records;
   const recordsRef = React.useRef(records);
   React.useEffect(() => {

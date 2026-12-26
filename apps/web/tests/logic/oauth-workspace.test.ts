@@ -255,6 +255,25 @@ test('diagnostics: quota-only waits until both queries settle while file diagnos
     resolveOAuthWorkspaceDiagnostics(mixed, { isFilesSettled: true, isQuotaSettled: true }),
     { duplicateIndexes: 1, duplicateFiles: 1, missingIndexes: 1, quotaOnly: 1, hasIssues: true },
   );
+
+  // Holds an established quota-only count during routine refreshes, and clears it on query error.
+  assert.deepEqual(
+    resolveOAuthWorkspaceDiagnostics(transientMismatch, {
+      isFilesSettled: false,
+      isQuotaSettled: false,
+      previousQuotaOnly: 1,
+    }),
+    { duplicateIndexes: 0, duplicateFiles: 0, missingIndexes: 0, quotaOnly: 1, hasIssues: true },
+  );
+  assert.deepEqual(
+    resolveOAuthWorkspaceDiagnostics(transientMismatch, {
+      isFilesSettled: true,
+      isQuotaSettled: false,
+      hasError: true,
+      previousQuotaOnly: 1,
+    }),
+    { duplicateIndexes: 0, duplicateFiles: 0, missingIndexes: 0, quotaOnly: 0, hasIssues: false },
+  );
 });
 
 test('identity: duplicate filenames disable writes even when auth indexes differ', () => {

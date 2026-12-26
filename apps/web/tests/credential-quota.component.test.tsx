@@ -1434,6 +1434,45 @@ describe('OAuth workspace sync diagnostics', () => {
       view.unmount();
     }
   });
+
+  it('keeps an established quota-only warning mounted while a background refetch is in flight', async () => {
+    const initialFiles = [
+      file('cred-a.json', { auth_index: 'idx-a', display_name: 'Seat A' }),
+    ];
+    let currentQuotas: QuotaItem[] = [
+      quota('idx-a', [quotaWindow('five_hour', 90, 3)], { name: 'cred-a.json' }),
+      quota('idx-orphan', [quotaWindow('five_hour', 60, 3)], { name: 'orphan.json' }),
+    ];
+    const api = installOmcApi({ authFiles: initialFiles.map((entry) => ({ file: entry, fields: {} })) });
+    api.on('GET', '/management/quota', () => ({ quotas: currentQuotas }));
+
+    const router = createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] });
+    const view = renderWithOmc(<RouterProvider router={router} />);
+    try {
+      expect(await screen.findByText('Duplicate auth indexes: 0; duplicate filenames: 0; missing auth indexes: 0; quota-only observations: 1.')).toBeTruthy();
+
+      const heldFiles = api.hold('GET', '/management/auth-files');
+      const heldQuota = api.hold('GET', '/management/quota');
+
+      void view.client.refetchQueries({ queryKey: ['management-auth-files'] });
+      void view.client.refetchQueries({ queryKey: ['management-quota'] });
+      await Promise.all([heldFiles.arrived, heldQuota.arrived]);
+
+      // Established warning stays mounted while background polling refetches both queries.
+      expect(screen.getByText('Duplicate auth indexes: 0; duplicate filenames: 0; missing auth indexes: 0; quota-only observations: 1.')).toBeTruthy();
+
+      currentQuotas = [
+        quota('idx-a', [quotaWindow('five_hour', 85, 3)], { name: 'cred-a.json' }),
+      ];
+      heldFiles.release();
+      heldQuota.release();
+
+      expect(await screen.findByText('85%')).toBeTruthy();
+      await waitFor(() => expect(screen.queryByText(/Duplicate auth indexes:/i)).toBeNull());
+    } finally {
+      view.unmount();
+    }
+  });
 });
 
 describe('provider navigation', () => {
