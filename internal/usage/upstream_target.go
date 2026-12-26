@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"net"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -75,10 +76,18 @@ func NormalizeUpstreamOrigin(raw string) string {
 		return ""
 	}
 	host := parsed.Host
-	if host == "" || len(host) > MaxUpstreamHostBytes || parsed.Hostname() == "" {
+	hostname := parsed.Hostname()
+	if host == "" || len(host) > MaxUpstreamHostBytes || hostname == "" {
 		return ""
 	}
 	if strings.HasSuffix(host, ":") || strings.ContainsAny(host, "/@?#%\\ ") {
+		return ""
+	}
+	if strings.HasPrefix(host, "[") {
+		if net.ParseIP(hostname) == nil {
+			return ""
+		}
+	} else if strings.Contains(hostname, ":") || strings.Count(host, ":") > 1 {
 		return ""
 	}
 	if port := parsed.Port(); port != "" {

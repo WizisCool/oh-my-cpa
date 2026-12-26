@@ -933,22 +933,33 @@ test('request sheet, JSON export, and record log handle file-backed API-key plug
   assert.ok(observedUpstreamText.includes('Upstream endpoint: POST /v1/responses'));
   assert.ok(observedUpstreamText.includes('Upstream transport: WebSocket relay'));
 
-  // Any email or credential identity embedded in an upstream path/origin stays masked in record exports.
-  const identityUpstreamDoc = buildRequestRecordLog({
-    detail: {
-      event: {
-        ...apiKeyWithAccount,
-        upstream_origin: 'https://relay.example.com',
-        upstream_endpoint: 'POST /accounts/alice@example.com/v1/responses',
-        upstream_transport: 'http',
+  // Any email or credential identity embedded in an upstream path/origin (literal or
+  // percent-encoded) stays masked in both JSON and text record exports.
+  for (const endpoint of [
+    'POST /accounts/alice@example.com/v1/responses',
+    'POST /accounts/alice%40example.com/v1/responses',
+    'POST /accounts/%61lice%40example.com/v1/responses',
+  ]) {
+    const identityUpstreamDoc = buildRequestRecordLog({
+      detail: {
+        event: {
+          ...apiKeyWithAccount,
+          upstream_origin: 'https://relay.example.com',
+          upstream_endpoint: endpoint,
+          upstream_transport: 'http',
+        },
       },
-    },
-    tpsMode: 'exclude_ttft',
-    exportedAt: new Date(0),
-    credentials: indexCredentialFiles([]),
-  });
-  assert.ok(identityUpstreamDoc.routing.upstream_endpoint && !identityUpstreamDoc.routing.upstream_endpoint.includes('alice@example.com'));
-  assert.ok(!formatRequestRecordLog(identityUpstreamDoc, (key) => enCatalog[key]).includes('alice@example.com'));
+      tpsMode: 'exclude_ttft',
+      exportedAt: new Date(0),
+      credentials: indexCredentialFiles([]),
+    });
+    assert.equal(identityUpstreamDoc.routing.upstream_origin, 'https://relay.example.com');
+    assert.equal(identityUpstreamDoc.routing.upstream_endpoint, 'POST /accounts/al•••e@example.com/v1/responses');
+    const serializedJson = JSON.stringify(identityUpstreamDoc);
+    assert.ok(!serializedJson.includes('alice@example.com') && !serializedJson.includes('alice%40example.com') && !serializedJson.includes('%61lice%40example.com'));
+    const serializedText = formatRequestRecordLog(identityUpstreamDoc, (key) => enCatalog[key]);
+    assert.ok(!serializedText.includes('alice@example.com') && !serializedText.includes('alice%40example.com') && !serializedText.includes('%61lice%40example.com'));
+  }
 
   assert.equal(acctRecordLog.routing.upstream_origin, undefined);
   assert.equal(acctRecordLog.routing.upstream_endpoint, undefined);

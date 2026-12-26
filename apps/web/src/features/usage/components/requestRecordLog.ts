@@ -150,6 +150,35 @@ function nonEmpty(value: string | null | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
+/**
+ * Masks credential identities and email addresses in an observed upstream endpoint
+ * path, including percent-encoded forms such as `%40`, while keeping ordinary API
+ * paths untouched.
+ */
+function maskUpstreamEndpoint(raw: string, maskText: (value: string) => string): string {
+  const space = raw.indexOf(' ');
+  const prefix = space > 0 ? raw.slice(0, space + 1) : '';
+  const path = space > 0 ? raw.slice(space + 1) : raw;
+  const maskedPath = path
+    .split('/')
+    .map((segment) => {
+      if (!segment) return segment;
+      let decoded = segment;
+      if (segment.includes('%')) {
+        try {
+          decoded = decodeURIComponent(segment);
+        } catch {
+          decoded = segment.replace(/%40/gi, '@');
+        }
+      }
+      const maskedDecoded = maskText(decoded);
+      if (maskedDecoded !== decoded) return maskedDecoded;
+      return maskText(segment);
+    })
+    .join('/');
+  return `${prefix}${maskedPath}`;
+}
+
 function sanitizeRecordFileStem(requestId: string): string {
   const cleaned = requestId.trim().replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[._-]+|[._-]+$/g, '');
   return cleaned.slice(0, 80);
@@ -256,7 +285,7 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
     ...(accountId ? { account_id: accountId } : {}),
     ...(nonEmpty(event.executor_type) ? { executor_type: nonEmpty(event.executor_type) } : {}),
     ...(upstreamTarget?.origin ? { upstream_origin: maskText(upstreamTarget.origin) } : {}),
-    ...(upstreamTarget?.endpoint ? { upstream_endpoint: maskText(upstreamTarget.endpoint) } : {}),
+    ...(upstreamTarget?.endpoint ? { upstream_endpoint: maskUpstreamEndpoint(upstreamTarget.endpoint, maskText) } : {}),
     ...(upstreamTarget?.transport ? { upstream_transport: upstreamTarget.transport } : {}),
     ...(source ? { source } : {}),
     ...(providerKeyMask ? { provider_key_mask: providerKeyMask } : {}),

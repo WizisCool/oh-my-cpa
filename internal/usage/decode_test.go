@@ -465,11 +465,42 @@ func TestDecodeEventUpstreamTarget(t *testing.T) {
 			wantOrigin:    "",
 			wantTransport: UpstreamTransportWebsocket,
 		},
+		{
+			name:          "malformed non-bracketed multi-colon authority and invalid bracketed host omitted",
+			raw:           `{"request_id":"up-bad-host","upstream_endpoint":"/backend-api/codex/responses","upstream_origin":"wss://api.example.com:80:90","upstream_transport":"websocket"}`,
+			wantEndpoint:  "/backend-api/codex/responses",
+			wantOrigin:    "",
+			wantTransport: UpstreamTransportWebsocket,
+		},
+		{
+			name:          "non-ip bracketed authority omitted",
+			raw:           `{"request_id":"up-bad-bracket","upstream_endpoint":"POST /v1/messages","upstream_origin":"https://[not-an-ip]:443","upstream_transport":"http"}`,
+			wantEndpoint:  "POST /v1/messages",
+			wantOrigin:    "",
+			wantTransport: UpstreamTransportHTTP,
+		},
+		{
+			name:          "wrong JSON types in optional upstream fields drop only diagnostics without rejecting record",
+			raw:           `{"request_id":"up-wrong-type","provider":"openai","model":"gpt-5","tokens":{"total_tokens":42},"upstream_endpoint":123,"upstream_origin":{"host":"api.example.com"},"upstream_transport":["http"]}`,
+			wantEndpoint:  "",
+			wantOrigin:    "",
+			wantTransport: "",
+		},
+		{
+			name:          "partial wrong JSON type keeps valid sibling diagnostic fields",
+			raw:           `{"request_id":"up-partial-type","provider":"openai","model":"gpt-5","tokens":{"total_tokens":9},"upstream_endpoint":"POST /v1/responses","upstream_origin":false,"upstream_transport":"http"}`,
+			wantEndpoint:  "POST /v1/responses",
+			wantOrigin:    "",
+			wantTransport: UpstreamTransportHTTP,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			event, err := DecodeEvent(tc.raw, "default", now)
 			if err != nil {
 				t.Fatalf("decode: %v", err)
+			}
+			if tc.name == "wrong JSON types in optional upstream fields drop only diagnostics without rejecting record" && event.TotalTokens != 42 {
+				t.Fatalf("TotalTokens = %d, want 42", event.TotalTokens)
 			}
 			if event.UpstreamEndpoint != tc.wantEndpoint || event.UpstreamOrigin != tc.wantOrigin || event.UpstreamTransport != tc.wantTransport {
 				t.Fatalf("upstream target = (%q, %q, %q), want (%q, %q, %q)",

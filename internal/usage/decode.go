@@ -144,12 +144,13 @@ type Payload struct {
 	ResponseModel        string          `json:"response_model,omitempty"`
 	ResponseHeaders      json.RawMessage `json:"response_headers,omitempty"`
 	// UpstreamEndpoint, UpstreamOrigin and UpstreamTransport carry CPA v8.1.38+'s
-	// last observed safe upstream hop for this attempt. Absence means no safe
-	// target was observed (older gateway or rejected target), never the
-	// configured credential base URL.
-	UpstreamEndpoint  string            `json:"upstream_endpoint,omitempty"`
-	UpstreamOrigin    string            `json:"upstream_origin,omitempty"`
-	UpstreamTransport UpstreamTransport `json:"upstream_transport,omitempty"`
+	// last observed safe upstream hop for this attempt. Decoded via RawMessage so
+	// a nonconforming JSON type drops only the diagnostic field without rejecting
+	// the usage accounting record. Absence means no safe target was observed
+	// (older gateway or rejected target), never the configured credential base URL.
+	UpstreamEndpoint  json.RawMessage `json:"upstream_endpoint,omitempty"`
+	UpstreamOrigin    json.RawMessage `json:"upstream_origin,omitempty"`
+	UpstreamTransport json.RawMessage `json:"upstream_transport,omitempty"`
 }
 
 // FailDetail is how CPA reports why a request failed. A successful record
@@ -368,9 +369,9 @@ func DecodeEventWithFingerprinter(raw string, instanceID string, observedAt time
 	event.FailStatusCode, event.FailBody, event.FailCode = failDetail(payload)
 	event.QuotaSignal = ExtractQuotaSignal(payload.ResponseHeaders, event.Provider, event.TimestampMS)
 	event.ResponseHeaders = responseHeadersFromPayload(payload.ResponseHeaders)
-	event.UpstreamEndpoint = NormalizeUpstreamEndpoint(payload.UpstreamEndpoint)
-	event.UpstreamOrigin = NormalizeUpstreamOrigin(payload.UpstreamOrigin)
-	event.UpstreamTransport = NormalizeUpstreamTransport(payload.UpstreamTransport)
+	event.UpstreamEndpoint = NormalizeUpstreamEndpoint(decodeOptionalString(payload.UpstreamEndpoint))
+	event.UpstreamOrigin = NormalizeUpstreamOrigin(decodeOptionalString(payload.UpstreamOrigin))
+	event.UpstreamTransport = NormalizeUpstreamTransport(UpstreamTransport(decodeOptionalString(payload.UpstreamTransport)))
 	return event, nil
 }
 
@@ -654,3 +655,16 @@ func nonNegativePointer(value *int64) *int64 {
 }
 
 func trim(value string) string { return strings.TrimSpace(value) }
+
+// decodeOptionalString decodes an optional JSON string field while isolating
+// malformed or non-string values so optional diagnostics never reject a record.
+func decodeOptionalString(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return ""
+	}
+	return value
+}
