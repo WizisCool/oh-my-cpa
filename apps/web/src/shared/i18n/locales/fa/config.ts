@@ -170,6 +170,8 @@ export default {
   'cfg.f_sig_cache_desc': 'امضای بلوک تفکر را اعتبارسنجی و امضاهای گمشده را از کش بازیابی می‌کند',
   'cfg.f_sig_strict': 'اعتبارسنجی سخت‌گیرانهٔ امضا',
   'cfg.f_claude_ua': 'Claude User-Agent',
+  'cfg.f_claude_min_native_version': 'حداقل نسخهٔ کلاینت بومی',
+  'cfg.f_claude_min_native_version_desc': 'حداقل نسخهٔ اختیاری (شامل خود نسخه) با قالب X.Y.Z در همان شاخهٔ major/minor مبنای user-agent برای حفظ عبور مستقیم کلاینت‌های بومی تأییدشدهٔ Claude Code، بدون بازنویسی اثر انگشت خروجی. مقادیر نامعتبر یا خارج از این شاخه توسط CPA نادیده گرفته می‌شوند و حد پایهٔ داخلی اعمال می‌شود؛ برای پیش‌فرض خالی بگذارید.',
   'cfg.f_claude_pkg': 'Claude Package-Version',
   'cfg.f_claude_runtime': 'Claude Runtime-Version',
   'cfg.f_claude_os': 'Claude OS',

@@ -170,6 +170,8 @@ export default {
   'cfg.f_sig_cache_desc': 'Проверка подписей блоков размышления и восстановление из кэша',
   'cfg.f_sig_strict': 'Строгая проверка подписей',
   'cfg.f_claude_ua': 'User-Agent Claude',
+  'cfg.f_claude_min_native_version': 'Минимальная версия нативного клиента',
+  'cfg.f_claude_min_native_version_desc': 'Необязательная минимальная версия (включительно) в формате X.Y.Z в той же ветке major/minor, что и базовый user-agent, определяющая сквозную передачу подтверждённых нативных клиентов Claude Code без изменения исходящего отпечатка. Некорректные значения и значения из другой ветки CPA игнорирует, применяя встроенный порог; оставьте пустым для значения по умолчанию.',
   'cfg.f_claude_pkg': 'Package-Version Claude',
   'cfg.f_claude_runtime': 'Runtime-Version Claude',
   'cfg.f_claude_os': 'ОС Claude',

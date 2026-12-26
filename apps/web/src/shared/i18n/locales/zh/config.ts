@@ -167,6 +167,8 @@ export default {
   'cfg.f_sig_cache_desc': '校验思考块签名并从缓存恢复缺失签名',
   'cfg.f_sig_strict': '严格签名校验',
   'cfg.f_claude_ua': 'Claude User-Agent',
+  'cfg.f_claude_min_native_version': '最低原生客户端版本',
+  'cfg.f_claude_min_native_version_desc': '可选的包含式最低原生版本（X.Y.Z），须与 user-agent 基线处于同一主次版本线，仅决定已验证的原生 Claude Code 客户端是否保持透传，不改写对外指纹。格式无效或跨版本线时 CPA 会忽略该值并沿用内置下限；留空使用默认值。',
   'cfg.f_claude_pkg': 'Claude Package-Version',
   'cfg.f_claude_runtime': 'Claude Runtime-Version',
   'cfg.f_claude_os': 'Claude OS',

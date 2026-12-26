@@ -4,12 +4,17 @@ import { PAYLOAD_PATH } from './payloadRules';
 
 /**
  * Presence wins over truthiness: a canonical false/null must not inherit an old
- * true. If CPA omits both spellings, the historical alias is writable on every
- * supported v8 gateway, including versions that reject the newer root sections.
+ * true. A historical alias is kept only while that alias is already present in
+ * the document; omitted settings write to the canonical v8 path. CPA v8.1.29+
+ * (`ProjectV8ConfigLayout`) already projects stored aliases onto their canonical
+ * sections before serving `GET /v8/management/config.yaml`, so writing omitted
+ * fields to the canonical path keeps them alongside canonical-only siblings
+ * (e.g. `upstream.claude.tool-search`) and avoids alias subtree PUTs under
+ * `oauth.providers.*` whose alias projection would discard canonical siblings.
  */
 export function getFieldYamlPath(doc: Document | null, field: ConfigFieldDefinition): string[] {
   if (!field.legacyYamlPath || doc?.hasIn(field.yamlPath)) return field.yamlPath;
-  return field.legacyYamlPath;
+  return doc?.hasIn(field.legacyYamlPath) ? field.legacyYamlPath : field.yamlPath;
 }
 
 /**

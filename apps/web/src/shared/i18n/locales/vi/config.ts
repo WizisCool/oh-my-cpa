@@ -170,6 +170,8 @@ export default {
   'cfg.f_sig_cache_desc': 'Xác thực chữ ký khối thinking và khôi phục từ cache',
   'cfg.f_sig_strict': 'Xác thực chữ ký nghiêm ngặt',
   'cfg.f_claude_ua': 'User-Agent Claude',
+  'cfg.f_claude_min_native_version': 'Phiên bản client gốc tối thiểu',
+  'cfg.f_claude_min_native_version_desc': 'Phiên bản tối thiểu tùy chọn dạng X.Y.Z (bao gồm chính nó) trong cùng nhánh chính/phụ của user-agent nền để giữ truyền thẳng cho client Claude Code gốc đã xác minh, không viết lại dấu vân tay gửi đi. Giá trị sai định dạng hoặc khác nhánh sẽ bị CPA bỏ qua và dùng ngưỡng mặc định có sẵn; để trống để dùng mặc định.',
   'cfg.f_claude_pkg': 'Claude Package-Version',
   'cfg.f_claude_runtime': 'Claude Runtime-Version',
   'cfg.f_claude_os': 'Hệ điều hành Claude',

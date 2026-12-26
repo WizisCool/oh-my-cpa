@@ -481,13 +481,13 @@ for (const setting of CODEX_BEHAVIOR_FIELDS) {
     }
   });
 
-  test(`${setting.id} uses the historical alias when omitted and prunes a reverted edit`, () => {
+  test(`${setting.id} uses the canonical path when omitted and prunes a reverted edit`, () => {
     const baseline = parseDocument('server: {port: 8317}\n');
     const draft = parseDocument(baseline.toString());
     assert.equal(getFieldSemanticValue(baseline, field(setting.id)), false);
     updateFieldWithBaseline(draft, baseline, field(setting.id), true);
-    assert.equal(draft.getIn(historicalPath), true);
-    assert.equal(draft.hasIn(setting.path), false);
+    assert.equal(draft.getIn(setting.path), true);
+    assert.equal(draft.hasIn(historicalPath), false);
     updateFieldWithBaseline(draft, baseline, field(setting.id), false);
     assert.equal(draft.toString(), baseline.toString());
   });
@@ -497,7 +497,7 @@ for (const setting of CODEX_BEHAVIOR_FIELDS) {
       [historicalYaml, canonicalYaml],
       [canonicalYaml, historicalYaml],
       [historicalYaml, canonicalYaml + historicalYaml],
-      ['server: {port: 8317}\n', canonicalYaml.replace('true # enabled', 'false # disabled')],
+      ['server: {port: 8317}\n', historicalYaml.replace('true # enabled', 'false # disabled')],
     ]) {
       const baseline = parseDocument(baselineYaml);
       const source = parseDocument(sourceYaml);
@@ -538,6 +538,218 @@ for (const setting of CODEX_BEHAVIOR_FIELDS) {
     assert.deepEqual(computeConfigChanges(parseDocument(nextYaml), rebased), [{ path: setting.path, value: true }]);
   });
 }
+
+test('claudeHeaderMinNativeVersion sits beside claudeHeaderUserAgent and round-trips across canonical and legacy paths', () => {
+  const minVerField = field('claudeHeaderMinNativeVersion');
+  const canonicalPath = ['upstream', 'claude', 'header-defaults', 'min-native-version'];
+  const legacyPath = ['oauth', 'providers', 'claude', 'header-defaults', 'min-native-version'];
+
+  assert.equal(minVerField.sectionId, 'providers');
+  assert.equal(minVerField.type, 'string');
+  assert.equal(minVerField.labelKey, 'cfg.f_claude_min_native_version');
+  assert.equal(minVerField.descKey, 'cfg.f_claude_min_native_version_desc');
+  assert.deepEqual(minVerField.yamlPath, canonicalPath);
+  assert.deepEqual(minVerField.legacyYamlPath, legacyPath);
+  assert.equal(minVerField.placeholder, '2.1.321');
+  assert.equal(minVerField.defaultValue, undefined);
+  assert.equal(minVerField.stringValidation, undefined);
+  assert.equal(configControlWidth(minVerField), 'long');
+
+  const claudeHeadersGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_claude_headers');
+  assert.ok(claudeHeadersGroup);
+  assert.equal(
+    claudeHeadersGroup.fieldIds.indexOf('claudeHeaderMinNativeVersion'),
+    claudeHeadersGroup.fieldIds.indexOf('claudeHeaderUserAgent') + 1,
+  );
+
+  // Discoverable through search by YAML path, keywords, or localized label/description.
+  const t = ((key: string) => key) as Parameters<typeof searchConfigFields>[1];
+  const findIds = (query: string) => searchConfigFields(query, t).flatMap((group) => group.matchedFieldIds);
+  for (const query of ['min-native-version', 'upstream.claude.header-defaults.min-native-version', 'claude passthrough']) {
+    assert.ok(findIds(query).includes('claudeHeaderMinNativeVersion'), `expected search "${query}" to match`);
+  }
+
+  // Canonical path present: read, edit, change summary, clear/remove, and lossless revert.
+  const canonicalYaml = `${SERVER_YAML}upstream:
+    claude:
+        header-defaults:
+            user-agent: "claude-cli/2.1.354 (external, cli)" # keep baseline
+            min-native-version: "2.1.321" # floor
+`;
+  const canonicalServer = parseDocument(canonicalYaml);
+  const canonicalDraft = canonicalServer.clone();
+  assert.equal(getFieldSemanticValue(canonicalServer, minVerField), '2.1.321');
+  assert.deepEqual(computeConfigChanges(canonicalServer, canonicalDraft), []);
+
+  updateFieldWithBaseline(canonicalDraft, canonicalServer, minVerField, '2.1.345');
+  assert.deepEqual(computeConfigChanges(canonicalServer, canonicalDraft), [
+    { path: canonicalPath, value: '2.1.345' },
+  ]);
+  assert.equal(canonicalDraft.hasIn(legacyPath), false);
+  const canonicalEditSummary = configFieldChanges(canonicalDraft, canonicalServer, new Set());
+  assert.deepEqual(
+    canonicalEditSummary.map(({ field: f, before, after }) => [
+      f.id,
+      describeConfigValue(f, before, t),
+      describeConfigValue(f, after, t),
+    ]),
+    [['claudeHeaderMinNativeVersion', '2.1.321', '2.1.345']],
+  );
+
+  const canonicalCleared = canonicalServer.clone();
+  updateFieldWithBaseline(canonicalCleared, canonicalServer, minVerField, '');
+  assert.deepEqual(computeConfigChanges(canonicalServer, canonicalCleared), [
+    { path: canonicalPath, remove: true },
+  ]);
+  assert.equal(canonicalCleared.getIn(['upstream', 'claude', 'header-defaults', 'user-agent']), 'claude-cli/2.1.354 (external, cli)');
+  assert.deepEqual(
+    configFieldChanges(canonicalCleared, canonicalServer, new Set()).map(({ field: f, before, after }) => [
+      f.id,
+      describeConfigValue(f, before, t),
+      describeConfigValue(f, after, t),
+    ]),
+    [['claudeHeaderMinNativeVersion', '2.1.321', 'cfg.value_unset']],
+  );
+
+  updateFieldWithBaseline(canonicalDraft, canonicalServer, minVerField, '2.1.321');
+  assert.equal(canonicalDraft.toString(), canonicalServer.toString(), 'reverting restores comments and quoting');
+
+  // Explicit empty string in canonical or legacy YAML stays clean until edited and reverts losslessly.
+  for (const [label, emptyYaml, path] of [
+    ['canonical', 'upstream:\n  claude:\n    header-defaults:\n      min-native-version: "" # default\n', canonicalPath],
+    ['legacy', 'oauth:\n  providers:\n    claude:\n      header-defaults:\n        min-native-version: "" # default\n', legacyPath],
+  ] as const) {
+    const emptyServer = parseDocument(emptyYaml);
+    const emptyDraft = emptyServer.clone();
+    assert.equal(getFieldSemanticValue(emptyServer, minVerField), '', `${label} empty string reads as empty`);
+    assert.equal(isConfigSemanticallyEqual(emptyDraft, emptyServer, ALL_CONFIG_FIELDS), true);
+    updateFieldWithBaseline(emptyDraft, emptyServer, minVerField, '');
+    assert.equal(emptyDraft.toString(), emptyYaml);
+    assert.deepEqual(computeConfigChanges(emptyServer, emptyDraft), []);
+
+    updateFieldWithBaseline(emptyDraft, emptyServer, minVerField, '2.1.321');
+    assert.deepEqual(computeConfigChanges(emptyServer, emptyDraft), [{ path: [...path], value: '2.1.321' }]);
+    updateFieldWithBaseline(emptyDraft, emptyServer, minVerField, '');
+    assert.equal(emptyDraft.toString(), emptyYaml, `${label} revert restores explicit empty node`);
+  }
+
+  // Legacy path present: read, edit, change summary, clear/remove, and lossless revert without writing canonical.
+  const legacyYaml = `${SERVER_YAML}oauth:
+    providers:
+        claude:
+            header-defaults:
+                user-agent: "claude-cli/2.1.354 (external, cli)" # keep baseline
+                min-native-version: "2.1.321" # legacy floor
+`;
+  const legacyServer = parseDocument(legacyYaml);
+  const legacyDraft = legacyServer.clone();
+  assert.equal(getFieldSemanticValue(legacyServer, minVerField), '2.1.321');
+
+  updateFieldWithBaseline(legacyDraft, legacyServer, minVerField, '2.1.345');
+  assert.deepEqual(computeConfigChanges(legacyServer, legacyDraft), [
+    { path: legacyPath, value: '2.1.345' },
+  ]);
+  assert.equal(legacyDraft.hasIn(canonicalPath), false);
+  assert.deepEqual(
+    configFieldChanges(legacyDraft, legacyServer, new Set()).map(({ field: f, before, after }) => [
+      f.id,
+      describeConfigValue(f, before, t),
+      describeConfigValue(f, after, t),
+    ]),
+    [['claudeHeaderMinNativeVersion', '2.1.321', '2.1.345']],
+  );
+
+  const legacyCleared = legacyServer.clone();
+  updateFieldWithBaseline(legacyCleared, legacyServer, minVerField, '');
+  assert.deepEqual(computeConfigChanges(legacyServer, legacyCleared), [
+    { path: legacyPath, remove: true },
+  ]);
+  assert.equal(legacyCleared.getIn(['oauth', 'providers', 'claude', 'header-defaults', 'user-agent']), 'claude-cli/2.1.354 (external, cli)');
+  updateFieldWithBaseline(legacyDraft, legacyServer, minVerField, '2.1.321');
+  assert.equal(legacyDraft.toString(), legacyServer.toString());
+
+  // Canonical presence (even empty/null) wins over legacy spelling.
+  for (const canonicalLiteral of ['""', 'null']) {
+    const mixedYaml = `upstream:\n  claude:\n    header-defaults:\n      min-native-version: ${canonicalLiteral}\noauth:\n  providers:\n    claude:\n      header-defaults:\n        min-native-version: "2.1.321"\n`;
+    const mixedServer = parseDocument(mixedYaml);
+    const mixedDraft = mixedServer.clone();
+    assert.equal(getFieldSemanticValue(mixedServer, minVerField), canonicalLiteral === '""' ? '' : undefined);
+    updateFieldWithBaseline(mixedDraft, mixedServer, minVerField, '2.1.345');
+    assert.deepEqual(computeConfigChanges(mixedServer, mixedDraft), [{ path: canonicalPath, value: '2.1.345' }]);
+    assert.equal(mixedDraft.getIn(legacyPath), '2.1.321');
+  }
+
+  // Omitted under existing canonical header-defaults writes a single-key canonical patch rather than an alias subtree.
+  const existingCanonicalYaml = `${SERVER_YAML}oauth:
+    providers:
+        claude:
+            oauth-include-create-api-key: true
+upstream:
+    claude:
+        header-defaults:
+            user-agent: "claude-cli/2.1.354 (external, cli)"
+`;
+  const existingServer = parseDocument(existingCanonicalYaml);
+  const existingDraft = existingServer.clone();
+  assert.equal(getFieldSemanticValue(existingServer, minVerField), undefined);
+  updateFieldWithBaseline(existingDraft, existingServer, minVerField, '2.1.321');
+  assert.deepEqual(computeConfigChanges(existingServer, existingDraft), [
+    { path: canonicalPath, value: '2.1.321' },
+  ]);
+  assert.equal(existingDraft.hasIn(['oauth', 'providers', 'claude', 'header-defaults']), false);
+  assert.deepEqual(
+    configFieldChanges(existingDraft, existingServer, new Set()).map(({ field: f, before, after }) => [
+      f.id,
+      describeConfigValue(f, before, t),
+      describeConfigValue(f, after, t),
+    ]),
+    [['claudeHeaderMinNativeVersion', 'cfg.value_unset', '2.1.321']],
+  );
+  updateFieldWithBaseline(existingDraft, existingServer, minVerField, '');
+  assert.equal(existingDraft.toString(), existingServer.toString());
+
+  // Omitted under bare config materializes canonical upstream and prunes empty ancestors when cleared.
+  const bareServer = parseDocument(SERVER_YAML);
+  const bareDraft = bareServer.clone();
+  updateFieldWithBaseline(bareDraft, bareServer, minVerField, '2.1.321');
+  assert.deepEqual(computeConfigChanges(bareServer, bareDraft), [
+    { path: ['upstream'], value: { claude: { 'header-defaults': { 'min-native-version': '2.1.321' } } } },
+  ]);
+  assert.equal(bareDraft.has('oauth'), false);
+  updateFieldWithBaseline(bareDraft, bareServer, minVerField, '');
+  assert.equal(bareDraft.has('upstream'), false);
+  assert.equal(bareDraft.toString(), bareServer.toString());
+
+  // Rebase carries a later edit from a legacy baseline onto CPA's canonicalized readback.
+  const laterLegacyDraft = legacyServer.clone();
+  updateFieldWithBaseline(laterLegacyDraft, legacyServer, minVerField, '2.1.345');
+  const canonicalReadback = `${canonicalYaml.replace('port: 8317', 'port: 9000')}`;
+  const rebased = parseDocument(rebaseDraft(legacyServer, laterLegacyDraft, canonicalReadback) ?? '');
+  assert.equal(getFieldSemanticValue(rebased, minVerField), '2.1.345');
+  assert.equal(rebased.hasIn(legacyPath), false);
+  assert.equal(rebased.getIn(['server', 'port']), 9000);
+  assert.deepEqual(computeConfigChanges(parseDocument(canonicalReadback), rebased), [
+    { path: canonicalPath, value: '2.1.345' },
+  ]);
+
+  // Editing an omitted min-native-version alongside a canonical-only upstream.claude setting
+  // combines both under one canonical upstream change instead of splitting across oauth and upstream.
+  const combinedDraft = bareServer.clone();
+  updateFieldWithBaseline(combinedDraft, bareServer, minVerField, '2.1.321');
+  updateFieldWithBaseline(combinedDraft, bareServer, field('claudeToolSearch'), true);
+  assert.deepEqual(computeConfigChanges(bareServer, combinedDraft), [
+    {
+      path: ['upstream'],
+      value: {
+        claude: {
+          'header-defaults': { 'min-native-version': '2.1.321' },
+          'tool-search': true,
+        },
+      },
+    },
+  ]);
+  assert.equal(combinedDraft.has('oauth'), false);
+});
 
 test('KV store defaults remain omitted through unrelated saves and reverted edits', () => {
   const disabled = field('kvStoreDisabled');
