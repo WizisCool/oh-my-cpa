@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 )
@@ -77,7 +78,7 @@ func NormalizeUpstreamOrigin(raw string) string {
 	}
 	host := parsed.Host
 	hostname := parsed.Hostname()
-	if host == "" || len(host) > MaxUpstreamHostBytes || hostname == "" {
+	if host == "" || len(host) > MaxUpstreamHostBytes || hostname == "" || !utf8.ValidString(host) {
 		return ""
 	}
 	if strings.HasSuffix(host, ":") || strings.ContainsAny(host, "/@?#%\\ ") {
@@ -140,7 +141,7 @@ func NormalizeUpstreamEndpoint(raw string) string {
 	if err != nil || parsed.Scheme != "" || parsed.Host != "" || parsed.User != nil || parsed.Opaque != "" {
 		return ""
 	}
-	if len(parsed.Path) > MaxUpstreamPathBytes || len(parsed.RawPath) > MaxUpstreamPathBytes {
+	if len(parsed.Path) > MaxUpstreamPathBytes || len(parsed.RawPath) > MaxUpstreamPathBytes || !utf8.ValidString(parsed.Path) {
 		return ""
 	}
 	if hasControl(parsed.Path) || strings.ContainsAny(parsed.Path, "?#%\\=;") || strings.Contains(parsed.Path, "://") {

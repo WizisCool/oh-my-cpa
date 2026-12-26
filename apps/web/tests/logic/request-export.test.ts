@@ -961,6 +961,51 @@ test('request sheet, JSON export, and record log handle file-backed API-key plug
     assert.ok(!serializedText.includes('alice@example.com') && !serializedText.includes('alice%40example.com') && !serializedText.includes('%61lice%40example.com'));
   }
 
+  // Encoded separators (%2F) stay encoded when masking an identity segment and on ordinary paths.
+  const encodedSlashIdentity = buildRequestRecordLog({
+    detail: {
+      event: {
+        ...apiKeyWithAccount,
+        upstream_endpoint: 'POST /accounts/alice%40example.com%2Ftrace',
+        upstream_transport: 'http',
+      },
+    },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.equal(encodedSlashIdentity.routing.upstream_endpoint, 'POST /accounts/al•••e@example.com%2Ftrace');
+
+  const encodedSlashPlain = buildRequestRecordLog({
+    detail: {
+      event: {
+        ...apiKeyWithAccount,
+        upstream_endpoint: '/v1%2Fresponses',
+        upstream_transport: 'websocket',
+      },
+    },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.equal(encodedSlashPlain.routing.upstream_endpoint, '/v1%2Fresponses');
+
+  // Invalid percent-encoded UTF-8 fails closed by omitting upstream_endpoint from exports.
+  const invalidUtf8Endpoint = buildRequestRecordLog({
+    detail: {
+      event: {
+        ...apiKeyWithAccount,
+        upstream_endpoint: 'POST /accounts/%FFalice%40example.com/v1/responses',
+        upstream_transport: 'http',
+      },
+    },
+    tpsMode: 'exclude_ttft',
+    exportedAt: new Date(0),
+    credentials: indexCredentialFiles([]),
+  });
+  assert.equal(invalidUtf8Endpoint.routing.upstream_endpoint, undefined);
+  assert.ok(!formatRequestRecordLog(invalidUtf8Endpoint, (key) => enCatalog[key]).includes('alice'));
+
   assert.equal(acctRecordLog.routing.upstream_origin, undefined);
   assert.equal(acctRecordLog.routing.upstream_endpoint, undefined);
   assert.equal(acctRecordLog.routing.upstream_transport, undefined);

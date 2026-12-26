@@ -493,6 +493,13 @@ func TestDecodeEventUpstreamTarget(t *testing.T) {
 			wantOrigin:    "",
 			wantTransport: UpstreamTransportHTTP,
 		},
+		{
+			name:          "invalid percent-encoded UTF-8 in origin host and endpoint path are omitted",
+			raw:           `{"request_id":"up-bad-utf8","upstream_endpoint":"POST /accounts/%FFalice%40example.com/v1/responses","upstream_origin":"https://a%FFb.example.com","upstream_transport":"http"}`,
+			wantEndpoint:  "",
+			wantOrigin:    "",
+			wantTransport: UpstreamTransportHTTP,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			event, err := DecodeEvent(tc.raw, "default", now)

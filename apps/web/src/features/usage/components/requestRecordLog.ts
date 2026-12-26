@@ -153,30 +153,36 @@ function nonEmpty(value: string | null | undefined): string | undefined {
 /**
  * Masks credential identities and email addresses in an observed upstream endpoint
  * path, including percent-encoded forms such as `%40`, while keeping ordinary API
- * paths untouched.
+ * paths and encoded path separators (`%2F`) intact. Returns undefined if a segment
+ * cannot be decoded as valid UTF-8 so exports fail closed.
  */
-function maskUpstreamEndpoint(raw: string, maskText: (value: string) => string): string {
+function maskUpstreamEndpoint(raw: string, maskText: (value: string) => string): string | undefined {
   const space = raw.indexOf(' ');
   const prefix = space > 0 ? raw.slice(0, space + 1) : '';
   const path = space > 0 ? raw.slice(space + 1) : raw;
-  const maskedPath = path
-    .split('/')
-    .map((segment) => {
-      if (!segment) return segment;
-      let decoded = segment;
-      if (segment.includes('%')) {
-        try {
-          decoded = decodeURIComponent(segment);
-        } catch {
-          decoded = segment.replace(/%40/gi, '@');
-        }
+  const maskedSegments: string[] = [];
+  for (const segment of path.split('/')) {
+    if (!segment) {
+      maskedSegments.push(segment);
+      continue;
+    }
+    let decoded = segment;
+    if (segment.includes('%')) {
+      try {
+        decoded = decodeURIComponent(segment);
+      } catch {
+        return undefined;
       }
-      const maskedDecoded = maskText(decoded);
-      if (maskedDecoded !== decoded) return maskedDecoded;
-      return maskText(segment);
-    })
-    .join('/');
-  return `${prefix}${maskedPath}`;
+    }
+    const maskedParts = decoded.split('/').map(maskText).join('/');
+    const maskedDecoded = maskText(maskedParts);
+    if (maskedDecoded !== decoded) {
+      maskedSegments.push(maskedDecoded.replace(/\//g, '%2F'));
+    } else {
+      maskedSegments.push(maskText(segment));
+    }
+  }
+  return `${prefix}${maskedSegments.join('/')}`;
 }
 
 function sanitizeRecordFileStem(requestId: string): string {
@@ -242,6 +248,9 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
   const caller = nonEmpty(requestGroupName(event));
   const transport = requestTransport(event);
   const upstreamTarget = observedUpstreamTarget(event);
+  const maskedUpstreamEndpoint = upstreamTarget?.endpoint
+    ? maskUpstreamEndpoint(upstreamTarget.endpoint, maskText)
+    : undefined;
   const rate = eventTokensPerSecond(event, input.tpsMode);
 
   const request: RequestRecordLogDocument['request'] = {
@@ -285,7 +294,7 @@ export function buildRequestRecordLog(input: RequestRecordLogInput): RequestReco
     ...(accountId ? { account_id: accountId } : {}),
     ...(nonEmpty(event.executor_type) ? { executor_type: nonEmpty(event.executor_type) } : {}),
     ...(upstreamTarget?.origin ? { upstream_origin: maskText(upstreamTarget.origin) } : {}),
-    ...(upstreamTarget?.endpoint ? { upstream_endpoint: maskUpstreamEndpoint(upstreamTarget.endpoint, maskText) } : {}),
+    ...(maskedUpstreamEndpoint ? { upstream_endpoint: maskedUpstreamEndpoint } : {}),
     ...(upstreamTarget?.transport ? { upstream_transport: upstreamTarget.transport } : {}),
     ...(source ? { source } : {}),
     ...(providerKeyMask ? { provider_key_mask: providerKeyMask } : {}),
