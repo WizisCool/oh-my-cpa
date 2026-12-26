@@ -170,6 +170,8 @@ export default {
   'cfg.f_sig_cache_desc': 'Validate thinking-block signatures and recover from cache',
   'cfg.f_sig_strict': 'Strict signature validation',
   'cfg.f_claude_ua': 'Claude User-Agent',
+  'cfg.f_claude_min_native_version': 'Minimum native client version',
+  'cfg.f_claude_min_native_version_desc': 'Optional inclusive X.Y.Z minimum within the user-agent baseline\'s major/minor line for verified native Claude Code passthrough, without rewriting the outbound fingerprint. Invalid or out-of-line values are ignored by CPA in favor of the built-in floor; leave empty for the default.',
   'cfg.f_claude_pkg': 'Claude Package-Version',
   'cfg.f_claude_runtime': 'Claude Runtime-Version',
   'cfg.f_claude_os': 'Claude OS',

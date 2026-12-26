@@ -126,7 +126,7 @@ export interface ConfigFieldDefinition {
   descKey?: MessageKey;
   /** The canonical path in CPA's current v8 configuration tree. */
   yamlPath: string[];
-  /** Earlier v8 layout; also the compatible write path when neither spelling is present. */
+  /** Earlier v8 layout alias, read and edited in place when already present. */
   legacyYamlPath?: string[];
   type: ConfigFieldType;
   /** Control direction; omitted or null inherits the surrounding direction. */
@@ -399,6 +399,7 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     variant: 'rows',
     fieldIds: [
       'claudeHeaderUserAgent',
+      'claudeHeaderMinNativeVersion',
       'claudeHeaderPackageVersion',
       'claudeHeaderRuntimeVersion',
       'claudeHeaderOs',
@@ -1255,6 +1256,17 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     legacyYamlPath: ['oauth', 'providers', 'claude', 'header-defaults', 'user-agent'],
     type: 'string',
     keywords: ['claude', 'user-agent', 'header'],
+  },
+  {
+    id: 'claudeHeaderMinNativeVersion',
+    sectionId: 'providers',
+    labelKey: 'cfg.f_claude_min_native_version',
+    descKey: 'cfg.f_claude_min_native_version_desc',
+    yamlPath: ['upstream', 'claude', 'header-defaults', 'min-native-version'],
+    legacyYamlPath: ['oauth', 'providers', 'claude', 'header-defaults', 'min-native-version'],
+    type: 'string',
+    placeholder: '2.1.321',
+    keywords: ['claude', 'min-native-version', 'native', 'version', 'user-agent', 'passthrough', 'header'],
   },
   {
     id: 'claudeHeaderPackageVersion',

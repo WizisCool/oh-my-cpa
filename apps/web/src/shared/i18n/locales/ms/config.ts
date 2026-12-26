@@ -170,6 +170,8 @@ export default {
   "cfg.f_sig_cache_desc": "Sahkan tandatangan blok pemikiran dan pulihkan dari cache",
   "cfg.f_sig_strict": "Pengesahan tandatangan ketat",
   "cfg.f_claude_ua": "User-Agent Claude",
+  "cfg.f_claude_min_native_version": "Versi klien natif minimum",
+  "cfg.f_claude_min_native_version_desc": "Versi minimum inklusif X.Y.Z pilihan dalam garis versi utama/minor garis dasar user-agent untuk laluan terus klien natif Claude Code yang disahkan, tanpa menulis semula cap jari keluar. Nilai tidak sah atau di luar garis versi diabaikan oleh CPA dan had bawah terbina dalam digunakan; biarkan kosong untuk lalai.",
   "cfg.f_claude_pkg": "Package-Version Claude",
   "cfg.f_claude_runtime": "Runtime-Version Claude",
   "cfg.f_claude_os": "OS Claude",
