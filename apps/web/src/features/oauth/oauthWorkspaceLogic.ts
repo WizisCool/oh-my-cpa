@@ -87,6 +87,19 @@ export interface OAuthWorkspaceProjection {
   missingAuthIndexCount: number;
 }
 
+export interface OAuthWorkspaceDiagnostics {
+  duplicateIndexes: number;
+  duplicateFiles: number;
+  missingIndexes: number;
+  quotaOnly: number;
+  hasIssues: boolean;
+}
+
+export interface OAuthWorkspaceDiagnosticReadiness {
+  isFilesSettled: boolean;
+  isQuotaSettled: boolean;
+}
+
 export interface OAuthWorkspaceQueryState {
   provider: string;
   query: string;
@@ -458,6 +471,33 @@ export function buildOAuthWorkspaceProjection(
       .map(([name]) => name)
       .sort(),
     missingAuthIndexCount: files.filter((file) => !(file.auth_index ?? '')).length,
+  };
+}
+
+/**
+ * Resolves the workspace sync-diagnostic banner counts.
+ *
+ * Auth-file diagnostics (`duplicateIndexes`, `duplicateFiles`, `missingIndexes`) come from a
+ * single response and remain visible immediately. `quotaOnly` compares two independent queries
+ * (`management-auth-files` and `management-quota`), so it waits until both reads have settled
+ * without error to avoid flagging deleted credentials while the quota read is still refreshing.
+ */
+export function resolveOAuthWorkspaceDiagnostics(
+  projection: OAuthWorkspaceProjection,
+  readiness: OAuthWorkspaceDiagnosticReadiness,
+): OAuthWorkspaceDiagnostics {
+  const duplicateIndexes = projection.duplicateAuthIndexes.length;
+  const duplicateFiles = projection.duplicateFileNames.length;
+  const missingIndexes = projection.missingAuthIndexCount;
+  const quotaOnly = readiness.isFilesSettled && readiness.isQuotaSettled
+    ? projection.quotaOnly.length
+    : 0;
+  return {
+    duplicateIndexes,
+    duplicateFiles,
+    missingIndexes,
+    quotaOnly,
+    hasIssues: duplicateIndexes > 0 || duplicateFiles > 0 || missingIndexes > 0 || quotaOnly > 0,
   };
 }
 

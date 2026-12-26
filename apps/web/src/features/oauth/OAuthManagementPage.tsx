@@ -63,6 +63,7 @@ import {
   maskedCredentialLabel,
   pageOfRecord,
   resolveAuthorizationProviderId,
+  resolveOAuthWorkspaceDiagnostics,
   sortOAuthWorkspaceRecords,
   DEFAULT_OAUTH_SORT,
   workspaceProviderOptions,
@@ -197,6 +198,10 @@ export const OAuthManagementPage: React.FC = () => {
     ),
     [choices, filesQuery.data?.files, multiPortalKeys, quotaQuery.data?.quotas],
   );
+  const diagnostics = resolveOAuthWorkspaceDiagnostics(projection, {
+    isFilesSettled: filesQuery.isSuccess && filesQuery.fetchStatus === 'idle' && !filesQuery.isPlaceholderData,
+    isQuotaSettled: quotaQuery.isSuccess && quotaQuery.fetchStatus === 'idle' && !quotaQuery.isPlaceholderData,
+  });
   const records = projection.records;
   const recordsRef = React.useRef(records);
   React.useEffect(() => {
@@ -970,23 +975,20 @@ export const OAuthManagementPage: React.FC = () => {
         }}
       />
 
-      {(projection.duplicateAuthIndexes.length > 0
-        || projection.duplicateFileNames.length > 0
-        || projection.missingAuthIndexCount > 0
-        || projection.quotaOnly.length > 0) && (
-          <Notice
-            className={styles['diagnostic-bar']}
-            tone="warning"
-            title={t('af.status_problem')}
-            description={t('omc.sync_diagnostics_desc', {
-              duplicateIndexes: projection.duplicateAuthIndexes.length,
-              duplicateFiles: projection.duplicateFileNames.length,
-              missingIndexes: projection.missingAuthIndexCount,
-              quotaOnly: projection.quotaOnly.length,
-            })}
-            action={<Button size="sm" onClick={reloadWorkspace}>{t('common.retry')}</Button>}
-          />
-        )}
+      {diagnostics.hasIssues && (
+        <Notice
+          className={styles['diagnostic-bar']}
+          tone="warning"
+          title={t('af.status_problem')}
+          description={t('omc.sync_diagnostics_desc', {
+            duplicateIndexes: diagnostics.duplicateIndexes,
+            duplicateFiles: diagnostics.duplicateFiles,
+            missingIndexes: diagnostics.missingIndexes,
+            quotaOnly: diagnostics.quotaOnly,
+          })}
+          action={<Button size="sm" onClick={reloadWorkspace}>{t('common.retry')}</Button>}
+        />
+      )}
 
       {filesQuery.isError && (
         <LoadFailure className={styles['diagnostic-bar']} title={t('af.error')} error={filesQuery.error} onRetry={() => void filesQuery.refetch()} />
