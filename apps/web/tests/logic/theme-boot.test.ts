@@ -903,6 +903,29 @@ test('nothing encloses content with a neutral border', () => {
 });
 
 /*
+ * The surface corner with a plain ground is a card, and a card stands on a rung of the elevation
+ * ladder. One without a shadow is a wash that melts into the page or drawer behind it, which is how
+ * the drawers' sections lost their edges: they had no border left to convert when borders became
+ * shadows. A dashed outline marks an empty slot instead, and the request list, clipped by the slot it
+ * slides in, draws its ring on an overlay inside the clip.
+ */
+const EDGE_INSIDE_CLIP = new Set(['.request-stream']);
+
+test('a card always carries its edge', () => {
+  const edgeless: string[] = [];
+  for (const entry of getSourceEntries()) {
+    if (!entry.isCss) continue;
+    for (const [, prelude, body] of strippedSource(entry).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (!/border-radius:\s*var\(--radius-xl\)\s*;/.test(body!) || !/background:\s*var\(--(?:surface|bg|elevated)\)/.test(body!)) continue;
+      if (/box-shadow:(?!\s*none\b)|border:\s*1px dashed/.test(body!)) continue;
+      const selector = prelude!.trim();
+      if (!EDGE_INSIDE_CLIP.has(selector)) edgeless.push(`${entry.relative}: ${selector}`);
+    }
+  }
+  assert.deepEqual(edgeless, []);
+});
+
+/*
  * A custom property nobody declares resolves to nothing, silently: a focus ring that never draws, a
  * hover with no fill. Every `var(--name)` must name a property the console declares - in a
  * stylesheet, or as a `'--name'` the theme projection or a component writes - or one Base UI sets on

@@ -469,7 +469,7 @@ export const OAuthModelRulesDrawer: React.FC<OAuthModelRulesDrawerProps> = ({
     }
     if (section === 'errors') {
       return (
-        <div className={styles['excluded-box']} data-testid="oauth-error-rules-panel">
+        <div className={styles['pane']} data-testid="oauth-error-rules-panel">
           <div className={styles['excluded-header']}>
             <span className={styles['summary-heading']}>
               <span className={`${styles['summary-count']} glyph-label`} data-testid="oauth-error-rules-summary">

@@ -1781,40 +1781,28 @@
 }
 
 /* A question offered as a place to start: on the Agent's empty page, and for the one message
-   the demonstration's Playground has a recorded answer to. */
+   the demonstration's Playground has a recorded answer to. This is its material, the pressable
+   card's: it rests on the page's edge and the pointer raises it. Each page lays out what the card
+   holds and adds no surface of its own. */
 .example {
+  min-width: 0;
   border: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  padding: 8px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg);
   box-shadow: var(--shadow-edge);
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--fg-2);
   font: inherit;
   font-size: var(--text-body);
   line-height: var(--leading-normal);
   text-align: start;
   cursor: pointer;
-  transition: background-color var(--motion-fast), color var(--motion-fast), transform var(--motion-fast);
-}
-
-.example:focus-visible {
-  border-radius: var(--radius-md);
-}
-
-.example :global(.omc-icon) {
-  flex-shrink: 0;
-  color: var(--muted);
-}
-
-.example > span:not(:global(.omc-icon)) {
-  text-box: trim-both cap alphabetic;
+  transition: var(--select-transition);
 }
 
 .example:hover {
-  background: var(--thread-field);
-  color: var(--fg);
+  background: var(--hover-inset);
+  box-shadow: var(--shadow-raised);
+}
+
+.example:active {
+  transform: scale(var(--press-scale));
 }

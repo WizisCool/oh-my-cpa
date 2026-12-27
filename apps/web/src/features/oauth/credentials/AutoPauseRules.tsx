@@ -111,7 +111,7 @@ export const AutoPauseRules: React.FC<AutoPauseRulesProps> = ({
     remembered[window] ?? fallback?.[window] ?? AUTO_PAUSE_DEFAULT_REMAINING_PERCENT
   );
   return (
-    <div className={styles['card']}>
+    <div className={styles['rules']}>
       <RuleRow
         id={`${idPrefix}-five-hour`}
         label={t('auto_pause.five_hour_label')}

@@ -615,7 +615,7 @@ export function AgentPage() {
   const examples = (
     <div className={cn(workspace['lane'], styles['examples'])} role="group" aria-label={t('agent.examples')}>
       {(isDemo ? DEMO_STARTERS : STARTERS).map(({ label, prompt }) => (
-        <ThreadPrimitive.Suggestion key={prompt} prompt={t(prompt)} send={isDemo} className={styles['starter']} data-testid={isDemo ? 'agent-demo-example' : 'agent-starter'}>
+        <ThreadPrimitive.Suggestion key={prompt} prompt={t(prompt)} send={isDemo} className={cn(workspace['example'], styles['starter'])} data-testid={isDemo ? 'agent-demo-example' : 'agent-starter'}>
           <span className={styles['starter-label']}>{t(label)}</span>
           <span className={styles['starter-prompt']}>{t(prompt)}</span>
         </ThreadPrimitive.Suggestion>
