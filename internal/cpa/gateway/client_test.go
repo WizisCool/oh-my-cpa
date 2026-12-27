@@ -427,15 +427,18 @@ func TestUserAgentHeaderIsTheDedicatedFieldOnly(t *testing.T) {
 func TestRequestIDFromTrace(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct{ header, want string }{
-		{"20260928183000-1a2b3c-0000002a", "0000002a"},
-		// An auth index may carry hyphens of its own; the id is always the last segment.
-		{"20260928183000-codex-user-1-0000002a", "0000002a"},
-		{" 20260928183000-1a2b3c-0000002a ", "0000002a"},
+		// CPA's id is a UUID and carries hyphens of its own, so it is not merely the last segment.
+		{"20261227230246-affbe6fb3a5bebfc-01a2b806-8d9b-76fc-869d-fe0f855d8a50", "01a2b806-8d9b-76fc-869d-fe0f855d8a50"},
+		// So may the auth index before it.
+		{"20261227230246-codex-user-1-01a2b806-8d9b-76fc-869d-fe0f855d8a50", "01a2b806-8d9b-76fc-869d-fe0f855d8a50"},
+		{" 20261227230246-1a2b3c-01a2b806-8d9b-76fc-869d-fe0f855d8a50 ", "01a2b806-8d9b-76fc-869d-fe0f855d8a50"},
 		{"", ""},
-		{"0000002a", ""},
-		{"20260928183000-1a2b3c-", ""},
-		{"20260928183000-1a2b3c-00 2a", ""},
-		{"20260928183000-1a2b3c-" + strings.Repeat("a", 65), ""},
+		{"01a2b806-8d9b-76fc-869d-fe0f855d8a50", ""},
+		{"-01a2b806-8d9b-76fc-869d-fe0f855d8a50", ""},
+		{"20261227230246-1a2b3c-", ""},
+		{"20261227230246-1a2b3c-0000002a", ""},
+		{"20261227230246-1a2b3c01a2b806-8d9b-76fc-869d-fe0f855d8a50", ""},
+		{"20261227230246-1a2b3c-01a2b806-8d9b-76fc-869d-fe0f855d8a5z", ""},
 	} {
 		if got := RequestIDFromTrace(test.header); got != test.want {
 			t.Errorf("RequestIDFromTrace(%q) = %q, want %q", test.header, got, test.want)
@@ -446,7 +449,7 @@ func TestRequestIDFromTrace(t *testing.T) {
 func TestStreamReportsCPARequestIDFirst(t *testing.T) {
 	t.Parallel()
 	client := makeClient(t, func(writer http.ResponseWriter, request *http.Request) {
-		writer.Header().Set(TraceIDHeader, "20260928183000-1a2b3c-0000002a")
+		writer.Header().Set(TraceIDHeader, "20261227230246-1a2b3c-01a2b806-8d9b-76fc-869d-fe0f855d8a50")
 		writer.Header().Set("Content-Type", "text/event-stream")
 		io.WriteString(writer, `data: {"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}`+"\n\n"+`data: [DONE]`+"\n\n")
 	})
@@ -454,7 +457,7 @@ func TestStreamReportsCPARequestIDFirst(t *testing.T) {
 	if err := streamTestRequest(t, client, context.Background(), testRequest(), func(event Event) error { events = append(events, event); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != 3 || events[0].Type != "request" || events[0].RequestID != "0000002a" || events[1].Content != "hello" {
+	if len(events) != 3 || events[0].Type != "request" || events[0].RequestID != "01a2b806-8d9b-76fc-869d-fe0f855d8a50" || events[1].Content != "hello" {
 		t.Fatalf("request id was not reported before the answer: %#v", events)
 	}
 }
@@ -479,12 +482,12 @@ func TestStreamWithoutTraceHeaderReportsNoRequestID(t *testing.T) {
 func TestRejectedRequestCarriesItsRequestID(t *testing.T) {
 	t.Parallel()
 	client := makeClient(t, func(writer http.ResponseWriter, request *http.Request) {
-		writer.Header().Set(TraceIDHeader, "20260928183000-1a2b3c-0000002b")
+		writer.Header().Set(TraceIDHeader, "20261227230246-1a2b3c-01a2b806-7e73-72bb-8c19-d38c272605d0")
 		writer.WriteHeader(429)
 		io.WriteString(writer, `{"error":{"message":"slow down"}}`)
 	})
 	err := streamTestRequest(t, client, context.Background(), testRequest(), func(Event) error { return nil })
-	if event := ErrorEvent(err); event.Code != "upstream_rate_limited" || event.RequestID != "0000002b" {
+	if event := ErrorEvent(err); event.Code != "upstream_rate_limited" || event.RequestID != "01a2b806-7e73-72bb-8c19-d38c272605d0" {
 		t.Fatalf("rejected request lost its id: %#v", event)
 	}
 }

@@ -4,7 +4,7 @@ import { DeclarativeTabs } from '@/shared/components/common/DeclarativeTabs';
 import { Button } from '@/shared/components/ui/button';
 import { Segmented } from '@/shared/components/ui/segmented';
 import { Select } from '@/shared/components/ui/select';
-import { ExternalLinkOutlined, RightOutlined } from '../../shared/components/icons';
+import { ExternalLinkOutlined, FileTextOutlined, RightOutlined } from '../../shared/components/icons';
 import { CodeBody } from '../../shared/components/common/CodeBody';
 import { CodeFrame } from '../../shared/components/common/CodeFrame';
 import { CopyButton } from '../../shared/components/common/CopyButton';
@@ -13,6 +13,7 @@ import { Fold } from '../../shared/components/common/Fold';
 import { InfoHint } from '../../shared/components/common/InfoHint';
 import { MetaLine } from '../../shared/components/common/MetaLine';
 import { StatusLabel } from '../../shared/components/common/StatusLabel';
+import { ToolButton } from '../../shared/components/common/ToolButton';
 import { Tooltip } from '../../shared/components/common/Tooltip';
 import { workspaceStatusTone } from '../../shared/components/workspace/conversationLabels';
 import { useRunSelector } from '../../shared/components/workspace/runStore';
@@ -66,6 +67,7 @@ export interface InspectPanelProps {
   /** The settled conversation, for the re-runs a turn can be compared with. */
   turns: readonly Turn[];
   defaultUserAgent: string;
+  onOpenRecord: (turn: Turn) => void;
   onOpenRequests: (turn: Turn) => void;
 }
 
@@ -76,7 +78,7 @@ export interface InspectPanelProps {
  * value, so inspecting a live answer never competes with the transcript or the composer; the
  * documents are derived from what changed - the request is a snapshot and never re-serialises.
  */
-export function InspectPanel({ turn, live, turns, defaultUserAgent, onOpenRequests }: InspectPanelProps) {
+export function InspectPanel({ turn, live, turns, defaultUserAgent, onOpenRecord, onOpenRequests }: InspectPanelProps) {
   const liveTurn = useRunSelector(
     live,
     state => (state && turn && state.id === turn.id && turn.status === 'running' ? state : undefined),
@@ -86,7 +88,7 @@ export function InspectPanel({ turn, live, turns, defaultUserAgent, onOpenReques
   const current = liveTurn ?? turn;
   const throttled = useThrottledValue(current, current?.status === 'running' ? INSPECT_STREAM_INTERVAL_MS : 0);
   const deferred = React.useDeferredValue(throttled);
-  return <InspectView turn={deferred} turns={turns} defaultUserAgent={defaultUserAgent} onOpenRequests={onOpenRequests} />;
+  return <InspectView turn={deferred} turns={turns} defaultUserAgent={defaultUserAgent} onOpenRecord={onOpenRecord} onOpenRequests={onOpenRequests} />;
 }
 
 type SnippetFormat = 'json' | 'curl' | 'python' | 'typescript';
@@ -101,10 +103,11 @@ interface InspectViewProps {
   turn: Turn | undefined;
   turns: readonly Turn[];
   defaultUserAgent: string;
+  onOpenRecord: (turn: Turn) => void;
   onOpenRequests: (turn: Turn) => void;
 }
 
-const InspectView = React.memo(function InspectView({ turn, turns, defaultUserAgent, onOpenRequests }: InspectViewProps) {
+const InspectView = React.memo(function InspectView({ turn, turns, defaultUserAgent, onOpenRecord, onOpenRequests }: InspectViewProps) {
   const { t } = useI18n();
   const [tab, setTab] = React.useState('request');
   if (!turn) {
@@ -121,7 +124,7 @@ const InspectView = React.memo(function InspectView({ turn, turns, defaultUserAg
 
   return (
     <div className={workspace['panel']}>
-      <InspectHead turn={turn} onOpenRequests={onOpenRequests} />
+      <InspectHead turn={turn} onOpenRecord={onOpenRecord} onOpenRequests={onOpenRequests} />
       <DeclarativeTabs
         className={styles['inspect-tabs']}
         size="sm"
@@ -140,7 +143,7 @@ const InspectView = React.memo(function InspectView({ turn, turns, defaultUserAg
   );
 });
 
-function InspectHead({ turn, onOpenRequests }: { turn: Turn; onOpenRequests: (turn: Turn) => void }) {
+function InspectHead({ turn, onOpenRecord, onOpenRequests }: Pick<InspectPanelProps, 'onOpenRecord' | 'onOpenRequests'> & { turn: Turn }) {
   const { t } = useI18n();
   const facts = useTurnFacts(turn);
   const diagnosis = turn.error && turn.status === 'error' ? diagnoseError(turn.error, false) : undefined;
@@ -169,14 +172,15 @@ function InspectHead({ turn, onOpenRequests }: { turn: Turn; onOpenRequests: (tu
       <div className={styles['related']}>
         {turn.requestID && (
           <span className={styles['request-id']}>
-            {t('pg.request_id')}
+            <span className={styles['request-id-label']}>{t('pg.request_id')}</span>
             <code>{turn.requestID}</code>
             <CopyButton text={turn.requestID} label={`${t('common.copy')}: ${t('pg.request_id')}`} />
           </span>
         )}
-        <Tooltip title={turn.requestID ? t('pg.usage_delay') : t('pg.request_id_missing')}>
-          <Button icon={<ExternalLinkOutlined />} iconPlacement="end" disabled={!turn.requestID} onClick={() => onOpenRequests(turn)}>{t('pg.view_requests')}</Button>
+        <Tooltip title={!turn.requestID ? t('pg.request_id_missing') : turn.status === 'running' ? t('pg.record_after_finish') : undefined}>
+          <Button icon={<FileTextOutlined />} disabled={!turn.requestID || turn.status === 'running'} onClick={() => onOpenRecord(turn)}>{t('pg.record_details')}</Button>
         </Tooltip>
+        <ToolButton variant="ghost" label={t('pg.view_requests')} icon={<ExternalLinkOutlined />} disabled={!turn.requestID} onClick={() => onOpenRequests(turn)} />
       </div>
     </section>
   );

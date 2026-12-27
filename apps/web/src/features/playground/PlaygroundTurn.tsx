@@ -15,7 +15,7 @@ import {
 import { DropdownCaret } from '@/shared/components/ui/dropdown-caret';
 import { ActionBarPrimitive, ComposerPrimitive, MessagePrimitive, useAuiState } from '@assistant-ui/react';
 import { cn } from '@/shared/lib/utils';
-import { BugOutlined, EditOutlined, HistoryOutlined, MoreOutlined, ReloadOutlined, SwapOutlined } from '../../shared/components/icons';
+import { BugOutlined, EditOutlined, FileTextOutlined, MoreOutlined, ReloadOutlined, SwapOutlined } from '../../shared/components/icons';
 import { CodeBody } from '../../shared/components/common/CodeBody';
 import { CodeFrame } from '../../shared/components/common/CodeFrame';
 import { CopyButton } from '../../shared/components/common/CopyButton';
@@ -37,6 +37,7 @@ import type { PlaygroundMessageCustom } from './runtime';
 import { telemetryText } from './telemetry';
 import { factLine, TurnTelemetry, useTurnFacts } from './TurnTelemetry';
 import styles from './PlaygroundPage.module.css';
+import { ToolButton } from '../../shared/components/common/ToolButton';
 import { Tooltip } from '../../shared/components/common/Tooltip';
 
 /**
@@ -53,6 +54,9 @@ export interface PlaygroundTurnActions {
   /** Whether the turn can be replayed; says why not when it cannot. */
   isReplayable: (turn: Turn) => boolean;
   onInspect: (turn: Turn) => void;
+  /** Opens the turn's request record over the conversation. */
+  onOpenRecord: (turn: Turn) => void;
+  /** Leaves for the request records, filtered to the turn's request. */
   onOpenRequests: (turn: Turn) => void;
   onRerun: (turn: Turn, model: string) => void;
   onChooseRerun: (turn: Turn) => void;
@@ -290,9 +294,15 @@ function TurnFooter({ turn, isLast }: { turn: Turn; isLast: boolean }) {
       <span className={workspace['foot-spacer']} />
       <span className={workspace['foot-actions']}>
         <CopyButton text={turn.reply} label={t('conversation.copy_answer')} disabled={!turn.reply} />
-        <Tooltip title={t(turn.requestID ? 'pg.view_requests' : 'pg.request_id_missing')}>
-          <Button variant="ghost" size="sm" aria-label={t('pg.view_requests')} disabled={!turn.requestID} icon={<HistoryOutlined />} onClick={() => actions.onOpenRequests(turn)} />
-        </Tooltip>
+        <ToolButton
+          variant="ghost"
+          size="sm"
+          label={t('pg.record_details')}
+          tooltip={turn.requestID ? undefined : t('pg.request_id_missing')}
+          disabled={!turn.requestID}
+          icon={<FileTextOutlined />}
+          onClick={() => actions.onOpenRecord(turn)}
+        />
         {isLast && (
           <Tooltip title={t('pg.regenerate')}>
             {/* The framework's reload routes to the same replay the retry always was. A turn whose
@@ -337,6 +347,7 @@ function TurnFooter({ turn, isLast }: { turn: Turn; isLast: boolean }) {
           <DropdownMenuTrigger render={<Button variant="ghost" size="sm" aria-label={t('common.more')} icon={<MoreOutlined />} />} />
           <DropdownMenuContent placement="topRight">
             <DropdownMenuItem onClick={() => void copyTelemetry()}>{t('pg.telemetry.copy')}</DropdownMenuItem>
+            <DropdownMenuItem disabled={!turn.requestID} onClick={() => actions.onOpenRequests(turn)}>{t('pg.view_requests')}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </span>

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/google/uuid"
 )
 
 var (
@@ -214,26 +215,24 @@ func (client *Client) send(ctx context.Context, method, path string, body io.Rea
 const TraceIDHeader = "X-CPA-TRACE-ID"
 
 // RequestIDFromTrace returns the request id a CPA trace header ends with, or "" when the
+// requestIDLength is the length of a CPA request id: a UUID in its canonical hyphenated form.
+const requestIDLength = 36
+
 // header is absent or not in that shape.
 //
 // The id is the same `request_id` CPA publishes on the request's usage record, so it names
-// that record exactly. It is the last segment because the auth index before it may itself
-// contain a hyphen, while the id is a bare token. Anything else is refused rather than
-// guessed at: a wrong id would open the request list on some other request.
+// that record exactly. It is cut by length because the id and the auth index before it both
+// carry hyphens. Anything else is refused rather than guessed at: a wrong id would look up
+// some other request, or none.
 func RequestIDFromTrace(header string) string {
 	header = strings.TrimSpace(header)
-	cut := strings.LastIndexByte(header, '-')
-	if cut <= 0 {
+	cut := len(header) - requestIDLength
+	if cut < 2 || header[cut-1] != '-' {
 		return ""
 	}
-	id := header[cut+1:]
-	if id == "" || len(id) > 64 {
+	id := header[cut:]
+	if uuid.Validate(id) != nil {
 		return ""
-	}
-	for _, character := range id {
-		if !(character >= '0' && character <= '9' || character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z') {
-			return ""
-		}
 	}
 	return id
 }

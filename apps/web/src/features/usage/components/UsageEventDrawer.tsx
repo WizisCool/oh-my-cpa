@@ -91,6 +91,9 @@ import { AppModal } from '../../../shared/components/common/AppModal';
 
 export interface UsageEventDrawerProps {
   eventId: number | null;
+  /** Holds the drawer open before `eventId` is known, showing `placeholder` until it is. */
+  isOpen?: boolean;
+  placeholder?: React.ReactNode;
   credentials: CredentialIndex;
   onClose: () => void;
   events?: UsageEvent[];
@@ -108,6 +111,8 @@ export interface UsageEventDrawerProps {
 
 export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
   eventId,
+  isOpen = eventId != null,
+  placeholder,
   onClose,
   credentials,
   events,
@@ -341,11 +346,13 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
       pager={pager}
       record={recordId ?? undefined}
       width="wide"
-      open={eventId != null}
+      open={isOpen}
       onClose={onClose}
       className="request-detail"
     >
-      {result.isLoading ? (
+      {isOpen && eventId == null ? (
+        placeholder
+      ) : result.isLoading ? (
         <ParagraphPlaceholder rows={12} />
       ) : result.isError ? (
         <LoadFailure title={t('events.load_error')} error={result.error} onRetry={() => void result.refetch()} />

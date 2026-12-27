@@ -7,6 +7,8 @@ export { MAX_IMAGE_BYTES, MAX_IMAGES, IMAGE_TYPES, readImage, readAgentImage } f
 export type { ImageAttachment } from '../../shared/components/workspace/imageAttachments';
 import { DEFAULT_INFERENCE_ENDPOINT, INFERENCE_ENDPOINT_PATHS, parseInferenceEndpoint } from '../../shared/types/inferenceEndpoints';
 import type { InferenceEndpoint } from '../../shared/types/inferenceEndpoints';
+import { usageEventParams } from '../../shared/types/usageEvents';
+import type { UsageEventQuery } from '../../shared/types/usageEvents';
 
 export const MAX_REQUEST_BYTES = 32 * 1024 * 1024;
 export const MAX_EVENTS = 500;
@@ -703,45 +705,54 @@ export function buildCurl(request: ChatRequest, defaultUserAgent: string): strin
   return `cat > request.json <<'${delimiter}'\n${json}\n${delimiter}\ncurl "$CPA_BASE_URL${PLAYGROUND_ENDPOINT_PATHS[endpointOf(request)]}" \\\n  -H "Authorization: Bearer $CPA_API_KEY" \\\n  -H 'Content-Type: application/json' \\\n${request.endpoint === 'messages' ? `  -H 'anthropic-version: ${MESSAGES_VERSION}' \\\n` : ''}  -H 'User-Agent: ${userAgent}' \\\n  --no-buffer --data-binary @request.json`;
 }
 /**
- * How far either side of a turn's own span the request-records window reaches.
+ * How far either side of a turn's own span its request record is looked for.
  *
- * The request id is what names the record; the window is there because CPA numbers requests
- * with a counter that starts again from zero whenever CPA restarts, so the same id recurs
- * across restarts. The record's time is stamped by CPA's clock and the turn's by OMC's (or,
- * for a turn restored without server timings, the browser's), so the margin is wide enough
- * to absorb skew between them while staying far shorter than the gap between two uses of one id.
+ * CPA's request id names the record on its own; the window is there because every read of the
+ * records has one. The record's time is stamped by CPA's clock and the turn's by OMC's (or, for a
+ * turn restored without server timings, the browser's), so the margin absorbs skew between them.
  */
-const USAGE_LINK_MARGIN_MS = 5 * 60_000;
+const TURN_RECORD_MARGIN_MS = 5 * 60_000;
 /**
- * How long after a turn's window closes its record may still be on its way into OMC. CPA
- * publishes a record when the request finishes and ingest drains it on its own cadence; a
- * closed window is frozen and never re-read, so a link opened inside this grace stays
- * open-ended and the list keeps polling until the record arrives.
+ * How long a finished turn's record may still be on its way into OMC. CPA publishes a record when
+ * the request finishes and ingest drains it on its own cadence.
  */
-const USAGE_LINK_INGEST_GRACE_MS = 60_000;
+const TURN_RECORD_INGEST_GRACE_MS = 60_000;
+
+/** Whether the record of a finished turn may still arrive, as of `now`. */
+export function isTurnRecordDue(turn: Turn, now: number): boolean {
+  return turn.endedAt !== undefined && now < turn.endedAt + TURN_RECORD_INGEST_GRACE_MS;
+}
 
 /**
- * usageLink opens the request records on the one request this turn made, or returns
- * undefined when the turn never learned CPA's id for it.
+ * turnRecordQuery finds the one request record this turn made, or returns undefined when the turn
+ * never learned CPA's id for it.
  *
- * The turn is found by the `request_id` CPA published on its usage record. There is
- * deliberately no fallback to matching by key, model and time, which lists neighbouring
+ * There is deliberately no fallback to matching by key, model and time, which lists neighbouring
  * requests as if they were this one.
  */
-export function usageLink(turn: Turn, now = Date.now()): string | undefined {
+export function turnRecordQuery(turn: Turn, now = Date.now()): UsageEventQuery | undefined {
   if (!turn.requestID) return undefined;
   const started = turn.serverStartedAt ?? turn.startedAt;
   const span = turn.durationMS
     ?? (turn.endedAt !== undefined ? turn.endedAt - turn.startedAt : undefined);
-  const from = Math.max(0, Math.floor(started - USAGE_LINK_MARGIN_MS));
-  const params = new URLSearchParams({ request_id: turn.requestID, from: String(from) });
-  // A turn still running, or cut off without a `done`, has no known end: its record may land
-  // at any later time, and a closed window is never re-read, so the link stays open-ended.
+  const query: UsageEventQuery = {
+    from: Math.max(0, Math.floor(started - TURN_RECORD_MARGIN_MS)),
+    text: { request_id: turn.requestID },
+  };
+  // A turn still running, or cut off without a `done`, has no known end: its record may land at any
+  // later time. A closed window is frozen and never re-read, so it closes only once the record has
+  // had time to arrive.
   if (span !== undefined) {
-    const to = Math.ceil(started + Math.max(0, span) + USAGE_LINK_MARGIN_MS);
-    if (now >= to + USAGE_LINK_INGEST_GRACE_MS) params.set("to", String(to));
+    const to = Math.ceil(started + Math.max(0, span) + TURN_RECORD_MARGIN_MS);
+    if (now >= to + TURN_RECORD_INGEST_GRACE_MS) query.to = to;
   }
-  return `/usage/events?${params.toString()}`;
+  return query;
+}
+
+/** usageLink opens the request records on the one request this turn made. */
+export function usageLink(turn: Turn, now = Date.now()): string | undefined {
+  const query = turnRecordQuery(turn, now);
+  return query && `/usage/events?${usageEventParams(query)}`;
 }
 
 // ── SDK snippets ────────────────────────────────────────────────────────────
