@@ -621,8 +621,12 @@ test('agent workspace', async () => {
     assert.equal(failureKey('model_not_found'), 'agent.error.model');
   });
 
-  check('phone agent starter list clears the shared example card edge shadow', () => {
+  check('agent starters are the shared example cards, and a phone lists them without the edge shadow', () => {
+    const agentTsx = readFileSync(new URL('../../src/features/agent/AgentPage.tsx', import.meta.url), 'utf8');
     const agentCss = readFileSync(new URL('../../src/features/agent/AgentPage.module.css', import.meta.url), 'utf8');
+    const workspaceCss = readFileSync(new URL('../../src/shared/components/workspace/Workspace.module.css', import.meta.url), 'utf8');
+    assert.match(agentTsx, /cn\(workspace\['example'\], styles\['starter'\]\)/);
+    assert.match(workspaceCss, /^\.example\s*\{[^}]*\bbox-shadow:\s*var\(--shadow-edge\)\s*;/m);
     const phoneRule = /\.shell\s+\.examples\s*>\s*\*\s*\{([^}]*)\}/.exec(agentCss);
     assert.ok(phoneRule, 'phone .examples item rule must outrank .example regardless of stylesheet order');
     assert.match(phoneRule[1], /\bbox-shadow:\s*none\s*;/);

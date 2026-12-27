@@ -253,6 +253,8 @@ pointer (with the `--hover-inset` fill) and never moves; a group inside a card i
 (`--surface` or an ink wash) holding white raised items, never a second edge stacked on the first;
 menus, popovers, tooltips and toasts float at `--shadow-float`; dialogs and sheets at
 `--shadow-overlay`. A card inside a card that also casts a drop reads as a pile, not a hierarchy.
+A drawer or dialog is a ground like the page: the sections standing on it are cards with their own
+edge, and the rows, switches and readings in one sit on its ground without a frame of their own.
 
 A chosen thing is picked up and lit, never outlined. An outline flattens a shadowed surface into
 a drawing of one, and a bright ring reads the same in ink as in the accent. A selected filter

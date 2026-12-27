@@ -47,6 +47,7 @@
   padding: 12px 14px;
   border-radius: var(--radius-lg);
   background: var(--surface);
+  box-shadow: var(--shadow-edge);
 }
 
 .filter-field {

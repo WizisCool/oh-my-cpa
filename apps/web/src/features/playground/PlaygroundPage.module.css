@@ -18,6 +18,25 @@
   font-weight: 400;
 }
 
+/* The recorded message, one line beside the mark that says it plays at once. */
+.example {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 14px;
+  color: var(--fg-2);
+}
+
+.example :global(.omc-icon) {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.example > span:not(:global(.omc-icon)) {
+  text-box: trim-both cap alphabetic;
+}
+
 .waiting {
   color: var(--muted);
   font-size: var(--text-body);

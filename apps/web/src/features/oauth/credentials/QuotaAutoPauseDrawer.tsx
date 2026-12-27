@@ -182,15 +182,17 @@ export const QuotaAutoPauseDrawer: React.FC<QuotaAutoPauseDrawerProps> = ({
           <>
             <section className={styles['block']}>
               <SectionHeading level="label" as="h4" title={t('auto_pause.global_title')} hint={t('auto_pause.scope_note')} />
-              <AutoPauseRules
-                idPrefix="auto-pause"
-                testIdPrefix="auto-pause"
-                value={rules}
-                disabled={isMutating}
-                onChange={setRules}
-                remembered={remembered}
-                onRememberedChange={setRemembered}
-              />
+              <div className={styles['card']}>
+                <AutoPauseRules
+                  idPrefix="auto-pause"
+                  testIdPrefix="auto-pause"
+                  value={rules}
+                  disabled={isMutating}
+                  onChange={setRules}
+                  remembered={remembered}
+                  onRememberedChange={setRemembered}
+                />
+              </div>
               <p className={styles['hint']}>{t('auto_pause.credential_hint', { tab: t('omc.tab_configuration') })}</p>
             </section>
 

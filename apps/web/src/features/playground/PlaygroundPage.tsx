@@ -644,7 +644,7 @@ export const PlaygroundPage: React.FC = () => {
                 ) : null}
                 <p className={workspace['empty-text']}>{t('pg.empty')}</p>
                 {isDemo && (
-                  <ThreadPrimitive.Suggestion prompt={t('pg.demo.example')} send className={workspace['example']} data-testid="playground-demo-example">
+                  <ThreadPrimitive.Suggestion prompt={t('pg.demo.example')} send className={cn(workspace['example'], styles['example'])} data-testid="playground-demo-example">
                     <PlayCircleOutlined aria-hidden="true" />
                     <span>{t('pg.demo.example')}</span>
                   </ThreadPrimitive.Suggestion>

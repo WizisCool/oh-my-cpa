@@ -129,39 +129,24 @@
   text-wrap: balance;
 }
 
-/* Starting questions, under the box they fill, each named by what it finds out. Their words start
-   where the composer's do. Six of them stand in two rows of three on the whole lane, and in fewer
-   columns as it narrows, so the block stays as wide as the box and never outweighs it. */
+/* Starting questions, under the box they fill, each named by what it finds out. They are the
+   workspace's own question cards, so the block ends on the composer's edges and its words start
+   where the composer's do. Six of them stand in two rows of three on the whole lane, one size
+   throughout, and in fewer columns as it narrows. */
 .examples {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(20em, 100%), 1fr));
-  gap: 4px 8px;
-  margin-top: 8px;
+  grid-auto-rows: 1fr;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .starter {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  padding: 8px 18px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: none;
+  gap: 4px;
+  padding: 12px 18px;
   color: var(--fg);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-  transition: background-color var(--motion-fast);
-}
-
-.starter:hover {
-  background: var(--hover);
-}
-
-.starter:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
 }
 
 .starter-label {
@@ -224,7 +209,10 @@
     margin-bottom: 12px;
   }
 
+  /* The cards become a ruled list here: six more framed boxes would crowd the composer's own.
+     Scoped under `.shell`, the rows outrank the shared card whatever order the sheets load in. */
   .examples {
+    grid-auto-rows: auto;
     gap: 0;
     margin-top: 16px;
   }
@@ -234,6 +222,10 @@
     padding: 10px 6px;
     border-top: 1px solid var(--thread-hairline);
     border-radius: 0;
+    box-shadow: none;
+  }
+
+  .shell .examples > *:hover {
     box-shadow: none;
   }
 
