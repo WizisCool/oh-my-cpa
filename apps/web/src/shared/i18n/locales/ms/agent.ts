@@ -447,7 +447,7 @@ export default {
   "pg.hint.system": "Dihantar sebelum perbualan sebagai arahan sistem, dalam bentuk yang dijangka oleh titik akhir.",
   "pg.hint.temperature": "Nilai lebih tinggi menjadikan jawapan lebih pelbagai. Biarkan kosong untuk menggunakan lalai model.",
   "pg.hint.top_p": "Mensampel hanya daripada token paling berkemungkinan yang jumlah kebarangkaliannya mencapai bahagian ini.",
-  "pg.hint.max_tokens": "Token maksimum yang boleh digunakan oleh jawapan. Messages memerlukan had, jadi 4096 dihantar apabila ini kosong.",
+  "pg.hint.max_tokens": "Token maksimum yang boleh digunakan oleh jawapan, termasuk penaakulan. Messages memerlukan had: apabila ini kosong, 32768 dihantar, atau 64000 pada usaha High dan ke atas. Model yang membenarkan kurang mendapat had yang lebih kecil.",
   "pg.hint.user_agent": "Dihantar sebagai pengepala User-Agent permintaan keluar, bukan sebagai medan badan.",
   "pg.hint.custom_body": "Satu objek JSON yang digabungkan ke dalam badan permintaan paling akhir, jadi medannya mengatasi setiap tetapan lain.",
   "pg.hint.merged_request": "Badan yang diterima gerbang untuk mesej seterusnya, dengan badan tersuai digunakan.",

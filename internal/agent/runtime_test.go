@@ -218,7 +218,8 @@ func TestRuntimePendingReleasesSlotsAndResumes(t *testing.T) {
 // TestRuntimeRecordsTheTurnInTheOrderItHappened pins the transcript's order: a model may reason,
 // say something, call a capability, reason again and answer, and the stored parts - and the events
 // a browser rebuilds them from - follow that order rather than grouping by kind. Reasoning never
-// reaches the reply or the messages the next round is built from.
+// reaches the reply or the messages the next round is built from. The empty event that announces
+// it reaches the browser and is not stored.
 func TestRuntimeRecordsTheTurnInTheOrderItHappened(t *testing.T) {
 	t.Parallel()
 	runtime := newTestRuntime(t)
@@ -236,7 +237,7 @@ func TestRuntimeRecordsTheTurnInTheOrderItHappened(t *testing.T) {
 					t.Fatalf("reasoning leaked into the model context: %+v", message)
 				}
 			}
-			for _, event := range []gateway.Event{{Type: "thought", Content: "plan "}, {Type: "thought", Content: string(rune('0' + rounds))}} {
+			for _, event := range []gateway.Event{{Type: "thought"}, {Type: "thought", Content: "plan "}, {Type: "thought", Content: string(rune('0' + rounds))}} {
 				if err := emit(event); err != nil {
 					return gateway.AgentReply{}, err
 				}
@@ -283,7 +284,7 @@ func TestRuntimeRecordsTheTurnInTheOrderItHappened(t *testing.T) {
 			t.Fatalf("part %d = %+v, want %+v", index, turn.Parts[index], want[index])
 		}
 	}
-	if strings.Join(order, ",") != "thought,thought,text,tool_call,tool_result,thought,thought,text" {
+	if strings.Join(order, ",") != "thought,thought,thought,text,tool_call,tool_result,thought,thought,thought,text" {
 		t.Fatalf("event order %v", order)
 	}
 	if turn.Reply != "checking\n\nanswer" || final.ReasoningEffort != "high" {

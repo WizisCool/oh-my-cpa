@@ -12,7 +12,7 @@ import {
   PLAYGROUND_PRESETS_PREFERENCE, presetFromParameters, withoutPreset, withPreset,
 } from '../../src/features/playground/presets.ts';
 import { diagnoseError } from '../../src/features/playground/errors.ts';
-import { segmentColor, telemetryText, turnTimeline } from '../../src/features/playground/telemetry.ts';
+import { segmentColor, telemetryText, thoughtDurationMS, turnTimeline } from '../../src/features/playground/telemetry.ts';
 import { createRunStore, RUN_STORE_MIN_COMMIT_MS, shallowEqual } from '../../src/shared/components/workspace/runStore.ts';
 import { hasDocumentReferences, mendTail, splitMarkdownBlocks } from '../../src/shared/components/workspace/markdownBlocks.ts';
 import { parseRecentModels, RECENT_MODELS_LIMIT, withRecentModel } from '../../src/shared/components/workspace/recentModels.ts';
@@ -34,6 +34,18 @@ test('completion, partial failures, and retries do not smuggle partial answers i
   const complete = applyEvent(running, { type: 'done', finish_reason: 'stop', first_content_ms: 42, duration_ms: 200 }, 1000200);
   assert.equal(buildHistory([complete]).length, 2); assert.equal(complete.firstContentMS, 42);
   assert.equal(complete.usage, undefined);
+});
+
+test('reasoning is under way from its announcement, before any of its text', () => {
+  const at = (turn: Turn, event: Parameters<typeof applyEvent>[1], offset: number) => applyEvent(turn, event, turn.startedAt + offset);
+  const announced = at(makeTurn(), { type: 'thought' }, 500);
+  assert.equal(announced.thought, '');
+  assert.equal(thoughtDurationMS(announced), undefined);
+  const answered = at(announced, { type: 'delta', content: 'answer', first_content_ms: 8_500 }, 8_500);
+  assert.equal(answered.thought, '');
+  assert.equal(thoughtDurationMS(answered), 8_000);
+  // A block announced after the answer began, with no text, is not reasoning worth a row.
+  assert.equal(at(at(makeTurn(), { type: 'delta', content: 'answer' }, 10), { type: 'thought' }, 20).thought, undefined);
 });
 
 test('thought events accumulate and TPS evidence separates reasoning from answer boundaries', () => {
@@ -185,6 +197,9 @@ test("a turn that just finished stays open-ended until its record can have been 
   const fresh = new URL(usageLink(turn, 9_010_000)!, "http://local").searchParams;
   assert.equal(fresh.get("from"), String(9_000_000 - 5 * 60_000));
   assert.equal(fresh.has("to"), false);
+  // The browser saw the turn end at 9_001_000; its record is waited for no longer than the grace.
+  assert.equal(isTurnRecordDue(turn, 9_001_000 + 59_999), true);
+  assert.equal(isTurnRecordDue(turn, 9_001_000 + 60_000), false);
   const settled = new URL(usageLink(turn, 9_000_000 + 1_000 + 5 * 60_000 + 60_000)!, "http://local").searchParams;
   assert.equal(settled.get("to"), String(9_000_000 + 1_000 + 5 * 60_000));
 });
@@ -197,9 +212,6 @@ test("a turn without an end stays open-ended however long ago it started", () =>
   assert.equal(readEventQuery(params).from, 2_000_000 - 5 * 60_000);
 });
 
-  // The browser saw the turn end at 9_001_000; its record is waited for no longer than the grace.
-  assert.equal(isTurnRecordDue(turn, 9_001_000 + 59_999), true);
-  assert.equal(isTurnRecordDue(turn, 9_001_000 + 60_000), false);
 test('playground session preference parses all configuration and turns safely', () => {
   const raw = {
     client_key_fingerprint: 'hmac:fp',
@@ -425,13 +437,14 @@ test('the inspected request is the body its endpoint receives', () => {
   const messages = actualRequest({ ...base, endpoint: 'messages' }) as Record<string, any>;
   assert.equal(messages.system, 'be brief');
   assert.equal(messages.max_tokens, 64);
-  assert.deepEqual(messages.thinking, { type: 'adaptive' });
+  assert.deepEqual(messages.thinking, { type: 'adaptive', display: 'summarized' });
   assert.deepEqual(messages.output_config, { effort: 'high' });
   assert.deepEqual(messages.messages[0].content[1], { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } });
   assert.equal(messages.messages.length, 3);
   // The schema requires a limit, and "none" is the one effort that means thinking is off.
   const bare = actualRequest({ ...base, endpoint: 'messages', max_tokens: undefined, reasoning_effort: 'none' }) as Record<string, any>;
-  assert.equal(bare.max_tokens, 4096);
+  assert.equal(bare.max_tokens, 32768);
+  assert.equal((actualRequest({ ...base, endpoint: 'messages', max_tokens: undefined }) as Record<string, any>).max_tokens, 64000);
   assert.deepEqual(bare.thinking, { type: 'disabled' });
   assert.equal(bare.output_config, undefined);
 

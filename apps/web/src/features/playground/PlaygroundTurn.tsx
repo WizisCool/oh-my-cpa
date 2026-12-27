@@ -34,7 +34,7 @@ import type { Turn } from './state';
 import { diagnoseError } from './errors';
 import type { PlaygroundErrorAction } from './errors';
 import type { PlaygroundMessageCustom } from './runtime';
-import { telemetryText } from './telemetry';
+import { telemetryText, thoughtDurationMS } from './telemetry';
 import { factLine, TurnTelemetry, useTurnFacts } from './TurnTelemetry';
 import styles from './PlaygroundPage.module.css';
 import { ToolButton } from '../../shared/components/common/ToolButton';
@@ -201,7 +201,7 @@ const AssistantContent = React.memo(function AssistantContent({ turn, isLast }: 
   const thought = turn.thought ?? inline.thought;
   const reply = turn.thought !== undefined ? turn.reply : inline.reply;
   const isThinking = isRunning && (turn.thought !== undefined ? !reply.trim() : Boolean(inline.isThinking));
-  const isWaiting = isRunning && !reply.trim() && !thought;
+  const isWaiting = isRunning && !reply.trim() && !isThinking && !thought;
   // Structured output is recognised once it is whole; parsing a growing answer per frame would
   // only ever fail.
   const json = React.useMemo(() => (isRunning ? undefined : replyJSON(reply)), [isRunning, reply]);
@@ -235,7 +235,8 @@ const AssistantContent = React.memo(function AssistantContent({ turn, isLast }: 
           />
         )}
       </div>
-      {(thought || isThinking) && <ReasoningBlock text={thought} isThinking={isThinking} />}
+      {/* Reasoning whose text was never sent has only its length to report. */}
+      {thought !== undefined && <ReasoningBlock text={thought} isThinking={isThinking} durationMS={thought ? undefined : thoughtDurationMS(turn)} />}
       {reply ? (
         shownView === 'rendered' ? (
           <StreamingMarkdown content={reply} isStreaming={isRunning} externalImageLabel={t('conversation.external_image')} />
@@ -346,8 +347,8 @@ function TurnFooter({ turn, isLast }: { turn: Turn; isLast: boolean }) {
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="ghost" size="sm" aria-label={t('common.more')} icon={<MoreOutlined />} />} />
           <DropdownMenuContent placement="topRight">
-            <DropdownMenuItem onClick={() => void copyTelemetry()}>{t('pg.telemetry.copy')}</DropdownMenuItem>
             <DropdownMenuItem disabled={!turn.requestID} onClick={() => actions.onOpenRequests(turn)}>{t('pg.view_requests')}</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void copyTelemetry()}>{t('pg.telemetry.copy')}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </span>

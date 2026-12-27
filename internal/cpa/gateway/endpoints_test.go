@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -100,7 +101,7 @@ func TestMessagesPayloadCarriesTheConversationInItsOwnSchema(t *testing.T) {
 	var body struct {
 		System       string
 		MaxTokens    int `json:"max_tokens"`
-		Thinking     struct{ Type string }
+		Thinking     struct{ Type, Display string }
 		OutputConfig struct{ Effort string } `json:"output_config"`
 		Messages     []struct {
 			Role    string
@@ -118,7 +119,7 @@ func TestMessagesPayloadCarriesTheConversationInItsOwnSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	image := body.Messages[0].Content[1]
-	if body.System != "Be brief." || body.MaxTokens != 512 || body.Thinking.Type != "adaptive" || body.OutputConfig.Effort != "high" || len(body.Messages) != 3 ||
+	if body.System != "Be brief." || body.MaxTokens != 512 || body.Thinking.Type != "adaptive" || body.Thinking.Display != "summarized" || body.OutputConfig.Effort != "high" || len(body.Messages) != 3 ||
 		image.Type != "image" || image.Source.Type != "base64" || image.Source.MediaType != "image/png" || image.Source.Data == "" {
 		t.Fatalf("unexpected body: %s", mustJSON(t, payload))
 	}
@@ -127,8 +128,14 @@ func TestMessagesPayloadCarriesTheConversationInItsOwnSchema(t *testing.T) {
 	none := "none"
 	request.ReasoningEffort = &none
 	payload, _ = BuildPayload(request)
-	if payload["max_tokens"] != DEFAULT_MESSAGES_MAX_TOKENS || payload["output_config"] != nil || mustJSON(t, payload["thinking"]) != `{"type":"disabled"}` {
+	if payload["max_tokens"] != MESSAGES_MAX_TOKENS || payload["output_config"] != nil || mustJSON(t, payload["thinking"]) != `{"type":"disabled"}` {
 		t.Fatalf("unset limit or disabled thinking is wrong: %s", mustJSON(t, payload))
+	}
+	for _, effort := range []string{"high", "xHigh", "max", "ultra"} {
+		request.ReasoningEffort = &effort
+		if payload, _ = BuildPayload(request); payload["max_tokens"] != MESSAGES_HIGH_EFFORT_MAX_TOKENS {
+			t.Fatalf("%s effort leaves room for %v tokens", effort, payload["max_tokens"])
+		}
 	}
 }
 
@@ -191,11 +198,26 @@ func streamEndpoint(t *testing.T, endpoint Endpoint, wantPath, body string, insp
 	return events, err
 }
 
+// splitThought separates the reasoning a stream reported, in order, from its other events.
+func splitThought(events []Event) (thought []string, others []Event) {
+	for _, event := range events {
+		if event.Type == "thought" {
+			thought = append(thought, event.Content)
+		} else {
+			others = append(others, event)
+		}
+	}
+	return thought, others
+}
+
 func TestResponsesStreamProjection(t *testing.T) {
 	t.Parallel()
 	body := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n" +
 		"data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"reasoning\"}}\n\n" +
-		"data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"thinking\"}\n\n" +
+		"data: {\"type\":\"response.reasoning_summary_part.added\",\"summary_index\":0}\n\n" +
+		"data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"first\"}\n\n" +
+		"data: {\"type\":\"response.reasoning_summary_part.added\",\"summary_index\":1}\n\n" +
+		"data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"second\"}\n\n" +
 		"data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"message\"}}\n\n" +
 		"data: {\"type\":\"response.output_text.delta\",\"delta\":\"你好\",\"api_key\":\"do-not-forward\"}\n\n" +
 		"data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":4,\"output_tokens\":2,\"total_tokens\":6}}}\n\n"
@@ -204,7 +226,14 @@ func TestResponsesStreamProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	encoded := mustJSON(t, events)
-	if len(events) != 4 || events[0].Type != "thought" || events[1].Content != "你好" || events[2].Type != "usage" || *events[2].Usage.TotalTokens != 6 || events[3].Type != "done" || events[3].FinishReason != "stop" {
+	if len(events) == 0 || events[0].Type != "thought" {
+		t.Fatalf("reasoning was not announced ahead of the answer: %+v", events)
+	}
+	thought, events := splitThought(events)
+	if !slices.Equal(thought, []string{"", "first", "", "\n\nsecond"}) {
+		t.Fatalf("reasoning parts = %q", thought)
+	}
+	if len(events) != 3 || events[0].Content != "你好" || events[1].Type != "usage" || *events[1].Usage.TotalTokens != 6 || events[2].Type != "done" || events[2].FinishReason != "stop" {
 		t.Fatalf("unexpected stream %s", encoded)
 	}
 	for name, test := range map[string]struct{ body, code, finish string }{
@@ -295,6 +324,7 @@ func TestMessagesStreamProjection(t *testing.T) {
 		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"thinking\"}}\n\n" +
 		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"do-not-forward\"}}\n\n" +
 		"data: {\"type\":\"ping\"}\n\n" +
+		"data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"redacted_thinking\"}}\n\n" +
 		"data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\"}}\n\n" +
 		"data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"你好\"}}\n\n" +
 		"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n" +
@@ -308,8 +338,15 @@ func TestMessagesStreamProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	encoded := mustJSON(t, events)
-	if len(events) != 4 || events[0].Type != "thought" || events[1].Content != "你好" || *events[2].Usage.PromptTokens != 14 || *events[2].Usage.CompletionTokens != 2 || *events[2].Usage.TotalTokens != 16 ||
-		events[3].Type != "done" || events[3].FinishReason != "stop" || strings.Contains(encoded, "do-not-forward") {
+	if len(events) == 0 || events[0].Type != "thought" {
+		t.Fatalf("reasoning was not announced ahead of the answer: %+v", events)
+	}
+	thought, events := splitThought(events)
+	if !slices.Equal(thought, []string{"", "thinking", ""}) {
+		t.Fatalf("reasoning parts = %q", thought)
+	}
+	if len(events) != 3 || events[0].Content != "你好" || *events[1].Usage.PromptTokens != 14 || *events[1].Usage.CompletionTokens != 2 || *events[1].Usage.TotalTokens != 16 ||
+		events[2].Type != "done" || events[2].FinishReason != "stop" || strings.Contains(encoded, "do-not-forward") {
 		t.Fatalf("unexpected stream %s", encoded)
 	}
 	for name, test := range map[string]struct{ body, code, finish string }{

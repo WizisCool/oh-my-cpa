@@ -444,7 +444,7 @@ export default {
   'pg.hint.system': '作为系统指令在对话之前发送，形式由所选端点决定。',
   'pg.hint.temperature': '数值越高，回答越多样。不设置时使用模型默认值。',
   'pg.hint.top_p': '只从累计概率达到该比例的最可能 Token 中采样。',
-  'pg.hint.max_tokens': '回答最多可使用的 Token 数。Messages 端点要求设置上限，未设置时发送 4096。',
+  'pg.hint.max_tokens': '回答最多可使用的 Token 数，思考也计算在内。Messages 端点要求设置上限：未设置时发送 32768，推理强度为 High 及以上时发送 64000；模型不支持时会自动改用更小的值。',
   'pg.hint.user_agent': '作为出站请求的 User-Agent 请求头发送，不会写入请求体。',
   'pg.hint.custom_body': '一个 JSON 对象，最后合并进请求体，其字段会覆盖其他所有设置。',
   'pg.hint.merged_request': '下一条消息到达网关时的请求体，已合并自定义请求体。',

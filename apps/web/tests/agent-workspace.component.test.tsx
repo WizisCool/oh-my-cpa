@@ -131,3 +131,19 @@ test('a streaming run commits nothing in the turns already settled', async () =>
   expect(commits['3']).toBeGreaterThan(running);
   expect(commits['1']).toBe(settled);
 });
+
+test('reasoning whose summary comes at the end says so while it lasts, and for how long it did', async () => {
+  const { emit } = renderRun();
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+  try {
+    await emit({ type: 'RUN_STARTED', threadId: 'c', runId: 'r' }, { type: 'REASONING_MESSAGE_START', messageId: 't', role: 'reasoning' });
+    await waitFor(() => expect(screen.getByTestId('agent-running').textContent).toContain('Thinking'));
+    now.mockReturnValue(Date.now() + 42_000);
+    await emit({ type: 'REASONING_MESSAGE_CONTENT', messageId: 't', delta: 'Compare the windows.' });
+    await waitFor(() => expect(screen.getByTestId('agent-running').textContent).toContain('Compare the windows.'));
+    await emit(...answer);
+    await waitFor(() => expect(head().textContent).toContain('42'));
+  } finally {
+    now.mockRestore();
+  }
+});

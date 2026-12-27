@@ -447,7 +447,7 @@ export default {
   'pg.hint.system': 'Sent before the conversation as the system instruction, in the form the endpoint expects.',
   'pg.hint.temperature': 'Higher values make the reply more varied. Leave it unset to use the model default.',
   'pg.hint.top_p': 'Samples only from the most likely tokens whose probabilities add up to this share.',
-  'pg.hint.max_tokens': 'The most tokens the reply may use. Messages requires a limit, so 4096 is sent when this is unset.',
+  'pg.hint.max_tokens': 'The most tokens the reply may use, reasoning included. Messages requires a limit: when this is unset, 32768 is sent, or 64000 at High effort and above. A model that allows less gets a smaller one.',
   'pg.hint.user_agent': 'Sent as the User-Agent header of the outbound request, never as a body field.',
   'pg.hint.custom_body': 'One JSON object merged into the request body last, so its fields override every other setting.',
   'pg.hint.merged_request': 'The body the gateway receives for the next message, with the custom body applied.',

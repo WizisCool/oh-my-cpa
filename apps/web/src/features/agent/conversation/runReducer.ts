@@ -5,10 +5,10 @@ import type { AgentInterrupt, CapabilityReceipt, Conversation, InterruptReason, 
 /**
  * What one run has produced so far, rebuilt from its AG-UI events.
  *
- * A pure fold over the stream, so the same events always give the same frame and the rules can be
- * asserted without a browser. The parts it builds follow the server's stored parts exactly - one
- * part per text or reasoning message, one per tool call in the order it started - so when the run
- * ends and the stored turn replaces the live one, nothing on screen moves.
+ * A pure fold over the stream, so the same events at the same times always give the same frame and
+ * the rules can be asserted without a browser. The parts it builds follow the server's stored parts
+ * exactly - one part per text or reasoning message, one per tool call in the order it started - so
+ * when the run ends and the stored turn replaces the live one, nothing on screen moves.
  */
 export interface RunFrame {
   /** The server persisted the turn; until then a new message has not been accepted. */
@@ -29,6 +29,8 @@ export interface RunFrame {
   usage?: TurnUsage;
   /** The part each open text or reasoning message writes into. */
   messageParts: Record<string, number>;
+  /** When the latest reasoning began, on this browser's clock; its text may follow much later. */
+  thoughtAtMS?: number;
 }
 
 export const EMPTY_FRAME: RunFrame = {
@@ -127,7 +129,7 @@ function appendMessage(frame: RunFrame, messageId: string, type: 'thought' | 'te
 }
 
 /** Folds one event into the frame. Events after the run finished are ignored. */
-export function applyAgentEvent(frame: RunFrame, event: AgentEvent): RunFrame {
+export function applyAgentEvent(frame: RunFrame, event: AgentEvent, now = Date.now()): RunFrame {
   if (frame.isFinished) return frame;
   const metadata = metadataOf(event);
   switch (event.type) {
@@ -160,7 +162,8 @@ export function applyAgentEvent(frame: RunFrame, event: AgentEvent): RunFrame {
     case EventType.TEXT_MESSAGE_CONTENT:
       return appendMessage({ ...frame, retry: undefined }, event.messageId, 'text', event.delta);
     case EventType.REASONING_MESSAGE_START:
-      return event.messageId in frame.messageParts ? frame : openMessage(frame, event.messageId, 'thought');
+      if (event.messageId in frame.messageParts) return frame;
+      return { ...openMessage(frame, event.messageId, 'thought'), retry: undefined, thoughtAtMS: now };
     case EventType.REASONING_MESSAGE_CONTENT:
       return appendMessage({ ...frame, retry: undefined }, event.messageId, 'thought', event.delta);
     case EventType.TOOL_CALL_START: {

@@ -56,12 +56,14 @@ func (t *Translator) Text(round int, delta string) error {
 	return t.append("text", round, delta)
 }
 
+// Reasoning continues the round's reasoning. An empty delta opens the message alone: the model has
+// begun to reason, and what it says about it may come much later or never.
 func (t *Translator) Reasoning(round int, delta string) error {
 	return t.append("reasoning", round, delta)
 }
 
 func (t *Translator) append(kind string, round int, delta string) error {
-	if delta == "" {
+	if delta == "" && kind == "text" {
 		return nil
 	}
 	if t.openKind != kind || t.openRound != round {
@@ -85,6 +87,9 @@ func (t *Translator) append(kind string, round int, delta string) error {
 	}
 	if kind == "text" {
 		return t.emit(Event{Type: TEXT_MESSAGE_CONTENT, MessageID: t.openID, Delta: delta})
+	}
+	if delta == "" {
+		return nil
 	}
 	return t.emit(Event{Type: REASONING_MESSAGE_CONTENT, MessageID: t.openID, Delta: delta})
 }

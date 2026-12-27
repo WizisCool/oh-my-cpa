@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"sort"
@@ -17,8 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/klauspost/compress/zstd"
 	"github.com/google/uuid"
+	"github.com/klauspost/compress/zstd"
 )
 
 var (
@@ -214,10 +215,10 @@ func (client *Client) send(ctx context.Context, method, path string, body io.Rea
 // inference request: `<selection time>-<auth index>-<request id>`.
 const TraceIDHeader = "X-CPA-TRACE-ID"
 
-// RequestIDFromTrace returns the request id a CPA trace header ends with, or "" when the
 // requestIDLength is the length of a CPA request id: a UUID in its canonical hyphenated form.
 const requestIDLength = 36
 
+// RequestIDFromTrace returns the request id a CPA trace header ends with, or "" when the
 // header is absent or not in that shape.
 //
 // The id is the same `request_id` CPA publishes on the request's usage record, so it names
@@ -313,6 +314,29 @@ func hasJSONValue(value json.RawMessage) bool {
 	return trimmed != "" && trimmed != "null" && trimmed != "[]" && trimmed != "{}"
 }
 
+// sendPayload sends a composed body to its endpoint. isLimitOurs says that this console, not the
+// operator, chose its max_tokens: a model that allows less refuses the request by naming the
+// parameter, before it has answered anything, so a smaller limit is tried in its place.
+func (client *Client) sendPayload(ctx context.Context, endpoint Endpoint, payload map[string]any, userAgent string, isLimitOurs bool) (*http.Response, error) {
+	var fallbacks []int
+	if isLimitOurs {
+		fallbacks = messagesFallbackMaxTokens
+	}
+	for {
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return nil, &Error{Code: "invalid_request"}
+		}
+		response, err := client.send(ctx, http.MethodPost, endpoint.Path(), bytes.NewReader(body), userAgent, endpoint)
+		var refusal *Error
+		if len(fallbacks) == 0 || !errors.As(err, &refusal) || refusal.Status != http.StatusBadRequest || refusal.Parameter != "max_tokens" {
+			return response, err
+		}
+		payload = maps.Clone(payload)
+		payload["max_tokens"], fallbacks = fallbacks[0], fallbacks[1:]
+	}
+}
+
 // Stream owns the upstream body. Cancellation closes it even when no SSE frame is
 // arriving. The sink is synchronous, providing backpressure rather than an event queue.
 //
@@ -322,14 +346,14 @@ func hasJSONValue(value json.RawMessage) bool {
 func (client *Client) Stream(ctx context.Context, request ChatRequest, payload map[string]any, emit func(Event) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return &Error{Code: "invalid_request"}
-	}
 	var hasTimedOut atomic.Bool
 	timer := time.AfterFunc(client.idleTimeout, func() { hasTimedOut.Store(true); cancel() })
 	defer timer.Stop()
-	response, err := client.send(ctx, http.MethodPost, request.Endpoint.Path(), bytes.NewReader(body), request.UserAgent, request.Endpoint)
+	// A limit the operator set is sent as it stands. One from `custom_body` was decoded from JSON
+	// and so is never an int, as the one this console composes is.
+	_, isComposed := payload["max_tokens"].(int)
+	isLimitOurs := request.Endpoint == EndpointMessages && request.MaxTokens == nil && isComposed
+	response, err := client.sendPayload(ctx, request.Endpoint, payload, request.UserAgent, isLimitOurs)
 	if err != nil {
 		if hasTimedOut.Load() {
 			return &Error{Code: "upstream_timeout"}

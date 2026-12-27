@@ -207,10 +207,12 @@ const FRESH_REASONING_CHARS = 200;
 
 /**
  * Reasoning as a ledger step. The stored turn carries no times for it, so the duration is measured
- * here while it streams and shown only for reasoning this page saw begin.
+ * here while it streams and shown only for reasoning this page saw begin. It counts from when the
+ * model began to reason, not from its first text: some models send a summary only once they are done.
  */
 export function LedgerReasoning({ text, isThinking }: { text: string; isThinking: boolean }) {
-  const startedAt = React.useRef(isThinking && text.length < FRESH_REASONING_CHARS ? Date.now() : 0);
+  const { live } = useAgentRunView();
+  const startedAt = React.useRef(isThinking && text.length < FRESH_REASONING_CHARS ? live.getState().thoughtAtMS ?? Date.now() : 0);
   const [durationMS, setDurationMS] = React.useState<number>();
   React.useEffect(() => {
     if (isThinking || !startedAt.current) return;

@@ -58,6 +58,14 @@ export function turnTimeline(turn: Pick<Turn, 'events' | 'firstContentMS' | 'dur
   return { marks, segments, totalMS: marks.at(-1)?.atMS ?? 0 };
 }
 
+/** How long the model reasoned before it answered or stopped; undefined while it still may be. */
+export function thoughtDurationMS(turn: Parameters<typeof turnTimeline>[0]): number | undefined {
+  const { marks } = turnTimeline(turn);
+  const start = marks.findIndex(mark => mark.key === 'first_thought');
+  const end = marks[start + 1];
+  return start < 0 || !end ? undefined : end.atMS - marks[start].atMS;
+}
+
 /** The segment's ink on the console's duration ramp: a measurement, never a verdict. */
 export function segmentColor(durationMS: number): string | undefined {
   const mix = durationScaleMix(durationMS);

@@ -20,9 +20,41 @@ const (
 // MESSAGES_VERSION is the `anthropic-version` a Messages request states.
 const MESSAGES_VERSION = "2023-06-01"
 
-// DEFAULT_MESSAGES_MAX_TOKENS is sent when the operator set no limit. The Messages schema
-// requires the field, so "leave it to the model" cannot be expressed by omitting it.
-const DEFAULT_MESSAGES_MAX_TOKENS = 4096
+// The Messages schema requires an output limit, so "leave it to the model" cannot be expressed
+// by omitting it, and it counts the model's reasoning against that limit as well as its answer.
+// A request whose limit the operator left open therefore asks for room that grows with the
+// effort. A model that allows less refuses it before answering, and is asked again with each of
+// messagesFallbackMaxTokens in turn (Client.sendPayload).
+const (
+	MESSAGES_MAX_TOKENS             = 32768
+	MESSAGES_HIGH_EFFORT_MAX_TOKENS = 64000
+)
+
+var messagesFallbackMaxTokens = []int{16384, 4096}
+
+func messagesMaxTokens(effort string) int {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "high", "xhigh", "max", "ultra":
+		return MESSAGES_HIGH_EFFORT_MAX_TOKENS
+	}
+	return MESSAGES_MAX_TOKENS
+}
+
+// setMessagesEffort writes how hard a Messages request asks the model to reason. The schema has
+// no single effort field: thinking is switched on or off, and how much of it is an output
+// setting. "none" is the one level that means off.
+func setMessagesEffort(payload map[string]any, effort string) {
+	switch effort = strings.TrimSpace(effort); effort {
+	case "":
+	case "none":
+		payload["thinking"] = map[string]any{"type": "disabled"}
+	default:
+		// Its text is asked for by name: newer models leave it out by default, and CPA asks
+		// other providers for reasoning on this endpoint only when the field is present.
+		payload["thinking"] = map[string]any{"type": "adaptive", "display": "summarized"}
+		payload["output_config"] = map[string]any{"effort": effort}
+	}
+}
 
 // ParseEndpoint reads the console's wire name. Blank is Chat Completions, which is what a
 // request stored before the endpoint could be chosen was sent to.
@@ -130,7 +162,11 @@ func messagesPayload(request ChatRequest) map[string]any {
 		}
 		converted = append(converted, map[string]any{"role": message.Role, "content": content})
 	}
-	maxTokens := DEFAULT_MESSAGES_MAX_TOKENS
+	effort := ""
+	if request.ReasoningEffort != nil {
+		effort = *request.ReasoningEffort
+	}
+	maxTokens := messagesMaxTokens(effort)
 	if request.MaxTokens != nil {
 		maxTokens = *request.MaxTokens
 	}
@@ -144,16 +180,7 @@ func messagesPayload(request ChatRequest) map[string]any {
 	if request.TopP != nil {
 		payload["top_p"] = *request.TopP
 	}
-	if request.ReasoningEffort != nil {
-		// The schema has no single effort field: thinking is switched on or off, and how much
-		// of it is an output setting. "none" is the one level that means off.
-		if effort := strings.TrimSpace(*request.ReasoningEffort); effort == "none" {
-			payload["thinking"] = map[string]any{"type": "disabled"}
-		} else {
-			payload["thinking"] = map[string]any{"type": "adaptive"}
-			payload["output_config"] = map[string]any{"effort": effort}
-		}
-	}
+	setMessagesEffort(payload, effort)
 	return payload
 }
 
@@ -234,6 +261,36 @@ func emitUsage(usage *Usage, emit func(Event) error) error {
 	return emit(Event{Type: "usage", Usage: usage})
 }
 
+// thoughtStream joins the reasoning an endpoint streams in separate parts into one text.
+type thoughtStream struct {
+	hasText bool
+	// isBlank says the open part has sent none of its text yet.
+	isBlank bool
+}
+
+// open announces a part before it has any text, because a model may reason for a long time before
+// its summary arrives, or never send one.
+func (thought *thoughtStream) open(emit func(Event) error) error {
+	if thought.isBlank {
+		return nil
+	}
+	thought.isBlank = true
+	return emit(Event{Type: "thought"})
+}
+
+// write continues the open part. The paragraph break before a later part travels with its first
+// text, so a part that never sends any leaves nothing behind.
+func (thought *thoughtStream) write(text string, emit func(Event) error) error {
+	if text == "" {
+		return nil
+	}
+	if thought.hasText && thought.isBlank {
+		text = "\n\n" + text
+	}
+	thought.hasText, thought.isBlank = true, false
+	return emit(Event{Type: "thought", Content: text})
+}
+
 type chatDecoder struct{ finishReason string }
 
 func (decoder *chatDecoder) decode(data string, emit func(Event) error) (bool, error) {
@@ -307,7 +364,7 @@ func (decoder *chatDecoder) decode(data string, emit func(Event) error) (bool, e
 // responsesDecoder reads the Responses stream, whose frames name themselves in `type`. The
 // terminal frame carries the whole response, usage included, so the answer's end and its
 // token counts arrive together.
-type responsesDecoder struct{}
+type responsesDecoder struct{ thought thoughtStream }
 
 func (decoder *responsesDecoder) decode(data string, emit func(Event) error) (bool, error) {
 	if data == "[DONE]" {
@@ -344,14 +401,17 @@ func (decoder *responsesDecoder) decode(data string, emit func(Event) error) (bo
 			return false, emit(Event{Type: "delta", Content: frame.Delta})
 		}
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
-		if frame.Delta != "" {
-			return false, emit(Event{Type: "thought", Content: frame.Delta})
-		}
+		return false, decoder.thought.write(frame.Delta, emit)
+	case "response.reasoning_summary_part.added":
+		return false, decoder.thought.open(emit)
 	case "response.output_item.added":
 		// Text and reasoning are the two items this page can draw; anything else is a call
 		// the page can neither show nor run.
 		if frame.Item.Type != "message" && frame.Item.Type != "reasoning" {
 			return false, &Error{Code: "unsupported_output"}
+		}
+		if frame.Item.Type == "reasoning" {
+			return false, decoder.thought.open(emit)
 		}
 	case "response.completed":
 		return finish("stop")
@@ -372,6 +432,7 @@ func (decoder *responsesDecoder) decode(data string, emit func(Event) error) (bo
 type messagesDecoder struct {
 	promptTokens *int64
 	finishReason string
+	thought      thoughtStream
 }
 
 type messagesTokenDetails struct {
@@ -451,13 +512,15 @@ func (decoder *messagesDecoder) decode(data string, emit func(Event) error) (boo
 		}
 	case "content_block_start":
 		switch frame.ContentBlock.Type {
-		case "text", "thinking", "redacted_thinking":
+		case "text":
+		case "thinking", "redacted_thinking":
+			return false, decoder.thought.open(emit)
 		default:
 			return false, &Error{Code: "unsupported_output"}
 		}
 	case "content_block_delta":
-		if frame.Delta.Type == "thinking_delta" && frame.Delta.Thinking != "" {
-			return false, emit(Event{Type: "thought", Content: frame.Delta.Thinking})
+		if frame.Delta.Type == "thinking_delta" {
+			return false, decoder.thought.write(frame.Delta.Thinking, emit)
 		}
 		if frame.Delta.Type == "text_delta" && frame.Delta.Text != "" {
 			return false, emit(Event{Type: "delta", Content: frame.Delta.Text})

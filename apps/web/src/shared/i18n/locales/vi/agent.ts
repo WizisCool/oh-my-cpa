@@ -447,7 +447,7 @@ export default {
   'pg.hint.system': 'Gửi trước cuộc trò chuyện dưới dạng chỉ dẫn hệ thống, theo định dạng endpoint yêu cầu.',
   'pg.hint.temperature': 'Giá trị càng cao, câu trả lời càng đa dạng. Để trống để dùng mặc định của model.',
   'pg.hint.top_p': 'Chỉ lấy mẫu từ các token có khả năng cao nhất có tổng xác suất đạt tỷ lệ này.',
-  'pg.hint.max_tokens': 'Số token tối đa câu trả lời được dùng. Messages yêu cầu giới hạn, nên gửi 4096 khi để trống.',
+  'pg.hint.max_tokens': 'Số token tối đa câu trả lời được dùng, gồm cả phần suy luận. Messages yêu cầu giới hạn: khi để trống sẽ gửi 32768, hoặc 64000 từ mức Cao trở lên. Model cho phép ít hơn sẽ nhận giới hạn nhỏ hơn.',
   'pg.hint.user_agent': 'Gửi dưới dạng header User-Agent của request đi ra, không phải trường trong body.',
   'pg.hint.custom_body': 'Một đối tượng JSON được gộp vào body request sau cùng, nên các trường của nó ghi đè mọi thiết lập khác.',
   'pg.hint.merged_request': 'Body mà gateway nhận cho tin nhắn tiếp theo, đã áp dụng body tùy chỉnh.',

@@ -128,7 +128,7 @@ export const TurnTelemetry = React.memo(function TurnTelemetry({ turn }: { turn:
   const facts = useTurnFacts(turn);
   if (turn.status === 'running') {
     const firstContent = turn.firstContentMS ?? turn.events.find(event => event.type === 'delta' && event.at_ms !== undefined)?.at_ms;
-    const hasStarted = !!turn.reply || !!turn.thought;
+    const hasStarted = !!turn.reply || turn.thought !== undefined;
     return (
       <MetaLine className={styles['telemetry']} testId="playground-telemetry">
         {firstContent !== undefined ? (

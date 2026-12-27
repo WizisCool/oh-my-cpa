@@ -20,8 +20,10 @@ export type PlaygroundEndpoint = InferenceEndpoint;
 export const DEFAULT_PLAYGROUND_ENDPOINT = DEFAULT_INFERENCE_ENDPOINT;
 export const PLAYGROUND_ENDPOINT_PATHS = INFERENCE_ENDPOINT_PATHS;
 export const parsePlaygroundEndpoint = parseInferenceEndpoint;
-/** Mirrors `gateway.DEFAULT_MESSAGES_MAX_TOKENS`: the Messages schema requires a limit. */
-const DEFAULT_MESSAGES_MAX_TOKENS = 4096;
+/** Mirrors `gateway.messagesMaxTokens`: the Messages schema requires a limit, and reasoning counts against it. */
+function messagesMaxTokens(effort: string | undefined): number {
+  return ['high', 'xhigh', 'max', 'ultra'].includes(effort?.trim().toLowerCase() ?? '') ? 64000 : 32768;
+}
 /** Mirrors `gateway.MESSAGES_VERSION`. */
 const MESSAGES_VERSION = '2023-06-01';
 
@@ -476,6 +478,7 @@ export interface Turn {
   keyLabel: string;
   user: Message;
   reply: string;
+  /** The reasoning, when the model reasoned apart from its answer; empty when none of it was sent. */
   thought?: string;
   status: 'running' | 'success' | 'error' | 'cancelled';
   startedAt: number;
@@ -559,8 +562,10 @@ export function applyEvent(turn: Turn, event: StreamEvent, now = Date.now()): Tu
     eventBytes: canKeep ? turn.eventBytes + eventBytes : turn.eventBytes, isTruncated: turn.isTruncated || !canKeep };
   if (event.type === 'meta' && event.started_at_ms !== undefined) next.serverStartedAt = event.started_at_ms;
   if ((event.type === 'request' || event.type === 'error') && event.request_id) next.requestID ??= event.request_id;
-  if (event.type === 'thought' && event.content) {
-    next.thought = (next.thought ?? '') + event.content;
+  // Reasoning is announced before it has any text, so an empty `thought` is a model that is
+  // reasoning. Announced after the answer has begun it says nothing new.
+  if (event.type === 'thought' && (event.content || !next.reply)) {
+    next.thought = (next.thought ?? '') + (event.content ?? '');
   }
   if (event.type === 'delta' && event.content) {
     next.reply += event.content;
@@ -642,13 +647,13 @@ export function actualRequest(request: ChatRequest) {
           return { type: 'image', source: { type: 'base64', media_type: header.replace(/^data:/, '').replace(/;base64$/, ''), data } };
         }),
       })),
-      max_tokens: fields.max_tokens ?? DEFAULT_MESSAGES_MAX_TOKENS,
+      max_tokens: fields.max_tokens ?? messagesMaxTokens(effort),
       stream: true,
       ...(systemPrompt ? { system: systemPrompt } : {}),
       ...sampling,
       ...(effort === undefined ? {} : effort.trim() === 'none'
         ? { thinking: { type: 'disabled' } }
-        : { thinking: { type: 'adaptive' }, output_config: { effort: effort.trim() } }),
+        : { thinking: { type: 'adaptive', display: 'summarized' }, output_config: { effort: effort.trim() } }),
       ...(customBody ?? {}),
     };
   }
@@ -821,7 +826,7 @@ export function buildPythonSnippet(request: ChatRequest, defaultUserAgent: strin
       '',
       'stream = client.messages.create(',
       `    model=${pythonLiteral(model, 1)},`,
-      `    max_tokens=${pythonLiteral(maxTokens ?? DEFAULT_MESSAGES_MAX_TOKENS, 1)},`,
+      `    max_tokens=${pythonLiteral(maxTokens ?? messagesMaxTokens(request.reasoning_effort), 1)},`,
       `    messages=${pythonLiteral(conversation, 1)},`,
       '    stream=True,',
       `${extra})`,
