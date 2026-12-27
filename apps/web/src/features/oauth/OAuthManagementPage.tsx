@@ -114,6 +114,7 @@ interface CompletionPending {
   snapshot: Set<string>;
   startedAt: number;
   outcome?: OAuthStatusOutcome;
+  persistedInline?: boolean;
 }
 
 interface SelectedIdentity {
@@ -402,10 +403,18 @@ export const OAuthManagementPage: React.FC = () => {
         return active?.name === recovery.name && active?.auth_index === recovery.auth_index;
       };
       const outcomeKind = classifyOAuthStatusOutcome(outcome);
-      const recordKey = findCompletedCredentialRecord(
-        recordsRef.current,
-        outcome?.credential ?? { name: recovery.name, auth_index: recovery.auth_index },
-      )?.key;
+      const hasConflictingOutcomeRef = Boolean(
+        outcome?.credential && (
+          (outcome.credential.name && outcome.credential.name !== recovery.name)
+          || (outcome.credential.auth_index && recovery.auth_index && outcome.credential.auth_index !== recovery.auth_index)
+        ),
+      );
+      const recordKey = hasConflictingOutcomeRef
+        ? undefined
+        : findCompletedCredentialRecord(recordsRef.current, {
+          name: recovery.name,
+          auth_index: recovery.auth_index,
+        })?.key;
       if (outcomeKind && outcomeKind !== 'adopted') {
         const result: OAuthCompletionResult = { providerId, kind: outcomeKind, recordKey, outcome };
         if (matchesDisplayedRecovery()) {
@@ -431,11 +440,20 @@ export const OAuthManagementPage: React.FC = () => {
       });
       return;
     }
+    const outcomeKind = classifyOAuthStatusOutcome(outcome);
+    const panel = connectPanelStateRef.current;
+    const isDisplayedUntargeted = panel.open && panel.providerId === providerId && !panel.recoveryTarget;
+    let persistedInline = false;
+    if (isDisplayedUntargeted && outcomeKind && outcomeKind !== 'adopted') {
+      const initialKey = findCompletedCredentialRecord(recordsRef.current, outcome?.credential)?.key;
+      setPanelResult({ providerId, kind: outcomeKind, recordKey: initialKey, outcome });
+      persistedInline = true;
+    }
     const snapshot = preStartSnapshotRef.current[providerId]
       ?? new Set(recordsRef.current.map((record) => record.key));
     setCompletionPending((previous) => ({
       ...previous,
-      [providerId]: { providerId, snapshot, startedAt: Date.now(), outcome },
+      [providerId]: { providerId, snapshot, startedAt: Date.now(), outcome, persistedInline },
     }));
   }, [t, toast]);
   const [siwcRecordKey, setSIWCRecordKey] = React.useState<string>();
@@ -443,6 +461,12 @@ export const OAuthManagementPage: React.FC = () => {
   const rememberPreStartSnapshot = React.useCallback((providerId: string) => {
     recoveryAttemptRef.current[providerId] = (recoveryAttemptRef.current[providerId] ?? 0) + 1;
     setPanelResult(undefined);
+    setCompletionPending((previous) => {
+      if (!(providerId in previous)) return previous;
+      const next = { ...previous };
+      delete next[providerId];
+      return next;
+    });
     preStartSnapshotRef.current[providerId] = new Set(recordsRef.current.map((record) => record.key));
   }, []);
   const startSession = React.useCallback((providerId: string, proxyUrl?: string, recovery?: OAuthRecoveryTarget) => {
@@ -454,11 +478,13 @@ export const OAuthManagementPage: React.FC = () => {
     return sessions.startDefaultRoute(providerId, recovery);
   }, [rememberPreStartSnapshot, sessions]);
   const displayedRecoveryTarget = sessions.states[connectProviderId]?.recoveryTarget ?? connectRecoveryTarget;
-  connectPanelStateRef.current = {
-    open: isConnectOpen,
-    providerId: connectProviderId,
-    recoveryTarget: displayedRecoveryTarget,
-  };
+  React.useLayoutEffect(() => {
+    connectPanelStateRef.current = {
+      open: isConnectOpen,
+      providerId: connectProviderId,
+      recoveryTarget: displayedRecoveryTarget,
+    };
+  }, [connectProviderId, displayedRecoveryTarget, isConnectOpen]);
   const isRecoverySupported = Boolean(displayedRecoveryTarget && records.some((record) =>
     record.fileName === displayedRecoveryTarget.name
     && record.authIndex === displayedRecoveryTarget.auth_index
@@ -492,14 +518,26 @@ export const OAuthManagementPage: React.FC = () => {
   React.useEffect(() => {
     if (Object.keys(completionPending).length === 0 || filesQuery.isFetching) return;
     const settled: string[] = [];
-    const nextResults: Record<string, OAuthCompletionResult> = {};
+    const nextResults: Array<{ result: OAuthCompletionResult; persistedInline: boolean }> = [];
     for (const [providerId, pending] of Object.entries(completionPending)) {
       if (!filesQuery.isError && filesQuery.dataUpdatedAt <= pending.startedAt) continue;
-      nextResults[providerId] = resolveOAuthCompletion(pending, records, filesQuery.isError);
+      nextResults.push({
+        result: resolveOAuthCompletion(pending, records, filesQuery.isError),
+        persistedInline: Boolean(pending.persistedInline),
+      });
       settled.push(providerId);
     }
     if (settled.length === 0) return;
-    Object.values(nextResults).forEach((result) => announceCompletionRef.current(result));
+    nextResults.forEach(({ result, persistedInline }) => {
+      if (persistedInline) {
+        const panel = connectPanelStateRef.current;
+        if (panel.open && panel.providerId === result.providerId && !panel.recoveryTarget) {
+          setPanelResult(result);
+        }
+        return;
+      }
+      announceCompletionRef.current(result);
+    });
     setCompletionPending((previous) => {
       const next = { ...previous };
       settled.forEach((providerId) => delete next[providerId]);

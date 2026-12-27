@@ -2670,11 +2670,48 @@ test('oauth completion identifies the exact credential from CPA outcome and dist
   );
   assert.equal(legacyRefreshFailed.kind, 'refresh-failed');
 
-  // Ambiguous duplicate filenames do not guess when auth_index is absent.
+  // Ambiguous duplicate filenames do not guess when auth_index is absent, and
+  // disagreeing (name, auth_index) pairs never fall back to a partial match.
   const duplicateRecords = buildOAuthWorkspaceProjection([
     file({ name: 'dup.json', auth_index: 'idx-1' }),
     file({ name: 'dup.json', auth_index: 'idx-2' }),
   ], [], choices).records;
   assert.equal(findCompletedCredentialRecord(duplicateRecords, { name: 'dup.json' }), undefined);
   assert.equal(findCompletedCredentialRecord(duplicateRecords, { name: 'dup.json', auth_index: 'idx-2' })?.authIndex, 'idx-2');
+  assert.equal(findCompletedCredentialRecord(records, { name: 'other.json', auth_index: 'idx-existing' }), undefined);
+
+  // Unmatched explicit credential or unadopted outcome never attaches to a concurrent credential via snapshot diff.
+  const unmatchedExplicit = resolveOAuthCompletion(
+    {
+      providerId: 'anthropic',
+      snapshot: new Set([existingRecord.key, newTwoRecord.key]),
+      outcome: {
+        credential: { name: 'claude-missing.json', auth_index: 'idx-missing' },
+        saved: true,
+        adopted: true,
+        recovery_stage: 'loaded',
+      },
+    },
+    records,
+    false,
+  );
+  assert.equal(unmatchedExplicit.kind, 'adopted');
+  assert.equal(unmatchedExplicit.recordKey, undefined);
+
+  const unadoptedConcurrent = resolveOAuthCompletion(
+    {
+      providerId: 'anthropic',
+      snapshot: new Set([existingRecord.key, newTwoRecord.key]),
+      outcome: {
+        saved: true,
+        adopted: false,
+        recovery_stage: 'credential_saved',
+        adoption_error: 'Credential saved to storage, but was not registered in active runtime',
+      },
+    },
+    records,
+    false,
+  );
+  assert.equal(unadoptedConcurrent.kind, 'saved-not-adopted');
+  assert.equal(unadoptedConcurrent.recordKey, undefined);
 });

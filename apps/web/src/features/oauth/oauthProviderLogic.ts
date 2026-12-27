@@ -626,7 +626,11 @@ export function classifyOAuthStatusOutcome(
     return outcome.saved === true ? 'saved-not-adopted' : 'adoption-failed';
   }
   if (outcome.saved === false) return 'adoption-failed';
-  if (outcome.saved === true) return 'saved-not-adopted';
+  if (outcome.saved === true) {
+    if (adoptionError) return 'saved-not-adopted';
+    if (verificationError) return 'verification-failed';
+    return 'saved-not-adopted';
+  }
   if (adoptionError) return 'adoption-failed';
   if (verificationError) return 'verification-failed';
   return undefined;

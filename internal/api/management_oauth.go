@@ -374,25 +374,15 @@ func resolveOAuthCompletedCredential(
 		return nil
 	}
 	var exactID []management.AuthFile
-	var fallbackName []management.AuthFile
 	for _, file := range resp.Files {
-		fileID := strings.TrimSpace(file.ID)
-		fileName := strings.TrimSpace(file.Name)
-		if fileID == authID {
+		if strings.TrimSpace(file.ID) == authID {
 			exactID = append(exactID, file)
-		} else if fileID == "" && fileName == authID {
-			fallbackName = append(fallbackName, file)
 		}
 	}
-	var matched management.AuthFile
-	switch {
-	case len(exactID) == 1:
-		matched = exactID[0]
-	case len(exactID) == 0 && len(fallbackName) == 1:
-		matched = fallbackName[0]
-	default:
+	if len(exactID) != 1 {
 		return nil
 	}
+	matched := exactID[0]
 	name := boundedText(strings.TrimSpace(matched.Name), managementAuthFileNameLimit)
 	authIndex := boundedText(strings.TrimSpace(matched.AuthIndex), managementAuthFileNameLimit)
 	if name == "" && authIndex == "" {
@@ -457,11 +447,12 @@ func (h *Handler) handleOAuthCallback(writer http.ResponseWriter, request *http.
 
 	var callbackState string
 	if parsed, err := url.Parse(req.RedirectURL); err == nil {
-		callbackState = strings.TrimSpace(parsed.Query().Get("state"))
-		if h.isSIWCBindingState(callbackState) {
+		rawState := parsed.Query().Get("state")
+		if h.isSIWCBindingState(rawState) {
 			writeError(writer, http.StatusBadRequest, "use the credential-scoped SIWC callback endpoint")
 			return
 		}
+		callbackState = strings.TrimSpace(rawState)
 	}
 	auditIdentifier := req.Provider
 	if auditErr := h.recordAudit(request, "oauth.callback", "oauth_callback", security.RedactText(auditIdentifier), "attempt", nil); auditErr != nil {

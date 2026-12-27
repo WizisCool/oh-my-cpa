@@ -931,6 +931,34 @@ func TestOAuthStatusCompletedOutcomeProjection(t *testing.T) {
 		}
 	})
 
+	t.Run("missing_id_entry_never_echoes_raw_auth_id_as_name", func(t *testing.T) {
+		state.mu.Lock()
+		state.credentialsError = 0
+		state.credentialsBody = `{"files":[{"name":"raw-runtime-id-99","auth_index":"idx-no-id"}]}`
+		state.statusResponse = map[string]any{
+			"status":  "ok",
+			"auth_id": "raw-runtime-id-99",
+			"saved":   true,
+			"adopted": true,
+		}
+		state.mu.Unlock()
+
+		response, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/oauth/status?state=no-id-state")
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d body %s", response.StatusCode, raw)
+		}
+		if strings.Contains(string(raw), "raw-runtime-id-99") {
+			t.Fatalf("raw auth_id leaked via name-only fallback: %s", raw)
+		}
+		var got OAuthStatusResponseDTO
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Outcome == nil || got.Outcome.Credential != nil {
+			t.Fatalf("entry without id must not produce credential ref: %s", raw)
+		}
+	})
+
 	t.Run("callback_replay_preserves_resolved_completion_outcome", func(t *testing.T) {
 		state.mu.Lock()
 		state.credentialsError = 0

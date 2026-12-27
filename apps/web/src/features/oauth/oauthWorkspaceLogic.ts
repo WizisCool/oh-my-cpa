@@ -901,25 +901,21 @@ export function findCompletedCredentialRecord(
   if (!name && !authIndex) return undefined;
   if (name && authIndex) {
     const exact = records.filter((record) => record.fileName === name && record.authIndex === authIndex);
-    if (exact.length === 1) return exact[0];
-    if (exact.length > 1) return undefined;
+    return exact.length === 1 ? exact[0] : undefined;
   }
   if (authIndex) {
     const byIndex = records.filter((record) => record.authIndex === authIndex);
-    if (byIndex.length === 1) return byIndex[0];
-    if (byIndex.length > 1) return undefined;
+    return byIndex.length === 1 ? byIndex[0] : undefined;
   }
-  if (name) {
-    const byName = records.filter((record) => record.fileName === name);
-    if (byName.length === 1 && (!authIndex || !byName[0].authIndex)) return byName[0];
-  }
-  return undefined;
+  const byName = records.filter((record) => record.fileName === name);
+  return byName.length === 1 ? byName[0] : undefined;
 }
 
 /**
  * Resolves an untargeted OAuth completion once the credential list settles:
  * prefers CPA's explicit completion outcome and resolved credential reference,
- * falling back to the pre-start snapshot diff only when CPA omitted them.
+ * falling back to the pre-start snapshot diff only for legacy CPA builds that
+ * omit completion outcome data.
  */
 export function resolveOAuthCompletion(
   pending: {
@@ -937,22 +933,24 @@ export function resolveOAuthCompletion(
     }
     return { providerId: pending.providerId, kind: 'refresh-failed', outcome: pending.outcome };
   }
-  const matched = findCompletedCredentialRecord(records, pending.outcome?.credential);
-  let recordKey = matched?.key;
-  if (!recordKey) {
-    const candidates = records.filter((record) => {
-      if (pending.snapshot.has(record.key)) return false;
-      return record.authorizationProviderId === pending.providerId || record.displayProvider === pending.providerId;
-    });
-    if (candidates.length === 1) recordKey = candidates[0].key;
+  if (pending.outcome) {
+    const matched = findCompletedCredentialRecord(records, pending.outcome.credential);
+    if (outcomeKind) {
+      return { providerId: pending.providerId, kind: outcomeKind, recordKey: matched?.key, outcome: pending.outcome };
+    }
+    if (matched) {
+      return { providerId: pending.providerId, kind: 'new', recordKey: matched.key, outcome: pending.outcome };
+    }
+    return { providerId: pending.providerId, kind: 'ambiguous', outcome: pending.outcome };
   }
-  if (outcomeKind) {
-    return { providerId: pending.providerId, kind: outcomeKind, recordKey, outcome: pending.outcome };
+  const candidates = records.filter((record) => {
+    if (pending.snapshot.has(record.key)) return false;
+    return record.authorizationProviderId === pending.providerId || record.displayProvider === pending.providerId;
+  });
+  if (candidates.length === 1) {
+    return { providerId: pending.providerId, kind: 'new', recordKey: candidates[0].key };
   }
-  if (recordKey) {
-    return { providerId: pending.providerId, kind: 'new', recordKey, outcome: pending.outcome };
-  }
-  return { providerId: pending.providerId, kind: 'ambiguous', outcome: pending.outcome };
+  return { providerId: pending.providerId, kind: 'ambiguous' };
 }
 
 export function describeOAuthCompletion(
