@@ -404,9 +404,9 @@ function ModelProfileTable({ profiles, totalCount, search, onSearch, dimension, 
         <span className={styles['profile-card-mark']} aria-hidden="true">{labels.mark(dimension, profile.id)}</span>
         <div className={styles['profile-card-side']}>
           {onOpen ? (
-            <button type="button" className={styles['profile-card-name']} onClick={() => onOpen(profile.id)}>{name}</button>
+            <button type="button" className={styles['profile-card-name']} data-tip={profile.id} onClick={() => onOpen(profile.id)}>{name}</button>
           ) : (
-            <span className={styles['profile-card-name']}>{name}</span>
+            <span className={styles['profile-card-name']} data-tip={profile.id}>{name}</span>
           )}
           <span className={styles['profile-card-note']}>{phoneFact(profile, underName)}</span>
         </div>
