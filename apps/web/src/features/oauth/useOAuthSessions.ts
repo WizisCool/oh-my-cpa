@@ -1,10 +1,11 @@
-import type { OAuthRecoveryTarget } from '../../shared/types/oauth';
+import type { OAuthRecoveryTarget, OAuthStatusOutcome } from '../../shared/types/oauth';
 import React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, apiErrorCode, describeError } from '../../shared/api/client';
 import { QUERY_KEYS } from '../../shared/api/queryKeys';
 import { useT } from '../../shared/i18n';
 import {
+  describeOAuthStatusOutcome,
   resolveStartedOAuthFlow,
   normalizeOAuthStatus,
   type OAuthFlowKind,
@@ -21,6 +22,7 @@ export interface OAuthSessionState {
   flow?: OAuthFlowKind;
   userCode?: string;
   status: OAuthSessionStatus;
+  outcome?: OAuthStatusOutcome;
   error?: string;
   starting?: boolean;
   cancelling?: boolean;
@@ -80,7 +82,7 @@ export function isOAuthSessionActive(state: OAuthSessionState | undefined): bool
  */
 export function useOAuthSessions(
   choices: OAuthProviderChoice[],
-  onCompleted?: (providerId: string, recovery?: OAuthRecoveryTarget) => void,
+  onCompleted?: (providerId: string, recovery?: OAuthRecoveryTarget, outcome?: OAuthStatusOutcome) => void,
   { shouldNotifyCompletion = true }: { shouldNotifyCompletion?: boolean } = {},
 ): OAuthSessionsController {
   const t = useT();
@@ -156,7 +158,7 @@ export function useOAuthSessions(
     setStates((previous) => ({ ...previous, [providerId]: emptySession() }));
   }, [clearProviderTimers]);
 
-  const complete = React.useCallback((providerId: string, generation: number) => {
+  const complete = React.useCallback((providerId: string, generation: number, outcome?: OAuthStatusOutcome) => {
     if (disposedRef.current || generationRef.current[providerId] !== generation) return;
     clearProviderTimers(providerId);
     delete attemptUsesProxyRef.current[providerId];
@@ -166,6 +168,7 @@ export function useOAuthSessions(
       flow: undefined,
       userCode: undefined,
       status: 'success',
+      outcome,
       starting: false,
       cancelling: false,
       checkingDevice: false,
@@ -181,8 +184,14 @@ export function useOAuthSessions(
     void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.quota });
     void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.trendsQuota });
     void queryClient.invalidateQueries({ queryKey: ['management-overview'] });
-    completedRef.current?.(providerId, recoveryTargetsRef.current[providerId]);
-    if (shouldNotifyCompletion) toast.success(t('oauth.status_success_badge'));
+    completedRef.current?.(providerId, recoveryTargetsRef.current[providerId], outcome);
+    if (shouldNotifyCompletion) {
+      const feedback = describeOAuthStatusOutcome(outcome, t);
+      if (!feedback) toast.success(t('oauth.status_success_badge'));
+      else if (feedback.tone === 'error') toast.error(feedback.title, { detail: feedback.detail });
+      else if (feedback.tone === 'warning') toast.warning(feedback.title, { detail: feedback.detail });
+      else toast.success(feedback.title, { detail: feedback.detail });
+    }
     successTimersRef.current[providerId] = window.setTimeout(() => {
       if (generationRef.current[providerId] === generation) reset(providerId);
     }, SUCCESS_RESET_DELAY_MS);
@@ -212,7 +221,7 @@ export function useOAuthSessions(
       }
       const status = normalizeOAuthStatus(response.status);
       if (status === 'ok') {
-        complete(providerId, generation);
+        complete(providerId, generation, response.outcome);
         return 'ok';
       }
       if (status === 'error') {
@@ -464,7 +473,7 @@ export function useOAuthSessions(
       const response = await api.handleOAuthCallback({ provider: providerId, redirect_url: redirectUrl });
       if (disposedRef.current || generationRef.current[providerId] !== generation) return;
       if (response.completed) {
-        complete(providerId, generation);
+        complete(providerId, generation, response.outcome);
         return;
       }
       updateProviderState(providerId, { callbackSubmitting: false, callbackStatus: 'success' });

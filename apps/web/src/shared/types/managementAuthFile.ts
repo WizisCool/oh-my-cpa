@@ -23,6 +23,17 @@ export const MANAGEMENT_RENEWAL_STATES = [
 
 export type ManagementRenewalState = (typeof MANAGEMENT_RENEWAL_STATES)[number];
 
+export const MANAGEMENT_RECOVERY_STAGES = [
+  'sign_in_required',
+  'credential_saved',
+  'quota_blocked',
+  'loaded',
+  'inference_verified',
+  'renewal_verified',
+] as const;
+
+export type ManagementRecoveryStage = (typeof MANAGEMENT_RECOVERY_STAGES)[number];
+
 export interface ManagementAuthFileModel {
   id: string;
   display_name?: string;
@@ -32,7 +43,7 @@ export interface ManagementAuthFile {
   recovery_supported?: boolean;
   requires_sign_in?: boolean;
   renewal_state?: ManagementRenewalState;
-  recovery_stage?: 'sign_in_required' | 'quota_blocked' | 'loaded' | 'inference_verified' | 'renewal_verified';
+  recovery_stage?: ManagementRecoveryStage;
   access_token_expires_at?: string;
   next_refresh_after?: string;
   adopted?: boolean;

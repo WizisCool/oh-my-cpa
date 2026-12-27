@@ -75,17 +75,31 @@ var allowedRefreshErrorCodeSet = func() map[string]struct{} {
 	return set
 }()
 
-func (s CredentialRecoverySummary) SafeRecoverySummary() CredentialRecoverySummary {
-	switch s.RenewalState {
+// SafeRenewalState returns state when it matches CPA's closed renewal-state
+// vocabulary, or the empty string otherwise.
+func SafeRenewalState(state string) string {
+	switch strings.TrimSpace(state) {
 	case "sign_in_required", "expired_sign_in_required", "retry_scheduled", "awaiting_first_renewal", "renewal_verified", "disabled":
+		return strings.TrimSpace(state)
 	default:
-		s.RenewalState = ""
+		return ""
 	}
-	switch s.RecoveryStage {
-	case "sign_in_required", "quota_blocked", "loaded", "inference_verified", "renewal_verified":
+}
+
+// SafeRecoveryStage returns stage when it matches CPA's closed recovery-stage
+// vocabulary, or the empty string otherwise.
+func SafeRecoveryStage(stage string) string {
+	switch strings.TrimSpace(stage) {
+	case "sign_in_required", "credential_saved", "quota_blocked", "loaded", "inference_verified", "renewal_verified":
+		return strings.TrimSpace(stage)
 	default:
-		s.RecoveryStage = ""
+		return ""
 	}
+}
+
+func (s CredentialRecoverySummary) SafeRecoverySummary() CredentialRecoverySummary {
+	s.RenewalState = SafeRenewalState(s.RenewalState)
+	s.RecoveryStage = SafeRecoveryStage(s.RecoveryStage)
 	s.AccessTokenExpiresAt = recoveryInstant(s.AccessTokenExpiresAt)
 	s.NextRefreshAfter = recoveryInstant(s.NextRefreshAfter)
 	if s.NextAction != "sign_in" {

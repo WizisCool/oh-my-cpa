@@ -5,6 +5,7 @@ import { installedPluginOrigin } from '../plugins/components/pluginStoreLogic';
 import { resolveCredentialMark, type BrandMark } from '../../shared/types/brandMark';
 import { ALL_CONFIG_FIELDS, type ConfigFieldDefinition } from '../../shared/types/configSchema';
 import type { MessageKey, TFunc } from '../../shared/i18n';
+import type { OAuthStatusOutcome } from '../../shared/types/oauth';
 import type { PluginItem, StorePluginItem } from '../../shared/types/plugin';
 import { BUILTIN_OAUTH_IDS, isBuiltinOAuthId, pluginOAuthProviderIds, pluginOAuthProviderLogos, pluginPortalTitles } from '../../shared/types/pluginOAuthProviders';
 
@@ -593,5 +594,90 @@ export function resolveGoogleUltraOAuthConfig(
     };
   } catch {
     return undefined;
+  }
+}
+
+export type OAuthOutcomeClassification =
+  | 'adopted'
+  | 'saved-not-adopted'
+  | 'adoption-failed'
+  | 'verification-failed';
+
+export interface OAuthCompletionFeedback {
+  tone: 'success' | 'warning' | 'error';
+  title: string;
+  detail?: string;
+}
+
+/**
+ * Classifies CPA v8's structured OAuth completion outcome into the distinct
+ * operator-facing states without collapsing missing evidence into success.
+ */
+export function classifyOAuthStatusOutcome(
+  outcome: OAuthStatusOutcome | undefined,
+): OAuthOutcomeClassification | undefined {
+  if (!outcome) return undefined;
+  const adoptionError = outcome.adoption_error?.trim() || undefined;
+  const verificationError = outcome.verification_error?.trim() || undefined;
+  if (outcome.adopted === true) {
+    return verificationError ? 'verification-failed' : 'adopted';
+  }
+  if (outcome.adopted === false) {
+    return outcome.saved === true ? 'saved-not-adopted' : 'adoption-failed';
+  }
+  if (outcome.saved === false) return 'adoption-failed';
+  if (outcome.saved === true) {
+    if (adoptionError || outcome.recovery_stage === 'credential_saved') return 'saved-not-adopted';
+    if (verificationError) return 'verification-failed';
+    return undefined;
+  }
+  if (adoptionError) return 'adoption-failed';
+  if (verificationError) return 'verification-failed';
+  return undefined;
+}
+
+/**
+ * Formats CPA v8's structured completion outcome for both the connect drawer
+ * and completion toasts, placing any sanitized upstream error as secondary detail.
+ */
+export function describeOAuthStatusOutcome(
+  outcome: OAuthStatusOutcome | undefined,
+  t: TFunc,
+): OAuthCompletionFeedback | undefined {
+  const classification = classifyOAuthStatusOutcome(outcome);
+  if (!classification || !outcome) return undefined;
+  const adoptionError = outcome.adoption_error?.trim() || undefined;
+  const verificationError = outcome.verification_error?.trim() || undefined;
+  switch (classification) {
+    case 'adopted': {
+      const stageNote = outcome.recovery_stage === 'quota_blocked'
+        ? t('recovery.quota_blocked')
+        : outcome.recovery_stage === 'sign_in_required'
+          ? t('recovery.sign_in_required')
+          : undefined;
+      return {
+        tone: 'success',
+        title: t('omc.oauth_success_adopted'),
+        detail: stageNote,
+      };
+    }
+    case 'saved-not-adopted':
+      return {
+        tone: 'warning',
+        title: t('omc.oauth_success_saved_not_adopted'),
+        detail: adoptionError,
+      };
+    case 'adoption-failed':
+      return {
+        tone: 'error',
+        title: t('omc.oauth_success_adoption_failed'),
+        detail: adoptionError,
+      };
+    case 'verification-failed':
+      return {
+        tone: 'warning',
+        title: t('omc.oauth_success_verification_failed'),
+        detail: verificationError,
+      };
   }
 }

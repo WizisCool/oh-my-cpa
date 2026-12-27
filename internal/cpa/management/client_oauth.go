@@ -193,9 +193,20 @@ func (c *Client) SubmitSIWCCallback(ctx context.Context, redirectURL string) err
 }
 
 type OAuthStatusResponse struct {
-	Status  string `json:"status"`
-	Message string `json:"message,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Status            string `json:"status"`
+	Message           string `json:"message,omitempty"`
+	Error             string `json:"error,omitempty"`
+	AuthID            string `json:"auth_id,omitempty"`
+	Saved             *bool  `json:"saved,omitempty"`
+	Adopted           *bool  `json:"adopted,omitempty"`
+	RecoveryStage     string `json:"recovery_stage,omitempty"`
+	RenewalState      string `json:"renewal_state,omitempty"`
+	RequiresSignIn    *bool  `json:"requires_sign_in,omitempty"`
+	InferenceVerified *bool  `json:"inference_verified,omitempty"`
+	RenewalVerified   *bool  `json:"renewal_verified,omitempty"`
+	QuotaBlocked      *bool  `json:"quota_blocked,omitempty"`
+	AdoptionError     string `json:"adoption_error,omitempty"`
+	VerificationError string `json:"verification_error,omitempty"`
 }
 
 func (c *Client) OAuthStatus(ctx context.Context, sessionID string) (OAuthStatusResponse, error) {
@@ -238,7 +249,8 @@ func (c *Client) CancelOAuthSession(ctx context.Context, sessionID string) (OAut
 }
 
 type OAuthCallbackResult struct {
-	Completed bool `json:"completed"`
+	Completed bool                 `json:"completed"`
+	Status    *OAuthStatusResponse `json:"-"`
 }
 
 func (c *Client) OAuthCallbackRedirect(ctx context.Context, provider, redirectURL string) (OAuthCallbackResult, error) {
@@ -256,7 +268,7 @@ func (c *Client) OAuthCallbackRedirect(ctx context.Context, provider, redirectUR
 		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusConflict {
 			if state := oauthCallbackState(redirectURL); state != "" {
 				if status, statusErr := c.OAuthStatus(ctx, state); statusErr == nil && isOAuthCompletedStatus(status.Status) {
-					return OAuthCallbackResult{Completed: true}, nil
+					return OAuthCallbackResult{Completed: true, Status: &status}, nil
 				}
 			}
 		}

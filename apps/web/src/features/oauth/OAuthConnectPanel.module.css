@@ -321,7 +321,7 @@
 .status-warning-box,
 .status-error-box {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   font-size: var(--text-body);
   color: var(--danger);
@@ -329,6 +329,30 @@
 
 .status-warning-box {
   color: var(--warn);
+}
+
+.status-icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.status-copy {
+  flex: 1 1 180px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.status-title {
+  font-size: var(--text-body);
+  font-weight: 500;
+}
+
+.status-detail {
+  font-size: var(--text-caption);
+  color: var(--fg-2);
+  line-height: var(--leading-normal);
 }
 
 @container oauthconnect (max-width: 560px) {

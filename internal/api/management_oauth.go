@@ -1,22 +1,26 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 )
 
+const oauthStatusCredentialLookupTimeout = 3 * time.Second
+
 var (
 	oauthProviderPattern = regexp.MustCompile(`^[a-z0-9-]+$`)
-	// OAuth errors can contain callback parameters and account-mismatch details
-	// that the general credential redactor does not recognize.
-	oauthFailureSecretPattern = regexp.MustCompile(`(?i)(\b(?:code|state|session[_-]?id|account(?:[_-]?id)?|email)["']?[ \t]*[:=][ \t]*|\bwrong account[ \t]+)(?:"[^"]*"|'[^']*'|[^\s,;}&]+)`)
+	// OAuth errors can contain callback parameters, runtime auth IDs and
+	// account-mismatch details that the general credential redactor does not recognize.
+	oauthFailureSecretPattern = regexp.MustCompile(`(?i)(\b(?:code|state|session[_-]?id|auth[_-]?id|account(?:[_-]?id)?|email)["']?[ \t]*[:=][ \t]*|\bwrong account[ \t]+)(?:"[^"]*"|'[^']*'|[^\s,;}&]+)`)
 	oauthFailureEmailPattern  = regexp.MustCompile(`(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b`)
 )
 
@@ -68,16 +72,42 @@ type StartOAuthResponseDTO struct {
 	ExpiresIn int    `json:"expires_in,omitempty"`
 }
 
-// OAuthStatusResponseDTO reports normalized OAuth session status (`ok`, `wait`, or `error`).
+// OAuthStatusCredentialRefDTO identifies a completed OAuth credential using
+// OMC's browser-safe selector fields rather than CPA's internal runtime ID.
+type OAuthStatusCredentialRefDTO struct {
+	Name      string `json:"name,omitempty"`
+	AuthIndex string `json:"auth_index,omitempty"`
+}
+
+// OAuthStatusOutcomeDTO reports the browser-safe persisted-credential outcome
+// published by CPA v8 on completed OAuth status reads.
+type OAuthStatusOutcomeDTO struct {
+	Credential        *OAuthStatusCredentialRefDTO `json:"credential,omitempty"`
+	Saved             *bool                        `json:"saved,omitempty"`
+	Adopted           *bool                        `json:"adopted,omitempty"`
+	RecoveryStage     string                       `json:"recovery_stage,omitempty"`
+	RenewalState      string                       `json:"renewal_state,omitempty"`
+	RequiresSignIn    *bool                        `json:"requires_sign_in,omitempty"`
+	InferenceVerified *bool                        `json:"inference_verified,omitempty"`
+	RenewalVerified   *bool                        `json:"renewal_verified,omitempty"`
+	QuotaBlocked      *bool                        `json:"quota_blocked,omitempty"`
+	AdoptionError     string                       `json:"adoption_error,omitempty"`
+	VerificationError string                       `json:"verification_error,omitempty"`
+}
+
+// OAuthStatusResponseDTO reports normalized OAuth session status (`ok`, `wait`, or `error`)
+// and an optional browser-safe completion outcome when CPA reports persisted-credential details.
 type OAuthStatusResponseDTO struct {
-	Status  string `json:"status"`
-	Message string `json:"message,omitempty"`
+	Status  string                 `json:"status"`
+	Message string                 `json:"message,omitempty"`
+	Outcome *OAuthStatusOutcomeDTO `json:"outcome,omitempty"`
 }
 
 // OAuthCallbackResponseDTO confirms OAuth callback submission.
 type OAuthCallbackResponseDTO struct {
-	Status    string `json:"status"`
-	Completed bool   `json:"completed,omitempty"`
+	Status    string                 `json:"status"`
+	Completed bool                   `json:"completed,omitempty"`
+	Outcome   *OAuthStatusOutcomeDTO `json:"outcome,omitempty"`
 }
 
 // OAuthCancelResponseDTO reports whether the OAuth session was cancelled.
@@ -263,12 +293,13 @@ func (h *Handler) getOAuthStatus(writer http.ResponseWriter, request *http.Reque
 	}
 
 	status := normalizeOAuthStatus(resp.Status)
-	if status == "ok" {
+	payload := OAuthStatusResponseDTO{Status: status}
+	switch status {
+	case "ok":
 		h.notifyModelCatalogChanged()
 		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
-	}
-	payload := OAuthStatusResponseDTO{Status: status}
-	if status == "error" {
+		payload.Outcome = projectOAuthStatusOutcome(request.Context(), client, resp, token)
+	case "error":
 		if message := sanitizeOAuthFailureMessage(firstNonEmpty(resp.Message, resp.Error), token); message != "" {
 			payload.Message = message
 		}
@@ -276,8 +307,95 @@ func (h *Handler) getOAuthStatus(writer http.ResponseWriter, request *http.Reque
 	writeJSON(writer, http.StatusOK, payload)
 }
 
-func sanitizeOAuthFailureMessage(message, token string) string {
-	message = security.RedactText(message, token)
+func projectOAuthStatusOutcome(
+	ctx context.Context,
+	client *management.Client,
+	resp management.OAuthStatusResponse,
+	token string,
+) *OAuthStatusOutcomeDTO {
+	authID := strings.TrimSpace(resp.AuthID)
+	outcome := &OAuthStatusOutcomeDTO{
+		Credential:        resolveOAuthCompletedCredential(ctx, client, authID),
+		Saved:             cloneOAuthBool(resp.Saved),
+		Adopted:           cloneOAuthBool(resp.Adopted),
+		RecoveryStage:     management.SafeRecoveryStage(resp.RecoveryStage),
+		RenewalState:      management.SafeRenewalState(resp.RenewalState),
+		RequiresSignIn:    cloneOAuthBool(resp.RequiresSignIn),
+		InferenceVerified: cloneOAuthBool(resp.InferenceVerified),
+		RenewalVerified:   cloneOAuthBool(resp.RenewalVerified),
+		QuotaBlocked:      cloneOAuthBool(resp.QuotaBlocked),
+		AdoptionError:     sanitizeOAuthFailureMessage(resp.AdoptionError, token, authID),
+		VerificationError: sanitizeOAuthFailureMessage(resp.VerificationError, token, authID),
+	}
+	if outcome.isEmpty() {
+		return nil
+	}
+	return outcome
+}
+
+func (o *OAuthStatusOutcomeDTO) isEmpty() bool {
+	return o == nil || (o.Credential == nil &&
+		o.Saved == nil &&
+		o.Adopted == nil &&
+		o.RecoveryStage == "" &&
+		o.RenewalState == "" &&
+		o.RequiresSignIn == nil &&
+		o.InferenceVerified == nil &&
+		o.RenewalVerified == nil &&
+		o.QuotaBlocked == nil &&
+		o.AdoptionError == "" &&
+		o.VerificationError == "")
+}
+
+func cloneOAuthBool(value *bool) *bool {
+	if value == nil {
+		return nil
+	}
+	copyVal := *value
+	return &copyVal
+}
+
+// resolveOAuthCompletedCredential maps CPA's internal runtime auth_id onto OMC's
+// browser-safe credential selectors (name and auth_index) without leaking raw
+// auth_id or failing a completed status read when CPA has not adopted the entry.
+func resolveOAuthCompletedCredential(
+	ctx context.Context,
+	client *management.Client,
+	authID string,
+) *OAuthStatusCredentialRefDTO {
+	authID = strings.TrimSpace(authID)
+	if authID == "" || client == nil {
+		return nil
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, oauthStatusCredentialLookupTimeout)
+	defer cancel()
+	resp, err := client.AuthFilesBySelector(management.WithFreshAuthFiles(lookupCtx), authID, "")
+	if err != nil {
+		return nil
+	}
+	var exactID []management.AuthFile
+	for _, file := range resp.Files {
+		if strings.TrimSpace(file.ID) == authID {
+			exactID = append(exactID, file)
+		}
+	}
+	if len(exactID) != 1 {
+		return nil
+	}
+	matched := exactID[0]
+	name := boundedText(strings.TrimSpace(matched.Name), managementAuthFileNameLimit)
+	authIndex := boundedText(strings.TrimSpace(matched.AuthIndex), managementAuthFileNameLimit)
+	if name == "" && authIndex == "" {
+		return nil
+	}
+	return &OAuthStatusCredentialRefDTO{
+		Name:      name,
+		AuthIndex: authIndex,
+	}
+}
+
+func sanitizeOAuthFailureMessage(message string, secrets ...string) string {
+	message = security.RedactText(message, secrets...)
 	message = oauthFailureSecretPattern.ReplaceAllString(message, `${1}`+security.RedactedValue)
 	message = oauthFailureEmailPattern.ReplaceAllString(message, security.RedactedValue)
 	// Redact the complete text before bounding it so a cut cannot expose part
@@ -327,9 +445,14 @@ func (h *Handler) handleOAuthCallback(writer http.ResponseWriter, request *http.
 		return
 	}
 
-	if parsed, err := url.Parse(req.RedirectURL); err == nil && h.isSIWCBindingState(parsed.Query().Get("state")) {
-		writeError(writer, http.StatusBadRequest, "use the credential-scoped SIWC callback endpoint")
-		return
+	var callbackState string
+	if parsed, err := url.Parse(req.RedirectURL); err == nil {
+		rawState := parsed.Query().Get("state")
+		if h.isSIWCBindingState(rawState) {
+			writeError(writer, http.StatusBadRequest, "use the credential-scoped SIWC callback endpoint")
+			return
+		}
+		callbackState = strings.TrimSpace(rawState)
 	}
 	auditIdentifier := req.Provider
 	if auditErr := h.recordAudit(request, "oauth.callback", "oauth_callback", security.RedactText(auditIdentifier), "attempt", nil); auditErr != nil {
@@ -346,11 +469,17 @@ func (h *Handler) handleOAuthCallback(writer http.ResponseWriter, request *http.
 
 	if result.Completed {
 		_ = h.recordAudit(request, "oauth.callback", "oauth_callback", security.RedactText(auditIdentifier), "success", map[string]any{"already_completed": true})
+		h.notifyModelCatalogChanged()
 		h.invalidateCoordinator("management-auth-files", "management-routing", "management-quota")
 
+		var outcome *OAuthStatusOutcomeDTO
+		if result.Status != nil {
+			outcome = projectOAuthStatusOutcome(request.Context(), client, *result.Status, callbackState)
+		}
 		writeJSON(writer, http.StatusOK, OAuthCallbackResponseDTO{
 			Status:    "ok",
 			Completed: true,
+			Outcome:   outcome,
 		})
 		return
 	}

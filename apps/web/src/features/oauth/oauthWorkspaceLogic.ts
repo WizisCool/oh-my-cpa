@@ -5,7 +5,14 @@ import { PRIMARY_CREDENTIAL_PROVIDERS } from '../../shared/types/credentialProvi
 import { getCredentialProviderMetadata } from '../../shared/types/providerMetadata';
 import type { ManagementAuthFile } from '../../shared/types/managementAuthFile';
 import { OAUTH_PROVIDER_PATTERN } from '../../shared/types/pluginOAuthProviders';
-import type { OAuthProviderChoice } from './oauthProviderLogic';
+import {
+  classifyOAuthStatusOutcome,
+  describeOAuthStatusOutcome,
+  type OAuthCompletionFeedback,
+  type OAuthOutcomeClassification,
+  type OAuthProviderChoice,
+} from './oauthProviderLogic';
+import type { TFunc } from '../../shared/i18n';
 import type { QuotaItem } from '../../shared/types/quota';
 import { evaluateQuotaWindows, quotaExhaustedPoolsOf } from '../../shared/types/quotaPolicy';
 import type {
@@ -15,6 +22,8 @@ import type {
 import {
   DEFAULT_OAUTH_WORKSPACE_LAYOUT,
   OAUTH_MANAGEMENT_VIEW_PREFERENCE,
+  type OAuthStatusCredentialRef,
+  type OAuthStatusOutcome,
   type OAuthWorkspaceLayout,
 } from '../../shared/types/oauth';
 import { parseNoticeId, type CredentialNoticeId } from './credentialFacts';
@@ -862,4 +871,104 @@ export async function executeBatchReleaseSessionAffinity(
   }
 
   return { removed, active, succeededKeys, failures, unsupported };
+}
+
+export type OAuthCompletionKind =
+  | 'new'
+  | OAuthOutcomeClassification
+  | 'ambiguous'
+  | 'refresh-failed';
+
+export interface OAuthCompletionResult {
+  providerId: string;
+  kind: OAuthCompletionKind;
+  recordKey?: string;
+  outcome?: OAuthStatusOutcome;
+}
+
+/**
+ * Resolves a completed OAuth credential reference projected by OMC's facade
+ * (`name` / `auth_index`) to a single workspace record without guessing when
+ * identifiers collide or diverge.
+ */
+export function findCompletedCredentialRecord(
+  records: readonly OAuthWorkspaceRecord[],
+  ref: OAuthStatusCredentialRef | undefined,
+): OAuthWorkspaceRecord | undefined {
+  if (!ref) return undefined;
+  const name = ref.name?.trim() ?? '';
+  const authIndex = ref.auth_index?.trim() ?? '';
+  if (!name && !authIndex) return undefined;
+  if (name && authIndex) {
+    const exact = records.filter((record) => record.fileName === name && record.authIndex === authIndex);
+    return exact.length === 1 ? exact[0] : undefined;
+  }
+  if (authIndex) {
+    const byIndex = records.filter((record) => record.authIndex === authIndex);
+    return byIndex.length === 1 ? byIndex[0] : undefined;
+  }
+  const byName = records.filter((record) => record.fileName === name);
+  return byName.length === 1 ? byName[0] : undefined;
+}
+
+/**
+ * Resolves an untargeted OAuth completion once the credential list settles:
+ * prefers CPA's explicit completion outcome and resolved credential reference,
+ * falling back to the pre-start snapshot diff only for legacy CPA builds that
+ * omit completion outcome data.
+ */
+export function resolveOAuthCompletion(
+  pending: {
+    providerId: string;
+    snapshot: ReadonlySet<string>;
+    outcome?: OAuthStatusOutcome;
+  },
+  records: readonly OAuthWorkspaceRecord[],
+  isRefreshError: boolean,
+): OAuthCompletionResult {
+  const outcomeKind = classifyOAuthStatusOutcome(pending.outcome);
+  if (isRefreshError) {
+    if (outcomeKind && outcomeKind !== 'adopted') {
+      return { providerId: pending.providerId, kind: outcomeKind, outcome: pending.outcome };
+    }
+    return { providerId: pending.providerId, kind: 'refresh-failed', outcome: pending.outcome };
+  }
+  if (pending.outcome) {
+    const matched = findCompletedCredentialRecord(records, pending.outcome.credential);
+    if (outcomeKind) {
+      return { providerId: pending.providerId, kind: outcomeKind, recordKey: matched?.key, outcome: pending.outcome };
+    }
+    if (matched) {
+      return { providerId: pending.providerId, kind: 'new', recordKey: matched.key, outcome: pending.outcome };
+    }
+    return { providerId: pending.providerId, kind: 'ambiguous', outcome: pending.outcome };
+  }
+  const candidates = records.filter((record) => {
+    if (pending.snapshot.has(record.key)) return false;
+    return record.authorizationProviderId === pending.providerId || record.displayProvider === pending.providerId;
+  });
+  if (candidates.length === 1) {
+    return { providerId: pending.providerId, kind: 'new', recordKey: candidates[0].key };
+  }
+  return { providerId: pending.providerId, kind: 'ambiguous' };
+}
+
+export function describeOAuthCompletion(
+  result: OAuthCompletionResult | undefined,
+  t: TFunc,
+): OAuthCompletionFeedback | undefined {
+  if (!result) return undefined;
+  switch (result.kind) {
+    case 'ambiguous':
+      return { tone: 'warning', title: t('omc.oauth_success_ambiguous') };
+    case 'refresh-failed':
+      return { tone: 'warning', title: t('omc.oauth_success_refresh_failed') };
+    case 'new':
+      return { tone: 'success', title: t('omc.oauth_success_new_credential') };
+    case 'adopted':
+    case 'saved-not-adopted':
+    case 'adoption-failed':
+    case 'verification-failed':
+      return describeOAuthStatusOutcome(result.outcome, t);
+  }
 }

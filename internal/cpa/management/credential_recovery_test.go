@@ -26,6 +26,9 @@ func TestCredentialRecoverySummaryBoundsEvidence(t *testing.T) {
 	if source.RecoverySupported() || safe.RenewalState != "" || safe.RecoveryStage != "" || safe.AccessTokenExpiresAt != "2026-11-01T08:00:00Z" || safe.NextRefreshAfter != "" || safe.NextAction != "" {
 		t.Fatalf("unsafe evidence: %+v", safe)
 	}
+	if SafeRecoveryStage("credential_saved") != "credential_saved" || SafeRecoveryStage("unknown-stage") != "" {
+		t.Fatalf("unexpected SafeRecoveryStage behavior")
+	}
 	raw, err := json.Marshal(safe)
 	if err != nil {
 		t.Fatal(err)
@@ -405,5 +408,52 @@ func TestAuthFileHasClearedCredentialCooldown(t *testing.T) {
 				t.Fatalf("decoded HasClearedCredentialCooldown = %v, want %v (file=%+v)", got, test.want, decoded)
 			}
 		})
+	}
+}
+
+func TestOAuthStatusDecodesCompletedOutcome(t *testing.T) {
+	t.Parallel()
+	var body string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/v8/management"+MANAGEMENT_V8_PROBE_ENDPOINT {
+			_, _ = writer.Write([]byte("8"))
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+
+	client, err := NewClient(server.URL, "management-key", 5*time.Second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body = `{"status":"ok","auth_id":"claude-1.json","saved":true,"adopted":false,"recovery_stage":"credential_saved","renewal_state":"awaiting_first_renewal","requires_sign_in":false,"inference_verified":false,"renewal_verified":false,"quota_blocked":true,"adoption_error":"not registered","verification_error":"verify failed"}`
+	got, err := client.OAuthStatus(context.Background(), "state-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "ok" || got.AuthID != "claude-1.json" ||
+		got.Saved == nil || !*got.Saved ||
+		got.Adopted == nil || *got.Adopted ||
+		got.RecoveryStage != "credential_saved" ||
+		got.RenewalState != "awaiting_first_renewal" ||
+		got.RequiresSignIn == nil || *got.RequiresSignIn ||
+		got.InferenceVerified == nil || *got.InferenceVerified ||
+		got.RenewalVerified == nil || *got.RenewalVerified ||
+		got.QuotaBlocked == nil || !*got.QuotaBlocked ||
+		got.AdoptionError != "not registered" ||
+		got.VerificationError != "verify failed" {
+		t.Fatalf("unexpected decoded OAuthStatusResponse: %+v", got)
+	}
+
+	body = `{"status":"ok"}`
+	legacy, err := client.OAuthStatus(context.Background(), "state-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.AuthID != "" || legacy.Saved != nil || legacy.Adopted != nil || legacy.QuotaBlocked != nil {
+		t.Fatalf("legacy ok response must leave optional pointers nil: %+v", legacy)
 	}
 }

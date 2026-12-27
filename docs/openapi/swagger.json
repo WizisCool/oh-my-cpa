@@ -18496,6 +18496,9 @@
         "completed": {
           "type": "boolean"
         },
+        "outcome": {
+          "$ref": "#/definitions/api.OAuthStatusOutcomeDTO"
+        },
         "status": {
           "type": "string"
         }
@@ -18723,11 +18726,63 @@
         }
       }
     },
+    "api.OAuthStatusCredentialRefDTO": {
+      "type": "object",
+      "properties": {
+        "auth_index": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "api.OAuthStatusOutcomeDTO": {
+      "type": "object",
+      "properties": {
+        "adopted": {
+          "type": "boolean"
+        },
+        "adoption_error": {
+          "type": "string"
+        },
+        "credential": {
+          "$ref": "#/definitions/api.OAuthStatusCredentialRefDTO"
+        },
+        "inference_verified": {
+          "type": "boolean"
+        },
+        "quota_blocked": {
+          "type": "boolean"
+        },
+        "recovery_stage": {
+          "type": "string"
+        },
+        "renewal_state": {
+          "type": "string"
+        },
+        "renewal_verified": {
+          "type": "boolean"
+        },
+        "requires_sign_in": {
+          "type": "boolean"
+        },
+        "saved": {
+          "type": "boolean"
+        },
+        "verification_error": {
+          "type": "string"
+        }
+      }
+    },
     "api.OAuthStatusResponseDTO": {
       "type": "object",
       "properties": {
         "message": {
           "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/definitions/api.OAuthStatusOutcomeDTO"
         },
         "status": {
           "type": "string"

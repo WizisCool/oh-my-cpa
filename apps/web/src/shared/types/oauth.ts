@@ -1,4 +1,5 @@
 import { readLocalPreferenceValue } from '../hooks/useLocalPreference';
+import type { ManagementRecoveryStage, ManagementRenewalState } from './managementAuthFile';
 
 export interface OAuthRecoveryTarget {
   name: string;
@@ -27,15 +28,36 @@ export interface StartOAuthResponse {
   expires_in?: number;
 }
 
+export interface OAuthStatusCredentialRef {
+  name?: string;
+  auth_index?: string;
+}
+
+export interface OAuthStatusOutcome {
+  credential?: OAuthStatusCredentialRef;
+  saved?: boolean;
+  adopted?: boolean;
+  recovery_stage?: ManagementRecoveryStage;
+  renewal_state?: ManagementRenewalState;
+  requires_sign_in?: boolean;
+  inference_verified?: boolean;
+  renewal_verified?: boolean;
+  quota_blocked?: boolean;
+  adoption_error?: string;
+  verification_error?: string;
+}
+
 export interface OAuthStatusResponse {
   status: string;
   message?: string;
   error?: string;
+  outcome?: OAuthStatusOutcome;
 }
 
 export interface OAuthCallbackResponse {
   status: string;
   completed?: boolean;
+  outcome?: OAuthStatusOutcome;
 }
 
 export interface OAuthCancelResponse {

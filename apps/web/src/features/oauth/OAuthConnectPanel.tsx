@@ -24,9 +24,11 @@ import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { isDemoMode } from '../../shared/types/demoMode';
 import { ProviderBrandIcon } from '../../shared/components/LobeIcon';
 import {
+  describeOAuthStatusOutcome,
   oauthProviderGroups,
   resolveClaudeOAuthScope,
   resolveGoogleUltraOAuthConfig,
+  type OAuthCompletionFeedback,
   type OAuthProviderChoice,
   type OAuthProviderGroup,
 } from './oauthProviderLogic';
@@ -70,6 +72,7 @@ interface OAuthConnectPanelProps {
   recoveryTarget?: OAuthRecoveryTarget;
   isRecoverySupported?: boolean;
   completionWarning?: string;
+  completionFeedback?: OAuthCompletionFeedback;
   open: boolean;
   choices: OAuthProviderChoice[];
   selectedProviderId?: string;
@@ -90,6 +93,7 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
   recoveryTarget,
   isRecoverySupported = false,
   completionWarning,
+  completionFeedback,
 }) => {
   const t = useT();
   const navigate = useNavigate();
@@ -101,8 +105,21 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
   const session = selectedProviderId ? sessions.states[selectedProviderId] : undefined;
   const flow = session?.flow ?? choice?.flow;
   const isWaiting = session?.status === 'waiting';
-  // The credential refresh can report a warning just before the session resets.
-  const isSuccess = session?.status === 'success' || (session?.status === 'idle' && Boolean(completionWarning));
+  const sessionFeedback = React.useMemo(
+    () => (session?.status === 'success' ? describeOAuthStatusOutcome(session.outcome, t) : undefined),
+    [session?.outcome, session?.status, t],
+  );
+  const effectiveCompletion: OAuthCompletionFeedback | undefined = completionFeedback
+    ?? (completionWarning ? { tone: 'warning', title: completionWarning } : undefined)
+    ?? sessionFeedback;
+  const hasStickyCompletionIssue = Boolean(
+    (completionFeedback && completionFeedback.tone !== 'success') || completionWarning,
+  );
+  const isCompletionIssue = Boolean(
+    (effectiveCompletion && effectiveCompletion.tone !== 'success') || completionWarning,
+  );
+  // A completion warning or adoption error survives the post-success idle reset.
+  const isSuccess = session?.status === 'success' || (session?.status === 'idle' && hasStickyCompletionIssue);
   const isError = session?.status === 'error';
   const isClaude = choice?.id === 'anthropic';
   const isGoogleUltra = choice?.id === 'google-ultra';
@@ -125,7 +142,7 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
   );
 
   const target = session?.recoveryTarget ?? recoveryTarget;
-  const isRecoveryComplete = Boolean(target && isSuccess);
+  const isRecoveryComplete = Boolean(target && isSuccess && !isCompletionIssue);
   const [shouldVerify, setShouldVerify] = React.useState(false);
   React.useEffect(() => {
     setShouldVerify((session?.status === 'starting' || session?.status === 'waiting') && target?.verify === true);
@@ -278,7 +295,7 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
                     <h3 className={styles['connect-title']}>{choice.title}</h3>
                     <ProviderKindTag choice={choice} />
                   </div>
-                  <p className={styles['connect-desc']}>{isSuccess ? t('recovery.target', { name: target.name }) : choice.description}</p>
+                  <p className={styles['connect-desc']}>{isRecoveryComplete ? t('recovery.target', { name: target.name }) : choice.description}</p>
                 </div>
               </div>
             )}
@@ -324,7 +341,7 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
               />
             )}
 
-            {target && !isSuccess && <>
+            {target && !isRecoveryComplete && <>
               <Notice tone="info" title={t('recovery.target', { name: target.name })} description={t('recovery.target_hint')} />
               {!isRecoverySupported && <Notice tone="warning" title={t('recovery.upgrade_required')} />}
               <Checkbox checked={shouldVerify} disabled={isWaiting || session?.starting || !isRecoverySupported} onCheckedChange={(checked) => setShouldVerify(checked)}>
@@ -484,18 +501,40 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
                       </Button>
                     </div>
                   )}
-                  {isSuccess && completionWarning && (
-                    <div className={styles['status-warning-box']}>
-                      <WarningOutlined aria-hidden />
-                      <span>{completionWarning}</span>
+                  {isSuccess && effectiveCompletion?.tone === 'error' && (
+                    <div className={styles['status-error-box']} data-oauth-completion-tone="error">
+                      <CloseCircleOutlined className={styles['status-icon']} aria-hidden />
+                      <div className={styles['status-copy']}>
+                        <span className={styles['status-title']}>{effectiveCompletion.title}</span>
+                        {effectiveCompletion.detail && (
+                          <span className={styles['status-detail']}>{effectiveCompletion.detail}</span>
+                        )}
+                      </div>
                     </div>
                   )}
-                  {isSuccess && !completionWarning && (
-                    <div className={styles['status-success-box']}>
+                  {isSuccess && effectiveCompletion?.tone === 'warning' && (
+                    <div className={styles['status-warning-box']} data-oauth-completion-tone="warning">
+                      <WarningOutlined className={styles['status-icon']} aria-hidden />
+                      <div className={styles['status-copy']}>
+                        <span className={styles['status-title']}>{effectiveCompletion.title}</span>
+                        {effectiveCompletion.detail && (
+                          <span className={styles['status-detail']}>{effectiveCompletion.detail}</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {isSuccess && (!effectiveCompletion || effectiveCompletion.tone === 'success') && (
+                    <div className={styles['status-success-box']} data-oauth-completion-tone="success">
                       <CheckCircleOutlined className={styles['success-icon']} />
                       <div className={styles['success-copy']}>
-                        <span className={styles['success-title']}>{t('oauth.status_success_badge')}</span>
-                        {target && <span className={styles['success-desc']}>{t('recovery.complete')}</span>}
+                        <span className={styles['success-title']}>
+                          {effectiveCompletion?.title ?? t('oauth.status_success_badge')}
+                        </span>
+                        {(effectiveCompletion?.detail || target) && (
+                          <span className={styles['success-desc']}>
+                            {effectiveCompletion?.detail ?? t('recovery.complete')}
+                          </span>
+                        )}
                       </div>
                     </div>
                   )}
