@@ -10,11 +10,13 @@ import type { InsightsRhythmResponse } from '../../../shared/types/insights';
 import { useTokenDisplayStyle } from '../../../shared/types/tokenDisplayContext';
 import { formatTokens, formatTokensFull } from '../../../shared/types/tokenDisplay';
 import {
+  anatomyAvgTps,
   anatomyCacheRate,
   anatomyReasoningShare,
   filterRows,
   groupTotals,
   measuresAvgTtftMs,
+  measuresPeakTps,
   metricValue,
   rankGroups,
   sumMeasures,
@@ -25,7 +27,7 @@ import {
   type CubeMetric,
   type TokenScope,
 } from '../../../shared/types/insightsCube';
-import { formatShare } from '../../../shared/types/insightsFormat';
+import { formatShare, formatTps } from '../../../shared/types/insightsFormat';
 import type { InsightsLabels } from '../../../shared/hooks/useInsightsLabels';
 import { InsightsValue } from './InsightsValue';
 import { RankingPanel } from './RankingPanel';
@@ -153,6 +155,8 @@ export const EntityDetailDrawer: React.FC<EntityDetailDrawerProps> = ({
               { key: 'reasoning', label: t('insights.anatomy.reasoning_share'), value: reasoningShare === null ? '—' : formatShare(reasoningShare / 100) },
               { key: 'latency', label: t('insights.metric.latency'), value: formatMetric('latency', metricValue(total, 'latency'), style) },
               { key: 'ttft', label: t('insights.col.ttft'), value: formatMetric('latency', measuresAvgTtftMs(total), style) },
+              { key: 'tps', label: t('insights.profile.avg_tps'), value: formatTps(anatomyAvgTps(anatomy, total.latencySumMs)) },
+              { key: 'peak_tps', label: t('insights.profile.peak_tps'), value: formatTps(measuresPeakTps(total)) },
               { key: 'cost', label: t('insights.metric.cost'), value: formatMetric('cost', metricValue(total, 'cost'), style) },
             ]}
           />

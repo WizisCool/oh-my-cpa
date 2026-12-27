@@ -417,10 +417,12 @@ describe('insights page', () => {
       };
       await waitFor(() => expect(order()).toEqual(['sonnet', 'gpt-5']));
       expect(within(panel).getByText('Model summary')).toBeTruthy();
-      expect(within(panel).getByText('300 t/s')).toBeTruthy();
-      expect(within(panel).getByText('50.0 t/s')).toBeTruthy();
-      expect(within(panel).getByText('450 t/s')).toBeTruthy();
-      expect(within(panel).getByText('85.4 t/s')).toBeTruthy();
+      // A phone row reads one metric, the chosen one, beside its traffic and one figure that explains it.
+      const phoneRow = (name: string) => within(within(panel).getByRole('button', { name }).closest<HTMLElement>('[data-testid="phone-row"]')!);
+      expect(phoneRow('gpt-5').getByText('5.6K')).toBeTruthy();
+      expect(phoneRow('gpt-5').getByText('35 requests')).toBeTruthy();
+      expect(phoneRow('gpt-5').getByText('$15.00')).toBeTruthy();
+      expect(within(panel).queryByText(/t\/s/)).toBeNull();
       expect(within(panel).queryByText('Reasoning')).toBeNull();
       expect(within(panel).queryByText('Avg latency')).toBeNull();
       const viewOption = (name: string) => panel.querySelector<HTMLElement>(`[data-slot="segmented-item"][data-tip="${name}"]`);
@@ -440,6 +442,9 @@ describe('insights page', () => {
       await openSelect(within(panel).getByRole('combobox', { name: 'Sort by' }));
       fireEvent.click(await screen.findByRole('option', { name: 'Peak TPS' }));
       await waitFor(() => expect(order()).toEqual(['gpt-5', 'sonnet']));
+      expect(phoneRow('gpt-5').getByText('450 t/s')).toBeTruthy();
+      expect(phoneRow('gpt-5').getByText('TTFT 500ms')).toBeTruthy();
+      expect(within(panel).queryByText('$15.00')).toBeNull();
       fireEvent.click(within(panel).getByRole('button', { name: 'Sort ascending' }));
       await waitFor(() => expect(order()).toEqual(['sonnet', 'gpt-5']));
       expect(within(panel).getByRole('button', { name: 'Sort descending' })).toBeTruthy();
@@ -460,9 +465,11 @@ describe('insights page', () => {
       await waitFor(() => expect(within(panel).getByRole('combobox', { name: 'Sort by' })).toBeTruthy());
       expect(within(panel).getByText('Model summary')).toBeTruthy();
 
-      // Tapping a model card opens its detail drawer.
+      // Tapping a model card opens its detail drawer, which holds the metrics the row leaves out.
       fireEvent.click(within(panel).getByRole('button', { name: 'sonnet' }));
       const drawer = await screen.findByTestId('insights-entity-drawer');
+      expect(within(drawer).getByText('50.0 t/s')).toBeTruthy();
+      expect(within(drawer).getByText('85.4 t/s')).toBeTruthy();
       expect(within(drawer).getByText('Design team')).toBeTruthy();
     } finally {
       vi.unstubAllGlobals();

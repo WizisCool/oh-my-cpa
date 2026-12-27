@@ -11,7 +11,7 @@ import { SearchInput } from '../../../shared/components/common/SearchInput';
 import { ToolButton } from '../../../shared/components/common/ToolButton';
 import { isRecordBodyClick } from '../../../shared/components/common/recordClick';
 import {
-  ArrowDownOutlined, ArrowUpOutlined, BarChartOutlined, DashboardOutlined, RightOutlined, TableOutlined,
+  ArrowDownOutlined, ArrowUpOutlined, BarChartOutlined, DashboardOutlined, TableOutlined,
 } from '../../../shared/components/icons';
 import { useTokenDisplayStyle } from '../../../shared/types/tokenDisplayContext';
 import { formatTps } from '../../../shared/types/insightsFormat';
@@ -135,7 +135,7 @@ export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = ({
   const profileCountLabel = modelNeedle && filteredProfiles.length !== profiles.length
     ? `${filteredProfiles.length} / ${profiles.length}`
     : t('insights.profile.count', { n: profiles.length });
-  const titleMeta = view === 'profile' && !isPhone && selectedColumns.length === 0 && profiles.length > 0
+  const titleMeta = view === 'profile' && selectedColumns.length === 0 && profiles.length > 0
     ? profileCountLabel
     : null;
   const headStatus = view === 'profile'
@@ -157,6 +157,7 @@ export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = ({
 
   return (
     <Panel
+      className={titleMeta === null ? undefined : styles['profile-panel']}
       data-testid="insights-matrix"
       title={(
         <PanelTitle
@@ -260,6 +261,22 @@ const peakTps = (profile: EntityProfile) => measuresPeakTps(profile.measures);
 
 const DEFAULT_PROFILE_SORT = { key: 'tokens', order: 'descending' } as const;
 
+type PhoneFact = 'requests' | 'tokens' | 'cost' | 'ttft' | 'tps' | 'peak_tps';
+
+/**
+ * The two quiet facts beside the metric a phone row is read by: how much traffic it rests on, under
+ * the name, and the figure that explains it, under the metric. The rest is in the model's detail.
+ */
+const PHONE_COMPANIONS: Record<string, readonly [PhoneFact, PhoneFact]> = {
+  tokens: ['requests', 'cost'],
+  requests: ['tokens', 'cost'],
+  cache: ['requests', 'tokens'],
+  cost: ['requests', 'tokens'],
+  ttft: ['requests', 'tps'],
+  tps: ['requests', 'peak_tps'],
+  peak_tps: ['requests', 'ttft'],
+};
+
 /**
  * How each model performs across the selected slice: traffic volume (total tokens and requests),
  * cache efficiency, spend, responsiveness (average TTFT), and output throughput (average and peak TPS).
@@ -338,28 +355,42 @@ function ModelProfileTable({ profiles, totalCount, search, onSearch, dimension, 
     () => columns.filter((column) => column.sortValue).map((column) => ({ value: String(column.key), label: column.title as string })),
     [columns],
   );
-  // Rows 1–2: volume, cache hit rate & cost (2×2); Row 3: TTFT, Avg TPS & Peak TPS (3 across).
-  // Matches the desktop column order 1:1 with zero orphan slots.
-  const phoneMetrics = React.useMemo(
-    () => [
-      { key: 'tokens', label: t('insights.metric.tokens') },
-      { key: 'requests', label: t('insights.metric.requests') },
-      { key: 'cache', label: t('insights.profile.cache_hit_rate') },
-      { key: 'cost', label: t('insights.profile.cost') },
-      { key: 'ttft', label: t('insights.profile.avg_ttft') },
-      { key: 'tps', label: t('insights.profile.avg_tps') },
-      { key: 'peak_tps', label: t('insights.profile.peak_tps') },
-    ] as const,
-    [t],
-  );
-  const hasSearch = search.trim() !== '';
-  const phoneCountLabel = hasSearch && profiles.length !== totalCount
-    ? `${profiles.length} / ${totalCount}`
-    : t('insights.profile.count', { n: totalCount });
+
+  // Sorted by name, a phone row still reads by its tokens.
+  const phoneMetric = activeSortKey in PHONE_COMPANIONS ? activeSortKey : DEFAULT_PROFILE_SORT.key;
+  const phoneMetricName = sortOptions.find((option) => option.value === phoneMetric)?.label;
+
+  /** One quiet fact as a phrase that names itself, or null where the model has no reading. */
+  const phoneFact = (profile: EntityProfile, key: PhoneFact): string | null => {
+    switch (key) {
+      case 'requests':
+        return t('trends.tile.requests', { n: profile.measures.requests });
+      case 'tokens':
+        return t('keys.usage_tokens', { n: formatMetric('tokens', profile.measures.totalTokens, style) });
+      case 'cost': {
+        const cost = metricValue(profile.measures, 'cost');
+        return cost === null ? null : formatMetric('cost', cost, style);
+      }
+      case 'ttft': {
+        const ttft = measuresAvgTtftMs(profile.measures);
+        return ttft === null ? null : t('insights.profile.ttft_value', { value: formatMetric('latency', ttft, style) });
+      }
+      case 'tps': {
+        const tps = avgTps(profile);
+        return tps === null ? null : formatTps(tps);
+      }
+      case 'peak_tps': {
+        const tps = peakTps(profile);
+        return tps === null ? null : t('insights.profile.peak_value', { value: formatTps(tps) });
+      }
+    }
+  };
 
   const renderPhoneCard = (profile: EntityProfile, cell: (columnKey: string) => React.ReactNode) => {
     const isSelected = selectedIds.includes(profile.id);
     const isDimmed = selectedIds.length > 0 && !isSelected;
+    const [underName, underFigure] = PHONE_COMPANIONS[phoneMetric]!;
+    const name = labels.label(dimension, profile.id);
     return (
       <article
         className={cn(styles['profile-card'], onOpen && styles['profile-card-interactive'])}
@@ -370,34 +401,22 @@ function ModelProfileTable({ profiles, totalCount, search, onSearch, dimension, 
           if (isRecordBodyClick(event)) onOpen(profile.id);
         } : undefined}
       >
-        <div className={styles['profile-card-head']}>
+        <span className={styles['profile-card-mark']} aria-hidden="true">{labels.mark(dimension, profile.id)}</span>
+        <div className={styles['profile-card-side']}>
           {onOpen ? (
-            <button
-              type="button"
-              className={styles['profile-card-title']}
-              onClick={() => onOpen(profile.id)}
-            >
-              <InsightsValue dimension={dimension} id={profile.id} labels={labels} />
-            </button>
+            <button type="button" className={styles['profile-card-name']} data-tip={profile.id} onClick={() => onOpen(profile.id)}>{name}</button>
           ) : (
-            <span className={styles['profile-card-title']}>
-              <InsightsValue dimension={dimension} id={profile.id} labels={labels} />
-            </span>
+            <span className={styles['profile-card-name']} data-tip={profile.id}>{name}</span>
           )}
-          {onOpen && <RightOutlined className={`rtl-mirror ${styles['profile-card-open']}`} aria-hidden="true" />}
+          <span className={styles['profile-card-note']}>{phoneFact(profile, underName)}</span>
         </div>
-        <dl className={styles['profile-card-grid']}>
-          {phoneMetrics.map((item) => (
-            <div
-              key={item.key}
-              className={styles['profile-card-cell']}
-              data-sorted={activeSortKey === item.key || undefined}
-            >
-              <dt>{item.label}</dt>
-              <dd>{cell(item.key)}</dd>
-            </div>
-          ))}
-        </dl>
+        <div className={styles['profile-card-side']}>
+          <span className={styles['profile-card-figure']}>
+            <span className="sr-only">{phoneMetricName} </span>
+            {cell(phoneMetric)}
+          </span>
+          <span className={styles['profile-card-note']}>{phoneFact(profile, underFigure)}</span>
+        </div>
       </article>
     );
   };
@@ -406,69 +425,62 @@ function ModelProfileTable({ profiles, totalCount, search, onSearch, dimension, 
     <>
       <div role="status" className="sr-only">{sorted.statusText}</div>
       {isPhone && (totalCount > 0 || search !== '') && (
-        // A phone card has no column headers to click, so the model search, count, sort field and
-        // direction sit together above the cards.
-        <div className={styles['profile-phone-controls']}>
+        // A phone row has no column headers to click. The select chooses the metric the rows are read
+        // and ordered by, and stands with its direction beside the search, on one line.
+        <div className={styles['profile-toolbar']}>
           <SearchInput
             size="sm"
             value={search}
             onChange={onSearch}
             label={t('insights.profile.search')}
-            className={styles['profile-search-phone']}
+            className={styles['profile-toolbar-search']}
           />
-          <div className={styles['profile-toolbar']}>
-            <span className={styles['profile-count']}>{phoneCountLabel}</span>
-            <div className={styles['profile-sort']}>
-              <Select
-                size="sm"
-                className={styles['profile-sort-select']}
-                popupMatchSelectWidth={false}
-                aria-label={t('insights.sort_label')}
-                value={activeSortKey}
-                options={sortOptions}
-                onChange={(key: string) => sorted.sortBy(key)}
-              />
-              <ToolButton
-                size="sm"
-                icon={isAscending ? <ArrowUpOutlined /> : <ArrowDownOutlined />}
-                label={t(isAscending ? 'insights.sort_desc' : 'insights.sort_asc')}
-                onClick={() => sorted.sortBy(activeSortKey, isAscending ? 'descending' : 'ascending')}
-              />
-            </div>
-          </div>
+          <Select
+            size="sm"
+            className={styles['profile-sort-select']}
+            popupMatchSelectWidth={false}
+            aria-label={t('insights.sort_label')}
+            value={activeSortKey}
+            options={sortOptions}
+            onChange={(key: string) => sorted.sortBy(key)}
+          />
+          <ToolButton
+            size="sm"
+            icon={isAscending ? <ArrowUpOutlined /> : <ArrowDownOutlined />}
+            label={t(isAscending ? 'insights.sort_desc' : 'insights.sort_asc')}
+            onClick={() => sorted.sortBy(activeSortKey, isAscending ? 'descending' : 'ascending')}
+          />
         </div>
       )}
-      <div className={isPhone ? styles['profile-list'] : undefined}>
-        <ResponsiveList<EntityProfile>
-          columns={isPhone ? columns : sorted.columns}
-          dataSource={sorted.data}
-          rowKey="id"
-          isLoading={false}
-          emptyText={totalCount > 0 ? t('insights.filter_no_values') : t('insights.no_usage')}
-          pageSize={isPhone ? 8 : 20}
-          pageResetKey={`${search.trim().toLowerCase()}|${String(sorted.sortKey)}|${sorted.sortOrder}`}
-          isFilterAnimated
-          phone={{ render: renderPhoneCard }}
-          tableProps={{
-            size: 'sm',
-            className: styles['key-table'],
-            onRow: (profile) => {
-              const isSelected = selectedIds.includes(profile.id);
-              const isDimmed = selectedIds.length > 0 && !isSelected;
-              return {
-                onClick: onOpen ? (event) => {
-                  if (isRecordBodyClick(event)) onOpen(profile.id);
-                } : undefined,
-                className: cn(
-                  onOpen && styles['key-row'],
-                  isSelected && styles['profile-row-selected'],
-                  isDimmed && styles['profile-row-dimmed'],
-                ),
-              };
-            },
-          }}
-        />
-      </div>
+      <ResponsiveList<EntityProfile>
+        columns={isPhone ? columns : sorted.columns}
+        dataSource={sorted.data}
+        rowKey="id"
+        isLoading={false}
+        emptyText={totalCount > 0 ? t('insights.filter_no_values') : t('insights.no_usage')}
+        pageSize={isPhone ? 8 : 20}
+        pageResetKey={`${search.trim().toLowerCase()}|${String(sorted.sortKey)}|${sorted.sortOrder}`}
+        isFilterAnimated
+        phone={{ render: renderPhoneCard }}
+        tableProps={{
+          size: 'sm',
+          className: styles['key-table'],
+          onRow: (profile) => {
+            const isSelected = selectedIds.includes(profile.id);
+            const isDimmed = selectedIds.length > 0 && !isSelected;
+            return {
+              onClick: onOpen ? (event) => {
+                if (isRecordBodyClick(event)) onOpen(profile.id);
+              } : undefined,
+              className: cn(
+                onOpen && styles['key-row'],
+                isSelected && styles['profile-row-selected'],
+                isDimmed && styles['profile-row-dimmed'],
+              ),
+            };
+          },
+        }}
+      />
     </>
   );
 }

@@ -140,6 +140,8 @@ export default {
   'insights.profile.avg_ttft': 'Ср. TTFT',
   'insights.profile.avg_tps': 'Ср. TPS',
   'insights.profile.peak_tps': 'Пик TPS',
+  'insights.profile.ttft_value': 'TTFT {value}',
+  'insights.profile.peak_value': 'Пик {value}',
   'insights.export_csv': 'Экспорт CSV',
   'insights.csv.dimension': 'Измерение',
   'insights.csv.name': 'Имя',

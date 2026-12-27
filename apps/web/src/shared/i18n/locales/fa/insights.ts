@@ -140,6 +140,8 @@ export default {
   'insights.profile.avg_ttft': 'میانگین TTFT',
   'insights.profile.avg_tps': 'میانگین TPS',
   'insights.profile.peak_tps': 'اوج TPS',
+  'insights.profile.ttft_value': 'TTFT {value}',
+  'insights.profile.peak_value': 'اوج {value}',
   'insights.export_csv': 'خروجی CSV',
   'insights.csv.dimension': 'بُعد',
   'insights.csv.name': 'نام',

@@ -137,6 +137,8 @@ export default {
   'insights.profile.avg_ttft': '平均 TTFT',
   'insights.profile.avg_tps': '平均 TPS',
   'insights.profile.peak_tps': '峰值 TPS',
+  'insights.profile.ttft_value': 'TTFT {value}',
+  'insights.profile.peak_value': '峰值 {value}',
   'insights.export_csv': '导出 CSV',
   'insights.csv.dimension': '维度',
   'insights.csv.name': '名称',

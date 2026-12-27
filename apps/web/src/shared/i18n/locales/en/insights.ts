@@ -140,6 +140,8 @@ export default {
   'insights.profile.avg_ttft': 'Avg TTFT',
   'insights.profile.avg_tps': 'Avg TPS',
   'insights.profile.peak_tps': 'Peak TPS',
+  'insights.profile.ttft_value': 'TTFT {value}',
+  'insights.profile.peak_value': 'Peak {value}',
   'insights.export_csv': 'Export CSV',
   'insights.csv.dimension': 'Dimension',
   'insights.csv.name': 'Name',
