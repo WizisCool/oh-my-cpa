@@ -58,12 +58,15 @@ export function turnTimeline(turn: Pick<Turn, 'events' | 'firstContentMS' | 'dur
   return { marks, segments, totalMS: marks.at(-1)?.atMS ?? 0 };
 }
 
-/** How long the model reasoned before it answered or stopped; undefined while it still may be. */
-export function thoughtDurationMS(turn: Parameters<typeof turnTimeline>[0]): number | undefined {
-  const { marks } = turnTimeline(turn);
-  const start = marks.findIndex(mark => mark.key === 'first_thought');
-  const end = marks[start + 1];
-  return start < 0 || !end ? undefined : end.atMS - marks[start].atMS;
+/**
+ * How long the model reasoned before it answered or stopped; undefined while it still may be. Both
+ * ends are the browser's own stamps: the server counts from when it has the whole request, which an
+ * attached image can put seconds after the browser began to count.
+ */
+export function thoughtDurationMS({ events }: Pick<Turn, 'events'>): number | undefined {
+  const start = events.find(event => event.type === 'thought')?.at_ms;
+  const end = events.find(event => event.type === 'delta' || event.type === 'done' || event.type === 'error')?.at_ms;
+  return start === undefined || end === undefined ? undefined : end - start;
 }
 
 /** The segment's ink on the console's duration ramp: a measurement, never a verdict. */

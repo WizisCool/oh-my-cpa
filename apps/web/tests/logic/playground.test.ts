@@ -41,7 +41,8 @@ test('reasoning is under way from its announcement, before any of its text', () 
   const announced = at(makeTurn(), { type: 'thought' }, 500);
   assert.equal(announced.thought, '');
   assert.equal(thoughtDurationMS(announced), undefined);
-  const answered = at(announced, { type: 'delta', content: 'answer', first_content_ms: 8_500 }, 8_500);
+  // The server had the request 3 s after the browser sent it, so its own offsets are that much shorter.
+  const answered = at(announced, { type: 'delta', content: 'answer', first_content_ms: 5_500 }, 8_500);
   assert.equal(answered.thought, '');
   assert.equal(thoughtDurationMS(answered), 8_000);
   // A block announced after the answer began, with no text, is not reasoning worth a row.
