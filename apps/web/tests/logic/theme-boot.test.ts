@@ -915,10 +915,10 @@ test('a card always carries its edge', () => {
   const edgeless: string[] = [];
   for (const entry of getSourceEntries()) {
     if (!entry.isCss) continue;
-    for (const [, prelude, body] of entry.raw.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const [, prelude, body] of strippedSource(entry).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       if (!/border-radius:\s*var\(--radius-xl\)\s*;/.test(body!) || !/background:\s*var\(--(?:surface|bg|elevated)\)/.test(body!)) continue;
-      if (/box-shadow:|border:\s*1px dashed/.test(body!)) continue;
-      const selector = prelude!.split('*/').at(-1)!.trim();
+      if (/box-shadow:(?!\s*none\b)|border:\s*1px dashed/.test(body!)) continue;
+      const selector = prelude!.trim();
       if (!EDGE_INSIDE_CLIP.has(selector)) edgeless.push(`${entry.relative}: ${selector}`);
     }
   }
