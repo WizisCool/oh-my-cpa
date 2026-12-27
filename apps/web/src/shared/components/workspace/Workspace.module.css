@@ -380,7 +380,11 @@
   transition: color var(--motion-fast);
 }
 
-.reasoning-toggle:hover,
+.reasoning-toggle:disabled {
+  cursor: default;
+}
+
+.reasoning-toggle:enabled:hover,
 .is-thinking .reasoning-toggle {
   color: var(--fg-2);
 }

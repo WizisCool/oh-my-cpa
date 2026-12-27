@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import {
   actualRequest, applyEvent, buildChatRequest, buildCurl, buildHistory, buildPythonSnippet, buildTypeScriptSnippet, coalesceEvents,
-  createID, DEFAULT_PLAYGROUND_PARAMETERS, editedTurn, hasCustomParameters, hasOmittedImage, inspectRequest, effectiveModel, MAX_EVENTS,
+  createID, DEFAULT_PLAYGROUND_PARAMETERS, editedTurn, hasCustomParameters, hasOmittedImage, inspectRequest, isTurnRecordDue, effectiveModel, MAX_EVENTS,
   parametersFromSession, parsePlaygroundSession, playgroundTpsEvidence, playgroundUserAgent, readCustomBody, replyJSON, rerunSiblings,
   rerunTurn, retriedTurn, sanitizeTurnsForStorage, sessionDocument, STORED_IMAGE_URL_LIMIT, usageLink, utf8ByteLength, withLiveTurn,
 } from '../../src/features/playground/state.ts';
@@ -12,7 +12,7 @@ import {
   PLAYGROUND_PRESETS_PREFERENCE, presetFromParameters, withoutPreset, withPreset,
 } from '../../src/features/playground/presets.ts';
 import { diagnoseError } from '../../src/features/playground/errors.ts';
-import { segmentColor, telemetryText, turnTimeline } from '../../src/features/playground/telemetry.ts';
+import { segmentColor, telemetryText, thoughtDurationMS, turnTimeline } from '../../src/features/playground/telemetry.ts';
 import { createRunStore, RUN_STORE_MIN_COMMIT_MS, shallowEqual } from '../../src/shared/components/workspace/runStore.ts';
 import { hasDocumentReferences, mendTail, splitMarkdownBlocks } from '../../src/shared/components/workspace/markdownBlocks.ts';
 import { parseRecentModels, RECENT_MODELS_LIMIT, withRecentModel } from '../../src/shared/components/workspace/recentModels.ts';
@@ -34,6 +34,19 @@ test('completion, partial failures, and retries do not smuggle partial answers i
   const complete = applyEvent(running, { type: 'done', finish_reason: 'stop', first_content_ms: 42, duration_ms: 200 }, 1000200);
   assert.equal(buildHistory([complete]).length, 2); assert.equal(complete.firstContentMS, 42);
   assert.equal(complete.usage, undefined);
+});
+
+test('reasoning is under way from its announcement, before any of its text', () => {
+  const at = (turn: Turn, event: Parameters<typeof applyEvent>[1], offset: number) => applyEvent(turn, event, turn.startedAt + offset);
+  const announced = at(makeTurn(), { type: 'thought' }, 500);
+  assert.equal(announced.thought, '');
+  assert.equal(thoughtDurationMS(announced), undefined);
+  // The server had the request 3 s after the browser sent it, so its own offsets are that much shorter.
+  const answered = at(announced, { type: 'delta', content: 'answer', first_content_ms: 5_500 }, 8_500);
+  assert.equal(answered.thought, '');
+  assert.equal(thoughtDurationMS(answered), 8_000);
+  // A block announced after the answer began, with no text, is not reasoning worth a row.
+  assert.equal(at(at(makeTurn(), { type: 'delta', content: 'answer' }, 10), { type: 'thought' }, 20).thought, undefined);
 });
 
 test('thought events accumulate and TPS evidence separates reasoning from answer boundaries', () => {
@@ -138,19 +151,19 @@ test('user_agent is a transport header, never a payload field', () => {
 
 test("request drill-down names the turn's own request id within its window", () => {
   let turn = applyEvent(makeTurn(), { type: "meta", started_at_ms: 5_000_000 });
-  turn = applyEvent(turn, { type: "request", request_id: "0000002a" });
+  turn = applyEvent(turn, { type: "request", request_id: "01a2b806-8d9b-76fc-869d-fe0f855d8a50" });
   turn = applyEvent(turn, { type: "done", first_content_ms: 35, duration_ms: 2_000 }, 1003000);
-  assert.equal(turn.requestID, "0000002a");
+  assert.equal(turn.requestID, "01a2b806-8d9b-76fc-869d-fe0f855d8a50");
   const url = new URL(usageLink(turn)!, "http://local");
   const query = readEventQuery(url.searchParams);
   assert.equal(url.pathname, "/usage/events");
-  assert.equal(query.text?.request_id, "0000002a");
+  assert.equal(query.text?.request_id, "01a2b806-8d9b-76fc-869d-fe0f855d8a50");
   // The id is exact; key, model and User-Agent would only repeat it, and a mismatch would hide it.
   assert.equal(url.searchParams.has("api_key"), false);
   assert.equal(url.searchParams.has("model"), false);
   assert.equal(url.searchParams.has("ua"), false);
   assert.equal(url.searchParams.has("preset"), false);
-  // CPA's ids restart with CPA, so the window stays; server time anchors it.
+  // Server time anchors the window, which bounds the read rather than telling two requests apart.
   assert.equal(query.from, 5_000_000 - 5 * 60_000);
   assert.equal(query.to, 5_000_000 + 2_000 + 5 * 60_000);
 });
@@ -172,7 +185,7 @@ test("a request CPA rejected is still found by the id on its error", () => {
 });
 
 test("a turn restored without server timings is placed by the browser clock", () => {
-  const turn = { ...makeTurn(), requestID: "0000002a", endedAt: 1_001_000 };
+  const turn = { ...makeTurn(), requestID: "01a2b806-8d9b-76fc-869d-fe0f855d8a50", endedAt: 1_001_000 };
   const query = readEventQuery(new URL(usageLink(turn)!, "http://local").searchParams);
   assert.equal(query.from, 1_000_000 - 5 * 60_000);
   assert.equal(query.to, 1_001_000 + 5 * 60_000);
@@ -180,18 +193,21 @@ test("a turn restored without server timings is placed by the browser clock", ()
 
 test("a turn that just finished stays open-ended until its record can have been ingested", () => {
   let turn = applyEvent(makeTurn(), { type: "meta", started_at_ms: 9_000_000 });
-  turn = applyEvent(turn, { type: "request", request_id: "0000002a" });
+  turn = applyEvent(turn, { type: "request", request_id: "01a2b806-8d9b-76fc-869d-fe0f855d8a50" });
   turn = applyEvent(turn, { type: "done", duration_ms: 1_000 }, 9_001_000);
   const fresh = new URL(usageLink(turn, 9_010_000)!, "http://local").searchParams;
   assert.equal(fresh.get("from"), String(9_000_000 - 5 * 60_000));
   assert.equal(fresh.has("to"), false);
+  // The browser saw the turn end at 9_001_000; its record is waited for no longer than the grace.
+  assert.equal(isTurnRecordDue(turn, 9_001_000 + 59_999), true);
+  assert.equal(isTurnRecordDue(turn, 9_001_000 + 60_000), false);
   const settled = new URL(usageLink(turn, 9_000_000 + 1_000 + 5 * 60_000 + 60_000)!, "http://local").searchParams;
   assert.equal(settled.get("to"), String(9_000_000 + 1_000 + 5 * 60_000));
 });
 
 test("a turn without an end stays open-ended however long ago it started", () => {
   const started = applyEvent(makeTurn(), { type: "meta", started_at_ms: 2_000_000 });
-  const link = usageLink(applyEvent(started, { type: "request", request_id: "0000002a" }), 2_000_000 + 24 * 3_600_000);
+  const link = usageLink(applyEvent(started, { type: "request", request_id: "01a2b806-8d9b-76fc-869d-fe0f855d8a50" }), 2_000_000 + 24 * 3_600_000);
   const params = new URL(link!, "http://local").searchParams;
   assert.equal(params.has("to"), false);
   assert.equal(readEventQuery(params).from, 2_000_000 - 5 * 60_000);
@@ -422,13 +438,14 @@ test('the inspected request is the body its endpoint receives', () => {
   const messages = actualRequest({ ...base, endpoint: 'messages' }) as Record<string, any>;
   assert.equal(messages.system, 'be brief');
   assert.equal(messages.max_tokens, 64);
-  assert.deepEqual(messages.thinking, { type: 'adaptive' });
+  assert.deepEqual(messages.thinking, { type: 'adaptive', display: 'summarized' });
   assert.deepEqual(messages.output_config, { effort: 'high' });
   assert.deepEqual(messages.messages[0].content[1], { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } });
   assert.equal(messages.messages.length, 3);
   // The schema requires a limit, and "none" is the one effort that means thinking is off.
   const bare = actualRequest({ ...base, endpoint: 'messages', max_tokens: undefined, reasoning_effort: 'none' }) as Record<string, any>;
-  assert.equal(bare.max_tokens, 4096);
+  assert.equal(bare.max_tokens, 32768);
+  assert.equal((actualRequest({ ...base, endpoint: 'messages', max_tokens: undefined }) as Record<string, any>).max_tokens, 64000);
   assert.deepEqual(bare.thinking, { type: 'disabled' });
   assert.equal(bare.output_config, undefined);
 

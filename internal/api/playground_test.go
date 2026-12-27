@@ -108,7 +108,7 @@ func TestPlaygroundStreamDeadlineContextAndCancellation(t *testing.T) {
 		if len(messages) != 4 || messages[0].(map[string]any)["role"] != "system" {
 			t.Errorf("context projection %v", messages)
 		}
-		writer.Header().Set(gateway.TraceIDHeader, "20260928183000-1a2b3c-0000002a")
+		writer.Header().Set(gateway.TraceIDHeader, "20261227230246-1a2b3c-01a2b806-8d9b-76fc-869d-fe0f855d8a50")
 		writer.Header().Set("Content-Type", "text/event-stream")
 		writer.(http.Flusher).Flush()
 		// Scale the ordinary deadline down, not the special route's deadline. This
@@ -147,7 +147,7 @@ func TestPlaygroundStreamDeadlineContextAndCancellation(t *testing.T) {
 		t.Fatalf("first content must begin at the answer delta, not its thought: %s", data)
 	}
 	// CPA's id reaches the console before the answer, so the turn can name its record early.
-	announced := strings.Index(string(data), "event: request\ndata: {\"request_id\":\"0000002a\"}")
+	announced := strings.Index(string(data), "event: request\ndata: {\"request_id\":\"01a2b806-8d9b-76fc-869d-fe0f855d8a50\"}")
 	if announced < 0 || announced > strings.Index(string(data), "event: thought") {
 		t.Fatalf("request id not announced before the answer: %s", data)
 	}

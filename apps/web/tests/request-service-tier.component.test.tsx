@@ -17,6 +17,8 @@ import { setReducedMotionPreference } from '../src/shared/utils/motionPreference
 import usageEventMessages from '../src/shared/i18n/locales/en/usageEvents';
 import { StructuredUsageView } from '../src/features/usage/components/StructuredUsageView';
 import { UsageEventDrawer } from '../src/features/usage/components/UsageEventDrawer';
+import { TurnRecordDrawer } from '../src/features/playground/TurnRecordDrawer';
+import type { Turn } from '../src/features/playground/state';
 import * as downloadUtils from '../src/shared/utils/download';
 import { CostBreakdownView } from '../src/features/pricing/components/CostBreakdownView';
 import type { RequestCostBreakdown } from '../src/shared/types/pricing';
@@ -1144,5 +1146,49 @@ describe('request stream virtualization and desktop/mobile header fold', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
     expect(screen.queryByTestId('detail-upstream-target')).toBeNull();
     expect(screen.queryByText(/configured-intent\.example\.invalid/)).toBeNull();
+  });
+});
+
+describe('A Playground turn opens its own request record in place', () => {
+  const requestID = '01a2b806-8d9b-76fc-869d-fe0f855d8a50';
+  const turnEnded = (endedAt: number): Turn => {
+    const user = { role: 'user' as const, content: [{ type: 'text' as const, text: 'hello' }] };
+    return {
+      id: 'turn', request: { model: 'fixture-model', client_key_fingerprint: 'fingerprint', messages: [user] }, user, reply: 'hi',
+      status: 'success', startedAt: endedAt - 1_000, endedAt, durationMS: 1_000, requestID, keyLabel: 'key', events: [], eventBytes: 0, isTruncated: false,
+    };
+  };
+  const renderTurn = (turn: Turn) => {
+    const api = installOmcApi({ preferences: { omc_models_view: 'model' } });
+    const items: Partial<UsageEvent>[] = [];
+    const record = {
+      id: 77, event_key: 'turn', request_id: requestID, timestamp_ms: turn.startedAt, provider: 'claude', model: 'fixture-model', failed: false,
+      generate: true, latency_ms: 1_000, has_request_log: false,
+      tokens: { input: 1, output: 1, reasoning: 0, cached: 0, cache_read: 0, cache_creation: 0, total: 2 },
+    };
+    api.on('GET', '/usage/events', () => ({ items: [...items], has_more: false }));
+    api.on('GET', '/usage/events/77', () => ({ event: record, related_errors: [] }));
+    renderWithOmc(<TokenDisplayProvider><TurnRecordDrawer turn={turn} onClose={() => undefined} /></TokenDisplayProvider>);
+    return { api, arrive: () => items.push(record) };
+  };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('waits for the record of a turn that has only just finished', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { api, arrive } = renderTurn(turnEnded(Date.now()));
+    expect(await screen.findByText("Waiting for this request's record to arrive")).toBeTruthy();
+    arrive();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(await screen.findByText(requestID)).toBeTruthy();
+    const lookup = api.requests.find((request) => request.path === '/usage/events');
+    expect(lookup?.query.get('request_id')).toBe(requestID);
+  });
+
+  it('says an older record is missing and finds it on retry', async () => {
+    const { arrive } = renderTurn(turnEnded(Date.now() - 3_600_000));
+    expect(await screen.findByText('No record found for this request')).toBeTruthy();
+    arrive();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText(requestID)).toBeTruthy();
   });
 });

@@ -82,6 +82,8 @@ function keyLabelOf(key: ClientAPIKeyItem | undefined): string {
   return key ? (key.alias ? `${key.alias} (${key.key})` : key.key) : '';
 }
 
+const LazyTurnRecordDrawer = React.lazy(() => import('./TurnRecordDrawer').then(module => ({ default: module.TurnRecordDrawer })));
+
 const NO_TARGET: PlaygroundTarget = { fingerprint: '', model: '', endpoint: DEFAULT_PLAYGROUND_ENDPOINT };
 const NO_KEYS: ClientAPIKeyItem[] = [];
 const NO_MODELS: Awaited<ReturnType<typeof api.getGatewayModels>>['models'] = [];
@@ -121,6 +123,9 @@ export const PlaygroundPage: React.FC = () => {
   const [panelTab, setPanelTab] = React.useState<PanelTab>('setup');
   const [isPanelOpen, setIsPanelOpen] = React.useState(() => !window.matchMedia(NARROW_VIEWPORT_QUERY).matches);
   const [rerunChoice, setRerunChoice] = React.useState<Turn | undefined>(undefined);
+  const [recordTurn, setRecordTurn] = React.useState<Turn | undefined>(undefined);
+  const [hasOpenedRecord, setHasOpenedRecord] = React.useState(false);
+  if (recordTurn && !hasOpenedRecord) setHasOpenedRecord(true);
   const [recent, setRecent] = React.useState<string[]>(() => readRecentModels());
   const [isCatalogueWanted, setIsCatalogueWanted] = React.useState(false);
   const { turns, live, lastRunID, isRunning, send, retry, edit, stop, recover, replaceTurns } = usePlaygroundRun(lang);
@@ -495,6 +500,7 @@ export const PlaygroundPage: React.FC = () => {
     rerunModels,
     isReplayable,
     onInspect,
+    onOpenRecord: setRecordTurn,
     onOpenRequests,
     onRerun,
     onChooseRerun,
@@ -620,7 +626,7 @@ export const PlaygroundPage: React.FC = () => {
               {
                 key: 'inspect',
                 label: t('pg.inspect.tab'),
-                content: <InspectPanel turn={selectedTurn} live={live} turns={turns} defaultUserAgent={defaultUserAgent} onOpenRequests={onOpenRequests} />,
+                content: <InspectPanel turn={selectedTurn} live={live} turns={turns} defaultUserAgent={defaultUserAgent} onOpenRecord={setRecordTurn} onOpenRequests={onOpenRequests} />,
               },
             ],
             activeTab: panelTab,
@@ -678,6 +684,11 @@ export const PlaygroundPage: React.FC = () => {
           />
         </WorkspaceLayout>
         <RerunDialog turn={rerunChoice} models={callPoints} onChoose={onRerun} onClose={() => setRerunChoice(undefined)} />
+        {hasOpenedRecord && (
+          <React.Suspense fallback={null}>
+            <LazyTurnRecordDrawer turn={recordTurn} onClose={() => setRecordTurn(undefined)} />
+          </React.Suspense>
+        )}
       </PlaygroundTurnContext.Provider>
     </PlaygroundRuntimeProvider>
   );

@@ -99,7 +99,9 @@ export const ReasoningBlock = React.memo(function ReasoningBlock({ text, isThink
         type="button"
         className={styles['reasoning-toggle']}
         data-reasoning-toggle
-        aria-expanded={isOpen}
+        aria-expanded={isOpen && hasText}
+        // Reasoning may be under way, or over, without any of its text having been sent.
+        disabled={!hasText}
         aria-controls={contentID}
         onClick={() => {
           if (!isOpen && isThinking) isFollowingRef.current = true;
@@ -109,7 +111,7 @@ export const ReasoningBlock = React.memo(function ReasoningBlock({ text, isThink
       >
         <span className={styles['reasoning-mark']} data-step-mark aria-hidden="true"><BulbOutlined /></span>
         <span className={cn(styles['reasoning-label'], isLiveLabel && styles['live-text'])}>{label}</span>
-        <RightOutlined className={`rtl-mirror ${styles['reasoning-caret']}`} aria-hidden="true" />
+        {hasText && <RightOutlined className={`rtl-mirror ${styles['reasoning-caret']}`} aria-hidden="true" />}
       </button>
       <Fold isOpen={isOpen && hasText} id={contentID}>
         <div

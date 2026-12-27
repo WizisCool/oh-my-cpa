@@ -3,9 +3,10 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -17,7 +18,7 @@ func agentRound(endpoint Endpoint) AgentRequest {
 		{Role: "system", Content: "Be brief."},
 		{Role: "user", Content: "count the providers", Images: []AgentImage{{ID: "a", MediaType: "image/png", URL: "data:image/png;base64,AAAA"}, {ID: "b", MediaType: "image/png"}}},
 		{Role: "assistant", ToolCalls: []ToolCall{{ID: "call-1", Type: "function", Function: ToolFunction{Name: "providers_list", Arguments: `{"limit":2}`}}, {ID: "call-2", Type: "function", Function: ToolFunction{Name: "keys_list", Arguments: `{}`}}},
-			Thinking: []ThinkingBlock{{Type: "thinking", Thinking: "look first", Signature: "sig"}}},
+			Thinking: []ThinkingBlock{{Type: "thinking", Thinking: new("look first"), Signature: "sig"}, {Type: "thinking", Thinking: new(""), Signature: "withheld"}, {Type: "redacted_thinking", Data: "sealed"}}},
 		{Role: "tool", ToolCallID: "call-1", Content: `{"providers":2}`},
 		{Role: "tool", ToolCallID: "call-2", Content: `{"keys":1}`},
 	}, Tools: []AgentTool{{Type: "function", Function: ToolDefinition{Name: "providers_list", Description: "List providers.", Parameters: map[string]any{"type": "object"}}}}}
@@ -54,7 +55,10 @@ func TestAgentChatRoundNeverCarriesAnotherEndpointsReasoning(t *testing.T) {
 func TestAgentResponsesRound(t *testing.T) {
 	t.Parallel()
 	body := "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"reasoning\"}}\n\n" +
+		"data: {\"type\":\"response.reasoning_summary_part.added\"}\n\n" +
 		"data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"thinking\"}\n\n" +
+		"data: {\"type\":\"response.reasoning_summary_part.added\"}\n\n" +
+		"data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"again\"}\n\n" +
 		"data: {\"type\":\"response.output_text.delta\",\"delta\":\"checking\"}\n\n" +
 		"data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"call_id\":\"call-3\",\"name\":\"providers_list\"}}\n\n" +
 		"data: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"{\\\"lim\"}\n\n" +
@@ -64,7 +68,11 @@ func TestAgentResponsesRound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reply.Content != "checking" || len(reply.Calls) != 1 || reply.Calls[0].ID != "call-3" || reply.Calls[0].Function.Arguments != `{"limit":5}` || *reply.Usage.TotalTokens != 12 || len(events) != 4 || events[0].Type != "thought" || events[2].Type != "tool_call_start" || events[3].Type != "tool_call_delta" {
+	thought, events := splitThought(events)
+	if !slices.Equal(thought, []string{"", "thinking", "", "\n\nagain"}) {
+		t.Fatalf("reasoning %q", thought)
+	}
+	if reply.Content != "checking" || len(reply.Calls) != 1 || reply.Calls[0].ID != "call-3" || reply.Calls[0].Function.Arguments != `{"limit":5}` || *reply.Usage.TotalTokens != 12 || len(events) != 3 || events[1].Type != "tool_call_start" || events[2].Type != "tool_call_delta" {
 		t.Fatalf("unexpected reply %#v %#v", reply, events)
 	}
 	var wire struct {
@@ -103,6 +111,8 @@ func TestAgentMessagesRound(t *testing.T) {
 		"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\"}}\n\n" +
 		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"plan\"}}\n\n" +
 		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"signed\"}}\n\n" +
+		"data: {\"type\":\"content_block_start\",\"index\":5,\"content_block\":{\"type\":\"thinking\"}}\n\n" +
+		"data: {\"type\":\"content_block_delta\",\"index\":5,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"withheld\"}}\n\n" +
 		"data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\"}}\n\n" +
 		"data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"checking\"}}\n\n" +
 		"data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call-3\",\"name\":\"providers_list\"}}\n\n" +
@@ -115,14 +125,22 @@ func TestAgentMessagesRound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Reasoning is announced as it starts, and a block that sends no text leaves none behind.
+	thought, events := splitThought(events)
+	if !slices.Equal(thought, []string{"", "plan", ""}) {
+		t.Fatalf("reasoning %q", thought)
+	}
+	if signed := mustJSON(t, reply.Thinking); signed != `[{"type":"thinking","thinking":"plan","signature":"signed"},{"type":"thinking","thinking":"","signature":"withheld"}]` {
+		t.Fatalf("signed reasoning %s", signed)
+	}
 	if reply.Content != "checking" || len(reply.Calls) != 2 || reply.Calls[0].Function.Arguments != `{"limit":5}` || reply.Calls[1].Function.Arguments != "{}" || *reply.Usage.TotalTokens != 12 ||
-		len(reply.Thinking) != 1 || reply.Thinking[0].Thinking != "plan" || reply.Thinking[0].Signature != "signed" || len(events) != 6 || events[0].Type != "thought" || events[2].Type != "tool_call_start" || events[3].Type != "tool_call_delta" || events[5].Type != "tool_call_start" {
+		len(events) != 5 || events[1].Type != "tool_call_start" || events[2].Type != "tool_call_delta" || events[4].Type != "tool_call_start" {
 		t.Fatalf("unexpected reply %#v %#v", reply, events)
 	}
 	var wire struct {
 		System       string
 		MaxTokens    int `json:"max_tokens"`
-		Thinking     struct{ Type string }
+		Thinking     struct{ Type, Display string }
 		OutputConfig struct{ Effort string } `json:"output_config"`
 		Tools        []struct {
 			Name        string
@@ -138,14 +156,24 @@ func TestAgentMessagesRound(t *testing.T) {
 		}
 	}
 	json.Unmarshal([]byte(mustJSON(t, sent)), &wire)
-	if wire.System != "Be brief." || wire.MaxTokens != AGENT_MESSAGES_HIGH_EFFORT_MAX_TOKENS || wire.Thinking.Type != "adaptive" || wire.OutputConfig.Effort != "high" || wire.Tools[0].InputSchema["type"] != "object" || len(wire.Messages) != 3 {
+	if wire.System != "Be brief." || wire.MaxTokens != MESSAGES_HIGH_EFFORT_MAX_TOKENS || wire.Thinking.Type != "adaptive" || wire.Thinking.Display != "summarized" || wire.OutputConfig.Effort != "high" || wire.Tools[0].InputSchema["type"] != "object" || len(wire.Messages) != 3 {
 		t.Fatalf("unexpected body %s", mustJSON(t, sent))
 	}
 	assistant, results := wire.Messages[1], wire.Messages[2]
 	// The signed reasoning leads the reply it belonged to, and both results return in one message.
-	if assistant.Content[0].Type != "thinking" || assistant.Content[0].Signature != "sig" || assistant.Content[1].Type != "tool_use" || assistant.Content[1].Input["limit"] != float64(2) ||
+	if assistant.Content[2].Type != "redacted_thinking" || assistant.Content[3].Type != "tool_use" || assistant.Content[3].Input["limit"] != float64(2) ||
 		results.Role != "user" || len(results.Content) != 2 || results.Content[1].ToolUseID != "call-2" || results.Content[0].Content != `{"providers":2}` {
 		t.Fatalf("unexpected messages %s", mustJSON(t, sent["messages"]))
+	}
+	// Each block goes back as it came: a withheld text is still an empty one, never a missing field.
+	for index, want := range []string{
+		`{"signature":"sig","thinking":"look first","type":"thinking"}`,
+		`{"signature":"withheld","thinking":"","type":"thinking"}`,
+		`{"data":"sealed","type":"redacted_thinking"}`,
+	} {
+		if got := mustJSON(t, sent["messages"].([]any)[1].(map[string]any)["content"].([]any)[index]); got != want {
+			t.Fatalf("block %d went back as %s, wanted %s", index, got, want)
+		}
 	}
 	for name, test := range map[string]struct{ body, code string }{
 		"truncated":      {`data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}` + "\n\n" + `data: {"type":"message_stop"}` + "\n\n", "output_truncated"},
@@ -161,44 +189,61 @@ func TestAgentMessagesRound(t *testing.T) {
 	}
 }
 
-func TestAgentMessagesMaxTokensFallbackOnUpstreamCap(t *testing.T) {
+// A model that allows less than this console asks for refuses the request before answering, so both
+// surfaces ask again with less - unless the operator chose the limit, which is theirs to correct.
+func TestMessagesAskAgainWithinTheModelsOutputLimit(t *testing.T) {
 	t.Parallel()
-	var seen []int
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		var body struct {
-			MaxTokens int `json:"max_tokens"`
-		}
-		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
-			t.Error(err)
-		}
-		seen = append(seen, body.MaxTokens)
-		if body.MaxTokens > AGENT_MESSAGES_FALLBACK_MAX_TOKENS {
-			writer.Header().Set("Content-Type", "application/json")
-			writer.WriteHeader(http.StatusBadRequest)
-			_, _ = writer.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 64000 > 16384, which is the maximum allowed for this model"}}`))
-			return
-		}
-		writer.Header().Set("Content-Type", "text/event-stream")
-		_, _ = writer.Write([]byte("data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\"}}\n\n" +
-			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n" +
-			"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n" +
-			"data: {\"type\":\"message_stop\"}\n\n"))
-	}))
-	defer server.Close()
-	client, err := NewClient(server.URL, "fixture-client-key", true)
-	if err != nil {
-		t.Fatal(err)
+	capped := func(t *testing.T, limit int) (*Client, *[]int) {
+		seen := &[]int{}
+		return makeClient(t, func(writer http.ResponseWriter, request *http.Request) {
+			var body struct {
+				MaxTokens int `json:"max_tokens"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			*seen = append(*seen, body.MaxTokens)
+			if body.MaxTokens > limit {
+				writer.Header().Set("Content-Type", "application/json")
+				writer.WriteHeader(http.StatusBadRequest)
+				fmt.Fprintf(writer, `{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: %d > %d, which is the maximum allowed for this model"}}`, body.MaxTokens, limit)
+				return
+			}
+			writer.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(writer, "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\"}}\n\n"+
+				"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n"+
+				"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n"+
+				"data: {\"type\":\"message_stop\"}\n\n")
+		}), seen
 	}
-	reply, err := client.StreamAgent(context.Background(), AgentRequest{
-		Endpoint:        EndpointMessages,
-		Model:           "claude-legacy",
-		ReasoningEffort: "max",
-		Messages:        []AgentMessage{{Role: "user", Content: "hi"}},
-	}, func(Event) error { return nil })
-	if err != nil || reply.Content != "ok" {
-		t.Fatalf("fallback failed: reply=%+v err=%v", reply, err)
+
+	client, seen := capped(t, 16384)
+	reply, err := client.StreamAgent(context.Background(), AgentRequest{Endpoint: EndpointMessages, Model: "legacy", ReasoningEffort: "max", Messages: []AgentMessage{{Role: "user", Content: "hi"}}}, func(Event) error { return nil })
+	if err != nil || reply.Content != "ok" || !slices.Equal(*seen, []int{MESSAGES_HIGH_EFFORT_MAX_TOKENS, 16384}) {
+		t.Fatalf("agent: reply=%+v err=%v limits=%v", reply, err, *seen)
 	}
-	if len(seen) != 2 || seen[0] != AGENT_MESSAGES_HIGH_EFFORT_MAX_TOKENS || seen[1] != AGENT_MESSAGES_FALLBACK_MAX_TOKENS {
-		t.Fatalf("seen max_tokens = %v, want [%d %d]", seen, AGENT_MESSAGES_HIGH_EFFORT_MAX_TOKENS, AGENT_MESSAGES_FALLBACK_MAX_TOKENS)
+
+	chosen := 20000
+	for name, test := range map[string]struct {
+		maxTokens *int
+		custom    string
+		want      []int
+		isRefused bool
+	}{
+		"ours":           {want: []int{MESSAGES_HIGH_EFFORT_MAX_TOKENS, 16384, 4096}},
+		"the operator's": {maxTokens: &chosen, want: []int{chosen}, isRefused: true},
+		"custom body":    {custom: `{"max_tokens":20000}`, want: []int{chosen}, isRefused: true},
+	} {
+		client, seen := capped(t, 8192)
+		request := endpointRequest(EndpointMessages)
+		request.MaxTokens, request.CustomBody = test.maxTokens, json.RawMessage(test.custom)
+		payload, err := BuildPayload(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = client.Stream(context.Background(), request, payload, func(Event) error { return nil })
+		if (err != nil) != test.isRefused || !slices.Equal(*seen, test.want) || (test.isRefused && ErrorEvent(err).Parameter != "max_tokens") {
+			t.Errorf("%s: err=%v limits=%v, wanted %v", name, err, *seen, test.want)
+		}
 	}
 }

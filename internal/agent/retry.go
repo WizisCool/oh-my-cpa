@@ -125,8 +125,12 @@ func (r *Runtime) streamWithRetries(ctx context.Context, clients map[string]Mode
 					isFirstText = false
 					turn.Reply += event.Content
 				}
-				turn.appendPart(kind, event.Content, isNewPart)
-				isNewPart = false
+				// Reasoning is announced before any of it has arrived; that is live state for the
+				// page and leaves nothing to store.
+				if event.Content != "" {
+					turn.appendPart(kind, event.Content, isNewPart)
+					isNewPart = false
+				}
 				emissionErr = emit(Event{Type: kind, Content: event.Content, Round: turn.Rounds})
 				return emissionErr
 			})

@@ -102,6 +102,14 @@ func TestTranslatorFollowsTheStoredParts(t *testing.T) {
 	steps := []func() error{
 		func() error { return translator.Started("thread", nil) },
 		func() error { return translator.Step(1) },
+		func() error {
+			// Announced before any of its text, the message is open and has said nothing yet.
+			err := translator.Reasoning(1, "")
+			if got := types(*events); got != "RUN_STARTED,STEP_STARTED,REASONING_START,REASONING_MESSAGE_START" {
+				t.Fatalf("announced reasoning emitted %s", got)
+			}
+			return err
+		},
 		func() error { return translator.Reasoning(1, "plan ") },
 		func() error { return translator.Reasoning(1, "1") },
 		func() error { return translator.Text(1, "checking") },

@@ -21,42 +21,21 @@ type AgentRequest struct {
 // The schema requires it back, unchanged, ahead of the tool calls of the same reply when the
 // conversation continues, so it travels with the assistant message until the turn ends.
 type ThinkingBlock struct {
-	Type      string `json:"type"`
-	Thinking  string `json:"thinking,omitempty"`
-	Signature string `json:"signature,omitempty"`
-	Data      string `json:"data,omitempty"`
-}
-
-// AGENT_MESSAGES_MAX_TOKENS is the default limit a Messages round states, which the schema
-// requires. Because Messages counts both thinking and visible/tool output against max_tokens,
-// extended-effort rounds request AGENT_MESSAGES_HIGH_EFFORT_MAX_TOKENS and fall back cleanly
-// to AGENT_MESSAGES_FALLBACK_MAX_TOKENS if an upstream enforces a lower ceiling.
-const (
-	AGENT_MESSAGES_MAX_TOKENS             = 32768
-	AGENT_MESSAGES_HIGH_EFFORT_MAX_TOKENS = 64000
-	AGENT_MESSAGES_FALLBACK_MAX_TOKENS    = 16384
-)
-
-func agentMessagesMaxTokens(effort string) int {
-	switch strings.ToLower(strings.TrimSpace(effort)) {
-	case "high", "xhigh", "max":
-		return AGENT_MESSAGES_HIGH_EFFORT_MAX_TOKENS
-	default:
-		return AGENT_MESSAGES_MAX_TOKENS
-	}
+	Type string `json:"type"`
+	// Thinking is nil only on a redacted block. A thinking block whose text the model withheld
+	// still carries the field, empty, and is refused if it comes back without it.
+	Thinking  *string `json:"thinking,omitempty"`
+	Signature string  `json:"signature,omitempty"`
+	Data      string  `json:"data,omitempty"`
 }
 
 func agentPayload(request AgentRequest) map[string]any {
-	return agentPayloadWithMaxTokens(request, 0)
-}
-
-func agentPayloadWithMaxTokens(request AgentRequest, maxTokensOverride int) map[string]any {
 	effort := strings.TrimSpace(request.ReasoningEffort)
 	switch request.Endpoint {
 	case EndpointResponses:
 		return agentResponsesPayload(request, effort)
 	case EndpointMessages:
-		return agentMessagesPayload(request, effort, maxTokensOverride)
+		return agentMessagesPayload(request, effort)
 	}
 	wire, _ := agentWireMessages(request.Messages)
 	payload := map[string]any{"model": request.Model, "messages": wire, "tools": request.Tools, "tool_choice": "auto", "stream": true, "stream_options": map[string]any{"include_usage": true}}
@@ -115,7 +94,7 @@ func agentResponsesPayload(request AgentRequest, effort string) map[string]any {
 	return payload
 }
 
-func agentMessagesPayload(request AgentRequest, effort string, maxTokensOverride int) map[string]any {
+func agentMessagesPayload(request AgentRequest, effort string) map[string]any {
 	messages := []map[string]any{}
 	var system []string
 	// Every result of one reply's calls goes back in a single user message, as the schema asks.
@@ -169,11 +148,7 @@ func agentMessagesPayload(request AgentRequest, effort string, maxTokensOverride
 			messages = append(messages, map[string]any{"role": message.Role, "content": content})
 		}
 	}
-	maxTokens := maxTokensOverride
-	if maxTokens <= 0 {
-		maxTokens = agentMessagesMaxTokens(effort)
-	}
-	payload := map[string]any{"model": request.Model, "messages": messages, "max_tokens": maxTokens, "stream": true}
+	payload := map[string]any{"model": request.Model, "messages": messages, "max_tokens": messagesMaxTokens(effort), "stream": true}
 	if len(system) > 0 {
 		payload["system"] = strings.Join(system, "\n\n")
 	}
@@ -185,12 +160,7 @@ func agentMessagesPayload(request AgentRequest, effort string, maxTokensOverride
 		payload["tools"] = tools
 		payload["tool_choice"] = map[string]any{"type": "auto"}
 	}
-	if effort == "none" {
-		payload["thinking"] = map[string]any{"type": "disabled"}
-	} else if effort != "" {
-		payload["thinking"] = map[string]any{"type": "adaptive"}
-		payload["output_config"] = map[string]any{"effort": effort}
-	}
+	setMessagesEffort(payload, effort)
 	return payload
 }
 
@@ -203,6 +173,7 @@ type agentStream struct {
 	calls    map[int]*ToolCall
 	finish   string
 	isDone   bool
+	thought  thoughtStream
 	// Live tool-call streaming bookkeeping so argument deltas reach the UI before finish.
 	startedCalls     map[int]bool
 	responsesByID    map[string]*ToolCall
@@ -383,12 +354,14 @@ func (stream *agentStream) decodeResponses(text string, emit func(Event) error) 
 			return stream.text(frame.Delta, emit)
 		}
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
-		if frame.Delta != "" {
-			return emit(Event{Type: "thought", Content: frame.Delta})
-		}
+		return stream.thought.write(frame.Delta, emit)
+	case "response.reasoning_summary_part.added":
+		return stream.thought.open(emit)
 	case "response.output_item.added":
 		switch frame.Item.Type {
-		case "message", "reasoning":
+		case "message":
+		case "reasoning":
+			return stream.thought.open(emit)
 		case "function_call":
 			call := &ToolCall{ID: frame.Item.CallID, Type: "function", Function: ToolFunction{Name: frame.Item.Name, Arguments: frame.Item.Arguments}}
 			if err := checkCallSize(call); err != nil {
@@ -501,9 +474,11 @@ func (stream *agentStream) decodeMessages(text string, emit func(Event) error) e
 		switch frame.ContentBlock.Type {
 		case "text":
 		case "thinking":
-			stream.thinking[frame.Index] = &ThinkingBlock{Type: "thinking"}
+			stream.thinking[frame.Index] = &ThinkingBlock{Type: "thinking", Thinking: new(string)}
+			return stream.thought.open(emit)
 		case "redacted_thinking":
 			stream.thinking[frame.Index] = &ThinkingBlock{Type: "redacted_thinking", Data: frame.ContentBlock.Data}
+			return stream.thought.open(emit)
 		case "tool_use":
 			call := &ToolCall{ID: frame.ContentBlock.ID, Type: "function", Function: ToolFunction{Name: frame.ContentBlock.Name}}
 			stream.blockCalls[frame.Index] = call
@@ -523,12 +498,10 @@ func (stream *agentStream) decodeMessages(text string, emit func(Event) error) e
 				return stream.text(frame.Delta.Text, emit)
 			}
 		case "thinking_delta":
-			if block := stream.thinking[frame.Index]; block != nil {
-				block.Thinking += frame.Delta.Thinking
+			if block := stream.thinking[frame.Index]; block != nil && block.Thinking != nil {
+				*block.Thinking += frame.Delta.Thinking
 			}
-			if frame.Delta.Thinking != "" {
-				return emit(Event{Type: "thought", Content: frame.Delta.Thinking})
-			}
+			return stream.thought.write(frame.Delta.Thinking, emit)
 		case "signature_delta":
 			if block := stream.thinking[frame.Index]; block != nil {
 				block.Signature += frame.Delta.Signature

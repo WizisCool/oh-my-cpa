@@ -2,11 +2,9 @@ package gateway
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 	"time"
 )
@@ -108,27 +106,15 @@ func ValidReasoningEffort(value string) bool {
 // The round is written for, and its stream read from, the request's endpoint
 // (agent_endpoints.go); what comes back is one shape whichever answered. Reasoning the model
 // streams is emitted as `thought` events and never enters the reply's text, so it can be shown
-// as reasoning without becoming part of the conversation the next round is built from.
+// as reasoning without becoming part of the conversation the next round is built from. An empty one
+// says the model has begun to reason and has sent none of it yet.
 func (client *Client) StreamAgent(ctx context.Context, request AgentRequest, emit func(Event) error) (AgentReply, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if effort := strings.TrimSpace(request.ReasoningEffort); effort != "" && !ValidReasoningEffort(effort) {
 		return AgentReply{}, errors.New("invalid_parameters")
 	}
-	raw, err := json.Marshal(agentPayload(request))
-	if err != nil {
-		return AgentReply{}, err
-	}
-	response, err := client.send(ctx, http.MethodPost, request.Endpoint.Path(), bytes.NewReader(raw), DefaultUserAgent, request.Endpoint)
-	if err != nil && request.Endpoint == EndpointMessages && agentMessagesMaxTokens(request.ReasoningEffort) > AGENT_MESSAGES_FALLBACK_MAX_TOKENS {
-		var gwErr *Error
-		if errors.As(err, &gwErr) && gwErr.Status == http.StatusBadRequest && gwErr.Parameter == "max_tokens" {
-			fallbackRaw, marshalErr := json.Marshal(agentPayloadWithMaxTokens(request, AGENT_MESSAGES_FALLBACK_MAX_TOKENS))
-			if marshalErr == nil {
-				response, err = client.send(ctx, http.MethodPost, request.Endpoint.Path(), bytes.NewReader(fallbackRaw), DefaultUserAgent, request.Endpoint)
-			}
-		}
-	}
+	response, err := client.sendPayload(ctx, request.Endpoint, agentPayload(request), DefaultUserAgent, request.Endpoint == EndpointMessages)
 	if err != nil {
 		return AgentReply{}, err
 	}
