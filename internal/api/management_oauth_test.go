@@ -34,7 +34,10 @@ type oauthCPAState struct {
 	startBody        map[string]any
 	startStatus      int
 	startResponse    string
-	statusResponse   map[string]string
+	statusResponse   map[string]any
+	credentialsBody  string
+	credentialsError int
+	lastCredsQuery   string
 }
 
 func startOAuthTestServer(t *testing.T) (*http.Client, string, *oauthCPAState, *repository.Repository) {
@@ -143,6 +146,16 @@ func startOAuthTestServer(t *testing.T) (*http.Client, string, *oauthCPAState, *
 			state.resetIndex = body["auth_index"]
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
 		case path == "/v8/management/credentials":
+			state.lastCredsQuery = request.URL.RawQuery
+			if state.credentialsError != 0 {
+				writer.WriteHeader(state.credentialsError)
+				_, _ = writer.Write([]byte(`{"error":"credentials unavailable"}`))
+				return
+			}
+			if state.credentialsBody != "" {
+				_, _ = writer.Write([]byte(state.credentialsBody))
+				return
+			}
 			_, _ = writer.Write([]byte(`{"files":[{"id":"af-1","name":"claude.json","auth_index":"cpa-auth-idx-1","provider":"claude","quota":{"signals":{"remaining":"1000"}},"model_quotas":{"claude-sonnet":{"signals":{"status":"healthy"}}}}]}`))
 		default:
 			writer.WriteHeader(http.StatusOK)
@@ -197,68 +210,68 @@ func TestOAuthStatusFailureMessage(t *testing.T) {
 	client, baseURL, state, _ := startOAuthTestServer(t)
 	for _, test := range []struct {
 		name     string
-		upstream map[string]string
+		upstream map[string]any
 		status   string
 		message  string
 	}{
 		{
 			name:     "plugin failure reason",
-			upstream: map[string]string{"status": "error", "error": "no active GLM Coding Plan or ZCode gift plan"},
+			upstream: map[string]any{"status": "error", "error": "no active GLM Coding Plan or ZCode gift plan"},
 			status:   "error", message: "no active GLM Coding Plan or ZCode gift plan",
 		},
 		{
 			name:     "account diagnostic remains actionable",
-			upstream: map[string]string{"status": "error", "error": "account has no active plan"},
+			upstream: map[string]any{"status": "error", "error": "account has no active plan"},
 			status:   "error", message: "account has no active plan",
 		},
 		{
 			name:     "message takes precedence",
-			upstream: map[string]string{"status": "error", "message": "  missing login response field  ", "error": "other failure"},
+			upstream: map[string]any{"status": "error", "message": "  missing login response field  ", "error": "other failure"},
 			status:   "error", message: "missing login response field",
 		},
 		{
 			name:     "blank message falls back to error",
-			upstream: map[string]string{"status": "error", "message": " \t ", "error": "  HTTP 401 code 1001  "},
+			upstream: map[string]any{"status": "error", "message": " \t ", "error": "  HTTP 401 code 1001  "},
 			status:   "error", message: "HTTP 401 code 1001",
 		},
 		{
 			name:     "failure alias",
-			upstream: map[string]string{"status": " Failed ", "error": "plan required"},
+			upstream: map[string]any{"status": " Failed ", "error": "plan required"},
 			status:   "error", message: "plan required",
 		},
 		{
 			name:     "no reason retains frontend fallback",
-			upstream: map[string]string{"status": "error", "message": " ", "error": "\t"},
+			upstream: map[string]any{"status": "error", "message": " ", "error": "\t"},
 			status:   "error",
 		},
 		{
 			name:     "success omits upstream text",
-			upstream: map[string]string{"status": "success", "message": "private account", "error": "private code"},
+			upstream: map[string]any{"status": "success", "message": "private account", "error": "private code"},
 			status:   "ok",
 		},
 		{
 			name:     "pending omits upstream text",
-			upstream: map[string]string{"status": "pending", "message": "private account", "error": "private code"},
+			upstream: map[string]any{"status": "pending", "message": "private account", "error": "private code", "auth_id": "runtime-pending-1", "saved": true, "adopted": false, "adoption_error": "should stay hidden"},
 			status:   "wait",
 		},
 		{
 			name:     "redacts OAuth material and account details",
-			upstream: map[string]string{"status": "error", "error": `access_token=fixture-token; code="fixture-code"; state=fixture-state; session_id=fixture-session; account_id=fixture-account; person@example.test; https://user:pass@callback.example.test/path?code=fixture-url-code&state=fixture-url-state ; Bearer fixture-bearer`},
+			upstream: map[string]any{"status": "error", "error": `access_token=fixture-token; code="fixture-code"; state=fixture-state; session_id=fixture-session; account_id=fixture-account; person@example.test; https://user:pass@callback.example.test/path?code=fixture-url-code&state=fixture-url-state ; Bearer fixture-bearer`},
 			status:   "error", message: `access_token=[redacted]; code=[redacted]; state=[redacted]; session_id=[redacted]; account_id=[redacted]; [redacted]; https://callback.example.test/path ; Bearer [redacted]`,
 		},
 		{
 			name:     "redacts echoed session identity",
-			upstream: map[string]string{"status": "error", "error": "flow fixture-oauth-state failed"},
+			upstream: map[string]any{"status": "error", "error": "flow fixture-oauth-state failed"},
 			status:   "error", message: "flow [redacted] failed",
 		},
 		{
 			name:     "bounded Unicode reason",
-			upstream: map[string]string{"status": "error", "error": strings.Repeat("套餐缺失", 100)},
+			upstream: map[string]any{"status": "error", "error": strings.Repeat("套餐缺失", 100)},
 			status:   "error", message: strings.Repeat("套餐缺失", 75),
 		},
 		{
 			name:     "redaction precedes truncation",
-			upstream: map[string]string{"status": "error", "error": strings.Repeat("x", 280) + " access_token=" + strings.Repeat("s", 100)},
+			upstream: map[string]any{"status": "error", "error": strings.Repeat("x", 280) + " access_token=" + strings.Repeat("s", 100)},
 			status:   "error", message: strings.Repeat("x", 280) + " access_token=[redac",
 		},
 	} {
@@ -726,4 +739,225 @@ func TestOAuthStartProxyBoundary(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOAuthStatusCompletedOutcomeProjection(t *testing.T) {
+	t.Parallel()
+	client, baseURL, state, _ := startOAuthTestServer(t)
+
+	t.Run("saved_and_adopted_resolves_auth_id_without_leaking_runtime_id", func(t *testing.T) {
+		state.mu.Lock()
+		state.credentialsError = 0
+		state.credentialsBody = `{"files":[{"id":"runtime-claude-secret-99","name":"claude-team.json","auth_index":"idx-claude-99","provider":"claude"},{"id":"runtime-claude-other","name":"claude-other.json","auth_index":"idx-claude-other","provider":"claude"}]}`
+		state.statusResponse = map[string]any{
+			"status":             "ok",
+			"auth_id":            "runtime-claude-secret-99",
+			"saved":              true,
+			"adopted":            true,
+			"recovery_stage":     "loaded",
+			"renewal_state":      "awaiting_first_renewal",
+			"requires_sign_in":   false,
+			"inference_verified": false,
+			"renewal_verified":   false,
+			"quota_blocked":      false,
+		}
+		state.mu.Unlock()
+
+		response, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/oauth/status?state=claude-state-1")
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d body %s", response.StatusCode, raw)
+		}
+		if strings.Contains(string(raw), "runtime-claude-secret-99") || strings.Contains(string(raw), `"auth_id"`) {
+			t.Fatalf("raw auth_id leaked into browser status DTO: %s", raw)
+		}
+		var got OAuthStatusResponseDTO
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != "ok" || got.Outcome == nil || got.Outcome.Credential == nil {
+			t.Fatalf("missing resolved outcome: %s", raw)
+		}
+		if got.Outcome.Credential.Name != "claude-team.json" || got.Outcome.Credential.AuthIndex != "idx-claude-99" {
+			t.Fatalf("credential = %+v, want claude-team.json / idx-claude-99", got.Outcome.Credential)
+		}
+		if got.Outcome.Saved == nil || !*got.Outcome.Saved || got.Outcome.Adopted == nil || !*got.Outcome.Adopted {
+			t.Fatalf("saved/adopted = %v/%v, want true/true", got.Outcome.Saved, got.Outcome.Adopted)
+		}
+		if got.Outcome.RecoveryStage != "loaded" || got.Outcome.RenewalState != "awaiting_first_renewal" {
+			t.Fatalf("stage/renewal = %q/%q", got.Outcome.RecoveryStage, got.Outcome.RenewalState)
+		}
+		if got.Outcome.RequiresSignIn == nil || *got.Outcome.RequiresSignIn ||
+			got.Outcome.InferenceVerified == nil || *got.Outcome.InferenceVerified ||
+			got.Outcome.RenewalVerified == nil || *got.Outcome.RenewalVerified ||
+			got.Outcome.QuotaBlocked == nil || *got.Outcome.QuotaBlocked {
+			t.Fatalf("explicit false booleans were lost: %s", raw)
+		}
+		state.mu.Lock()
+		credsQuery := state.lastCredsQuery
+		state.mu.Unlock()
+		if credsQuery != "name=runtime-claude-secret-99" {
+			t.Fatalf("credentials lookup query = %q, want name=runtime-claude-secret-99", credsQuery)
+		}
+	})
+
+	t.Run("saved_not_adopted_sanitizes_errors_and_handles_missing_runtime_entry", func(t *testing.T) {
+		state.mu.Lock()
+		state.credentialsError = 0
+		state.credentialsBody = `{"files":[]}`
+		state.statusResponse = map[string]any{
+			"status":             "ok",
+			"auth_id":            "runtime-antigravity-42",
+			"saved":              true,
+			"adopted":            false,
+			"recovery_stage":     "credential_saved",
+			"renewal_state":      "https://evil.test/?token=SECRET-ENUM",
+			"adoption_error":     "Credential saved for runtime-antigravity-42 (alice@example.test) but adoption failed: Bearer OPAQUE-SECRET state=state-secret-42",
+			"verification_error": "Verify failed for auth_id=runtime-antigravity-42 access_token=OPAQUE-VERIFY",
+		}
+		state.mu.Unlock()
+
+		response, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/oauth/status?state=state-secret-42")
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d body %s", response.StatusCode, raw)
+		}
+		for _, forbidden := range []string{"runtime-antigravity-42", "alice@example.test", "OPAQUE-SECRET", "OPAQUE-VERIFY", "state-secret-42", "SECRET-ENUM"} {
+			if strings.Contains(string(raw), forbidden) {
+				t.Fatalf("response leaked %q: %s", forbidden, raw)
+			}
+		}
+		var got OAuthStatusResponseDTO
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Outcome == nil || got.Outcome.Credential != nil {
+			t.Fatalf("expected unadopted outcome without matched credential: %s", raw)
+		}
+		if got.Outcome.Saved == nil || !*got.Outcome.Saved || got.Outcome.Adopted == nil || *got.Outcome.Adopted {
+			t.Fatalf("saved/adopted = %v/%v, want true/false", got.Outcome.Saved, got.Outcome.Adopted)
+		}
+		if got.Outcome.RecoveryStage != "credential_saved" || got.Outcome.RenewalState != "" {
+			t.Fatalf("stage/renewal = %q/%q", got.Outcome.RecoveryStage, got.Outcome.RenewalState)
+		}
+		if !strings.Contains(got.Outcome.AdoptionError, "adoption failed") || !strings.Contains(got.Outcome.VerificationError, "Verify failed") {
+			t.Fatalf("sanitized messages dropped actionable reason: %+v", got.Outcome)
+		}
+	})
+
+	t.Run("short_alphanumeric_auth_id_is_redacted_without_shape_heuristic", func(t *testing.T) {
+		state.mu.Lock()
+		state.credentialsError = 0
+		state.credentialsBody = `{"files":[]}`
+		state.statusResponse = map[string]any{
+			"status":             "ok",
+			"auth_id":            "abcd",
+			"saved":              true,
+			"adopted":            false,
+			"recovery_stage":     "credential_saved",
+			"adoption_error":     "Cannot load abcd",
+			"verification_error": "Verify failed for abcd",
+		}
+		state.mu.Unlock()
+
+		response, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/oauth/status?state=short-id-state")
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d body %s", response.StatusCode, raw)
+		}
+		if strings.Contains(string(raw), "abcd") {
+			t.Fatalf("short runtime auth_id leaked into response: %s", raw)
+		}
+		var got OAuthStatusResponseDTO
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Outcome == nil || got.Outcome.AdoptionError != "Cannot load [redacted]" || got.Outcome.VerificationError != "Verify failed for [redacted]" {
+			t.Fatalf("unexpected redacted errors: %+v", got.Outcome)
+		}
+	})
+
+	t.Run("adoption_failed_and_lookup_error_still_return_200_outcome", func(t *testing.T) {
+		state.mu.Lock()
+		state.credentialsError = http.StatusBadGateway
+		state.statusResponse = map[string]any{
+			"status":         "ok",
+			"auth_id":        "runtime-devin-7",
+			"saved":          false,
+			"adopted":        false,
+			"recovery_stage": "unknown_stage_secret",
+			"adoption_error": "Runtime rejected credential",
+		}
+		state.mu.Unlock()
+
+		response, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/oauth/status?state=devin-state-7")
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d body %s", response.StatusCode, raw)
+		}
+		if strings.Contains(string(raw), "runtime-devin-7") || strings.Contains(string(raw), "unknown_stage_secret") {
+			t.Fatalf("response leaked raw fields: %s", raw)
+		}
+		var got OAuthStatusResponseDTO
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Outcome == nil || got.Outcome.Credential != nil || got.Outcome.Saved == nil || *got.Outcome.Saved || got.Outcome.Adopted == nil || *got.Outcome.Adopted {
+			t.Fatalf("unexpected outcome: %s", raw)
+		}
+		if got.Outcome.RecoveryStage != "" || got.Outcome.AdoptionError != "Runtime rejected credential" {
+			t.Fatalf("unexpected stage/error: %+v", got.Outcome)
+		}
+	})
+
+	t.Run("ambiguous_auth_id_match_omits_credential_ref", func(t *testing.T) {
+		state.mu.Lock()
+		state.credentialsError = 0
+		state.credentialsBody = `{"files":[{"id":"dup-id-1","name":"a.json","auth_index":"idx-a"},{"id":"dup-id-1","name":"b.json","auth_index":"idx-b"}]}`
+		state.statusResponse = map[string]any{
+			"status":  "ok",
+			"auth_id": "dup-id-1",
+			"saved":   true,
+			"adopted": true,
+		}
+		state.mu.Unlock()
+
+		response, raw := getJSON(t, client, baseURL+"/omc/api/v1/management/oauth/status?state=dup-state")
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d body %s", response.StatusCode, raw)
+		}
+		var got OAuthStatusResponseDTO
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Outcome == nil || got.Outcome.Credential != nil || got.Outcome.Adopted == nil || !*got.Outcome.Adopted {
+			t.Fatalf("ambiguous match must omit credential ref while preserving outcome: %s", raw)
+		}
+	})
+
+	t.Run("callback_replay_preserves_resolved_completion_outcome", func(t *testing.T) {
+		state.mu.Lock()
+		state.credentialsError = 0
+		state.credentialsBody = `{"files":[{"id":"runtime-replay-1","name":"devin-main.json","auth_index":"idx-devin-1","provider":"devin"}]}`
+		state.statusResponse = map[string]any{
+			"status":         "ok",
+			"auth_id":        "runtime-replay-1",
+			"saved":          true,
+			"adopted":        true,
+			"recovery_stage": "loaded",
+		}
+		state.mu.Unlock()
+
+		replayBody := `{"provider":"devin","redirect_url":"http://127.0.0.1:8317/devin/callback?code=replayed&state=already-done"}`
+		response, raw := doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/oauth/callback", replayBody)
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("replay status = %d body %s", response.StatusCode, raw)
+		}
+		if strings.Contains(string(raw), "runtime-replay-1") {
+			t.Fatalf("callback replay leaked raw auth_id: %s", raw)
+		}
+		var got OAuthCallbackResponseDTO
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if !got.Completed || got.Outcome == nil || got.Outcome.Credential == nil || got.Outcome.Credential.Name != "devin-main.json" || got.Outcome.Credential.AuthIndex != "idx-devin-1" {
+			t.Fatalf("callback replay dropped outcome: %s", raw)
+		}
+	})
 }

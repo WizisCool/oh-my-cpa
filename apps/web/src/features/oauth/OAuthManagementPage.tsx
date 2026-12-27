@@ -1,4 +1,4 @@
-import type { OAuthRecoveryTarget } from '../../shared/types/oauth';
+import type { OAuthRecoveryTarget, OAuthStatusOutcome } from '../../shared/types/oauth';
 import React from 'react';
 import { Select } from '@/shared/components/ui/select';
 import { Button } from '@/shared/components/ui/button';
@@ -43,7 +43,7 @@ import {
   warmupTargetOf,
   type WarmupCredentialTarget,
 } from './credentials/warmupStatus';
-import { oauthProviderChoices } from './oauthProviderLogic';
+import { classifyOAuthStatusOutcome, oauthProviderChoices } from './oauthProviderLogic';
 import { providerDisplayName } from '../../shared/types/providerMetadata';
 import { CredentialQuotaBody } from '../quota/CredentialQuotaBody';
 import { QuotaCapacityScope } from '../quota/QuotaCapacityButton';
@@ -59,15 +59,19 @@ import { useOAuthWorkspaceActions } from './useOAuthWorkspaceActions';
 import {
   buildOAuthWorkspaceProjection,
   consumeOneShotIntent,
+  describeOAuthCompletion,
   filterOAuthWorkspaceRecords,
+  findCompletedCredentialRecord,
   maskedCredentialLabel,
   pageOfRecord,
   resolveAuthorizationProviderId,
+  resolveOAuthCompletion,
   resolveOAuthWorkspaceDiagnostics,
   sortOAuthWorkspaceRecords,
   DEFAULT_OAUTH_SORT,
   workspaceProviderOptions,
   withoutListFilters,
+  type OAuthCompletionResult,
   type OAuthWorkspaceRecord,
 } from './oauthWorkspaceLogic';
 import { healthCounts, matchesHealthLens, providerSummaries } from './fleetPresentation';
@@ -109,12 +113,7 @@ interface CompletionPending {
   providerId: string;
   snapshot: Set<string>;
   startedAt: number;
-}
-
-interface CompletionResult {
-  providerId: string;
-  kind: 'new' | 'ambiguous' | 'refresh-failed';
-  recordKey?: string;
+  outcome?: OAuthStatusOutcome;
 }
 
 interface SelectedIdentity {
@@ -380,31 +379,69 @@ export const OAuthManagementPage: React.FC = () => {
   }, [filesQuery.data, pagedRecords, pendingRevealKey]);
 
   const [completionPending, setCompletionPending] = React.useState<Record<string, CompletionPending>>({});
-  const [panelResult, setPanelResult] = React.useState<CompletionResult>();
+  const [panelResult, setPanelResult] = React.useState<OAuthCompletionResult>();
   const preStartSnapshotRef = React.useRef<Record<string, Set<string>>>({});
-  const announceCompletionRef = React.useRef<(result: CompletionResult) => void>(() => undefined);
-  const connectPanelStateRef = React.useRef({ open: isConnectOpen, providerId: connectProviderId });
-  connectPanelStateRef.current = { open: isConnectOpen, providerId: connectProviderId };
-  const handleAuthorizationCompleted = React.useCallback((providerId: string, recovery?: OAuthRecoveryTarget) => {
+  const recoveryAttemptRef = React.useRef<Record<string, number>>({});
+  const announceCompletionRef = React.useRef<(result: OAuthCompletionResult) => void>(() => undefined);
+  const connectPanelStateRef = React.useRef<{
+    open: boolean;
+    providerId: string;
+    recoveryTarget?: OAuthRecoveryTarget;
+  }>({ open: isConnectOpen, providerId: connectProviderId, recoveryTarget: connectRecoveryTarget });
+  const handleAuthorizationCompleted = React.useCallback((
+    providerId: string,
+    recovery?: OAuthRecoveryTarget,
+    outcome?: OAuthStatusOutcome,
+  ) => {
     if (recovery) {
-      void api.getManagementAuthFiles({ name: recovery.name, auth_index: recovery.auth_index }).then((result) => {
-        if (result.files.length !== 1) { toast.warning(t('recovery.read_failed')); return; }
-        if (!connectPanelStateRef.current.open || connectPanelStateRef.current.providerId !== providerId) {
-          toast.info(t('recovery.complete'));
+      const attempt = recoveryAttemptRef.current[providerId] ?? 0;
+      const matchesDisplayedRecovery = () => {
+        const panel = connectPanelStateRef.current;
+        if (!panel.open || panel.providerId !== providerId) return false;
+        const active = panel.recoveryTarget;
+        return active?.name === recovery.name && active?.auth_index === recovery.auth_index;
+      };
+      const outcomeKind = classifyOAuthStatusOutcome(outcome);
+      const recordKey = findCompletedCredentialRecord(
+        recordsRef.current,
+        outcome?.credential ?? { name: recovery.name, auth_index: recovery.auth_index },
+      )?.key;
+      if (outcomeKind && outcomeKind !== 'adopted') {
+        const result: OAuthCompletionResult = { providerId, kind: outcomeKind, recordKey, outcome };
+        if (matchesDisplayedRecovery()) {
+          setPanelResult(result);
+        } else {
+          announceCompletionRef.current(result);
         }
-      }).catch(() => toast.warning(t('recovery.read_failed')));
+        return;
+      }
+      void api.getManagementAuthFiles({ name: recovery.name, auth_index: recovery.auth_index }).then((result) => {
+        if ((recoveryAttemptRef.current[providerId] ?? 0) !== attempt) return;
+        if (result.files.length !== 1) { toast.warning(t('recovery.read_failed')); return; }
+        if (matchesDisplayedRecovery()) {
+          if (outcomeKind === 'adopted') {
+            setPanelResult({ providerId, kind: 'adopted', recordKey, outcome });
+          }
+          return;
+        }
+        toast.info(t('recovery.complete'));
+      }).catch(() => {
+        if ((recoveryAttemptRef.current[providerId] ?? 0) !== attempt) return;
+        toast.warning(t('recovery.read_failed'));
+      });
       return;
     }
     const snapshot = preStartSnapshotRef.current[providerId]
       ?? new Set(recordsRef.current.map((record) => record.key));
     setCompletionPending((previous) => ({
       ...previous,
-      [providerId]: { providerId, snapshot, startedAt: Date.now() },
+      [providerId]: { providerId, snapshot, startedAt: Date.now(), outcome },
     }));
   }, [t, toast]);
   const [siwcRecordKey, setSIWCRecordKey] = React.useState<string>();
   const sessions = useOAuthSessions(choices, handleAuthorizationCompleted, { shouldNotifyCompletion: false });
   const rememberPreStartSnapshot = React.useCallback((providerId: string) => {
+    recoveryAttemptRef.current[providerId] = (recoveryAttemptRef.current[providerId] ?? 0) + 1;
     setPanelResult(undefined);
     preStartSnapshotRef.current[providerId] = new Set(recordsRef.current.map((record) => record.key));
   }, []);
@@ -417,6 +454,11 @@ export const OAuthManagementPage: React.FC = () => {
     return sessions.startDefaultRoute(providerId, recovery);
   }, [rememberPreStartSnapshot, sessions]);
   const displayedRecoveryTarget = sessions.states[connectProviderId]?.recoveryTarget ?? connectRecoveryTarget;
+  connectPanelStateRef.current = {
+    open: isConnectOpen,
+    providerId: connectProviderId,
+    recoveryTarget: displayedRecoveryTarget,
+  };
   const isRecoverySupported = Boolean(displayedRecoveryTarget && records.some((record) =>
     record.fileName === displayedRecoveryTarget.name
     && record.authIndex === displayedRecoveryTarget.auth_index
@@ -450,21 +492,10 @@ export const OAuthManagementPage: React.FC = () => {
   React.useEffect(() => {
     if (Object.keys(completionPending).length === 0 || filesQuery.isFetching) return;
     const settled: string[] = [];
-    const nextResults: Record<string, CompletionResult> = {};
+    const nextResults: Record<string, OAuthCompletionResult> = {};
     for (const [providerId, pending] of Object.entries(completionPending)) {
-      if (filesQuery.isError) {
-        nextResults[providerId] = { providerId, kind: 'refresh-failed' };
-        settled.push(providerId);
-        continue;
-      }
-      if (filesQuery.dataUpdatedAt <= pending.startedAt) continue;
-      const candidates = records.filter((record) => {
-        if (pending.snapshot.has(record.key)) return false;
-        return record.authorizationProviderId === providerId || record.displayProvider === providerId;
-      });
-      nextResults[providerId] = candidates.length === 1
-        ? { providerId, kind: 'new', recordKey: candidates[0].key }
-        : { providerId, kind: 'ambiguous' };
+      if (!filesQuery.isError && filesQuery.dataUpdatedAt <= pending.startedAt) continue;
+      nextResults[providerId] = resolveOAuthCompletion(pending, records, filesQuery.isError);
       settled.push(providerId);
     }
     if (settled.length === 0) return;
@@ -707,18 +738,22 @@ export const OAuthManagementPage: React.FC = () => {
   const revealLatestRef = React.useRef(revealCompletedCredential);
   revealLatestRef.current = revealCompletedCredential;
   const displayedResult = panelResult?.providerId === connectProviderId ? panelResult : undefined;
-  const completionWarning = (result?: CompletionResult) => {
-    if (result?.kind === 'ambiguous') return t('omc.oauth_success_ambiguous');
-    if (result?.kind === 'refresh-failed') return t('omc.oauth_success_refresh_failed');
-    return undefined;
-  };
-  const announceCompletion = (result: CompletionResult) => {
+  const displayedCompletionFeedback = displayedResult && displayedResult.kind !== 'new'
+    ? describeOAuthCompletion(displayedResult, t)
+    : undefined;
+  const displayedRecoveryRecordKey = displayedRecoveryTarget
+    ? findCompletedCredentialRecord(records, {
+      name: displayedRecoveryTarget.name,
+      auth_index: displayedRecoveryTarget.auth_index,
+    })?.key
+    : undefined;
+  const announceCompletion = (result: OAuthCompletionResult) => {
     if (isConnectOpen && connectProviderId === result.providerId && sessions.states[result.providerId]?.status === 'success') {
       setPanelResult(result);
       return;
     }
     const key = `omc-oauth-complete-${result.providerId}`;
-    const warning = completionWarning(result);
+    const feedback = describeOAuthCompletion(result, t);
     const actions = (
       <Button
         size="sm"
@@ -730,8 +765,13 @@ export const OAuthManagementPage: React.FC = () => {
         {t('omc.view_credentials')}
       </Button>
     );
-    if (warning) toast.warning(warning, { key, actions });
-    else toast.success(t('omc.oauth_success_new_credential'), { key, actions });
+    if (!feedback) {
+      toast.success(t('omc.oauth_success_new_credential'), { key, actions });
+      return;
+    }
+    if (feedback.tone === 'error') toast.error(feedback.title, { key, detail: feedback.detail, actions });
+    else if (feedback.tone === 'warning') toast.warning(feedback.title, { key, detail: feedback.detail, actions });
+    else toast.success(feedback.title, { key, detail: feedback.detail, actions });
   };
   // The effect that settles a sign-in runs before this render's handlers exist, and the action
   // must reveal against the records on screen when it is clicked, not when the toast opened.
@@ -1155,8 +1195,11 @@ export const OAuthManagementPage: React.FC = () => {
               isRecoverySupported={isRecoverySupported}
               onSelectProvider={(providerId) => { setConnectRecoveryTarget(undefined); setConnectProviderId(providerId); }}
               onClose={closeConnect}
-              completionWarning={completionWarning(displayedResult)}
-              onViewCredentials={(providerId) => revealCompletedCredential(providerId, displayedResult?.recordKey)}
+              completionFeedback={displayedCompletionFeedback}
+              onViewCredentials={(providerId) => revealCompletedCredential(
+                providerId,
+                displayedResult?.recordKey ?? displayedRecoveryRecordKey,
+              )}
               sessions={sessionController}
             />
           </DeferredMount>

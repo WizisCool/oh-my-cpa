@@ -34,8 +34,11 @@ import {
   buildOAuthWorkspaceProjection,
   buildQuotaRefreshTargets,
   consumeOneShotIntent,
+  describeOAuthCompletion,
   executeBatchReleaseSessionAffinity,
+  findCompletedCredentialRecord,
   pageOfRecord,
+  resolveOAuthCompletion,
   sessionAffinityReservationKeyOf,
   sessionAffinitySelectorOf,
   withoutListFilters,
@@ -2541,4 +2544,137 @@ test('executeBatchReleaseSessionAffinity runs sequentially, totals removed bindi
   assert.equal(midBatch.removed, 1);
   assert.deepEqual(midBatch.succeededKeys, [recA!.key]);
   assert.deepEqual(midBatch.failures.map((item) => item.key), [recB!.key, recC!.key]);
+});
+
+test('oauth completion identifies the exact credential from CPA outcome and distinguishes adoption states', () => {
+  const t = makeT('en');
+  const existing = file({ name: 'claude-existing.json', auth_index: 'idx-existing', type: 'claude', provider: 'claude' });
+  const newOne = file({ name: 'claude-new-1.json', auth_index: 'idx-new-1', type: 'claude', provider: 'claude' });
+  const newTwo = file({ name: 'claude-new-2.json', auth_index: 'idx-new-2', type: 'claude', provider: 'claude' });
+  const records = buildOAuthWorkspaceProjection([existing, newOne, newTwo], [], choices).records;
+  const existingRecord = records.find((record) => record.fileName === 'claude-existing.json')!;
+  const newOneRecord = records.find((record) => record.fileName === 'claude-new-1.json')!;
+  const newTwoRecord = records.find((record) => record.fileName === 'claude-new-2.json')!;
+
+  // Concurrent logins: two new credentials appear, but CPA's credential ref identifies the exact one.
+  const concurrent = resolveOAuthCompletion(
+    {
+      providerId: 'anthropic',
+      snapshot: new Set([existingRecord.key]),
+      outcome: {
+        credential: { name: 'claude-new-2.json', auth_index: 'idx-new-2' },
+        saved: true,
+        adopted: true,
+        recovery_stage: 'loaded',
+      },
+    },
+    records,
+    false,
+  );
+  assert.equal(concurrent.kind, 'adopted');
+  assert.equal(concurrent.recordKey, newTwoRecord.key);
+  assert.deepEqual(describeOAuthCompletion(concurrent, t), {
+    tone: 'success',
+    title: t('omc.oauth_success_adopted'),
+    detail: undefined,
+  });
+
+  // In-place replacement: the credential key was already in the pre-start snapshot, yet CPA identifies it directly.
+  const replaced = resolveOAuthCompletion(
+    {
+      providerId: 'anthropic',
+      snapshot: new Set(records.map((record) => record.key)),
+      outcome: {
+        credential: { name: 'claude-existing.json', auth_index: 'idx-existing' },
+        saved: true,
+        adopted: true,
+        recovery_stage: 'quota_blocked',
+      },
+    },
+    records,
+    false,
+  );
+  assert.equal(replaced.kind, 'adopted');
+  assert.equal(replaced.recordKey, existingRecord.key);
+  assert.deepEqual(describeOAuthCompletion(replaced, t), {
+    tone: 'success',
+    title: t('omc.oauth_success_adopted'),
+    detail: t('recovery.quota_blocked'),
+  });
+
+  // Saved to storage but not adopted into active runtime: warning tone with sanitized adoption error.
+  const savedNotAdopted = resolveOAuthCompletion(
+    {
+      providerId: 'anthropic',
+      snapshot: new Set(records.map((record) => record.key)),
+      outcome: {
+        saved: true,
+        adopted: false,
+        recovery_stage: 'credential_saved',
+        adoption_error: 'Credential saved to storage, but runtime adoption failed',
+      },
+    },
+    records,
+    true,
+  );
+  assert.equal(savedNotAdopted.kind, 'saved-not-adopted');
+  assert.equal(savedNotAdopted.recordKey, undefined);
+  assert.deepEqual(describeOAuthCompletion(savedNotAdopted, t), {
+    tone: 'warning',
+    title: t('omc.oauth_success_saved_not_adopted'),
+    detail: 'Credential saved to storage, but runtime adoption failed',
+  });
+
+  // Adoption failed without saved confirmation: error tone with detail.
+  const adoptionFailed = resolveOAuthCompletion(
+    {
+      providerId: 'anthropic',
+      snapshot: new Set(records.map((record) => record.key)),
+      outcome: {
+        saved: false,
+        adopted: false,
+        adoption_error: 'Runtime rejected credential',
+      },
+    },
+    records,
+    false,
+  );
+  assert.equal(adoptionFailed.kind, 'adoption-failed');
+  assert.deepEqual(describeOAuthCompletion(adoptionFailed, t), {
+    tone: 'error',
+    title: t('omc.oauth_success_adoption_failed'),
+    detail: 'Runtime rejected credential',
+  });
+
+  // Legacy CPA without outcome falls back to the pre-start snapshot diff.
+  const legacySingle = resolveOAuthCompletion(
+    { providerId: 'anthropic', snapshot: new Set([existingRecord.key, newTwoRecord.key]) },
+    records,
+    false,
+  );
+  assert.equal(legacySingle.kind, 'new');
+  assert.equal(legacySingle.recordKey, newOneRecord.key);
+
+  const legacyAmbiguous = resolveOAuthCompletion(
+    { providerId: 'anthropic', snapshot: new Set([existingRecord.key]) },
+    records,
+    false,
+  );
+  assert.equal(legacyAmbiguous.kind, 'ambiguous');
+  assert.equal(legacyAmbiguous.recordKey, undefined);
+
+  const legacyRefreshFailed = resolveOAuthCompletion(
+    { providerId: 'anthropic', snapshot: new Set([existingRecord.key]) },
+    records,
+    true,
+  );
+  assert.equal(legacyRefreshFailed.kind, 'refresh-failed');
+
+  // Ambiguous duplicate filenames do not guess when auth_index is absent.
+  const duplicateRecords = buildOAuthWorkspaceProjection([
+    file({ name: 'dup.json', auth_index: 'idx-1' }),
+    file({ name: 'dup.json', auth_index: 'idx-2' }),
+  ], [], choices).records;
+  assert.equal(findCompletedCredentialRecord(duplicateRecords, { name: 'dup.json' }), undefined);
+  assert.equal(findCompletedCredentialRecord(duplicateRecords, { name: 'dup.json', auth_index: 'idx-2' })?.authIndex, 'idx-2');
 });

@@ -89,8 +89,13 @@ registered page remains unavailable.
 
 Terminal OAuth failures retain CPA's actionable reason as a sanitized message of at
 most 300 Unicode characters. Credential-bearing forms, callback parameters, session
-identity and email addresses are redacted before truncation. Successful and pending
-status reads carry only the normalized status.
+identity, runtime auth IDs and email addresses are redacted before truncation. Pending
+status reads carry only the normalized status. When CPA reports persisted-credential
+completion fields (`auth_id`, `saved`, `adopted`, `recovery_stage`, `renewal_state`,
+lifecycle flags, and adoption/verification errors) on a completed status read, OMC
+resolves `auth_id` against live credentials to its browser-safe `name` / `auth_index`
+reference, allowlists lifecycle enums, sanitizes adoption/verification errors before
+truncation, and keeps raw `auth_id` out of the browser response.
 
 Plugin-store translations are optional publisher metadata, not a plugin page's
 language or installation identity. The [locale projection](../internal/api/management_plugin_projection.go)
