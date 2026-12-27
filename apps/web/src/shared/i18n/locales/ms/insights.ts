@@ -140,6 +140,8 @@ export default {
   "insights.profile.avg_ttft": "Purata TTFT",
   "insights.profile.avg_tps": "Purata TPS",
   "insights.profile.peak_tps": "TPS puncak",
+  "insights.profile.ttft_value": "TTFT {value}",
+  "insights.profile.peak_value": "Puncak {value}",
   "insights.export_csv": "Eksport CSV",
   "insights.csv.dimension": "Dimensi",
   "insights.csv.name": "Nama",

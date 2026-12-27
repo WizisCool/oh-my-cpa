@@ -290,74 +290,37 @@
 /* Dim the cells rather than the row itself so Motion's arrival opacity on `<m.tr>` never overrides it. */
 .profile-row-dimmed > :global(td) { opacity: .5; }
 .profile-search { width: 196px; flex: 0 1 196px; }
-.profile-phone-controls { display: flex; flex-direction: column; gap: 8px; }
-.profile-search-phone { width: 100%; }
-.profile-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--border-soft);
-}
-.profile-count {
-  color: var(--muted);
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.profile-sort {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.profile-sort-select { max-width: 164px; }
-/* Bleed to the panel's inset edge so the card's left column aligns with the panel title and a
-   chosen card carries its rounded surface cleanly. */
-.profile-list {
-  container: profile-list / inline-size;
-  margin: 0 -8px;
-}
+.profile-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.profile-toolbar-search { flex: 1 1 0; min-width: 0; }
+/* One width whichever metric is named, so choosing another never resizes the search beside it. */
+.profile-sort-select { flex: none; width: 128px; }
+/* A model on a phone is two lines between two edges: its name over the traffic behind the reading,
+   and the metric in force over the figure that explains it. The metrics are read one at a time down
+   the trailing edge, so nothing stands between the two. The row bleeds to the panel's inset edge, so
+   a chosen one carries its surface around the text. */
 .profile-card {
+  position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 8px;
-  border-bottom: 1px solid var(--border-soft);
-  border-radius: 0;
+  gap: 7px;
+  margin-inline: -8px;
+  padding: 8px;
+  line-height: var(--leading-normal);
+  border-radius: var(--radius-md);
   transition: var(--select-transition), opacity var(--motion-base) var(--ease-standard);
 }
-/* Match only the final phone card whether rendered directly or inside `MotionPhoneRow` (`[data-row-key]`),
-   without matching the sibling pager. */
-.profile-list :global([data-row-key]:not(:has(~ [data-row-key]))) > .profile-card,
-.profile-list :global(.responsive-list) > .profile-card:last-of-type {
-  border-bottom: none;
-  padding-bottom: 4px;
-}
 .profile-card-interactive { cursor: pointer; }
-.profile-card-interactive:active { background: var(--hover-inset); border-radius: var(--radius-md); }
-.profile-card[data-selected] {
-  position: relative;
-  z-index: 1;
-  border-bottom-color: transparent;
-  border-radius: var(--radius-md);
-  background: var(--select-surface);
-  box-shadow: var(--shadow-selected);
-}
+.profile-card-interactive:active { background: var(--hover-inset); }
+.profile-card[data-selected] { z-index: 1; background: var(--select-surface); box-shadow: var(--shadow-selected); }
 .profile-card[data-dimmed='true'] { opacity: .5; }
-.profile-card-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.profile-card-title {
-  display: inline-flex;
-  align-items: center;
-  flex: 1 1 auto;
-  min-width: 0;
+/* The mark leads the name on its own line, on the same lane and word edge as the rankings above. */
+.profile-card-mark { flex: none; display: grid; place-items: center; width: 16px; height: 1lh; font-size: var(--text-body); }
+.profile-card-side { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.profile-card-side:nth-child(2) { flex: 1 1 0; }
+.profile-card-side:last-child { flex: none; align-items: flex-end; margin-inline-start: 5px; }
+.profile-card-name {
+  max-width: 100%;
   padding: 0;
+  overflow: hidden;
   border: 0;
   background: transparent;
   color: var(--fg);
@@ -365,73 +328,15 @@
   font-size: var(--text-body);
   font-weight: 500;
   text-align: start;
-  cursor: pointer;
-}
-.profile-card-title:focus-visible {
-  outline: none;
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-focus);
-}
-.profile-card-open {
-  flex: none;
-  color: var(--muted);
-  font-size: var(--text-caption);
-  transition: transform var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-standard);
-}
-.profile-card-interactive:hover .profile-card-open {
-  color: var(--fg);
-  transform: translateX(2px);
-}
-/* Six tracks place volume, cache hit rate & cost in two balanced pairs (2×2) and TTFT, Avg TPS
-   & Peak TPS together across the third row (3×1); ultra-narrow containers fall back to two columns. */
-.profile-card-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 10px 12px;
-  margin: 0;
-}
-.profile-card-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  grid-column: span 3;
-}
-.profile-card-cell:nth-child(n + 5) {
-  grid-column: span 2;
-}
-.profile-card-cell dt {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-tight);
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: inherit;
 }
-.profile-card-cell dd {
-  margin: 0;
-  color: var(--fg);
-  font-size: var(--text-body);
-  font-weight: 400;
-  line-height: var(--leading-tight);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.profile-card-cell[data-sorted] dt {
-  color: var(--fg-2);
-  font-weight: 500;
-}
-.profile-card-cell[data-sorted] dd {
-  font-weight: 600;
-}
-.profile-card-cell[data-sorted] .profile-ttft {
-  color: var(--fg);
-}
-@container profile-list (max-width: 280px) {
-  .profile-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .profile-card-cell,
-  .profile-card-cell:nth-child(n + 5) { grid-column: auto; }
-}
+.profile-card-name:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: var(--shadow-focus); }
+/* Stacked rows keep to ink: the cache ramp's hue belongs to the table, where it has a column. */
+.profile-card-figure, .profile-card-figure :is(.rate-text, .profile-ttft) { color: var(--fg); }
+.profile-card-figure { font-size: var(--text-body); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.profile-card-note { min-height: 1lh; color: var(--muted); font-size: var(--text-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .key-name {
   display: inline-flex;
   flex-direction: column;
@@ -534,6 +439,11 @@
      their label instead of wrapping beneath the title as a second toolbar. */
   .trend-panel :global(.panel-title) { flex-wrap: nowrap; }
   .trend-panel :global(.panel-title-extra) { flex: none; gap: 0; }
+  /* The model summary's head is one line too. The count is the part that gives way: where a language
+     leaves it no room it wraps to a second line, which the head does not show. */
+  .profile-panel :global(.panel-title) { flex-wrap: nowrap; }
+  .profile-panel :global(.panel-title-main) { flex: 1 1 0; flex-wrap: wrap; max-height: 1.5em; overflow: hidden; }
+  .profile-panel :global(.panel-title-extra) { flex: none; }
   .grouping-select, .bucket-control { min-width: 0; }
   .ranking-row, .ranking-list-plain .ranking-row { grid-template-columns: minmax(0, 1fr) auto 48px; }
   .ranking-change, .ranking-bar, .ranking-row .value-detail { display: none; }
@@ -541,6 +451,6 @@
   .rhythm { grid-template-columns: 24px repeat(24, minmax(0, 1fr)); gap: 2px; }
 }
 :global(:root[data-reduced-motion='true']) {
-  .ranking-bar > span, .ranking-list > li, .anatomy-bar > span, .anatomy-parts i, .anatomy-part-name, .anatomy-part-value, .profile-card, .profile-card-open, .sort-head, .sort-idle { transition: none; }
+  .ranking-bar > span, .ranking-list > li, .anatomy-bar > span, .anatomy-parts i, .anatomy-part-name, .anatomy-part-value, .profile-card, .sort-head, .sort-idle { transition: none; }
   .filter-chip { border: 0; animation: none; }
 }

@@ -140,6 +140,8 @@ export default {
   'insights.profile.avg_ttft': 'TTFT TB',
   'insights.profile.avg_tps': 'TPS TB',
   'insights.profile.peak_tps': 'TPS đỉnh',
+  'insights.profile.ttft_value': 'TTFT {value}',
+  'insights.profile.peak_value': 'Đỉnh {value}',
   'insights.export_csv': 'Xuất CSV',
   'insights.csv.dimension': 'Chiều dữ liệu',
   'insights.csv.name': 'Tên',

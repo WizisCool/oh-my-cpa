@@ -13,6 +13,12 @@
   border-bottom: 1px solid var(--border-soft);
 }
 
+/* Inside a card the row takes the card's own inset rather than adding its own on top: the two
+   stacked to 36px a side, which on a 390px screen is a tenth of the width spent on margin. */
+:global([data-slot="panel-body"]) .phone-row {
+  padding-inline: 0;
+}
+
 /* The last row's rule belongs to the container's own border, not to the list: two
    adjacent 1px lines read as a heavier divider than the rest. */
 .phone-row:last-child {
