@@ -115,6 +115,7 @@ interface CompletionPending {
   startedAt: number;
   outcome?: OAuthStatusOutcome;
   persistedInline?: boolean;
+  panelOpenGen?: number;
 }
 
 interface SelectedIdentity {
@@ -383,12 +384,15 @@ export const OAuthManagementPage: React.FC = () => {
   const [panelResult, setPanelResult] = React.useState<OAuthCompletionResult>();
   const preStartSnapshotRef = React.useRef<Record<string, Set<string>>>({});
   const recoveryAttemptRef = React.useRef<Record<string, number>>({});
-  const announceCompletionRef = React.useRef<(result: OAuthCompletionResult) => void>(() => undefined);
+  const announceCompletionRef = React.useRef<(result: OAuthCompletionResult, options?: { allowInline?: boolean }) => void>(() => undefined);
+  const panelOpenGenRef = React.useRef(0);
+  const prevConnectOpenRef = React.useRef(isConnectOpen);
   const connectPanelStateRef = React.useRef<{
     open: boolean;
+    openGen: number;
     providerId: string;
     recoveryTarget?: OAuthRecoveryTarget;
-  }>({ open: isConnectOpen, providerId: connectProviderId, recoveryTarget: connectRecoveryTarget });
+  }>({ open: isConnectOpen, openGen: 0, providerId: connectProviderId, recoveryTarget: connectRecoveryTarget });
   const handleAuthorizationCompleted = React.useCallback((
     providerId: string,
     recovery?: OAuthRecoveryTarget,
@@ -396,9 +400,11 @@ export const OAuthManagementPage: React.FC = () => {
   ) => {
     if (recovery) {
       const attempt = recoveryAttemptRef.current[providerId] ?? 0;
+      const initialPanel = connectPanelStateRef.current;
+      const initialOpenGen = initialPanel.open ? initialPanel.openGen : undefined;
       const matchesDisplayedRecovery = () => {
         const panel = connectPanelStateRef.current;
-        if (!panel.open || panel.providerId !== providerId) return false;
+        if (!panel.open || initialOpenGen === undefined || panel.openGen !== initialOpenGen || panel.providerId !== providerId) return false;
         const active = panel.recoveryTarget;
         return active?.name === recovery.name && active?.auth_index === recovery.auth_index;
       };
@@ -420,7 +426,7 @@ export const OAuthManagementPage: React.FC = () => {
         if (matchesDisplayedRecovery()) {
           setPanelResult(result);
         } else {
-          announceCompletionRef.current(result);
+          announceCompletionRef.current(result, { allowInline: false });
         }
         return;
       }
@@ -443,6 +449,7 @@ export const OAuthManagementPage: React.FC = () => {
     const outcomeKind = classifyOAuthStatusOutcome(outcome);
     const panel = connectPanelStateRef.current;
     const isDisplayedUntargeted = panel.open && panel.providerId === providerId && !panel.recoveryTarget;
+    const panelOpenGen = isDisplayedUntargeted ? panel.openGen : undefined;
     let persistedInline = false;
     if (isDisplayedUntargeted && outcomeKind && outcomeKind !== 'adopted') {
       const initialKey = findCompletedCredentialRecord(recordsRef.current, outcome?.credential)?.key;
@@ -453,7 +460,7 @@ export const OAuthManagementPage: React.FC = () => {
       ?? new Set(recordsRef.current.map((record) => record.key));
     setCompletionPending((previous) => ({
       ...previous,
-      [providerId]: { providerId, snapshot, startedAt: Date.now(), outcome, persistedInline },
+      [providerId]: { providerId, snapshot, startedAt: Date.now(), outcome, persistedInline, panelOpenGen },
     }));
   }, [t, toast]);
   const [siwcRecordKey, setSIWCRecordKey] = React.useState<string>();
@@ -479,8 +486,13 @@ export const OAuthManagementPage: React.FC = () => {
   }, [rememberPreStartSnapshot, sessions]);
   const displayedRecoveryTarget = sessions.states[connectProviderId]?.recoveryTarget ?? connectRecoveryTarget;
   React.useLayoutEffect(() => {
+    if (isConnectOpen !== prevConnectOpenRef.current) {
+      panelOpenGenRef.current += 1;
+      prevConnectOpenRef.current = isConnectOpen;
+    }
     connectPanelStateRef.current = {
       open: isConnectOpen,
+      openGen: panelOpenGenRef.current,
       providerId: connectProviderId,
       recoveryTarget: displayedRecoveryTarget,
     };
@@ -518,25 +530,33 @@ export const OAuthManagementPage: React.FC = () => {
   React.useEffect(() => {
     if (Object.keys(completionPending).length === 0 || filesQuery.isFetching) return;
     const settled: string[] = [];
-    const nextResults: Array<{ result: OAuthCompletionResult; persistedInline: boolean }> = [];
+    const nextResults: Array<{ result: OAuthCompletionResult; persistedInline: boolean; panelOpenGen?: number }> = [];
     for (const [providerId, pending] of Object.entries(completionPending)) {
       if (!filesQuery.isError && filesQuery.dataUpdatedAt <= pending.startedAt) continue;
       nextResults.push({
         result: resolveOAuthCompletion(pending, records, filesQuery.isError),
         persistedInline: Boolean(pending.persistedInline),
+        panelOpenGen: pending.panelOpenGen,
       });
       settled.push(providerId);
     }
     if (settled.length === 0) return;
-    nextResults.forEach(({ result, persistedInline }) => {
+    const panel = connectPanelStateRef.current;
+    nextResults.forEach(({ result, persistedInline, panelOpenGen }) => {
+      const stillSameInlinePanel = panelOpenGen !== undefined
+        && panel.open
+        && panel.openGen === panelOpenGen
+        && panel.providerId === result.providerId
+        && !panel.recoveryTarget;
       if (persistedInline) {
-        const panel = connectPanelStateRef.current;
-        if (panel.open && panel.providerId === result.providerId && !panel.recoveryTarget) {
+        if (stillSameInlinePanel) {
           setPanelResult(result);
+          return;
         }
+        announceCompletionRef.current(result, { allowInline: false });
         return;
       }
-      announceCompletionRef.current(result);
+      announceCompletionRef.current(result, { allowInline: stillSameInlinePanel });
     });
     setCompletionPending((previous) => {
       const next = { ...previous };
@@ -721,6 +741,13 @@ export const OAuthManagementPage: React.FC = () => {
   };
 
   const closeConnect = React.useCallback(() => {
+    panelOpenGenRef.current += 1;
+    prevConnectOpenRef.current = false;
+    connectPanelStateRef.current = {
+      ...connectPanelStateRef.current,
+      open: false,
+      openGen: panelOpenGenRef.current,
+    };
     setIsConnectOpen(false);
     setPanelResult(undefined);
   }, []);
@@ -785,8 +812,13 @@ export const OAuthManagementPage: React.FC = () => {
       auth_index: displayedRecoveryTarget.auth_index,
     })?.key
     : undefined;
-  const announceCompletion = (result: OAuthCompletionResult) => {
-    if (isConnectOpen && connectProviderId === result.providerId && sessions.states[result.providerId]?.status === 'success') {
+  const announceCompletion = (result: OAuthCompletionResult, options?: { allowInline?: boolean }) => {
+    if (
+      options?.allowInline !== false
+      && isConnectOpen
+      && connectProviderId === result.providerId
+      && sessions.states[result.providerId]?.status === 'success'
+    ) {
       setPanelResult(result);
       return;
     }
@@ -1236,7 +1268,7 @@ export const OAuthManagementPage: React.FC = () => {
               completionFeedback={displayedCompletionFeedback}
               onViewCredentials={(providerId) => revealCompletedCredential(
                 providerId,
-                displayedResult?.recordKey ?? displayedRecoveryRecordKey,
+                displayedResult ? displayedResult.recordKey : displayedRecoveryRecordKey,
               )}
               sessions={sessionController}
             />

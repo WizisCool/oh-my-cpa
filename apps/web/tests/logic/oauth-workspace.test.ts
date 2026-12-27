@@ -59,7 +59,7 @@ import {
 } from '../../src/features/oauth/oauthWorkspaceLogic.ts';
 import { canonicalDisplayProviderKey } from '../../src/shared/types/credentialIdentity.ts';
 import { PRIMARY_CREDENTIAL_PROVIDERS } from '../../src/shared/types/credentialProviders.ts';
-import { pluginOAuthProviderChoices, type OAuthProviderChoice } from '../../src/features/oauth/oauthProviderLogic.ts';
+import { classifyOAuthStatusOutcome, pluginOAuthProviderChoices, type OAuthProviderChoice } from '../../src/features/oauth/oauthProviderLogic.ts';
 import { pluginMultiPortalKeys, pluginOAuthProviderTitles } from '../../src/shared/types/pluginOAuthProviders.ts';
 import { planLabelForProvider, providerDisplayName } from '../../src/shared/types/providerMetadata.ts';
 import { orderQuotaWindows, quotaWindowFullName, quotaWindowGroupKey, quotaWindowKindOf, quotaWindowParts } from '../../src/features/quota/quotaWindowSelection.ts';
@@ -2714,4 +2714,25 @@ test('oauth completion identifies the exact credential from CPA outcome and dist
   );
   assert.equal(unadoptedConcurrent.kind, 'saved-not-adopted');
   assert.equal(unadoptedConcurrent.recordKey, undefined);
+
+  // Missing adoption evidence does not fabricate a definite not-loaded warning unless CPA supplies
+  // non-adoption evidence (recovery_stage: credential_saved or adoption_error).
+  assert.equal(classifyOAuthStatusOutcome({ saved: true }), undefined);
+  assert.equal(classifyOAuthStatusOutcome({ saved: true, recovery_stage: 'credential_saved' }), 'saved-not-adopted');
+  assert.equal(classifyOAuthStatusOutcome({ saved: true, adoption_error: 'Load failed' }), 'saved-not-adopted');
+  assert.equal(classifyOAuthStatusOutcome({ saved: true, verification_error: 'Verify failed' }), 'verification-failed');
+  const savedUnknownAdoption = resolveOAuthCompletion(
+    {
+      providerId: 'anthropic',
+      snapshot: new Set([existingRecord.key]),
+      outcome: {
+        credential: { name: 'claude-new-1.json', auth_index: 'idx-new-1' },
+        saved: true,
+      },
+    },
+    records,
+    false,
+  );
+  assert.equal(savedUnknownAdoption.kind, 'new');
+  assert.equal(savedUnknownAdoption.recordKey, newOneRecord.key);
 });

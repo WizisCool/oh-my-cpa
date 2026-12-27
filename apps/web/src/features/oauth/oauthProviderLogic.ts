@@ -627,9 +627,9 @@ export function classifyOAuthStatusOutcome(
   }
   if (outcome.saved === false) return 'adoption-failed';
   if (outcome.saved === true) {
-    if (adoptionError) return 'saved-not-adopted';
+    if (adoptionError || outcome.recovery_stage === 'credential_saved') return 'saved-not-adopted';
     if (verificationError) return 'verification-failed';
-    return 'saved-not-adopted';
+    return undefined;
   }
   if (adoptionError) return 'adoption-failed';
   if (verificationError) return 'verification-failed';
