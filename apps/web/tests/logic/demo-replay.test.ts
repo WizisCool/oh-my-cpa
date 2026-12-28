@@ -30,6 +30,7 @@ import { applyEvent } from '../../src/features/playground/state.ts';
 import type { ChatRequest, StreamEvent, Turn } from '../../src/features/playground/state.ts';
 import { canonicalDisplayProviderKey } from '../../src/shared/types/credentialIdentity.ts';
 import type { ManagementAuthFilesResponse } from '../../src/shared/types/managementAuthFile.ts';
+import { runTestResetters } from '../../src/shared/utils/testReset.ts';
 
 const instant = async () => {};
 const QUESTION = agentRecording.turn.user;
@@ -715,6 +716,7 @@ describe('sandbox verify cooldown behavior', () => {
         status: 'error',
         disabled: false,
         unavailable: true,
+        last_refresh: '2026-10-01T00:00:00Z',
       },
       {
         name: 'codex-err.json',
@@ -845,6 +847,31 @@ describe('sandbox verify cooldown behavior', () => {
     );
     assert.equal(res?.status, 200);
   }
+
+  // Inference verification alone must not fabricate or overwrite last_refresh; explicit refresh sets it.
+  const verifiedAuthRes = await interceptDemoRequest('/management/auth-files', { method: 'GET' }, fetchBaseline);
+  assert.equal(verifiedAuthRes?.status, 200);
+  const verifiedAuthPayload = (await verifiedAuthRes!.json()) as {
+    files: Array<{ name: string; last_refresh?: string; inference_verified?: boolean }>;
+  };
+  const verifiedQuotaFile = verifiedAuthPayload.files.find((f) => f.name === 'codex-quota.json');
+  const verifiedForceFile = verifiedAuthPayload.files.find((f) => f.name === 'codex-force.json');
+  assert.equal(verifiedQuotaFile?.inference_verified, true);
+  assert.equal(verifiedQuotaFile?.last_refresh, undefined);
+  assert.equal(verifiedForceFile?.last_refresh, '2026-10-01T00:00:00Z');
+
+  const refreshRes = await interceptDemoRequest(
+    '/management/auth-files/refresh',
+    { method: 'POST', body: JSON.stringify({ name: 'codex-quota.json' }) },
+    fetchBaseline,
+  );
+  assert.equal(refreshRes?.status, 200);
+  const refreshedAuthRes = await interceptDemoRequest('/management/auth-files', { method: 'GET' }, fetchBaseline);
+  const refreshedAuthPayload = (await refreshedAuthRes!.json()) as {
+    files: Array<{ name: string; last_refresh?: string }>;
+  };
+  const refreshedQuotaFile = refreshedAuthPayload.files.find((f) => f.name === 'codex-quota.json');
+  assert.match(refreshedQuotaFile?.last_refresh ?? '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
 
   const quotaRes = await interceptDemoRequest('/management/quota', { method: 'GET' }, fetchBaseline);
   assert.equal(quotaRes?.status, 200);
@@ -1056,6 +1083,64 @@ describe('sandbox verify cooldown behavior', () => {
   assert.deepEqual(agUnknownPayload.quotas[0]?.exhausted_pools, ['Claude and GPT models']);
   assert.equal(agUnknownPayload.quotas[0]?.recommendation.priority, 'low');
   assert.match(agUnknownPayload.quotas[0]?.recommendation.reason ?? '', /unknown/i);
+  });
+
+  test('legacy persisted recoveredNames.refreshedAt is not projected as last_refresh', async () => {
+    const store = new Map<string, string>();
+    store.set('omc-demo-sandbox:v1', JSON.stringify({
+      version: 1,
+      authFiles: {
+        recoveredNames: {
+          'codex-legacy.json': { refreshedAt: '2026-10-05T00:00:00Z', verified: true },
+        },
+      },
+    }));
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: {
+        localStorage: {
+          getItem: (key: string) => store.get(key) ?? null,
+          setItem: (key: string, value: string) => { store.set(key, value); },
+          removeItem: (key: string) => { store.delete(key); },
+        },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+    });
+    runTestResetters();
+    try {
+      const baseline: ManagementAuthFilesResponse = {
+        total: 1,
+        files: [{
+          name: 'codex-legacy.json',
+          auth_index: 'idx-legacy',
+          type: 'codex',
+          provider: 'codex',
+          status: 'ready',
+          disabled: false,
+          unavailable: false,
+          runtime_only: false,
+          success: 1,
+          failed: 0,
+        }],
+      };
+      const res = await interceptDemoRequest('/management/auth-files', { method: 'GET' }, async () =>
+        new Response(JSON.stringify(baseline), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      );
+      assert.equal(res?.status, 200);
+      const payload = (await res!.json()) as ManagementAuthFilesResponse;
+      assert.equal(payload.files[0]?.inference_verified, true);
+      assert.equal(payload.files[0]?.last_refresh, undefined);
+    } finally {
+      runTestResetters();
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: prevWindow });
+      }
+    }
   });
 
   test('sandbox Codex key update keeps matched retained override and defaults new keys to inherit', async () => {

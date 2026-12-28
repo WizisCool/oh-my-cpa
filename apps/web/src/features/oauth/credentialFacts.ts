@@ -390,6 +390,7 @@ export function resetReadErrorOf({ quota }: OAuthWorkspaceRecord, t: TFunc): str
 /** Renewal's own figures, for a notice about it and for the verdict's tooltip. */
 export function renewalFacts(file: OAuthWorkspaceRecord['file'], t: TFunc): { key: string; label: string; value: string }[] {
   return [
+    file.last_refresh && { key: 'last-refresh', label: t('recovery.last_refreshed'), value: formatGatewayTimestamp(file.last_refresh) },
     file.access_token_expires_at && { key: 'access', label: t('recovery.access_expires'), value: formatGatewayTimestamp(file.access_token_expires_at) },
     file.next_refresh_after && { key: 'next', label: t('recovery.next_refresh'), value: formatGatewayTimestamp(file.next_refresh_after) },
     file.refresh_error && { key: 'error', label: t('recovery.refresh_error'), value: formatErrorCode({ code: file.refresh_error.code, status: file.refresh_error.http_status }) },

@@ -44,6 +44,7 @@ type managementAuthFileResponse struct {
 	RecoveryStage        string                            `json:"recovery_stage,omitempty"`
 	AccessTokenExpiresAt string                            `json:"access_token_expires_at,omitempty"`
 	NextRefreshAfter     string                            `json:"next_refresh_after,omitempty"`
+	LastRefresh          string                            `json:"last_refresh,omitempty"`
 	Adopted              *bool                             `json:"adopted,omitempty"`
 	InferenceVerified    *bool                             `json:"inference_verified,omitempty"`
 	RenewalVerified      *bool                             `json:"renewal_verified,omitempty"`

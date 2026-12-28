@@ -95,7 +95,8 @@ import { matchesStatusFilter } from '../../src/features/oauth/credentials/authFi
 import { healthBucketOf, healthCounts, matchesHealthLens, parseHealthLens, providerSummaries } from '../../src/features/oauth/fleetPresentation.ts';
 import { siwcBadgeState } from '../../src/features/oauth/credentials/siwcBadge.ts';
 import type { CredentialWarmup } from '../../src/features/oauth/credentials/warmupStatus.ts';
-import { credentialFacts, credentialNoticeIds, noticeNames, parseNoticeId, type CredentialActions } from '../../src/features/oauth/credentialFacts.ts';
+import { credentialFacts, credentialNoticeIds, noticeNames, parseNoticeId, renewalFacts, type CredentialActions } from '../../src/features/oauth/credentialFacts.ts';
+import { configureTimeZone } from '../../src/shared/utils/time.ts';
 import { makeT, type TFunc } from '../../src/shared/i18n/index.tsx';
 import { formatMessage } from '../../src/shared/i18n/format.ts';
 import { languageLocale } from '../../src/shared/i18n/language.ts';
@@ -1359,7 +1360,9 @@ test('an unresolved refresh has specific guidance without changing independent e
     requires_sign_in: true,
     renewal_state: 'sign_in_required',
     refresh_error: { code: 'refresh_outcome_unknown', http_status: 502 },
+    last_refresh: '2026-11-07T18:30:00Z',
     access_token_expires_at: '2026-11-08T00:00:00Z',
+    next_refresh_after: '2026-11-07T23:00:00Z',
     siwc_status: 'valid',
     adopted: true,
     inference_verified: true,
@@ -1371,9 +1374,27 @@ test('an unresolved refresh has specific guidance without changing independent e
   assert.equal(renewalKind(record.file), 'reauth');
   assert.equal(renewalTone(record.file), 'warn');
   assert.equal(record.quotaCondition, 'healthy');
+  assert.equal(record.file.last_refresh, unresolved.last_refresh);
   assert.equal(record.file.access_token_expires_at, unresolved.access_token_expires_at);
   assert.equal(record.file.inference_verified, true);
   assert.equal(record.file.renewal_verified, false);
+
+  configureTimeZone('Asia/Shanghai', 'UTC');
+  try {
+    const t = makeT('en');
+    assert.deepEqual(
+      renewalFacts(record.file, t),
+      [
+        { key: 'last-refresh', label: 'Last refreshed', value: '2026-11-08 02:30:00' },
+        { key: 'access', label: 'Access token expires', value: '2026-11-08 08:00:00' },
+        { key: 'next', label: 'Next automatic refresh check', value: '2026-11-08 07:00:00' },
+        { key: 'error', label: 'Last renewal failure', value: 'refresh_outcome_unknown (HTTP 502)' },
+      ],
+    );
+    assert.deepEqual(renewalFacts(file(), t), []);
+  } finally {
+    configureTimeZone('UTC', 'UTC');
+  }
 
   const diagnosticOnly = file({ refresh_error: unresolved.refresh_error });
   assert.equal(renewalDetail(diagnosticOnly), 'recovery.refresh_outcome_unknown_hint');

@@ -55,6 +55,7 @@ export default {
   'recovery.complete': 'Đã đăng nhập xong. Kiểm tra giai đoạn khôi phục của thông tin xác thực; suy luận và gia hạn tự động được xác minh riêng.',
   'recovery.read_failed': 'Đã đăng nhập xong nhưng không đọc được tóm tắt thông tin xác thực. Làm mới để xem giai đoạn khôi phục.',
   'recovery.target_changed': 'Thông tin xác thực đã thay đổi hoặc không xác định được duy nhất. Làm mới trước khi thử lại.',
+  'recovery.last_refreshed': 'Lần làm mới gần nhất',
   'recovery.access_expires': 'Access token hết hạn',
   'recovery.next_refresh': 'Lần kiểm tra làm mới tự động tiếp theo',
   'recovery.adopted': 'Nạp khi chạy',

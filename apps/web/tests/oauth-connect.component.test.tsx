@@ -142,6 +142,7 @@ it('keeps targeted recovery pinned across failure/minimizing and verifies creden
     name: 'selected.json', auth_index: 'selected', provider: 'codex', disabled: false, unavailable: false, runtime_only: false,
     success: 0, failed: 0, recovery_supported: true, requires_sign_in: false, renewal_state: 'awaiting_first_renewal',
     recovery_stage: 'loaded', adopted: true, inference_verified: false, renewal_verified: false,
+    last_refresh: '2026-11-01T08:30:00Z',
   };
   const surface = renderWithOmc(<>
     <ConnectWorkspace recovery={recovery} />
@@ -150,6 +151,9 @@ it('keeps targeted recovery pinned across failure/minimizing and verifies creden
   const start = () => surface.baseElement.querySelector<HTMLButtonElement>('[data-oauth-start]')!;
   const verification = () => screen.getByRole('checkbox', { name: /Verify inference after sign-in/ });
   try {
+    const recoveryPanel = screen.getByTestId('credential-recovery');
+    expect(within(recoveryPanel).getByText('Last refreshed')).toBeTruthy();
+    expect(within(recoveryPanel).getByText('2026-11-01 08:30:00')).toBeTruthy();
     expect(verification().getAttribute('aria-checked')).toBe('false');
     fireEvent.click(start());
     await waitFor(() => {

@@ -55,6 +55,7 @@ export default {
   "recovery.complete": "Log masuk selesai. Lihat peringkat pemulihan kelayakan; inferens dan pembaharuan automatik disahkan secara berasingan.",
   "recovery.read_failed": "Log masuk selesai tetapi ringkasan kelayakan tidak dapat dibaca. Muat semula untuk melihat peringkat pemulihan.",
   "recovery.target_changed": "Kelayakan telah berubah atau tidak dapat dikenal pasti secara unik. Muat semula sebelum mencuba lagi.",
+  "recovery.last_refreshed": "Penyegaran terakhir",
   "recovery.access_expires": "Token akses tamat tempoh",
   "recovery.next_refresh": "Semakan penyegaran automatik seterusnya",
   "recovery.adopted": "Pemuatan masa jalan",

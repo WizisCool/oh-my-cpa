@@ -635,6 +635,7 @@ var demoExportShiftedTextKeys = map[string]bool{
 	"last_run_at":             true,
 	"access_token_expires_at": true,
 	"next_refresh_after":      true,
+	"last_refresh":            true,
 }
 
 // demoExportMeasuredKeys are values measured while the response was produced rather
@@ -771,7 +772,13 @@ func demoExportRebase(value any, deltaMS int64, requestIDs map[string]int) any {
 			case demoExportShiftedMillisKeys[key]:
 				typed[key] = demoExportShiftMillis(item, deltaMS)
 			case demoExportShiftedTextKeys[key]:
-				typed[key] = demoExportShiftText(item, deltaMS)
+				// `last_refresh` is an RFC 3339 string on auth files and an attempt object
+				// (`{attempted_at_ms, ...}`) on quota items; recurse into non-string values.
+				if _, isText := item.(string); isText {
+					typed[key] = demoExportShiftText(item, deltaMS)
+				} else {
+					typed[key] = demoExportRebase(item, deltaMS, requestIDs)
+				}
 			default:
 				typed[key] = demoExportRebase(item, deltaMS, requestIDs)
 			}
@@ -1516,10 +1523,17 @@ func TestDemoExportRebaseIsIndependentOfTheExportClock(t *testing.T) {
 			"exported_at":             time.UnixMilli(exportedAt + 1800).UTC().Format(time.RFC3339),
 			"access_token_expires_at": time.UnixMilli(exportedAt + 3600000).UTC().Format(time.RFC3339),
 			"next_refresh_after":      time.UnixMilli(exportedAt + 300000).UTC().Format(time.RFC3339),
-			"collector":               map[string]any{"last_capture_at": time.UnixMilli(exportedAt - 5000).UTC().Format(time.RFC3339)},
-			"maintenance":             map[string]any{"last_run_at": time.UnixMilli(exportedAt - 10000).UTC().Format(time.RFC3339)},
-			"channels":                []any{map[string]any{"updated_at_ms": float64(0)}},
-			"icons":                   []any{map[string]any{"created_at_ms": float64(reference - 5000), "updated_at_ms": float64(reference)}},
+			"last_refresh":            time.UnixMilli(exportedAt - 1800000).UTC().Format(time.RFC3339),
+			"quota_item": map[string]any{
+				"last_refresh": map[string]any{
+					"attempted_at_ms": float64(exportedAt - 60000),
+					"outcome":         "succeeded",
+				},
+			},
+			"collector":   map[string]any{"last_capture_at": time.UnixMilli(exportedAt - 5000).UTC().Format(time.RFC3339)},
+			"maintenance": map[string]any{"last_run_at": time.UnixMilli(exportedAt - 10000).UTC().Format(time.RFC3339)},
+			"channels":    []any{map[string]any{"updated_at_ms": float64(0)}},
+			"icons":       []any{map[string]any{"created_at_ms": float64(reference - 5000), "updated_at_ms": float64(reference)}},
 			"versions": []any{
 				map[string]any{"effective_from_ms": float64(exportedAt + 3)},
 				map[string]any{"effective_from_ms": float64(reference - 86_400_000)},

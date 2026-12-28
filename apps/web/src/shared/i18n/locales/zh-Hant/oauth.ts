@@ -55,6 +55,7 @@ export default {
   "recovery.complete": "登入流程已完成。請查看憑證的復原階段；推理驗證和自動續期驗證分別記錄。",
   "recovery.read_failed": "登入已完成，但無法讀取憑證摘要。請重新整理查看復原階段。",
   "recovery.target_changed": "憑證已變更或無法唯一定位，請重新整理後重試。",
+  "recovery.last_refreshed": "上次重新整理",
   "recovery.access_expires": "存取權杖到期",
   "recovery.next_refresh": "下次自動重新整理檢查",
   "recovery.adopted": "執行階段載入",

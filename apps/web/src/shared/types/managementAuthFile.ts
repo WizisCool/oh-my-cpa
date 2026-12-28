@@ -46,6 +46,7 @@ export interface ManagementAuthFile {
   recovery_stage?: ManagementRecoveryStage;
   access_token_expires_at?: string;
   next_refresh_after?: string;
+  last_refresh?: string;
   adopted?: boolean;
   inference_verified?: boolean;
   renewal_verified?: boolean;
