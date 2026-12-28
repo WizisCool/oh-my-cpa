@@ -172,7 +172,7 @@ export interface DemoSandboxState {
     statusOverrides: Record<string, boolean>;
     displayNameOverrides: Record<string, { display_name: string; version: number }>;
     safeFieldsOverrides: Record<string, Partial<ManagementAuthFileSafeFields>>;
-    recoveredNames: Record<string, { refreshedAt: string; verified: boolean }>;
+    recoveredNames: Record<string, { refreshedAt?: string; verified: boolean }>;
     siwcOverrides: Record<string, { use_siwc?: boolean; siwc_bound?: boolean; siwc_status?: 'off' | 'valid' | 'invalid'; siwc_expires_at?: string }>;
     modelAliases?: Record<string, ManagementOAuthModelAlias[]>;
     excludedModels?: Record<string, string[]>;
@@ -1409,6 +1409,7 @@ function mergeAuthFiles(baseline: ManagementAuthFilesResponse, state: DemoSandbo
           next_action: undefined,
           access_token_expires_at: new Date(Date.now() + 7 * 24 * 60 * 60_000).toISOString(),
           next_refresh_after: new Date(Date.now() + 6 * 60 * 60_000).toISOString(),
+          ...(recovered.refreshedAt ? { last_refresh: recovered.refreshedAt } : {}),
           renewal_state: 'renewal_verified',
           recovery_stage: recovered.verified ? 'renewal_verified' : 'loaded',
           renewal_verified: true,
@@ -2501,8 +2502,9 @@ export async function interceptDemoRequest(
           session.status = 'success';
           if (session.recoveryTarget) {
             const targetName = session.recoveryTarget.name;
+            const prev = state.authFiles.recoveredNames[targetName];
             state.authFiles.recoveredNames[targetName] = {
-              refreshedAt: new Date().toISOString(),
+              refreshedAt: prev?.refreshedAt,
               verified: session.recoveryTarget.verify === true,
             };
             recordSandboxAudit(state, 'oauth.recover_sandbox', 'auth_file', targetName);
@@ -3733,7 +3735,7 @@ export async function interceptDemoRequest(
     const resolved = matches[0];
     if (resolved.runtime_only) return errorResponse('OAuth recovery target or provider is invalid', 'invalid_oauth_target', 400);
     const prev = state.authFiles.recoveredNames[resolved.name];
-    state.authFiles.recoveredNames[resolved.name] = { refreshedAt: prev?.refreshedAt ?? new Date().toISOString(), verified: true };
+    state.authFiles.recoveredNames[resolved.name] = { refreshedAt: prev?.refreshedAt, verified: true };
     if (resolved.auth_index) {
       const quotaItem = quotaBase?.quotas.find((q) => q.auth_index === resolved.auth_index);
       const captured = captureSandboxVerifiedCooldown(quotaItem, quotaBase?.quotas);
@@ -3961,8 +3963,9 @@ export async function interceptDemoRequest(
     matchedSession.status = 'success';
     if (matchedSession.recoveryTarget) {
       const targetName = matchedSession.recoveryTarget.name;
+      const prev = state.authFiles.recoveredNames[targetName];
       state.authFiles.recoveredNames[targetName] = {
-        refreshedAt: new Date().toISOString(),
+        refreshedAt: prev?.refreshedAt,
         verified: matchedSession.recoveryTarget.verify === true,
       };
       recordSandboxAudit(state, 'oauth.recover_sandbox', 'auth_file', targetName);

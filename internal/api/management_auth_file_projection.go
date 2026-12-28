@@ -19,6 +19,7 @@ func projectManagementAuthFile(file management.AuthFile) managementAuthFileRespo
 		RecoveryStage:        recovery.RecoveryStage,
 		AccessTokenExpiresAt: recovery.AccessTokenExpiresAt,
 		NextRefreshAfter:     recovery.NextRefreshAfter,
+		LastRefresh:          file.SafeLastRefresh(),
 		Adopted:              recovery.Adopted,
 		InferenceVerified:    recovery.InferenceVerified,
 		RenewalVerified:      recovery.RenewalVerified,

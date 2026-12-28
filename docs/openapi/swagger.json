@@ -24794,6 +24794,9 @@
         "inference_verified": {
           "type": "boolean"
         },
+        "last_refresh": {
+          "type": "string"
+        },
         "model_quotas": {
           "type": "object",
           "additionalProperties": {

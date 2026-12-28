@@ -52,6 +52,7 @@ export default {
   "recovery.complete": "登录流程已完成。请查看凭据的恢复阶段；推理验证和自动续期验证分别记录。",
   "recovery.read_failed": "登录已完成，但无法读取凭据摘要。请刷新查看恢复阶段。",
   "recovery.target_changed": "凭据已变更或无法唯一定位，请刷新后重试。",
+  "recovery.last_refreshed": "上次刷新",
   "recovery.access_expires": "访问令牌到期",
   "recovery.next_refresh": "下次自动刷新检查",
   "recovery.adopted": "运行时载入",

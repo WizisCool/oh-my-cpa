@@ -707,6 +707,8 @@ func TestManagementAuthFileListProjectionSurvivesUnexpectedTimeFormats(t *testin
 		_, _ = writer.Write([]byte(`{"files":[
 			{"name":"string-time.json","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","last_refresh":"2026-01-03T00:00:00Z"},
 			{"name":"number-time.json","created_at":1767225600,"updated_at":1767225600.5,"last_refresh":null},
+			{"name":"alias-time.json","last_refresh":"2026-01-02T00:00:00Z","lastRefresh":1767571200},
+			{"name":"invalid-time.json","last_refresh":"OPAQUE-SECRET","lastRefreshedAt":"0001-01-01T00:00:00Z"},
 			{"name":"absent-time.json"}
 		]}`))
 	})
@@ -714,14 +716,32 @@ func TestManagementAuthFileListProjectionSurvivesUnexpectedTimeFormats(t *testin
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d body = %s", response.StatusCode, raw)
 	}
+	if strings.Contains(string(raw), "OPAQUE-SECRET") {
+		t.Fatalf("invalid last_refresh leaked raw text: %s", raw)
+	}
 	var listed managementAuthFilesResponse
 	if err := json.Unmarshal(raw, &listed); err != nil {
 		t.Fatal(err)
 	}
-	if listed.Total != 3 {
+	if listed.Total != 5 {
 		t.Fatalf("files = %#v", listed.Files)
 	}
-	if listed.Files[0].Name != "absent-time.json" || listed.Files[2].Name != "string-time.json" {
+	byName := make(map[string]managementAuthFileResponse, len(listed.Files))
+	for _, item := range listed.Files {
+		byName[item.Name] = item
+	}
+	if byName["string-time.json"].LastRefresh != "2026-01-03T00:00:00Z" {
+		t.Fatalf("string-time last_refresh = %q", byName["string-time.json"].LastRefresh)
+	}
+	if byName["alias-time.json"].LastRefresh != "2026-01-05T00:00:00Z" {
+		t.Fatalf("alias-time last_refresh = %q, want newest alias", byName["alias-time.json"].LastRefresh)
+	}
+	for _, emptyName := range []string{"number-time.json", "invalid-time.json", "absent-time.json"} {
+		if got := byName[emptyName].LastRefresh; got != "" {
+			t.Fatalf("%s last_refresh = %q, want empty", emptyName, got)
+		}
+	}
+	if listed.Files[0].Name != "absent-time.json" || listed.Files[4].Name != "string-time.json" {
 		t.Fatalf("unexpected ordering: %#v", listed.Files)
 	}
 }

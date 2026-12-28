@@ -55,6 +55,7 @@ export default {
   "recovery.complete": "Sign-in completed. Inspect the credential’s recovery stage; inference and automatic renewal are verified separately.",
   "recovery.read_failed": "Sign-in completed, but the credential summary could not be read. Refresh to inspect the recovery stage.",
   "recovery.target_changed": "The credential changed or cannot be uniquely identified. Refresh before trying again.",
+  "recovery.last_refreshed": "Last refreshed",
   "recovery.access_expires": "Access token expires",
   "recovery.next_refresh": "Next automatic refresh check",
   "recovery.adopted": "Runtime load",

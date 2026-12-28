@@ -13,7 +13,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
-const recoveryCredentialFixture = `{"id":"runtime-codex-id","name":"codex.json","auth_index":"idx-1","provider":"codex","requires_sign_in":true,"renewal_state":"sign_in_required","recovery_stage":"sign_in_required","access_token_expires_at":"2026-11-02T01:00:00+01:00","next_refresh_after":"2026-11-01T01:00:00Z","adopted":true,"inference_verified":false,"renewal_verified":false,"refresh_error":{"code":"invalid_grant","http_status":401,"message":"OPAQUE-SECRET https://provider.test/?code=PRIVATE-CODE","access_token":"OPAQUE-SECRET","failure_stage":"PRIVATE-STAGE","receipt":"PRIVATE-RECEIPT","journal":{"refresh_token":"OPAQUE-SECRET"}},"next_action":"sign_in","recovery_hint":"OPAQUE-SECRET","renewal_event":{"account":"OPAQUE-SECRET"},"refresh_token":"OPAQUE-SECRET"}`
+const recoveryCredentialFixture = `{"id":"runtime-codex-id","name":"codex.json","auth_index":"idx-1","provider":"codex","requires_sign_in":true,"renewal_state":"sign_in_required","recovery_stage":"sign_in_required","last_refresh":"2026-10-31T23:30:00+02:00","access_token_expires_at":"2026-11-02T01:00:00+01:00","next_refresh_after":"2026-11-01T01:00:00Z","adopted":true,"inference_verified":false,"renewal_verified":false,"refresh_error":{"code":"invalid_grant","http_status":401,"message":"OPAQUE-SECRET https://provider.test/?code=PRIVATE-CODE","access_token":"OPAQUE-SECRET","failure_stage":"PRIVATE-STAGE","receipt":"PRIVATE-RECEIPT","journal":{"refresh_token":"OPAQUE-SECRET"}},"next_action":"sign_in","recovery_hint":"OPAQUE-SECRET","renewal_event":{"account":"OPAQUE-SECRET"},"refresh_token":"OPAQUE-SECRET"}`
 
 // A multi-entry plugin files its credentials under one family (zcode) while each
 // login entry (zcode-zai, zcode-bigmodel) issues its own; CPA reports the issuing
@@ -68,11 +68,14 @@ func TestCredentialRecoveryProjectionAndVerification(t *testing.T) {
 			if !ok || len(refreshError) != 2 || refreshError["code"] != test.wantCode || refreshError["http_status"] != float64(502) {
 				t.Fatalf("refresh error projection: %s", raw)
 			}
-			if file["requires_sign_in"] != true || file["renewal_state"] != "sign_in_required" || file["inference_verified"] != false || file["access_token_expires_at"] != "2026-11-02T00:00:00Z" {
+			if file["requires_sign_in"] != true || file["renewal_state"] != "sign_in_required" || file["inference_verified"] != false || file["last_refresh"] != "2026-10-31T21:30:00Z" || file["access_token_expires_at"] != "2026-11-02T00:00:00Z" {
 				t.Fatalf("missing recovery evidence: %s", raw)
 			}
 			if _, present := output.Files[1]["requires_sign_in"]; present {
 				t.Fatal("missing evidence on old CPA was reported as healthy")
+			}
+			if _, present := output.Files[1]["last_refresh"]; present {
+				t.Fatal("absent last_refresh on old CPA must remain omitted")
 			}
 			for _, private := range []string{"OPAQUE-SECRET", "PRIVATE-CODE", "PRIVATE-STAGE", "PRIVATE-RECEIPT", `"message"`, `"failure_stage"`, `"receipt"`, `"journal"`, `"refresh_token"`} {
 				if strings.Contains(string(raw), private) {

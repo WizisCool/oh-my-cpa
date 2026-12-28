@@ -149,6 +149,48 @@ func TestClientAuthFilesToleratesUnexpectedTimeFieldShapes(t *testing.T) {
 	if len(files.Files[3].CreatedAt) != 0 || files.Files[3].Name != "absent.json" {
 		t.Fatalf("absent time = %#v", files.Files[3])
 	}
+	if files.Files[0].SafeLastRefresh() != "2026-01-03T00:00:00Z" || files.Files[1].SafeLastRefresh() != "" || files.Files[2].SafeLastRefresh() != "" || files.Files[3].SafeLastRefresh() != "" {
+		t.Fatalf("unexpected SafeLastRefresh values: %q %q %q %q", files.Files[0].SafeLastRefresh(), files.Files[1].SafeLastRefresh(), files.Files[2].SafeLastRefresh(), files.Files[3].SafeLastRefresh())
+	}
+}
+
+func TestAuthFileSafeLastRefreshFormatsAliasesAndNewest(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"rfc3339_offset", `{"name":"a.json","last_refresh":"2026-11-01T10:30:45.750+02:00"}`, "2026-11-01T08:30:45Z"},
+		{"naive_iso", `{"name":"a.json","last_refresh":"2026-11-01T08:30:45"}`, "2026-11-01T08:30:45Z"},
+		{"unix_seconds", `{"name":"a.json","last_refresh":1767225600}`, "2026-01-01T00:00:00Z"},
+		{"unix_float_seconds", `{"name":"a.json","last_refresh":1767225600.5}`, "2026-01-01T00:00:00Z"},
+		{"unix_millis", `{"name":"a.json","last_refresh":1767225600500}`, "2026-01-01T00:00:00Z"},
+		{"unix_string_seconds", `{"name":"a.json","last_refresh":"1767225600"}`, "2026-01-01T00:00:00Z"},
+		{"unix_string_float", `{"name":"a.json","last_refresh":"1767225600.5"}`, "2026-01-01T00:00:00Z"},
+		{"alias_lastRefresh", `{"name":"a.json","lastRefresh":"2026-02-03T04:05:06Z"}`, "2026-02-03T04:05:06Z"},
+		{"alias_last_refreshed_at", `{"name":"a.json","last_refreshed_at":1767225600}`, "2026-01-01T00:00:00Z"},
+		{"alias_lastRefreshedAt", `{"name":"a.json","lastRefreshedAt":"2026-03-04T05:06:07Z"}`, "2026-03-04T05:06:07Z"},
+		{"newest_across_aliases", `{"name":"a.json","last_refresh":"2026-01-01T00:00:00Z","lastRefresh":"2026-01-05T12:00:00Z","last_refreshed_at":"2026-01-03T00:00:00Z","lastRefreshedAt":1767312000}`, "2026-01-05T12:00:00Z"},
+		{"valid_alias_wins_over_invalid_canonical", `{"name":"a.json","last_refresh":"SYNTHETIC-SECRET","lastRefresh":"2026-01-06T00:00:00Z"}`, "2026-01-06T00:00:00Z"},
+		{"rejects_zero_epoch_and_go_zero_time", `{"name":"a.json","last_refresh":"0001-01-01T00:00:00Z","lastRefresh":"1970-01-01T00:00:00Z","last_refreshed_at":0,"lastRefreshedAt":-10}`, ""},
+		{"rejects_subsecond_epoch_and_overflow", `{"name":"a.json","last_refresh":0.5,"lastRefresh":9999999999999999}`, ""},
+		{"rejects_non_timestamp_and_secret", `{"name":"a.json","last_refresh":"https://provider.test/?token=SECRET","lastRefresh":{"seconds":1},"last_refreshed_at":true}`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var file AuthFile
+			if err := json.Unmarshal([]byte(tc.raw), &file); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if got := file.SafeLastRefresh(); got != tc.want {
+				t.Fatalf("SafeLastRefresh() = %q, want %q", got, tc.want)
+			}
+			if cloned := file.Clone().SafeLastRefresh(); cloned != tc.want {
+				t.Fatalf("Clone().SafeLastRefresh() = %q, want %q", cloned, tc.want)
+			}
+		})
+	}
 }
 
 func TestClientAuthFileMutationsUseFixedEndpoints(t *testing.T) {

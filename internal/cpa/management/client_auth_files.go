@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -367,12 +369,13 @@ type AuthFile struct {
 	Priority      int                       `json:"priority"`
 	// Weight is absent when the credential states none, which CPA runs as 1; an
 	// explicit 0 instead excludes it from weighted routing, so the two differ.
-	Weight      *int64          `json:"weight"`
-	Note        string          `json:"note"`
-	CreatedAt   json.RawMessage `json:"created_at"`
-	UpdatedAt   json.RawMessage `json:"updated_at"`
-	ModTime     json.RawMessage `json:"modtime,omitempty"`
-	LastRefresh json.RawMessage `json:"last_refresh"`
+	Weight             *int64          `json:"weight"`
+	Note               string          `json:"note"`
+	CreatedAt          json.RawMessage `json:"created_at"`
+	UpdatedAt          json.RawMessage `json:"updated_at"`
+	ModTime            json.RawMessage `json:"modtime,omitempty"`
+	LastRefresh        json.RawMessage `json:"last_refresh"`
+	lastRefreshAliases []json.RawMessage
 }
 
 // Clone returns an isolated deep copy of f without JSON round-tripping,
@@ -409,6 +412,12 @@ func (f AuthFile) Clone() AuthFile {
 	out.UpdatedAt = slices.Clone(f.UpdatedAt)
 	out.ModTime = slices.Clone(f.ModTime)
 	out.LastRefresh = slices.Clone(f.LastRefresh)
+	if len(f.lastRefreshAliases) > 0 {
+		out.lastRefreshAliases = make([]json.RawMessage, len(f.lastRefreshAliases))
+		for i, raw := range f.lastRefreshAliases {
+			out.lastRefreshAliases[i] = slices.Clone(raw)
+		}
+	}
 	out.RecentRequests = slices.Clone(f.RecentRequests)
 	out.Models = slices.Clone(f.Models)
 	if f.Quota != nil {
@@ -475,15 +484,27 @@ func (f *AuthFile) UnmarshalJSON(data []byte) error {
 	type authFileAlias AuthFile
 	var decoded struct {
 		authFileAlias
-		RawOrganizationType json.RawMessage `json:"organization_type"`
-		RawRateLimitTier    json.RawMessage `json:"rate_limit_tier"`
-		RawUnavailable      *bool           `json:"unavailable"`
-		RawNextRetryAfter   json.RawMessage `json:"next_retry_after"`
+		RawOrganizationType   json.RawMessage `json:"organization_type"`
+		RawRateLimitTier      json.RawMessage `json:"rate_limit_tier"`
+		RawUnavailable        *bool           `json:"unavailable"`
+		RawNextRetryAfter     json.RawMessage `json:"next_retry_after"`
+		RawLastRefreshCamel   json.RawMessage `json:"lastRefresh"`
+		RawLastRefreshedAt    json.RawMessage `json:"last_refreshed_at"`
+		RawLastRefreshedCamel json.RawMessage `json:"lastRefreshedAt"`
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
 	result := AuthFile(decoded.authFileAlias)
+	for _, candidate := range []json.RawMessage{
+		decoded.RawLastRefreshCamel,
+		decoded.RawLastRefreshedAt,
+		decoded.RawLastRefreshedCamel,
+	} {
+		if len(bytes.TrimSpace(candidate)) > 0 {
+			result.lastRefreshAliases = append(result.lastRefreshAliases, candidate)
+		}
+	}
 	// An invalid optional plan hint must not invalidate the credential list.
 	if len(decoded.RawOrganizationType) > 0 {
 		_ = json.Unmarshal(decoded.RawOrganizationType, &result.OrganizationType)
@@ -691,6 +712,154 @@ func (f AuthFile) idTokenInstant(keys ...string) (int64, bool) {
 		}
 	}
 	return 0, false
+}
+
+const (
+	unixSecondsThreshold = 100000000000
+	maxAuthFileUnixMilli = 253402300799999 // 9999-12-31T23:59:59.999Z
+)
+
+// SafeLastRefresh returns the newest valid last-refresh timestamp reported by
+// CPA across `last_refresh` and its disk-fallback aliases (`lastRefresh`,
+// `last_refreshed_at`, `lastRefreshedAt`) formatted as UTC RFC 3339, or ""
+// when absent or invalid.
+func (f AuthFile) SafeLastRefresh() string {
+	var newest time.Time
+	found := false
+	consider := func(raw json.RawMessage) {
+		instant, ok := parseAuthFileInstant(raw)
+		if !ok {
+			return
+		}
+		if !found || instant.After(newest) {
+			newest = instant
+			found = true
+		}
+	}
+	consider(f.LastRefresh)
+	for _, alias := range f.lastRefreshAliases {
+		consider(alias)
+	}
+	if !found {
+		return ""
+	}
+	return newest.UTC().Format(time.RFC3339)
+}
+
+func parseAuthFileInstant(raw json.RawMessage) (time.Time, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return time.Time{}, false
+	}
+	var text string
+	if err := json.Unmarshal(trimmed, &text); err == nil {
+		return parseAuthFileInstantString(text)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return time.Time{}, false
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return time.Time{}, false
+	}
+	num, ok := value.(json.Number)
+	if !ok {
+		return time.Time{}, false
+	}
+	return parseAuthFileInstantNumber(num)
+}
+
+func parseAuthFileInstantNumber(num json.Number) (time.Time, bool) {
+	if asInt, err := num.Int64(); err == nil {
+		return parseAuthFileUnixInt(asInt)
+	}
+	if asFloat, err := num.Float64(); err == nil {
+		return parseAuthFileUnixFloat(asFloat)
+	}
+	return time.Time{}, false
+}
+
+func parseAuthFileInstantString(raw string) (time.Time, bool) {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return time.Time{}, false
+	}
+	if parsed, err := strconv.ParseInt(text, 10, 64); err == nil {
+		return parseAuthFileUnixInt(parsed)
+	}
+	if isPlainDecimal(text) {
+		if parsed, err := strconv.ParseFloat(text, 64); err == nil {
+			return parseAuthFileUnixFloat(parsed)
+		}
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05"} {
+		if instant, err := time.Parse(layout, text); err == nil {
+			utc := instant.UTC()
+			if utc.Unix() > 0 && utc.Year() <= 9999 {
+				return utc, true
+			}
+			return time.Time{}, false
+		}
+	}
+	return time.Time{}, false
+}
+
+func isPlainDecimal(text string) bool {
+	dot := strings.IndexByte(text, '.')
+	if dot <= 0 || dot == len(text)-1 {
+		return false
+	}
+	for i := 0; i < len(text); i++ {
+		if i == dot {
+			continue
+		}
+		if text[i] < '0' || text[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func parseAuthFileUnixInt(parsed int64) (time.Time, bool) {
+	if parsed <= 0 {
+		return time.Time{}, false
+	}
+	if parsed < unixSecondsThreshold {
+		utc := time.Unix(parsed, 0).UTC()
+		if utc.Unix() > 0 && utc.Year() <= 9999 {
+			return utc, true
+		}
+		return time.Time{}, false
+	}
+	if parsed > maxAuthFileUnixMilli {
+		return time.Time{}, false
+	}
+	utc := time.UnixMilli(parsed).UTC()
+	if utc.Unix() > 0 && utc.Year() <= 9999 {
+		return utc, true
+	}
+	return time.Time{}, false
+}
+
+func parseAuthFileUnixFloat(parsed float64) (time.Time, bool) {
+	if math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed <= 0 {
+		return time.Time{}, false
+	}
+	ms := parsed
+	if parsed < unixSecondsThreshold {
+		ms = parsed * 1000
+	}
+	if ms > maxAuthFileUnixMilli {
+		return time.Time{}, false
+	}
+	utc := time.UnixMilli(int64(ms)).UTC()
+	if utc.Unix() > 0 && utc.Year() <= 9999 {
+		return utc, true
+	}
+	return time.Time{}, false
 }
 
 func idTokenInstantToMS(value any) (int64, bool) {

@@ -106,6 +106,7 @@ export function CredentialRecoveryPanel({ file, canEdit, onRecover, onChanged }:
         <span className={`text-muted-foreground ${styles['status-detail']}`}>{t(renewalDetail(file))}</span>
       </div>
       <dl className={styles['status-facts']}>
+        <div><dt>{t('recovery.last_refreshed')}</dt><dd className="tabular-nums">{timestamp(file.last_refresh)}</dd></div>
         <div><dt>{t('recovery.access_expires')}</dt><dd className="tabular-nums">{timestamp(file.access_token_expires_at)}</dd></div>
         <div><dt>{t('recovery.next_refresh')}</dt><dd className="tabular-nums">{timestamp(file.next_refresh_after)}</dd></div>
         {file.refresh_error && <div>

@@ -715,6 +715,7 @@ describe('sandbox verify cooldown behavior', () => {
         status: 'error',
         disabled: false,
         unavailable: true,
+        last_refresh: '2026-10-01T00:00:00Z',
       },
       {
         name: 'codex-err.json',
@@ -845,6 +846,31 @@ describe('sandbox verify cooldown behavior', () => {
     );
     assert.equal(res?.status, 200);
   }
+
+  // Inference verification alone must not fabricate or overwrite last_refresh; explicit refresh sets it.
+  const verifiedAuthRes = await interceptDemoRequest('/management/auth-files', { method: 'GET' }, fetchBaseline);
+  assert.equal(verifiedAuthRes?.status, 200);
+  const verifiedAuthPayload = (await verifiedAuthRes!.json()) as {
+    files: Array<{ name: string; last_refresh?: string; inference_verified?: boolean }>;
+  };
+  const verifiedQuotaFile = verifiedAuthPayload.files.find((f) => f.name === 'codex-quota.json');
+  const verifiedForceFile = verifiedAuthPayload.files.find((f) => f.name === 'codex-force.json');
+  assert.equal(verifiedQuotaFile?.inference_verified, true);
+  assert.equal(verifiedQuotaFile?.last_refresh, undefined);
+  assert.equal(verifiedForceFile?.last_refresh, '2026-10-01T00:00:00Z');
+
+  const refreshRes = await interceptDemoRequest(
+    '/management/auth-files/refresh',
+    { method: 'POST', body: JSON.stringify({ name: 'codex-quota.json' }) },
+    fetchBaseline,
+  );
+  assert.equal(refreshRes?.status, 200);
+  const refreshedAuthRes = await interceptDemoRequest('/management/auth-files', { method: 'GET' }, fetchBaseline);
+  const refreshedAuthPayload = (await refreshedAuthRes!.json()) as {
+    files: Array<{ name: string; last_refresh?: string }>;
+  };
+  const refreshedQuotaFile = refreshedAuthPayload.files.find((f) => f.name === 'codex-quota.json');
+  assert.match(refreshedQuotaFile?.last_refresh ?? '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
 
   const quotaRes = await interceptDemoRequest('/management/quota', { method: 'GET' }, fetchBaseline);
   assert.equal(quotaRes?.status, 200);

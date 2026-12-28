@@ -66,6 +66,7 @@ const INSTANT_TEXT_NAMED = new Set([
   'last_run_at',
   'access_token_expires_at',
   'next_refresh_after',
+  'last_refresh',
 ]);
 
 /**
@@ -209,7 +210,7 @@ export function rebase(value, deltaMs) {
         moved[name] = shiftDayKey(item, deltaMs);
       } else if (INSTANT_BY_NAME.test(name) || INSTANT_NAMED.has(name)) {
         moved[name] = shiftNumber(item, deltaMs);
-      } else if (INSTANT_TEXT_NAMED.has(name)) {
+      } else if (INSTANT_TEXT_NAMED.has(name) && typeof item === 'string') {
         moved[name] = shiftText(item, deltaMs);
       } else if (PROSE_NAMED.has(name)) {
         moved[name] = Array.isArray(item)
