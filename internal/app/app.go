@@ -68,11 +68,28 @@ type App struct {
 	// upstream is the in-process CPA fixture. It is non-nil only in demo mode, and
 	// it is the reason a demo deployment can boot with no gateway at all.
 	upstream *demo.Upstream
+	// nativeUpdaterStateDir is non-empty on non-demo native deployments so startup
+	// can confirm supervisor-managed binary swaps and clean up stale backups.
+	nativeUpdaterStateDir string
+}
+
+// RuntimeOptions supplies process-level invocation details from cmd/oh-my-cpa for
+// native self-updates without changing the New(ctx, cfg, logger) signature used by tests.
+type RuntimeOptions struct {
+	DotEnvPath      string
+	DotEnvKeys      []string
+	WorkDir         string
+	Args            []string
+	RequestShutdown func(exitCode int)
 }
 
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, error) {
+	return NewWithRuntime(ctx, cfg, logger, RuntimeOptions{})
+}
+
+func NewWithRuntime(ctx context.Context, cfg config.Config, logger *slog.Logger, rt RuntimeOptions) (*App, error) {
 	if cfg.IsDemoMode {
-		return newResolvedApp(ctx, cfg, logger)
+		return newResolvedApp(ctx, cfg, logger, rt)
 	}
 	if cfg.MasterKey == "" {
 		return nil, errors.New("OMCPA_MASTER_KEY is required")
@@ -97,7 +114,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		lock.Close()
 		return nil, fmt.Errorf("apply pending database restore: %w", err)
 	}
-	application, err := newResolvedApp(ctx, cfg, logger)
+	application, err := newResolvedApp(ctx, cfg, logger, rt)
 	if err != nil {
 		lock.Close()
 		return nil, err
@@ -106,7 +123,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	return application, nil
 }
 
-func newResolvedApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, error) {
+func newResolvedApp(ctx context.Context, cfg config.Config, logger *slog.Logger, rt RuntimeOptions) (*App, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -126,7 +143,7 @@ func newResolvedApp(ctx context.Context, cfg config.Config, logger *slog.Logger)
 			ManagementKey: upstream.ManagementKey(),
 		}
 		logger.Info("demo mode enabled", "upstream", upstream.BaseURL(), "data_dir", cfg.DataDir)
-		app, err := newApp(ctx, cfg, logger)
+		app, err := newApp(ctx, cfg, logger, rt)
 		if err != nil {
 			_ = upstream.Close()
 			return nil, err
@@ -134,13 +151,13 @@ func newResolvedApp(ctx context.Context, cfg config.Config, logger *slog.Logger)
 		app.upstream = upstream
 		return app, nil
 	}
-	return newApp(ctx, cfg, logger)
+	return newApp(ctx, cfg, logger, rt)
 }
 
 // newApp builds the application for an already-resolved configuration. Demo mode
 // and the self-hosted path share it entirely; the only difference between them is
 // where the configuration came from.
-func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, error) {
+func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger, rt RuntimeOptions) (*App, error) {
 	dataDir := effectiveDataDir(cfg)
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", wrapDataDirError(dataDir, err))
@@ -347,12 +364,87 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 		}
 		handler.SetRelease(releaseService)
 
-		// The console holds no Docker access of its own. Updates go through the sidecar,
-		// and a native install, which has no containers to replace, is told apart from a
-		// containerised one that simply has no sidecar yet.
+		// Containerized consoles stay socket-free and delegate to the Docker sidecar.
+		// Native deployments (and `pnpm dev` development runs) use the in-process
+		// updater (or an explicit OMCPA_UPDATER_URL): OMC dev/branch builds refuse
+		// self-replacement while CPA updates remain available for both local native
+		// CPA binaries and local Docker CPA containers on non-containerised hosts.
+		// Any deployment may additionally route CPA updates to a dedicated Docker or
+		// native updater via OMCPA_CPA_UPDATER_URL.
+		isContainerised := updater.IsContainerised()
+		isDevExec := updater.IsDevExecutable()
+		_, buildSemverErr := release.ParseVersion(config.BuildVersion)
+		isDevOMCBuild := isDevExec || buildSemverErr != nil
+		nativeStateDir := ""
 		if cfg.Updater.Enabled {
-			_, dockerErr := os.Stat("/.dockerenv")
-			handler.SetUpdater(updater.NewClient(cfg.Updater.URL, cfg.MasterKey), release.NewManifestClientWithTransport(outboundTransport, ""), dockerErr == nil)
+			var primary updater.Manager
+			if (isContainerised && !isDevExec) || cfg.Updater.URLExplicit {
+				if cfg.Updater.Token != "" {
+					primary = updater.NewClientWithToken(cfg.Updater.URL, cfg.Updater.Token)
+				} else {
+					primary = updater.NewClient(cfg.Updater.URL, cfg.MasterKey)
+				}
+			} else {
+				nativeStateDir = filepath.Join(dataDir, "updater")
+				timing := updater.DefaultTiming()
+				if cfg.Updater.HealthTimeout > 0 {
+					timing.HealthTimeout = cfg.Updater.HealthTimeout
+					timing.WaitThroughUnhealthy = true
+				}
+				var cpaArgs []string
+				if cfg.Updater.CPAArgs != "" {
+					cpaArgs = updater.SplitArgString(cfg.Updater.CPAArgs)
+				}
+				primary = updater.NewNativeService(updater.NativeOptions{
+					Logger:              logger,
+					Timing:              timing,
+					StateDir:            nativeStateDir,
+					OMCRepository:       cfg.Release.OMCRepository,
+					CPARepository:       cfg.Release.CPARepository,
+					ManageOMC:           true,
+					InProcessOMC:        true,
+					OMCDevBuild:         isDevOMCBuild,
+					OMCRunningVersion:   config.BuildVersion,
+					OMCWorkDir:          rt.WorkDir,
+					OMCArgs:             rt.Args,
+					OMCDotEnvPath:       rt.DotEnvPath,
+					OMCDotEnvKeys:       rt.DotEnvKeys,
+					OMCHealthURL:        updater.LoopbackHealthURL(cfg.ListenAddr, cfg.BasePath),
+					OMCRestartMode:      cfg.Updater.OMCRestartMode,
+					OMCServiceName:      cfg.Updater.OMCServiceName,
+					OMCRestartCommand:   cfg.Updater.OMCRestartCommand,
+					OMCShutdown:         rt.RequestShutdown,
+					ManageCPA:           cfg.Updater.CPAURL == "",
+					AllowLocalDockerCPA: (!isContainerised || isDevExec) && cfg.Updater.CPAURL == "",
+					CPAContainerName:    cfg.Updater.CPAContainer,
+					CPABaseURL:          cfg.CPA.BaseURL,
+					CPAManagementKey:    cfg.CPA.ManagementKey,
+					CPATLSSkipVerify:    cfg.TLSSkipVerify,
+					CPABinaryPath:       cfg.Updater.CPABinaryPath,
+					CPAWorkDir:          cfg.Updater.CPAWorkDir,
+					CPAArgs:             cpaArgs,
+					CPAReleaseVariant:   cfg.Updater.CPAReleaseVariant,
+					CPARestartMode:      cfg.Updater.CPARestartMode,
+					CPAServiceName:      cfg.Updater.CPAServiceName,
+					CPARestartCommand:   cfg.Updater.CPARestartCommand,
+					ObservedCPAVersion:  handler.ObservedCPAVersion,
+					HTTPTransport:       outboundTransport,
+					UpdaterVersion:      cfg.Version,
+				})
+			}
+
+			var manager api.UpdateManager = primary
+			if cfg.Updater.CPAURL != "" {
+				var cpaManager updater.Manager
+				if cfg.Updater.CPAToken != "" {
+					cpaManager = updater.NewClientWithToken(cfg.Updater.CPAURL, cfg.Updater.CPAToken)
+				} else {
+					cpaManager = updater.NewClient(cfg.Updater.CPAURL, cfg.MasterKey)
+				}
+				manager = &updater.CompositeManager{Primary: primary, CPA: cpaManager}
+			}
+
+			handler.SetUpdater(manager, release.NewManifestClientWithTransport(outboundTransport, ""), isContainerised && !isDevExec)
 			// A console update ends the process that admitted it, so its outcome is
 			// collected here, by the process that replaced it.
 			handler.WatchInterruptedUpdate()
@@ -422,7 +514,10 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 				Tick:       release.SweepTick,
 				RunOnStart: false,
 				Interval:   func(ctx context.Context) time.Duration { return updatePolicy(ctx).ReleaseInterval() },
-				Run:        releaseService.CheckAll,
+				Run: func(sweepCtx context.Context) {
+					releaseService.CheckAll(sweepCtx)
+					handler.TryAutoUpdate(sweepCtx)
+				},
 			})
 			// Plugin store updates use CPA's cached read at startup when enabled, and run independently of release checks.
 			refreshScheduler.AddPeriodic(refresh.PeriodicConfig{
@@ -447,13 +542,14 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, 
 		pipeline:         pipeline,
 		usageMaintenance: usageMaintenance,
 
-		pricing:          pricingService,
-		exchangeRates:    exchangeRateService,
-		ranking:          rankingService,
-		release:          releaseService,
-		refreshScheduler: refreshScheduler,
-		maintenance:      maintenanceService,
-		databaseBackups:  databaseBackups,
+		pricing:               pricingService,
+		exchangeRates:         exchangeRateService,
+		ranking:               rankingService,
+		release:               releaseService,
+		refreshScheduler:      refreshScheduler,
+		maintenance:           maintenanceService,
+		databaseBackups:       databaseBackups,
+		nativeUpdaterStateDir: filepath.Join(dataDir, "updater"),
 	}, nil
 }
 
@@ -693,6 +789,14 @@ func (a *App) Run(ctx context.Context) error {
 	listener, err := net.Listen("tcp", a.cfg.ListenAddr)
 	if err != nil {
 		return wrapListenError(a.cfg.ListenAddr, err)
+	}
+	if !a.cfg.IsDemoMode && !updater.IsContainerised() && !updater.IsDevExecutable() && a.nativeUpdaterStateDir != "" {
+		// Listener is bound and ready: confirm any supervisor-managed native self-update
+		// and prune stale previous-version backup binaries in the background.
+		updater.CompletePendingNativeVerify(a.nativeUpdaterStateDir, config.BuildVersion)
+		if exePath, exeErr := os.Executable(); exeErr == nil {
+			go updater.CleanupNativeArtifacts(a.nativeUpdaterStateDir, exePath)
+		}
 	}
 	a.logger.Info("HTTP server listening", "addr", listener.Addr().String(), "base_path", a.cfg.BasePath)
 	serverErrors := make(chan error, 1)

@@ -1,7 +1,10 @@
 package updater
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -14,6 +17,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -626,6 +631,131 @@ func TestVerifyManifest(t *testing.T) {
 	unpinned, unpinnedSignature := keys.manifest("v1.1.0", OMC_REPOSITORY, "latest")
 	if _, err := VerifyManifest(keys.publicKey, unpinned, unpinnedSignature); err == nil {
 		t.Errorf("a manifest must name a digest, even when it is signed")
+	}
+
+	withNative := []byte(`{"schema":1,"version":"v1.1.0","image":{"repository":"` + OMC_REPOSITORY + `","digest":"` + TEST_DIGEST + `"},"native":{"windows/amd64":{"asset":"oh-my-cpa_1.1.0_windows_amd64.zip","sha256":"` + TEST_DIGEST + `","size":1234,"binary":"oh-my-cpa.exe"}}}`)
+	withNativeSig := base64.StdEncoding.EncodeToString(ed25519.Sign(keys.privateKey, withNative))
+	verifiedNative, err := VerifyManifest(keys.publicKey, withNative, withNativeSig)
+	if err != nil {
+		t.Fatalf("signed manifest with native assets must verify: %v", err)
+	}
+	winAsset, ok := verifiedNative.NativeTarget("windows", "amd64")
+	if !ok || winAsset.Asset != "oh-my-cpa_1.1.0_windows_amd64.zip" || winAsset.Binary != "oh-my-cpa.exe" || winAsset.Size != 1234 {
+		t.Fatalf("unexpected native target: %+v %v", winAsset, ok)
+	}
+
+	badNative := []byte(`{"schema":1,"version":"v1.1.0","image":{"repository":"` + OMC_REPOSITORY + `","digest":"` + TEST_DIGEST + `"},"native":{"windows/amd64":{"asset":"../evil.zip","sha256":"` + TEST_DIGEST + `","size":1234,"binary":"oh-my-cpa.exe"}}}`)
+	badNativeSig := base64.StdEncoding.EncodeToString(ed25519.Sign(keys.privateKey, badNative))
+	if _, err := VerifyManifest(keys.publicKey, badNative, badNativeSig); err == nil {
+		t.Errorf("manifest with traversal native filename must be refused")
+	}
+}
+
+func TestUpdaterProbeOutputsCompiledVersion(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"probe"}, "v1.2.3", &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("probe exit code = %d stderr=%q", code, stderr.String())
+	}
+	var info ProbeInfo
+	if err := json.Unmarshal(stdout.Bytes(), &info); err != nil {
+		t.Fatalf("decode probe info: %v (%q)", err, stdout.String())
+	}
+	if info.Version != "v1.2.3" || info.GOOS == "" || info.GOARCH == "" {
+		t.Fatalf("unexpected probe info: %+v", info)
+	}
+}
+
+func TestExtractBinaryFromArchivesAndRejectUnsafeEntries(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	// Valid zip containing binary + .env.example (must only extract the binary).
+	zipPath := filepath.Join(dir, "pkg.zip")
+	zipFile, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(zipFile)
+	w, err := zw.Create("oh-my-cpa.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte("MZ-binary-payload"))
+	w2, err := zw.Create(".env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w2.Write([]byte("IGNORED=1"))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_ = zipFile.Close()
+
+	zipOut := filepath.Join(dir, "out", "oh-my-cpa.exe")
+	if err := ExtractBinaryFromArchive(zipPath, "oh-my-cpa.exe", zipOut); err != nil {
+		t.Fatalf("extract zip: %v", err)
+	}
+	got, err := os.ReadFile(zipOut)
+	if err != nil || string(got) != "MZ-binary-payload" {
+		t.Fatalf("zip extracted = %q %v", got, err)
+	}
+
+	// Valid tar.gz
+	tgzPath := filepath.Join(dir, "pkg.tar.gz")
+	tgzFile, err := os.Create(tgzPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := gzip.NewWriter(tgzFile)
+	tw := tar.NewWriter(gw)
+	payload := []byte("#!/bin/sh\necho ok\n")
+	if err := tw.WriteHeader(&tar.Header{Name: "cli-proxy-api", Mode: 0o755, Size: int64(len(payload)), Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = tw.Write(payload)
+	_ = tw.Close()
+	_ = gw.Close()
+	_ = tgzFile.Close()
+
+	tgzOut := filepath.Join(dir, "out", "cli-proxy-api")
+	if err := ExtractBinaryFromArchive(tgzPath, "cli-proxy-api", tgzOut); err != nil {
+		t.Fatalf("extract tar.gz: %v", err)
+	}
+	gotTar, err := os.ReadFile(tgzOut)
+	if err != nil || string(gotTar) != string(payload) {
+		t.Fatalf("tar extracted = %q %v", gotTar, err)
+	}
+
+	// Symlink binary entry in tar.gz must be rejected.
+	badTgz := filepath.Join(dir, "symlink.tar.gz")
+	badFile, err := os.Create(badTgz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bgw := gzip.NewWriter(badFile)
+	btw := tar.NewWriter(bgw)
+	_ = btw.WriteHeader(&tar.Header{Name: "oh-my-cpa", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"})
+	_ = btw.Close()
+	_ = bgw.Close()
+	_ = badFile.Close()
+	if err := ExtractBinaryFromArchive(badTgz, "oh-my-cpa", filepath.Join(dir, "out", "bad")); err == nil {
+		t.Fatal("symlink binary must be rejected")
+	}
+
+	// Traversal entry in zip must be rejected.
+	evilZip := filepath.Join(dir, "evil.zip")
+	evilFile, err := os.Create(evilZip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ezw := zip.NewWriter(evilFile)
+	ew, _ := ezw.Create("../oh-my-cpa.exe")
+	_, _ = ew.Write([]byte("bad"))
+	_ = ezw.Close()
+	_ = evilFile.Close()
+	if err := ExtractBinaryFromArchive(evilZip, "oh-my-cpa.exe", filepath.Join(dir, "out", "evil.exe")); err == nil {
+		t.Fatal("traversal zip entry must be rejected")
 	}
 }
 

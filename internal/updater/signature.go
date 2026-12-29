@@ -23,6 +23,11 @@ import (
 //go:embed release_public_key.txt
 var releasePublicKey string
 
+// ReleasePublicKey returns the compiled-in base64 Ed25519 release public key.
+func ReleasePublicKey() string {
+	return strings.TrimSpace(releasePublicKey)
+}
+
 // MANIFEST_SCHEMA is the manifest layout this build reads.
 const MANIFEST_SCHEMA = 1
 
@@ -34,11 +39,24 @@ const TOKEN_LABEL = "oh-my-cpa updater control v1"
 // another key.
 var ErrSignature = errors.New("the release manifest signature is not valid")
 
+// ErrManifestMissingNative is returned when a signed release manifest does not cover
+// the host platform's native archive (for example, a release published before native
+// manifest signing).
+var ErrManifestMissingNative = errors.New("the release manifest does not include a signed native package for this platform")
+
 var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-// Manifest names the image a release was published as. It is what the signature
-// covers: a release whose tag or assets were replaced still cannot point an install at
-// an image the maintainers did not build.
+// NativeAsset names one signed platform archive inside a release manifest.
+type NativeAsset struct {
+	Asset  string `json:"asset"`
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+	Binary string `json:"binary"`
+}
+
+// Manifest names the image and optional native archives a release was published as.
+// It is what the signature covers: a release whose tag or assets were replaced still
+// cannot point an install at artifacts the maintainers did not build.
 type Manifest struct {
 	Schema  int    `json:"schema"`
 	Version string `json:"version"`
@@ -46,6 +64,24 @@ type Manifest struct {
 		Repository string `json:"repository"`
 		Digest     string `json:"digest"`
 	} `json:"image"`
+	Native map[string]NativeAsset `json:"native,omitempty"`
+}
+
+// NativeTarget returns the signed native archive metadata for goos/goarch.
+func (m Manifest) NativeTarget(goos, goarch string) (NativeAsset, bool) {
+	if len(m.Native) == 0 {
+		return NativeAsset{}, false
+	}
+	asset, ok := m.Native[strings.TrimSpace(goos)+"/"+strings.TrimSpace(goarch)]
+	return asset, ok
+}
+
+func isSafeManifestFilename(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || trimmed == "." || trimmed == ".." {
+		return false
+	}
+	return !strings.ContainsAny(trimmed, `/\`)
 }
 
 // VerifyManifest checks the signature over the exact manifest bytes and then decodes
@@ -68,6 +104,14 @@ func VerifyManifest(publicKey string, manifest []byte, signature string) (Manife
 	}
 	if !digestPattern.MatchString(parsed.Image.Digest) || strings.TrimSpace(parsed.Image.Repository) == "" {
 		return Manifest{}, errors.New("the release manifest does not name an image digest")
+	}
+	for target, asset := range parsed.Native {
+		if !isSafeManifestFilename(asset.Asset) || !isSafeManifestFilename(asset.Binary) {
+			return Manifest{}, fmt.Errorf("release manifest native target %q has an invalid filename", target)
+		}
+		if !digestPattern.MatchString(asset.SHA256) || asset.Size <= 0 {
+			return Manifest{}, fmt.Errorf("release manifest native target %q has an invalid digest or size", target)
+		}
 	}
 	return parsed, nil
 }

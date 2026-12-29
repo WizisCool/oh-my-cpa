@@ -62,14 +62,25 @@ and links to the source while the notes themselves are unavailable.
 
 ## Console updates
 
-On a container deployment with an updater, the System Information page offers
-**Update now** beside a product that has a newer release. [Upgrading](../install/upgrade.md)
-is the operator's guide, including the one command that adds an updater to a deployment
-that predates it.
+On both container deployments with an updater and native executable deployments (Windows,
+Linux, macOS and FreeBSD), the System Information page offers **Update now** beside a
+product that has a newer release. Under **OMC Settings → Updates & auto-refresh**,
+operators can also enable opt-in **Auto-update Oh My CPA** and **Auto-update CLIProxyAPI**
+so scheduled version checks automatically apply newer releases (respecting version
+dismissals, applying at most one product per sweep with CPA before OMC, and refusing to
+retry a version that already failed or rolled back). [Upgrading](../install/upgrade.md)
+is the operator's guide, including single-command setup for Docker and hybrid/remote
+topologies.
 
-The updater is the Oh My CPA image run as `oh-my-cpa updater serve`. It listens on
-`:8090` inside the Docker network and publishes no port. Its settings are read from its
-own environment, and an installation needs none of them.
+The updater is the Oh My CPA binary run as `oh-my-cpa updater serve` (`--mode auto|docker|native`).
+In Docker mode it listens on `:8090` inside the Docker network and publishes no port;
+in standalone native mode it defaults to loopback `127.0.0.1:8090`. Native OMC installs
+(and local `pnpm dev` runs) run the native updater in-process with zero extra setup,
+automatically discovering either a local native CLIProxyAPI process or a local Docker
+CLIProxyAPI container on the configured address (development and branch builds keep OMC
+self-updates disabled while allowing CPA updates). Any deployment can also route
+CLIProxyAPI updates independently through `OMCPA_CPA_UPDATER_URL` (with an optional
+`OMCPA_CPA_UPDATER_TOKEN` so `OMCPA_MASTER_KEY` never leaves the OMC host).
 Its settings are listed under [Updater](../reference/environment.md#updater).
 
 Security boundary:

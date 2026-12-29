@@ -12516,14 +12516,14 @@
             "CookieAuth": []
           }
         ],
-        "description": "Return updater sidecar availability, updatable product states, and active or recent update job progress.",
+        "description": "Return updater availability across container, native, hybrid, and remote deployments, per-product eligibility, and active or recent update job progress.",
         "produces": [
           "application/json"
         ],
         "tags": [
           "System"
         ],
-        "summary": "Get container updater status",
+        "summary": "Get system updater status",
         "responses": {
           "200": {
             "description": "OK",
@@ -12547,7 +12547,7 @@
             "CookieAuth": []
           }
         ],
-        "description": "Request the updater sidecar to pull and replace the OMC or CPA container using signed manifests where required.",
+        "description": "Request the configured container or native updater to download, verify, and replace Oh My CPA or CLIProxyAPI with automatic rollback on startup failure.",
         "consumes": [
           "application/json"
         ],
@@ -12557,7 +12557,7 @@
         "tags": [
           "System"
         ],
-        "summary": "Apply a container update",
+        "summary": "Apply an OMC or CPA update",
         "parameters": [
           {
             "description": "Product to update",
@@ -21835,7 +21835,11 @@
           "type": "string"
         },
         "image": {
-          "description": "Image is the configured image reference, shown so a pinned deployment can see\nwhat it is pinned to.",
+          "description": "Image is the configured image reference (container) or executable filename (native).",
+          "type": "string"
+        },
+        "mode": {
+          "description": "Mode distinguishes container updates from native binary updates per product.",
           "type": "string"
         },
         "product": {

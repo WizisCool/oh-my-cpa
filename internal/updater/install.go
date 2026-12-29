@@ -2,9 +2,13 @@ package updater
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"strings"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/release"
 )
@@ -39,6 +43,13 @@ const (
 	// asks how its own update went only after it restarts, by which time the updater
 	// that ran the job has replaced itself and its memory is gone.
 	ENV_LAST_JOB = "OMCPA_UPDATER_LAST_JOB"
+	// ENV_CONTROL_TOKEN supplies an explicit bearer token for native or remote/CPA-only
+	// updater instances that do not inspect a local OMC container for OMCPA_MASTER_KEY.
+	ENV_CONTROL_TOKEN = "OMCPA_UPDATER_TOKEN"
+	// ENV_UPDATER_MODE selects "auto", "docker", or "native" for `oh-my-cpa updater serve`.
+	ENV_UPDATER_MODE = "OMCPA_UPDATER_MODE"
+	// ENV_CPA_ONLY restricts a Docker or native updater instance strictly to CLIProxyAPI.
+	ENV_CPA_ONLY = "OMCPA_UPDATER_CPA_ONLY"
 )
 
 // InstallOptions configures Install.
@@ -50,6 +61,11 @@ type InstallOptions struct {
 	SelfID       string
 	OMCContainer string
 	CPAContainer string
+	// CPAOnly deploys a standalone CPA-only Docker updater (for native OMC + Docker CPA
+	// or remote Docker CPA hosts) publishing on PublishAddr (e.g. 127.0.0.1:8090).
+	CPAOnly      bool
+	PublishAddr  string
+	ControlToken string
 	Out          io.Writer
 }
 
@@ -78,6 +94,10 @@ func Install(ctx context.Context, options InstallOptions) error {
 	}
 	if socketSource == "" {
 		return fmt.Errorf("the Docker socket is not mounted at %s", DEFAULT_SOCKET_PATH)
+	}
+
+	if options.CPAOnly {
+		return installCPAOnlySidecar(ctx, options, self, socketSource, say)
 	}
 
 	resolver := NewService(Options{Engine: engine, SelfID: options.SelfID, OMCContainer: options.OMCContainer})
@@ -201,5 +221,86 @@ func upgradeConsole(ctx context.Context, options InstallOptions, self, console C
 		return fmt.Errorf("update the console: %w", err)
 	}
 	say("Console image: updated to %s", selfImage.Version())
+	return nil
+}
+
+// installCPAOnlySidecar deploys a standalone Docker updater that manages only a
+// local CLIProxyAPI container (for native OMC + Docker CPA or remote Docker CPA hosts).
+func installCPAOnlySidecar(ctx context.Context, options InstallOptions, self Container, socketSource string, say func(string, ...any)) error {
+	engine := options.Engine
+	resolver := NewService(Options{Engine: engine, SelfID: options.SelfID, CPAContainer: options.CPAContainer})
+	cpaContainer, err := resolver.resolveCPA(ctx)
+	if err != nil {
+		return fmt.Errorf("locate CLIProxyAPI container (pass --cpa-container <name> if needed): %w", err)
+	}
+	say("CLIProxyAPI container: %s (%s)", cpaContainer.ContainerName(), cpaContainer.ImageReference())
+
+	token := strings.TrimSpace(options.ControlToken)
+	if token == "" {
+		buf := make([]byte, 32)
+		if _, err := rand.Read(buf); err != nil {
+			return fmt.Errorf("generate control token: %w", err)
+		}
+		token = hex.EncodeToString(buf)
+	}
+	publishAddr := strings.TrimSpace(options.PublishAddr)
+	if publishAddr == "" {
+		publishAddr = "127.0.0.1:8090"
+	}
+	hostIP, hostPort, err := net.SplitHostPort(publishAddr)
+	if err != nil || hostPort == "" {
+		return fmt.Errorf("invalid --publish address %q (expected host:port, e.g. 127.0.0.1:8090)", publishAddr)
+	}
+
+	sidecarName := SIDECAR_NAME + "-cpa"
+	if err := engine.RemoveContainer(ctx, sidecarName); err != nil {
+		return fmt.Errorf("remove the existing %s container: %w", sidecarName, err)
+	}
+	environment := []string{
+		ENV_CONTROL_TOKEN + "=" + token,
+		ENV_CPA_CONTAINER + "=" + cpaContainer.ContainerName(),
+		ENV_CPA_ONLY + "=true",
+	}
+	if timeout := envOr(ENV_HEALTH_TIMEOUT, ""); timeout != "" {
+		environment = append(environment, ENV_HEALTH_TIMEOUT+"="+timeout)
+	}
+	sidecarID, err := engine.CreateContainer(ctx, sidecarName, map[string]any{
+		"Image": self.ImageReference(),
+		"Cmd":   []string{ROLE_COMMAND, "serve", "--mode", "docker"},
+		"Env":   environment,
+		"User":  "0:0",
+		"ExposedPorts": map[string]any{
+			"8090/tcp": map[string]any{},
+		},
+		"Healthcheck": map[string]any{
+			"Test":     []string{"CMD", "/usr/local/bin/oh-my-cpa", ROLE_COMMAND, "healthcheck"},
+			"Interval": 10_000_000_000, "Timeout": 5_000_000_000, "StartPeriod": 5_000_000_000, "Retries": 3,
+		},
+		"HostConfig": map[string]any{
+			"Binds":          []string{socketSource + ":" + DEFAULT_SOCKET_PATH},
+			"RestartPolicy":  map[string]any{"Name": "unless-stopped"},
+			"ReadonlyRootfs": true,
+			"CapDrop":        []string{"ALL"},
+			"SecurityOpt":    []string{"no-new-privileges:true"},
+			"PortBindings": map[string]any{
+				"8090/tcp": []map[string]string{{"HostIp": hostIP, "HostPort": hostPort}},
+			},
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("create the %s container: %w", sidecarName, err)
+	}
+	if err := engine.StartContainer(ctx, sidecarID); err != nil {
+		return fmt.Errorf("start the %s container: %w", sidecarName, err)
+	}
+	if err := awaitStarted(ctx, engine, options.Timing, sidecarID); err != nil {
+		return fmt.Errorf("the %s container did not start: %w", sidecarName, err)
+	}
+	say("CPA updater container: %s (listening on %s)", sidecarName, publishAddr)
+	say("")
+	say("Configure Oh My CPA with:")
+	say("  OMCPA_CPA_UPDATER_URL=http://%s", publishAddr)
+	say("  OMCPA_CPA_UPDATER_TOKEN=%s", token)
+	say("To undo: docker rm -f %s", sidecarName)
 	return nil
 }

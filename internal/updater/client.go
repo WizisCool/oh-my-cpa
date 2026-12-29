@@ -47,9 +47,15 @@ type Client struct {
 // NewClient builds a client for the updater at baseURL, authenticated with the token
 // derived from the console's master key.
 func NewClient(baseURL, masterKey string) *Client {
+	return NewClientWithToken(baseURL, ControlToken(masterKey))
+}
+
+// NewClientWithToken builds a client authenticated with an explicit bearer token
+// (used for remote/host CPA updaters so OMCPA_MASTER_KEY never leaves the OMC host).
+func NewClientWithToken(baseURL, token string) *Client {
 	return &Client{
 		baseURL:    strings.TrimRight(strings.TrimSpace(baseURL), "/"),
-		token:      ControlToken(masterKey),
+		token:      strings.TrimSpace(token),
 		httpClient: &http.Client{},
 	}
 }

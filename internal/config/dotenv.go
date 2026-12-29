@@ -31,16 +31,26 @@ func DotEnvPath() string {
 // applied variables is returned so callers can log that the file was read.
 // Values are never logged by this package because they hold credentials.
 func LoadDotEnv(path string) (int, error) {
+	applied, _, err := LoadDotEnvTrackingKeys(path)
+	return applied, err
+}
+
+// LoadDotEnvTrackingKeys behaves like LoadDotEnv and also returns the names of the
+// environment keys populated from path (never their values), so a native self-restart
+// can let the new process re-read `.env` cleanly without discarding real environment
+// variables.
+func LoadDotEnvTrackingKeys(path string) (int, []string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return 0, nil
+			return 0, nil, nil
 		}
-		return 0, fmt.Errorf("open %s: %w", path, err)
+		return 0, nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer file.Close()
 
 	applied := 0
+	var appliedKeys []string
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 4096), 64*1024)
 	lineNumber := 0
@@ -48,7 +58,7 @@ func LoadDotEnv(path string) (int, error) {
 		lineNumber++
 		key, value, ok, err := parseDotEnvLine(scanner.Text())
 		if err != nil {
-			return applied, fmt.Errorf("%s line %d: %w", path, lineNumber, err)
+			return applied, appliedKeys, fmt.Errorf("%s line %d: %w", path, lineNumber, err)
 		}
 		if !ok {
 			continue
@@ -57,14 +67,15 @@ func LoadDotEnv(path string) (int, error) {
 			continue
 		}
 		if err := os.Setenv(key, value); err != nil {
-			return applied, fmt.Errorf("set %s: %w", key, err)
+			return applied, appliedKeys, fmt.Errorf("set %s: %w", key, err)
 		}
 		applied++
+		appliedKeys = append(appliedKeys, key)
 	}
 	if err := scanner.Err(); err != nil && !errors.Is(err, io.EOF) {
-		return applied, fmt.Errorf("read %s: %w", path, err)
+		return applied, appliedKeys, fmt.Errorf("read %s: %w", path, err)
 	}
-	return applied, nil
+	return applied, appliedKeys, nil
 }
 
 // parseDotEnvLine understands the subset of dotenv syntax that is useful for

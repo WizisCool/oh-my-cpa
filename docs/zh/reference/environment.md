@@ -97,26 +97,42 @@ OMC 会在启动时以及收到 CPA 配置或凭证变更信号（经防抖合�
 | `OMCPA_UPDATE_CHECK_ON_PAGE_LOAD` | `true` | 控制打开“系统信息”页时是否触发检查 |
 | `OMCPA_OMC_REPO` / `OMCPA_CPA_REPO` | `WizisCool/oh-my-cpa` / `router-for-me/CLIProxyAPI` | 版本检查查询的 GitHub `owner/name` |
 | `OMCPA_DEMO_MODE` | `false` | 启用内置演示数据集模式（见[演示模式](#演示模式)） |
-| `OMCPA_UPDATER_ENABLED` | `true` | 设为 `false` 时隐藏控制台更新器入口 |
-| `OMCPA_UPDATER_URL` | `http://oh-my-cpa-updater:8090` | 更新器控制接口地址 |
+| `OMCPA_UPDATER_ENABLED` | `true` | 设为 `false` 时关闭控制台容器与原生更新能力 |
+| `OMCPA_UPDATER_URL` | `http://oh-my-cpa-updater:8090` | 容器更新器地址，或在原生部署中显式指向独立更新服务 |
+| `OMCPA_UPDATER_TOKEN` | 由 `OMCPA_MASTER_KEY` 派生 | 可选独立控制令牌（用于 `OMCPA_UPDATER_URL` 或独立 `updater serve`） |
+| `OMCPA_CPA_UPDATER_URL` | 空 | 可选专用 CPA 更新服务地址（用于 Docker + 宿主机/远程原生 CPA 或原生 + Docker/远程 CPA） |
+| `OMCPA_CPA_UPDATER_TOKEN` | 由 `OMCPA_MASTER_KEY` 派生 | 可选专用 CPA 更新令牌，避免向远程主机分发 `OMCPA_MASTER_KEY` |
 | `OMCPA_GOOGLE_FONTS_URL` | `https://fonts.googleapis.com` | 字体库在线安装使用的样式 API 地址（可替换为兼容镜像）；本地上传字体无需外网 |
 
 
 
 ## 更新器
 
-由 `oh-my-cpa-updater` 容器从自身环境读取，安装时均无需设置；见[更新](../operate/updates.md)。
+由 `oh-my-cpa updater serve`（Docker 或原生模式）以及原生 OMC 进程按需读取，常规安装无需配置；见[更新](../operate/updates.md)。
 
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| `OMCPA_UPDATER_LISTEN_ADDR` | `:8090` | 监听地址 |
+| `OMCPA_UPDATER_MODE` | `auto` | `oh-my-cpa updater serve` 模式：`auto`、`docker` 或 `native` |
+| `OMCPA_UPDATER_LISTEN_ADDR` | `:8090`（容器）/ `127.0.0.1:8090`（原生） | 监听地址 |
 | `OMCPA_UPDATER_SOCKET` | `/var/run/docker.sock` | 挂载的 Docker Socket |
 | `OMCPA_UPDATER_OMC_CONTAINER` | 按镜像自动探测 | 当同宿主机存在多个 OMC 实例时显式指定目标容器 |
 | `OMCPA_UPDATER_CPA_CONTAINER` | 按 `OMCPA_CPA_BASE_URL` 解析 | 显式指定 CPA 容器名称 |
 | `OMCPA_UPDATER_SELF_CONTAINER` | 自动识别 | 更新器自身容器名或 ID |
 | `OMCPA_UPDATER_LINK_NETWORK` | 空 | `updater install` 建立的桥接网络 |
-| `OMCPA_UPDATER_HEALTH_TIMEOUT` | `5m` | 更新器等待新容器变为 healthy 的超时时长；显式设置后还会在镜像 `start-period` 过期后继续等待慢迁移完成 |
+| `OMCPA_UPDATER_HEALTH_TIMEOUT` | `5m`（原生 CPA 默认 `90s`） | 更新器等待新容器或原生进程变为健康的超时时长；显式设置后会覆盖容器（含忽略镜像 `start-period` 过期继续等待慢迁移）、原生 OMC 与原生 CPA 的健康等待上限 |
+| `OMCPA_UPDATER_OMC_BINARY` | 空 | 仅独立原生更新器（`updater serve --mode native`）：指定要托管的 `oh-my-cpa` 二进制路径（设置后才会启用独立模式下的 OMC 更新） |
+| `OMCPA_UPDATER_OMC_HEALTH_URL` | 按 `OMCPA_LISTEN_ADDR` 与 `OMCPA_BASE_PATH` 推导 | 仅独立原生更新器：重启 OMC 后、删除旧备份前用于校验的健康检查地址 |
 | `OMCPA_UPDATER_PUBLIC_KEY` | 内置公钥 | 分支构建覆盖签名的 Base64 Ed25519 公钥 |
+| `OMCPA_UPDATER_RESTART_MODE` | `auto` | 原生 OMC 重启策略：`auto`、`direct` 或 `supervisor` |
+| `OMCPA_UPDATER_SERVICE_NAME` | 自动识别 | 原生 OMC 托管服务名（`systemd`、`launchd`、Windows Service 或 FreeBSD `rc.d`） |
+| `OMCPA_UPDATER_RESTART_COMMAND` | 空 | 可选原生 OMC 替换后的自定义重启命令 |
+| `OMCPA_CPA_BINARY_PATH` | 按本机端口自动发现 | 显式指定原生 `cli-proxy-api` / `cli-proxy-api.exe` 路径 |
+| `OMCPA_CPA_WORK_DIR` | 自动识别 | 直接重启原生 CPA 时的工作目录 |
+| `OMCPA_CPA_ARGS` | 自动识别 | 直接重启原生 CPA 时的命令行参数 |
+| `OMCPA_CPA_RELEASE_VARIANT` | `auto` | Linux CPA 产物变体：`auto`（自动探测 ELF `PT_INTERP`）、`default` 或 `no-plugin` |
+| `OMCPA_CPA_RESTART_MODE` | `auto` | 原生 CPA 重启策略：`auto`、`direct` 或 `supervisor` |
+| `OMCPA_CPA_SERVICE_NAME` | 自动识别 | 托管原生 CPA 的系统服务名 |
+| `OMCPA_CPA_RESTART_COMMAND` | 空 | 可选原生 CPA 替换后的自定义重启命令 |
 
 ## MCP 桥接
 

@@ -6,8 +6,9 @@ import test from 'node:test';
 import { assertReleaseIdentity } from './release-identity.mjs';
 import { createReleasePlan, compareReleaseTags } from './release-plan.mjs';
 import {
-  MANIFEST_NAME, SIGNATURE_NAME, createManifest, derivePublicKey, generateSigningKey, signManifest, verifyManifest, writeSignedManifest,
+  MANIFEST_NAME, SIGNATURE_NAME, collectNativeAssets, createManifest, derivePublicKey, generateSigningKey, signManifest, verifyManifest, writeSignedManifest,
 } from './sign-release-manifest.mjs';
+import { RELEASE_TARGETS } from './native-release.mjs';
 
 const IDENTITY_REVISION = 'a'.repeat(40);
 const IDENTITY_INPUT = { tag: 'v0.1.3', revision: IDENTITY_REVISION, repository: 'owner/repo', head: IDENTITY_REVISION };
@@ -101,6 +102,44 @@ test('publication stops when the signing secret is absent or is not the trusted 
     const manifest = fs.readFileSync(path.join(directory, MANIFEST_NAME), 'utf8');
     const signature = fs.readFileSync(path.join(directory, SIGNATURE_NAME), 'utf8');
     assert.ok(verifyManifest(manifest, signature.trim(), publicKey));
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('native release archives are collected and signed into release-manifest.json and fail closed if any target is missing', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'omc-manifest-native-'));
+  try {
+    const { privateKey, publicKey } = generateSigningKey();
+    const version = MANIFEST_RELEASE.tag.slice(1);
+    const environment = {
+      RELEASE_TAG: MANIFEST_RELEASE.tag,
+      RELEASE_IMAGE: MANIFEST_RELEASE.image,
+      RELEASE_DIGEST: MANIFEST_RELEASE.digest,
+      RELEASE_SIGNING_KEY: privateKey,
+      RELEASE_REQUIRE_NATIVE: 'true',
+    };
+    assert.throws(() => writeSignedManifest(directory, environment, publicKey), /Missing native archive for signing/);
+
+    for (const { goos, goarch } of RELEASE_TARGETS) {
+      const asset = `oh-my-cpa_${version}_${goos}_${goarch}.${goos === 'windows' ? 'zip' : 'tar.gz'}`;
+      fs.writeFileSync(path.join(directory, asset), `payload-${goos}-${goarch}`);
+    }
+    const collected = collectNativeAssets(directory, MANIFEST_RELEASE.tag);
+    assert.equal(Object.keys(collected).length, RELEASE_TARGETS.length);
+    assert.equal(collected['windows/amd64'].binary, 'oh-my-cpa.exe');
+    assert.equal(collected['linux/amd64'].binary, 'oh-my-cpa');
+
+    writeSignedManifest(directory, environment, publicKey);
+    const manifest = fs.readFileSync(path.join(directory, MANIFEST_NAME), 'utf8');
+    const signature = fs.readFileSync(path.join(directory, SIGNATURE_NAME), 'utf8').trim();
+    assert.ok(verifyManifest(manifest, signature, publicKey));
+    const parsed = JSON.parse(manifest);
+    assert.equal(parsed.schema, 1);
+    assert.equal(parsed.version, MANIFEST_RELEASE.tag);
+    assert.equal(parsed.image.digest, MANIFEST_RELEASE.digest);
+    assert.equal(Object.keys(parsed.native).length, RELEASE_TARGETS.length);
+    assert.match(parsed.native['windows/amd64'].sha256, /^sha256:[0-9a-f]{64}$/);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

@@ -25,6 +25,9 @@ func TestUpdateCheckSettingsAreStrictOnWriteAndLenientOnRead(t *testing.T) {
 		`{"INTERVAL_MINUTES":0}`,
 		`{"interval_minutes":60,"PLUGIN_INTERVAL_MINUTES":120}`,
 		`{"interval_minutes":60,"refresh_on_reset":true}`,
+		`{"interval_minutes":60,"auto_update_omc":null}`,
+		`{"interval_minutes":60,"auto_update_omc":"true"}`,
+		`{"interval_minutes":60,"auto_update_cpa":1}`,
 		`{"interval_minutes":"60"}`,
 		`{"interval_minutes":null}`,
 		`{"interval_minutes":60} trailing`,
@@ -48,8 +51,21 @@ func TestUpdateCheckSettingsAreStrictOnWriteAndLenientOnRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if split.ReleaseInterval() != 0 || split.PluginInterval() != 2*time.Hour {
-		t.Fatalf("split intervals = (%v, %v), want (0, 2h)", split.ReleaseInterval(), split.PluginInterval())
+	if split.ReleaseInterval() != 0 || split.PluginInterval() != 2*time.Hour || split.AutoUpdateOMC || split.AutoUpdateCPA {
+		t.Fatalf("split intervals = %+v, want (0, 2h, false, false)", split)
+	}
+
+	// Opt-in automatic update flags parse strictly and default to false when omitted.
+	autoEnabled, err := ParseUpdateCheckSettings([]byte(`{"interval_minutes":30,"plugin_interval_minutes":60,"auto_update_omc":true,"auto_update_cpa":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !autoEnabled.AutoUpdateOMC || !autoEnabled.AutoUpdateCPA {
+		t.Fatalf("auto update flags = %+v, want both true", autoEnabled)
+	}
+	resolvedAuto := ResolveUpdateCheckSettings(`{"interval_minutes":30,"plugin_interval_minutes":60,"auto_update_omc":true,"auto_update_cpa":false}`, true)
+	if !resolvedAuto.AutoUpdateOMC || resolvedAuto.AutoUpdateCPA {
+		t.Fatalf("resolved auto flags = %+v", resolvedAuto)
 	}
 
 	// A fresh deployment, and one whose stored document this build cannot read, both run the

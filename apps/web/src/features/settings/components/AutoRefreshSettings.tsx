@@ -120,10 +120,54 @@ export const AutoRefreshSettings: React.FC = () => {
             disabled={!updatePref.loaded}
             options={releaseIntervals.map((minutes) => ({ value: minutes, label: formatMinutes(minutes) }))}
             onChange={(minutes) => {
-              void updatePref.set({ ...updateSettings, interval_minutes: minutes });
+              void updatePref.set({
+                ...updateSettings,
+                interval_minutes: minutes,
+                ...(minutes === 0 ? { auto_update_omc: false, auto_update_cpa: false } : {}),
+              });
             }}
             aria-label={t('omc.release_check_interval')}
             popupMatchSelectWidth={false}
+          />
+        )}
+      />
+      <SettingRow
+        label={t('omc.auto_update_omc')}
+        hint={t('omc.auto_update_omc_desc')}
+        control={(
+          <Switch
+            checked={updateSettings.auto_update_omc}
+            disabled={!updatePref.loaded}
+            onChange={(checked) => {
+              void updatePref.set({
+                ...updateSettings,
+                interval_minutes: checked && updateSettings.interval_minutes === 0
+                  ? DEFAULT_UPDATE_CHECK.interval_minutes
+                  : updateSettings.interval_minutes,
+                auto_update_omc: checked,
+              });
+            }}
+            aria-label={t('omc.auto_update_omc')}
+          />
+        )}
+      />
+      <SettingRow
+        label={t('omc.auto_update_cpa')}
+        hint={t('omc.auto_update_cpa_desc')}
+        control={(
+          <Switch
+            checked={updateSettings.auto_update_cpa}
+            disabled={!updatePref.loaded}
+            onChange={(checked) => {
+              void updatePref.set({
+                ...updateSettings,
+                interval_minutes: checked && updateSettings.interval_minutes === 0
+                  ? DEFAULT_UPDATE_CHECK.interval_minutes
+                  : updateSettings.interval_minutes,
+                auto_update_cpa: checked,
+              });
+            }}
+            aria-label={t('omc.auto_update_cpa')}
           />
         )}
       />

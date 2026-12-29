@@ -199,12 +199,46 @@ type Config struct {
 // sidecar and the Compose service answer to on a network shared with the console.
 const DefaultUpdaterURL = "http://oh-my-cpa-updater:8090"
 
-// UpdaterConfig locates the sidecar that applies updates the console asks for.
+// UpdaterConfig locates the sidecar(s) and native self-update overrides used to
+// apply console updates for OMC and CPA across Docker, native, hybrid, and remote
+// deployments.
 type UpdaterConfig struct {
 	// Enabled is false when the operator turned console updates off; the page then
-	// offers none and this process never contacts a sidecar.
+	// offers none and this process never contacts an updater or mutates binaries.
 	Enabled bool
 	URL     string
+	// URLExplicit is true when OMCPA_UPDATER_URL was explicitly set in the environment,
+	// allowing native deployments to delegate OMC updates to an external privileged daemon.
+	URLExplicit bool
+	// Token optionally overrides the bearer token derived from OMCPA_MASTER_KEY for URL.
+	Token string
+	// CPAURL optionally routes CLIProxyAPI updates to a dedicated Docker or native
+	// updater (for hybrid Docker/native or remote CPA topologies).
+	CPAURL string
+	// CPAToken optionally overrides the bearer token for CPAURL.
+	CPAToken string
+
+	HealthTimeout     time.Duration
+	OMCRestartMode    string
+	OMCServiceName    string
+	OMCRestartCommand string
+
+	CPABinaryPath     string
+	CPAContainer      string
+	CPAWorkDir        string
+	CPAArgs           string
+	CPAReleaseVariant string
+	CPARestartMode    string
+	CPAServiceName    string
+	CPARestartCommand string
+}
+
+func validateUpdaterHTTPURL(envName, address string) error {
+	parsed, err := url.Parse(address)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return fmt.Errorf("%s must be an http(s) URL, got %q", envName, address)
+	}
+	return nil
 }
 
 func loadUpdaterConfig() (UpdaterConfig, error) {
@@ -212,12 +246,49 @@ func loadUpdaterConfig() (UpdaterConfig, error) {
 	if err != nil {
 		return UpdaterConfig{}, err
 	}
-	address := envOr("OMCPA_UPDATER_URL", DefaultUpdaterURL)
-	parsed, err := url.Parse(address)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return UpdaterConfig{}, fmt.Errorf("OMCPA_UPDATER_URL must be an http(s) URL, got %q", address)
+	rawURL := strings.TrimSpace(os.Getenv("OMCPA_UPDATER_URL"))
+	urlExplicit := rawURL != ""
+	address := DefaultUpdaterURL
+	if urlExplicit {
+		address = rawURL
 	}
-	return UpdaterConfig{Enabled: enabled, URL: address}, nil
+	if err := validateUpdaterHTTPURL("OMCPA_UPDATER_URL", address); err != nil {
+		return UpdaterConfig{}, err
+	}
+	cpaURL := strings.TrimSpace(os.Getenv("OMCPA_CPA_UPDATER_URL"))
+	if cpaURL != "" {
+		if err := validateUpdaterHTTPURL("OMCPA_CPA_UPDATER_URL", cpaURL); err != nil {
+			return UpdaterConfig{}, err
+		}
+	}
+	var healthTimeout time.Duration
+	if rawTimeout := strings.TrimSpace(os.Getenv("OMCPA_UPDATER_HEALTH_TIMEOUT")); rawTimeout != "" {
+		parsed, err := time.ParseDuration(rawTimeout)
+		if err != nil || parsed <= 0 {
+			return UpdaterConfig{}, fmt.Errorf("OMCPA_UPDATER_HEALTH_TIMEOUT must be a positive duration, got %q", rawTimeout)
+		}
+		healthTimeout = parsed
+	}
+	return UpdaterConfig{
+		Enabled:           enabled,
+		URL:               address,
+		URLExplicit:       urlExplicit,
+		Token:             strings.TrimSpace(os.Getenv("OMCPA_UPDATER_TOKEN")),
+		CPAURL:            cpaURL,
+		CPAToken:          strings.TrimSpace(os.Getenv("OMCPA_CPA_UPDATER_TOKEN")),
+		HealthTimeout:     healthTimeout,
+		OMCRestartMode:    strings.TrimSpace(os.Getenv("OMCPA_UPDATER_RESTART_MODE")),
+		OMCServiceName:    strings.TrimSpace(os.Getenv("OMCPA_UPDATER_SERVICE_NAME")),
+		OMCRestartCommand: strings.TrimSpace(os.Getenv("OMCPA_UPDATER_RESTART_COMMAND")),
+		CPABinaryPath:     strings.TrimSpace(os.Getenv("OMCPA_CPA_BINARY_PATH")),
+		CPAContainer:      strings.TrimSpace(os.Getenv("OMCPA_UPDATER_CPA_CONTAINER")),
+		CPAWorkDir:        strings.TrimSpace(os.Getenv("OMCPA_CPA_WORK_DIR")),
+		CPAArgs:           strings.TrimSpace(os.Getenv("OMCPA_CPA_ARGS")),
+		CPAReleaseVariant: strings.TrimSpace(os.Getenv("OMCPA_CPA_RELEASE_VARIANT")),
+		CPARestartMode:    strings.TrimSpace(os.Getenv("OMCPA_CPA_RESTART_MODE")),
+		CPAServiceName:    strings.TrimSpace(os.Getenv("OMCPA_CPA_SERVICE_NAME")),
+		CPARestartCommand: strings.TrimSpace(os.Getenv("OMCPA_CPA_RESTART_COMMAND")),
+	}, nil
 }
 
 // ReleaseConfig controls the release-observation surface: which published versions

@@ -89,6 +89,10 @@ type Handler struct {
 	updateWatchers     sync.WaitGroup
 	updateWatchContext context.Context
 	stopUpdateWatchers context.CancelFunc
+	// autoUpdateTried tracks the last target version automatically attempted per product
+	// in this process so a failing or rolled-back release is never retried in a loop.
+	autoUpdateMu    sync.Mutex
+	autoUpdateTried map[string]string
 	// fontInstaller downloads Google Fonts families for the font library. It is built on
 	// first use from the configured stylesheet URL; tests set it to a local fixture.
 	fontInstaller     *fontasset.GoogleInstaller
@@ -909,6 +913,9 @@ func (h *Handler) computeHealthz(ctx context.Context) (HealthzResponseDTO, int) 
 func (h *Handler) healthz(writer http.ResponseWriter, request *http.Request) {
 	dto, httpStatus := h.computeHealthz(request.Context())
 	writer.Header().Set("Cache-Control", "no-store")
+	if config.BuildVersion != "" {
+		writer.Header().Set("X-OMC-Build-Version", config.BuildVersion)
+	}
 	writeJSON(writer, httpStatus, dto)
 }
 

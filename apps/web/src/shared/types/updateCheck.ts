@@ -1,21 +1,27 @@
 /**
- * Deployment-wide scheduled update check intervals for OMC/CPA releases and
- * the plugin store, stored as the `omc_update_check` preference (`internal/release/policy.go`
- * owns the bounds; the server refuses any document outside them).
+ * Deployment-wide scheduled update check intervals and opt-in automatic update toggles
+ * for OMC/CPA releases and the plugin store, stored as the `omc_update_check` preference
+ * (`internal/release/policy.go` owns the bounds; the server refuses any document outside them).
  */
 export interface UpdateCheckSettings {
   /** Check OMC and CPA releases at this interval in minutes; 0 turns scheduled checks off. */
   interval_minutes: number;
   /** Check installed plugins against the plugin store at this interval in minutes; 0 turns scheduled checks off. */
   plugin_interval_minutes: number;
+  /** Automatically apply verified OMC updates discovered by scheduled sweeps. */
+  auto_update_omc: boolean;
+  /** Automatically apply CPA updates discovered by scheduled sweeps. */
+  auto_update_cpa: boolean;
 }
 
 export const UPDATE_CHECK_PREFERENCE = 'omc_update_check';
 
-/** Mirrors `DefaultUpdateCheckSettings`: hourly checks for both products and plugins. */
+/** Mirrors `DefaultUpdateCheckSettings`: hourly checks for both products and plugins, auto-updates off. */
 export const DEFAULT_UPDATE_CHECK: UpdateCheckSettings = {
   interval_minutes: 60,
   plugin_interval_minutes: 60,
+  auto_update_omc: false,
+  auto_update_cpa: false,
 };
 
 export const UPDATE_CHECK_MIN_MINUTES = 15;
@@ -40,13 +46,24 @@ export function parseUpdateCheck(raw: unknown): UpdateCheckSettings | undefined 
   const intervalMinutes = record.interval_minutes;
   if (!isUpdateCheckInterval(intervalMinutes)) return undefined;
 
+  let pluginMinutes: number;
   if (!('plugin_interval_minutes' in record) || record.plugin_interval_minutes === undefined) {
-    return { interval_minutes: intervalMinutes, plugin_interval_minutes: intervalMinutes };
+    pluginMinutes = intervalMinutes;
+  } else if (record.plugin_interval_minutes === null) {
+    pluginMinutes = DEFAULT_UPDATE_CHECK.plugin_interval_minutes;
+  } else if (isUpdateCheckInterval(record.plugin_interval_minutes)) {
+    pluginMinutes = record.plugin_interval_minutes;
+  } else {
+    return undefined;
   }
-  const pluginMinutes = record.plugin_interval_minutes;
-  if (pluginMinutes === null) {
-    return { interval_minutes: intervalMinutes, plugin_interval_minutes: DEFAULT_UPDATE_CHECK.plugin_interval_minutes };
-  }
-  if (!isUpdateCheckInterval(pluginMinutes)) return undefined;
-  return { interval_minutes: intervalMinutes, plugin_interval_minutes: pluginMinutes };
+
+  const autoUpdateOmc = typeof record.auto_update_omc === 'boolean' ? record.auto_update_omc : false;
+  const autoUpdateCpa = typeof record.auto_update_cpa === 'boolean' ? record.auto_update_cpa : false;
+
+  return {
+    interval_minutes: intervalMinutes,
+    plugin_interval_minutes: pluginMinutes,
+    auto_update_omc: autoUpdateOmc,
+    auto_update_cpa: autoUpdateCpa,
+  };
 }

@@ -289,7 +289,9 @@ export const SystemPage: React.FC = () => {
         ? t('sys.outbound_proxy_unavailable')
         : code === 'image_pull_proxy_unsupported'
           ? t('sys.image_pull_proxy_unsupported')
-          : describeError(err);
+          : code === 'manifest_missing_native'
+            ? t('sys.update_blocked.manifest_missing_native')
+            : describeError(err);
 
       toast.error(t('sys.update_failed', { product: productLabel(product), msg }));
     }

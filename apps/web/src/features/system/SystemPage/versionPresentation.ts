@@ -77,10 +77,26 @@ const UPDATE_STAGE_KEYS: Record<UpdateStage, MessageKey> = {
   verifying: 'sys.update_stage.verifying',
 };
 
+const UPDATE_STAGE_NATIVE_KEYS: Record<UpdateStage, MessageKey> = {
+  pulling: 'sys.update_stage_native.pulling',
+  stopping: 'sys.update_stage_native.stopping',
+  starting: 'sys.update_stage_native.starting',
+  verifying: 'sys.update_stage_native.verifying',
+};
+
 const UPDATE_BLOCK_KEYS: Record<string, MessageKey> = {
   pinned: 'sys.update_blocked.pinned',
   not_a_local_container: 'sys.update_blocked.not_a_local_container',
   signature_unavailable: 'sys.update_blocked.signature_unavailable',
+  binary_not_writable: 'sys.update_blocked.binary_not_writable',
+  service_restart_not_configured: 'sys.update_blocked.service_restart_not_configured',
+  cpa_not_local: 'sys.update_blocked.cpa_not_local',
+  cpa_process_not_found: 'sys.update_blocked.cpa_process_not_found',
+  cpa_permission_denied: 'sys.update_blocked.cpa_permission_denied',
+  manifest_missing_native: 'sys.update_blocked.manifest_missing_native',
+  cpa_updater_unreachable: 'sys.update_blocked.cpa_updater_unreachable',
+  cpa_updater_rejected: 'sys.update_blocked.cpa_updater_rejected',
+  dev_build: 'sys.update_blocked.dev_build',
 };
 
 /**
@@ -96,6 +112,7 @@ export function deriveUpdateOffer(
   product: ReleaseProduct,
 ): UpdateOffer {
   if (!updater || updater.state !== 'ready') return { kind: 'none' };
+  const entry = updater.products.find((candidate) => candidate.product === product);
   const job = updater.job && !updater.job.finished ? updater.job : null;
   if (job?.product === product) {
     // A stage this build does not know is drawn as the first step rather than as no progress:
@@ -104,11 +121,14 @@ export function deriveUpdateOffer(
     const stage: UpdateStage = (UPDATE_STAGE_ORDER as readonly string[]).includes(job.stage)
       ? (job.stage as UpdateStage)
       : 'pulling';
-    return { kind: 'running', stage, stageKey: UPDATE_STAGE_KEYS[stage] };
+    const stageKeys = entry?.mode === 'native' ? UPDATE_STAGE_NATIVE_KEYS : UPDATE_STAGE_KEYS;
+    return { kind: 'running', stage, stageKey: stageKeys[stage] };
   }
   if (version.state !== 'update_available') return { kind: 'none' };
-  const entry = updater.products.find((candidate) => candidate.product === product);
   if (!entry) return { kind: 'none' };
   if (entry.action === 'available') return { kind: 'available', isBusy: job !== null };
+  if (entry.reason === 'service_restart_not_configured' && product === 'cpa') {
+    return { kind: 'blocked', reasonKey: 'sys.update_blocked.cpa_service_restart_not_configured', image: entry.image };
+  }
   return { kind: 'blocked', reasonKey: UPDATE_BLOCK_KEYS[entry.reason] ?? 'sys.update_blocked.unidentified', image: entry.image };
 }

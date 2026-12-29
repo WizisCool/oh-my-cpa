@@ -246,8 +246,13 @@ func TestSystemUpdaterNamesEveryWayOfNotHavingOne(t *testing.T) {
 	fixture := newUpdaterFixture(t)
 
 	fixture.handler.isContainerised = false
+	fixture.sidecar.statusErr = updater.ErrUnreachable
 	if state := readUpdater(t, fixture.handler).State; state != updaterNotContainerised {
-		t.Errorf("a native install has nothing to replace: %q", state)
+		t.Errorf("a native install without an available updater reports not_containerised: %q", state)
+	}
+	fixture.sidecar.statusErr = nil
+	if state := readUpdater(t, fixture.handler).State; state != updaterReady {
+		t.Errorf("a native install with a ready native updater must report ready: %q", state)
 	}
 	fixture.handler.isContainerised = true
 
@@ -575,5 +580,195 @@ func TestSystemUpdaterSharedWireContract(t *testing.T) {
 			t.Errorf("%s status = %d, want %d", refusal.ID, response.Code, refusal.Status)
 		}
 		assertWire(refusal.ID, response.Body.Bytes(), refusal.Response)
+	}
+}
+
+func TestTryAutoUpdateHonorsTogglesDismissalsOrderAndAntiLoop(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("default off triggers nothing", func(t *testing.T) {
+		fixture := newUpdaterFixture(t)
+		fixture.handler.TryAutoUpdate(ctx)
+		if fixture.sidecar.updateCount() != 0 {
+			t.Fatalf("auto-update must stay off by default, got %d calls", fixture.sidecar.updateCount())
+		}
+	})
+
+	t.Run("disabled release check interval suppresses auto-update", func(t *testing.T) {
+		fixture := newUpdaterFixture(t)
+		if err := fixture.repo.PutPreference(ctx, repository.PreferenceUpdateCheck, `{"interval_minutes":0,"plugin_interval_minutes":60,"auto_update_omc":true,"auto_update_cpa":true}`); err != nil {
+			t.Fatal(err)
+		}
+		fixture.handler.TryAutoUpdate(ctx)
+		if fixture.sidecar.updateCount() != 0 {
+			t.Fatalf("disabled check interval must not run auto-update")
+		}
+	})
+
+	t.Run("dismissed version is skipped", func(t *testing.T) {
+		fixture := newUpdaterFixture(t)
+		if err := fixture.repo.PutPreference(ctx, repository.PreferenceUpdateCheck, `{"interval_minutes":60,"plugin_interval_minutes":60,"auto_update_omc":true,"auto_update_cpa":false}`); err != nil {
+			t.Fatal(err)
+		}
+		if err := fixture.repo.PutPreference(ctx, repository.PreferenceUpdateDismissals, `{"omc":"v9.9.9"}`); err != nil {
+			t.Fatal(err)
+		}
+		fixture.handler.TryAutoUpdate(ctx)
+		if fixture.sidecar.updateCount() != 0 {
+			t.Fatalf("dismissed version must not be auto-installed")
+		}
+	})
+
+	t.Run("prefers CPA before OMC, audits fail-closed, and never loops on same target version", func(t *testing.T) {
+		fixture := newUpdaterFixture(t)
+		fixture.sidecar.status.Products = []updater.Target{
+			{Product: updater.ProductOMC, Mode: updater.ModeNative, Image: "oh-my-cpa.exe", Action: updater.ActionAvailable},
+			{Product: updater.ProductCPA, Mode: updater.ModeNative, Image: "cli-proxy-api.exe", Action: updater.ActionAvailable},
+		}
+		if err := fixture.repo.PutPreference(ctx, repository.PreferenceUpdateCheck, `{"interval_minutes":60,"plugin_interval_minutes":60,"auto_update_omc":true,"auto_update_cpa":true}`); err != nil {
+			t.Fatal(err)
+		}
+
+		// Sweep 1: CPA is admitted first with TargetVersion, at most one product per sweep.
+		fixture.handler.TryAutoUpdate(ctx)
+		if fixture.sidecar.updateCount() != 1 {
+			t.Fatalf("expected 1 update on first sweep, got %d", fixture.sidecar.updateCount())
+		}
+		first := fixture.sidecar.updates[0]
+		if first.Product != updater.ProductCPA || first.TargetVersion != "v9.9.9" {
+			t.Fatalf("first auto-update = %+v, want native CPA v9.9.9", first)
+		}
+		applies := fixture.audits(t, "system.update.apply")
+		if len(applies) != 1 || applies[0].TargetID != updater.ProductCPA || applies[0].Details["trigger"] != "auto" {
+			t.Fatalf("expected auto apply audit for CPA, got %+v", applies)
+		}
+
+		// Simulate CPA failing/rolling back on v9.9.9: next sweep skips CPA v9.9.9 (anti-loop)
+		// and proceeds to OMC v9.9.9 with its signed manifest!
+		fixture.sidecar.finish(updater.StageRolledBack, "simulated CPA failure")
+		fixture.handler.updateWatchers.Wait()
+
+		fixture.handler.TryAutoUpdate(ctx)
+		if fixture.sidecar.updateCount() != 2 {
+			t.Fatalf("expected OMC update on second sweep, got %d updates", fixture.sidecar.updateCount())
+		}
+		second := fixture.sidecar.updates[1]
+		if second.Product != updater.ProductOMC || second.Manifest == "" || second.Signature == "" {
+			t.Fatalf("second auto-update = %+v, want signed OMC manifest", second)
+		}
+
+		// Finish OMC as failed too, clear in-memory map to simulate process restart:
+		// durable audit check must STILL block retrying either product for v9.9.9!
+		fixture.sidecar.finish(updater.StageFailed, "simulated OMC failure")
+		fixture.handler.updateWatchers.Wait()
+		fixture.handler.autoUpdateTried = nil
+
+		fixture.handler.TryAutoUpdate(ctx)
+		if fixture.sidecar.updateCount() != 2 {
+			t.Fatalf("anti-loop must block retrying v9.9.9 across restarts, got %d updates", fixture.sidecar.updateCount())
+		}
+	})
+
+	t.Run("audit write failure fails closed before calling updater", func(t *testing.T) {
+		fixture := newUpdaterFixture(t)
+		if err := fixture.repo.PutPreference(ctx, repository.PreferenceUpdateCheck, `{"interval_minutes":60,"plugin_interval_minutes":60,"auto_update_omc":true,"auto_update_cpa":false}`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fixture.repo.SQL().Exec("DROP TABLE audit_events"); err != nil {
+			t.Fatalf("drop audit_events: %v", err)
+		}
+		fixture.handler.TryAutoUpdate(ctx)
+		if fixture.sidecar.updateCount() != 0 {
+			t.Fatalf("auto-update must fail closed when audit_events cannot be written, got %d calls", fixture.sidecar.updateCount())
+		}
+	})
+
+	t.Run("durable anti-loop paginates past 25 newer apply audit events", func(t *testing.T) {
+		fixture := newUpdaterFixture(t)
+		if err := fixture.repo.PutPreference(ctx, repository.PreferenceUpdateCheck, `{"interval_minutes":60,"plugin_interval_minutes":60,"auto_update_omc":true,"auto_update_cpa":false}`); err != nil {
+			t.Fatal(err)
+		}
+		// Seed an older admitted v9.9.9 apply event buried behind 30 newer unrelated apply events.
+		if _, err := fixture.repo.RecordAuditEvent(ctx, repository.AuditEvent{
+			Action:     "system.update.apply",
+			TargetType: "system",
+			TargetID:   updater.ProductOMC,
+			Result:     "admitted",
+			Details:    map[string]any{"target_version": "v9.9.9", "trigger": "auto"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 30; i++ {
+			if _, err := fixture.repo.RecordAuditEvent(ctx, repository.AuditEvent{
+				Action:     "system.update.apply",
+				TargetType: "system",
+				TargetID:   updater.ProductCPA,
+				Result:     "admitted",
+				Details:    map[string]any{"target_version": fmt.Sprintf("v8.0.%d", i), "trigger": "manual"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fixture.handler.TryAutoUpdate(ctx)
+		if fixture.sidecar.updateCount() != 0 {
+			t.Fatalf("expected paginated audit history to block retrying v9.9.9, got %d calls", fixture.sidecar.updateCount())
+		}
+	})
+
+	t.Run("per-target proxy capability overrides primary status flags", func(t *testing.T) {
+		proxyOK := true
+		sidecar := &fakeUpdater{status: updater.StatusResponse{
+			ProxyPullSupported:  false,
+			DirectPullSupported: false,
+			Products: []updater.Target{
+				{Product: updater.ProductOMC, Action: updater.ActionAvailable},
+				{Product: updater.ProductCPA, Action: updater.ActionAvailable, ProxyPullSupported: &proxyOK},
+			},
+		}}
+		client, baseURL, _ := startDashboardTestServer(t, nil, func(handler *Handler) {
+			handler.cfg.Updater.Enabled = true
+			handler.SetUpdater(sidecar, nil, true)
+			t.Cleanup(handler.CloseUpdateWatchers)
+			store := repository.OutboundProxyStore{Repo: handler.repo, Cipher: handler.cipher}
+			if _, err := store.Save(context.Background(), 0, repository.OutboundProxySettings{
+				Mode: "proxy",
+				URL:  "http://proxy.internal:7890",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		resp, payload := doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/system/updater/apply", `{"product":"cpa"}`)
+		if resp.StatusCode != http.StatusAccepted || sidecar.updateCount() != 1 {
+			t.Fatalf("expected per-target proxy support to allow CPA update, got %d %s", resp.StatusCode, payload)
+		}
+	})
+}
+
+func TestDevBuildAllowsCPAUpdateWhileRefusingOMC(t *testing.T) {
+	t.Parallel()
+	fixture := newUpdaterFixture(t)
+	fixture.handler.isContainerised = false
+	fixture.handler.cfg.Version = "v0.1.0-dev"
+	fixture.sidecar.status.Products = []updater.Target{
+		{Product: updater.ProductOMC, Mode: updater.ModeNative, Image: "main.exe", Action: updater.ActionUnavailable, Reason: updater.ReasonDevBuild},
+		{Product: updater.ProductCPA, Mode: updater.ModeContainer, Image: "eceasy/cli-proxy-api:latest", Action: updater.ActionAvailable},
+	}
+
+	dto := readUpdater(t, fixture.handler)
+	if dto.State != updaterReady || len(dto.Products) != 2 {
+		t.Fatalf("dev updater status = %+v, want ready with 2 products", dto)
+	}
+	if status, body := fixture.apply(t, updater.ProductOMC); status != http.StatusConflict || body["code"] != updater.ReasonDevBuild {
+		t.Fatalf("dev OMC apply = %d %v, want 409 dev_build", status, body)
+	}
+	if status, body := fixture.apply(t, updater.ProductCPA); status != http.StatusAccepted {
+		t.Fatalf("dev CPA apply = %d %v, want 202 Accepted", status, body)
+	}
+	fixture.sidecar.finish(updater.StageDone, "")
+	fixture.handler.updateWatchers.Wait()
+	outcomes := fixture.audits(t, "system.update.completed")
+	if len(outcomes) != 1 || outcomes[0].TargetID != updater.ProductCPA || outcomes[0].Result != "success" {
+		t.Fatalf("dev CPA completed audit = %+v", outcomes)
 	}
 }

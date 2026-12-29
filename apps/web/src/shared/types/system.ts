@@ -284,12 +284,16 @@ export type SystemUpdateStage =
   | 'pulling' | 'stopping' | 'starting' | 'verifying'
   | 'done' | 'already_current' | 'rolled_back' | 'failed';
 
+export type SystemUpdaterMode = 'container' | 'native';
+
 export interface SystemUpdaterProduct {
   product: ReleaseProduct;
+  /** Distinguishes container updates from native binary self-updates per product. */
+  mode?: SystemUpdaterMode;
   action: 'available' | 'unavailable';
   /** Why the product cannot be updated here; empty when it can. */
   reason: string;
-  /** The configured image reference, shown so a pinned deployment sees what it is pinned to. */
+  /** The configured image reference (container) or executable filename (native). */
   image: string;
 }
 
