@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/oh-my-cpa/oh-my-cpa/internal/release"
 )
 
 const (
@@ -78,6 +80,9 @@ func writeJSONAtomic(path string, value any) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
+	if err := syncParentDirErr(path); err != nil {
+		return fmt.Errorf("sync state directory: %w", err)
+	}
 	return nil
 }
 
@@ -136,15 +141,34 @@ func ReadPendingNativeVerify(stateDir string) (*PendingNativeVerify, error) {
 }
 
 // CompletePendingNativeVerify marks a supervisor-managed native OMC upgrade as done once
-// the new process has successfully initialized and bound its listener.
+// the new process has successfully initialized and bound its listener. If the running
+// binary version does not match the pending target version (for example, a power loss
+// occurred after persisting pending-verify.json but before swapping the executable), the
+// update is recorded as interrupted rather than completed.
 func CompletePendingNativeVerify(stateDir, runningVersion string) {
 	pending, err := ReadPendingNativeVerify(stateDir)
 	if err != nil || pending == nil {
 		return
 	}
-	toVersion := strings.TrimSpace(runningVersion)
+	running := strings.TrimSpace(runningVersion)
+	target := strings.TrimSpace(pending.ToVersion)
+	if target != "" && !versionsEqual(running, target) {
+		_ = WriteNativeJob(stateDir, Job{
+			ID:           pending.JobID,
+			Product:      pending.Product,
+			Stage:        StageFailed,
+			Error:        fmt.Sprintf("update interrupted before replacement %s started (running %s)", target, running),
+			FromVersion:  pending.FromVersion,
+			ToVersion:    running,
+			StartedAtMS:  pending.StartedAtMS,
+			FinishedAtMS: time.Now().UnixMilli(),
+		})
+		_ = removeFileRetry(nativePendingPath(stateDir))
+		return
+	}
+	toVersion := running
 	if toVersion == "" {
-		toVersion = pending.ToVersion
+		toVersion = target
 	}
 	_ = WriteNativeJob(stateDir, Job{
 		ID:           pending.JobID,
@@ -159,8 +183,21 @@ func CompletePendingNativeVerify(stateDir, runningVersion string) {
 	_ = removeFileRetry(pending.BackupPath)
 }
 
+func versionsEqual(a, b string) bool {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	return release.CompareVersions(a, b).State == release.UpToDate
+}
+
 // RollbackPendingNativeVerify restores the previous executable when a supervisor-managed
-// native upgrade fails to initialize on its first boot. Returns true if a rollback occurred.
+// native upgrade fails to initialize on its first boot. Returns true only when
+// restoration succeeded and the pending record was cleared.
 func RollbackPendingNativeVerify(stateDir string, cause error) bool {
 	pending, err := ReadPendingNativeVerify(stateDir)
 	if err != nil || pending == nil {
@@ -190,6 +227,11 @@ func RollbackPendingNativeVerify(stateDir string, cause error) bool {
 		StartedAtMS:  pending.StartedAtMS,
 		FinishedAtMS: time.Now().UnixMilli(),
 	})
+	if restoreErr != nil {
+		// Preserve pending-verify.json so a subsequent startup can retry rollback once
+		// permissions or locks clear.
+		return false
+	}
 	_ = removeFileRetry(nativePendingPath(stateDir))
 	return true
 }

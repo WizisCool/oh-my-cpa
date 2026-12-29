@@ -99,10 +99,19 @@ func executeNativeApplyPlan(ctx context.Context, planPath string) error {
 		}
 	}
 
+	// Independent rollback monitor for supervisor-managed in-process OMC updates:
+	// the parent swaps the executable and exits so the OS supervisor starts the new
+	// binary. Wait for the parent PID to exit, then enforce HealthTimeout independently
+	// of the replacement process so crashes/hangs before Layer 1 still roll back.
+	if plan.PreSwapped && plan.Supervision.Mode == SupervisionSupervisor {
+		return runSupervisorRollbackMonitor(ctx, plan, writeStage)
+	}
+
 	writeStage(StageStopping, plan.ToVersion, "")
 
 	// When using a custom service restart command, swap first (if not already swapped),
-	// run the restart command, and verify health with automatic rollback.
+	// run the restart command with the dotenv-filtered environment, wait for the old
+	// process to exit, and verify the replacement version before deleting the backup.
 	if plan.Supervision.Mode == SupervisionCommand {
 		if !plan.PreSwapped {
 			if err := swapExecutable(plan.ExePath, plan.StagedPath, plan.BackupPath); err != nil {
@@ -111,24 +120,42 @@ func executeNativeApplyPlan(ctx context.Context, planPath string) error {
 			}
 		}
 		writeStage(StageStarting, plan.ToVersion, "")
+		env := buildChildEnv(plan)
 		restartCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		restartErr := restartOSService(restartCtx, plan.Supervision)
+		restartErr := restartOSServiceWithEnv(restartCtx, plan.Supervision, env)
 		cancel()
 		if restartErr != nil {
-			return rollbackNativeCommandRestart(ctx, plan, restartErr, writeStage)
+			return rollbackNativeCommandRestart(ctx, plan, env, restartErr, writeStage)
 		}
 		writeStage(StageVerifying, plan.ToVersion, "")
 		healthTimeout := time.Duration(plan.HealthTimeoutMS) * time.Millisecond
 		if healthTimeout <= 0 {
 			healthTimeout = DefaultTiming().HealthTimeout
 		}
-		if err := waitForNativeHealth(ctx, plan.HealthURL, healthTimeout, nil); err != nil {
-			return rollbackNativeCommandRestart(ctx, plan, err, writeStage)
+		deadline := time.Now().Add(healthTimeout)
+		if plan.TargetPID > 0 {
+			waitCtx, cancelWait := context.WithDeadline(ctx, deadline)
+			waitErr := waitForProcessExit(waitCtx, plan.TargetPID)
+			cancelWait()
+			if waitErr != nil {
+				return rollbackNativeCommandRestart(
+					ctx, plan, env,
+					fmt.Errorf("previous process (pid %d) did not exit after restart command: %w", plan.TargetPID, waitErr),
+					writeStage,
+				)
+			}
+		}
+		remaining := time.Until(deadline)
+		if remaining < 5*time.Second {
+			remaining = 5 * time.Second
+		}
+		if err := waitForNativeHealth(ctx, plan.HealthURL, remaining, nil, plan.ToVersion); err != nil {
+			return rollbackNativeCommandRestart(ctx, plan, env, err, writeStage)
 		}
 		writeStage(StageDone, plan.ToVersion, "")
 		_ = removeFileRetry(plan.BackupPath)
 		_ = removeFileRetry(nativePendingPath(plan.StateDir))
-		_ = os.RemoveAll(filepath.Join(plan.StateDir, "staging"))
+		_ = os.RemoveAll(filepath.Join(plan.StateDir, "staging", plan.JobID))
 		return nil
 	}
 
@@ -171,7 +198,7 @@ func executeNativeApplyPlan(ctx context.Context, planPath string) error {
 	if healthTimeout <= 0 {
 		healthTimeout = DefaultTiming().HealthTimeout
 	}
-	if err := waitForNativeHealth(ctx, plan.HealthURL, healthTimeout, exited); err != nil {
+	if err := waitForNativeHealth(ctx, plan.HealthURL, healthTimeout, exited, plan.ToVersion); err != nil {
 		if newCmd != nil && newCmd.Process != nil {
 			killCtx, cancelKill := context.WithTimeout(ctx, 15*time.Second)
 			_ = terminateProcess(killCtx, newCmd.Process.Pid, 5*time.Second)
@@ -182,8 +209,102 @@ func executeNativeApplyPlan(ctx context.Context, planPath string) error {
 
 	writeStage(StageDone, plan.ToVersion, "")
 	_ = removeFileRetry(plan.BackupPath)
-	_ = os.RemoveAll(filepath.Join(plan.StateDir, "staging"))
+	_ = os.RemoveAll(filepath.Join(plan.StateDir, "staging", plan.JobID))
 	return nil
+}
+
+func runSupervisorRollbackMonitor(
+	ctx context.Context,
+	plan NativeApplyPlan,
+	writeStage func(stage, toVersion, errMsg string),
+) error {
+	jobFinished := func() bool {
+		job := ReadNativeJob(plan.StateDir)
+		return job != nil && job.ID == plan.JobID && job.IsFinished()
+	}
+
+	// Wait for the old OMC process to swap the binary and exit.
+	if plan.TargetPID > 0 {
+		exitWaitCtx, cancelExit := context.WithTimeout(ctx, 60*time.Second)
+		exitTicker := time.NewTicker(100 * time.Millisecond)
+		for isProcessAlive(plan.TargetPID) {
+			if jobFinished() {
+				exitTicker.Stop()
+				cancelExit()
+				return nil
+			}
+			select {
+			case <-exitWaitCtx.Done():
+				exitTicker.Stop()
+				cancelExit()
+				return nil
+			case <-exitTicker.C:
+			}
+		}
+		exitTicker.Stop()
+		cancelExit()
+	}
+
+	if jobFinished() {
+		return nil
+	}
+
+	healthTimeout := time.Duration(plan.HealthTimeoutMS) * time.Millisecond
+	if healthTimeout <= 0 {
+		healthTimeout = DefaultTiming().HealthTimeout
+	}
+	client := newLoopbackHealthClient()
+	deadline := time.NewTimer(healthTimeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(400 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		if jobFinished() {
+			return nil
+		}
+		if checkNativeHealthOnce(ctx, client, plan.HealthURL, plan.ToVersion) {
+			CompletePendingNativeVerify(plan.StateDir, plan.ToVersion)
+			writeStage(StageDone, plan.ToVersion, "")
+			_ = removeFileRetry(plan.BackupPath)
+			_ = os.RemoveAll(filepath.Join(plan.StateDir, "staging", plan.JobID))
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			if jobFinished() {
+				return nil
+			}
+			cause := fmt.Errorf("supervisor replacement did not pass health check within %s", healthTimeout)
+			if err := restoreExecutable(plan.ExePath, plan.BackupPath); err != nil {
+				combined := fmt.Errorf("%w; restore previous executable: %v", cause, err)
+				writeStage(StageFailed, plan.FromVersion, combined.Error())
+				return combined
+			}
+			_ = removeFileRetry(nativePendingPath(plan.StateDir))
+			if plan.Supervision.RestartCommand != "" || plan.Supervision.ServiceName != "" {
+				restartCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+				restartErr := restartOSServiceWithEnv(restartCtx, plan.Supervision, buildChildEnv(plan))
+				cancel()
+				if restartErr != nil {
+					combined := fmt.Errorf("%w; restart previous service: %v", cause, restartErr)
+					writeStage(StageFailed, plan.FromVersion, combined.Error())
+					return combined
+				}
+			}
+			if err := waitForNativeHealth(ctx, plan.HealthURL, 60*time.Second, nil, plan.FromVersion); err != nil {
+				combined := fmt.Errorf("%w; previous service did not become healthy after rollback: %v", cause, err)
+				writeStage(StageFailed, plan.FromVersion, combined.Error())
+				return combined
+			}
+			writeStage(StageRolledBack, plan.FromVersion, cause.Error())
+			_ = os.RemoveAll(filepath.Join(plan.StateDir, "staging", plan.JobID))
+			return nil
+		case <-ticker.C:
+		}
+	}
 }
 
 func rollbackNativeDirect(
@@ -205,19 +326,20 @@ func rollbackNativeDirect(
 		writeStage(StageFailed, plan.FromVersion, combined.Error())
 		return combined
 	}
-	if err := waitForNativeHealth(ctx, plan.HealthURL, 60*time.Second, restoredExited); err != nil {
+	if err := waitForNativeHealth(ctx, plan.HealthURL, 60*time.Second, restoredExited, plan.FromVersion); err != nil {
 		combined := fmt.Errorf("%w; previous executable did not become healthy after rollback: %v", cause, err)
 		writeStage(StageFailed, plan.FromVersion, combined.Error())
 		return combined
 	}
 	writeStage(StageRolledBack, plan.FromVersion, cause.Error())
-	_ = os.RemoveAll(filepath.Join(plan.StateDir, "staging"))
+	_ = os.RemoveAll(filepath.Join(plan.StateDir, "staging", plan.JobID))
 	return nil
 }
 
 func rollbackNativeCommandRestart(
 	ctx context.Context,
 	plan NativeApplyPlan,
+	env []string,
 	cause error,
 	writeStage func(stage, toVersion, errMsg string),
 ) error {
@@ -228,20 +350,20 @@ func rollbackNativeCommandRestart(
 		return combined
 	}
 	restartCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	restartErr := restartOSService(restartCtx, plan.Supervision)
+	restartErr := restartOSServiceWithEnv(restartCtx, plan.Supervision, env)
 	cancel()
 	if restartErr != nil {
 		combined := fmt.Errorf("%w; restart previous service: %v", cause, restartErr)
 		writeStage(StageFailed, plan.FromVersion, combined.Error())
 		return combined
 	}
-	if err := waitForNativeHealth(ctx, plan.HealthURL, 60*time.Second, nil); err != nil {
+	if err := waitForNativeHealth(ctx, plan.HealthURL, 60*time.Second, nil, plan.FromVersion); err != nil {
 		combined := fmt.Errorf("%w; previous service did not become healthy after rollback: %v", cause, err)
 		writeStage(StageFailed, plan.FromVersion, combined.Error())
 		return combined
 	}
 	writeStage(StageRolledBack, plan.FromVersion, cause.Error())
-	_ = os.RemoveAll(filepath.Join(plan.StateDir, "staging"))
+	_ = os.RemoveAll(filepath.Join(plan.StateDir, "staging", plan.JobID))
 	return nil
 }
 
@@ -314,53 +436,68 @@ func startDetachedNativeProcess(exePath string, args []string, workDir string, e
 	return cmd, exited, nil
 }
 
-// waitForNativeHealth polls healthURL until HTTP 200 reports an `ok` or `degraded`
-// status (matching deploy/native/healthcheck.sh), or returns immediately if the
-// spawned child exits before becoming healthy.
-func waitForNativeHealth(ctx context.Context, healthURL string, timeout time.Duration, exited <-chan error) error {
+func newLoopbackHealthClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return &http.Client{Timeout: 3 * time.Second, Transport: transport}
+}
+
+func checkNativeHealthOnce(ctx context.Context, client *http.Client, healthURL, expectedVersion string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
+	if err != nil {
+		return false
+	}
+	var payload struct {
+		Status  string `json:"status"`
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return false
+	}
+	if payload.Status != "ok" && payload.Status != "degraded" {
+		return false
+	}
+	reportedVersion := strings.TrimSpace(resp.Header.Get("X-OMC-Build-Version"))
+	if reportedVersion == "" {
+		reportedVersion = strings.TrimSpace(payload.Version)
+	}
+	if strings.TrimSpace(expectedVersion) != "" && !versionsEqual(reportedVersion, expectedVersion) {
+		return false
+	}
+	return true
+}
+
+// waitForNativeHealth polls healthURL until HTTP 200 reports a valid JSON payload with
+// `ok` or `degraded` status (matching deploy/native/healthcheck.sh) and, when
+// expectedVersion is non-empty, matching version; returns immediately if exited fires.
+func waitForNativeHealth(ctx context.Context, healthURL string, timeout time.Duration, exited <-chan error, expectedVersion string) error {
 	if strings.TrimSpace(healthURL) == "" {
 		return errors.New("health check URL is empty")
 	}
 	if timeout <= 0 {
 		timeout = DefaultTiming().HealthTimeout
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	client := &http.Client{Timeout: 3 * time.Second, Transport: transport}
+	client := newLoopbackHealthClient()
+	if checkNativeHealthOnce(ctx, client, healthURL, expectedVersion) {
+		return nil
+	}
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	ticker := time.NewTicker(400 * time.Millisecond)
 	defer ticker.Stop()
 
-	checkOnce := func() bool {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
-		if err != nil {
-			return false
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return false
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return false
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
-		if err != nil {
-			return false
-		}
-		var payload struct {
-			Status string `json:"status"`
-		}
-		if json.Unmarshal(body, &payload) == nil && payload.Status != "" {
-			return payload.Status == "ok" || payload.Status == "degraded"
-		}
-		return true
-	}
-
-	if checkOnce() {
-		return nil
-	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -373,7 +510,7 @@ func waitForNativeHealth(ctx context.Context, healthURL string, timeout time.Dur
 		case <-deadline.C:
 			return fmt.Errorf("replacement did not pass health check within %s", timeout)
 		case <-ticker.C:
-			if checkOnce() {
+			if checkNativeHealthOnce(ctx, client, healthURL, expectedVersion) {
 				return nil
 			}
 		}

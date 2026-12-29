@@ -31,7 +31,11 @@ func detectOSSupervision(pid int, isSelf bool, configuredService string) Supervi
 		}
 	}
 	if parentName := darwinParentComm(pid); parentName == "supervisord" || parentName == "pm2" {
-		return SupervisionInfo{Mode: SupervisionSupervisor, Kind: parentName, ExitCode: 0}
+		exitCode := 0
+		if parentName == "supervisord" {
+			exitCode = 75
+		}
+		return SupervisionInfo{Mode: SupervisionSupervisor, Kind: parentName, ExitCode: exitCode}
 	}
 	return SupervisionInfo{Mode: SupervisionDirect}
 }
@@ -57,8 +61,12 @@ func darwinParentComm(pid int) string {
 }
 
 func restartOSService(ctx context.Context, info SupervisionInfo) error {
+	return restartOSServiceWithEnv(ctx, info, nil)
+}
+
+func restartOSServiceWithEnv(ctx context.Context, info SupervisionInfo, env []string) error {
 	if info.RestartCommand != "" {
-		return runRestartCommand(ctx, info.RestartCommand)
+		return runRestartCommandWithEnv(ctx, info.RestartCommand, env)
 	}
 	if info.ServiceName == "" {
 		return fmt.Errorf("launchd service label is required")

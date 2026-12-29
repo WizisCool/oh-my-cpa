@@ -96,7 +96,7 @@ func (b *localDockerCPABackend) resetEngine(failed *Engine) {
 	}
 }
 
-func (b *localDockerCPABackend) ResolveTarget(ctx context.Context, isDockerListener bool) (Target, bool) {
+func (b *localDockerCPABackend) ResolveTarget(ctx context.Context, isDockerListener bool, containerListenerPID int) (Target, bool) {
 	engine, err := b.ensureEngine(ctx, false)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) && (isDockerListener || b.explicitContainer != "") {
@@ -118,7 +118,7 @@ func (b *localDockerCPABackend) ResolveTarget(ctx context.Context, isDockerListe
 		return Target{}, false
 	}
 
-	container, resolveErr := b.resolveContainer(ctx, engine)
+	container, resolveErr := b.resolveContainer(ctx, engine, containerListenerPID)
 	if resolveErr != nil {
 		var unavailable *UnavailableError
 		if errors.As(resolveErr, &unavailable) {
@@ -166,12 +166,12 @@ func (b *localDockerCPABackend) ResolveTarget(ctx context.Context, isDockerListe
 	return target, true
 }
 
-func (b *localDockerCPABackend) Start(ctx context.Context, proxyURL string) (Job, error) {
+func (b *localDockerCPABackend) Start(ctx context.Context, proxyURL string, containerListenerPID int) (Job, error) {
 	engine, err := b.ensureEngine(ctx, true)
 	if err != nil {
 		return Job{}, &UnavailableError{Reason: ReasonContainerNotFound}
 	}
-	container, err := b.resolveContainer(ctx, engine)
+	container, err := b.resolveContainer(ctx, engine, containerListenerPID)
 	if err != nil {
 		var unavailable *UnavailableError
 		if !errors.As(err, &unavailable) {
@@ -227,7 +227,7 @@ func (b *localDockerCPABackend) Wait() {
 	}
 }
 
-func (b *localDockerCPABackend) resolveContainer(ctx context.Context, engine *Engine) (Container, error) {
+func (b *localDockerCPABackend) resolveContainer(ctx context.Context, engine *Engine, containerListenerPID int) (Container, error) {
 	if b.explicitContainer != "" {
 		container, err := engine.InspectContainer(ctx, b.explicitContainer)
 		if errors.Is(err, ErrNotFound) || (err == nil && !container.State.Running) {
@@ -260,32 +260,32 @@ func (b *localDockerCPABackend) resolveContainer(ctx context.Context, engine *En
 	}
 
 	// Pass 1: Match by exact published host port when OMCPA_CPA_BASE_URL points at this host.
+	// Automatic discovery requires positive CPA container identity so a reverse proxy or
+	// unrelated service sharing the port is never replaced as CPA.
 	if isLocal && port > 0 {
 		portStr := strconv.Itoa(port)
 		portMatches := make([]Container, 0, 1)
-		hostNetMatches := make([]Container, 0, 1)
+		hostNetPIDMatches := make([]Container, 0, 1)
 		for _, container := range running {
+			if !isCPAContainerIdentity(container) {
+				continue
+			}
 			if containerPublishesPort(container, host, portStr) {
 				portMatches = append(portMatches, container)
-			} else if stringField(container.HostConfig, "NetworkMode") == "host" &&
-				CanonicalRepository(ParseReference(container.ImageReference()).Repository) == DEFAULT_CPA_REPOSITORY {
-				hostNetMatches = append(hostNetMatches, container)
+			} else if containerListenerPID > 0 && stringField(container.HostConfig, "NetworkMode") == "host" && container.State.Pid == containerListenerPID {
+				hostNetPIDMatches = append(hostNetPIDMatches, container)
 			}
 		}
 		if len(portMatches) == 1 {
 			return portMatches[0], nil
 		}
 		if len(portMatches) > 1 {
-			cpaRepoMatches := filterByCPARepository(portMatches)
-			if len(cpaRepoMatches) == 1 {
-				return cpaRepoMatches[0], nil
-			}
 			return Container{}, &UnavailableError{Reason: ReasonAmbiguousContainer}
 		}
-		if len(hostNetMatches) == 1 {
-			return hostNetMatches[0], nil
+		if len(hostNetPIDMatches) == 1 {
+			return hostNetPIDMatches[0], nil
 		}
-		if len(hostNetMatches) > 1 {
+		if len(hostNetPIDMatches) > 1 {
 			return Container{}, &UnavailableError{Reason: ReasonAmbiguousContainer}
 		}
 		return Container{}, &UnavailableError{Reason: ReasonNotLocalContainer}
@@ -295,7 +295,7 @@ func (b *localDockerCPABackend) resolveContainer(ctx context.Context, engine *En
 	if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() {
 		ipMatches := make([]Container, 0, 1)
 		for _, container := range running {
-			if containerHasIP(container, ip) {
+			if isCPAContainerIdentity(container) && containerHasIP(container, ip) {
 				ipMatches = append(ipMatches, container)
 			}
 		}
@@ -310,14 +310,25 @@ func (b *localDockerCPABackend) resolveContainer(ctx context.Context, engine *En
 	return Container{}, &UnavailableError{Reason: ReasonNotLocalContainer}
 }
 
-func filterByCPARepository(candidates []Container) []Container {
-	out := make([]Container, 0, len(candidates))
-	for _, candidate := range candidates {
-		if CanonicalRepository(ParseReference(candidate.ImageReference()).Repository) == DEFAULT_CPA_REPOSITORY {
-			out = append(out, candidate)
+// isCPAContainerIdentity confirms a candidate container actually runs CLIProxyAPI
+// before automatic port/IP discovery accepts it as ProductCPA.
+func isCPAContainerIdentity(container Container) bool {
+	ref := ParseReference(container.ImageReference())
+	repo := CanonicalRepository(ref.Repository)
+	if repo == DEFAULT_CPA_REPOSITORY || strings.Contains(repo, "cli-proxy-api") || strings.Contains(repo, "cliproxyapi") {
+		return true
+	}
+	for _, entry := range stringList(container.Config["Entrypoint"]) {
+		if looksLikeCPABinary(entry) {
+			return true
 		}
 	}
-	return out
+	for _, entry := range container.Command() {
+		if looksLikeCPABinary(entry) {
+			return true
+		}
+	}
+	return false
 }
 
 func containerPublishesPort(container Container, targetHost, targetPort string) bool {

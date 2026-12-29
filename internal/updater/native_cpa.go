@@ -19,13 +19,37 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 )
 
+func sameExecutablePath(a, b string) bool {
+	normalize := func(p string) string {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			return ""
+		}
+		if resolved, err := filepath.EvalSymlinks(trimmed); err == nil && resolved != "" {
+			trimmed = resolved
+		}
+		if abs, err := filepath.Abs(trimmed); err == nil {
+			trimmed = abs
+		}
+		return filepath.Clean(trimmed)
+	}
+	na, nb := normalize(a), normalize(b)
+	if na == "" || nb == "" {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(na, nb)
+	}
+	return na == nb
+}
+
 func (s *NativeService) discoverCPA(ctx context.Context) CPADiscovery {
 	explicitBin := strings.TrimSpace(s.options.CPABinaryPath)
-	port, isLocal := isLoopbackOrLocalCPAURL(s.options.CPABaseURL)
+	targetHost, port, isLocal := parseLocalCPAAddress(s.options.CPABaseURL)
 
 	var disc CPADiscovery
 	if isLocal && port > 0 {
-		found, err := discoverLocalCPAProcessByPort(port)
+		found, err := discoverLocalCPAProcessByPort(targetHost, port)
 		if err == nil {
 			disc = found
 		}
@@ -41,6 +65,11 @@ func (s *NativeService) discoverCPA(ctx context.Context) CPADiscovery {
 		}
 		if info, err := os.Stat(resolved); err != nil || info.IsDir() {
 			return CPADiscovery{Reason: ReasonCPAProcessNotFound}
+		}
+		// Retain discovered process metadata only when the listener actually runs the
+		// configured executable; never target an unrelated listener's PID or arguments.
+		if !disc.Found || !sameExecutablePath(disc.ExePath, resolved) {
+			disc = CPADiscovery{}
 		}
 		disc.Found = true
 		disc.ExePath = resolved
@@ -93,14 +122,18 @@ func (s *NativeService) resolveCPATarget(ctx context.Context, forceWriteCheck bo
 		target.RunningVersion = strings.TrimSpace(s.options.ObservedCPAVersion(ctx))
 	}
 	if s.dockerCPA != nil && strings.TrimSpace(s.options.CPAContainerName) != "" {
-		if dockerTarget, ok := s.dockerCPA.ResolveTarget(ctx, true); ok {
+		if dockerTarget, ok := s.dockerCPA.ResolveTarget(ctx, true, 0); ok {
 			return dockerTarget
 		}
 	}
 	disc := s.discoverCPA(ctx)
 	if !disc.Found {
 		if s.dockerCPA != nil && strings.TrimSpace(s.options.CPABinaryPath) == "" {
-			if dockerTarget, ok := s.dockerCPA.ResolveTarget(ctx, isDockerProxyBinary(disc.ExePath)); ok {
+			listenerPID := 0
+			if disc.IsContainerListener {
+				listenerPID = disc.PID
+			}
+			if dockerTarget, ok := s.dockerCPA.ResolveTarget(ctx, disc.IsContainerListener || isDockerProxyBinary(disc.ExePath), listenerPID); ok {
 				return dockerTarget
 			}
 		}
@@ -119,8 +152,16 @@ func (s *NativeService) resolveCPATarget(ctx context.Context, forceWriteCheck bo
 		target.Reason = disc.Supervision.CannotRestartReason
 		return target
 	}
-	if disc.Supervision.Mode == SupervisionSupervisor && disc.PID <= 0 && disc.Supervision.ServiceName == "" {
+	if disc.Supervision.Mode == SupervisionSupervisor && disc.Supervision.ServiceName == "" {
+		// Without an identifiable service name, rollback cannot restart CPA if the supervisor
+		// gives up after a broken replacement crashes.
 		target.Reason = ReasonServiceRestartNotConfigured
+		return target
+	}
+	if disc.Supervision.Mode == SupervisionDirect && disc.PID > 0 && !disc.EnvCaptured {
+		// Refuse direct restart when CPA's environment could not be captured, so variables
+		// passed only to CPA (such as MANAGEMENT_PASSWORD) are never lost on upgrade/rollback.
+		target.Reason = ReasonCPAPermissionDenied
 		return target
 	}
 	target.Action = ActionAvailable
@@ -136,6 +177,9 @@ func (s *NativeService) startNativeCPA(ctx context.Context, targetVersion, proxy
 		return Job{}, &UnavailableError{Reason: target.Reason}
 	}
 	runningVersion := target.RunningVersion
+	if s.options.RequireObservedCPAVersion && runningVersion == "" {
+		return Job{}, errors.New("could not observe the running CPA version from the configured local management endpoint")
+	}
 	if runningVersion != "" {
 		cmp := release.CompareVersions(runningVersion, targetVersion)
 		if cmp.State == release.UpdateAhead {
@@ -257,7 +301,7 @@ func (s *NativeService) runNativeCPA(
 	}
 
 	// Re-discover CPA right before mutating in case its PID changed while downloading.
-	if live := s.discoverCPA(ctx); live.Found && live.ExePath == disc.ExePath {
+	if live := s.discoverCPA(ctx); live.Found && sameExecutablePath(live.ExePath, disc.ExePath) {
 		disc.PID = live.PID
 		if len(live.Args) > 0 {
 			disc.Args = live.Args
@@ -265,14 +309,17 @@ func (s *NativeService) runNativeCPA(
 		if live.WorkDir != "" {
 			disc.WorkDir = live.WorkDir
 		}
-		if len(live.Env) > 0 {
+		if live.EnvCaptured {
 			disc.Env = live.Env
+			disc.EnvCaptured = true
 		}
 	}
 
 	backupPath := disc.ExePath + nativeBackupSuffix
 	cpaTimeout := s.options.Timing.HealthTimeout
-	if cpaTimeout <= 0 || cpaTimeout > 2*time.Minute {
+	if !s.options.Timing.WaitThroughUnhealthy && (cpaTimeout <= 0 || cpaTimeout > 2*time.Minute) {
+		cpaTimeout = 90 * time.Second
+	} else if cpaTimeout <= 0 {
 		cpaTimeout = 90 * time.Second
 	}
 
@@ -292,40 +339,26 @@ func (s *NativeService) runNativeCPA(
 		restartErr := restartOSService(restartCtx, disc.Supervision)
 		cancel()
 		if restartErr != nil {
-			s.rollbackNativeCPA(ctx, disc, backupPath, restartErr)
+			s.rollbackNativeCPA(ctx, disc, backupPath, job.FromVersion, restartErr)
 			return
 		}
 
 	case SupervisionSupervisor:
+		if disc.Supervision.ServiceName == "" {
+			fail(errors.New("supervised CPA service name is not configured"))
+			return
+		}
 		if err := swapExecutable(disc.ExePath, stagedPath, backupPath); err != nil {
 			fail(err)
 			return
 		}
 		s.setStage(StageStarting, nil)
-		if disc.Supervision.ServiceName != "" {
-			restartCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			restartErr := restartOSService(restartCtx, disc.Supervision)
-			cancel()
-			if restartErr != nil && disc.PID > 0 {
-				stopCtx, cancelStop := context.WithTimeout(ctx, 20*time.Second)
-				termErr := terminateProcess(stopCtx, disc.PID, 10*time.Second)
-				cancelStop()
-				if termErr != nil {
-					s.rollbackNativeCPA(ctx, disc, backupPath, errors.Join(restartErr, termErr))
-					return
-				}
-			} else if restartErr != nil {
-				s.rollbackNativeCPA(ctx, disc, backupPath, restartErr)
-				return
-			}
-		} else if disc.PID > 0 {
-			stopCtx, cancelStop := context.WithTimeout(ctx, 20*time.Second)
-			termErr := terminateProcess(stopCtx, disc.PID, 10*time.Second)
-			cancelStop()
-			if termErr != nil {
-				s.rollbackNativeCPA(ctx, disc, backupPath, termErr)
-				return
-			}
+		restartCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		restartErr := restartOSService(restartCtx, disc.Supervision)
+		cancel()
+		if restartErr != nil {
+			s.rollbackNativeCPA(ctx, disc, backupPath, job.FromVersion, restartErr)
+			return
 		}
 
 	default:
@@ -352,21 +385,21 @@ func (s *NativeService) runNativeCPA(
 				filepath.Join(s.options.StateDir, "cpa-service.log"),
 			)
 			if startErr != nil {
-				s.rollbackNativeCPA(ctx, disc, backupPath, fmt.Errorf("start replacement CPA: %w", startErr))
+				s.rollbackNativeCPA(ctx, disc, backupPath, job.FromVersion, fmt.Errorf("start replacement CPA: %w", startErr))
 				return
 			}
 		}
 	}
 
 	s.setStage(StageVerifying, nil)
-	observedVersion, healthErr := s.waitForCPAHealth(ctx, cpaTimeout, exited)
+	observedVersion, healthErr := s.waitForCPAHealth(ctx, cpaTimeout, exited, targetVersion)
 	if healthErr != nil {
 		if newCmd != nil && newCmd.Process != nil {
 			killCtx, cancelKill := context.WithTimeout(ctx, 15*time.Second)
 			_ = terminateProcess(killCtx, newCmd.Process.Pid, 5*time.Second)
 			cancelKill()
 		}
-		s.rollbackNativeCPA(ctx, disc, backupPath, healthErr)
+		s.rollbackNativeCPA(ctx, disc, backupPath, job.FromVersion, healthErr)
 		return
 	}
 
@@ -378,7 +411,7 @@ func (s *NativeService) runNativeCPA(
 	s.setStage(StageDone, func(j *Job) { j.ToVersion = finalVersion })
 }
 
-func (s *NativeService) rollbackNativeCPA(ctx context.Context, disc CPADiscovery, backupPath string, cause error) {
+func (s *NativeService) rollbackNativeCPA(ctx context.Context, disc CPADiscovery, backupPath, expectedVersion string, cause error) {
 	if err := restoreExecutable(disc.ExePath, backupPath); err != nil {
 		combined := fmt.Errorf("%w; restore previous CPA executable: %v", cause, err)
 		s.setStage(StageFailed, func(j *Job) {
@@ -396,19 +429,9 @@ func (s *NativeService) rollbackNativeCPA(ctx context.Context, disc CPADiscovery
 		restartErr = restartOSService(restartCtx, disc.Supervision)
 		cancel()
 	case SupervisionSupervisor:
-		if disc.Supervision.ServiceName != "" {
-			restartCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			restartErr = restartOSService(restartCtx, disc.Supervision)
-			cancel()
-		}
-		if restartErr != nil || disc.Supervision.ServiceName == "" {
-			if live := s.discoverCPA(ctx); live.Found && live.PID > 0 {
-				stopCtx, cancelStop := context.WithTimeout(ctx, 15*time.Second)
-				_ = terminateProcess(stopCtx, live.PID, 5*time.Second)
-				cancelStop()
-				restartErr = nil
-			}
-		}
+		restartCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		restartErr = restartOSService(restartCtx, disc.Supervision)
+		cancel()
 	default:
 		time.Sleep(250 * time.Millisecond)
 		if !isLocalCPAPortListening(s.options.CPABaseURL) {
@@ -426,7 +449,7 @@ func (s *NativeService) rollbackNativeCPA(ctx context.Context, disc CPADiscovery
 		})
 		return
 	}
-	if _, err := s.waitForCPAHealth(ctx, 60*time.Second, restoredExited); err != nil {
+	if _, err := s.waitForCPAHealth(ctx, 60*time.Second, restoredExited, expectedVersion); err != nil {
 		combined := fmt.Errorf("%w; previous CPA did not become healthy after rollback: %v", cause, err)
 		s.setStage(StageFailed, func(j *Job) {
 			j.ToVersion = j.FromVersion
@@ -487,7 +510,50 @@ func isLocalCPAPortListening(rawURL string) bool {
 	return true
 }
 
-func (s *NativeService) waitForCPAHealth(ctx context.Context, timeout time.Duration, exited <-chan error) (string, error) {
+func (s *NativeService) probeLocalCPAVersion(ctx context.Context) string {
+	baseURL := strings.TrimRight(strings.TrimSpace(s.options.CPABaseURL), "/")
+	if baseURL == "" {
+		return ""
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	if s.options.CPATLSSkipVerify {
+		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true} // #nosec G402 -- matches operator CPA TLS setting.
+	}
+	client := &http.Client{Timeout: 3 * time.Second, Transport: transport}
+
+	if strings.TrimSpace(s.options.CPAManagementKey) != "" {
+		req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, baseURL+"/v8/management/credentials", nil)
+		if err == nil {
+			req.Header.Set("Authorization", "Bearer "+s.options.CPAManagementKey)
+			if resp, doErr := client.Do(req); doErr == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+					if ver := strings.TrimSpace(resp.Header.Get("X-CPA-VERSION")); ver != "" {
+						return ver
+					}
+				}
+			}
+		}
+	}
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, baseURL+"/healthz", nil)
+	if err != nil {
+		return ""
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	return strings.TrimSpace(resp.Header.Get("X-CPA-VERSION"))
+}
+
+func (s *NativeService) waitForCPAHealth(ctx context.Context, timeout time.Duration, exited <-chan error, expectedVersion string) (string, error) {
 	baseURL := strings.TrimRight(strings.TrimSpace(s.options.CPABaseURL), "/")
 	if baseURL == "" {
 		return "", errors.New("CPA base URL is not configured")
@@ -501,6 +567,7 @@ func (s *NativeService) waitForCPAHealth(ctx context.Context, timeout time.Durat
 		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true} // #nosec G402 -- matches operator CPA TLS setting.
 	}
 	client := &http.Client{Timeout: 3 * time.Second, Transport: transport}
+	expected := strings.TrimSpace(expectedVersion)
 
 	checkOnce := func() (string, bool) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/healthz", nil)
@@ -533,6 +600,9 @@ func (s *NativeService) waitForCPAHealth(ctx context.Context, timeout time.Durat
 			if headerVer := strings.TrimSpace(mgmtResp.Header.Get("X-CPA-VERSION")); headerVer != "" {
 				version = headerVer
 			}
+		}
+		if expected != "" && !versionsEqual(version, expected) {
+			return "", false
 		}
 		return version, true
 	}

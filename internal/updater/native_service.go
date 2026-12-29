@@ -67,6 +67,9 @@ type NativeOptions struct {
 	CPARestartCommand   string
 	// ObservedCPAVersion supplies the running CPA version observed by OMC when available.
 	ObservedCPAVersion func(ctx context.Context) string
+	// RequireObservedCPAVersion refuses native CPA updates when running version cannot be read
+	// (enabled in standalone `updater serve --mode native` so downgrade checks are never skipped).
+	RequireObservedCPAVersion bool
 
 	// ManifestBaseURL overrides https://github.com in tests.
 	ManifestBaseURL string
@@ -83,6 +86,7 @@ type NativeOptions struct {
 // hosts can also manage a local Docker CPA container when no native CPA binary is found.
 type NativeService struct {
 	options   NativeOptions
+	admitMu   sync.Mutex
 	mu        sync.Mutex
 	job       *Job
 	busy      bool
@@ -163,28 +167,33 @@ func (s *NativeService) Wait() {
 // LastJob returns the current or most recent job, refreshing from job.json so stages
 // written by the detached helper process are visible immediately.
 func (s *NativeService) LastJob() *Job {
-	s.mu.Lock()
-	inFlight := s.busy
-	memJob := s.job
-	s.mu.Unlock()
+	diskJob := ReadNativeJob(s.options.StateDir)
 
 	var nativeJob *Job
-	diskJob := ReadNativeJob(s.options.StateDir)
+	s.mu.Lock()
+	var memCopy *Job
+	if s.job != nil {
+		cp := *s.job
+		memCopy = &cp
+	}
 	if diskJob != nil {
-		if !inFlight || memJob == nil || diskJob.ID == memJob.ID {
-			if memJob == nil || diskJob.ID != memJob.ID || diskJob.IsFinished() || stageRank(diskJob.Stage) >= stageRank(memJob.Stage) {
-				s.mu.Lock()
-				s.job = diskJob
-				s.mu.Unlock()
-				snapshot := *diskJob
-				nativeJob = &snapshot
+		if !s.busy || memCopy == nil || diskJob.ID == memCopy.ID {
+			allowInstall := memCopy == nil ||
+				(diskJob.ID == memCopy.ID && (diskJob.IsFinished() || stageRank(diskJob.Stage) >= stageRank(memCopy.Stage))) ||
+				(!s.busy && diskJob.ID != memCopy.ID && diskJob.StartedAtMS > memCopy.StartedAtMS)
+			if allowInstall {
+				installed := *diskJob
+				s.job = &installed
+				cp := *diskJob
+				nativeJob = &cp
 			}
 		}
 	}
-	if nativeJob == nil && memJob != nil {
-		snapshot := *memJob
-		nativeJob = &snapshot
+	if nativeJob == nil && memCopy != nil {
+		nativeJob = memCopy
 	}
+	s.mu.Unlock()
+
 	if s.dockerCPA == nil {
 		return nativeJob
 	}
@@ -275,7 +284,7 @@ func (s *NativeService) resolveOMCTarget(forceWriteCheck bool) Target {
 	target := Target{
 		Product:        ProductOMC,
 		Mode:           ModeNative,
-		RunningVersion: s.options.OMCRunningVersion,
+		RunningVersion: strings.TrimSpace(s.options.OMCRunningVersion),
 		Action:         ActionUnavailable,
 	}
 	exePath, err := s.resolveOMCBinaryPath()
@@ -284,7 +293,12 @@ func (s *NativeService) resolveOMCTarget(forceWriteCheck bool) Target {
 		return target
 	}
 	target.Image = filepath.Base(exePath)
-	if s.isOMCDevBuild(exePath) {
+	if !s.options.InProcessOMC && target.RunningVersion == "" {
+		if probed, probeErr := probeOMCBinaryVersion(context.Background(), exePath); probeErr == nil {
+			target.RunningVersion = probed
+		}
+	}
+	if s.isOMCDevBuild(exePath, target.RunningVersion) {
 		target.Reason = ReasonDevBuild
 		return target
 	}
@@ -301,10 +315,20 @@ func (s *NativeService) resolveOMCTarget(forceWriteCheck bool) Target {
 		target.Reason = sup.CannotRestartReason
 		return target
 	}
-	if !s.options.InProcessOMC && sup.Mode != SupervisionCommand && strings.TrimSpace(s.options.OMCServiceName) == "" && strings.TrimSpace(s.options.OMCRestartCommand) == "" {
-		// External native updater needs a service name or restart command to restart OMC.
-		target.Reason = ReasonServiceRestartNotConfigured
-		return target
+	if !s.options.InProcessOMC {
+		if sup.Mode != SupervisionCommand && strings.TrimSpace(s.options.OMCServiceName) == "" && strings.TrimSpace(s.options.OMCRestartCommand) == "" {
+			// External native updater needs a service name or restart command to restart OMC.
+			target.Reason = ReasonServiceRestartNotConfigured
+			return target
+		}
+		if strings.TrimSpace(s.options.OMCHealthURL) == "" {
+			target.Reason = ReasonServiceRestartNotConfigured
+			return target
+		}
+		if target.RunningVersion == "" {
+			target.Reason = ReasonBinaryNotWritable
+			return target
+		}
 	}
 	target.Action = ActionAvailable
 	return target
@@ -323,27 +347,28 @@ func (s *NativeService) Update(ctx context.Context, request UpdateRequest) (Job,
 		}
 	}
 
+	s.admitMu.Lock()
+	defer s.admitMu.Unlock()
+
+	s.mu.Lock()
+	nativeBusy := s.busy
+	s.mu.Unlock()
+	if nativeBusy || (s.dockerCPA != nil && s.dockerCPA.IsBusy()) {
+		return Job{}, ErrBusy
+	}
+
 	switch request.Product {
 	case ProductOMC:
 		if !s.options.ManageOMC {
 			return Job{}, &UnavailableError{Reason: ReasonBinaryNotWritable}
-		}
-		if s.dockerCPA != nil && s.dockerCPA.IsBusy() {
-			return Job{}, ErrBusy
 		}
 		return s.startNativeOMC(ctx, []byte(request.Manifest), request.Signature, proxyURL, isDirect)
 	case ProductCPA:
 		if !s.options.ManageCPA {
 			return Job{}, &UnavailableError{Reason: ReasonCPANotLocal}
 		}
-		s.mu.Lock()
-		nativeBusy := s.busy
-		s.mu.Unlock()
-		if nativeBusy || (s.dockerCPA != nil && s.dockerCPA.IsBusy()) {
-			return Job{}, ErrBusy
-		}
-		if s.shouldUseLocalDockerCPA(ctx) {
-			return s.dockerCPA.Start(ctx, strings.TrimSpace(request.ProxyURL))
+		if useDocker, listenerPID := s.shouldUseLocalDockerCPA(ctx); useDocker {
+			return s.dockerCPA.Start(ctx, strings.TrimSpace(request.ProxyURL), listenerPID)
 		}
 		return s.startNativeCPA(ctx, strings.TrimSpace(request.TargetVersion), proxyURL, isDirect)
 	default:
@@ -351,14 +376,14 @@ func (s *NativeService) Update(ctx context.Context, request UpdateRequest) (Job,
 	}
 }
 
-func (s *NativeService) isOMCDevBuild(exePath string) bool {
+func (s *NativeService) isOMCDevBuild(exePath, runningVersion string) bool {
 	if s.options.OMCDevBuild {
 		return true
 	}
 	if s.options.InProcessOMC && IsDevExecutablePath(exePath) {
 		return true
 	}
-	if running := strings.TrimSpace(s.options.OMCRunningVersion); running != "" {
+	if running := strings.TrimSpace(runningVersion); running != "" {
 		if _, err := release.ParseVersion(running); err != nil {
 			return true
 		}
@@ -366,22 +391,26 @@ func (s *NativeService) isOMCDevBuild(exePath string) bool {
 	return false
 }
 
-func (s *NativeService) shouldUseLocalDockerCPA(ctx context.Context) bool {
+func (s *NativeService) shouldUseLocalDockerCPA(ctx context.Context) (bool, int) {
 	if s.dockerCPA == nil {
-		return false
+		return false, 0
 	}
 	if strings.TrimSpace(s.options.CPAContainerName) != "" {
-		return true
+		return true, 0
 	}
 	if strings.TrimSpace(s.options.CPABinaryPath) != "" {
-		return false
+		return false, 0
 	}
-	if disc := s.discoverCPA(ctx); disc.Found {
-		return false
-	} else {
-		_, ok := s.dockerCPA.ResolveTarget(ctx, isDockerProxyBinary(disc.ExePath))
-		return ok
+	disc := s.discoverCPA(ctx)
+	if disc.Found {
+		return false, 0
 	}
+	listenerPID := 0
+	if disc.IsContainerListener {
+		listenerPID = disc.PID
+	}
+	_, ok := s.dockerCPA.ResolveTarget(ctx, disc.IsContainerListener || isDockerProxyBinary(disc.ExePath), listenerPID)
+	return ok, listenerPID
 }
 
 func (s *NativeService) buildDownloadClient(proxyURL string, isDirect bool) (*release.ManifestClient, error) {
@@ -416,7 +445,10 @@ func (s *NativeService) startNativeOMC(ctx context.Context, manifest []byte, sig
 	if err != nil {
 		return Job{}, err
 	}
-	runningVersion := strings.TrimSpace(s.options.OMCRunningVersion)
+	runningVersion := strings.TrimSpace(target.RunningVersion)
+	if !s.options.InProcessOMC && runningVersion == "" {
+		return Job{}, errors.New("could not determine currently installed OMC version for standalone update")
+	}
 	if runningVersion != "" && release.CompareVersions(runningVersion, verified.Version).State == release.UpdateAhead {
 		return Job{}, fmt.Errorf("the release manifest is for %s, older than the running %s", verified.Version, runningVersion)
 	}
@@ -498,7 +530,7 @@ func (s *NativeService) runNativeOMC(
 		})
 	}
 
-	if s.options.OMCRunningVersion != "" && release.CompareVersions(s.options.OMCRunningVersion, verified.Version).State == release.UpToDate {
+	if job.FromVersion != "" && release.CompareVersions(job.FromVersion, verified.Version).State == release.UpToDate {
 		s.setStage(StageAlreadyCurrent, func(j *Job) { j.ToVersion = verified.Version })
 		return
 	}
@@ -548,10 +580,21 @@ func (s *NativeService) runNativeOMC(
 	backupPath := exePath + nativeBackupSuffix
 
 	// Supervisor-managed native process (systemd, launchd, NSSM, WinSW): swap atomically
-	// BEFORE exiting, record pending-verify.json for Layer 1 startup self-rollback, and exit
-	// so the supervisor launches the new binary cleanly.
+	// BEFORE exiting, record pending-verify.json for Layer 1 startup self-rollback, launch
+	// an independent rollback monitor when HealthURL is configured so crashes/hangs before
+	// Layer 1 still restore the backup within HealthTimeout, and exit for the supervisor.
 	if supervision.Mode == SupervisionSupervisor && s.options.InProcessOMC {
 		s.setStage(StageStopping, nil)
+		var monitorPlanPath string
+		if strings.TrimSpace(s.options.OMCHealthURL) != "" {
+			launchedPlan, err := s.launchNativeApplyHelper(job, verified.Version, exePath, stagedPath, backupPath, supervision, true)
+			if err != nil {
+				cleanupStaged()
+				fail(err)
+				return
+			}
+			monitorPlanPath = launchedPlan
+		}
 		if err := WritePendingNativeVerify(s.options.StateDir, PendingNativeVerify{
 			JobID:       job.ID,
 			Product:     ProductOMC,
@@ -561,6 +604,9 @@ func (s *NativeService) runNativeOMC(
 			ToVersion:   verified.Version,
 			StartedAtMS: job.StartedAtMS,
 		}); err != nil {
+			if monitorPlanPath != "" {
+				_ = removeFileRetry(monitorPlanPath)
+			}
 			cleanupStaged()
 			fail(fmt.Errorf("persist startup verification state: %w", err))
 			return
@@ -579,42 +625,70 @@ func (s *NativeService) runNativeOMC(
 		return
 	}
 
-	// External native updater (not in-process): swap & run the configured service restart directly.
+	// External native updater (not in-process): swap, restart, verify health & version,
+	// and roll back with bounded timeouts and verified recovery.
 	if !s.options.InProcessOMC {
+		if strings.TrimSpace(s.options.OMCHealthURL) == "" {
+			cleanupStaged()
+			fail(errors.New("OMCPA_UPDATER_OMC_HEALTH_URL is required before replacing OMC"))
+			return
+		}
 		s.setStage(StageStopping, nil)
 		if err := swapExecutable(exePath, stagedPath, backupPath); err != nil {
 			cleanupStaged()
 			fail(err)
 			return
 		}
+		rollbackExternal := func(cause error) {
+			if restoreErr := restoreExecutable(exePath, backupPath); restoreErr != nil {
+				_ = os.RemoveAll(stagingDir)
+				combined := fmt.Errorf("%w; restore previous executable: %v", cause, restoreErr)
+				s.setStage(StageFailed, func(j *Job) {
+					j.ToVersion = j.FromVersion
+					j.Error = security.RedactText(combined.Error())
+				})
+				return
+			}
+			rollbackCtx, cancelRollback := context.WithTimeout(ctx, 2*time.Minute)
+			rbRestartErr := restartOSService(rollbackCtx, supervision)
+			cancelRollback()
+			if rbRestartErr != nil {
+				_ = os.RemoveAll(stagingDir)
+				combined := fmt.Errorf("%w; restart previous service: %v", cause, rbRestartErr)
+				s.setStage(StageFailed, func(j *Job) {
+					j.ToVersion = j.FromVersion
+					j.Error = security.RedactText(combined.Error())
+				})
+				return
+			}
+			if rbHealthErr := waitForNativeHealth(ctx, s.options.OMCHealthURL, 60*time.Second, nil, job.FromVersion); rbHealthErr != nil {
+				_ = os.RemoveAll(stagingDir)
+				combined := fmt.Errorf("%w; previous service did not become healthy after rollback: %v", cause, rbHealthErr)
+				s.setStage(StageFailed, func(j *Job) {
+					j.ToVersion = j.FromVersion
+					j.Error = security.RedactText(combined.Error())
+				})
+				return
+			}
+			_ = os.RemoveAll(stagingDir)
+			s.setStage(StageRolledBack, func(j *Job) {
+				j.ToVersion = j.FromVersion
+				j.Error = security.RedactText(cause.Error())
+			})
+		}
+
 		s.setStage(StageStarting, nil)
 		restartCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		restartErr := restartOSService(restartCtx, supervision)
 		cancel()
 		if restartErr != nil {
-			_ = restoreExecutable(exePath, backupPath)
-			_, _ = func() (int, error) { return 0, restartOSService(ctx, supervision) }()
-			_ = os.RemoveAll(stagingDir)
-			s.setStage(StageRolledBack, func(j *Job) {
-				j.ToVersion = j.FromVersion
-				j.Error = security.RedactText(restartErr.Error())
-			})
+			rollbackExternal(restartErr)
 			return
 		}
 		s.setStage(StageVerifying, nil)
-		if s.options.OMCHealthURL != "" {
-			if err := waitForNativeHealth(ctx, s.options.OMCHealthURL, s.options.Timing.HealthTimeout, nil); err != nil {
-				_ = restoreExecutable(exePath, backupPath)
-				rollbackCtx, cancelRollback := context.WithTimeout(ctx, 2*time.Minute)
-				_ = restartOSService(rollbackCtx, supervision)
-				cancelRollback()
-				_ = os.RemoveAll(stagingDir)
-				s.setStage(StageRolledBack, func(j *Job) {
-					j.ToVersion = j.FromVersion
-					j.Error = security.RedactText(err.Error())
-				})
-				return
-			}
+		if err := waitForNativeHealth(ctx, s.options.OMCHealthURL, s.options.Timing.HealthTimeout, nil, verified.Version); err != nil {
+			rollbackExternal(err)
+			return
 		}
 		_ = removeFileRetry(backupPath)
 		_ = os.RemoveAll(stagingDir)
@@ -626,11 +700,30 @@ func (s *NativeService) runNativeOMC(
 	// binary so the helper waits for clean shutdown, swaps on disk (including Windows lock
 	// release), restarts in the original working directory, verifies health, and rolls back
 	// automatically if the new binary fails to start.
+	if _, err := s.launchNativeApplyHelper(job, verified.Version, exePath, stagedPath, backupPath, supervision, false); err != nil {
+		cleanupStaged()
+		fail(err)
+		return
+	}
+
+	if supervision.Mode != SupervisionCommand {
+		s.setStage(StageStopping, nil)
+		if s.options.OMCShutdown != nil {
+			s.options.OMCShutdown(0)
+		}
+	}
+}
+
+func (s *NativeService) launchNativeApplyHelper(
+	job Job,
+	targetVersion string,
+	exePath, stagedPath, backupPath string,
+	supervision SupervisionInfo,
+	preSwapped bool,
+) (string, error) {
 	helperPath := filepath.Join(s.options.StateDir, nativeHelperName())
 	if err := copyExecutableFile(exePath, helperPath); err != nil {
-		cleanupStaged()
-		fail(fmt.Errorf("prepare updater helper: %w", err))
-		return
+		return "", fmt.Errorf("prepare updater helper: %w", err)
 	}
 	planPath := filepath.Join(s.options.StateDir, fmt.Sprintf("plan-%s.json", job.ID))
 	ackPath := filepath.Join(s.options.StateDir, fmt.Sprintf("ack-%s", job.ID))
@@ -659,15 +752,14 @@ func (s *NativeService) runNativeOMC(
 		DotEnvKeys:      append([]string(nil), s.options.OMCDotEnvKeys...),
 		HealthURL:       s.options.OMCHealthURL,
 		HealthTimeoutMS: s.options.Timing.HealthTimeout.Milliseconds(),
+		PreSwapped:      preSwapped,
 		Supervision:     supervision,
 		FromVersion:     job.FromVersion,
-		ToVersion:       verified.Version,
+		ToVersion:       targetVersion,
 		StartedAtMS:     job.StartedAtMS,
 	}
 	if err := writeJSONAtomic(planPath, plan); err != nil {
-		cleanupStaged()
-		fail(fmt.Errorf("write apply plan: %w", err))
-		return
+		return "", fmt.Errorf("write apply plan: %w", err)
 	}
 
 	helperLog := filepath.Join(s.options.StateDir, "last-apply.log")
@@ -681,12 +773,10 @@ func (s *NativeService) runNativeOMC(
 	}
 	if err := helperCmd.Start(); err != nil {
 		_ = removeFileRetry(planPath)
-		cleanupStaged()
-		fail(fmt.Errorf("start updater helper: %w", err))
-		return
+		return "", fmt.Errorf("start updater helper: %w", err)
 	}
 
-	// Wait for the helper to confirm it read the plan before shutting down OMC.
+	// Wait for the helper to confirm it read the plan before mutating or shutting down OMC.
 	ackDeadline := time.Now().Add(10 * time.Second)
 	acked := false
 	for time.Now().Before(ackDeadline) {
@@ -698,17 +788,28 @@ func (s *NativeService) runNativeOMC(
 	}
 	if !acked {
 		_ = removeFileRetry(planPath)
-		cleanupStaged()
-		fail(errors.New("updater helper did not confirm startup; running server left untouched"))
-		return
+		return "", errors.New("updater helper did not confirm startup; running server left untouched")
 	}
+	return planPath, nil
+}
 
-	if supervision.Mode != SupervisionCommand {
-		s.setStage(StageStopping, nil)
-		if s.options.OMCShutdown != nil {
-			s.options.OMCShutdown(0)
-		}
+func probeOMCBinaryVersion(ctx context.Context, binaryPath string) (string, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, binaryPath, ROLE_COMMAND, "probe")
+	output, err := cmd.Output()
+	if err != nil {
+		return "", err
 	}
+	var info ProbeInfo
+	if err := json.Unmarshal(output, &info); err != nil {
+		return "", err
+	}
+	version := strings.TrimSpace(info.Version)
+	if version == "" {
+		return "", errors.New("empty version from updater probe")
+	}
+	return version, nil
 }
 
 func probeStagedOMCBinary(ctx context.Context, binaryPath, expectedVersion string) error {

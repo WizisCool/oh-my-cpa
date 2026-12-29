@@ -177,6 +177,19 @@ test('a running update reports the step it has reached, in the order the updater
   assert.deepEqual(deriveUpdateOffer(createVersion({ product: 'cpa' }), nativeUpdater, 'cpa'), {
     kind: 'blocked', reasonKey: 'sys.update_blocked.cpa_process_not_found', image: '',
   });
+  // service_restart_not_configured uses product-specific guidance (OMCPA_UPDATER_RESTART_COMMAND vs OMCPA_CPA_RESTART_COMMAND).
+  const restartBlocked = createUpdater({
+    products: [
+      { product: 'omc', mode: 'native', action: 'unavailable', reason: 'service_restart_not_configured', image: 'oh-my-cpa' },
+      { product: 'cpa', mode: 'native', action: 'unavailable', reason: 'service_restart_not_configured', image: 'cli-proxy-api' },
+    ],
+  });
+  assert.deepEqual(deriveUpdateOffer(createVersion({ product: 'omc' }), restartBlocked, 'omc'), {
+    kind: 'blocked', reasonKey: 'sys.update_blocked.service_restart_not_configured', image: 'oh-my-cpa',
+  });
+  assert.deepEqual(deriveUpdateOffer(createVersion({ product: 'cpa' }), restartBlocked, 'cpa'), {
+    kind: 'blocked', reasonKey: 'sys.update_blocked.cpa_service_restart_not_configured', image: 'cli-proxy-api',
+  });
   // In pnpm dev / branch builds, OMC is indeterminate (or dev_build) while CPA remains updatable.
   const devUpdater = createUpdater({
     products: [

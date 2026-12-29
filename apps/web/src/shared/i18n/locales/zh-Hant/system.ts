@@ -127,6 +127,7 @@ export default {
   "sys.update_blocked.signature_unavailable": "此建置不含發布簽章公鑰，無法驗證更新來源，需手動更新。",
   "sys.update_blocked.binary_not_writable": "目前進程對 {image} 所在目錄無寫入權限；請授予寫入權限或透過 OMCPA_UPDATER_URL 委派獨立更新服務。",
   "sys.update_blocked.service_restart_not_configured": "目前託管服務未設定自動重啟；請開啟自動重啟策略或設定 OMCPA_UPDATER_RESTART_COMMAND。",
+  "sys.update_blocked.cpa_service_restart_not_configured": "託管 CLIProxyAPI 的服務未設定可重啟策略；請設定 OMCPA_CPA_SERVICE_NAME 或 OMCPA_CPA_RESTART_COMMAND。",
   "sys.update_blocked.cpa_not_local": "CLIProxyAPI 執行於其他主機；可在目標主機執行 oh-my-cpa updater serve --mode native 並設定 OMCPA_CPA_UPDATER_URL。",
   "sys.update_blocked.cpa_process_not_found": "未能自動定位本機 CLIProxyAPI 可執行檔；請設定 OMCPA_CPA_BINARY_PATH 或 OMCPA_CPA_UPDATER_URL 以啟用一鍵更新。",
   "sys.update_blocked.cpa_permission_denied": "目前進程無權管理本機 CLIProxyAPI 進程；請以相應權限執行 oh-my-cpa updater serve --mode native 並設定 OMCPA_CPA_UPDATER_URL。",

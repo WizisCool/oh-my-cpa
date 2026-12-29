@@ -119,7 +119,9 @@ OMC 会在启动时以及收到 CPA 配置或凭证变更信号（经防抖合�
 | `OMCPA_UPDATER_CPA_CONTAINER` | 按 `OMCPA_CPA_BASE_URL` 解析 | 显式指定 CPA 容器名称 |
 | `OMCPA_UPDATER_SELF_CONTAINER` | 自动识别 | 更新器自身容器名或 ID |
 | `OMCPA_UPDATER_LINK_NETWORK` | 空 | `updater install` 建立的桥接网络 |
-| `OMCPA_UPDATER_HEALTH_TIMEOUT` | `5m` | 更新器等待新容器或原生进程变为健康的超时时长；显式设置后还会在镜像 `start-period` 过期后继续等待慢迁移完成 |
+| `OMCPA_UPDATER_HEALTH_TIMEOUT` | `5m`（原生 CPA 默认 `90s`） | 更新器等待新容器或原生进程变为健康的超时时长；显式设置后会覆盖容器（含忽略镜像 `start-period` 过期继续等待慢迁移）、原生 OMC 与原生 CPA 的健康等待上限 |
+| `OMCPA_UPDATER_OMC_BINARY` | 空 | 仅独立原生更新器（`updater serve --mode native`）：指定要托管的 `oh-my-cpa` 二进制路径（设置后才会启用独立模式下的 OMC 更新） |
+| `OMCPA_UPDATER_OMC_HEALTH_URL` | 按 `OMCPA_LISTEN_ADDR` 与 `OMCPA_BASE_PATH` 推导 | 仅独立原生更新器：重启 OMC 后、删除旧备份前用于校验的健康检查地址 |
 | `OMCPA_UPDATER_PUBLIC_KEY` | 内置公钥 | 分支构建覆盖签名的 Base64 Ed25519 公钥 |
 | `OMCPA_UPDATER_RESTART_MODE` | `auto` | 原生 OMC 重启策略：`auto`、`direct` 或 `supervisor` |
 | `OMCPA_UPDATER_SERVICE_NAME` | 自动识别 | 原生 OMC 托管服务名（`systemd`、`launchd`、Windows Service 或 FreeBSD `rc.d`） |

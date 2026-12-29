@@ -124,6 +124,7 @@ export default {
   'sys.update_blocked.signature_unavailable': '此构建不含发布签名公钥，无法校验更新来源，需手动更新。',
   'sys.update_blocked.binary_not_writable': '当前进程对 {image} 所在目录无写入权限；请授予写权限或配置 OMCPA_UPDATER_URL 使用独立更新服务。',
   'sys.update_blocked.service_restart_not_configured': '当前托管服务未配置自动重启；请开启自动重启策略或设置 OMCPA_UPDATER_RESTART_COMMAND。',
+  'sys.update_blocked.cpa_service_restart_not_configured': '托管 CLIProxyAPI 的服务未配置可重启策略；请设置 OMCPA_CPA_SERVICE_NAME 或 OMCPA_CPA_RESTART_COMMAND。',
   'sys.update_blocked.cpa_not_local': 'CLIProxyAPI 运行在其他主机上；可在目标主机运行 oh-my-cpa updater serve --mode native 并配置 OMCPA_CPA_UPDATER_URL。',
   'sys.update_blocked.cpa_process_not_found': '未能自动定位本机 CLIProxyAPI 可执行文件；请设置 OMCPA_CPA_BINARY_PATH 或 OMCPA_CPA_UPDATER_URL 开启一键更新。',
   'sys.update_blocked.cpa_permission_denied': '当前进程无权限管理本机 CLIProxyAPI 进程；请以对应权限运行 oh-my-cpa updater serve --mode native 并配置 OMCPA_CPA_UPDATER_URL。',

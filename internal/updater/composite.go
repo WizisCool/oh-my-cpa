@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 )
 
 // Manager is the control-plane interface implemented by the Docker HTTP client,
@@ -26,6 +27,10 @@ const (
 type CompositeManager struct {
 	Primary Manager
 	CPA     Manager
+
+	mu                  sync.Mutex
+	lastAdmittedProduct string
+	lastAdmittedJobID   string
 }
 
 // Status combines Primary's OMC state with CPA's state. A failure on the secondary
@@ -59,6 +64,8 @@ func (c *CompositeManager) Status(ctx context.Context) (StatusResponse, error) {
 		if !found {
 			cpaTarget = Target{Product: ProductCPA, Action: ActionUnavailable, Reason: ReasonCPAProcessNotFound}
 		}
+		cpaTarget.ProxyPullSupported = boolPtr(cpaStatus.ProxyPullSupported)
+		cpaTarget.DirectPullSupported = boolPtr(cpaStatus.DirectPullSupported)
 		cpaJob = cpaStatus.Job
 	case errors.As(cpaErr, &refused):
 		cpaTarget = Target{Product: ProductCPA, Action: ActionUnavailable, Reason: ReasonCPAUpdaterRejected}
@@ -73,6 +80,12 @@ func (c *CompositeManager) Status(ctx context.Context) (StatusResponse, error) {
 			merged = append(merged, cpaTarget)
 			replaced = true
 		} else {
+			if target.ProxyPullSupported == nil {
+				target.ProxyPullSupported = boolPtr(primary.ProxyPullSupported)
+			}
+			if target.DirectPullSupported == nil {
+				target.DirectPullSupported = boolPtr(primary.DirectPullSupported)
+			}
 			merged = append(merged, target)
 		}
 	}
@@ -80,28 +93,78 @@ func (c *CompositeManager) Status(ctx context.Context) (StatusResponse, error) {
 		merged = append(merged, cpaTarget)
 	}
 	primary.Products = merged
-	primary.Job = selectLatestJob(primary.Job, cpaJob)
+	c.mu.Lock()
+	lastProduct, lastJobID := c.lastAdmittedProduct, c.lastAdmittedJobID
+	c.mu.Unlock()
+	primary.Job = selectCompositeJob(primary.Job, cpaJob, lastProduct, lastJobID)
 	return primary, nil
 }
 
-// Update routes one product to its owning updater while preventing concurrent
-// updates across the primary and secondary updaters.
+// Update routes one product to its owning updater while serializing cross-backend
+// admission so OMC and CPA cannot start concurrently.
 func (c *CompositeManager) Update(ctx context.Context, request UpdateRequest) (Job, error) {
 	if c.Primary == nil {
 		return Job{}, ErrUnreachable
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	if c.CPA == nil || request.Product != ProductCPA {
 		if c.CPA != nil {
 			if status, err := c.CPA.Status(ctx); err == nil && status.Job != nil && !status.Job.IsFinished() {
 				return Job{}, &RefusedError{Status: http.StatusConflict, Code: "busy", Message: ErrBusy.Error()}
 			}
 		}
-		return c.Primary.Update(ctx, request)
+		job, err := c.Primary.Update(ctx, request)
+		if err == nil {
+			c.lastAdmittedProduct = request.Product
+			c.lastAdmittedJobID = job.ID
+		}
+		return job, err
 	}
 	if status, err := c.Primary.Status(ctx); err == nil && status.Job != nil && !status.Job.IsFinished() {
 		return Job{}, &RefusedError{Status: http.StatusConflict, Code: "busy", Message: ErrBusy.Error()}
 	}
-	return c.CPA.Update(ctx, request)
+	job, err := c.CPA.Update(ctx, request)
+	if err == nil {
+		c.lastAdmittedProduct = ProductCPA
+		c.lastAdmittedJobID = job.ID
+	}
+	return job, err
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+func selectCompositeJob(primary, secondary *Job, lastProduct, lastJobID string) *Job {
+	if primary == nil {
+		return secondary
+	}
+	if secondary == nil {
+		return primary
+	}
+	if !primary.IsFinished() && secondary.IsFinished() {
+		return primary
+	}
+	if primary.IsFinished() && !secondary.IsFinished() {
+		return secondary
+	}
+	// Prefer the most recently admitted job tracked locally so clock skew between
+	// independent hosts cannot hide a newly completed job from the completion watcher.
+	if lastJobID != "" {
+		if primary.ID == lastJobID {
+			return primary
+		}
+		if secondary.ID == lastJobID {
+			return secondary
+		}
+	}
+	if lastProduct == ProductCPA {
+		return secondary
+	}
+	if lastProduct == ProductOMC {
+		return primary
+	}
+	return selectLatestJob(primary, secondary)
 }
 
 func selectLatestJob(primary, secondary *Job) *Job {

@@ -150,33 +150,38 @@ func extractBinaryFromTarGz(archivePath, binaryName, destinationPath string) err
 
 	tr := tar.NewReader(gz)
 	extracted := false
+	cleanupOnErr := func(err error) error {
+		if extracted {
+			_ = os.Remove(destinationPath)
+		}
+		return err
+	}
 	for {
 		header, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("read tar.gz archive: %w", err)
+			return cleanupOnErr(fmt.Errorf("read tar.gz archive: %w", err))
 		}
 		ok, err := matchesArchiveBinary(header.Name, binaryName)
 		if err != nil {
-			return err
+			return cleanupOnErr(err)
 		}
 		if !ok {
 			continue
 		}
 		if header.Typeflag != tar.TypeReg {
-			return fmt.Errorf("archive entry %q is not a regular file", header.Name)
+			return cleanupOnErr(fmt.Errorf("archive entry %q is not a regular file", header.Name))
 		}
 		if extracted {
-			_ = os.Remove(destinationPath)
-			return fmt.Errorf("archive contains multiple %q entries", binaryName)
+			return cleanupOnErr(fmt.Errorf("archive contains multiple %q entries", binaryName))
 		}
 		if header.Size > maxExtractedBinaryBytes {
-			return errors.New("extracted binary exceeds the size limit")
+			return cleanupOnErr(errors.New("extracted binary exceeds the size limit"))
 		}
 		if err := writeExtractedBinary(tr, destinationPath); err != nil {
-			return err
+			return cleanupOnErr(err)
 		}
 		extracted = true
 	}

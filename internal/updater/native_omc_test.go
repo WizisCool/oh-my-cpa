@@ -574,13 +574,14 @@ func main() {
 		os.Exit(1)
 	}
 	addr := os.Getenv("FAKE_CPA_LISTEN")
+	childSecret := os.Getenv("CPA_CHILD_ONLY_MGMT_SECRET")
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-CPA-VERSION", %q)
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.HandleFunc("/v8/management/credentials", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-mgmt-key" {
+		if childSecret != "child-only-secret" || r.Header.Get("Authorization") != "Bearer test-mgmt-key" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -625,12 +626,14 @@ func TestNativeCPAAutoDiscoveryUpgradeAndRollback(t *testing.T) {
 	cpaExe := filepath.Join(cpaDir, binName)
 	buildFakeCPAExecutable(t, cpaExe, "v8.1.30", false, false)
 
-	// Start fake CPA v8.1.30 on a free loopback port so port-based discovery finds it.
+	// Start fake CPA v8.1.30 on a free loopback port with a child-only management secret
+	// that is NOT in the updater process's environment, verifying env capture & preservation
+	// across both replacement and rollback.
 	addr := freeLoopbackAddr(t)
 	t.Setenv("FAKE_CPA_LISTEN", addr)
 	cpaCmd := exec.Command(cpaExe, "-config", configPath)
 	cpaCmd.Dir = cpaDir
-	cpaCmd.Env = os.Environ()
+	cpaCmd.Env = append(os.Environ(), "CPA_CHILD_ONLY_MGMT_SECRET=child-only-secret")
 	if err := cpaCmd.Start(); err != nil {
 		t.Fatalf("start fake CPA: %v", err)
 	}
@@ -999,4 +1002,228 @@ func TestDevBuildBlocksOMCAndUpgradesLocalDockerCPA(t *testing.T) {
 	if len(unmatchedStatus.Products) != 1 || unmatchedStatus.Products[0].Action != ActionUnavailable || unmatchedStatus.Products[0].Reason != ReasonCPAProcessNotFound {
 		t.Fatalf("unmatched target = %+v, want cpa_process_not_found", unmatchedStatus.Products)
 	}
+}
+
+func TestHardenedSecurityAndCorrectnessInvariants(t *testing.T) {
+	t.Parallel()
+
+	t.Run("CPAOnly Docker service refuses OMC even beside a running OMC container", func(t *testing.T) {
+		daemon, engine := newFakeDaemon(t)
+		keys := newSigner(t)
+		daemon.addImage(OMC_REPOSITORY+":latest", "sha256:omc-old", "v1.0.0")
+		daemon.addImage("eceasy/cli-proxy-api:latest", "sha256:cpa-old", "v8.1.30")
+		omc := daemon.addContainer(containerSpec{name: "oh-my-cpa", image: OMC_REPOSITORY + ":latest"})
+		daemon.addContainer(containerSpec{name: "cli-proxy-api", image: "eceasy/cli-proxy-api:latest"})
+
+		svc := NewService(Options{
+			Engine:       engine,
+			Timing:       testTiming(),
+			PublicKey:    keys.publicKey,
+			CPAContainer: "cli-proxy-api",
+			CPAOnly:      true,
+			ControlToken: "cpa-only-token",
+		})
+		targets := svc.Targets(context.Background())
+		if len(targets) != 1 || targets[0].Product != ProductCPA {
+			t.Fatalf("CPAOnly targets = %+v, want only CPA", targets)
+		}
+		manifest, sig := keys.manifest("v1.1.0", OMC_REPOSITORY, TEST_DIGEST)
+		_, err := svc.Start(context.Background(), ProductOMC, manifest, sig, "")
+		var unavailable *UnavailableError
+		if !errors.As(err, &unavailable) {
+			t.Fatalf("expected UnavailableError for OMC on CPAOnly service, got %v", err)
+		}
+		if got := daemon.named("oh-my-cpa"); got == nil || got.ID != omc.ID {
+			t.Fatalf("OMC container must remain untouched, got %+v", got)
+		}
+	})
+
+	t.Run("local Docker CPA rejects non-CPA container on configured port and unverified host-network CPA", func(t *testing.T) {
+		daemon, _ := newFakeDaemon(t)
+		daemon.addImage("nginx:latest", "sha256:nginx", "1.27")
+		daemon.addImage("eceasy/cli-proxy-api:latest", "sha256:cpa-host", "v8.1.30")
+		daemon.addContainer(containerSpec{
+			name:  "reverse-proxy",
+			image: "nginx:latest",
+			ports: map[string][]PortBinding{"80/tcp": {{HostIP: "127.0.0.1", HostPort: "18317"}}},
+		})
+		hostCPA := daemon.addContainer(containerSpec{
+			name:  "host-cpa",
+			image: "eceasy/cli-proxy-api:latest",
+		})
+		hostCPA.HostConfig["NetworkMode"] = "host"
+		hostCPA.Health = "healthy"
+
+		nginxSvc := NewNativeService(NativeOptions{
+			StateDir:            filepath.Join(t.TempDir(), "nginx"),
+			ManageCPA:           true,
+			AllowLocalDockerCPA: true,
+			LocalDockerEndpoint: daemon.socketPath,
+			CPABaseURL:          "http://127.0.0.1:18317",
+		})
+		st, err := nginxSvc.Status(context.Background())
+		if err != nil || len(st.Products) != 1 || st.Products[0].Action != ActionUnavailable || st.Products[0].Container != "" {
+			t.Fatalf("nginx on CPA port must not match as CPA: %+v err=%v", st, err)
+		}
+
+		hostSvc := NewNativeService(NativeOptions{
+			StateDir:            filepath.Join(t.TempDir(), "host"),
+			ManageCPA:           true,
+			AllowLocalDockerCPA: true,
+			LocalDockerEndpoint: daemon.socketPath,
+			CPABaseURL:          "http://127.0.0.1:19999",
+		})
+		hostSt, err := hostSvc.Status(context.Background())
+		if err != nil || len(hostSt.Products) != 1 || hostSt.Products[0].Action != ActionUnavailable {
+			t.Fatalf("unverified host-network CPA on unrelated port must not auto-match: %+v err=%v", hostSt, err)
+		}
+	})
+
+	t.Run("waitForNativeHealth rejects empty JSON, HTML, and mismatched version", func(t *testing.T) {
+		var body string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(body))
+		}))
+		t.Cleanup(srv.Close)
+
+		for _, bad := range []string{`{}`, `<html>ok</html>`, `{"status":"failed","version":"v1.1.0"}`, `{"status":"ok","version":"v1.0.0"}`} {
+			body = bad
+			if err := waitForNativeHealth(context.Background(), srv.URL, 150*time.Millisecond, nil, "v1.1.0"); err == nil {
+				t.Fatalf("expected waitForNativeHealth to reject %q for expected v1.1.0", bad)
+			}
+		}
+		body = `{"status":"ok","version":"v1.1.0"}`
+		if err := waitForNativeHealth(context.Background(), srv.URL, time.Second, nil, "v1.1.0"); err != nil {
+			t.Fatalf("expected valid healthz matching version to pass, got %v", err)
+		}
+	})
+
+	t.Run("pending verify requires matching version on completion and retains retry record on restore failure", func(t *testing.T) {
+		stateDir := filepath.Join(t.TempDir(), "state")
+		exeDir := filepath.Join(t.TempDir(), "bin")
+		if err := os.MkdirAll(exeDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		exePath := filepath.Join(exeDir, "oh-my-cpa")
+		backupPath := exePath + nativeBackupSuffix
+		if err := os.WriteFile(exePath, []byte("new"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pending := PendingNativeVerify{
+			JobID:       "omc-pending-1",
+			Product:     ProductOMC,
+			ExePath:     exePath,
+			BackupPath:  backupPath,
+			FromVersion: "v1.0.0",
+			ToVersion:   "v1.1.0",
+			StartedAtMS: time.Now().UnixMilli(),
+		}
+		if err := WritePendingNativeVerify(stateDir, pending); err != nil {
+			t.Fatal(err)
+		}
+		// Mismatched running version must NOT mark StageDone.
+		CompletePendingNativeVerify(stateDir, "v1.0.0")
+		job := ReadNativeJob(stateDir)
+		if job == nil || job.Stage != StageFailed {
+			t.Fatalf("version mismatch must record StageFailed, got %+v", job)
+		}
+
+		// Missing backup causes restore failure: must return false and retain pending-verify.json for retry.
+		if err := WritePendingNativeVerify(stateDir, pending); err != nil {
+			t.Fatal(err)
+		}
+		if RollbackPendingNativeVerify(stateDir, errors.New("boot error")) {
+			t.Fatal("rollback must return false when restoreExecutable fails")
+		}
+		if stillPending, err := ReadPendingNativeVerify(stateDir); err != nil || stillPending == nil {
+			t.Fatalf("pending-verify.json must be preserved on restore failure: %+v err=%v", stillPending, err)
+		}
+	})
+
+	t.Run("TAR extraction cleans up destination file if a later entry fails", func(t *testing.T) {
+		dir := t.TempDir()
+		archivePath := filepath.Join(dir, "bad.tar.gz")
+		f, err := os.Create(archivePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gw := gzip.NewWriter(f)
+		tw := tar.NewWriter(gw)
+		payload := []byte("fake-bin")
+		_ = tw.WriteHeader(&tar.Header{Name: "oh-my-cpa", Mode: 0o755, Size: int64(len(payload)), Typeflag: tar.TypeReg})
+		_, _ = tw.Write(payload)
+		_ = tw.WriteHeader(&tar.Header{Name: "../escape", Mode: 0o644, Size: 3, Typeflag: tar.TypeReg})
+		_, _ = tw.Write([]byte("bad"))
+		_ = tw.Close()
+		_ = gw.Close()
+		_ = f.Close()
+
+		dst := filepath.Join(dir, "extracted")
+		if err := ExtractBinaryFromArchive(archivePath, "oh-my-cpa", dst); err == nil {
+			t.Fatal("expected traversal error")
+		}
+		if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("extracted binary must be cleaned up on later TAR entry error, stat err=%v", err)
+		}
+	})
+
+	t.Run("CompositeManager exposes locally admitted job regardless of remote clock skew", func(t *testing.T) {
+		primary := &stubManager{
+			status: StatusResponse{
+				ProxyPullSupported:  false,
+				DirectPullSupported: false,
+				Products:            []Target{{Product: ProductOMC, Action: ActionAvailable}},
+				Job:                 &Job{ID: "omc-new", Product: ProductOMC, Stage: StageDone, StartedAtMS: 1000},
+			},
+			updateJob: Job{ID: "omc-new", Product: ProductOMC, Stage: StagePulling, StartedAtMS: 1000},
+		}
+		secondary := &stubManager{
+			status: StatusResponse{
+				ProxyPullSupported:  true,
+				DirectPullSupported: true,
+				Products:            []Target{{Product: ProductCPA, Action: ActionAvailable}},
+				// Skewed future wall clock on remote CPA updater.
+				Job: &Job{ID: "cpa-old-future-clock", Product: ProductCPA, Stage: StageDone, StartedAtMS: 999999999},
+			},
+		}
+		comp := &CompositeManager{Primary: primary, CPA: secondary}
+		if _, err := comp.Update(context.Background(), UpdateRequest{Product: ProductOMC}); err != nil {
+			t.Fatalf("Update OMC: %v", err)
+		}
+		st, err := comp.Status(context.Background())
+		if err != nil {
+			t.Fatalf("Status: %v", err)
+		}
+		if st.Job == nil || st.Job.ID != "omc-new" {
+			t.Fatalf("expected locally admitted OMC job despite skewed remote timestamp, got %+v", st.Job)
+		}
+		if len(st.Products) != 2 || st.Products[1].ProxyPullSupported == nil || !*st.Products[1].ProxyPullSupported {
+			t.Fatalf("expected per-target proxy capability on CPA target, got %+v", st.Products)
+		}
+	})
+
+	t.Run("explicit CPABinaryPath ignores unrelated listener PID", func(t *testing.T) {
+		// Start an HTTP listener owned by this test binary (not named cli-proxy-api).
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+
+		fakeBin := filepath.Join(t.TempDir(), "cli-proxy-api")
+		if err := os.WriteFile(fakeBin, []byte("bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		svc := NewNativeService(NativeOptions{
+			StateDir:      filepath.Join(t.TempDir(), "state"),
+			ManageCPA:     true,
+			CPABaseURL:    "http://" + ln.Addr().String(),
+			CPABinaryPath: fakeBin,
+		})
+		disc := svc.discoverCPA(context.Background())
+		if !disc.Found || disc.PID != 0 || disc.ExePath != fakeBin {
+			t.Fatalf("explicit CPABinaryPath must not inherit unrelated listener PID: %+v", disc)
+		}
+	})
 }

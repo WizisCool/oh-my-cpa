@@ -127,6 +127,7 @@ export default {
   "sys.update_blocked.signature_unavailable": "Binaan ini tiada kunci tandatangan keluaran, maka kemas kini tidak dapat disahkan; kemas kini secara manual.",
   "sys.update_blocked.binary_not_writable": "Direktori fail boleh laku untuk {image} tidak boleh ditulis oleh proses ini; beri kebenaran tulis atau tetapkan OMCPA_UPDATER_URL.",
   "sys.update_blocked.service_restart_not_configured": "Perkhidmatan penyelia tidak dikonfigurasikan untuk dimulakan semula secara automatik; dayakan mula semula automatik atau tetapkan OMCPA_UPDATER_RESTART_COMMAND.",
+  "sys.update_blocked.cpa_service_restart_not_configured": "Perkhidmatan penyelia untuk CLIProxyAPI tidak dikonfigurasikan untuk mula semula; tetapkan OMCPA_CPA_SERVICE_NAME atau OMCPA_CPA_RESTART_COMMAND.",
   "sys.update_blocked.cpa_not_local": "CLIProxyAPI berjalan pada hos lain; jalankan oh-my-cpa updater serve --mode native di sana dan tetapkan OMCPA_CPA_UPDATER_URL.",
   "sys.update_blocked.cpa_process_not_found": "Tidak dapat mengesan fail boleh laku CLIProxyAPI tempatan; tetapkan OMCPA_CPA_BINARY_PATH atau OMCPA_CPA_UPDATER_URL.",
   "sys.update_blocked.cpa_permission_denied": "Proses ini tiada kebenaran untuk mengurus proses CLIProxyAPI tempatan; jalankan oh-my-cpa updater serve --mode native dengan kebenaran sesuai dan tetapkan OMCPA_CPA_UPDATER_URL.",

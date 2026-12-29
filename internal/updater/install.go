@@ -48,6 +48,8 @@ const (
 	ENV_CONTROL_TOKEN = "OMCPA_UPDATER_TOKEN"
 	// ENV_UPDATER_MODE selects "auto", "docker", or "native" for `oh-my-cpa updater serve`.
 	ENV_UPDATER_MODE = "OMCPA_UPDATER_MODE"
+	// ENV_CPA_ONLY restricts a Docker or native updater instance strictly to CLIProxyAPI.
+	ENV_CPA_ONLY = "OMCPA_UPDATER_CPA_ONLY"
 )
 
 // InstallOptions configures Install.
@@ -257,6 +259,7 @@ func installCPAOnlySidecar(ctx context.Context, options InstallOptions, self Con
 	environment := []string{
 		ENV_CONTROL_TOKEN + "=" + token,
 		ENV_CPA_CONTAINER + "=" + cpaContainer.ContainerName(),
+		ENV_CPA_ONLY + "=true",
 	}
 	if timeout := envOr(ENV_HEALTH_TIMEOUT, ""); timeout != "" {
 		environment = append(environment, ENV_HEALTH_TIMEOUT+"="+timeout)

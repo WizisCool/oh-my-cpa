@@ -12,9 +12,9 @@
   2. 停止旧容器并沿用原环境变量、数据卷、端口、网络与 Compose 标签重建新容器；
   3. 等待新容器健康检查通过后移除旧容器；若新容器异常退出或不健康，则清理新容器并重启旧容器完成自动回滚。
 - **原生部署与本地 `pnpm dev`**：内置原生自更新引擎，OMC 严格校验 Ed25519 签名清单中的对应平台包，CPA 校验上游 `checksums.txt` 并执行 `-check-config` 预检，仅替换可执行文件（保持 `.env`、`data/` 及 CPA 配置/凭据不变），重启健康校验失败自动回滚。宿主机运行 OMC（含 `pnpm dev`）且本机 CPA 运行在 Docker 容器中时，还会按配置端口自动发现对应 CPA 容器并直接原地更新（开发或分支构建会禁用 OMC 自我升级，但完整支持 CPA 一键升级）。
-- **混合 / 远程部署**（Docker OMC + 宿主机/远程原生 CPA，或原生 OMC + Docker/远程 CPA）：在 CPA 所在主机运行独立更新服务，并在 OMC 中配置 `OMCPA_CPA_UPDATER_URL`（建议搭配独立 `OMCPA_CPA_UPDATER_TOKEN`，无需在远程主机存放 `OMCPA_MASTER_KEY`）：
-  - 原生 CPA 主机：`oh-my-cpa updater serve --mode native`
-  - Docker CPA 主机：`docker run --rm --pull always -u 0 -v /var/run/docker.sock:/var/run/docker.sock wiziscool/oh-my-cpa:latest updater install --cpa-only`
+- **混合 / 远程部署**（Docker OMC + 宿主机/远程原生 CPA，或原生 OMC + Docker/远程 CPA）：在 CPA 所在主机运行独立更新服务，并在 OMC 中配置 `OMCPA_CPA_UPDATER_URL` 与 `OMCPA_CPA_UPDATER_TOKEN`（避免在远程主机存放 `OMCPA_MASTER_KEY`）。以下两条命令默认仅监听回环地址 `127.0.0.1:8090`；跨主机访问时请通过受信任内网、SSH/WireGuard 加密隧道或 TLS 反向代理暴露，切勿在不可信网络上以明文 HTTP 传输更新器 Bearer Token：
+  - 原生 CPA 主机：配置 `OMCPA_UPDATER_TOKEN`（或 `OMCPA_MASTER_KEY`）及按需设置 `OMCPA_UPDATER_LISTEN_ADDR`，然后运行 `oh-my-cpa updater serve --mode native`，并将相同令牌填入 OMC 的 `OMCPA_CPA_UPDATER_TOKEN`。
+  - Docker CPA 主机：运行 `docker run --rm --pull always -u 0 -v /var/run/docker.sock:/var/run/docker.sock wiziscool/oh-my-cpa:latest updater install --cpa-only`（跨主机暴露时配合 `--publish <ip:port>` 与可选 `--token <secret>`），将安装器输出的令牌填入 OMC 的 `OMCPA_CPA_UPDATER_TOKEN`。
 
 在以下情形中页面会说明原因而不直接执行更新：镜像固定了版本号或摘要（如 `wiziscool/oh-my-cpa:vX.Y.Z`）、远程 CPA 尚未配置 `OMCPA_CPA_UPDATER_URL`、从源码编译的构建未内置发布签名公钥，或原生可执行目录不可写/托管服务禁用了自动重启。
 

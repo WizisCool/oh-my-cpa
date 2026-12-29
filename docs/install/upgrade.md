@@ -29,10 +29,17 @@ to scheduled automatic updates for OMC and CPA under **OMC Settings → Updates 
   (while development and branch builds keep OMC self-updates disabled).
 - **Hybrid or remote deployments** (Docker OMC + host/remote native CPA, native OMC +
   Docker CPA, or remote CPA on another host): run an updater on the CPA host and point
-  OMC at it via `OMCPA_CPA_UPDATER_URL` (and optional `OMCPA_CPA_UPDATER_TOKEN` so
-  `OMCPA_MASTER_KEY` never leaves the OMC host):
-  - Native CPA host: `oh-my-cpa updater serve --mode native`
-  - Docker CPA host: `docker run --rm --pull always -u 0 -v /var/run/docker.sock:/var/run/docker.sock wiziscool/oh-my-cpa:latest updater install --cpa-only`
+  OMC at it via `OMCPA_CPA_UPDATER_URL` and `OMCPA_CPA_UPDATER_TOKEN` (so
+  `OMCPA_MASTER_KEY` never leaves the OMC host). Both commands bind `127.0.0.1:8090` by
+  default; for cross-host access, forward it over an encrypted tunnel (SSH / WireGuard /
+  Tailscale) or put it behind a TLS reverse proxy and bind an internal address. Never
+  send updater bearer tokens over plaintext HTTP on an untrusted network:
+  - Native CPA host: set `OMCPA_UPDATER_TOKEN` (or `OMCPA_MASTER_KEY`) and optionally
+    `OMCPA_UPDATER_LISTEN_ADDR`, then run `oh-my-cpa updater serve --mode native`; set
+    the same token in OMC's `OMCPA_CPA_UPDATER_TOKEN`.
+  - Docker CPA host: run `docker run --rm --pull always -u 0 -v /var/run/docker.sock:/var/run/docker.sock wiziscool/oh-my-cpa:latest updater install --cpa-only`
+    (pass `--publish <ip:port>` when binding beyond loopback and optional `--token <secret>`);
+    copy the generated token printed by the installer into OMC's `OMCPA_CPA_UPDATER_TOKEN`.
 
 Updating Oh My CPA disconnects the console for a few seconds and the page reloads on
 the new version. Updating CLIProxyAPI restarts the gateway, which interrupts requests in

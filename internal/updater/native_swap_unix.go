@@ -37,10 +37,20 @@ func removeFileRetry(path string) error {
 }
 
 func syncParentDir(path string) {
-	if dir, err := os.Open(filepath.Dir(path)); err == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
+	_ = syncParentDirErr(path)
+}
+
+func syncParentDirErr(path string) error {
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
 	}
+	syncErr := dir.Sync()
+	closeErr := dir.Close()
+	if syncErr != nil && !errors.Is(syncErr, syscall.EINVAL) && !errors.Is(syncErr, syscall.EBADF) {
+		return syncErr
+	}
+	return closeErr
 }
 
 func copyExecutableFile(src, dst string) error {
@@ -138,6 +148,16 @@ func restoreExecutable(exePath, backupPath string) error {
 
 func detachCmd(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+}
+
+func configureCancelableCmd(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 }
 
 func isProcessAlive(pid int) bool {

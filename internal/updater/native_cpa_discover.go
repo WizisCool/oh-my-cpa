@@ -21,23 +21,31 @@ type CPADiscovery struct {
 	Args    []string
 	// Env is captured strictly in memory for direct process restarts and is never logged or persisted.
 	Env         []string
-	Supervision SupervisionInfo
-	Variant     string
-	ConfigPath  string
-	Reason      string
+	EnvCaptured bool
+	// IsContainerListener is true when the listening PID on this host belongs to a
+	// container mount namespace (e.g. a host-network Docker CPA container).
+	IsContainerListener bool
+	Supervision         SupervisionInfo
+	Variant             string
+	ConfigPath          string
+	Reason              string
 }
 
 func isLoopbackOrLocalCPAURL(rawURL string) (int, bool) {
+	_, port, isLocal := parseLocalCPAAddress(rawURL)
+	return port, isLocal
+}
+
+func parseLocalCPAAddress(rawURL string) (host string, port int, isLocal bool) {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || parsed.Hostname() == "" {
-		return 0, false
+		return "", 0, false
 	}
-	host := strings.ToLower(parsed.Hostname())
-	port := 0
+	host = strings.ToLower(parsed.Hostname())
 	if p := parsed.Port(); p != "" {
 		parsedPort, convErr := strconv.Atoi(p)
 		if convErr != nil || parsedPort <= 0 || parsedPort > 65535 {
-			return 0, false
+			return "", 0, false
 		}
 		port = parsedPort
 	} else if parsed.Scheme == "https" {
@@ -45,28 +53,48 @@ func isLoopbackOrLocalCPAURL(rawURL string) (int, bool) {
 	} else if parsed.Scheme == "http" {
 		port = 80
 	} else {
-		return 0, false
+		return "", 0, false
 	}
 
 	if host == "localhost" {
-		return port, true
+		return host, port, true
 	}
 	ip := net.ParseIP(host)
 	if ip == nil {
-		return 0, false
+		return "", 0, false
 	}
 	if ip.IsLoopback() || ip.IsUnspecified() {
-		return port, true
+		return host, port, true
 	}
 	addrs, err := net.InterfaceAddrs()
 	if err == nil {
 		for _, addr := range addrs {
 			if ipNet, ok := addr.(*net.IPNet); ok && ipNet.IP.Equal(ip) {
-				return port, true
+				return host, port, true
 			}
 		}
 	}
-	return 0, false
+	return "", 0, false
+}
+
+// listenIPMatchesTarget reports whether a socket bound to listenIP accepts connections
+// directed at targetHost (handling wildcard bindings and localhost/IPv4/IPv6 matching).
+func listenIPMatchesTarget(targetHost string, listenIP net.IP) bool {
+	if listenIP == nil || listenIP.IsUnspecified() {
+		return true
+	}
+	target := strings.ToLower(strings.TrimSpace(targetHost))
+	if target == "" || target == "localhost" {
+		return listenIP.IsLoopback()
+	}
+	targetIP := net.ParseIP(target)
+	if targetIP == nil {
+		return false
+	}
+	if targetIP.IsUnspecified() {
+		return true
+	}
+	return listenIP.Equal(targetIP)
 }
 
 func looksLikeCPABinary(exePath string) bool {
@@ -164,22 +192,28 @@ func cpaReleaseAssetName(versionTag, goos, goarch, variant string) (assetName, b
 }
 
 func extractCPAConfigPath(args []string, workDir string) string {
+	absWorkDir := strings.TrimSpace(workDir)
+	if absWorkDir != "" {
+		if resolved, err := filepath.Abs(absWorkDir); err == nil {
+			absWorkDir = resolved
+		}
+	}
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
 		if arg == "-config" || arg == "--config" {
 			if i+1 < len(args) {
-				return resolveRelativePath(args[i+1], workDir)
+				return resolveRelativePath(args[i+1], absWorkDir)
 			}
 		}
 		if value, ok := strings.CutPrefix(arg, "-config="); ok {
-			return resolveRelativePath(value, workDir)
+			return resolveRelativePath(value, absWorkDir)
 		}
 		if value, ok := strings.CutPrefix(arg, "--config="); ok {
-			return resolveRelativePath(value, workDir)
+			return resolveRelativePath(value, absWorkDir)
 		}
 	}
-	if strings.TrimSpace(workDir) != "" {
-		candidate := filepath.Join(workDir, "config.yaml")
+	if absWorkDir != "" {
+		candidate := filepath.Join(absWorkDir, "config.yaml")
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			return candidate
 		}
@@ -189,10 +223,16 @@ func extractCPAConfigPath(args []string, workDir string) string {
 
 func resolveRelativePath(target, workDir string) string {
 	trimmed := strings.TrimSpace(target)
-	if trimmed == "" || filepath.IsAbs(trimmed) || strings.TrimSpace(workDir) == "" {
-		return trimmed
+	if trimmed == "" {
+		return ""
 	}
-	return filepath.Join(workDir, trimmed)
+	if !filepath.IsAbs(trimmed) && strings.TrimSpace(workDir) != "" {
+		trimmed = filepath.Join(workDir, trimmed)
+	}
+	if abs, err := filepath.Abs(trimmed); err == nil {
+		return abs
+	}
+	return trimmed
 }
 
 // SplitArgString splits a simple command-line argument string supporting single and

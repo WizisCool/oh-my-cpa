@@ -126,6 +126,7 @@ export default {
   'sys.update_blocked.signature_unavailable': 'Bản build này không có khóa ký bản phát hành nên không xác minh được bản cập nhật. Hãy cập nhật thủ công.',
   'sys.update_blocked.binary_not_writable': 'Tiến trình này không có quyền ghi vào thư mục chứa {image}. Hãy cấp quyền ghi hoặc cấu hình OMCPA_UPDATER_URL.',
   'sys.update_blocked.service_restart_not_configured': 'Dịch vụ quản lý chưa bật tự khởi động lại. Hãy bật tự khởi động lại hoặc đặt OMCPA_UPDATER_RESTART_COMMAND.',
+  'sys.update_blocked.cpa_service_restart_not_configured': 'Dịch vụ quản lý CLIProxyAPI chưa cấu hình tự khởi động lại. Hãy đặt OMCPA_CPA_SERVICE_NAME hoặc OMCPA_CPA_RESTART_COMMAND.',
   'sys.update_blocked.cpa_not_local': 'CLIProxyAPI chạy trên máy chủ khác. Hãy chạy oh-my-cpa updater serve --mode native tại đó và đặt OMCPA_CPA_UPDATER_URL.',
   'sys.update_blocked.cpa_process_not_found': 'Không tìm thấy tệp thực thi CLIProxyAPI cục bộ. Hãy đặt OMCPA_CPA_BINARY_PATH hoặc OMCPA_CPA_UPDATER_URL.',
   'sys.update_blocked.cpa_permission_denied': 'Tiến trình này không đủ quyền quản lý tiến trình CLIProxyAPI cục bộ. Hãy chạy oh-my-cpa updater serve --mode native với quyền phù hợp và đặt OMCPA_CPA_UPDATER_URL.',

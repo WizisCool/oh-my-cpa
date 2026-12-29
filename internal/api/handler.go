@@ -913,6 +913,9 @@ func (h *Handler) computeHealthz(ctx context.Context) (HealthzResponseDTO, int) 
 func (h *Handler) healthz(writer http.ResponseWriter, request *http.Request) {
 	dto, httpStatus := h.computeHealthz(request.Context())
 	writer.Header().Set("Cache-Control", "no-store")
+	if config.BuildVersion != "" {
+		writer.Header().Set("X-OMC-Build-Version", config.BuildVersion)
+	}
 	writeJSON(writer, httpStatus, dto)
 }
 

@@ -4,6 +4,7 @@ package updater
 
 import (
 	"encoding/binary"
+	"net"
 	"path/filepath"
 	"strings"
 	"unsafe"
@@ -28,61 +29,98 @@ const (
 	afInet6                  = 23
 )
 
-func discoverLocalCPAProcessByPort(port int) (CPADiscovery, error) {
-	pid := findWindowsListeningPID(port)
-	if pid <= 0 {
+func discoverLocalCPAProcessByPort(targetHost string, port int) (CPADiscovery, error) {
+	pids := findWindowsListeningPIDs(targetHost, port)
+	if len(pids) == 0 {
 		return CPADiscovery{Reason: ReasonCPAProcessNotFound}, nil
 	}
-	exePath, err := queryWindowsExePath(pid)
-	if err != nil {
-		return CPADiscovery{PID: pid, Reason: ReasonCPAPermissionDenied}, nil
-	}
-	if !looksLikeCPABinary(exePath) {
-		return CPADiscovery{PID: pid, ExePath: exePath, Reason: ReasonCPAProcessNotFound}, nil
-	}
-	// Verify we can either control the process directly or it is supervised.
-	if handle, openErr := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, uint32(pid)); openErr == nil {
-		_ = windows.CloseHandle(handle)
-	} else {
-		return CPADiscovery{PID: pid, ExePath: exePath, Reason: ReasonCPAPermissionDenied}, nil
-	}
+	var cpaMatches []CPADiscovery
+	var nonCPAMatch *CPADiscovery
+	permDenied := false
 
-	args, workDir := readWindowsProcessArgsAndCwd(pid, exePath)
-	if workDir == "" {
-		workDir = filepath.Dir(exePath)
+	for _, pid := range pids {
+		exePath, err := queryWindowsExePath(pid)
+		if err != nil {
+			permDenied = true
+			continue
+		}
+		if !looksLikeCPABinary(exePath) {
+			if nonCPAMatch == nil {
+				nonCPAMatch = &CPADiscovery{PID: pid, ExePath: exePath, Reason: ReasonCPAProcessNotFound}
+			}
+			continue
+		}
+		// Verify we can control the process directly or inspect it.
+		if handle, openErr := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, uint32(pid)); openErr == nil {
+			_ = windows.CloseHandle(handle)
+		} else {
+			permDenied = true
+			continue
+		}
+
+		args, workDir, env, envCaptured := readWindowsProcessParams(pid, exePath)
+		if workDir == "" {
+			workDir = filepath.Dir(exePath)
+		}
+		if len(args) == 0 {
+			args = []string{exePath}
+		}
+		cpaMatches = append(cpaMatches, CPADiscovery{
+			Found:       true,
+			PID:         pid,
+			ExePath:     exePath,
+			WorkDir:     workDir,
+			Args:        args,
+			Env:         env,
+			EnvCaptured: envCaptured,
+		})
 	}
-	if len(args) == 0 {
-		args = []string{exePath}
+	if len(cpaMatches) == 1 {
+		return cpaMatches[0], nil
 	}
-	return CPADiscovery{
-		Found:   true,
-		PID:     pid,
-		ExePath: exePath,
-		WorkDir: workDir,
-		Args:    args,
-	}, nil
+	if len(cpaMatches) > 1 {
+		return CPADiscovery{Reason: ReasonAmbiguousContainer}, nil
+	}
+	if nonCPAMatch != nil {
+		return *nonCPAMatch, nil
+	}
+	if permDenied {
+		return CPADiscovery{Reason: ReasonCPAPermissionDenied}, nil
+	}
+	return CPADiscovery{Reason: ReasonCPAProcessNotFound}, nil
 }
 
-func findWindowsListeningPID(port int) int {
-	if pid := findWindowsListeningPIDFamily(port, afInet, 24, 8, 20); pid > 0 {
-		return pid
+func findWindowsListeningPIDs(targetHost string, port int) []int {
+	seen := make(map[int]bool)
+	var pids []int
+	collect := func(found []int) {
+		for _, pid := range found {
+			if pid > 0 && !seen[pid] {
+				seen[pid] = true
+				pids = append(pids, pid)
+			}
+		}
 	}
+	// MIB_TCPROW_OWNER_PID: State(4) + LocalAddr(4) + LocalPort(4) + RemoteAddr(4) + RemotePort(4) + OwningPid(4) = 24 bytes.
+	collect(findWindowsListeningPIDsFamily(targetHost, port, afInet, 24, 4, 4, 8, 20))
 	// MIB_TCP6ROW_OWNER_PID: LocalAddr(16) + LocalScopeId(4) + LocalPort(4) + RemoteAddr(16) + RemoteScopeId(4) + RemotePort(4) + State(4) + OwningPid(4) = 56 bytes.
-	return findWindowsListeningPIDFamily(port, afInet6, 56, 20, 52)
+	collect(findWindowsListeningPIDsFamily(targetHost, port, afInet6, 56, 0, 16, 20, 52))
+	return pids
 }
 
-func findWindowsListeningPIDFamily(port int, family uint32, rowSize, portOffset, pidOffset int) int {
+func findWindowsListeningPIDsFamily(targetHost string, port int, family uint32, rowSize, addrOffset, addrLen, portOffset, pidOffset int) []int {
 	var size uint32
 	ret, _, _ := procGetExtendedTcpTable.Call(0, uintptr(unsafe.Pointer(&size)), 0, uintptr(family), tcpTableOwnerPIDListener, 0)
 	if ret != uintptr(windows.ERROR_INSUFFICIENT_BUFFER) || size < 4 {
-		return 0
+		return nil
 	}
 	buf := make([]byte, size)
 	ret, _, _ = procGetExtendedTcpTable.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0, uintptr(family), tcpTableOwnerPIDListener, 0)
 	if ret != 0 {
-		return 0
+		return nil
 	}
 	count := int(binary.LittleEndian.Uint32(buf[:4]))
+	var pids []int
 	for i := 0; i < count; i++ {
 		base := 4 + i*rowSize
 		if base+rowSize > len(buf) {
@@ -90,11 +128,20 @@ func findWindowsListeningPIDFamily(port int, family uint32, rowSize, portOffset,
 		}
 		// LocalPort is stored in network byte order in the low 16 bits of the DWORD.
 		netPort := int(binary.BigEndian.Uint16(buf[base+portOffset : base+portOffset+2]))
-		if netPort == port {
-			return int(binary.LittleEndian.Uint32(buf[base+pidOffset : base+pidOffset+4]))
+		if netPort != port {
+			continue
+		}
+		ipBytes := make([]byte, addrLen)
+		copy(ipBytes, buf[base+addrOffset:base+addrOffset+addrLen])
+		if !listenIPMatchesTarget(targetHost, net.IP(ipBytes)) {
+			continue
+		}
+		pid := int(binary.LittleEndian.Uint32(buf[base+pidOffset : base+pidOffset+4]))
+		if pid > 0 {
+			pids = append(pids, pid)
 		}
 	}
-	return 0
+	return pids
 }
 
 func queryWindowsExePath(pid int) (string, error) {
@@ -126,15 +173,15 @@ type windowsProcessBasicInfo struct {
 	Reserved3       uintptr
 }
 
-// readWindowsProcessArgsAndCwd reads the target process's CommandLine and
-// CurrentDirectory from its 64-bit PEB when accessible (same user, matching bitness).
-func readWindowsProcessArgsAndCwd(pid int, exePath string) ([]string, string) {
+// readWindowsProcessParams reads the target process's CommandLine, CurrentDirectory,
+// and Environment block from its 64-bit PEB when accessible (same user, matching bitness).
+func readWindowsProcessParams(pid int, exePath string) ([]string, string, []string, bool) {
 	if unsafe.Sizeof(uintptr(0)) != 8 {
-		return []string{exePath}, filepath.Dir(exePath)
+		return []string{exePath}, filepath.Dir(exePath), nil, false
 	}
 	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, uint32(pid))
 	if err != nil {
-		return []string{exePath}, filepath.Dir(exePath)
+		return []string{exePath}, filepath.Dir(exePath), nil, false
 	}
 	defer windows.CloseHandle(handle)
 
@@ -148,24 +195,84 @@ func readWindowsProcessArgsAndCwd(pid int, exePath string) ([]string, string) {
 		uintptr(unsafe.Pointer(&retLen)),
 	)
 	if status != 0 || pbi.PebBaseAddress == 0 {
-		return []string{exePath}, filepath.Dir(exePath)
+		return []string{exePath}, filepath.Dir(exePath), nil, false
 	}
 
 	// On 64-bit Windows, PEB.ProcessParameters sits at offset 0x20.
 	var paramsAddr uintptr
 	if !readRemoteBytes(handle, pbi.PebBaseAddress+0x20, unsafe.Pointer(&paramsAddr), unsafe.Sizeof(paramsAddr)) || paramsAddr == 0 {
-		return []string{exePath}, filepath.Dir(exePath)
+		return []string{exePath}, filepath.Dir(exePath), nil, false
 	}
 
 	// RTL_USER_PROCESS_PARAMETERS on 64-bit Windows:
-	// CurrentDirectory.DosPath (UNICODE_STRING) at offset 0x38, CommandLine at offset 0x70.
+	// CurrentDirectory.DosPath at 0x38, CommandLine at 0x70, Environment PVOID at 0x80, EnvironmentSize at 0x3F0.
 	workDir := readRemoteUnicodeString(handle, paramsAddr+0x38)
 	cmdLine := readRemoteUnicodeString(handle, paramsAddr+0x70)
 	args := parseWindowsCommandLine(cmdLine)
 	if len(args) == 0 {
 		args = []string{exePath}
 	}
-	return args, strings.TrimSpace(workDir)
+	env, envOK := readRemoteWindowsEnvironment(handle, paramsAddr)
+	return args, strings.TrimSpace(workDir), env, envOK
+}
+
+func readRemoteWindowsEnvironment(handle windows.Handle, paramsAddr uintptr) ([]string, bool) {
+	var envPtr uintptr
+	if !readRemoteBytes(handle, paramsAddr+0x80, unsafe.Pointer(&envPtr), unsafe.Sizeof(envPtr)) || envPtr == 0 {
+		return nil, false
+	}
+	var envSize uintptr
+	_ = readRemoteBytes(handle, paramsAddr+0x3F0, unsafe.Pointer(&envSize), unsafe.Sizeof(envSize))
+	const maxEnvBytes = 256 << 10
+	if envSize == 0 || envSize > maxEnvBytes {
+		envSize = 64 << 10
+	}
+	raw := make([]uint16, 0, envSize/2)
+	const chunkWords = 2048
+	chunk := make([]uint16, chunkWords)
+	offset := uintptr(0)
+	foundTerminator := false
+	for offset < maxEnvBytes {
+		toRead := chunkWords * 2
+		if int(offset)+toRead > maxEnvBytes {
+			toRead = maxEnvBytes - int(offset)
+		}
+		var read uintptr
+		ok, _, _ := procReadProcessMemory.Call(uintptr(handle), envPtr+offset, uintptr(unsafe.Pointer(&chunk[0])), uintptr(toRead), uintptr(unsafe.Pointer(&read)))
+		if ok == 0 || read < 2 {
+			break
+		}
+		words := int(read / 2)
+		raw = append(raw, chunk[:words]...)
+		for i := len(raw) - words; i < len(raw)-1; i++ {
+			if i >= 0 && raw[i] == 0 && raw[i+1] == 0 {
+				raw = raw[:i+1]
+				foundTerminator = true
+				break
+			}
+		}
+		if foundTerminator {
+			break
+		}
+		offset += read
+	}
+	if !foundTerminator || len(raw) == 0 {
+		return nil, false
+	}
+	var env []string
+	start := 0
+	for i, w := range raw {
+		if w == 0 {
+			if i > start {
+				entry := windows.UTF16ToString(raw[start:i])
+				if strings.Contains(entry, "=") {
+					env = append(env, entry)
+				}
+			}
+			start = i + 1
+		}
+	}
+	return env, true
 }
 
 func readRemoteBytes(handle windows.Handle, addr uintptr, dst unsafe.Pointer, size uintptr) bool {

@@ -179,6 +179,7 @@ type Container struct {
 	State        struct {
 		Running    bool `json:"Running"`
 		Restarting bool `json:"Restarting"`
+		Pid        int  `json:"Pid"`
 		Health     *struct {
 			Status string `json:"Status"`
 		} `json:"Health"`

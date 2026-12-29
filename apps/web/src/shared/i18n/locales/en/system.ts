@@ -127,6 +127,7 @@ export default {
   'sys.update_blocked.signature_unavailable': 'This build carries no release signing key, so the update cannot be verified; update manually.',
   'sys.update_blocked.binary_not_writable': 'The executable directory for {image} is not writable by this process; grant write access or delegate updates through OMCPA_UPDATER_URL.',
   'sys.update_blocked.service_restart_not_configured': 'The supervising service is not configured to restart automatically; enable automatic restart or set OMCPA_UPDATER_RESTART_COMMAND.',
+  'sys.update_blocked.cpa_service_restart_not_configured': 'The supervising service for CLIProxyAPI is not configured for automatic restart; set OMCPA_CPA_SERVICE_NAME or OMCPA_CPA_RESTART_COMMAND.',
   'sys.update_blocked.cpa_not_local': 'CLIProxyAPI runs on another host; run `oh-my-cpa updater serve --mode native` there and point OMCPA_CPA_UPDATER_URL to it.',
   'sys.update_blocked.cpa_process_not_found': 'Could not locate a local CLIProxyAPI executable; set OMCPA_CPA_BINARY_PATH or OMCPA_CPA_UPDATER_URL to enable one-click updates.',
   'sys.update_blocked.cpa_permission_denied': 'This process cannot inspect or restart the local CLIProxyAPI process; run `oh-my-cpa updater serve --mode native` with service access and set OMCPA_CPA_UPDATER_URL.',

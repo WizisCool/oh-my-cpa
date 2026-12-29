@@ -81,13 +81,15 @@ func (e *UnavailableError) Error() string { return "update unavailable: " + e.Re
 
 // Target describes one product as the updater sees it.
 type Target struct {
-	Product        string `json:"product"`
-	Mode           string `json:"mode,omitempty"`
-	Container      string `json:"container"`
-	Image          string `json:"image"`
-	RunningVersion string `json:"running_version"`
-	Action         string `json:"action"`
-	Reason         string `json:"reason"`
+	Product             string `json:"product"`
+	Mode                string `json:"mode,omitempty"`
+	Container           string `json:"container"`
+	Image               string `json:"image"`
+	RunningVersion      string `json:"running_version"`
+	Action              string `json:"action"`
+	Reason              string `json:"reason"`
+	ProxyPullSupported  *bool  `json:"proxy_pull_supported,omitempty"`
+	DirectPullSupported *bool  `json:"direct_pull_supported,omitempty"`
 }
 
 // Job is one replacement, running or finished.
@@ -129,6 +131,9 @@ type Options struct {
 	// ControlToken, when set, authenticates requests directly instead of inspecting a
 	// local console container (for remote or CPA-only Docker updater sidecars).
 	ControlToken string
+	// CPAOnly restricts this Docker updater strictly to CLIProxyAPI, refusing any
+	// Oh My CPA discovery or update requests even if an OMC container shares the host.
+	CPAOnly bool
 }
 
 // Service resolves the deployment's containers and replaces them.
@@ -200,8 +205,12 @@ func (s *Service) setStage(stage string, mutate func(job *Job)) {
 // Targets reports both products. A product that cannot be resolved is still listed,
 // with the reason, so the console can say why it offers no update.
 func (s *Service) Targets(ctx context.Context) []Target {
-	targets := make([]Target, 0, 2)
-	for _, product := range []string{ProductOMC, ProductCPA} {
+	products := []string{ProductOMC, ProductCPA}
+	if s.options.CPAOnly {
+		products = []string{ProductCPA}
+	}
+	targets := make([]Target, 0, len(products))
+	for _, product := range products {
 		target := Target{Product: product, Mode: ModeContainer, Action: ActionUnavailable}
 		container, err := s.resolve(ctx, product)
 		if err != nil {
@@ -246,6 +255,9 @@ func (s *Service) MasterKey(ctx context.Context) (string, error) {
 func (s *Service) resolve(ctx context.Context, product string) (Container, error) {
 	if product == ProductCPA {
 		return s.resolveCPA(ctx)
+	}
+	if s.options.CPAOnly {
+		return Container{}, &UnavailableError{Reason: ReasonNotLocalContainer}
 	}
 	return s.resolveOMC(ctx)
 }
@@ -430,6 +442,9 @@ func (s *Service) Start(
 
 	if product != ProductOMC && product != ProductCPA {
 		return Job{}, fmt.Errorf("unknown product %q", product)
+	}
+	if s.options.CPAOnly && product != ProductCPA {
+		return Job{}, &UnavailableError{Reason: ReasonNotLocalContainer}
 	}
 	container, err := s.resolve(ctx, product)
 	if err != nil {

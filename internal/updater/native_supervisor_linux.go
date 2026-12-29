@@ -17,18 +17,49 @@ func detectOSSupervision(pid int, isSelf bool, configuredService string) Supervi
 		pid = os.Getpid()
 	}
 	if configuredService != "" {
-		return inspectSystemdUnit(configuredService, isSelf, false)
+		return inspectConfiguredSystemdUnit(configuredService, isSelf)
 	}
 	if unit, isUser := systemdOwnedUnitForPID(pid); unit != "" {
 		return inspectSystemdUnit(unit, isSelf, isUser)
 	}
 	if isSelf && strings.TrimSpace(os.Getenv("SUPERVISOR_ENABLED")) != "" {
-		return SupervisionInfo{Mode: SupervisionSupervisor, Kind: "supervisord", ExitCode: 0}
+		// supervisord defaults to autorestart=unexpected with exitcodes=0, so exit
+		// with a non-zero status to trigger a restart.
+		return SupervisionInfo{Mode: SupervisionSupervisor, Kind: "supervisord", ExitCode: 75}
 	}
 	if parentName := linuxParentComm(pid); isKnownUnixSupervisor(parentName) {
-		return SupervisionInfo{Mode: SupervisionSupervisor, Kind: parentName, ExitCode: 0}
+		exitCode := 0
+		if parentName == "supervisord" {
+			exitCode = 75
+		}
+		return SupervisionInfo{Mode: SupervisionSupervisor, Kind: parentName, ExitCode: exitCode}
 	}
 	return SupervisionInfo{Mode: SupervisionDirect}
+}
+
+func inspectConfiguredSystemdUnit(unit string, isSelf bool) SupervisionInfo {
+	if systemdUnitExists(unit, false) {
+		return inspectSystemdUnit(unit, isSelf, false)
+	}
+	if systemdUnitExists(unit, true) {
+		return inspectSystemdUnit(unit, isSelf, true)
+	}
+	return inspectSystemdUnit(unit, isSelf, false)
+}
+
+func systemdUnitExists(unit string, isUser bool) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	args := []string{"show", "-p", "LoadState", "--value", unit}
+	if isUser {
+		args = append([]string{"--user"}, args...)
+	}
+	out, err := exec.CommandContext(ctx, "systemctl", args...).Output()
+	if err != nil {
+		return false
+	}
+	state := strings.TrimSpace(string(out))
+	return state != "" && state != "not-found"
 }
 
 // systemdOwnedUnitForPID returns the systemd .service unit ONLY when pid is the
@@ -97,6 +128,7 @@ func inspectSystemdUnit(unit string, isSelf, isUser bool) SupervisionInfo {
 		Mode:        SupervisionSupervisor,
 		Kind:        "systemd",
 		ServiceName: unit,
+		UserScope:   isUser,
 		ExitCode:    75,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -106,9 +138,6 @@ func inspectSystemdUnit(unit string, isSelf, isUser bool) SupervisionInfo {
 		args = append([]string{"--user"}, args...)
 	}
 	out, err := exec.CommandContext(ctx, "systemctl", args...).Output()
-	if err != nil && !isUser {
-		out, err = exec.CommandContext(ctx, "systemctl", "--user", "show", "-p", "Restart", "--value", unit).Output()
-	}
 	if err != nil {
 		return info
 	}
@@ -116,8 +145,13 @@ func inspectSystemdUnit(unit string, isSelf, isUser bool) SupervisionInfo {
 	switch restartPolicy {
 	case "always":
 		info.ExitCode = 0
-	case "on-failure", "on-abnormal", "on-abort", "on-watchdog":
+	case "on-failure":
 		info.ExitCode = 75
+	case "on-abnormal", "on-abort", "on-watchdog":
+		if isSelf {
+			// systemd does not restart these policies on a non-zero exit code.
+			info.CannotRestartReason = ReasonServiceRestartNotConfigured
+		}
 	case "no", "":
 		if isSelf {
 			info.CannotRestartReason = ReasonServiceRestartNotConfigured
@@ -163,16 +197,22 @@ func isKnownUnixSupervisor(name string) bool {
 }
 
 func restartOSService(ctx context.Context, info SupervisionInfo) error {
+	return restartOSServiceWithEnv(ctx, info, nil)
+}
+
+func restartOSServiceWithEnv(ctx context.Context, info SupervisionInfo, env []string) error {
 	if info.RestartCommand != "" {
-		return runRestartCommand(ctx, info.RestartCommand)
+		return runRestartCommandWithEnv(ctx, info.RestartCommand, env)
 	}
 	if info.Kind == "systemd" && info.ServiceName != "" {
-		if out, err := exec.CommandContext(ctx, "systemctl", "restart", info.ServiceName).CombinedOutput(); err == nil {
-			return nil
-		} else if userOut, userErr := exec.CommandContext(ctx, "systemctl", "--user", "restart", info.ServiceName).CombinedOutput(); userErr == nil {
+		args := []string{"restart", info.ServiceName}
+		if info.UserScope {
+			args = append([]string{"--user"}, args...)
+		}
+		if out, err := exec.CommandContext(ctx, "systemctl", args...).CombinedOutput(); err == nil {
 			return nil
 		} else {
-			return fmt.Errorf("systemctl restart %s failed: %v (%s / %s)", info.ServiceName, err, strings.TrimSpace(string(out)), strings.TrimSpace(string(userOut)))
+			return fmt.Errorf("systemctl %s failed: %v (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}
 	}
 	return fmt.Errorf("no service restart mechanism available for %s", info.ServiceName)

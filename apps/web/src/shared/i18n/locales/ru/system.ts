@@ -126,6 +126,7 @@ export default {
   'sys.update_blocked.signature_unavailable': 'Эта сборка не имеет ключа подписания релиза, поэтому обновление не может быть проверено; обновите вручную.',
   'sys.update_blocked.binary_not_writable': 'У этого процесса нет прав на запись в каталог {image}; выдайте права или настройте OMCPA_UPDATER_URL.',
   'sys.update_blocked.service_restart_not_configured': 'Служба не настроена на автоматический перезапуск; включите автоперезапуск или задайте OMCPA_UPDATER_RESTART_COMMAND.',
+  'sys.update_blocked.cpa_service_restart_not_configured': 'Служба CLIProxyAPI не настроена для перезапуска; задайте OMCPA_CPA_SERVICE_NAME или OMCPA_CPA_RESTART_COMMAND.',
   'sys.update_blocked.cpa_not_local': 'CLIProxyAPI работает на другом хосте; запустите там oh-my-cpa updater serve --mode native и укажите OMCPA_CPA_UPDATER_URL.',
   'sys.update_blocked.cpa_process_not_found': 'Не удалось найти локальный исполняемый файл CLIProxyAPI; задайте OMCPA_CPA_BINARY_PATH или OMCPA_CPA_UPDATER_URL.',
   'sys.update_blocked.cpa_permission_denied': 'Недостаточно прав для управления локальным процессом CLIProxyAPI; запустите oh-my-cpa updater serve --mode native с нужными правами и задайте OMCPA_CPA_UPDATER_URL.',

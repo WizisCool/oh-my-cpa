@@ -72,6 +72,11 @@ func removeFileRetry(path string) error {
 	}
 }
 
+func syncParentDirErr(_ string) error {
+	// NTFS persists file metadata on Close/Rename; directory handles cannot be FlushFileBuffers'd without SeBackupPrivilege.
+	return nil
+}
+
 func copyExecutableFile(src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
@@ -153,6 +158,8 @@ func detachCmd(cmd *exec.Cmd) {
 		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS | windows.CREATE_NO_WINDOW,
 	}
 }
+
+func configureCancelableCmd(_ *exec.Cmd) {}
 
 func isProcessAlive(pid int) bool {
 	if pid <= 0 {

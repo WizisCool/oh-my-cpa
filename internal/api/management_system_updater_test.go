@@ -669,6 +669,80 @@ func TestTryAutoUpdateHonorsTogglesDismissalsOrderAndAntiLoop(t *testing.T) {
 			t.Fatalf("anti-loop must block retrying v9.9.9 across restarts, got %d updates", fixture.sidecar.updateCount())
 		}
 	})
+
+	t.Run("audit write failure fails closed before calling updater", func(t *testing.T) {
+		fixture := newUpdaterFixture(t)
+		if err := fixture.repo.PutPreference(ctx, repository.PreferenceUpdateCheck, `{"interval_minutes":60,"plugin_interval_minutes":60,"auto_update_omc":true,"auto_update_cpa":false}`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fixture.repo.SQL().Exec("DROP TABLE audit_events"); err != nil {
+			t.Fatalf("drop audit_events: %v", err)
+		}
+		fixture.handler.TryAutoUpdate(ctx)
+		if fixture.sidecar.updateCount() != 0 {
+			t.Fatalf("auto-update must fail closed when audit_events cannot be written, got %d calls", fixture.sidecar.updateCount())
+		}
+	})
+
+	t.Run("durable anti-loop paginates past 25 newer apply audit events", func(t *testing.T) {
+		fixture := newUpdaterFixture(t)
+		if err := fixture.repo.PutPreference(ctx, repository.PreferenceUpdateCheck, `{"interval_minutes":60,"plugin_interval_minutes":60,"auto_update_omc":true,"auto_update_cpa":false}`); err != nil {
+			t.Fatal(err)
+		}
+		// Seed an older admitted v9.9.9 apply event buried behind 30 newer unrelated apply events.
+		if _, err := fixture.repo.RecordAuditEvent(ctx, repository.AuditEvent{
+			Action:     "system.update.apply",
+			TargetType: "system",
+			TargetID:   updater.ProductOMC,
+			Result:     "admitted",
+			Details:    map[string]any{"target_version": "v9.9.9", "trigger": "auto"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 30; i++ {
+			if _, err := fixture.repo.RecordAuditEvent(ctx, repository.AuditEvent{
+				Action:     "system.update.apply",
+				TargetType: "system",
+				TargetID:   updater.ProductCPA,
+				Result:     "admitted",
+				Details:    map[string]any{"target_version": fmt.Sprintf("v8.0.%d", i), "trigger": "manual"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fixture.handler.TryAutoUpdate(ctx)
+		if fixture.sidecar.updateCount() != 0 {
+			t.Fatalf("expected paginated audit history to block retrying v9.9.9, got %d calls", fixture.sidecar.updateCount())
+		}
+	})
+
+	t.Run("per-target proxy capability overrides primary status flags", func(t *testing.T) {
+		proxyOK := true
+		sidecar := &fakeUpdater{status: updater.StatusResponse{
+			ProxyPullSupported:  false,
+			DirectPullSupported: false,
+			Products: []updater.Target{
+				{Product: updater.ProductOMC, Action: updater.ActionAvailable},
+				{Product: updater.ProductCPA, Action: updater.ActionAvailable, ProxyPullSupported: &proxyOK},
+			},
+		}}
+		client, baseURL, _ := startDashboardTestServer(t, nil, func(handler *Handler) {
+			handler.cfg.Updater.Enabled = true
+			handler.SetUpdater(sidecar, nil, true)
+			t.Cleanup(handler.CloseUpdateWatchers)
+			store := repository.OutboundProxyStore{Repo: handler.repo, Cipher: handler.cipher}
+			if _, err := store.Save(context.Background(), 0, repository.OutboundProxySettings{
+				Mode: "proxy",
+				URL:  "http://proxy.internal:7890",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		resp, payload := doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/system/updater/apply", `{"product":"cpa"}`)
+		if resp.StatusCode != http.StatusAccepted || sidecar.updateCount() != 1 {
+			t.Fatalf("expected per-target proxy support to allow CPA update, got %d %s", resp.StatusCode, payload)
+		}
+	})
 }
 
 func TestDevBuildAllowsCPAUpdateWhileRefusingOMC(t *testing.T) {

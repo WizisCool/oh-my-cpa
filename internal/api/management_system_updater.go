@@ -236,12 +236,21 @@ func (h *Handler) postSystemUpdaterApply(writer http.ResponseWriter, request *ht
 		return
 	}
 	var productMode string
+	var matchedTarget *updater.Target
 	for _, product := range dto.Products {
 		if product.Product == body.Product {
 			productMode = product.Mode
 			if product.Action != updater.ActionAvailable {
 				refuse(http.StatusConflict, "rejected", product.Reason, "this product cannot be updated from the console")
 				return
+			}
+		}
+	}
+	if sidecar != nil {
+		for i := range sidecar.Products {
+			if sidecar.Products[i].Product == body.Product {
+				matchedTarget = &sidecar.Products[i]
+				break
 			}
 		}
 	}
@@ -253,15 +262,16 @@ func (h *Handler) postSystemUpdaterApply(writer http.ResponseWriter, request *ht
 		refuse(http.StatusServiceUnavailable, "failure", "outbound_proxy_unavailable", "outbound network settings could not be read")
 		return
 	}
+	proxySupported, directSupported := updaterDownloadCapabilities(sidecar, matchedTarget)
 	switch settings.Mode {
 	case outbound.ModeProxy:
-		if sidecar == nil || !sidecar.ProxyPullSupported {
+		if !proxySupported {
 			refuse(http.StatusConflict, "rejected", "image_pull_proxy_unsupported", "the updater must be upgraded to support proxy image downloads")
 			return
 		}
 		update.ProxyURL = settings.URL
 	case outbound.ModeDirect:
-		if sidecar == nil || !sidecar.DirectPullSupported {
+		if !directSupported {
 			refuse(http.StatusConflict, "rejected", "image_pull_proxy_unsupported", "the updater must be upgraded to support direct image downloads")
 			return
 		}
@@ -547,15 +557,25 @@ func (h *Handler) TryAutoUpdate(ctx context.Context) {
 			h.logger.Warn("automatic update skipped: outbound proxy settings unavailable", "product", candidate.product)
 			continue
 		}
+		var matchedTarget *updater.Target
+		if sidecar != nil {
+			for i := range sidecar.Products {
+				if sidecar.Products[i].Product == candidate.product {
+					matchedTarget = &sidecar.Products[i]
+					break
+				}
+			}
+		}
+		proxySupported, directSupported := updaterDownloadCapabilities(sidecar, matchedTarget)
 		switch settings.Mode {
 		case outbound.ModeProxy:
-			if sidecar == nil || !sidecar.ProxyPullSupported {
+			if !proxySupported {
 				h.logger.Warn("automatic update skipped: updater does not support proxy downloads", "product", candidate.product)
 				continue
 			}
 			update.ProxyURL = settings.URL
 		case outbound.ModeDirect:
-			if sidecar == nil || !sidecar.DirectPullSupported {
+			if !directSupported {
 				h.logger.Warn("automatic update skipped: updater does not support direct downloads", "product", candidate.product)
 				continue
 			}
@@ -658,18 +678,41 @@ func (h *Handler) hasAutoUpdateAttemptedOrFailed(ctx context.Context, product, t
 		(latestJob.ToVersion == targetVersion || latestJob.FromVersion == targetVersion) {
 		return true
 	}
-	// Check recent audit trail so a crash-rollback loop cannot repeat even across process restarts.
-	page, err := h.repo.QueryAuditEvents(ctx, repository.AuditQuery{Search: "system.update.apply", Limit: 25})
-	if err != nil {
-		return false
-	}
-	for _, event := range page.Events {
-		if event.Action != "system.update.apply" || event.TargetID != product || event.Result != "admitted" {
-			continue
+	// Paginate audit history so retry protection still holds even after many newer
+	// apply events have been recorded across process restarts.
+	query := repository.AuditQuery{Search: "system.update.apply", Limit: repository.AuditPageMax}
+	for {
+		page, err := h.repo.QueryAuditEvents(ctx, query)
+		if err != nil {
+			return false
 		}
-		if event.Details["trigger"] == "auto" && event.Details["target_version"] == targetVersion {
-			return true
+		for _, event := range page.Events {
+			if event.Action != "system.update.apply" || event.TargetID != product || event.Result != "admitted" {
+				continue
+			}
+			if event.Details["trigger"] == "auto" && event.Details["target_version"] == targetVersion {
+				return true
+			}
+		}
+		if page.Next == nil {
+			return false
+		}
+		query.Before = *page.Next
+	}
+}
+
+func updaterDownloadCapabilities(sidecar *updater.StatusResponse, target *updater.Target) (proxySupported, directSupported bool) {
+	if sidecar != nil {
+		proxySupported = sidecar.ProxyPullSupported
+		directSupported = sidecar.DirectPullSupported
+	}
+	if target != nil {
+		if target.ProxyPullSupported != nil {
+			proxySupported = *target.ProxyPullSupported
+		}
+		if target.DirectPullSupported != nil {
+			directSupported = *target.DirectPullSupported
 		}
 	}
-	return false
+	return proxySupported, directSupported
 }

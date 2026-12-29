@@ -223,38 +223,49 @@ func serveNative(ctx context.Context, version string, stderr io.Writer) int {
 	}
 	omcBinary := strings.TrimSpace(os.Getenv("OMCPA_UPDATER_OMC_BINARY"))
 	cpaBaseURL := envOr("OMCPA_CPA_BASE_URL", "http://127.0.0.1:8317")
-	cpaOnly := strings.EqualFold(strings.TrimSpace(os.Getenv("OMCPA_UPDATER_CPA_ONLY")), "true")
+	cpaOnly := strings.EqualFold(strings.TrimSpace(os.Getenv(ENV_CPA_ONLY)), "true")
 	manageOMC := !cpaOnly && omcBinary != ""
+	omcHealthURL := strings.TrimSpace(os.Getenv("OMCPA_UPDATER_OMC_HEALTH_URL"))
+	if manageOMC && omcHealthURL == "" {
+		omcHealthURL = LoopbackHealthURL(envOr("OMCPA_LISTEN_ADDR", "127.0.0.1:8080"), envOr("OMCPA_BASE_PATH", ""))
+	}
 	var cpaArgs []string
 	if rawArgs := strings.TrimSpace(os.Getenv("OMCPA_CPA_ARGS")); rawArgs != "" {
 		cpaArgs = SplitArgString(rawArgs)
 	}
-	service := NewNativeService(NativeOptions{
-		Logger:            logger,
-		Timing:            timing,
-		PublicKey:         envOr(ENV_PUBLIC_KEY, releasePublicKey),
-		StateDir:          stateDir,
-		OMCRepository:     envOr("OMCPA_OMC_REPO", "WizisCool/oh-my-cpa"),
-		CPARepository:     envOr("OMCPA_CPA_REPO", "router-for-me/CLIProxyAPI"),
-		ManageOMC:         manageOMC,
-		InProcessOMC:      false,
-		OMCBinaryPath:     omcBinary,
-		OMCHealthURL:      strings.TrimSpace(os.Getenv("OMCPA_UPDATER_OMC_HEALTH_URL")),
-		OMCRestartMode:    os.Getenv("OMCPA_UPDATER_RESTART_MODE"),
-		OMCServiceName:    os.Getenv("OMCPA_UPDATER_SERVICE_NAME"),
-		OMCRestartCommand: os.Getenv("OMCPA_UPDATER_RESTART_COMMAND"),
-		ManageCPA:         true,
-		CPABaseURL:        cpaBaseURL,
-		CPAManagementKey:  strings.TrimSpace(os.Getenv("OMCPA_CPA_MANAGEMENT_KEY")),
-		CPABinaryPath:     os.Getenv("OMCPA_CPA_BINARY_PATH"),
-		CPAWorkDir:        os.Getenv("OMCPA_CPA_WORK_DIR"),
-		CPAArgs:           cpaArgs,
-		CPAReleaseVariant: os.Getenv("OMCPA_CPA_RELEASE_VARIANT"),
-		CPARestartMode:    os.Getenv("OMCPA_CPA_RESTART_MODE"),
-		CPAServiceName:    os.Getenv("OMCPA_CPA_SERVICE_NAME"),
-		CPARestartCommand: os.Getenv("OMCPA_CPA_RESTART_COMMAND"),
-		ControlToken:      token,
-		UpdaterVersion:    version,
+	cpaTLSSkipVerify := strings.EqualFold(strings.TrimSpace(os.Getenv("OMCPA_CPA_TLS_SKIP_VERIFY")), "true")
+	var service *NativeService
+	service = NewNativeService(NativeOptions{
+		Logger:                    logger,
+		Timing:                    timing,
+		PublicKey:                 envOr(ENV_PUBLIC_KEY, releasePublicKey),
+		StateDir:                  stateDir,
+		OMCRepository:             envOr("OMCPA_OMC_REPO", "WizisCool/oh-my-cpa"),
+		CPARepository:             envOr("OMCPA_CPA_REPO", "router-for-me/CLIProxyAPI"),
+		ManageOMC:                 manageOMC,
+		InProcessOMC:              false,
+		OMCBinaryPath:             omcBinary,
+		OMCHealthURL:              omcHealthURL,
+		OMCRestartMode:            os.Getenv("OMCPA_UPDATER_RESTART_MODE"),
+		OMCServiceName:            os.Getenv("OMCPA_UPDATER_SERVICE_NAME"),
+		OMCRestartCommand:         os.Getenv("OMCPA_UPDATER_RESTART_COMMAND"),
+		ManageCPA:                 true,
+		CPABaseURL:                cpaBaseURL,
+		CPAManagementKey:          strings.TrimSpace(os.Getenv("OMCPA_CPA_MANAGEMENT_KEY")),
+		CPATLSSkipVerify:          cpaTLSSkipVerify,
+		CPABinaryPath:             os.Getenv("OMCPA_CPA_BINARY_PATH"),
+		CPAWorkDir:                os.Getenv("OMCPA_CPA_WORK_DIR"),
+		CPAArgs:                   cpaArgs,
+		CPAReleaseVariant:         os.Getenv("OMCPA_CPA_RELEASE_VARIANT"),
+		CPARestartMode:            os.Getenv("OMCPA_CPA_RESTART_MODE"),
+		CPAServiceName:            os.Getenv("OMCPA_CPA_SERVICE_NAME"),
+		CPARestartCommand:         os.Getenv("OMCPA_CPA_RESTART_COMMAND"),
+		RequireObservedCPAVersion: true,
+		ObservedCPAVersion: func(probeCtx context.Context) string {
+			return service.probeLocalCPAVersion(probeCtx)
+		},
+		ControlToken:   token,
+		UpdaterVersion: version,
 	})
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -297,6 +308,7 @@ func serve(ctx context.Context, version string, stderr io.Writer) int {
 		SelfID:       selfContainerID(ctx, engine),
 		OMCContainer: os.Getenv(ENV_OMC_CONTAINER),
 		CPAContainer: os.Getenv(ENV_CPA_CONTAINER),
+		CPAOnly:      strings.EqualFold(strings.TrimSpace(os.Getenv(ENV_CPA_ONLY)), "true"),
 		LinkNetwork:  os.Getenv(ENV_LINK_NETWORK),
 		ControlToken: os.Getenv(ENV_CONTROL_TOKEN),
 	})

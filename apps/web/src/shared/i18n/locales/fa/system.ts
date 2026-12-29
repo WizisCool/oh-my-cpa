@@ -126,6 +126,7 @@ export default {
   'sys.update_blocked.signature_unavailable': 'این ساخت کلید عمومی امضای انتشار ندارد و به‌روزرسانی قابل تأیید نیست؛ دستی به‌روز کنید.',
   'sys.update_blocked.binary_not_writable': 'این فرایند دسترسی نوشتن در پوشهٔ {image} ندارد؛ دسترسی نوشتن بدهید یا OMCPA_UPDATER_URL را تنظیم کنید.',
   'sys.update_blocked.service_restart_not_configured': 'سرویس ناظر برای راه‌اندازی مجدد خودکار تنظیم نشده است؛ آن را فعال کنید یا OMCPA_UPDATER_RESTART_COMMAND را تنظیم کنید.',
+  'sys.update_blocked.cpa_service_restart_not_configured': 'سرویس ناظر CLIProxyAPI برای راه‌اندازی مجدد تنظیم نشده است؛ OMCPA_CPA_SERVICE_NAME یا OMCPA_CPA_RESTART_COMMAND را تنظیم کنید.',
   'sys.update_blocked.cpa_not_local': 'CLIProxyAPI روی میزبان دیگری اجرا می‌شود؛ oh-my-cpa updater serve --mode native را آنجا اجرا کرده و OMCPA_CPA_UPDATER_URL را تنظیم کنید.',
   'sys.update_blocked.cpa_process_not_found': 'فایل اجرایی محلی CLIProxyAPI یافت نشد؛ OMCPA_CPA_BINARY_PATH یا OMCPA_CPA_UPDATER_URL را تنظیم کنید.',
   'sys.update_blocked.cpa_permission_denied': 'این فرایند مجوز مدیریت فرایند محلی CLIProxyAPI را ندارد؛ oh-my-cpa updater serve --mode native را با دسترسی مناسب اجرا کرده و OMCPA_CPA_UPDATER_URL را تنظیم کنید.',

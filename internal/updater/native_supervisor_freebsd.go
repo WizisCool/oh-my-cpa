@@ -22,34 +22,89 @@ func detectOSSupervision(pid int, isSelf bool, configuredService string) Supervi
 			ServiceName: configuredService,
 		}
 	}
-	if parentName := freebsdParentComm(pid); parentName == "daemon" || parentName == "supervisord" || parentName == "runsv" {
+	parentPID, parentName := freebsdParentInfo(pid)
+	switch parentName {
+	case "daemon":
+		if freebsdDaemonHasRestartFlag(parentPID) {
+			return SupervisionInfo{Mode: SupervisionSupervisor, Kind: parentName, ExitCode: 0}
+		}
+	case "supervisord":
+		return SupervisionInfo{Mode: SupervisionSupervisor, Kind: parentName, ExitCode: 75}
+	case "runsv":
 		return SupervisionInfo{Mode: SupervisionSupervisor, Kind: parentName, ExitCode: 0}
 	}
 	return SupervisionInfo{Mode: SupervisionDirect}
 }
 
-func freebsdParentComm(pid int) string {
+func freebsdParentInfo(pid int) (int, string) {
 	if pid <= 0 {
-		return ""
+		return 0, ""
 	}
 	out, err := exec.Command("/bin/ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
-		return ""
+		return 0, ""
 	}
 	ppid, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	if err != nil || ppid <= 1 {
-		return ""
+		return 0, ""
 	}
 	comm, err := exec.Command("/bin/ps", "-o", "comm=", "-p", strconv.Itoa(ppid)).Output()
 	if err != nil {
-		return ""
+		return ppid, ""
 	}
-	return strings.ToLower(strings.TrimSpace(string(comm)))
+	return ppid, strings.ToLower(strings.TrimSpace(string(comm)))
+}
+
+// freebsdDaemonHasRestartFlag checks whether FreeBSD's daemon(8) wrapper was invoked
+// with -r or -R (including combined short flags such as -fcr). Without -r/-R, daemon(8)
+// does not restart its child on exit.
+func freebsdDaemonHasRestartFlag(ppid int) bool {
+	if ppid <= 1 {
+		return false
+	}
+	out, err := exec.Command("/bin/ps", "-ww", "-o", "args=", "-p", strconv.Itoa(ppid)).Output()
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(strings.TrimSpace(string(out)))
+	for i := 1; i < len(fields); i++ {
+		arg := fields[i]
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			// First non-flag token is the child command itself.
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			continue
+		}
+		flags := arg[1:]
+		for j := 0; j < len(flags); j++ {
+			c := flags[j]
+			if c == 'r' || c == 'R' {
+				return true
+			}
+			// Options that take an argument consume either the rest of this token or the next token.
+			switch c {
+			case 'u', 'p', 'P', 't', 'o', 'm', 's', 'l', 'T':
+				if j == len(flags)-1 {
+					i++
+				}
+				j = len(flags)
+			}
+		}
+	}
+	return false
 }
 
 func restartOSService(ctx context.Context, info SupervisionInfo) error {
+	return restartOSServiceWithEnv(ctx, info, nil)
+}
+
+func restartOSServiceWithEnv(ctx context.Context, info SupervisionInfo, env []string) error {
 	if info.RestartCommand != "" {
-		return runRestartCommand(ctx, info.RestartCommand)
+		return runRestartCommandWithEnv(ctx, info.RestartCommand, env)
 	}
 	if info.ServiceName == "" {
 		return fmt.Errorf("FreeBSD service name is required")

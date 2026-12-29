@@ -389,6 +389,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger, rt Runt
 				timing := updater.DefaultTiming()
 				if cfg.Updater.HealthTimeout > 0 {
 					timing.HealthTimeout = cfg.Updater.HealthTimeout
+					timing.WaitThroughUnhealthy = true
 				}
 				var cpaArgs []string
 				if cfg.Updater.CPAArgs != "" {
@@ -403,7 +404,7 @@ func newApp(ctx context.Context, cfg config.Config, logger *slog.Logger, rt Runt
 					ManageOMC:           true,
 					InProcessOMC:        true,
 					OMCDevBuild:         isDevOMCBuild,
-					OMCRunningVersion:   cfg.Version,
+					OMCRunningVersion:   config.BuildVersion,
 					OMCWorkDir:          rt.WorkDir,
 					OMCArgs:             rt.Args,
 					OMCDotEnvPath:       rt.DotEnvPath,

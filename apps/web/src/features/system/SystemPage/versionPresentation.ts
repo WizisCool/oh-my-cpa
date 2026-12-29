@@ -127,5 +127,8 @@ export function deriveUpdateOffer(
   if (version.state !== 'update_available') return { kind: 'none' };
   if (!entry) return { kind: 'none' };
   if (entry.action === 'available') return { kind: 'available', isBusy: job !== null };
+  if (entry.reason === 'service_restart_not_configured' && product === 'cpa') {
+    return { kind: 'blocked', reasonKey: 'sys.update_blocked.cpa_service_restart_not_configured', image: entry.image };
+  }
   return { kind: 'blocked', reasonKey: UPDATE_BLOCK_KEYS[entry.reason] ?? 'sys.update_blocked.unidentified', image: entry.image };
 }

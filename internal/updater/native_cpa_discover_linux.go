@@ -4,16 +4,18 @@ package updater
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
 
-func discoverLocalCPAProcessByPort(port int) (CPADiscovery, error) {
-	inodes := findLinuxListeningSocketInodes(port)
+func discoverLocalCPAProcessByPort(targetHost string, port int) (CPADiscovery, error) {
+	inodes := findLinuxListeningSocketInodes(targetHost, port)
 	if len(inodes) == 0 {
 		return CPADiscovery{Reason: ReasonCPAProcessNotFound}, nil
 	}
@@ -21,7 +23,11 @@ func discoverLocalCPAProcessByPort(port int) (CPADiscovery, error) {
 	if err != nil {
 		return CPADiscovery{Reason: ReasonCPAProcessNotFound}, err
 	}
+	selfMntNS, _ := os.Readlink("/proc/self/ns/mnt")
 	permissionDenied := false
+	var cpaMatches []CPADiscovery
+	var nonCPAMatch *CPADiscovery
+
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -55,16 +61,32 @@ func discoverLocalCPAProcessByPort(port int) (CPADiscovery, error) {
 		if !matched {
 			continue
 		}
+
+		// A process in a different mount namespace (for example a host-network Docker
+		// container) cannot be updated via native host file replacement; surface its
+		// PID so the local Docker CPA backend can match and manage the container.
+		if selfMntNS != "" {
+			if pidMntNS, nsErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/mnt", pid)); nsErr == nil && pidMntNS != "" && pidMntNS != selfMntNS {
+				if nonCPAMatch == nil {
+					nonCPAMatch = &CPADiscovery{PID: pid, IsContainerListener: true, Reason: ReasonCPAProcessNotFound}
+				}
+				continue
+			}
+		}
+
 		exePath, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
 		if err != nil {
 			if errors.Is(err, os.ErrPermission) {
-				return CPADiscovery{PID: pid, Reason: ReasonCPAPermissionDenied}, nil
+				permissionDenied = true
 			}
-			return CPADiscovery{PID: pid, Reason: ReasonCPAProcessNotFound}, nil
+			continue
 		}
 		exePath = strings.TrimSuffix(exePath, " (deleted)")
 		if !looksLikeCPABinary(exePath) {
-			return CPADiscovery{PID: pid, ExePath: exePath, Reason: ReasonCPAProcessNotFound}, nil
+			if nonCPAMatch == nil {
+				nonCPAMatch = &CPADiscovery{PID: pid, ExePath: exePath, Reason: ReasonCPAProcessNotFound}
+			}
+			continue
 		}
 		workDir, _ := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid))
 		if workDir == "" {
@@ -74,15 +96,25 @@ func discoverLocalCPAProcessByPort(port int) (CPADiscovery, error) {
 		if len(args) == 0 {
 			args = []string{exePath}
 		}
-		env := readLinuxNullSeparated(fmt.Sprintf("/proc/%d/environ", pid))
-		return CPADiscovery{
-			Found:   true,
-			PID:     pid,
-			ExePath: exePath,
-			WorkDir: workDir,
-			Args:    args,
-			Env:     env,
-		}, nil
+		env, envOK := readLinuxEnviron(fmt.Sprintf("/proc/%d/environ", pid))
+		cpaMatches = append(cpaMatches, CPADiscovery{
+			Found:       true,
+			PID:         pid,
+			ExePath:     exePath,
+			WorkDir:     workDir,
+			Args:        args,
+			Env:         env,
+			EnvCaptured: envOK,
+		})
+	}
+	if len(cpaMatches) == 1 {
+		return cpaMatches[0], nil
+	}
+	if len(cpaMatches) > 1 {
+		return CPADiscovery{Reason: ReasonAmbiguousContainer}, nil
+	}
+	if nonCPAMatch != nil {
+		return *nonCPAMatch, nil
 	}
 	if permissionDenied {
 		return CPADiscovery{Reason: ReasonCPAPermissionDenied}, nil
@@ -90,11 +122,17 @@ func discoverLocalCPAProcessByPort(port int) (CPADiscovery, error) {
 	return CPADiscovery{Reason: ReasonCPAProcessNotFound}, nil
 }
 
-func findLinuxListeningSocketInodes(port int) map[string]bool {
+func findLinuxListeningSocketInodes(targetHost string, port int) map[string]bool {
 	inodes := make(map[string]bool)
 	wantPort := fmt.Sprintf("%04X", port)
-	for _, procFile := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
-		raw, err := os.ReadFile(procFile)
+	for _, spec := range []struct {
+		file string
+		ipv6 bool
+	}{
+		{"/proc/net/tcp", false},
+		{"/proc/net/tcp6", true},
+	} {
+		raw, err := os.ReadFile(spec.file)
 		if err != nil {
 			continue
 		}
@@ -103,15 +141,15 @@ func findLinuxListeningSocketInodes(port int) map[string]bool {
 				continue
 			}
 			fields := strings.Fields(line)
-			if len(fields) < 10 {
+			if len(fields) < 10 || fields[3] != "0A" {
 				continue
 			}
-			// State 0A is TCP_LISTEN.
-			if fields[3] != "0A" {
-				continue
-			}
-			_, hexPort, found := strings.Cut(fields[1], ":")
+			hexAddr, hexPort, found := strings.Cut(fields[1], ":")
 			if !found || !strings.EqualFold(hexPort, wantPort) {
+				continue
+			}
+			ip := parseProcNetIP(hexAddr, spec.ipv6)
+			if !listenIPMatchesTarget(targetHost, ip) {
 				continue
 			}
 			if fields[9] != "" && fields[9] != "0" {
@@ -120,6 +158,32 @@ func findLinuxListeningSocketInodes(port int) map[string]bool {
 		}
 	}
 	return inodes
+}
+
+func parseProcNetIP(hexAddr string, ipv6 bool) net.IP {
+	raw, err := hex.DecodeString(hexAddr)
+	if err != nil {
+		return nil
+	}
+	if !ipv6 {
+		if len(raw) != 4 {
+			return nil
+		}
+		// /proc/net/tcp encodes IPv4 in host (little-endian on amd64/arm64) 32-bit word order.
+		return net.IPv4(raw[3], raw[2], raw[1], raw[0])
+	}
+	if len(raw) != 16 {
+		return nil
+	}
+	ip := make(net.IP, 16)
+	for word := 0; word < 4; word++ {
+		base := word * 4
+		ip[base+0] = raw[base+3]
+		ip[base+1] = raw[base+2]
+		ip[base+2] = raw[base+1]
+		ip[base+3] = raw[base+0]
+	}
+	return ip
 }
 
 func readLinuxNullSeparated(path string) []string {
@@ -136,4 +200,23 @@ func readLinuxNullSeparated(path string) []string {
 		result = append(result, string(part))
 	}
 	return result
+}
+
+func readLinuxEnviron(path string) ([]string, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	if len(raw) == 0 {
+		return nil, true
+	}
+	parts := bytes.Split(raw, []byte{0})
+	result := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if len(part) == 0 {
+			continue
+		}
+		result = append(result, string(part))
+	}
+	return result, true
 }
