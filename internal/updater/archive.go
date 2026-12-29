@@ -165,7 +165,7 @@ func extractBinaryFromTarGz(archivePath, binaryName, destinationPath string) err
 		if !ok {
 			continue
 		}
-		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA {
+		if header.Typeflag != tar.TypeReg {
 			return fmt.Errorf("archive entry %q is not a regular file", header.Name)
 		}
 		if extracted {
