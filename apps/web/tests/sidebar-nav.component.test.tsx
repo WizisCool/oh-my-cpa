@@ -10,7 +10,7 @@ import { HeaderNav } from '../src/shared/components/common/HeaderNav';
 import { useIsRouteActive, useIsRouteCommittedActive } from '../src/shared/performance/routeContract';
 import { consoleRouteRegistry } from '../src/routePreload';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
-import { SidebarNavSettings } from '../src/features/settings/components/SidebarNavSettings';
+import { SidebarEntriesRow } from '../src/features/settings/components/SidebarEntriesRow';
 import { buildNavGroups } from '../src/shared/components/common/navigation';
 import { UPDATE_STATUS_QUERY_KEY } from '../src/shared/hooks/useUpdateNotice';
 import { LOCKED_NAV_KEYS, applyNavOrder, retainVisibleGroups } from '../src/shared/types/sidebarNav';
@@ -26,10 +26,10 @@ const MODEL_ORDER = [
   'Config', 'OMC Settings', 'System Information',
 ];
 
-const mount = () => renderWithOmc(<SidebarNavSettings />, { isStrict: true });
+const mount = () => renderWithOmc(<SidebarEntriesRow />, { isStrict: true });
 
 async function openPanel() {
-  fireEvent.click(screen.getByRole('button', { name: 'Manage entries' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit: Sidebar entries' }));
   const dialog = await screen.findByTestId('sidebar-nav-dialog');
   await screen.findByRole('switch', { name: 'Dashboard' });
   return dialog;
@@ -71,7 +71,7 @@ describe('sidebar layout panel', () => {
     const railKeys = retainVisibleGroups(buildNavGroups([]), new Set(['/agent']))
       .flatMap((group) => group.items.map((item) => item.key));
     expect(railKeys).not.toContain('/agent');
-    expect(container.querySelector('[data-testid="sidebar-nav-settings"] .setting-desc')?.textContent).toBe('1 hidden');
+    expect(container.querySelector('.setting-value')?.textContent).toBe('1 hidden');
 
     fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
     await waitFor(() => expect(api.preferenceWrites()).toHaveLength(2));

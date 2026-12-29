@@ -17,6 +17,8 @@ export interface SettingRowProps {
   adornment?: React.ReactNode;
   /** Live state or secondary value rendered directly under the label. */
   description?: React.ReactNode;
+  /** What the setting stands at where its control does not show it, set beside the control on the row's line. */
+  value?: React.ReactNode;
   control: React.ReactNode;
   /** Sizes the control by its value, so controls of one kind line up down the page. */
   controlWidth?: SettingControlWidth;
@@ -33,8 +35,8 @@ export interface SettingRowProps {
  *
  * Most settings name themselves and carry neither `hint` nor `description`. Put a specific
  * setting's optional explanation in `hint` (an `InfoHint` button beside the label) rather than
- * inline prose; reserve `description` for live state or values the reader scans directly (a
- * conversion rate, masked token, or item count). See docs/dev/design.md, Interface copy.
+ * inline prose. A live reading goes in `value` on the row's own line, and `description` is for what
+ * needs a line of its own under the name: a warning, a sentence of state. See docs/dev/design.md, Interface copy.
  */
 export const SettingRow: React.FC<SettingRowProps> = ({
   label,
@@ -43,6 +45,7 @@ export const SettingRow: React.FC<SettingRowProps> = ({
   hintLabel,
   adornment,
   description,
+  value,
   control,
   controlWidth,
   isStacked = false,
@@ -61,6 +64,7 @@ export const SettingRow: React.FC<SettingRowProps> = ({
         </div>
         {description && <div className="setting-desc">{description}</div>}
       </div>
+      {value && <div className="setting-value">{value}</div>}
       <div className={cn('setting-control', controlWidth && `is-${controlWidth}`)}>{control}</div>
     </div>
   );

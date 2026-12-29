@@ -1,0 +1,111 @@
+.toast-quota {
+  color: inherit;
+}
+
+.guide-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.guide-toggle:hover {
+  color: var(--fg);
+}
+
+.guide-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.guide-caret {
+  color: var(--muted);
+  transition: rotate var(--motion-base) var(--ease-standard);
+}
+
+.guide-toggle[aria-expanded='false'] .guide-caret {
+  rotate: -90deg;
+}
+
+/* Two ways to the same token, side by side and told apart by the space between them. */
+.guide {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 12px;
+  color: var(--fg-2);
+  font-size: var(--text-caption);
+  line-height: var(--leading-relaxed);
+}
+
+.guide p {
+  margin: 0;
+}
+
+.guide code {
+  color: var(--muted);
+}
+
+.kinds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 32px;
+}
+
+.kind {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.kind-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-body);
+  font-weight: 500;
+}
+
+.kind-title code {
+  font-size: var(--text-caption);
+  font-weight: 400;
+}
+
+.kind dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 0;
+}
+
+.kind dt {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.kind dd {
+  margin: 0;
+}
+
+.kind a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+@media (max-width: 640px) {
+  .kinds { grid-template-columns: minmax(0, 1fr); }
+}

@@ -105,7 +105,7 @@ test('Claude behavior exposes cloak settings from shared tuples and system-promp
   assert.equal(entrypointField.defaultValue, 'cli');
 
   const cacheTTLField = schemaField('claudeCloakCacheTTL');
-  assert.equal(cacheTTLField.sectionId, 'providers');
+  assert.equal(cacheTTLField.sectionId, 'claude');
   assert.equal(cacheTTLField.type, 'select');
   assert.deepEqual(
     cacheTTLField.options?.map((option) => option.value),
@@ -123,7 +123,7 @@ test('Claude behavior exposes cloak settings from shared tuples and system-promp
   assert.deepEqual(prefixFileField.yamlPath, ['upstream', 'claude', 'cloak', 'system-prompt-prefix-file']);
 
   const reminderField = schemaField('claudeCloakCallerSystemAsReminder');
-  assert.equal(reminderField.sectionId, 'providers');
+  assert.equal(reminderField.sectionId, 'claude');
   assert.equal(reminderField.type, 'switch');
   assert.equal(reminderField.descKey, 'cfg.f_claude_cloak_caller_system_as_reminder_desc');
   assert.deepEqual(reminderField.yamlPath, ['upstream', 'claude', 'cloak', 'caller-system-as-reminder']);
@@ -131,7 +131,7 @@ test('Claude behavior exposes cloak settings from shared tuples and system-promp
   assert.equal(reminderField.defaultValue, false);
 
   const compressionField = schemaField('claudeUpstreamRequestCompression');
-  assert.equal(compressionField.sectionId, 'providers');
+  assert.equal(compressionField.sectionId, 'claude');
   assert.equal(compressionField.type, 'switch');
   assert.equal(compressionField.labelKey, 'cfg.f_claude_upstream_request_compression');
   assert.equal(compressionField.descKey, 'cfg.f_claude_upstream_request_compression_desc');
@@ -153,14 +153,8 @@ test('Claude behavior exposes cloak settings from shared tuples and system-promp
 });
 
 test('Meta behavior exposes connection pool fields under upstream.meta.connection-pool', () => {
-  const providerGroups = CONFIG_GROUPS.filter((item) => item.sectionId === 'providers').map((item) => item.id);
-  const antigravityIdx = providerGroups.indexOf('grp_antigravity_behavior');
-  const metaIdx = providerGroups.indexOf('grp_meta_behavior');
-  assert.ok(antigravityIdx >= 0);
-  assert.equal(metaIdx, antigravityIdx + 1);
-
   const group = CONFIG_GROUPS.find((item) => item.id === 'grp_meta_behavior');
-  assert.equal(group?.variant, 'rows');
+  assert.equal(group?.variant, 'switched');
   assert.equal(group?.labelKey, 'cfg.grp_meta_behavior');
   assert.equal(group?.descKey, 'cfg.grp_meta_behavior_desc');
   assert.deepEqual(group?.fieldIds, [

@@ -176,8 +176,8 @@ interface, not a legal disclaimer, an architecture manual, or an agent safety cu
      value carries non-obvious semantics (e.g. `0` meaning "keep for the life of the session"
      rather than "zero days"), state that specific meaning concisely.
 7. **Omission beats redundancy.** If the label, placeholder, unit, or options already explain the
-   setting (e.g. "端口", "TLS 证书路径", "调试模式", "启用连接池", "TPS 计算方式" beside
-   "包含首字延迟 / 排除首字延迟"), omit both subtitle and hint entirely.
+   setting (e.g. "端口", "TLS 证书路径", "调试模式", "启用连接池", "主题模式" beside
+   "浅色 / 暗色 / 跟随系统"), omit both subtitle and hint entirely.
 
 ### Anti-patterns to avoid
 

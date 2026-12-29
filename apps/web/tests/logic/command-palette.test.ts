@@ -28,11 +28,13 @@ test('the best match leads, and the many settings give way to a record that matc
   const commands = [
     command('setting', 'Claude OS'),
     command('setting', 'Disable Claude cloaking'),
+    command('preference', 'Claude theme'),
     command('credential', 'Claude Pro main'),
     command('connection', 'Anthropic Claude'),
   ];
   assert.deepEqual(labels(rankCommands(commands, 'claude')), [
     ['credential', 'Claude Pro main'],
+    ['preference', 'Claude theme'],
     ['setting', 'Claude OS', 'Disable Claude cloaking'],
     ['connection', 'Anthropic Claude'],
   ]);

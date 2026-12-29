@@ -1,7 +1,3 @@
-.picker {
-  width: 240px;
-}
-
 .dialog {
   display: flex;
   flex-direction: column;
@@ -98,11 +94,4 @@
 .meta {
   color: var(--muted);
   font-size: var(--text-caption);
-}
-
-
-@media (max-width: 899px) {
-  .picker {
-    width: 100%;
-  }
 }

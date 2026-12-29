@@ -4,7 +4,7 @@
 
 The plugin store reads CPA's built-in `official` registry plus `plugins.store-sources`.
 The [OMC-Community plugin registry](https://github.com/omc-community/omc-plugins) is
-managed through **OMC Settings → Plugin store** or the plugin sources list
+managed through **OMC Settings → Updates & plugins** or the plugin sources list
 (`omc_plugin_source_enabled`, on by default). Both default registries also list external
 community code, so the console names each entry by who listed it and who maintains its
 repository: plugins published directly under a default registry's own GitHub organization

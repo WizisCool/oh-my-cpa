@@ -825,35 +825,52 @@ export function LogsSkeleton({
   );
 }
 
+/** One setting per line, as `[name, control, control height]`, group by group. */
+const SETTING_ROWS = [
+  [[88, 208, 32], [112, 148, 32], [96, 148, 32]],
+  [[104, 240, 32], [132, 240, 32], [80, 64, 32]],
+  [[116, 40, 22], [96, 40, 22]],
+] as const;
+
 /** Captioned settings groups, the shape both settings pages load into. */
 function SettingGroupsPlaceholder() {
   return (
     <div>
-      {SETTING_PANEL_ROWS.map((rows, groupIdx) => (
+      {SETTING_ROWS.map((rows, groupIdx) => (
         <div key={groupIdx} className="settings-section">
           <div className="settings-section-head">
-            <Placeholder width={88 + groupIdx * 24} row={groupIdx} className="placeholder-line" />
+            <Placeholder width={64 + groupIdx * 16} row={groupIdx} className="placeholder-line" />
           </div>
-          <div className="settings-group placeholder-settings-card">
-            <div className="placeholder-panel-rows">
-              {rows.map((row, rowIdx) => (
-                <div key={rowIdx} className="placeholder-panel-row">
-                  <div className="placeholder-panel-row-copy">
-                    <Placeholder width={row.label} row={groupIdx + rowIdx} className="placeholder-line" />
-                    <Placeholder width={row.desc} row={groupIdx + rowIdx} className="placeholder-line is-meta" />
-                  </div>
-                  <Placeholder
-                    width={row.controlWidth}
-                    height={row.controlHeight}
-                    row={groupIdx + rowIdx}
-                    className={row.controlHeight === 22 ? 'is-pill' : 'is-control'}
-                  />
-                </div>
-              ))}
-            </div>
+          <div className="settings-group">
+            {rows.map(([label, control, height], rowIdx) => (
+              <div key={rowIdx} className="setting-row">
+                <Placeholder width={label} row={groupIdx + rowIdx} className="placeholder-line" />
+                <Placeholder width={control} height={height} row={groupIdx + rowIdx} className={height === 22 ? 'is-pill' : 'is-control'} />
+              </div>
+            ))}
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** The rail of sections beside the settings column, the frame both settings pages stand on. */
+function WorkbenchPlaceholder({ entries }: { entries: readonly number[] }) {
+  return (
+    <div className="workbench">
+      <div className="placeholder-workbench-nav" aria-hidden="true">
+        {entries.map((width, idx) => (
+          <div key={idx} className={cn('placeholder-workbench-nav-item', idx === 0 && 'is-selected')}>
+            <Placeholder width={14} height={14} row={idx} />
+            <Placeholder width={width} row={idx} className="placeholder-line" />
+          </div>
+        ))}
+      </div>
+      <div className="workbench-main">
+        <Placeholder width={72} height={16} row={0} className="workbench-heading placeholder-desktop-only" />
+        <SettingGroupsPlaceholder />
+      </div>
     </div>
   );
 }
@@ -881,29 +898,19 @@ export function WorkbenchSkeleton({
             )}
           />
         )}
-        <div className="placeholder-workbench">
-          <div className="placeholder-workbench-nav placeholder-desktop-only" aria-hidden="true">
-            {[74, 88, 66, 82, 72, 92, 68].map((width, idx) => (
-              <div key={idx} className={cn('placeholder-workbench-nav-item', idx === 0 && 'is-selected')}>
-                <Placeholder width={14} height={14} row={idx} />
-                <Placeholder width={width} row={idx} className="placeholder-line" />
-              </div>
-            ))}
-          </div>
-          <SettingGroupsPlaceholder />
-        </div>
+        <WorkbenchPlaceholder entries={[74, 88, 66, 82, 72, 92, 68]} />
       </LoadingRegion>
     </div>
   );
 }
 
-/** OMC Settings (`/omc-settings`): open caption headings above hairline-divided settings cards. */
+/** OMC Settings (`/omc-settings`): the page's title above the same section rail and settings column. */
 export function SettingsSkeleton({ isImmediate = false }: { isImmediate?: boolean }) {
   return (
-    <div className="terminal-page is-form omc-settings-page">
-      <LoadingRegion isImmediate={isImmediate} className="placeholder-stack">
+    <div className="terminal-page omc-settings-page">
+      <LoadingRegion isImmediate={isImmediate}>
         <PageHeadPlaceholder titleWidth={136} />
-        <SettingGroupsPlaceholder />
+        <WorkbenchPlaceholder entries={[28, 68, 28, 68, 28]} />
       </LoadingRegion>
     </div>
   );

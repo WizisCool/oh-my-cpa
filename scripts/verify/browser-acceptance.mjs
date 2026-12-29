@@ -510,7 +510,7 @@ try {
       return await endpoint.isVisible() && (await endpoint.inputValue()) === 'https://provider.example.test';
     });
 
-  await page.goto(`${appURL}/omc-settings`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${appURL}/omc-settings#language`, { waitUntil: 'domcontentloaded' });
   // The signed-in connection editor is allowed to read its own keys. Keep those
   // responses out of the subsequent per-route audit.
   responseAudit.reset();

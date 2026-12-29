@@ -4,7 +4,7 @@
 
 Quota observations are initiated server-side against fixed provider
 endpoints (`internal/quota/service.go`) or CPA's plugin quota endpoint. **OMC Settings →
-Quota** (`omc_quota_auto_refresh`) controls automatic post-reset reads and scheduled
+Data** (`omc_quota_auto_refresh`) controls automatic post-reset reads and scheduled
 sweeps, and automatically clears CPA cooldowns when recovery times have passed or a
 fresh reading confirms restored capacity: all-required providers require room across
 every window, while independent-pool providers such as Antigravity require at least one

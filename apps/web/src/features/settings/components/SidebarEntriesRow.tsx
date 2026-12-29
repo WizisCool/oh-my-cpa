@@ -12,51 +12,30 @@ import { ReorderHandle, RowReorder, useReorderList, useReorderRow } from '../../
 import { collectPluginPages } from '../../plugins/components/pluginPages';
 import { buildNavGroups } from '../../../shared/components/common/navigation';
 import { SectionHeading } from '../../../shared/components/common/SectionHeading';
-import { SettingsGroup } from '../../../shared/components/common/SettingsGroup';
 import { SettingRow } from '../../../shared/components/common/SettingRow';
 import { Switch } from '../../../shared/components/common/Switch';
-import styles from './SidebarNavSettings.module.css';
 import { Tooltip } from '../../../shared/components/common/Tooltip';
 import { AppModal } from '../../../shared/components/common/AppModal';
+import { DialogSettingRow } from './DialogSettingRow';
+import styles from './SidebarEntriesRow.module.css';
 
 /**
- * SidebarNavSettings is the rail's own layout setting - which entries it shows, and in what order -
- * one row on the OMC settings page, and the panel that row opens.
+ * The sidebar's own layout - which entries it shows, and in what order. The page holds one row that says
+ * how many entries are out of it; the list of them all is a dialog, since it is longer than any other
+ * setting and is arranged once.
  *
- * The list is a dialog rather than a run of rows on the page. Which destinations a deployment cares
- * about is a decision an operator makes once, and the rail already has sixteen of them before any
- * plugin registers a page: inline, that would add a longer list than everything else on the page
- * put together, pushing the settings an operator does change each time below a list they change
- * once. The row states what the panel holds - how many entries are out of the rail - so the setting
- * reads without opening it, and the panel is where the rail itself is listed.
+ * The dialog lists the sidebar's own navigation model rather than a copy of it, so an entry a release
+ * adds and a page a running plugin registered are rows here without this file being touched. A hidden
+ * entry stays a row in its place, which is where it returns when it is shown again, and its page stays
+ * reachable by address.
  *
- * The panel lists the rail rather than a hand-kept copy of it, from the same navigation model the
- * rail builds itself from, so the two cannot drift - a destination that exists is a row here, an
- * entry a later release adds is a row without the panel being touched, and the pages a running
- * plugin registered are rows too. An operator who does not use the Agent, the Playground or the
- * audit trail turns those off and gets a rail that is only what they use; the pages stay reachable
- * by URL and by whatever links point at them.
+ * Entries are ordered within a group and never across one: a group says what an entry is, so moving one
+ * over a heading would reclassify it. Every row carries step buttons beside its drag handle, because a
+ * drag reaches neither a keyboard nor every touch screen.
  *
- * Ordering is the same list's second job, and it is inside a group only: a group says what an entry
- * is, so dragging one across a heading would reclassify it rather than arrange it. A drag needs the
- * handle, so the panel's rows are not accidentally draggable while a switch is being operated, and
- * every row also carries earlier and later buttons, because a native drag reaches neither a
- * keyboard nor a touch screen.
- *
- * The rows are the console's ordinary setting rows - name, and a switch - with the entry's own icon
- * beside the name, because the icon is what the rail shows at 58px and it is how the operator
- * recognizes the entry they mean to move or hide. A hidden entry is dimmed but stays a row: it keeps
- * its position in the order, which is where it returns when it is shown again.
- *
- * One entry cannot be hidden: this page. A preference that could hide the surface that owns it
- * would let an operator put the console into a state they cannot undo from the console, so that row
- * is shown, switched on and disabled, with its reason stated. It can still be moved: the lock is
- * about reaching the setting, not about where the setting sits.
- *
- * Neither the row nor the panel carries a per-entry sentence: the group name says what it is, and
- * "Dashboard" needs no gloss, so repeating the name would add no information.
+ * This page's own entry cannot be hidden, or the console could be put in a state it offers no way out of.
  */
-export const SidebarNavSettings: React.FC = () => {
+export const SidebarEntriesRow: React.FC = () => {
   const t = useT();
   const [isPanelOpen, setIsPanelOpen] = React.useState(false);
 
@@ -84,11 +63,12 @@ export const SidebarNavSettings: React.FC = () => {
   const hasCustomOrder = Object.keys(order).length > 0;
 
   return (
-    <SettingsGroup title={t('omc.section_sidebar')} testId="sidebar-nav-settings">
-      <SettingRow
+    <>
+      <DialogSettingRow
+        id="sidebar-entries"
         label={t('omc.sidebar_entries')}
-        description={hiddenCount > 0 ? t('omc.sidebar_hidden_count', { n: hiddenCount }) : t('omc.sidebar_all_shown')}
-        control={<Button onClick={() => setIsPanelOpen(true)}>{t('omc.sidebar_manage')}</Button>}
+        value={hiddenCount > 0 ? t('omc.sidebar_hidden_count', { n: hiddenCount }) : t('omc.sidebar_all_shown')}
+        onEdit={() => setIsPanelOpen(true)}
       />
       <SidebarNavPanel
         open={isPanelOpen}
@@ -104,18 +84,14 @@ export const SidebarNavSettings: React.FC = () => {
         step={step}
         onClose={() => setIsPanelOpen(false)}
       />
-    </SettingsGroup>
+    </>
   );
 };
 
 /**
- * SidebarNavPanel is the rail, listed: every destination the rail can draw, in the rail's own order,
- * each with a switch and a pair of step buttons, and each dragged into place by its handle.
- *
- * The header's controls act on the list below it rather than sitting on the settings page, because
- * they are the list's own: with the rail intact neither has anything to do, and they are only ever
- * wanted after a change made here. "Show all" is visibility only and "Reset order" is order only, so
- * neither silently undoes the other.
+ * Every destination the sidebar can draw, in its own order, each with a switch, its step buttons and a
+ * drag handle. The two resets stay docked under the list: "Show all" is visibility only and "Reset
+ * order" is order only, so neither silently undoes the other.
  */
 const SidebarNavPanel: React.FC<{
   open: boolean;
@@ -134,24 +110,24 @@ const SidebarNavPanel: React.FC<{
   const t = useT();
 
   return (
-    <AppModal open={open} title={t('omc.section_sidebar')} onCancel={onClose} footer={null} destroyOnHidden>
+    <AppModal
+      open={open}
+      title={t('omc.sidebar_entries')}
+      onCancel={onClose}
+      footer={null}
+      footerStart={(
+        <>
+          <Button onClick={showAll} disabled={!canWrite || !hasHidden}>
+            {t('omc.sidebar_show_all')}
+          </Button>
+          <Button onClick={resetOrder} disabled={!canWrite || !hasCustomOrder}>
+            {t('omc.sidebar_reset_order')}
+          </Button>
+        </>
+      )}
+      destroyOnHidden
+    >
       <div className={styles.dialog} data-testid="sidebar-nav-dialog">
-        <SectionHeading
-          level="label"
-          as="h4"
-          className={styles['panel-head']}
-          title={t('omc.sidebar_entries')}
-          extra={
-            <>
-              <Button size="sm" onClick={resetOrder} disabled={!canWrite || !hasCustomOrder}>
-                {t('omc.sidebar_reset_order')}
-              </Button>
-              <Button size="sm" onClick={showAll} disabled={!canWrite || !hasHidden}>
-                {t('omc.sidebar_show_all')}
-              </Button>
-            </>
-          }
-        />
         {groups.map((group) => (
           <React.Fragment key={group.key}>
             <SectionHeading level="label" as="h4" className={styles.subhead} title={t(group.labelKey)} />
@@ -222,6 +198,7 @@ const NavEntryRow: React.FC<{
           </span>
         }
         description={isLocked ? t('omc.sidebar_locked') : undefined}
+        controlWidth="fit"
         control={
           <span className={styles.control}>
             <span className={styles.steps}>

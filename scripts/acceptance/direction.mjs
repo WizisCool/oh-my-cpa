@@ -44,7 +44,7 @@ export async function runDirectionAcceptance({ browser, appURL, storageState, ch
         }));
       }, { mode, origin: new URL(appURL).origin });
       const page = await context.newPage();
-      await page.goto(`${appURL}/omc-settings`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`${appURL}/omc-settings#language`, { waitUntil: 'domcontentloaded' });
       const settings = page.locator('.omc-settings-page');
       const direction = settings.getByRole('radiogroup', { name: 'Direction', exact: true });
       const rtl = direction.getByRole('radio', { name: 'Right to left', exact: true });
@@ -53,11 +53,11 @@ export async function runDirectionAcceptance({ browser, appURL, storageState, ch
       check(`direction defaults to LTR for English (${mode}, ${viewport.width})`, await ltr.getAttribute('aria-checked') === 'true');
       const rows = await settings.locator('.setting-row').evaluateAll(rows => rows.map(row => row.querySelector('.setting-title > .glyph-label')?.textContent));
       const languageIndex = rows.indexOf('Language');
-      check('Direction sits between Language and Reduce motion', rows[languageIndex + 1]?.startsWith('Direction') && rows[languageIndex + 2]?.startsWith('Reduce motion'));
+      check('Direction follows Language', rows[languageIndex + 1]?.startsWith('Direction'));
       for (const [control, expected] of [[rtl, 'rtl'], [ltr, 'ltr'], [rtl, 'rtl']]) {
         await control.click();
         await page.locator(`html[dir="${expected}"]`).waitFor();
-        check(`direction switches without leaving Settings (${expected}, ${mode}, ${viewport.width})`, page.url().endsWith('/omc-settings') && await control.getAttribute('aria-checked') === 'true');
+        check(`direction switches without leaving Settings (${expected}, ${mode}, ${viewport.width})`, page.url().endsWith('/omc-settings#language') && await control.getAttribute('aria-checked') === 'true');
       }
       await page.reload({ waitUntil: 'domcontentloaded' });
       await rtl.waitFor({ state: 'visible' });

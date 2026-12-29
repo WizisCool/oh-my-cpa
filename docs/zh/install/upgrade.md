@@ -5,7 +5,7 @@
 
 ## 在控制台中一键更新
 
-无论是 Docker 容器部署还是原生二进制部署（Windows / Linux / macOS / FreeBSD），发现新版本时**系统信息**页都会在 Oh My CPA 或 CLIProxyAPI 旁显示**立即更新**；也可以在 **OMC 设置 → 自动刷新与更新** 中开启定时自动检查并自动更新 OMC 或 CPA。
+无论是 Docker 容器部署还是原生二进制部署（Windows / Linux / macOS / FreeBSD），发现新版本时**系统信息**页都会在 Oh My CPA 或 CLIProxyAPI 旁显示**立即更新**；也可以在 **OMC 设置 → 更新与插件** 中开启定时自动检查并自动更新 OMC 或 CPA。
 
 - **容器部署（`oh-my-cpa-updater`）**：
   1. 拉取新镜像（OMC 强制拉取经签名清单校验的不可变镜像摘要，CPA 拉取当前容器所用的镜像标签）；

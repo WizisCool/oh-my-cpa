@@ -1,0 +1,194 @@
+/* A palette is a small drawing and its name, standing on the row with no frame of its own; the one in
+   use is lifted. The tiles give back their padding, so the drawings end on the edges the controls above
+   and below them end on. */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-inline: -6px;
+}
+
+.tile {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  cursor: pointer;
+  transition: var(--select-transition);
+}
+
+.tile:hover {
+  background: var(--hover-inset);
+  color: var(--fg);
+}
+
+.tile:active {
+  transform: scale(var(--press-scale));
+}
+
+.tile[aria-pressed='true'] {
+  background: var(--select-surface);
+  box-shadow: var(--shadow-selected);
+  color: var(--fg);
+}
+
+.tile:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.name {
+  overflow: hidden;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: var(--leading-tight);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The console in miniature. The ring is the palette's own border, so a light palette keeps its edge on
+   a light page and a dark one on a dark page. */
+.thumbnail {
+  display: grid;
+  box-sizing: border-box;
+  height: 56px;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 4px;
+  padding: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--thumb-canvas);
+  box-shadow: inset 0 0 0 1px var(--thumb-edge);
+}
+
+.thumb-nav,
+.thumb-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.thumb-nav { padding: 5px 0 0 3px; }
+.thumb-panel {
+  padding: 6px;
+  border-radius: var(--radius-xs);
+  background: var(--thumb-panel);
+  box-shadow: 0 0 0 1px var(--thumb-edge);
+}
+
+.thumbnail i {
+  display: block;
+  height: 3px;
+  border-radius: var(--radius-xs);
+  background: var(--thumb-quiet);
+}
+
+.thumb-nav i { width: 14px; }
+.thumb-nav i:first-child { background: var(--thumb-accent); }
+.thumb-panel i:nth-child(1) { width: 60%; background: var(--thumb-ink); }
+.thumb-panel i:nth-child(2) { width: 88%; }
+.thumb-panel i:nth-child(3) { width: 72%; }
+.thumb-panel i:nth-child(4) { width: 18px; height: 6px; margin-top: auto; background: var(--thumb-primary); }
+
+/* The operator's own palette before there is one: a place kept for it. */
+.is-empty {
+  display: grid;
+  place-items: center;
+  grid-template-columns: none;
+  border: 1px dashed var(--border);
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+/* The editor stands in the card its row is in, on the row's own edges. */
+.editor {
+  padding: 4px 20px 18px;
+}
+
+.editor-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-bottom: 12px;
+}
+
+.base-label {
+  color: var(--muted);
+}
+
+/* The console changed mode under the reader's hands, and this says why and until when. */
+.preview-note {
+  color: var(--warn);
+  font-size: var(--text-caption);
+}
+
+.editor-actions {
+  display: flex;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.tokens {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 40px;
+}
+
+/* The ratio's column is fixed, so the numbers line up down the list, which is what they are read for. */
+.token {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 124px;
+  align-items: center;
+  gap: 12px;
+}
+
+.token-name {
+  overflow: hidden;
+  color: var(--fg-2);
+  text-overflow: ellipsis;
+}
+
+.ratio {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The colour is the verdict: 3.1:1 is right for a hint and short for body text. */
+.ratio.is-ok > svg { color: var(--success); }
+.ratio.is-low { color: var(--warn); }
+
+@container settings-group (max-width: 680px) {
+  .tokens { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container settings-group (max-width: 420px) {
+  /* A 124px colour control beside a fixed ratio column leaves too little room for the token name
+     at 320px; place the ratio on its own row beneath the name. */
+  .tokens { row-gap: 12px; }
+  .token {
+    grid-template-columns: minmax(0, 1fr) 124px;
+    row-gap: 2px;
+  }
+  .ratio {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: flex-start;
+  }
+  .editor-actions { margin-inline-start: 0; }
+}

@@ -286,7 +286,7 @@ for (const setting of [
 
 test('codexExtraUserAgents sits beside client.codex fields, omits empty defaults, and removes the key when cleared', () => {
   const extraUaField = field('codexExtraUserAgents');
-  assert.equal(extraUaField.sectionId, 'providers');
+  assert.equal(extraUaField.sectionId, 'codex');
   assert.equal(extraUaField.type, 'string_list');
   assert.equal(extraUaField.labelKey, 'cfg.f_codex_extra_user_agents');
   assert.equal(extraUaField.descKey, 'cfg.f_codex_extra_user_agents_desc');
@@ -544,7 +544,7 @@ test('claudeHeaderMinNativeVersion sits beside claudeHeaderUserAgent and round-t
   const canonicalPath = ['upstream', 'claude', 'header-defaults', 'min-native-version'];
   const legacyPath = ['oauth', 'providers', 'claude', 'header-defaults', 'min-native-version'];
 
-  assert.equal(minVerField.sectionId, 'providers');
+  assert.equal(minVerField.sectionId, 'claude');
   assert.equal(minVerField.type, 'string');
   assert.equal(minVerField.labelKey, 'cfg.f_claude_min_native_version');
   assert.equal(minVerField.descKey, 'cfg.f_claude_min_native_version_desc');
@@ -759,7 +759,7 @@ test('KV store defaults remain omitted through unrelated saves and reverted edit
   assert.equal(disabled.type, 'switch');
   assert.equal(path.type, 'string');
   for (const setting of [disabled, path]) {
-    assert.ok(CONFIG_GROUPS.find((group) => group.id === 'grp_service')?.fieldIds.includes(setting.id));
+    assert.ok(CONFIG_GROUPS.find((group) => group.id === 'grp_kv_store')?.fieldIds.includes(setting.id));
   }
   assert.equal(getFieldSemanticValue(server, disabled), false);
   assert.equal(getFieldSemanticValue(server, path), '');
@@ -1102,7 +1102,7 @@ test('Claude server-side fallback sits beside tool-search, defaults to false, an
 
 test('Claude upstream request compression sits beside server-side-fallback, has no min-bytes sibling, and writes only canonical upstream.claude', () => {
   const compressionField = field('claudeUpstreamRequestCompression');
-  assert.equal(compressionField.sectionId, 'providers');
+  assert.equal(compressionField.sectionId, 'claude');
   assert.equal(compressionField.type, 'switch');
   assert.equal(compressionField.defaultValue, false);
   assert.equal(compressionField.descKey, 'cfg.f_claude_upstream_request_compression_desc');
@@ -1272,7 +1272,7 @@ for (const setting of [
   {
     id: 'antigravitySensitiveWordsReplace',
     siblingId: 'antigravitySensitiveWords',
-    groupId: 'grp_antigravity_behavior',
+    groupId: 'grp_antigravity_words',
     path: ['oauth', 'providers', 'antigravity', 'sensitive-words-replace'],
     yaml: `${SERVER_YAML}oauth:
     providers:
@@ -1439,7 +1439,7 @@ for (const setting of [
   {
     id: 'antigravitySensitivePatternsReplace',
     siblingId: 'antigravitySensitiveWordsReplace',
-    groupId: 'grp_antigravity_behavior',
+    groupId: 'grp_antigravity_words',
     path: ['oauth', 'providers', 'antigravity', 'sensitive-patterns-replace'],
     yaml: `${SERVER_YAML}oauth:
     providers:
@@ -1895,13 +1895,13 @@ test('shutdownTimeout sits in grp_service, preserves omitted defaults, writes po
 test('antigravityTosPauseWindow sits in grp_antigravity_behavior, preserves omitted defaults, writes durations or disable words, and rebases beside siblings', () => {
   const pauseField = field('antigravityTosPauseWindow');
   assert.equal(pauseField.type, 'string');
-  assert.equal(pauseField.sectionId, 'providers');
+  assert.equal(pauseField.sectionId, 'antigravity');
   assert.deepEqual(pauseField.yamlPath, ['oauth', 'providers', 'antigravity', 'tos-pause-window']);
   assert.equal(pauseField.placeholder, '0');
 
   const antigravityGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_antigravity_behavior');
   assert.ok(antigravityGroup);
-  assert.equal(antigravityGroup.sectionId, 'providers');
+  assert.equal(antigravityGroup.sectionId, 'antigravity');
   assert.ok(antigravityGroup.fieldIds.includes('antigravityTosPauseWindow'));
 
   // Omitted default stays absent through empty confirmation and unrelated saves.
@@ -2014,7 +2014,7 @@ test('payloadReplaceRules schema registration, searchability, patch emission, an
 
 test('Claude OAuth create_api_key scope switch stays omitted at default and persists explicit false', () => {
   const scopeField = field('claudeOAuthIncludeCreateAPIKey');
-  assert.equal(scopeField.sectionId, 'providers');
+  assert.equal(scopeField.sectionId, 'claude');
   assert.equal(scopeField.type, 'switch');
   assert.equal(scopeField.defaultValue, true);
   assert.deepEqual(scopeField.yamlPath, ['oauth', 'providers', 'claude', 'oauth-include-create-api-key']);
@@ -2094,7 +2094,7 @@ test('Claude OAuth create_api_key scope switch stays omitted at default and pers
 test('model catalog source fields preserve absent default, emit canonical patches, clear cleanly, and rebase', () => {
   const catalogGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_model_catalogs');
   assert.ok(catalogGroup);
-  assert.equal(catalogGroup.sectionId, 'providers');
+  assert.equal(catalogGroup.sectionId, 'advanced');
   assert.equal(catalogGroup.variant, 'rows');
   assert.deepEqual(catalogGroup.fieldIds, ['modelsCatalog', 'modelsCodexCatalog', 'modelsDevinCatalog']);
 
@@ -2119,7 +2119,7 @@ test('model catalog source fields preserve absent default, emit canonical patche
   const bareServer = parseDocument(SERVER_YAML);
   for (const spec of specs) {
     const catalogField = field(spec.id);
-    assert.equal(catalogField.sectionId, 'providers');
+    assert.equal(catalogField.sectionId, 'advanced');
     assert.equal(catalogField.type, 'string');
     assert.deepEqual(catalogField.yamlPath, ['models', spec.key]);
     assert.equal(catalogField.legacyYamlPath, undefined);
@@ -2360,11 +2360,11 @@ test('upstream.claude.cloak fields patch, clear, rebase, and preserve sibling se
 });
 
 test('server.kv-store.thought-signature-ttl sits beside kvStorePath, preserves defaults and siblings, and rebases cleanly', () => {
-  const serviceGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_service');
-  assert.ok(serviceGroup);
+  const kvGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_kv_store');
+  assert.ok(kvGroup);
   assert.equal(
-    serviceGroup.fieldIds.indexOf('thoughtSignatureTTL'),
-    serviceGroup.fieldIds.indexOf('kvStorePath') + 1,
+    kvGroup.fieldIds.indexOf('thoughtSignatureTTL'),
+    kvGroup.fieldIds.indexOf('kvStorePath') + 1,
   );
 
   const ttlField = field('thoughtSignatureTTL');
@@ -2575,12 +2575,11 @@ test('Antigravity behavior fields use their v8 YAML paths without changing neigh
     { id: 'antigravityPoolReuseWithinTurn', path: ['connection-pool', 'reuse-within-turn'], fallback: false, value: true },
     { id: 'antigravityPoolShareWithProbes', path: ['connection-pool', 'share-with-probes'], fallback: false, value: true },
   ];
-  const group = CONFIG_GROUPS.find(({ id }) => id === 'grp_antigravity_behavior');
   const baseline = parseDocument(ANTIGRAVITY_YAML);
   const omitted = parseDocument('server: {port: 8317}\n');
   for (const { id, path, fallback, value } of scenarios) {
     const setting = field(id);
-    assert.ok(group?.fieldIds.includes(id));
+    assert.equal(CONFIG_GROUPS.find((group) => group.fieldIds.includes(id))?.sectionId, 'antigravity');
     assert.equal(getFieldSemanticValue(omitted, setting), fallback, id);
     const draft = baseline.clone();
     updateFieldWithBaseline(draft, baseline, setting, value);
@@ -2641,11 +2640,11 @@ test('Antigravity refresh lead accepts positive Go durations without changing wh
 });
 
 test('server.kv-store sync-mode, sync-interval, and ttl-refresh-threshold preserve defaults, siblings, comments, and rebase cleanly', () => {
-  const serviceGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_service');
-  assert.ok(serviceGroup);
-  const ttlIndex = serviceGroup.fieldIds.indexOf('thoughtSignatureTTL');
+  const kvGroup = CONFIG_GROUPS.find((group) => group.id === 'grp_kv_store');
+  assert.ok(kvGroup);
+  const ttlIndex = kvGroup.fieldIds.indexOf('thoughtSignatureTTL');
   assert.deepEqual(
-    serviceGroup.fieldIds.slice(ttlIndex + 1, ttlIndex + 4),
+    kvGroup.fieldIds.slice(ttlIndex + 1, ttlIndex + 4),
     ['kvStoreSyncMode', 'kvStoreSyncInterval', 'kvStoreTtlRefreshThreshold'],
   );
 
@@ -2905,13 +2904,7 @@ test('validateHttpHeaderValue rejects HTTP control characters for google-ultra c
   assert.deepEqual(validateConfigScalarFields(validDoc), {});
 });
 
-test('Google AI Ultra group sits right above Codex behavior and built-in presets match draft and redacted states', () => {
-  const providerGroups = CONFIG_GROUPS.filter((g) => g.sectionId === 'providers').map((g) => g.id);
-  const ultraIdx = providerGroups.indexOf('grp_google_ultra');
-  const codexIdx = providerGroups.indexOf('grp_codex_behavior');
-  assert.ok(ultraIdx > 0, 'expected grp_google_ultra after shared model catalogs');
-  assert.equal(ultraIdx, codexIdx - 1, 'expected grp_google_ultra immediately above grp_codex_behavior');
-
+test('Google AI Ultra built-in presets match draft and redacted states', () => {
   assert.deepEqual(
     GOOGLE_ULTRA_PRESETS.map((p) => p.id),
     ['opencode', 'openclaw', 'hermes', 'oh-my-pi', 'pi'],
@@ -3304,6 +3297,7 @@ test('the list of changes names each edited setting with what it replaces, and n
 
 test('a control is as wide as its value, so a duration never gets a box made for a URL', () => {
   assert.equal(configControlWidth(configField('routingSessionAffinityTTL')!), 'short');
+  assert.equal(configControlWidth(configField('antigravityTosPauseWindow')!), 'short');
   assert.equal(configControlWidth(configField('requestRetry')!), 'short');
   assert.equal(configControlWidth(configField('proxyUrl')!), 'long');
   assert.equal(configControlWidth(configField('routingStrategy')!), 'medium');

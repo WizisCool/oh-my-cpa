@@ -10,9 +10,13 @@ import { MotionPreferenceSync, MotionProvider, useReducedMotionPreference } from
 import { usePrefersReducedMotion } from '../src/shared/hooks/usePrefersReducedMotion';
 import { isMotionReduced, REDUCED_MOTION_QUERY } from '../src/shared/utils/motionPreference';
 import { ContextReadout } from '../src/shared/components/workspace/ContextReadout';
-import { OutboundProxySettings } from '../src/features/settings/components/OutboundProxySettings';
-import { AutoRefreshSettings } from '../src/features/settings/components/AutoRefreshSettings';
-import { GitHubTokenSettings } from '../src/features/settings/components/GitHubTokenSettings';
+import { OmcSettingsPage } from '../src/features/settings/OmcSettingsPage';
+import { DataSettings } from '../src/features/settings/components/DataSettings';
+import { GitHubTokenRow } from '../src/features/settings/components/GitHubTokenRow';
+import { OutboundProxyRow } from '../src/features/settings/components/OutboundProxyRow';
+import { ThemeProvider } from '../src/shared/theme/ThemeContext';
+import { OMC_SETTINGS_SECTIONS, omcSettingRowId } from '../src/shared/types/omcSettings';
+import { lightSettingRow } from '../src/shared/utils/settingArrival';
 
 function deferred<Value>() {
   let resolve!: (value: Value) => void;
@@ -86,23 +90,36 @@ afterEach(async () => {
 });
 
 describe('real preference hook and cache integration', () => {
-  it('shows when the CPA route differs from the OMC setting', async () => {
-    api.on('GET', '/management/outbound-proxy', () => jsonResponse({ mode: 'direct', address: '', has_credentials: false, no_proxy: '', revision: 1, cpa_revision: 'cpa-1', cpa_in_sync: false }));
-    mount(<OutboundProxySettings />);
-    expect(await screen.findByText("CPA's network route differs from this setting. Apply the setting to synchronize it.")).toBeTruthy();
+  it('says when CPA takes another route than the stored one, and applies the stored one from there', async () => {
+    const settings = { mode: 'proxy', address: 'http://proxy.test:8080', has_credentials: true, no_proxy: '.internal', revision: 1, cpa_revision: 'cpa-1', cpa_in_sync: false };
+    api.on('GET', '/management/outbound-proxy', () => jsonResponse(settings));
+    api.on('PUT', '/management/outbound-proxy', () => jsonResponse({ ...settings, revision: 2, cpa_revision: 'cpa-2', cpa_in_sync: true }));
+    mount(<OutboundProxyRow />);
+    const drift = "CPA's network route differs from this setting. Apply the setting to synchronize it.";
+    expect(await screen.findByText(drift)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply network settings' }));
+    await waitFor(() => expect(screen.queryByText(drift)).toBeNull());
+    expect(api.requests.find(entry => entry.method === 'PUT')?.body)
+      .toEqual({ mode: 'proxy', no_proxy: '.internal', revision: 1, cpa_revision: 'cpa-1' });
   });
 
   it('saves proxy exclusions without resending unchanged credentials', async () => {
     const settings = { mode: 'proxy', address: 'http://proxy.test:8080', has_credentials: true, no_proxy: '', revision: 1, cpa_revision: 'cpa-1', cpa_in_sync: true };
     api.on('GET', '/management/outbound-proxy', () => jsonResponse(settings));
     api.on('PUT', '/management/outbound-proxy', () => jsonResponse({ ...settings, no_proxy: '.internal', revision: 2, cpa_revision: 'cpa-2' }));
-    mount(<OutboundProxySettings />);
+    mount(<OutboundProxyRow />);
+    expect(await screen.findByText('http://proxy.test:8080')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit: Network proxy' }));
     const exclusions = await screen.findByLabelText('OMC proxy exclusions');
+    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
     fireEvent.change(exclusions, { target: { value: '.internal' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(save.disabled).toBe(false);
+    fireEvent.submit(exclusions.closest('form')!);
     await waitFor(() => expect(api.requests.some(request => request.method === 'PUT' && request.path === '/management/outbound-proxy')).toBe(true));
     const request = api.requests.find(entry => entry.method === 'PUT' && entry.path === '/management/outbound-proxy');
     expect(request?.body).toEqual({ mode: 'proxy', no_proxy: '.internal', revision: 1, cpa_revision: 'cpa-1' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('waits for a held read, shares one StrictMode query and publishes optimistic updates to both readers', async () => {
@@ -242,6 +259,11 @@ describe('shared provider and real rendered consumer', () => {
 });
 
 
+const dataRetention = {
+  request_record_days: 90, payload_days: 0, source: 'environment', environment_request_record_days: 90, environment_payload_days: 0,
+  max_days: 3650, scheduled: true, last_pass_at_ms: null, next_pass_at_ms: null, policies: [],
+};
+
 describe('console motion preference', () => {
   it('resolves live system changes, explicit overrides, persistence and failed-write rollback for every consumer', async () => {
     let hasSystemReducedMotion = false;
@@ -322,16 +344,17 @@ describe('console motion preference', () => {
         : { status: 'anonymous', authenticated: false, limit: 60, remaining: 57, used: 3, reset_at_ms: Date.now() + 600_000 });
     });
 
-    mount(<GitHubTokenSettings />);
-    const card = await screen.findByTestId('omc-github-token-settings');
+    mount(<GitHubTokenRow />);
+    const openEditor = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit: GitHub token' }));
+      return screen.findByTestId('omc-github-token-settings');
+    };
     expect(await screen.findByText('Not configured')).toBeTruthy();
+    let editor = await openEditor();
 
-    // Token creation guide starts collapsed and expands on demand with direct GitHub links.
-    const guideToggle = screen.getByRole('button', { name: 'How to create a minimal-permission token' });
-    expect(guideToggle.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByRole('link', { name: 'Create Fine-grained token' })).toBeNull();
-    fireEvent.click(guideToggle);
-    expect(guideToggle.getAttribute('aria-expanded')).toBe('true');
+    // The creation guide is open for a reader who has no token yet, with direct GitHub links.
+    const guideName = 'How to create a minimal-permission token';
+    expect(screen.getByRole('button', { name: guideName }).getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('link', { name: 'Create Fine-grained token' }).getAttribute('href'))
       .toBe('https://github.com/settings/personal-access-tokens/new');
     expect(screen.getByRole('link', { name: 'Create Classic token' }).getAttribute('href'))
@@ -341,14 +364,19 @@ describe('console motion preference', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Test quota' }));
     const anonToastTitle = await screen.findByText('Using anonymous access');
     expect(anonToastTitle.closest('.omc-toast-info')).not.toBeNull();
-    expect(card.querySelector('.settings-inline-notice')).toBeNull();
+    expect(editor.querySelector('.omc-notice')).toBeNull();
 
-    // Type and save a token.
-    const input = screen.getByLabelText('Personal access token');
+    // Type and save a token: the editor closes and the row reads what is stored.
+    let input = screen.getByLabelText('Personal access token');
     fireEvent.change(input, { target: { value: 'ghp_1234567890abcdef1234567890abcd' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Configured')).toBeTruthy();
-    expect(screen.getByText('ghp_1234••••••••abcd')).toBeTruthy();
+    fireEvent.submit(input.closest('form')!);
+    expect(await screen.findByText('ghp_1234••••••••abcd')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    editor = await openEditor();
+    input = screen.getByLabelText('Personal access token');
+    expect((input as HTMLInputElement).value).toBe('');
+    expect(screen.getByRole('button', { name: guideName }).getAttribute('aria-expanded')).toBe('false');
 
     // Test saved token quota and verify the quota readout renders inside the success toast.
     fireEvent.click(screen.getByRole('button', { name: 'Test quota' }));
@@ -356,7 +384,7 @@ describe('console motion preference', () => {
     const validToast = validToastTitle.closest('.omc-toast-success');
     expect(validToast).not.toBeNull();
     expect(validToast?.textContent).toContain('4,991 / 5,000');
-    expect(card.querySelector('.settings-inline-notice')).toBeNull();
+    expect(editor.querySelector('.omc-notice')).toBeNull();
 
     // Typing a new draft immediately dismisses the previous quota-test toast.
     fireEvent.change(input, { target: { value: 'ghp_replacement_draft_1234567890' } });
@@ -380,7 +408,7 @@ describe('console motion preference', () => {
     fireEvent.click(testButton);
     const invalidToastTitle = await screen.findByText('Token is invalid or revoked');
     expect(invalidToastTitle.closest('.omc-toast-error')).not.toBeNull();
-    expect(card.querySelector('.settings-inline-notice')).toBeNull();
+    expect(editor.querySelector('.omc-notice')).toBeNull();
 
     // Upstream probe errors surface a warning toast carrying the diagnostic message.
     api.on('POST', '/management/github-token/test', () => jsonResponse({ status: 'error', authenticated: false, message: 'HTTP 502' }));
@@ -398,7 +426,7 @@ describe('console motion preference', () => {
     expect(await screen.findByText('Not configured')).toBeTruthy();
   });
 
-  it('renders unified auto-refresh controls and offers retry when pricing schedule fails to load', async () => {
+  it('offers a retry on the pricing schedule alone when only that fails to load', async () => {
     let attempts = 0;
     api.on('GET', '/pricing/sync-schedule', () => {
       attempts += 1;
@@ -409,18 +437,95 @@ describe('console motion preference', () => {
         state: { source: 'openrouter', last_matched: 0, last_unmatched: 0, auto_sync_interval_hours: 12, updated_at_ms: 1000 },
       });
     });
-    mount(<AutoRefreshSettings />);
-    expect(await screen.findByText('OMC & CPA version check')).toBeTruthy();
-    expect(screen.getByText('Plugin Store update check')).toBeTruthy();
-    expect(screen.getByText('Scheduled quota refresh')).toBeTruthy();
-    expect(screen.getByText('Model Pricing auto-sync')).toBeTruthy();
-    expect(screen.getByText('Exchange rate auto-refresh')).toBeTruthy();
+    api.on('GET', '/management/system/data-retention', () => jsonResponse(dataRetention));
+    mount(<DataSettings />);
+    const schedule = await screen.findByRole('combobox', { name: 'Model Pricing auto-sync' });
+    const quota = screen.getByRole('combobox', { name: 'Scheduled quota refresh' });
+    await waitFor(() => expect(quota.hasAttribute('disabled') || quota.getAttribute('aria-disabled') === 'true').toBe(false));
 
     // Recovery notice appears when the schedule query fails and clears on retry.
     const retry = await screen.findByRole('button', { name: 'Retry' });
     fireEvent.click(retry);
     await waitFor(() => expect(attempts).toBe(2));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull());
+    await waitFor(() => expect(schedule.textContent).toContain('12'));
+  });
+
+  it('opens a setting from its address, and every address the search knows leads to a row', async () => {
+    api.on('GET', '/exchange-rates', () => jsonResponse({ base_currency: 'USD', source: 'frankfurter_v2', refresh_interval_hours: 24, rates: [], updated_at_ms: 0, attempted_at_ms: 0, next_refresh_at_ms: 0, last_error: '' }));
+    api.on('GET', '/fonts', () => jsonResponse({ fonts: [] }));
+    api.on('GET', '/pricing/sync-schedule', () => jsonResponse({ interval_hours: 24 }));
+    api.on('GET', '/management/system/data-retention', () => jsonResponse(dataRetention));
+    api.on('GET', '/management/outbound-proxy', () => jsonResponse({ mode: 'environment', address: '', has_credentials: false, no_proxy: '', revision: 1, cpa_revision: 'cpa-1', cpa_in_sync: true }));
+    api.on('GET', '/management/github-token', () => jsonResponse({ configured: false, cpa_revision: 'cpa-1' }));
+    renderWithOmc(<ThemeProvider><OmcSettingsPage /></ThemeProvider>, { route: '/omc-settings#tps-calculation' });
+    const rail = await screen.findByRole('navigation', { name: 'Settings sections' });
+    const current = () => rail.querySelector('[aria-current]')?.textContent;
+    expect(current()).toBe('Language & formats');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('switch', { name: 'TPS includes first-token latency' })));
+
+    for (const section of OMC_SETTINGS_SECTIONS) {
+      const entry = rail.querySelectorAll('button')[OMC_SETTINGS_SECTIONS.indexOf(section)];
+      fireEvent.click(entry);
+      await waitFor(() => expect(current()).toBe(entry.textContent));
+      const rows = [...document.querySelectorAll('.setting-row')].map((row) => row.id);
+      expect(rows).toEqual(section.settings.map((setting) => omcSettingRowId(setting.id)));
+    }
+  });
+
+  it('closes the custom palette preview when switching away from Appearance', async () => {
+    api.on('GET', '/fonts', () => jsonResponse({ fonts: [] }));
+    api.on('GET', '/exchange-rates', () => jsonResponse({ base_currency: 'USD', source: 'frankfurter_v2', refresh_interval_hours: 24, rates: [], updated_at_ms: 0, attempted_at_ms: 0, next_refresh_at_ms: 0, last_error: '' }));
+    window.localStorage.setItem('omc-theme', JSON.stringify({
+      mode: 'dark',
+      palettes: { dark: 'omc-dark', light: 'omc-light' },
+      custom: {},
+      riseHue: 'danger',
+      dirty: false,
+    }));
+    renderWithOmc(<ThemeProvider><OmcSettingsPage /></ThemeProvider>, { route: '/omc-settings#appearance', isStrict: true });
+    expect(document.documentElement.dataset.themeMode).toBe('dark');
+
+    const lightGroup = await screen.findByRole('group', { name: 'Light-mode palette' });
+    fireEvent.click(lightGroup.querySelector('button:last-of-type')!);
+    await waitFor(() => {
+      expect(document.documentElement.dataset.themePreview).toBe('light');
+      expect(document.documentElement.dataset.themeMode).toBe('light');
+    });
+
+    const rail = screen.getByRole('navigation', { name: 'Settings sections' });
+    fireEvent.click(rail.querySelectorAll('button')[1]);
+    await waitFor(() => {
+      expect(document.documentElement.dataset.themePreview).toBeUndefined();
+      expect(document.documentElement.dataset.themeMode).toBe('dark');
+    });
+  });
+
+  it('keeps arrival focus on the row while a setting loads and advances to its control once enabled', async () => {
+    const schedule = api.hold('GET', '/pricing/sync-schedule');
+    api.on('GET', '/management/system/data-retention', () => jsonResponse(dataRetention));
+    renderWithOmc(<ThemeProvider><OmcSettingsPage /></ThemeProvider>, { route: '/omc-settings#pricing-sync', isStrict: true });
+
+    const row = document.getElementById(omcSettingRowId('pricing-sync'))!;
+    expect(row).not.toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(row));
+
+    await act(async () => {
+      schedule.release(jsonResponse({ interval_hours: 24 }));
+    });
+    const control = screen.getByRole('combobox', { name: 'Model Pricing auto-sync' });
+    await waitFor(() => expect(document.activeElement).toBe(control));
+
+    // Repeated arrival restarts the highlight without letting a bubbled child animationend clear it.
+    const child = document.createElement('span');
+    row.appendChild(child);
+    lightSettingRow(row);
+    lightSettingRow(row);
+    expect(row.hasAttribute('data-arrived')).toBe(true);
+    child.dispatchEvent(new Event('animationend', { bubbles: true }));
+    expect(row.hasAttribute('data-arrived')).toBe(true);
+    row.dispatchEvent(new Event('animationend', { bubbles: true }));
+    expect(row.hasAttribute('data-arrived')).toBe(false);
   });
 
   it('syncs useLocalPreference across sibling components, adopts legacy server values once, and never sends PUT writes', async () => {

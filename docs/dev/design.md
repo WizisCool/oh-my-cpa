@@ -80,7 +80,7 @@ scan.
 The top bar is shell chrome anchored to the full width of the content panel rather than capped to a
 page measure. Keeping `.app-header-frame` full-width keeps the sidebar toggle beside
 the rail seam and pins the global tools to the trailing corner across every route — standard pages,
-narrow forms (`is-form`), the wide request log (`is-wide`) and full-bleed workspaces (Agent,
+the wide request log (`is-wide`) and full-bleed workspaces (Agent,
 Playground, plugin pages) — so shell controls never float into open space on 2K/4K screens or jump
 horizontally when moving between routes. Its inline padding subtracts the ghost button's 8px inset
 from `--page-gutter`, so on standard desktop screens where the frame fills the panel the toggle's
@@ -105,8 +105,7 @@ A page reads the measure of its kind, all centred on the panel's axis:
 | Page | Measure |
 | --- | --- |
 | A workspace of tiles, lists, tables or charts | The frame (`--page-max`); grids gain columns inside it through `auto-fill` tracks or container queries |
-| A page of one-line preferences (OMC Settings) | The form measure (`is-form`, `--page-form-max`, about 70 body steps), one column read top to bottom |
-| The configuration workbench | The frame: section rail and card outline at its edges (`--config-rail`, scaling with the optical tier, both rails sharing `--config-nav-row`), the settings column at the form measure centred between them |
+| A settings page (Configuration, OMC Settings) | The frame, laid out as a [`Workbench`](../../apps/web/src/shared/components/common/Workbench.tsx): a section rail at its leading edge (`--config-rail`, scaling with the optical tier) and the settings column at the form measure (`--page-form-max`, about 70 body steps) centred beside it. Configuration stands its card outline in the trailing rail; OMC Settings leaves that track empty, so the column holds its place between the two pages |
 | A conversation (Agent, Playground) | One lane at the form measure (`.lane` in `Workspace.module.css`). The session bar, messages, run ledger, approvals, drawn answers and composer share its two edges and none breaks out of it; only a line of prose stops earlier, at about 60 body steps, from the same left edge |
 | The request list, a dozen columns that each hold a whole value | The wide measure (`is-wide`, `--page-wide-max`, about 135 body steps), still centred; its spare room widens the gaps and the provider column (`requestSpareRoom`) |
 
@@ -115,7 +114,7 @@ measure, and a form never splits into side-by-side columns of groups, which turn
 into a zigzag. Wide behaviour inside a page comes from container queries rather than new viewport
 breakpoints; the shell's own widths stay 900px and 640px (see
 [Small screens](#small-screens-keyboard-and-touch)). A page root never sets a width of its own: it
-takes a measure modifier on `.terminal-page` (`is-form`, `is-wide`), which its loading frame takes
+takes a measure modifier on `.terminal-page` (`is-wide`), which its loading frame takes
 too, and a logic test holds every page root to that.
 
 ## Optical scale
@@ -409,16 +408,32 @@ takes the same row, and rows are read straight down; a settings page has no grid
 which turns one downward read into a zigzag. A control is as wide as its value needs
 (`controlWidth`: `fit`, `short`, `medium`, `long`), so controls of one kind share both edges down the
 page and a duration never sits in a box made for a URL. A unit stands inside its box. An editor with
-entries of its own takes the row's full width once it holds one. In a narrow card only `medium` and
-`long` controls drop under their name. Validation errors and active warnings stand under the name.
+entries of its own takes the row's full width once it holds one. In a narrow card `medium` and
+`long` controls drop under their name, and a `fit` one does when the two no longer share a line.
+What a setting stands at, where its control does not show it, is the row's `value`: quiet text beside
+the control, on the row's own line, so a reading that comes or changes never moves the rows under it.
+Validation errors and active warnings stand under the name.
 Rows belong to a [`SettingsGroup`](../../apps/web/src/shared/components/common/SettingsGroup.tsx): a
-caption on the page's ground and one enclosure that holds nothing but rows. A field that turns others
-on is the first row, and they unfold beneath it.
+caption on the page's ground and one enclosure that holds nothing but rows. The caption takes no
+subtitle: what it and the rows cannot say is its `hint`, and a section with one group shows no caption
+under the heading that already names it. A field that turns others on is the first row, and they
+unfold beneath it; while it is off they stay folded unless one of them holds an unsaved edit or an
+error. A list of rule categories stands in the same enclosure, each category a row that opens in place,
+and the rules inside are parted by hairlines rather than drawn as cards.
+
+A section holds what one reader comes for. A provider with a page of settings is a section of its own
+in the rail, under its own mark in the rail's ink, and the rest share one.
 
 Settings that are saved together say what is waiting. An unsaved edit is marked on its own row beside
 an undo that puts back that setting alone, and on the group and section it is in; the docked bar
 counts the edits, lists each with what it replaces, leads to it and holds the only Save. Short forms
 in dialogs and drawers keep stacked labels through `Field`.
+
+OMC Settings has no Save: what is chosen on the page applies at once. A setting that is more than one
+value - a list, or a form stored as a whole - keeps its row, says there where it stands and is edited
+in a dialog ([`DialogSettingRow`](../../apps/web/src/features/settings/components/DialogSettingRow.tsx)),
+so no half-finished draft waits on a page of live controls. Two opposite options are a switch named
+for what it turns on, not a picker with a sentence in each half.
 
 Put the primary action where the task finishes. Destructive actions need an explicit
 confirmation that names the affected resource. Preserve edits during background
@@ -864,8 +879,8 @@ single-row width and carries over any query typed in the sidebar field. The trai
 palette without a query.
 
 The [command palette](../../apps/web/src/features/command/CommandPalette.tsx) finds pages, CPA settings,
-credentials, connections, models and actions by name, in the console's language, in English and by YAML path.
-It holds no destination of its own. Every result is an address: `/config?field=`,
+the console's own settings, credentials, connections, models and actions by name, in the console's language, in English and by YAML path.
+It holds no destination of its own. Every result is an address: `/config?field=`, `/omc-settings#`,
 `/oauth-management?credential=`, `/api-connections?provider=` and `/model-square?model=` open one record, and
 the parameter is consumed as it is used. An address names a credential or a connection by its `auth_index`, never by an
 account, a file name or a place in a list, which another record can take. A new kind of record joins the palette by gaining such an address first.
