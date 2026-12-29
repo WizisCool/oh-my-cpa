@@ -154,7 +154,6 @@ export default {
   "sys.update_dismissed": "已忽略 {version}，發布更新的版本時會再次提醒",
   "sys.update_restored": "已恢復 {version} 的更新提醒",
   "sys.notes_unavailable": "目前處理程序沒有該版本的變更日誌（處理程序重啟後重設）",
-  "sys.notes_not_held": "未取得更新日誌，可造訪上游倉庫檢視",
   "sys.range_incomplete": "上游版本歷史過多，未擷取完整區間日誌",
   "sys.open_repo_link": "開啟 {repo} 倉庫頁面",
   "sys.view_release_on_github": "在 GitHub 檢視 {tag} 發布頁面",

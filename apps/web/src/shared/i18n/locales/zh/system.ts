@@ -151,7 +151,6 @@ export default {
   'sys.update_dismissed': '已忽略 {version}，发布更新的版本时会再次提醒',
   'sys.update_restored': '已恢复 {version} 的更新提醒',
   'sys.notes_unavailable': '当前进程没有该版本的变更日志（进程重启后重置）',
-  'sys.notes_not_held': '未获取到更新日志，可访问上游仓库查看',
   'sys.range_incomplete': '上游版本历史过多，未拉取完整区间日志',
   'sys.open_repo_link': '打开 {repo} 仓库页面',
   'sys.view_release_on_github': '在 GitHub 查看 {tag} 发布页面',

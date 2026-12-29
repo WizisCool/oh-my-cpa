@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button } from '@/shared/components/ui/button';
-import { CloudDownloadOutlined, InfoCircleOutlined, LinkOutlined } from '../../../shared/components/icons';
+import { InfoCircleOutlined, LinkOutlined, UpgradeOutlined } from '../../../shared/components/icons';
 import { ConfirmAction } from '../../../shared/components/common/ConfirmAction';
 import { CopyButton } from '../../../shared/components/common/CopyButton';
 import { SectionHeading } from '../../../shared/components/common/SectionHeading';
@@ -45,8 +45,9 @@ export const UpdateAction: React.FC<UpdateActionProps> = ({ version, productTitl
     >
       <Button
         variant="primary"
+        size="sm"
         className={styles['update-action']}
-        icon={<CloudDownloadOutlined />}
+        icon={<UpgradeOutlined />}
         loading={isRunning || isSubmitting}
         disabled={isHeld}
         aria-label={t('sys.update_now_named', { product: productTitle, version: version.latest_version })}
@@ -59,36 +60,38 @@ export const UpdateAction: React.FC<UpdateActionProps> = ({ version, productTitl
 };
 
 /**
- * Where a running replacement has got to, or why this product is not updated from the page.
- *
- * The updater's own four stages, read as the stage in words over a bar of the same width as the
- * version comparison above it, so the progress belongs to the versions it is moving between.
+ * Where a running replacement has got to: the updater's own four stages, read as the stage in
+ * words over a bar. It is one small control tall, so it stands in the action row it belongs to.
  */
-export const UpdateStatusLine: React.FC<{ offer: UpdateOffer }> = ({ offer }) => {
+export const UpdateProgress: React.FC<{ offer: UpdateOffer }> = ({ offer }) => {
   const t = useT();
-  if (offer.kind === 'running') {
-    return (
-      <StageProgress
-        className={styles['update-progress']}
-        role="status"
-        data-testid="sys-update-stage"
-        total={UPDATE_STAGE_ORDER.length}
-        current={UPDATE_STAGE_ORDER.indexOf(offer.stage)}
-        label={t(offer.stageKey)}
-      />
-    );
-  }
-  if (offer.kind === 'blocked') {
-    // A quiet mark rather than a warning: a pinned image or a container that lives elsewhere is
-    // an operator's decision, not a fault, and the sentence says which one it is.
-    return (
-      <div className={styles['update-blocked']} data-testid="sys-update-blocked">
-        <span className={styles['update-blocked-icon']} aria-hidden="true"><InfoCircleOutlined /></span>
-        <span>{t(offer.reasonKey, { image: offer.image })}</span>
-      </div>
-    );
-  }
-  return null;
+  if (offer.kind !== 'running') return null;
+  return (
+    <StageProgress
+      className={styles['update-progress']}
+      role="status"
+      data-testid="sys-update-stage"
+      total={UPDATE_STAGE_ORDER.length}
+      current={UPDATE_STAGE_ORDER.indexOf(offer.stage)}
+      label={t(offer.stageKey)}
+    />
+  );
+};
+
+/**
+ * Why this product is not updated from the page. A quiet mark rather than a warning: a pinned
+ * image or a container that lives elsewhere is an operator's decision, not a fault, and the
+ * sentence says which one it is.
+ */
+export const UpdateBlockedReason: React.FC<{ offer: UpdateOffer }> = ({ offer }) => {
+  const t = useT();
+  if (offer.kind !== 'blocked') return null;
+  return (
+    <div className={styles['update-blocked']} data-testid="sys-update-blocked">
+      <span className={styles['update-blocked-icon']} aria-hidden="true"><InfoCircleOutlined /></span>
+      <span>{t(offer.reasonKey, { image: offer.image })}</span>
+    </div>
+  );
 };
 
 /**

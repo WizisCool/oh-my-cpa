@@ -923,20 +923,23 @@ export function SystemSkeleton({
         {hasHeader && <PageHeadPlaceholder titleWidth={128} />}
         <Panel
           title={<Placeholder width={116} row={0} className="placeholder-line" />}
-          extra={<Placeholder width={92} height={28} row={0} className="is-control" />}
+          extra={<Placeholder width={92} row={0} className="placeholder-line" />}
         >
           <div className="placeholder-system-products">
             {[0, 1].map((product) => (
               <div key={product} className="placeholder-system-product">
                 <div className="placeholder-system-product-head">
-                  <Placeholder width={108 + product * 16} height={18} row={product} className="placeholder-line" />
-                  <Placeholder width={164} row={product} className="placeholder-line is-meta" />
+                  <div className="placeholder-system-product-name">
+                    <Placeholder width={108 + product * 16} height={18} row={product} className="placeholder-line" />
+                    <Placeholder width={164} row={product} className="placeholder-line is-meta" />
+                  </div>
+                  <Placeholder width={76} row={product} className="placeholder-line is-meta" />
                 </div>
-                <div className="placeholder-system-versions">
-                  <Placeholder width={product ? 200 : 144} height={30} row={product + 1} />
-                  {product === 1 && <Placeholder width={96} height={32} row={product + 1} className="is-control placeholder-system-action" />}
+                <Placeholder width={product ? 200 : 144} height={24} row={product + 1} />
+                <div className="placeholder-system-actions">
+                  <Placeholder width={90} height={28} row={product + 2} className="is-control" />
+                  <Placeholder width={90} height={28} row={product + 2} className="is-control" />
                 </div>
-                <Placeholder width={132} row={product + 2} className="placeholder-line is-meta" />
               </div>
             ))}
           </div>

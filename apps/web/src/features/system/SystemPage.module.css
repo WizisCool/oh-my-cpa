@@ -49,10 +49,11 @@
   flex-direction: column;
 }
 
+/* A product reads top to bottom on one leading edge: who it is, which version it runs, what can be
+   done about it. The parts are spaced by their own margins, so one that is absent leaves no gap. */
 .product-block {
   display: flex;
   flex-direction: column;
-  gap: 12px;
   min-width: 0;
   padding: 4px 0 24px;
 }
@@ -66,43 +67,51 @@
   padding-bottom: 0;
 }
 
+/* Side by side, the two products share their rows, so the figures and the actions line up across
+   the card whichever of them has more to say. The inset either side of the rule is a card's own
+   (20px) and half the gap between two (8px), which sets both halves on the edges of the cards in
+   the row below. */
 @container product-list (min-width: 1040px) {
   .product-columns {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(4, auto);
   }
 
   .product-block {
+    display: grid;
+    grid-row: span 4;
+    grid-template-rows: subgrid;
     padding: 4px 0;
   }
 
   .product-block:first-child {
-    padding-inline-end: 40px;
+    padding-inline-end: 28px;
   }
 
   .product-block + .product-block {
     padding-top: 4px;
-    padding-inline-start: 40px;
+    padding-inline-start: 28px;
     border-top: 0;
     border-inline-start: 1px solid var(--border-soft);
   }
+
+  .product-actions {
+    grid-row: 3;
+  }
+
+  .product-notes {
+    grid-row: 4;
+  }
 }
 
-/* A product's head: its name and repository, with the ways to read about a release (its change
-   log) or set it aside on the trailing edge of the same line. */
+/* The name and the verdict share the first line; the repository has the second to itself, so a long
+   verdict and a long path never squeeze each other on a phone. */
 .product-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px 16px;
-  flex-wrap: wrap;
-}
-
-.product-identity {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 16px;
 }
 
 .product-title {
@@ -111,6 +120,17 @@
   font-size: var(--text-title);
   font-weight: 600;
   line-height: var(--leading-normal);
+}
+
+.product-verdict {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.product-head .repo-link {
+  grid-column: 1 / -1;
+  justify-self: start;
 }
 
 .repo-link {
@@ -131,15 +151,17 @@
 
 /* The version is the card's figure, on the console's stat size (`StatTiles`), so the question the
    page exists for - is anything out of date - reads first without shouting over the cards below.
-   A newer release is the move from the running build to it, and the update that makes the move
-   stands at the end of the same line. */
+   A newer release is the move from the running build to it. The line is as tall with a qualifying
+   fact as without one, so a check that changes the verdict moves nothing under it. */
 .version-hero {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 24px;
+  align-items: baseline;
+  gap: 8px 16px;
   min-width: 0;
+  min-height: var(--text-figure);
+  margin-top: 20px;
+  font-size: var(--text-caption);
 }
 
 .version-line {
@@ -172,55 +194,34 @@
   font-family: var(--font-mono);
 }
 
-/* The verdict and the facts that qualify it, read as one line under the figure. */
-.version-status {
+/* One row for everything that can be done about a product, in falling weight. A text-like action
+   draws no edge at rest, so the row starts its 8px inset early: wherever a long language wraps it,
+   the glyph stands on the edge the name and the version stand on. */
+.product-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 16px;
+  align-content: flex-start;
+  gap: 8px;
   min-width: 0;
+  margin-top: 16px;
+  margin-inline-start: -8px;
 }
 
-.version-detail {
-  color: var(--fg-2);
-  font-size: var(--text-caption);
-  line-height: var(--leading-relaxed);
-  overflow-wrap: anywhere;
+.update-action {
+  margin-inline-start: 8px;
 }
 
-.version-actions {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px 8px;
-  margin-inline-start: auto;
+.version-action,
+.update-action {
   max-width: 100%;
+  min-height: 28px;
+  height: auto;
+  white-space: normal;
 }
 
 .version-action {
-  flex: 0 0 auto;
-  max-width: 100%;
-  min-height: 32px;
-  height: auto;
-  padding: 4px 6px;
   color: var(--fg-2);
-  font-size: var(--text-caption);
-  line-height: var(--leading-normal);
-  white-space: normal;
-}
-
-/* The one filled control in the row. It takes the row's hit height rather than the small
-   button's, and wraps like its neighbours when a long catalog meets a narrow screen. */
-.update-action {
-  flex: 0 0 auto;
-  max-width: 100%;
-  min-height: 32px;
-  height: auto;
-  font-size: var(--text-caption);
-  line-height: var(--leading-normal);
-  white-space: normal;
 }
 
 .version-action-pressed,
@@ -232,9 +233,19 @@
   max-width: 280px;
 }
 
-/* A replacement in flight, under the versions it is moving between. */
+/* A replacement in flight, across the row from the button that started it. */
 .update-progress {
-  max-width: 360px;
+  flex: 1 1 200px;
+  max-width: 320px;
+  margin-inline-start: auto;
+}
+
+.product-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  margin-top: 16px;
 }
 
 /* Why a product is not updated from the page. A quiet mark beside a sentence: a pinned image or
@@ -263,6 +274,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  margin-top: 20px;
   padding-top: 20px;
   border-top: 1px solid var(--border-soft);
 }
@@ -293,14 +305,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A phone gives the update its own full line where the thumb reaches. */
 @media (max-width: 640px) {
-  .update-action {
-    width: 100%;
-  }
-
   .update-progress {
     max-width: none;
+    margin-block-start: 4px;
+    margin-inline-start: 8px;
   }
 }
 
@@ -848,6 +857,14 @@
   gap: 4px 12px;
 }
 
+/* The check is taller than the title it shares a line with and draws no edge at rest: it gives both
+   back to the head, which stays as tall as its neighbours' and ends on the content's own edge. */
+.check-updates-action {
+  margin-block: -2px;
+  margin-inline-end: -10px;
+  color: var(--fg-2);
+}
+
 @media (max-width: 900px) {
   .detail-grid,
   .maintenance-actions {
@@ -873,18 +890,18 @@
   }
 }
 
-/* The action keeps the title's line wherever both fit; the rows above decide that per card and
-   per language, so only the product header is forced to stack here. */
 @media (max-width: 640px) {
   /* Once its text is hidden, the action is a square tool of the control height. Its hidden label
      keeps it out of the shared icon-only touch rule, so it widens its own hit area. */
-  .check-updates-action {
+  .check-updates-action,
+  .dismiss-action {
     position: relative;
     min-width: 32px;
     padding-inline: 0;
   }
   @media (pointer: coarse) {
-    .check-updates-action::before {
+    .check-updates-action::before,
+    .dismiss-action::before {
       content: '';
       position: absolute;
       inset: -6px -4px;
@@ -893,20 +910,10 @@
 
   /* A title must stay readable in every registered language while the action stays on its line.
      The two cannot both keep their text on a phone, so the action gives up its label: the glyph,
-     the tooltip and the accessible name still say what pressing it does. */
-  .card-head-action-label {
+     the tooltip and the accessible name still say what pressing it does. Setting a release aside
+     does the same, so a product's actions take one row where three labels would take two. */
+  .phone-shed-label {
     display: none;
-  }
-
-  .product-head {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-  }
-
-  .version-actions {
-    margin-inline-start: -6px;
-    justify-content: flex-start;
   }
 }
 

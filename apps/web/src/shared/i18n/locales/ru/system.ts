@@ -153,7 +153,6 @@ export default {
   'sys.update_dismissed': '{version} игнорируется; новый релиз будет помечен снова',
   'sys.update_restored': 'Напоминание об обновлении восстановлено для {version}',
   'sys.notes_unavailable': 'Примечания к релизу не хранятся в памяти процесса (сбрасываются при перезапуске)',
-  'sys.notes_not_held': 'Примечания к релизу недоступны; посетите репозиторий проекта',
   'sys.range_incomplete': 'История релизов урезана; лог интервала не полный',
   'sys.open_repo_link': 'Открыть страницу репозитория {repo}',
   'sys.view_release_on_github': 'Просмотреть релиз {tag} на GitHub',

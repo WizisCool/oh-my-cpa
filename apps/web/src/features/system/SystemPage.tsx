@@ -11,12 +11,12 @@ import {
   DatabaseOutlined,
   LinkOutlined,
   FileTextOutlined,
-  CloudDownloadOutlined,
   CompressOutlined,
   ClearOutlined,
   BellOutlined,
   BellOffOutlined,
   ArrowRightOutlined,
+  SyncOutlined,
 } from '../../shared/components/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from '../../shared/utils/time';
@@ -47,7 +47,7 @@ import { deriveUpdateOffer, deriveVersionPresentation, summarizeUpdateCheck } fr
 import type { UpdateOffer } from './SystemPage/versionPresentation';
 import { useConsoleUpdate } from './SystemPage/useConsoleUpdate';
 import type { UpdateOutcome } from './SystemPage/useConsoleUpdate';
-import { UpdateAction, UpdateStatusLine, UpdaterSetup } from './SystemPage/UpdateControls';
+import { UpdateAction, UpdateBlockedReason, UpdateProgress, UpdaterSetup } from './SystemPage/UpdateControls';
 import { DATA_RETENTION_QUERY_KEY } from './SystemPage/DataRetention';
 import { StorageFootprint } from './SystemPage/StorageFootprint';
 import { INCOMPLETE_REASON_KEYS, MaintenanceOutcome, MaintenanceRunning } from './SystemPage/MaintenanceOutcome';
@@ -83,7 +83,7 @@ const UPDATER_VERDICTS: Record<SystemUpdaterState, { labelKey: MessageKey; tone:
 const UPDATER_UNREPORTED: { labelKey: MessageKey; tone: StatusTone } = { labelKey: 'sys.updater_state_unreported', tone: 'neutral' };
 const UPDATER_READ_FAILED: { labelKey: MessageKey; tone: StatusTone } = { labelKey: 'sys.updater_state_read_failed', tone: 'warn' };
 
-/** Product version block with status, repository link, and changelog toggle. */
+/** One product's versions: its name and verdict, the version figure, and everything to do about it. */
 interface ProductBlockProps {
   productTitle: string;
   version: SystemProductVersion;
@@ -131,54 +131,26 @@ const ProductBlock: React.FC<ProductBlockProps> = ({
   // differs from what runs.
   const isTransition = version.state === 'update_available' && latest !== '';
   const hasLatestFact = !isTransition && latest !== '' && latest !== version.running_version;
+  const hasActions = updateOffer.kind === 'available' || isUpdating || presentation.hasChangelog || canDismiss;
 
   return (
     <section className={styles['product-block']} aria-label={productTitle} data-testid={`sys-product-${version.product}`}>
+      {/* Read as the health rows below are: the name leads and the verdict closes the line. */}
       <div className={styles['product-head']} data-testid="sys-product-header">
-        <div className={styles['product-identity']}>
-          <h3 className={styles['product-title']}>{productTitle}</h3>
-          <a href={version.repository_url} target="_blank" rel="noopener noreferrer" className={`${styles['repo-link']} font-mono`}>
-            <span className="glyph-label">{version.repository}</span> <LinkOutlined />
-          </a>
+        <h3 className={styles['product-title']}>{productTitle}</h3>
+        <div className={styles['product-verdict']} role="status">
+          {isUpdating ? (
+            <StatusLabel tone="accent">{t('sys.update_running')}</StatusLabel>
+          ) : (
+            <StatusLabel tone={presentation.tone}>{t(presentation.statusKey)}</StatusLabel>
+          )}
         </div>
-        {(canDismiss || presentation.hasChangelog) && (
-          <div className={styles['version-actions']}>
-            {canDismiss && (
-              <Button
-                variant="ghost"
-                size="sm"
-                // A pressed toggle rather than a label that swaps: the wording, and so the
-                // button's width and everything beside it, stays put, and the outcome of each
-                // press is said in a toast instead of in a line that would push the card down.
-                className={`${styles['version-action']} ${isDismissed ? styles['version-action-pressed'] : ''}`}
-                icon={isDismissed ? <BellOffOutlined /> : <BellOutlined />}
-                aria-pressed={isDismissed}
-                disabled={!canChangeDismissal}
-                aria-label={t('sys.dismiss_update_named', { product: productTitle, version: latest })}
-                data-testid="sys-dismiss-update"
-                onClick={isDismissed ? onRestore : onDismiss}
-              >
-                {t('sys.dismiss_update')}
-              </Button>
-            )}
-            {presentation.hasChangelog && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className={styles['version-action']}
-                icon={<FileTextOutlined />}
-                aria-label={t('sys.open_changelog', { product: productTitle, count: version.merge_count })}
-                onClick={onOpenChangelog}
-              >
-                <span>{t('sys.changelog_action')}</span>
-                <span className={styles['changelog-count']} aria-hidden="true">{version.merge_count}</span>
-              </Button>
-            )}
-          </div>
-        )}
+        <a href={version.repository_url} target="_blank" rel="noopener noreferrer" className={`${styles['repo-link']} font-mono`}>
+          <span className="glyph-label">{version.repository}</span> <LinkOutlined />
+        </a>
       </div>
 
-      {/* The version is the card's figure, and the update that changes it stands on its line. */}
+      {/* The version is the card's figure; what qualifies it reads on the same line. */}
       <div className={styles['version-hero']}>
         <div
           className={styles['version-line']}
@@ -194,39 +166,72 @@ const ProductBlock: React.FC<ProductBlockProps> = ({
             </>
           )}
         </div>
-        <UpdateAction version={version} productTitle={productTitle} offer={updateOffer} isSubmitting={isSubmittingUpdate} onUpdate={onUpdate} />
-      </div>
-
-      <div className={styles['version-status']} role="status">
-        {isUpdating ? (
-          <StatusLabel tone="accent">{t('sys.update_running')}</StatusLabel>
-        ) : (
-          <StatusLabel tone={presentation.tone}>{t(presentation.statusKey)}</StatusLabel>
-        )}
         <MetaLine>
           {hasLatestFact && <span data-testid="sys-latest-release">{t('sys.latest_release_value', { version: latest })}</span>}
           {presentation.detailKey && t(presentation.detailKey)}
         </MetaLine>
       </div>
 
-      <UpdateStatusLine offer={updateOffer} />
-      {presentation.shouldShowNotesNotice && (
-        <div className={styles['version-detail']}>{t('sys.notes_not_held')}</div>
+      {/* Everything that can be done about this product stands in one row, the update first. A
+          replacement in flight reports on the trailing side of the same row, so starting one moves
+          nothing that is already on screen. */}
+      {hasActions && (
+        <div className={styles['product-actions']}>
+          <UpdateAction version={version} productTitle={productTitle} offer={updateOffer} isSubmitting={isSubmittingUpdate} onUpdate={onUpdate} />
+          {presentation.hasChangelog && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className={styles['version-action']}
+              icon={<FileTextOutlined />}
+              aria-label={t('sys.open_changelog', { product: productTitle, count: version.merge_count })}
+              onClick={onOpenChangelog}
+            >
+              <span>{t('sys.changelog_action')}</span>
+              <span className={styles['changelog-count']} aria-hidden="true">{version.merge_count}</span>
+            </Button>
+          )}
+          {canDismiss && (
+            <Button
+              variant="ghost"
+              size="sm"
+              // A pressed toggle rather than a label that swaps: the wording, and so the
+              // button's width and everything beside it, stays put, and the outcome of each
+              // press is said in a toast instead of in a line that would push the card down.
+              className={`${styles['version-action']} ${styles['dismiss-action']} ${isDismissed ? styles['version-action-pressed'] : ''}`}
+              icon={isDismissed ? <BellOffOutlined /> : <BellOutlined />}
+              aria-pressed={isDismissed}
+              disabled={!canChangeDismissal}
+              data-tip={t('sys.dismiss_update_named', { product: productTitle, version: latest })}
+              aria-label={t('sys.dismiss_update_named', { product: productTitle, version: latest })}
+              data-testid="sys-dismiss-update"
+              onClick={isDismissed ? onRestore : onDismiss}
+            >
+              <span className={styles['phone-shed-label']}>{t('sys.dismiss_update')}</span>
+            </Button>
+          )}
+          <UpdateProgress offer={updateOffer} />
+        </div>
       )}
 
-      {version.check_error && (
-        <Notice
-          tone="warning"
-          className={styles['check-alert']}
-          title={t(version.checked_at_ms ? 'sys.check_failed_cached' : 'sys.check_failed')}
-          description={<>{t('sys.last_check_failed', {
-            time: version.attempted_at_ms ? dayjs(version.attempted_at_ms).format('YYYY-MM-DD HH:mm:ss') : '—',
-            msg: version.check_error,
-          })}{version.checked_at_ms && <div>{t('sys.last_successful_check', { time: dayjs(version.checked_at_ms).format('YYYY-MM-DD HH:mm:ss') })}</div>}</>}
-          action={isGitHubTokenError(version.check_error) ? (
-            <Button size="sm" onClick={onConfigureGitHubToken}>{t('sys.configure_github_token')}</Button>
-          ) : undefined}
-        />
+      {(updateOffer.kind === 'blocked' || version.check_error) && (
+        <div className={styles['product-notes']}>
+          <UpdateBlockedReason offer={updateOffer} />
+          {version.check_error && (
+            <Notice
+              tone="warning"
+              className={styles['check-alert']}
+              title={t(version.checked_at_ms ? 'sys.check_failed_cached' : 'sys.check_failed')}
+              description={<>{t('sys.last_check_failed', {
+                time: version.attempted_at_ms ? dayjs(version.attempted_at_ms).format('YYYY-MM-DD HH:mm:ss') : '—',
+                msg: version.check_error,
+              })}{version.checked_at_ms && <div>{t('sys.last_successful_check', { time: dayjs(version.checked_at_ms).format('YYYY-MM-DD HH:mm:ss') })}</div>}</>}
+              action={isGitHubTokenError(version.check_error) ? (
+                <Button size="sm" onClick={onConfigureGitHubToken}>{t('sys.configure_github_token')}</Button>
+              ) : undefined}
+            />
+          )}
+        </div>
       )}
     </section>
   );
@@ -692,14 +697,14 @@ export const SystemPage: React.FC = () => {
                 variant="ghost"
                 size="sm"
                 className={styles['check-updates-action']}
-                icon={<CloudDownloadOutlined />}
+                icon={<SyncOutlined />}
                 loading={isCheckingUpdates || Boolean(sysInfo?.omc_version.checking || sysInfo?.cpa_version.checking)}
                 disabled={isCheckingUpdates || Boolean(sysInfo?.omc_version.checking || sysInfo?.cpa_version.checking)}
                 data-tip={checkUpdatesLabel}
                 aria-label={checkUpdatesLabel}
                 onClick={() => void handleCheckUpdates()}
               >
-                <span className={styles['card-head-action-label']}>{checkUpdatesLabel}</span>
+                <span className={styles['phone-shed-label']}>{checkUpdatesLabel}</span>
               </Button>
             </div>
           }

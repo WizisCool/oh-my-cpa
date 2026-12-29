@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { installOmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
-import { UpdateAction, UpdateStatusLine, UpdaterSetup, UPDATER_INSTALL_COMMAND } from '../src/features/system/SystemPage/UpdateControls';
+import { UpdateAction, UpdateProgress, UpdaterSetup, UPDATER_INSTALL_COMMAND } from '../src/features/system/SystemPage/UpdateControls';
 import { AutoRefreshSettings } from '../src/features/settings/components/AutoRefreshSettings';
 import { UPDATER_QUERY_KEY, useConsoleUpdate, type UpdateOutcome } from '../src/features/system/SystemPage/useConsoleUpdate';
 import { UPDATE_STATUS_REFRESH_MS, usePendingUpdates } from '../src/shared/hooks/useUpdateNotice';
@@ -25,7 +25,7 @@ function Card({ onFinished }: { onFinished: (outcome: UpdateOutcome) => void }) 
     <>
       <output data-testid="updater-answers">{JSON.stringify({ progress: updater?.state ?? null, latest: latest?.state ?? null })}</output>
       <UpdateAction version={VERSION} productTitle="Oh My CPA" offer={offer} isSubmitting={submittingProduct === 'omc'} onUpdate={() => void apply('omc')} />
-      <UpdateStatusLine offer={offer} />
+      <UpdateProgress offer={offer} />
       <UpdaterSetup updater={updater} />
     </>
   );

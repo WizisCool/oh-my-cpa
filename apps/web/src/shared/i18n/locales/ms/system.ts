@@ -154,7 +154,6 @@ export default {
   "sys.update_dismissed": "{version} diabaikan; keluaran yang lebih baharu akan ditandakan semula",
   "sys.update_restored": "Peringatan kemas kini dipulihkan untuk {version}",
   "sys.notes_unavailable": "Nota keluaran tidak disimpan dalam memori proses semasa (ditetapkan semula selepas mula semula)",
-  "sys.notes_not_held": "Nota keluaran tidak tersedia; lawati repositori huluan",
   "sys.range_incomplete": "Sejarah keluaran terlalu panjang; log selang tidak lengkap",
   "sys.open_repo_link": "Buka halaman repositori {repo}",
   "sys.view_release_on_github": "Lihat keluaran {tag} di GitHub",
