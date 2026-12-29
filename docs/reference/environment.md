@@ -109,27 +109,42 @@ background fallback intervals and shared rate-limit cooldown.
 | `OMCPA_UPDATE_CHECK_ON_PAGE_LOAD` | `true` | The check the System Information page makes when opened |
 | `OMCPA_OMC_REPO` / `OMCPA_CPA_REPO` | `WizisCool/oh-my-cpa` / `router-for-me/CLIProxyAPI` | `owner/name` the checks read, for a fork |
 | `OMCPA_DEMO_MODE` | `false` | Serve the console from the built-in fixture; see [Demo mode](#demo-mode) |
-| `OMCPA_UPDATER_ENABLED` | `true` | `false` makes the console ignore an updater and offer no update action; see [Console updates](../operate/updates.md#console-updates) |
-| `OMCPA_UPDATER_URL` | `http://oh-my-cpa-updater:8090` | Where the console looks for the updater. The default is the service and container name every install method uses |
+| `OMCPA_UPDATER_ENABLED` | `true` | `false` disables console updates (both container and native) and hides update actions; see [Console updates](../operate/updates.md#console-updates) |
+| `OMCPA_UPDATER_URL` | `http://oh-my-cpa-updater:8090` | Where a containerized console looks for its updater sidecar, or an explicit external native updater URL on a native install |
+| `OMCPA_UPDATER_TOKEN` | derived from `OMCPA_MASTER_KEY` | Optional explicit bearer token for `OMCPA_UPDATER_URL` or standalone `updater serve` |
+| `OMCPA_CPA_UPDATER_URL` | empty | Optional dedicated updater URL for CLIProxyAPI (for Docker OMC + host/remote native CPA, or native OMC + Docker/remote CPA) |
+| `OMCPA_CPA_UPDATER_TOKEN` | derived from `OMCPA_MASTER_KEY` | Optional dedicated bearer token for `OMCPA_CPA_UPDATER_URL` so `OMCPA_MASTER_KEY` never leaves the OMC host |
 | `OMCPA_GOOGLE_FONTS_URL` | `https://fonts.googleapis.com` | The Google Fonts stylesheet API the font library installs from, or a compatible mirror for a deployment that cannot reach Google. Requests use the OMC outbound network policy; font files are downloaded only from Google's font hosts or the mirror's own site. Used only when an operator installs a family; uploading needs no network |
 
 
 
 ## Updater
 
-Read by the `oh-my-cpa-updater` container from its own environment. An installation
-needs none of them; see [Updates](../operate/updates.md#console-updates).
+Read by `oh-my-cpa updater serve` (Docker or native mode) and by native OMC installs
+when overriding auto-detected paths or service managers. An ordinary installation needs
+none of them; see [Updates](../operate/updates.md#console-updates).
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `OMCPA_UPDATER_LISTEN_ADDR` | `:8090` | Listen address inside the container |
+| `OMCPA_UPDATER_MODE` | `auto` | Backend for `oh-my-cpa updater serve`: `auto`, `docker`, or `native` |
+| `OMCPA_UPDATER_LISTEN_ADDR` | `:8090` (Docker) / `127.0.0.1:8090` (native) | Listen address for `updater serve` |
 | `OMCPA_UPDATER_SOCKET` | `/var/run/docker.sock` | The Docker socket as mounted in the container |
 | `OMCPA_UPDATER_OMC_CONTAINER` | found by image | The console container, when more than one Oh My CPA runs on the host |
 | `OMCPA_UPDATER_CPA_CONTAINER` | found from `OMCPA_CPA_BASE_URL` | The gateway container, when it cannot be found that way |
 | `OMCPA_UPDATER_SELF_CONTAINER` | found from hostname or a unique updater | This updater's own container name or ID. Handover sets it to the successor's stable name because shared network namespaces inherit the owner's hostname |
 | `OMCPA_UPDATER_LINK_NETWORK` | empty | Set by `updater install`: the network the updater keeps the console attached to. Empty when both are services of one Compose file |
-| `OMCPA_UPDATER_HEALTH_TIMEOUT` | `5m` | How long the updater waits for a replacement container to become healthy; setting it explicitly also waits past an image's `start-period` during slow migrations |
+| `OMCPA_UPDATER_HEALTH_TIMEOUT` | `5m` | How long the updater waits for a replacement container or native executable to become healthy; setting it explicitly also waits past an image's `start-period` during slow migrations |
 | `OMCPA_UPDATER_PUBLIC_KEY` | built in | Base64 Ed25519 public key that replaces the built-in release key, for a fork that signs its own releases |
+| `OMCPA_UPDATER_RESTART_MODE` | `auto` | Native OMC restart strategy: `auto`, `direct`, or `supervisor` |
+| `OMCPA_UPDATER_SERVICE_NAME` | auto-detected | Native OMC service name (`systemd` unit, `launchd` label, Windows Service, or FreeBSD `rc.d` service) |
+| `OMCPA_UPDATER_RESTART_COMMAND` | empty | Optional shell command to restart native OMC after swapping its binary |
+| `OMCPA_CPA_BINARY_PATH` | auto-detected on local port | Explicit path to the native `cli-proxy-api` / `cli-proxy-api.exe` executable |
+| `OMCPA_CPA_WORK_DIR` | auto-detected | Working directory for restarting a direct native CPA process |
+| `OMCPA_CPA_ARGS` | auto-detected | Extra command-line arguments for restarting a direct native CPA process |
+| `OMCPA_CPA_RELEASE_VARIANT` | `auto` | Upstream CPA Linux build variant: `auto` (ELF `PT_INTERP` probe), `default`, or `no-plugin` |
+| `OMCPA_CPA_RESTART_MODE` | `auto` | Native CPA restart strategy: `auto`, `direct`, or `supervisor` |
+| `OMCPA_CPA_SERVICE_NAME` | auto-detected | Native CPA service name when managed by an OS service manager |
+| `OMCPA_CPA_RESTART_COMMAND` | empty | Optional shell command to restart native CPA after swapping its binary |
 
 ## MCP bridge
 

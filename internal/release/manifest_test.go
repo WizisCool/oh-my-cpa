@@ -2,10 +2,14 @@ package release
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -75,5 +79,63 @@ func TestAssetRedirectsStayOnReleaseAssetHosts(t *testing.T) {
 		if err := redirect(target); err == nil {
 			t.Errorf("redirect to %s must be refused", target)
 		}
+	}
+}
+
+func TestFetchChecksumsAndDownloadAsset(t *testing.T) {
+	t.Parallel()
+	payload := []byte("synthetic release archive bytes")
+	sum := sha256.Sum256(payload)
+	hexSum := hex.EncodeToString(sum[:])
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch {
+		case strings.HasSuffix(request.URL.Path, "/v8.1.40/checksums.txt"):
+			_, _ = writer.Write([]byte(hexSum + "  CLIProxyAPI_8.1.40_windows_amd64.zip\n"))
+		case strings.HasSuffix(request.URL.Path, "/v8.1.40/CLIProxyAPI_8.1.40_windows_amd64.zip"):
+			_, _ = writer.Write(payload)
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	client := NewManifestClientWithTransport(http.DefaultTransport, server.URL)
+	checksums, err := client.FetchChecksums(context.Background(), "router-for-me/CLIProxyAPI", "v8.1.40")
+	if err != nil {
+		t.Fatalf("FetchChecksums: %v", err)
+	}
+	if got := checksums["CLIProxyAPI_8.1.40_windows_amd64.zip"]; got != "sha256:"+hexSum {
+		t.Fatalf("checksum = %q, want sha256:%s", got, hexSum)
+	}
+
+	dest := filepath.Join(t.TempDir(), "archive.zip")
+	gotDigest, gotSize, err := client.DownloadAsset(context.Background(), "router-for-me/CLIProxyAPI", "v8.1.40", "CLIProxyAPI_8.1.40_windows_amd64.zip", dest, 1024)
+	if err != nil {
+		t.Fatalf("DownloadAsset: %v", err)
+	}
+	if gotDigest != "sha256:"+hexSum || gotSize != int64(len(payload)) {
+		t.Fatalf("downloaded digest=%q size=%d", gotDigest, gotSize)
+	}
+	disk, err := os.ReadFile(dest)
+	if err != nil || string(disk) != string(payload) {
+		t.Fatalf("disk content mismatch: %q %v", disk, err)
+	}
+
+	// Oversized download must fail and remove the partial file.
+	tooSmall := filepath.Join(t.TempDir(), "too-small.zip")
+	if _, _, err := client.DownloadAsset(context.Background(), "router-for-me/CLIProxyAPI", "v8.1.40", "CLIProxyAPI_8.1.40_windows_amd64.zip", tooSmall, 4); err == nil {
+		t.Fatal("oversized download must fail")
+	}
+	if _, err := os.Stat(tooSmall); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("oversized partial file must be removed: %v", err)
+	}
+
+	// Path traversal in asset name or checksums.txt must be refused.
+	if _, _, err := client.DownloadAsset(context.Background(), "router-for-me/CLIProxyAPI", "v8.1.40", "../evil.zip", dest, 1024); err == nil {
+		t.Fatal("traversal asset name must be refused")
+	}
+	if _, err := ParseChecksums([]byte(hexSum + "  ../evil.zip\n")); err == nil {
+		t.Fatal("traversal checksum entry must be refused")
 	}
 }

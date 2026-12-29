@@ -5,13 +5,18 @@
 
 ## 在控制台中一键更新
 
-发现新版本时，**系统信息**页会在 Oh My CPA 或 CLIProxyAPI 旁显示**立即更新**。确认后 `oh-my-cpa-updater` 会依次：
+无论是 Docker 容器部署还是原生二进制部署（Windows / Linux / macOS / FreeBSD），发现新版本时**系统信息**页都会在 Oh My CPA 或 CLIProxyAPI 旁显示**立即更新**；也可以在 **OMC 设置 → 自动刷新与更新** 中开启定时自动检查并自动更新 OMC 或 CPA。
 
-1. 拉取新镜像（OMC 强制拉取经签名清单校验的不可变镜像摘要，CPA 拉取当前容器所用的镜像标签）；
-2. 停止旧容器并沿用原环境变量、数据卷、端口、网络与 Compose 标签重建新容器；
-3. 等待新容器健康检查通过后移除旧容器；若新容器异常退出或不健康，则清理新容器并重启旧容器完成自动回滚。
+- **容器部署（`oh-my-cpa-updater`）**：
+  1. 拉取新镜像（OMC 强制拉取经签名清单校验的不可变镜像摘要，CPA 拉取当前容器所用的镜像标签）；
+  2. 停止旧容器并沿用原环境变量、数据卷、端口、网络与 Compose 标签重建新容器；
+  3. 等待新容器健康检查通过后移除旧容器；若新容器异常退出或不健康，则清理新容器并重启旧容器完成自动回滚。
+- **原生部署与本地 `pnpm dev`**：内置原生自更新引擎，OMC 严格校验 Ed25519 签名清单中的对应平台包，CPA 校验上游 `checksums.txt` 并执行 `-check-config` 预检，仅替换可执行文件（保持 `.env`、`data/` 及 CPA 配置/凭据不变），重启健康校验失败自动回滚。宿主机运行 OMC（含 `pnpm dev`）且本机 CPA 运行在 Docker 容器中时，还会按配置端口自动发现对应 CPA 容器并直接原地更新（开发或分支构建会禁用 OMC 自我升级，但完整支持 CPA 一键升级）。
+- **混合 / 远程部署**（Docker OMC + 宿主机/远程原生 CPA，或原生 OMC + Docker/远程 CPA）：在 CPA 所在主机运行独立更新服务，并在 OMC 中配置 `OMCPA_CPA_UPDATER_URL`（建议搭配独立 `OMCPA_CPA_UPDATER_TOKEN`，无需在远程主机存放 `OMCPA_MASTER_KEY`）：
+  - 原生 CPA 主机：`oh-my-cpa updater serve --mode native`
+  - Docker CPA 主机：`docker run --rm --pull always -u 0 -v /var/run/docker.sock:/var/run/docker.sock wiziscool/oh-my-cpa:latest updater install --cpa-only`
 
-在以下三种情形中页面不提供自动更新按钮并给出说明：镜像固定了版本号或摘要（如 `wiziscool/oh-my-cpa:vX.Y.Z`）、CPA 未以同机容器方式运行、或从源码编译的构建未内置发布签名公钥。
+在以下情形中页面会说明原因而不直接执行更新：镜像固定了版本号或摘要（如 `wiziscool/oh-my-cpa:vX.Y.Z`）、远程 CPA 尚未配置 `OMCPA_CPA_UPDATER_URL`、从源码编译的构建未内置发布签名公钥，或原生可执行目录不可写/托管服务禁用了自动重启。
 
 
 ## 手动升级
@@ -33,7 +38,7 @@ docker compose up -d --no-deps oh-my-cpa oh-my-cpa-updater
 docker run --rm --pull always -u 0 -v /var/run/docker.sock:/var/run/docker.sock wiziscool/oh-my-cpa:latest updater install
 ```
 
-该命令会自动定位正在运行的 OMC 与 CPA 容器（多实例时可用 `--container` / `--cpa-container` 指定），创建 `oh-my-cpa-updater` 容器并把当前 OMC 升级至最新版本。如需移除，运行 `docker rm -f oh-my-cpa-updater`。请注意 `oh-my-cpa-updater` 挂载了宿主机 Docker Socket，而主服务 `oh-my-cpa` 始终保持非 root（`10001:10001`）、只读与无 Socket 权限隔离（详见[更新](../operate/updates.md#控制台自动更新oh-my-cpa-updater)）。
+该命令会自动定位正在运行的 OMC 与 CPA 容器（多实例时可用 `--container` / `--cpa-container` 指定），创建 `oh-my-cpa-updater` 容器并把当前 OMC 升级至最新版本。如需移除，运行 `docker rm -f oh-my-cpa-updater`。请注意 `oh-my-cpa-updater` 挂载了宿主机 Docker Socket，而主服务 `oh-my-cpa` 始终保持非 root（`10001:10001`）、只读与无 Socket 权限隔离（详见[更新](../operate/updates.md#控制台更新器docker-与原生模式)）。
 
 
 ## 现有部署升级兼容性说明

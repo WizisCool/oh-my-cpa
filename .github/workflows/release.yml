@@ -628,7 +628,7 @@ jobs:
           node "$RELEASE_DIR/native-release.mjs" --verify
           # Signed after the asset matrix is verified and before anything is attached, so a
           # release never becomes visible without the manifest console updates depend on.
-          node "$RELEASE_DIR/sign-release-manifest.mjs" tmp/native-release
+          RELEASE_REQUIRE_NATIVE=true node "$RELEASE_DIR/sign-release-manifest.mjs" tmp/native-release
           # Recompute at publication: retries can run after a newer release completed.
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[]' | jq -s . > "$RELEASE_INDEX"
           printf 'Docker Hub: `%s:%s`\n\nMulti-platform digest: `%s@%s`\n\nDocker platforms: `linux/amd64`, `linux/arm64`.\n\nNative executables: Darwin, Windows, Linux and FreeBSD, each on amd64 and arm64. Archives embed the console; verify downloads with `checksums.txt`.\n\nSee [installation](https://github.com/%s/blob/%s/docs/install.md) and the [agent guide](https://github.com/%s/blob/%s/docs/install-for-agents.md).\n' \

@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/outbound"
@@ -59,10 +61,11 @@ type SystemUpdaterDTO struct {
 // SystemUpdaterProductDTO says whether one product can be updated here, and why not.
 type SystemUpdaterProductDTO struct {
 	Product string `json:"product"`
-	Action  string `json:"action"`
-	Reason  string `json:"reason"`
-	// Image is the configured image reference, shown so a pinned deployment can see
-	// what it is pinned to.
+	// Mode distinguishes container updates from native binary updates per product.
+	Mode   string `json:"mode,omitempty"`
+	Action string `json:"action"`
+	Reason string `json:"reason"`
+	// Image is the configured image reference (container) or executable filename (native).
 	Image string `json:"image"`
 }
 
@@ -131,16 +134,12 @@ func updaterJobDTO(job *updater.Job) *SystemUpdaterJobDTO {
 	}
 }
 
-// updaterStatus reads the sidecar and reduces every way of not having one to a state
-// the page can explain.
+// updaterStatus reads the configured updater backend (Docker sidecar, in-process
+// native updater, or composite router) and reduces failures to states the UI explains.
 func (h *Handler) updaterStatus(ctx context.Context) (SystemUpdaterDTO, *updater.StatusResponse) {
 	dto := SystemUpdaterDTO{Products: []SystemUpdaterProductDTO{}}
-	switch {
-	case h.updater == nil || !h.cfg.Updater.Enabled:
+	if h.updater == nil || !h.cfg.Updater.Enabled {
 		dto.State = updaterDisabled
-		return dto, nil
-	case !h.isContainerised:
-		dto.State = updaterNotContainerised
 		return dto, nil
 	}
 	status, err := h.updater.Status(ctx)
@@ -151,6 +150,10 @@ func (h *Handler) updaterStatus(ctx context.Context) (SystemUpdaterDTO, *updater
 		dto.State = updaterRejected
 		return dto, nil
 	default:
+		if !h.isContainerised {
+			dto.State = updaterNotContainerised
+			return dto, nil
+		}
 		dto.State = updaterNotInstalled
 		return dto, nil
 	}
@@ -158,6 +161,7 @@ func (h *Handler) updaterStatus(ctx context.Context) (SystemUpdaterDTO, *updater
 	for _, target := range status.Products {
 		dto.Products = append(dto.Products, SystemUpdaterProductDTO{
 			Product: target.Product,
+			Mode:    target.Mode,
 			Action:  target.Action,
 			Reason:  target.Reason,
 			Image:   target.Image,
@@ -176,8 +180,8 @@ type SystemUpdaterApplyRequestDTO struct {
 // the running or last one is going. It always answers 200: an absent sidecar is a
 // state of the deployment, not a failure of this request.
 //
-// @Summary Get container updater status
-// @Description Return updater sidecar availability, updatable product states, and active or recent update job progress.
+// @Summary Get system updater status
+// @Description Return updater availability across container, native, hybrid, and remote deployments, per-product eligibility, and active or recent update job progress.
 // @Tags System
 // @Produce json
 // @Security CookieAuth
@@ -190,11 +194,11 @@ func (h *Handler) getSystemUpdater(writer http.ResponseWriter, request *http.Req
 	writeJSON(writer, http.StatusOK, dto)
 }
 
-// postSystemUpdaterApply asks the sidecar to replace one product with its newest
+// postSystemUpdaterApply asks the updater to replace one product with its newest
 // release.
 //
-// @Summary Apply a container update
-// @Description Request the updater sidecar to pull and replace the OMC or CPA container using signed manifests where required.
+// @Summary Apply an OMC or CPA update
+// @Description Request the configured container or native updater to download, verify, and replace Oh My CPA or CLIProxyAPI with automatic rollback on startup failure.
 // @Tags System
 // @Accept json
 // @Produce json
@@ -231,10 +235,14 @@ func (h *Handler) postSystemUpdaterApply(writer http.ResponseWriter, request *ht
 		refuse(http.StatusConflict, "rejected", "updater_"+dto.State, "updates cannot be applied from the console in this deployment")
 		return
 	}
+	var productMode string
 	for _, product := range dto.Products {
-		if product.Product == body.Product && product.Action != updater.ActionAvailable {
-			refuse(http.StatusConflict, "rejected", product.Reason, "this product cannot be updated from the console")
-			return
+		if product.Product == body.Product {
+			productMode = product.Mode
+			if product.Action != updater.ActionAvailable {
+				refuse(http.StatusConflict, "rejected", product.Reason, "this product cannot be updated from the console")
+				return
+			}
 		}
 	}
 
@@ -261,6 +269,9 @@ func (h *Handler) postSystemUpdaterApply(writer http.ResponseWriter, request *ht
 	}
 
 	details := map[string]any{}
+	if productMode != "" {
+		details["mode"] = productMode
+	}
 	if body.Product == release.ProductOMC {
 		// The console is only ever moved to the release the page is offering, and only
 		// when that release is newer: the manifest of any other tag is never fetched.
@@ -280,6 +291,15 @@ func (h *Handler) postSystemUpdaterApply(writer http.ResponseWriter, request *ht
 			return
 		}
 		update.Manifest, update.Signature = string(manifest), signature
+		update.TargetVersion = status.LatestVersion
+		details["target_version"] = status.LatestVersion
+	} else if body.Product == release.ProductCPA && productMode == updater.ModeNative {
+		status, err := h.releaseStatus(ctx, release.ProductCPA, h.observedCPAVersion(ctx))
+		if err != nil || status.Comparison.State != release.UpdateAvailable || status.LatestVersion == "" {
+			refuse(http.StatusConflict, "rejected", "no_update_available", "no newer release is available")
+			return
+		}
+		update.TargetVersion = status.LatestVersion
 		details["target_version"] = status.LatestVersion
 	}
 
@@ -297,15 +317,23 @@ func (h *Handler) postSystemUpdaterApply(writer http.ResponseWriter, request *ht
 			writeJSON(writer, status, map[string]string{"error": message, "code": code})
 		}
 		var refused *updater.RefusedError
-		if errors.As(err, &refused) {
+		var unavailable *updater.UnavailableError
+		switch {
+		case errors.As(err, &refused):
 			status := http.StatusConflict
 			if refused.Status == http.StatusForbidden {
 				status = http.StatusForbidden
 			}
 			end(status, "rejected", refused.Code, security.RedactText(refused.Message))
-			return
+		case errors.Is(err, updater.ErrBusy):
+			end(http.StatusConflict, "rejected", "busy", security.RedactText(err.Error()))
+		case errors.As(err, &unavailable):
+			end(http.StatusConflict, "rejected", unavailable.Reason, security.RedactText(err.Error()))
+		case errors.Is(err, updater.ErrSignature):
+			end(http.StatusForbidden, "rejected", "invalid_signature", security.RedactText(err.Error()))
+		default:
+			end(http.StatusBadGateway, "failure", "updater_unreachable", "the updater did not answer")
 		}
-		end(http.StatusBadGateway, "failure", "updater_unreachable", "the updater did not answer")
 		return
 	}
 	h.updateWatchers.Add(1)
@@ -314,6 +342,15 @@ func (h *Handler) postSystemUpdaterApply(writer http.ResponseWriter, request *ht
 		h.recordUpdateOutcome(job.ID)
 	}()
 	writeJSON(writer, http.StatusAccepted, SystemUpdaterDTO{State: updaterReady, Products: dto.Products, Job: updaterJobDTO(&job)})
+}
+
+// ObservedCPAVersion returns the currently observed CPA gateway version for the
+// in-process native updater without exposing gateway internals.
+func (h *Handler) ObservedCPAVersion(ctx context.Context) string {
+	if h == nil {
+		return ""
+	}
+	return h.observedCPAVersion(ctx)
 }
 
 // releaseStatus reads one product's stored version answer.
@@ -360,7 +397,7 @@ func (h *Handler) updateJobPollInterval() time.Duration {
 // reads must not end the wait. Only the job first seen is followed, because a later
 // one has a watcher of its own, and an outcome already on record is not written again.
 func (h *Handler) RecordInterruptedUpdate(ctx context.Context) {
-	if h.updater == nil || h.repo == nil || !h.cfg.Updater.Enabled || !h.isContainerised {
+	if h.updater == nil || h.repo == nil || !h.cfg.Updater.Enabled {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, updateJobWatchLimit)
@@ -431,4 +468,208 @@ func (h *Handler) auditUpdateOutcome(job updater.Job) {
 		details["error"] = security.RedactText(job.Error)
 	}
 	h.recordAuditWithoutRequest("system.update.completed", "deployment", job.Product, result, details)
+	if job.Stage == updater.StageDone {
+		if h.readCaches != nil {
+			h.readCaches.systemInfo.Invalidate()
+		}
+		h.NotifyUpdateObservations()
+	}
+}
+
+// TryAutoUpdate evaluates the operator's opt-in automatic update toggles
+// (`omc_update_check.auto_update_omc` and `auto_update_cpa`) after a scheduled release
+// sweep. It applies at most one product per sweep (CPA before OMC), honors version
+// dismissals, enforces fail-closed auditing and Ed25519 signature verification, and
+// refuses to retry a target version that already failed or rolled back.
+func (h *Handler) TryAutoUpdate(ctx context.Context) {
+	if h == nil || h.updater == nil || h.release == nil || h.repo == nil || !h.cfg.Updater.Enabled || h.cfg.IsDemoMode {
+		return
+	}
+	raw, isStored, err := h.repo.GetPreference(ctx, repository.PreferenceUpdateCheck)
+	if err != nil {
+		return
+	}
+	policy := release.ResolveUpdateCheckSettings(raw, isStored)
+	if policy.ReleaseInterval() <= 0 || (!policy.AutoUpdateOMC && !policy.AutoUpdateCPA) {
+		return
+	}
+
+	dto, sidecar := h.updaterStatus(ctx)
+	if dto.State != updaterReady {
+		return
+	}
+	if dto.Job != nil && !dto.Job.Finished {
+		return
+	}
+
+	dismissals := h.loadUpdateDismissals(ctx)
+	targetsByProduct := make(map[string]SystemUpdaterProductDTO, len(dto.Products))
+	for _, product := range dto.Products {
+		targetsByProduct[product.Product] = product
+	}
+
+	// Update CPA before OMC so a CPA upgrade finishes cleanly without racing a console restart.
+	candidates := []struct {
+		product string
+		enabled bool
+	}{
+		{product: release.ProductCPA, enabled: policy.AutoUpdateCPA},
+		{product: release.ProductOMC, enabled: policy.AutoUpdateOMC},
+	}
+
+	for _, candidate := range candidates {
+		if !candidate.enabled || ctx.Err() != nil {
+			continue
+		}
+		target, ok := targetsByProduct[candidate.product]
+		if !ok || target.Action != updater.ActionAvailable {
+			continue
+		}
+		runningVersion := h.omcVersion()
+		if candidate.product == release.ProductCPA {
+			runningVersion = h.observedCPAVersion(ctx)
+		}
+		status, err := h.releaseStatus(ctx, candidate.product, runningVersion)
+		if err != nil || status.Comparison.State != release.UpdateAvailable || strings.TrimSpace(status.LatestVersion) == "" {
+			continue
+		}
+		targetVersion := strings.TrimSpace(status.LatestVersion)
+		if dismissals[candidate.product] == targetVersion {
+			continue
+		}
+		if h.hasAutoUpdateAttemptedOrFailed(ctx, candidate.product, targetVersion, dto.Job) {
+			continue
+		}
+
+		update := updater.UpdateRequest{Product: candidate.product}
+		settings, _, proxyErr := (repository.OutboundProxyStore{Repo: h.repo, Cipher: h.cipher}).Load(ctx)
+		if proxyErr != nil || outbound.Validate(settings) != nil {
+			h.logger.Warn("automatic update skipped: outbound proxy settings unavailable", "product", candidate.product)
+			continue
+		}
+		switch settings.Mode {
+		case outbound.ModeProxy:
+			if sidecar == nil || !sidecar.ProxyPullSupported {
+				h.logger.Warn("automatic update skipped: updater does not support proxy downloads", "product", candidate.product)
+				continue
+			}
+			update.ProxyURL = settings.URL
+		case outbound.ModeDirect:
+			if sidecar == nil || !sidecar.DirectPullSupported {
+				h.logger.Warn("automatic update skipped: updater does not support direct downloads", "product", candidate.product)
+				continue
+			}
+			update.ProxyURL = updater.DirectImageRoute
+		}
+
+		details := map[string]any{
+			"trigger":        "auto",
+			"target_version": targetVersion,
+		}
+		if target.Mode != "" {
+			details["mode"] = target.Mode
+		}
+		if candidate.product == release.ProductOMC {
+			if h.manifests == nil {
+				continue
+			}
+			manifest, signature, fetchErr := h.manifests.FetchManifest(ctx, status.Repository, targetVersion)
+			if fetchErr != nil {
+				h.logger.Warn("automatic OMC update skipped: could not download signed manifest", "version", targetVersion, "error", security.RedactText(fetchErr.Error()))
+				continue
+			}
+			update.Manifest, update.Signature = string(manifest), signature
+			update.TargetVersion = targetVersion
+		} else if target.Mode == updater.ModeNative {
+			update.TargetVersion = targetVersion
+		}
+
+		if err := h.recordAuditStrictWithoutRequest(ctx, "system.update.apply", "deployment", candidate.product, "admitted", details); err != nil {
+			h.logger.Warn("automatic update aborted: fail-closed audit admission failed", "product", candidate.product, "error", err)
+			return
+		}
+		h.markAutoUpdateTried(candidate.product, targetVersion)
+
+		job, err := h.updater.Update(ctx, update)
+		if err != nil {
+			code := "updater_unreachable"
+			result := "failure"
+			var refused *updater.RefusedError
+			var unavailable *updater.UnavailableError
+			switch {
+			case errors.As(err, &refused):
+				code, result = refused.Code, "rejected"
+			case errors.Is(err, updater.ErrBusy):
+				code, result = "busy", "rejected"
+			case errors.As(err, &unavailable):
+				code, result = unavailable.Reason, "rejected"
+			case errors.Is(err, updater.ErrSignature):
+				code, result = "invalid_signature", "rejected"
+			}
+			h.recordAuditWithoutRequest("system.update.completed", "deployment", candidate.product, result, map[string]any{
+				"trigger":        "auto",
+				"target_version": targetVersion,
+				"reason":         code,
+			})
+			h.logger.Warn("automatic update rejected by updater", "product", candidate.product, "version", targetVersion, "reason", code)
+			return
+		}
+		h.logger.Info("automatic update admitted", "product", candidate.product, "target_version", targetVersion, "job_id", job.ID)
+		h.updateWatchers.Add(1)
+		go func() {
+			defer h.updateWatchers.Done()
+			h.recordUpdateOutcome(job.ID)
+		}()
+		// Apply at most one product per sweep.
+		return
+	}
+}
+
+func (h *Handler) loadUpdateDismissals(ctx context.Context) map[string]string {
+	raw, isStored, err := h.repo.GetPreference(ctx, repository.PreferenceUpdateDismissals)
+	if err != nil || !isStored || strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var dismissals map[string]string
+	if json.Unmarshal([]byte(raw), &dismissals) != nil {
+		return nil
+	}
+	return dismissals
+}
+
+func (h *Handler) markAutoUpdateTried(product, version string) {
+	h.autoUpdateMu.Lock()
+	defer h.autoUpdateMu.Unlock()
+	if h.autoUpdateTried == nil {
+		h.autoUpdateTried = make(map[string]string)
+	}
+	h.autoUpdateTried[product] = version
+}
+
+func (h *Handler) hasAutoUpdateAttemptedOrFailed(ctx context.Context, product, targetVersion string, latestJob *SystemUpdaterJobDTO) bool {
+	h.autoUpdateMu.Lock()
+	tried := h.autoUpdateTried[product]
+	h.autoUpdateMu.Unlock()
+	if tried == targetVersion {
+		return true
+	}
+	if latestJob != nil && latestJob.Product == product &&
+		(latestJob.Stage == updater.StageFailed || latestJob.Stage == updater.StageRolledBack) &&
+		(latestJob.ToVersion == targetVersion || latestJob.FromVersion == targetVersion) {
+		return true
+	}
+	// Check recent audit trail so a crash-rollback loop cannot repeat even across process restarts.
+	page, err := h.repo.QueryAuditEvents(ctx, repository.AuditQuery{Search: "system.update.apply", Limit: 25})
+	if err != nil {
+		return false
+	}
+	for _, event := range page.Events {
+		if event.Action != "system.update.apply" || event.TargetID != product || event.Result != "admitted" {
+			continue
+		}
+		if event.Details["trigger"] == "auto" && event.Details["target_version"] == targetVersion {
+			return true
+		}
+	}
+	return false
 }

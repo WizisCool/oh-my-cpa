@@ -65,8 +65,34 @@ container's `10001:10001` user is not a requirement for native installs. Leave
 
 ## Upgrading a native install
 
-Stop OMC alone, back up `.env` and its data directory, verify and extract the new archive
-separately, then replace only the executable and start it from the original working
-directory. Preserve the master key and state. Verify health and the new running version.
+Native installations on Windows, Linux, macOS and FreeBSD support **one-click upgrades
+from the console's System Information page** for both Oh My CPA and a locally running
+CLIProxyAPI binary:
+
+- **Oh My CPA**: downloads the release's Ed25519-signed `release-manifest.json` and
+  `.sig`, verifies the platform archive SHA-256 against the signed manifest, extracts
+  only the `oh-my-cpa` / `oh-my-cpa.exe` executable (leaving `.env` and `data/`
+  untouched), runs a pre-flight probe before stopping the server, swaps the binary,
+  restarts in the original working directory, verifies `/api/healthz`, and rolls back
+  automatically if startup fails.
+- **CLIProxyAPI**: automatically discovers a local `cli-proxy-api` / `cli-proxy-api.exe`
+  listening on `OMCPA_CPA_BASE_URL` (or uses `OMCPA_CPA_BINARY_PATH`), verifies the
+  release archive against upstream `checksums.txt`, runs `-check-config` before stopping
+  the gateway, swaps only the executable (preserving `config.yaml`, `auths/`, `logs/`
+  and `plugins/`), restarts, verifies `/healthz` and the v8 management API, and rolls
+  back automatically on failure.
+- **Automatic updates**: in **OMC Settings → Updates & auto-refresh**, operators can
+  optionally enable **Auto-update Oh My CPA** and **Auto-update CLIProxyAPI** to apply
+  verified updates automatically after scheduled version checks.
+
+For service-managed installs (`systemd`, `launchd`, NSSM, WinSW, Windows Services),
+OMC detects supervision automatically and swaps the binary cleanly before restarting;
+if `systemd` uses `Restart=no` or the binary directory is owned by root, configure
+`OMCPA_UPDATER_RESTART_COMMAND` or delegate updates via `oh-my-cpa updater serve --mode native`
+and `OMCPA_UPDATER_URL`.
+
+To upgrade manually instead: stop OMC alone, back up `.env` and its data directory,
+verify and extract the new archive separately, then replace only the executable and
+start it from the original working directory. Preserve the master key and state.
 Migrations are forward-only: returning to an older executable requires restoring the
 matching data backup.

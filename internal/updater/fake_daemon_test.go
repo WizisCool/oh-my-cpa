@@ -65,6 +65,7 @@ type fakeContainer struct {
 	Config     map[string]any
 	HostConfig map[string]any
 	Networks   map[string]map[string]any
+	Ports      map[string][]PortBinding
 	Mounts     []map[string]any
 	IsRunning  bool
 	// Health is the health check status the daemon reports; empty means no check.
@@ -165,6 +166,7 @@ type containerSpec struct {
 	command     []string
 	labels      map[string]string
 	networks    map[string][]string
+	ports       map[string][]PortBinding
 }
 
 // addContainer creates a running container the way the daemon reports one: with the
@@ -189,6 +191,7 @@ func (d *fakeDaemon) addContainer(spec containerSpec) *fakeContainer {
 		hostConfig["NetworkMode"] = network
 	}
 	container := d.create(spec.name, config, hostConfig, networks)
+	container.Ports = spec.ports
 	container.IsRunning = true
 	return container
 }
@@ -258,6 +261,10 @@ func (d *fakeDaemon) inspection(container *fakeContainer) map[string]any {
 	if container.Health != "" {
 		state["Health"] = map[string]any{"Status": container.Health}
 	}
+	networkSettings := map[string]any{"Networks": container.Networks}
+	if len(container.Ports) > 0 {
+		networkSettings["Ports"] = container.Ports
+	}
 	return map[string]any{
 		"Id":              container.ID,
 		"Name":            "/" + container.Name,
@@ -266,7 +273,7 @@ func (d *fakeDaemon) inspection(container *fakeContainer) map[string]any {
 		"HostConfig":      container.HostConfig,
 		"State":           state,
 		"Mounts":          container.Mounts,
-		"NetworkSettings": map[string]any{"Networks": container.Networks},
+		"NetworkSettings": networkSettings,
 	}
 }
 

@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/app"
@@ -61,7 +63,16 @@ func main() {
 
 	if len(os.Args) > 1 && os.Args[1] == updater.ROLE_COMMAND {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		code := updater.Run(ctx, os.Args[2:], envOr("OMCPA_VERSION", config.BuildVersion), os.Stdout, os.Stderr)
+		updaterVersion := envOr("OMCPA_VERSION", config.BuildVersion)
+		if len(os.Args) > 2 && os.Args[2] == "probe" {
+			// Probe always reports the compiled-in binary identity, never a display override.
+			updaterVersion = config.BuildVersion
+		}
+		if len(os.Args) > 2 && os.Args[2] == "serve" && !updater.IsContainerised() {
+			// Native standalone updater reads .env when present; real env vars still win.
+			_, _ = config.LoadDotEnv(config.DotEnvPath())
+		}
+		code := updater.Run(ctx, os.Args[2:], updaterVersion, os.Stdout, os.Stderr)
 		stop()
 		os.Exit(code)
 	}
@@ -74,15 +85,16 @@ func main() {
 	slog.SetDefault(logger)
 	// A local .env is a developer convenience only: real environment variables
 	// keep precedence, so containers and CI never depend on the file.
-	applied, err := config.LoadDotEnv(config.DotEnvPath())
+	dotEnvPath := config.DotEnvPath()
+	applied, dotEnvKeys, err := config.LoadDotEnvTrackingKeys(dotEnvPath)
 	if err != nil {
-		logger.Error("invalid environment file", "path", config.DotEnvPath(), "error", err)
+		logger.Error("invalid environment file", "path", dotEnvPath, "error", err)
 		os.Exit(2)
 	}
 	cfg, err := config.Load()
 	if err != nil {
 		if applied > 0 {
-			logger.Info("loaded environment file", "path", config.DotEnvPath(), "variables", applied)
+			logger.Info("loaded environment file", "path", dotEnvPath, "variables", applied)
 		}
 		logger.Error("invalid configuration", "error", err)
 		os.Exit(2)
@@ -92,7 +104,7 @@ func main() {
 
 	if len(os.Args) > 1 && os.Args[1] == "database" {
 		if applied > 0 {
-			logger.Info("loaded environment file", "path", config.DotEnvPath(), "variables", applied)
+			logger.Info("loaded environment file", "path", dotEnvPath, "variables", applied)
 		}
 		if cfg.IsDemoMode {
 			logger.Error("database commands are unavailable in demo mode")
@@ -107,19 +119,57 @@ func main() {
 
 	writeStartupBanner(os.Stderr, serviceLog, config.ResolveBuildInfo(cfg.Version), cfg.CPA.ManagementKey, cfg.MasterKey)
 	if applied > 0 {
-		logger.Info("loaded environment file", "path", config.DotEnvPath(), "variables", applied)
+		logger.Info("loaded environment file", "path", dotEnvPath, "variables", applied)
 	}
 
-	running, err := app.New(ctx, cfg, logger)
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	var requestedExitCode atomic.Int32
+	var shutdownRequested atomic.Bool
+	workDir, _ := os.Getwd()
+	nativeStateDir := ""
+	if !cfg.IsDemoMode && !updater.IsContainerised() {
+		dataDir := cfg.DataDir
+		if dataDir == "" {
+			dataDir = filepath.Dir(cfg.DatabasePath)
+		}
+		nativeStateDir = filepath.Join(dataDir, "updater")
+	}
+
+	running, err := app.NewWithRuntime(runCtx, cfg, logger, app.RuntimeOptions{
+		DotEnvPath: dotEnvPath,
+		DotEnvKeys: dotEnvKeys,
+		WorkDir:    workDir,
+		Args:       append([]string(nil), os.Args...),
+		RequestShutdown: func(exitCode int) {
+			requestedExitCode.Store(int32(exitCode))
+			shutdownRequested.Store(true)
+			cancelRun()
+		},
+	})
 	if err != nil {
-		logger.Error("failed to initialize Oh My CPA", "error", err)
+		if nativeStateDir != "" && updater.RollbackPendingNativeVerify(nativeStateDir, err) {
+			logger.Error("native upgrade failed during initialization; rolled back to previous executable", "error", err)
+		} else {
+			logger.Error("failed to initialize Oh My CPA", "error", err)
+		}
 		os.Exit(1)
 	}
 	logger = slog.Default()
-	defer running.Close()
-	if err := running.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		logger.Error("server stopped with error", "error", err)
+	runErr := running.Run(runCtx)
+	_ = running.Close()
+	if runErr != nil && !errors.Is(runErr, context.Canceled) {
+		if nativeStateDir != "" && updater.RollbackPendingNativeVerify(nativeStateDir, runErr) {
+			logger.Error("native upgrade failed during startup; rolled back to previous executable", "error", runErr)
+		} else {
+			logger.Error("server stopped with error", "error", runErr)
+		}
 		os.Exit(1)
+	}
+	if shutdownRequested.Load() {
+		if code := int(requestedExitCode.Load()); code != 0 {
+			os.Exit(code)
+		}
 	}
 }
 

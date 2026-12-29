@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
@@ -78,6 +79,22 @@ func (h *Handler) recordMaintenanceCompletion(status repository.MaintenanceStatu
 }
 
 // recordAuditWithoutRequest records an audit event that has no HTTP request behind it.
+func (h *Handler) recordAuditStrictWithoutRequest(ctx context.Context, action, targetType, targetID, result string, details map[string]any) error {
+	if h.repo == nil {
+		return errors.New("audit repository is not configured")
+	}
+	event := repository.AuditEvent{
+		OccurredAtMS: time.Now().UnixMilli(),
+		Action:       action,
+		TargetType:   targetType,
+		TargetID:     targetID,
+		Result:       result,
+		Details:      details,
+	}
+	_, err := h.repo.RecordAuditEvent(ctx, event)
+	return err
+}
+
 func (h *Handler) recordAuditWithoutRequest(action, targetType, targetID, result string, details map[string]any) {
 	if h.repo == nil {
 		return

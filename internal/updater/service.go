@@ -23,6 +23,12 @@ const (
 	ProductCPA = "cpa"
 )
 
+// Update delivery modes reported per product.
+const (
+	ModeContainer = "container"
+	ModeNative    = "native"
+)
+
 // Whether a product can be updated from the console.
 const (
 	ActionAvailable   = "available"
@@ -31,11 +37,18 @@ const (
 
 // Why a product cannot be updated from the console.
 const (
-	ReasonPinned               = "pinned"
-	ReasonNotLocalContainer    = "not_a_local_container"
-	ReasonContainerNotFound    = "container_not_found"
-	ReasonAmbiguousContainer   = "ambiguous_container"
-	ReasonSignatureUnavailable = "signature_unavailable"
+	ReasonPinned                      = "pinned"
+	ReasonNotLocalContainer           = "not_a_local_container"
+	ReasonContainerNotFound           = "container_not_found"
+	ReasonAmbiguousContainer          = "ambiguous_container"
+	ReasonSignatureUnavailable        = "signature_unavailable"
+	ReasonBinaryNotWritable           = "binary_not_writable"
+	ReasonServiceRestartNotConfigured = "service_restart_not_configured"
+	ReasonCPANotLocal                 = "cpa_not_local"
+	ReasonCPAProcessNotFound          = "cpa_process_not_found"
+	ReasonCPAPermissionDenied         = "cpa_permission_denied"
+	ReasonManifestMissingNative       = "manifest_missing_native"
+	ReasonDevBuild                    = "dev_build"
 )
 
 // Job stages. The last four are terminal.
@@ -69,6 +82,7 @@ func (e *UnavailableError) Error() string { return "update unavailable: " + e.Re
 // Target describes one product as the updater sees it.
 type Target struct {
 	Product        string `json:"product"`
+	Mode           string `json:"mode,omitempty"`
 	Container      string `json:"container"`
 	Image          string `json:"image"`
 	RunningVersion string `json:"running_version"`
@@ -112,6 +126,9 @@ type Options struct {
 	// LinkNetwork, when set, is a network the console container is kept attached to so
 	// that it can reach this updater without sharing a Compose network with it.
 	LinkNetwork string
+	// ControlToken, when set, authenticates requests directly instead of inspecting a
+	// local console container (for remote or CPA-only Docker updater sidecars).
+	ControlToken string
 }
 
 // Service resolves the deployment's containers and replaces them.
@@ -185,7 +202,7 @@ func (s *Service) setStage(stage string, mutate func(job *Job)) {
 func (s *Service) Targets(ctx context.Context) []Target {
 	targets := make([]Target, 0, 2)
 	for _, product := range []string{ProductOMC, ProductCPA} {
-		target := Target{Product: product, Action: ActionUnavailable}
+		target := Target{Product: product, Mode: ModeContainer, Action: ActionUnavailable}
 		container, err := s.resolve(ctx, product)
 		if err != nil {
 			var unavailable *UnavailableError
@@ -335,22 +352,21 @@ func (s *Service) resolveCPA(ctx context.Context) (Container, error) {
 	if s.options.CPAContainer != "" {
 		return s.inspectNamed(ctx, s.options.CPAContainer)
 	}
-	console, err := s.resolveOMC(ctx)
-	if err != nil {
-		return Container{}, &UnavailableError{Reason: ReasonNotLocalContainer}
-	}
 	containers, err := s.running(ctx)
 	if err != nil {
 		return Container{}, err
 	}
-	host := ""
-	if parsed, err := url.Parse(console.Env("OMCPA_CPA_BASE_URL")); err == nil {
-		host = parsed.Hostname()
-	}
-	if host != "" && net.ParseIP(host) == nil {
-		for _, container := range containers {
-			if container.ID != console.ID && answersTo(container, host) {
-				return container, nil
+	console, consoleErr := s.resolveOMC(ctx)
+	if consoleErr == nil {
+		host := ""
+		if parsed, err := url.Parse(console.Env("OMCPA_CPA_BASE_URL")); err == nil {
+			host = parsed.Hostname()
+		}
+		if host != "" && net.ParseIP(host) == nil {
+			for _, container := range containers {
+				if container.ID != console.ID && answersTo(container, host) {
+					return container, nil
+				}
 			}
 		}
 	}
@@ -360,7 +376,11 @@ func (s *Service) resolveCPA(ctx context.Context) (Container, error) {
 			candidates = append(candidates, container)
 		}
 	}
-	container, err := exactlyOne(preferProject(candidates, console.Label(COMPOSE_PROJECT_LABEL)))
+	project := ""
+	if consoleErr == nil {
+		project = console.Label(COMPOSE_PROJECT_LABEL)
+	}
+	container, err := exactlyOne(preferProject(candidates, project))
 	var unavailable *UnavailableError
 	if errors.As(err, &unavailable) && unavailable.Reason == ReasonContainerNotFound {
 		// No gateway container on this daemon: CPA runs natively or on another host.

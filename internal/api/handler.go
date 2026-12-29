@@ -89,6 +89,10 @@ type Handler struct {
 	updateWatchers     sync.WaitGroup
 	updateWatchContext context.Context
 	stopUpdateWatchers context.CancelFunc
+	// autoUpdateTried tracks the last target version automatically attempted per product
+	// in this process so a failing or rolled-back release is never retried in a loop.
+	autoUpdateMu    sync.Mutex
+	autoUpdateTried map[string]string
 	// fontInstaller downloads Google Fonts families for the font library. It is built on
 	// first use from the configured stylesheet URL; tests set it to a local fixture.
 	fontInstaller     *fontasset.GoogleInstaller

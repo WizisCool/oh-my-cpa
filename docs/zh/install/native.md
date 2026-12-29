@@ -30,4 +30,12 @@ Windows 可从同一发布页下载 `.zip` 与 `checksums.txt`，用 PowerShell 
 
 ## 升级原生安装
 
-单独停止 OMC，备份 `.env` 与数据目录，另行校验并解压新版压缩包，只替换可执行文件后在原工作目录启动。保留主密钥与数据，确认健康状态与新版本号。迁移只能向前：回到旧版可执行文件需要恢复对应的数据备份。
+Windows、Linux、macOS 与 FreeBSD 原生部署均支持在控制台**系统信息**页中**一键升级 Oh My CPA 与本机运行的 CLIProxyAPI**：
+
+- **Oh My CPA 自我升级**：下载新版本的 Ed25519 签名清单（`release-manifest.json` + `.sig`），核验平台压缩包 SHA-256 后**仅提取可执行文件**（完整保留 `.env` 与 `data/`），停服前执行 `updater probe` 预检，随后原子替换并在原工作目录重启，通过 `/api/healthz` 校验后自动清理旧备份；若启动失败则自动回滚到原版本。
+- **CLIProxyAPI 一键升级**：自动定位 `OMCPA_CPA_BASE_URL` 对应的本机 `cli-proxy-api` / `cli-proxy-api.exe` 进程（或使用 `OMCPA_CPA_BINARY_PATH`），通过上游 `checksums.txt` 校验压缩包（Linux 自动识别 glibc / `no-plugin` 变体），停服前执行 `-check-config` 预检，仅替换可执行文件（保留 `config.yaml`、`auths/`、`logs/` 与 `plugins/`）并重启校验，失败自动回滚。
+- **定时自动更新**：可在 **OMC 设置 → 自动刷新与更新** 中按需开启**自动更新 Oh My CPA**与**自动更新 CLIProxyAPI**。
+
+对于 `systemd`、`launchd`、NSSM、WinSW 或 Windows Service 托管进程，OMC 会自动识别服务托管方式并在退出前完成替换；若二进制目录不可写或 `systemd` 配置为 `Restart=no`，可配置 `OMCPA_UPDATER_RESTART_COMMAND` 或通过独立 `oh-my-cpa updater serve --mode native` 与 `OMCPA_UPDATER_URL` 委托更新。
+
+如需手动升级：单独停止 OMC，备份 `.env` 与数据目录，另行校验并解压新版压缩包，只替换可执行文件后在原工作目录启动。迁移只能向前：回到旧版可执行文件需要恢复对应的数据备份。

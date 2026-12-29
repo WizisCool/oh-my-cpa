@@ -163,6 +163,36 @@ test('a running update reports the step it has reached, in the order the updater
   assert.deepEqual(deriveUpdateOffer(createVersion(), updater, 'omc'), {
     kind: 'running', stage: 'stopping', stageKey: 'sys.update_stage.stopping',
   });
+  // Native deployments report native executable progress wording per product.
+  const nativeUpdater = createUpdater({
+    products: [
+      { product: 'omc', mode: 'native', action: 'available', reason: '', image: 'oh-my-cpa.exe' },
+      { product: 'cpa', mode: 'native', action: 'unavailable', reason: 'cpa_process_not_found', image: '' },
+    ],
+    job: createJob({ product: 'omc', stage: 'pulling' }),
+  });
+  assert.deepEqual(deriveUpdateOffer(createVersion(), nativeUpdater, 'omc'), {
+    kind: 'running', stage: 'pulling', stageKey: 'sys.update_stage_native.pulling',
+  });
+  assert.deepEqual(deriveUpdateOffer(createVersion({ product: 'cpa' }), nativeUpdater, 'cpa'), {
+    kind: 'blocked', reasonKey: 'sys.update_blocked.cpa_process_not_found', image: '',
+  });
+  // In pnpm dev / branch builds, OMC is indeterminate (or dev_build) while CPA remains updatable.
+  const devUpdater = createUpdater({
+    products: [
+      { product: 'omc', mode: 'native', action: 'unavailable', reason: 'dev_build', image: 'main.exe' },
+      { product: 'cpa', mode: 'container', action: 'available', reason: '', image: 'eceasy/cli-proxy-api:latest' },
+    ],
+  });
+  assert.deepEqual(deriveUpdateOffer(createVersion({ state: 'indeterminate', reason: 'running_version_not_comparable' }), devUpdater, 'omc'), {
+    kind: 'none',
+  });
+  assert.deepEqual(deriveUpdateOffer(createVersion({ product: 'omc', state: 'update_available' }), devUpdater, 'omc'), {
+    kind: 'blocked', reasonKey: 'sys.update_blocked.dev_build', image: 'main.exe',
+  });
+  assert.deepEqual(deriveUpdateOffer(createVersion({ product: 'cpa', state: 'update_available' }), devUpdater, 'cpa'), {
+    kind: 'available', isBusy: false,
+  });
   // A stage this build does not know is drawn as the first step rather than as no progress: the
   // job is running, and the bar and the sentence beside it both fall back to the opening stage.
   const unknown = createUpdater({ job: createJob({ product: 'omc', stage: 'draining' as unknown as SystemUpdateJob['stage'] }) });
@@ -174,17 +204,28 @@ test('a running update reports the step it has reached, in the order the updater
 
 
 test('the scheduled update check keeps valid split or legacy intervals and ignores invalid values', () => {
-  assert.deepEqual(parseUpdateCheck({ interval_minutes: 360 }), { interval_minutes: 360, plugin_interval_minutes: 360 });
-  assert.deepEqual(parseUpdateCheck({ interval_minutes: 0, plugin_interval_minutes: 120 }), { interval_minutes: 0, plugin_interval_minutes: 120 });
+  assert.deepEqual(parseUpdateCheck({ interval_minutes: 360 }), {
+    interval_minutes: 360, plugin_interval_minutes: 360, auto_update_omc: false, auto_update_cpa: false,
+  });
+  assert.deepEqual(parseUpdateCheck({ interval_minutes: 0, plugin_interval_minutes: 120 }), {
+    interval_minutes: 0, plugin_interval_minutes: 120, auto_update_omc: false, auto_update_cpa: false,
+  });
+  assert.deepEqual(parseUpdateCheck({ interval_minutes: 30, plugin_interval_minutes: 60, auto_update_omc: true, auto_update_cpa: true }), {
+    interval_minutes: 30, plugin_interval_minutes: 60, auto_update_omc: true, auto_update_cpa: true,
+  });
   // Matches Go ResolveUpdateCheckSettings: a stored document with null plugin_interval_minutes
   // keeps the valid release interval and falls back to the default plugin interval.
   assert.deepEqual(parseUpdateCheck({ interval_minutes: 360, plugin_interval_minutes: null }), {
     interval_minutes: 360,
     plugin_interval_minutes: DEFAULT_UPDATE_CHECK.plugin_interval_minutes,
+    auto_update_omc: false,
+    auto_update_cpa: false,
   });
   // A document a newer build wrote keeps its known fields; the server's write validation is
   // strict, so this is the read path only.
-  assert.deepEqual(parseUpdateCheck({ interval_minutes: 60, future_field: true }), { interval_minutes: 60, plugin_interval_minutes: 60 });
+  assert.deepEqual(parseUpdateCheck({ interval_minutes: 60, future_field: true }), {
+    interval_minutes: 60, plugin_interval_minutes: 60, auto_update_omc: false, auto_update_cpa: false,
+  });
   for (const raw of [
     undefined,
     null,
@@ -201,7 +242,9 @@ test('the scheduled update check keeps valid split or legacy intervals and ignor
   }
   // Parity with `release.DefaultUpdateCheckSettings`, which is what a deployment that never
   // chose an interval actually runs.
-  assert.deepEqual(DEFAULT_UPDATE_CHECK, { interval_minutes: 60, plugin_interval_minutes: 60 });
+  assert.deepEqual(DEFAULT_UPDATE_CHECK, {
+    interval_minutes: 60, plugin_interval_minutes: 60, auto_update_omc: false, auto_update_cpa: false,
+  });
 });
 
 test('exchange-rate refresh parser and GitHub token error matcher enforce contract bounds', () => {

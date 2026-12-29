@@ -41,13 +41,12 @@ type Engine struct {
 	apiVersion string
 }
 
-// NewEngine connects to the daemon listening on a unix socket and negotiates the API
-// version.
+// NewEngine connects to the daemon listening on a local socket, named pipe, or
+// loopback TCP endpoint and negotiates the API version.
 func NewEngine(ctx context.Context, socketPath string) (*Engine, error) {
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	engine := &Engine{httpClient: &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "unix", socketPath)
+			return dialDockerEndpoint(ctx, socketPath)
 		},
 	}}}
 	if err := engine.negotiate(ctx); err != nil {
@@ -192,7 +191,14 @@ type Container struct {
 	} `json:"Mounts"`
 	NetworkSettings struct {
 		Networks map[string]map[string]any `json:"Networks"`
+		Ports    map[string][]PortBinding  `json:"Ports"`
 	} `json:"NetworkSettings"`
+}
+
+// PortBinding describes one published host port on an inspected container.
+type PortBinding struct {
+	HostIP   string `json:"HostIp"`
+	HostPort string `json:"HostPort"`
 }
 
 // ContainerName is the name without the leading slash the daemon reports it with.

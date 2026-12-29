@@ -31,7 +31,8 @@ const (
 // ErrInvalidUpdateCheckSettings rejects a stored document the sweep cannot honour.
 var ErrInvalidUpdateCheckSettings = errors.New("invalid_update_check")
 
-// UpdateCheckSettings stores the deployment's scheduled update-check policy.
+// UpdateCheckSettings stores the deployment's scheduled update-check and opt-in
+// automatic update policy.
 type UpdateCheckSettings struct {
 	// IntervalMinutes is how often the background sweep reads OMC and CPA release feeds.
 	// Zero disables scheduled release checks while keeping manual checks available.
@@ -39,6 +40,12 @@ type UpdateCheckSettings struct {
 	// PluginIntervalMinutes is how often the background sweep observes plugin store updates.
 	// Zero disables scheduled plugin update checks while keeping manual checks available.
 	PluginIntervalMinutes int `json:"plugin_interval_minutes"`
+	// AutoUpdateOMC automatically applies verified OMC updates discovered during scheduled
+	// release sweeps when the deployment updater supports OMC. Defaults to false.
+	AutoUpdateOMC bool `json:"auto_update_omc"`
+	// AutoUpdateCPA automatically applies CPA updates discovered during scheduled release
+	// sweeps when the deployment updater supports CPA. Defaults to false.
+	AutoUpdateCPA bool `json:"auto_update_cpa"`
 }
 
 // DefaultUpdateCheckSettings is the policy of a deployment that never chose one.
@@ -46,6 +53,8 @@ func DefaultUpdateCheckSettings() UpdateCheckSettings {
 	return UpdateCheckSettings{
 		IntervalMinutes:       DefaultUpdateCheckIntervalMinutes,
 		PluginIntervalMinutes: DefaultUpdateCheckIntervalMinutes,
+		AutoUpdateOMC:         false,
+		AutoUpdateCPA:         false,
 	}
 }
 
@@ -90,8 +99,9 @@ func (s UpdateCheckSettings) Interval() time.Duration {
 
 // ParseUpdateCheckSettings strictly decodes a stored document. interval_minutes is required;
 // plugin_interval_minutes is optional for backward compatibility with older single-field
-// callers and mirrors interval_minutes when omitted (explicit null and noncanonical field
-// names are rejected so stored JSON always matches ResolveUpdateCheckSettings).
+// callers and mirrors interval_minutes when omitted; auto_update_omc and auto_update_cpa
+// default to false when omitted (explicit null and noncanonical field names are rejected
+// so stored JSON always matches ResolveUpdateCheckSettings).
 func ParseUpdateCheckSettings(raw []byte) (UpdateCheckSettings, error) {
 	var fields map[string]json.RawMessage
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -99,7 +109,7 @@ func ParseUpdateCheckSettings(raw []byte) (UpdateCheckSettings, error) {
 		return UpdateCheckSettings{}, ErrInvalidUpdateCheckSettings
 	}
 	for key := range fields {
-		if key != "interval_minutes" && key != "plugin_interval_minutes" {
+		if key != "interval_minutes" && key != "plugin_interval_minutes" && key != "auto_update_omc" && key != "auto_update_cpa" {
 			return UpdateCheckSettings{}, ErrInvalidUpdateCheckSettings
 		}
 	}
@@ -120,9 +130,22 @@ func ParseUpdateCheckSettings(raw []byte) (UpdateCheckSettings, error) {
 			return UpdateCheckSettings{}, ErrInvalidUpdateCheckSettings
 		}
 	}
+	var autoUpdateOMC, autoUpdateCPA bool
+	if rawOMC, ok := fields["auto_update_omc"]; ok {
+		if bytes.Equal(bytes.TrimSpace(rawOMC), []byte("null")) || json.Unmarshal(rawOMC, &autoUpdateOMC) != nil {
+			return UpdateCheckSettings{}, ErrInvalidUpdateCheckSettings
+		}
+	}
+	if rawCPA, ok := fields["auto_update_cpa"]; ok {
+		if bytes.Equal(bytes.TrimSpace(rawCPA), []byte("null")) || json.Unmarshal(rawCPA, &autoUpdateCPA) != nil {
+			return UpdateCheckSettings{}, ErrInvalidUpdateCheckSettings
+		}
+	}
 	settings := UpdateCheckSettings{
 		IntervalMinutes:       intervalMinutes,
 		PluginIntervalMinutes: pluginMinutes,
+		AutoUpdateOMC:         autoUpdateOMC,
+		AutoUpdateCPA:         autoUpdateCPA,
 	}
 
 	if err := settings.Validate(); err != nil {
@@ -159,6 +182,18 @@ func ResolveUpdateCheckSettings(raw string, isStored bool) UpdateCheckSettings {
 		}
 	} else if hasValidInterval {
 		settings.PluginIntervalMinutes = settings.IntervalMinutes
+	}
+	if value, ok := fields["auto_update_omc"]; ok && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+		var autoOMC bool
+		if json.Unmarshal(value, &autoOMC) == nil {
+			settings.AutoUpdateOMC = autoOMC
+		}
+	}
+	if value, ok := fields["auto_update_cpa"]; ok && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+		var autoCPA bool
+		if json.Unmarshal(value, &autoCPA) == nil {
+			settings.AutoUpdateCPA = autoCPA
+		}
 	}
 
 	return settings
