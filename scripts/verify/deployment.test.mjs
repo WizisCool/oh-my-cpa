@@ -100,7 +100,7 @@ test('new gateway bootstrap uses v8, enables usage and has no reusable client se
 });
 
 test('demo generator skips too-old PATH go and isolates cached SDK GOROOT', async () => {
-  assert.ok(compareGoVersions(parseGoVersion('go version go1.27.3 linux/amd64'), parseGoVersion('go1.26')) > 0);
+  assert.ok(compareGoVersions(parseGoVersion('go version go1.27.5 linux/amd64'), parseGoVersion('go1.26')) > 0);
   assert.ok(compareGoVersions(parseGoVersion('go version go1.24.9 linux/amd64'), parseGoVersion('go1.26.0')) < 0);
   assert.equal(compareGoVersions(parseGoVersion('go version go1.26.0 linux/amd64'), parseGoVersion('go1.26')), 0);
 
@@ -115,12 +115,12 @@ test('demo generator skips too-old PATH go and isolates cached SDK GOROOT', asyn
     fs.writeFileSync(path.join(sandbox, 'go.mod'), 'module example.com/test\n\ngo 1.26.0\n');
     fs.writeFileSync(
       path.join(sandbox, 'scripts', 'verify', 'tools-versions.json'),
-      JSON.stringify({ go: { version: '1.27.3', archives: {} } }),
+      JSON.stringify({ go: { version: '1.27.5', archives: {} } }),
     );
     const fakeOldGo = path.join(oldBinDir, 'go');
     fs.writeFileSync(fakeOldGo, '#!/bin/sh\necho "go version go1.24.9 linux/amd64"\n', { mode: 0o755 });
     const fakeCachedGo = path.join(sdkBinDir, 'go');
-    fs.writeFileSync(fakeCachedGo, '#!/bin/sh\necho "go version go1.27.3 linux/amd64"\n', { mode: 0o755 });
+    fs.writeFileSync(fakeCachedGo, '#!/bin/sh\necho "go version go1.27.5 linux/amd64"\n', { mode: 0o755 });
 
     const resolved = await resolveGoBinary(sandbox, { env: { ...process.env, PATH: oldBinDir } });
     assert.equal(resolved.bin, fakeCachedGo);
