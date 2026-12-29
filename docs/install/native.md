@@ -93,7 +93,7 @@ CLIProxyAPI binary:
   (such as a system `systemd` unit), restarting it requires service-restart privileges
   or an explicit `OMCPA_CPA_RESTART_COMMAND` (or delegating via `oh-my-cpa updater serve --mode native`
   with service access and `OMCPA_CPA_UPDATER_URL`).
-- **Automatic updates**: in **OMC Settings → Updates & auto-refresh**, operators can
+- **Automatic updates**: in **OMC Settings → Updates & plugins**, operators can
   optionally enable **Auto-update Oh My CPA** and **Auto-update CLIProxyAPI** to apply
   verified updates automatically after scheduled version checks.
 
