@@ -859,7 +859,7 @@ function SettingGroupsPlaceholder() {
 function WorkbenchPlaceholder({ entries }: { entries: readonly number[] }) {
   return (
     <div className="workbench">
-      <div className="placeholder-workbench-nav placeholder-desktop-only" aria-hidden="true">
+      <div className="placeholder-workbench-nav" aria-hidden="true">
         {entries.map((width, idx) => (
           <div key={idx} className={cn('placeholder-workbench-nav-item', idx === 0 && 'is-selected')}>
             <Placeholder width={14} height={14} row={idx} />

@@ -1,4 +1,5 @@
 const FOCUSABLE = 'input, textarea, select, button, [tabindex]';
+const activeArrivalHandlers = new WeakMap<Element, EventListener>();
 
 /** Whether an element is drawn; a folded group keeps its rows mounted but hidden. */
 export function isDrawn(element: Element): boolean {
@@ -15,13 +16,30 @@ export function isDrawn(element: Element): boolean {
 export function focusSettingControl(row: Element, preferred?: Element | null): boolean {
   const candidates = [preferred, ...row.querySelectorAll<HTMLElement>(`.setting-control :is(${FOCUSABLE})`)];
   const control = candidates.find((entry): entry is HTMLElement => entry instanceof HTMLElement
-    && !entry.matches(':disabled, [aria-hidden="true"], [tabindex="-1"]'));
+    && !entry.matches(':disabled, [aria-disabled="true"], [aria-hidden="true"], [tabindex="-1"]'));
   control?.focus({ preventScroll: true });
   return Boolean(control);
 }
 
 /** Lights the row a link, a search result or a listed change led to, for as long as the glow takes. */
 export function lightSettingRow(row: Element): void {
-  row.toggleAttribute('data-arrived', true);
-  row.addEventListener('animationend', () => row.removeAttribute('data-arrived'), { once: true });
+  const previous = activeArrivalHandlers.get(row);
+  if (previous) {
+    row.removeEventListener('animationend', previous);
+    activeArrivalHandlers.delete(row);
+  }
+  if (row.hasAttribute('data-arrived')) {
+    row.removeAttribute('data-arrived');
+    // Flush style before re-adding the attribute so a repeat visit restarts the keyframe animation.
+    if (row instanceof HTMLElement) void row.offsetWidth;
+  }
+  const clear: EventListener = (event) => {
+    if (event.target !== row) return;
+    row.removeEventListener('animationend', clear);
+    if (activeArrivalHandlers.get(row) === clear) activeArrivalHandlers.delete(row);
+    row.removeAttribute('data-arrived');
+  };
+  activeArrivalHandlers.set(row, clear);
+  row.addEventListener('animationend', clear);
+  row.setAttribute('data-arrived', '');
 }

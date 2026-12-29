@@ -16,6 +16,7 @@ import { GitHubTokenRow } from '../src/features/settings/components/GitHubTokenR
 import { OutboundProxyRow } from '../src/features/settings/components/OutboundProxyRow';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import { OMC_SETTINGS_SECTIONS, omcSettingRowId } from '../src/shared/types/omcSettings';
+import { lightSettingRow } from '../src/shared/utils/settingArrival';
 
 function deferred<Value>() {
   let resolve!: (value: Value) => void;
@@ -470,6 +471,61 @@ describe('console motion preference', () => {
       const rows = [...document.querySelectorAll('.setting-row')].map((row) => row.id);
       expect(rows).toEqual(section.settings.map((setting) => omcSettingRowId(setting.id)));
     }
+  });
+
+  it('closes the custom palette preview when switching away from Appearance', async () => {
+    api.on('GET', '/fonts', () => jsonResponse({ fonts: [] }));
+    api.on('GET', '/exchange-rates', () => jsonResponse({ base_currency: 'USD', source: 'frankfurter_v2', refresh_interval_hours: 24, rates: [], updated_at_ms: 0, attempted_at_ms: 0, next_refresh_at_ms: 0, last_error: '' }));
+    window.localStorage.setItem('omc-theme', JSON.stringify({
+      mode: 'dark',
+      palettes: { dark: 'omc-dark', light: 'omc-light' },
+      custom: {},
+      riseHue: 'danger',
+      dirty: false,
+    }));
+    renderWithOmc(<ThemeProvider><OmcSettingsPage /></ThemeProvider>, { route: '/omc-settings#appearance', isStrict: true });
+    expect(document.documentElement.dataset.themeMode).toBe('dark');
+
+    const lightGroup = await screen.findByRole('group', { name: 'Light-mode palette' });
+    fireEvent.click(lightGroup.querySelector('button:last-of-type')!);
+    await waitFor(() => {
+      expect(document.documentElement.dataset.themePreview).toBe('light');
+      expect(document.documentElement.dataset.themeMode).toBe('light');
+    });
+
+    const rail = screen.getByRole('navigation', { name: 'Settings sections' });
+    fireEvent.click(rail.querySelectorAll('button')[1]);
+    await waitFor(() => {
+      expect(document.documentElement.dataset.themePreview).toBeUndefined();
+      expect(document.documentElement.dataset.themeMode).toBe('dark');
+    });
+  });
+
+  it('keeps arrival focus on the row while a setting loads and advances to its control once enabled', async () => {
+    const schedule = api.hold('GET', '/pricing/sync-schedule');
+    api.on('GET', '/management/system/data-retention', () => jsonResponse(dataRetention));
+    renderWithOmc(<ThemeProvider><OmcSettingsPage /></ThemeProvider>, { route: '/omc-settings#pricing-sync', isStrict: true });
+
+    const row = document.getElementById(omcSettingRowId('pricing-sync'))!;
+    expect(row).not.toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(row));
+
+    await act(async () => {
+      schedule.release(jsonResponse({ interval_hours: 24 }));
+    });
+    const control = screen.getByRole('combobox', { name: 'Model Pricing auto-sync' });
+    await waitFor(() => expect(document.activeElement).toBe(control));
+
+    // Repeated arrival restarts the highlight without letting a bubbled child animationend clear it.
+    const child = document.createElement('span');
+    row.appendChild(child);
+    lightSettingRow(row);
+    lightSettingRow(row);
+    expect(row.hasAttribute('data-arrived')).toBe(true);
+    child.dispatchEvent(new Event('animationend', { bubbles: true }));
+    expect(row.hasAttribute('data-arrived')).toBe(true);
+    row.dispatchEvent(new Event('animationend', { bubbles: true }));
+    expect(row.hasAttribute('data-arrived')).toBe(false);
   });
 
   it('syncs useLocalPreference across sibling components, adopts legacy server values once, and never sends PUT writes', async () => {

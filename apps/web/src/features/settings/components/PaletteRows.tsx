@@ -65,7 +65,13 @@ const ROLE_LABEL_KEYS: Record<ContrastRole, MessageKey> = {
  * the row above is the one that moves it.
  */
 export function PaletteRows() {
-  const { editingCustomMode } = useTheme();
+  const { editingCustomMode, closeCustomEditor } = useTheme();
+  // Leaving Appearance unmounts the inline editor; invoke the latest close handler through a ref
+  // so token edits never rerun cleanup while switching sections or leaving the page always ends
+  // the temporary mode preview.
+  const closeRef = React.useRef(closeCustomEditor);
+  closeRef.current = closeCustomEditor;
+  React.useEffect(() => () => closeRef.current(), []);
   return (['light', 'dark'] as const).map((mode) => (
     <React.Fragment key={mode}>
       <PaletteRow mode={mode} />

@@ -58,17 +58,52 @@ export function OmcSettingsPage() {
   };
 
   // `visit` makes a second trip to the same setting light it again. The frame's wait is for the control:
-  // a picker decides which of its options takes the keyboard only once it has mounted.
+  // a picker decides which of its options takes the keyboard only once it has mounted. When a control is
+  // still disabled while its query loads, focus falls back to the row and advances to the control as soon
+  // as it enables, unless the user moves focus elsewhere or navigates away first.
   React.useEffect(() => {
     if (!settingId) return undefined;
+    let observer: MutationObserver | undefined;
+    let onFocusIn: ((event: FocusEvent) => void) | undefined;
+    const stopWaiting = () => {
+      observer?.disconnect();
+      observer = undefined;
+      if (onFocusIn) {
+        document.removeEventListener('focusin', onFocusIn);
+        onFocusIn = undefined;
+      }
+    };
     const frame = requestAnimationFrame(() => {
       const row = document.getElementById(omcSettingRowId(settingId));
       if (!row) return;
       row.scrollIntoView({ block: 'center', behavior: 'instant' });
-      focusSettingControl(row);
       lightSettingRow(row);
+      if (focusSettingControl(row)) return;
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+      if (typeof MutationObserver === 'undefined') return;
+      onFocusIn = (event) => {
+        if (!(event.target instanceof Node) || !row.contains(event.target)) stopWaiting();
+      };
+      document.addEventListener('focusin', onFocusIn);
+      observer = new MutationObserver(() => {
+        if (document.activeElement !== row && document.activeElement !== document.body && document.activeElement !== null) {
+          stopWaiting();
+          return;
+        }
+        if (focusSettingControl(row)) stopWaiting();
+      });
+      observer.observe(row, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['disabled', 'aria-disabled', 'tabindex', 'aria-hidden'],
+      });
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      stopWaiting();
+    };
   }, [settingId, visit]);
 
   return (

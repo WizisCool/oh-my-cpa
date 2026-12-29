@@ -37,8 +37,21 @@ export function Workbench<Id extends string>({ sections, currentId, onSelect, la
 
   React.useEffect(() => {
     const rail = railRef.current;
-    if (!rail || rail.scrollWidth <= rail.clientWidth) return;
-    rail.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    if (!rail) return undefined;
+    const reveal = () => {
+      if (rail.scrollWidth <= rail.clientWidth) return;
+      rail.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    };
+    reveal();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    let lastWidth = rail.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (rail.clientWidth === lastWidth) return;
+      lastWidth = rail.clientWidth;
+      reveal();
+    });
+    observer.observe(rail);
+    return () => observer.disconnect();
   }, [currentId, railRef]);
 
   return (

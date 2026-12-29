@@ -3182,14 +3182,25 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .placeholder-auth-check { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 900px) {
   .placeholder-routing-workspace,
-  .placeholder-workbench,
   .placeholder-system-grid {
     grid-template-columns: 1fr;
+  }
+  .placeholder-workbench-nav {
+    flex-direction: row;
+    overflow: hidden;
+    padding: 4px 0 8px;
+    border-bottom: var(--hairline) solid var(--border-soft);
+  }
+  .placeholder-workbench-nav-item {
+    flex: none;
+    height: 34px;
   }
 }
 @media (max-width: 640px) {
   .placeholder-desktop-only { display: none; }
   .placeholder-phone-only { display: block; }
+  .placeholder-workbench-nav { padding-block: 6px; }
+  .placeholder-workbench-nav-item { gap: 6px; height: 32px; padding: 0 8px; }
   .placeholder-stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .placeholder-toolbar-search { flex: 1 1 100%; width: 100%; }
   .placeholder-anatomy-parts { grid-template-columns: minmax(0, 1fr); }
