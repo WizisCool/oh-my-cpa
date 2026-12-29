@@ -307,6 +307,7 @@
 
 @media (max-width: 640px) {
   .update-progress {
+    flex-basis: 100%;
     max-width: none;
     margin-block-start: 4px;
     margin-inline-start: 8px;
