@@ -154,7 +154,6 @@ export default {
   'sys.update_dismissed': '{version} is ignored; a newer release will be flagged again',
   'sys.update_restored': 'Update reminder restored for {version}',
   'sys.notes_unavailable': 'Release notes not held in process memory (reset on restart)',
-  'sys.notes_not_held': 'Release notes unavailable; visit the upstream repository',
   'sys.range_incomplete': 'Release history truncated; interval log is not complete',
   'sys.open_repo_link': 'Open {repo} repository page',
   'sys.view_release_on_github': 'View {tag} release on GitHub',

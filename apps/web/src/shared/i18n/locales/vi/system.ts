@@ -153,7 +153,6 @@ export default {
   'sys.update_dismissed': 'Đã bỏ qua {version}. Bản phát hành mới hơn sẽ được báo lại',
   'sys.update_restored': 'Đã khôi phục nhắc cập nhật cho {version}',
   'sys.notes_unavailable': 'Ghi chú phát hành không được giữ trong bộ nhớ tiến trình (bị xóa khi khởi động lại)',
-  'sys.notes_not_held': 'Không có ghi chú phát hành. Hãy xem kho mã upstream',
   'sys.range_incomplete': 'Lịch sử phát hành bị cắt bớt, nhật ký trong khoảng này chưa đầy đủ',
   'sys.open_repo_link': 'Mở trang kho mã {repo}',
   'sys.view_release_on_github': 'Xem bản phát hành {tag} trên GitHub',

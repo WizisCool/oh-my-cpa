@@ -3,21 +3,19 @@ import type { ReleaseProduct, SystemProductVersion, SystemUpdaterResponse } from
 
 export function deriveVersionPresentation(version: SystemProductVersion, isChecking = false): VersionPresentation {
   const hasChangelog = version.merge_count > 0;
-  const shouldShowNotesNotice = hasChangelog && !version.notes_available && !version.check_error && !isChecking && !version.checking;
-  const common = { hasChangelog, shouldShowNotesNotice };
   if (isChecking || version.checking) {
-    return { ...common, statusKey: 'sys.checking_updates', tone: 'neutral' as const, detailKey: '' };
+    return { hasChangelog, statusKey: 'sys.checking_updates', tone: 'neutral' as const, detailKey: '' };
   }
   if (version.check_error) {
-    return { ...common, statusKey: 'sys.check_failed', tone: 'warn' as const, detailKey: '' };
+    return { hasChangelog, statusKey: 'sys.check_failed', tone: 'warn' as const, detailKey: '' };
   }
   switch (version.state) {
     case 'update_available':
-      return { ...common, statusKey: 'sys.update_ready', tone: 'accent' as const, detailKey: '' };
+      return { hasChangelog, statusKey: 'sys.update_ready', tone: 'accent' as const, detailKey: '' };
     case 'up_to_date':
-      return { ...common, statusKey: 'sys.is_latest', tone: 'success' as const, detailKey: '' };
+      return { hasChangelog, statusKey: 'sys.is_latest', tone: 'success' as const, detailKey: '' };
     case 'update_ahead':
-      return { ...common, statusKey: 'sys.update_ahead', tone: 'neutral' as const, detailKey: '' };
+      return { hasChangelog, statusKey: 'sys.update_ahead', tone: 'neutral' as const, detailKey: '' };
     default: {
       const reasons: Record<string, MessageKey> = {
         running_version_not_comparable: 'sys.reason_running_not_comparable',
@@ -28,7 +26,7 @@ export function deriveVersionPresentation(version: SystemProductVersion, isCheck
       const reasonKey = (version.reason ? reasons[version.reason] : undefined) ?? '';
       const isComparisonDetail = version.reason === 'running_version_not_comparable' || version.reason === 'newest_release_not_comparable';
       return {
-        ...common,
+        hasChangelog,
         statusKey: isComparisonDetail ? 'sys.indeterminate' : reasonKey || 'sys.indeterminate',
         tone: 'neutral' as const,
         detailKey: isComparisonDetail ? reasonKey : '',
@@ -60,13 +58,12 @@ export type UpdateOffer =
   | { kind: 'running'; stage: UpdateStage; stageKey: MessageKey }
   | { kind: 'blocked'; reasonKey: MessageKey; image: string };
 
-/** The version line: what it says, how it reads, and whether it needs a second line. */
+/** A product's verdict, the tone it reads in, and what qualifies the version beside it. */
 export interface VersionPresentation {
   hasChangelog: boolean;
-  shouldShowNotesNotice: boolean;
   statusKey: MessageKey;
   tone: 'neutral' | 'success' | 'warn' | 'accent';
-  /** The second line, or an empty string when the first line says it all. */
+  /** Why the verdict is what it is, or an empty string when the verdict says it all. */
   detailKey: MessageKey | '';
 }
 

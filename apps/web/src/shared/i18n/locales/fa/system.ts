@@ -153,7 +153,6 @@ export default {
   'sys.update_dismissed': '{version} نادیده گرفته شد؛ انتشار جدیدتر دوباره اعلام می‌شود',
   'sys.update_restored': 'یادآور به‌روزرسانی {version} بازگردانده شد',
   'sys.notes_unavailable': 'یادداشت انتشار در حافظهٔ فرایند نیست (با راه‌اندازی مجدد پاک می‌شود)',
-  'sys.notes_not_held': 'یادداشت انتشار در دسترس نیست؛ مخزن بالادست را ببینید',
   'sys.range_incomplete': 'تاریخچهٔ انتشار کوتاه شده؛ تاریخچهٔ این بازه کامل نیست',
   'sys.open_repo_link': 'باز کردن صفحهٔ مخزن {repo}',
   'sys.view_release_on_github': 'مشاهدهٔ انتشار {tag} در GitHub',

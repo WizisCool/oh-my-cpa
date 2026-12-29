@@ -43,11 +43,10 @@ test('development-build explanation is separated from the concise status', () =>
   assert.equal(presentation.hasChangelog, true);
 });
 
-test('empty or unchecked feeds show their reason without a redundant notes notice or phantom log count', () => {
+test('empty or unchecked feeds show their reason without a phantom log count', () => {
   for (const reason of ['no_releases_published', 'not_checked_yet'] as const) {
     const presentation = deriveVersionPresentation(createVersion({ state: 'indeterminate', reason, latest_version: '', merge_count: 0, notes_available: false }));
     assert.equal(presentation.hasChangelog, false);
-    assert.equal(presentation.shouldShowNotesNotice, false);
     assert.equal(presentation.detailKey, '');
   }
 });
@@ -55,10 +54,7 @@ test('empty or unchecked feeds show their reason without a redundant notes notic
 test('known release range remains accessible after restart or a failed check', () => {
   const version = createVersion({ notes_available: false });
   assert.equal(deriveVersionPresentation(version).hasChangelog, true);
-  assert.equal(deriveVersionPresentation(version).shouldShowNotesNotice, true);
   assert.equal(deriveVersionPresentation({ ...version, check_error: 'network' }).hasChangelog, true);
-  assert.equal(deriveVersionPresentation({ ...version, check_error: 'network' }).shouldShowNotesNotice, false);
-  assert.equal(deriveVersionPresentation(version, true).shouldShowNotesNotice, false);
   assert.equal(deriveVersionPresentation(createVersion({ merge_count: 0 })).hasChangelog, false);
 });
 
