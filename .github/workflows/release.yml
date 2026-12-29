@@ -88,7 +88,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
-          go-version: 1.27.3
+          go-version: 1.27.5
           cache: true
       - name: Cache Go linter
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -125,7 +125,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
-          go-version: 1.27.3
+          go-version: 1.27.5
           cache: true
       - name: Activate pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
@@ -189,7 +189,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
-          go-version: 1.27.3
+          go-version: 1.27.5
           cache: true
       - name: Activate pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
@@ -375,7 +375,7 @@ jobs:
         run: node "$RELEASE_DIR/release-identity.mjs"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
-          go-version: 1.27.3
+          go-version: 1.27.5
           cache: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -443,7 +443,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         if: needs.identity.outputs.split_native != 'true'
         with:
-          go-version: 1.27.3
+          go-version: 1.27.5
           cache: false
       - name: Build legacy native archives from tag source
         if: needs.identity.outputs.split_native != 'true'
