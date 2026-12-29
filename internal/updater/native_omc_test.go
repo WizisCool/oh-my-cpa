@@ -1036,6 +1036,23 @@ func TestHardenedSecurityAndCorrectnessInvariants(t *testing.T) {
 		if got := daemon.named("oh-my-cpa"); got == nil || got.ID != omc.ID {
 			t.Fatalf("OMC container must remain untouched, got %+v", got)
 		}
+
+		// Without an explicit CPAContainer, CPAOnly must NOT discover an unrelated OMC
+		// container or follow its OMCPA_CPA_BASE_URL hint; it must fall back directly to CPA image discovery.
+		omc.Config["Env"] = []any{"OMCPA_CPA_BASE_URL=http://decoy-nginx:8317"}
+		daemon.addImage("nginx:latest", "sha256:decoy", "1.27")
+		daemon.addContainer(containerSpec{name: "decoy-nginx", image: "nginx:latest"})
+		svcNoExplicit := NewService(Options{
+			Engine:       engine,
+			Timing:       testTiming(),
+			SelfID:       omc.ID,
+			CPAOnly:      true,
+			ControlToken: "cpa-only-token",
+		})
+		noExplicitTargets := svcNoExplicit.Targets(context.Background())
+		if len(noExplicitTargets) != 1 || noExplicitTargets[0].Product != ProductCPA || noExplicitTargets[0].Container != "cli-proxy-api" {
+			t.Fatalf("CPAOnly without explicit container must ignore OMC env hint and resolve cli-proxy-api, got %+v", noExplicitTargets)
+		}
 	})
 
 	t.Run("local Docker CPA rejects non-CPA container on configured port and unverified host-network CPA", func(t *testing.T) {

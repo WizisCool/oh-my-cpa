@@ -330,6 +330,9 @@ func exactlyOne(candidates []Container) (Container, error) {
 // resolveOMC finds the console: the container running this updater's own image
 // repository that is not itself an updater.
 func (s *Service) resolveOMC(ctx context.Context) (Container, error) {
+	if s.options.CPAOnly {
+		return Container{}, &UnavailableError{Reason: ReasonNotLocalContainer}
+	}
 	if s.options.OMCContainer != "" {
 		return s.inspectNamed(ctx, s.options.OMCContainer)
 	}

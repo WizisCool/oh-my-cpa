@@ -78,16 +78,21 @@ CLIProxyAPI binary:
   (status and target version) via a detached helper and roll back automatically on
   failure. Under an OS supervisor (`systemd`, `launchd`, NSSM, WinSW), the new process
   confirms completion once its listener binds (with Layer 1 self-rollback on handled
-  startup errors after configuration loads) while an independent detached monitor enforces
-  `OMCPA_UPDATER_HEALTH_TIMEOUT` against `/api/healthz` and restores the backup if the
-  replacement crashes or hangs before startup completes.
+  startup errors after configuration loads); an independent detached monitor also enforces
+  `OMCPA_UPDATER_HEALTH_TIMEOUT` against `/api/healthz` where the supervisor preserves
+  detached helpers (under `systemd`'s default `KillMode=control-group`, set
+  `KillMode=process` on the unit or delegate updates to `oh-my-cpa updater serve --mode native`
+  if you also want independent pre-configuration hang/crash rollback).
 - **CLIProxyAPI**: automatically discovers a local `cli-proxy-api` / `cli-proxy-api.exe`
   listening on `OMCPA_CPA_BASE_URL` (or uses `OMCPA_CPA_BINARY_PATH`), verifies the
   release archive against upstream `checksums.txt`, runs `-check-config` when a CPA
   configuration file is located (falling back to `-h` if no config path is found), swaps
   only the executable (preserving `config.yaml`, `auths/`, `logs/` and `plugins/`),
   restarts, verifies `/healthz`, the v8 management API, and the target version header,
-  and rolls back automatically on failure.
+  and rolls back automatically on failure. When CPA is managed by a system service
+  (such as a system `systemd` unit), restarting it requires service-restart privileges
+  or an explicit `OMCPA_CPA_RESTART_COMMAND` (or delegating via `oh-my-cpa updater serve --mode native`
+  with service access and `OMCPA_CPA_UPDATER_URL`).
 - **Automatic updates**: in **OMC Settings → Updates & auto-refresh**, operators can
   optionally enable **Auto-update Oh My CPA** and **Auto-update CLIProxyAPI** to apply
   verified updates automatically after scheduled version checks.

@@ -293,6 +293,10 @@ func runSupervisorRollbackMonitor(
 					writeStage(StageFailed, plan.FromVersion, combined.Error())
 					return combined
 				}
+			} else {
+				// Unnamed supervisor (e.g. supervisord, runsv, NSSM, WinSW): terminate any
+				// hung replacement process so the supervisor relaunches the restored binary.
+				terminateHungExecutable(ctx, plan.ExePath, plan.TargetPID)
 			}
 			if err := waitForNativeHealth(ctx, plan.HealthURL, 60*time.Second, nil, plan.FromVersion); err != nil {
 				combined := fmt.Errorf("%w; previous service did not become healthy after rollback: %v", cause, err)

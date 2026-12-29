@@ -157,6 +157,11 @@ func inspectSystemdUnit(unit string, isSelf, isUser bool) SupervisionInfo {
 			info.CannotRestartReason = ReasonServiceRestartNotConfigured
 		}
 	}
+	if !isSelf && !isUser && os.Geteuid() != 0 {
+		// An unprivileged process cannot run `systemctl restart` against a system unit
+		// without an explicit OMCPA_CPA_RESTART_COMMAND or privileged updater service.
+		info.CannotRestartReason = ReasonCPAPermissionDenied
+	}
 	return info
 }
 
@@ -216,4 +221,31 @@ func restartOSServiceWithEnv(ctx context.Context, info SupervisionInfo, env []st
 		}
 	}
 	return fmt.Errorf("no service restart mechanism available for %s", info.ServiceName)
+}
+
+func terminateHungExecutable(ctx context.Context, exePath string, ignorePID int) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return
+	}
+	selfPID := os.Getpid()
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		pid, convErr := strconv.Atoi(entry.Name())
+		if convErr != nil || pid <= 1 || pid == selfPID || pid == ignorePID {
+			continue
+		}
+		link, readErr := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+		if readErr != nil {
+			continue
+		}
+		cleaned := strings.TrimSuffix(link, " (deleted)")
+		if sameExecutablePath(cleaned, exePath) {
+			stopCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			_ = terminateProcess(stopCtx, pid, 5*time.Second)
+			cancel()
+		}
+	}
 }

@@ -180,6 +180,9 @@ func (s *NativeService) startNativeCPA(ctx context.Context, targetVersion, proxy
 	if s.options.RequireObservedCPAVersion && runningVersion == "" {
 		return Job{}, errors.New("could not observe the running CPA version from the configured local management endpoint")
 	}
+	if strings.TrimSpace(s.options.CPAManagementKey) == "" && strings.TrimSpace(s.probeLocalCPAVersion(ctx)) == "" {
+		return Job{}, errors.New("CPA version header is unavailable; configure OMCPA_CPA_MANAGEMENT_KEY so replacement verification can confirm the updated version")
+	}
 	if runningVersion != "" {
 		cmp := release.CompareVersions(runningVersion, targetVersion)
 		if cmp.State == release.UpdateAhead {
@@ -339,7 +342,7 @@ func (s *NativeService) runNativeCPA(
 		restartErr := restartOSService(restartCtx, disc.Supervision)
 		cancel()
 		if restartErr != nil {
-			s.rollbackNativeCPA(ctx, disc, backupPath, job.FromVersion, restartErr)
+			s.rollbackNativeCPA(ctx, disc, backupPath, job.FromVersion, true, restartErr)
 			return
 		}
 
@@ -357,7 +360,7 @@ func (s *NativeService) runNativeCPA(
 		restartErr := restartOSService(restartCtx, disc.Supervision)
 		cancel()
 		if restartErr != nil {
-			s.rollbackNativeCPA(ctx, disc, backupPath, job.FromVersion, restartErr)
+			s.rollbackNativeCPA(ctx, disc, backupPath, job.FromVersion, true, restartErr)
 			return
 		}
 
@@ -385,7 +388,7 @@ func (s *NativeService) runNativeCPA(
 				filepath.Join(s.options.StateDir, "cpa-service.log"),
 			)
 			if startErr != nil {
-				s.rollbackNativeCPA(ctx, disc, backupPath, job.FromVersion, fmt.Errorf("start replacement CPA: %w", startErr))
+				s.rollbackNativeCPA(ctx, disc, backupPath, job.FromVersion, false, fmt.Errorf("start replacement CPA: %w", startErr))
 				return
 			}
 		}
@@ -399,7 +402,7 @@ func (s *NativeService) runNativeCPA(
 			_ = terminateProcess(killCtx, newCmd.Process.Pid, 5*time.Second)
 			cancelKill()
 		}
-		s.rollbackNativeCPA(ctx, disc, backupPath, job.FromVersion, healthErr)
+		s.rollbackNativeCPA(ctx, disc, backupPath, job.FromVersion, false, healthErr)
 		return
 	}
 
@@ -411,7 +414,7 @@ func (s *NativeService) runNativeCPA(
 	s.setStage(StageDone, func(j *Job) { j.ToVersion = finalVersion })
 }
 
-func (s *NativeService) rollbackNativeCPA(ctx context.Context, disc CPADiscovery, backupPath, expectedVersion string, cause error) {
+func (s *NativeService) rollbackNativeCPA(ctx context.Context, disc CPADiscovery, backupPath, expectedVersion string, forwardRestartFailed bool, cause error) {
 	if err := restoreExecutable(disc.ExePath, backupPath); err != nil {
 		combined := fmt.Errorf("%w; restore previous CPA executable: %v", cause, err)
 		s.setStage(StageFailed, func(j *Job) {
@@ -419,6 +422,19 @@ func (s *NativeService) rollbackNativeCPA(ctx context.Context, disc CPADiscovery
 			j.Error = security.RedactText(combined.Error())
 		})
 		return
+	}
+
+	// If the forward restart command/service call failed before stopping the original
+	// CPA process and it is still alive and healthy on the previous version, restoring
+	// the binary on disk has already reverted the swap cleanly.
+	if forwardRestartFailed && disc.PID > 0 && isProcessAlive(disc.PID) {
+		if _, err := s.waitForCPAHealth(ctx, 5*time.Second, nil, expectedVersion); err == nil {
+			s.setStage(StageRolledBack, func(j *Job) {
+				j.ToVersion = j.FromVersion
+				j.Error = security.RedactText(cause.Error())
+			})
+			return
+		}
 	}
 
 	var restartErr error
@@ -510,6 +526,13 @@ func isLocalCPAPortListening(rawURL string) bool {
 	return true
 }
 
+func cpaVersionHeader(h http.Header) string {
+	if v := strings.TrimSpace(h.Get("X-CPA-VERSION")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(h.Get("X-Server-Version"))
+}
+
 func (s *NativeService) probeLocalCPAVersion(ctx context.Context) string {
 	baseURL := strings.TrimRight(strings.TrimSpace(s.options.CPABaseURL), "/")
 	if baseURL == "" {
@@ -531,7 +554,7 @@ func (s *NativeService) probeLocalCPAVersion(ctx context.Context) string {
 			if resp, doErr := client.Do(req); doErr == nil {
 				_ = resp.Body.Close()
 				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-					if ver := strings.TrimSpace(resp.Header.Get("X-CPA-VERSION")); ver != "" {
+					if ver := cpaVersionHeader(resp.Header); ver != "" {
 						return ver
 					}
 				}
@@ -550,7 +573,7 @@ func (s *NativeService) probeLocalCPAVersion(ctx context.Context) string {
 	if resp.StatusCode != http.StatusOK {
 		return ""
 	}
-	return strings.TrimSpace(resp.Header.Get("X-CPA-VERSION"))
+	return cpaVersionHeader(resp.Header)
 }
 
 func (s *NativeService) waitForCPAHealth(ctx context.Context, timeout time.Duration, exited <-chan error, expectedVersion string) (string, error) {
@@ -582,7 +605,7 @@ func (s *NativeService) waitForCPAHealth(ctx context.Context, timeout time.Durat
 		if resp.StatusCode != http.StatusOK {
 			return "", false
 		}
-		version := strings.TrimSpace(resp.Header.Get("X-CPA-VERSION"))
+		version := cpaVersionHeader(resp.Header)
 		if strings.TrimSpace(s.options.CPAManagementKey) != "" {
 			mgmtReq, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/v8/management/credentials", nil)
 			if err != nil {
@@ -597,7 +620,7 @@ func (s *NativeService) waitForCPAHealth(ctx context.Context, timeout time.Durat
 			if mgmtResp.StatusCode < 200 || mgmtResp.StatusCode >= 300 {
 				return "", false
 			}
-			if headerVer := strings.TrimSpace(mgmtResp.Header.Get("X-CPA-VERSION")); headerVer != "" {
+			if headerVer := cpaVersionHeader(mgmtResp.Header); headerVer != "" {
 				version = headerVer
 			}
 		}

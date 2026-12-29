@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func detectOSSupervision(pid int, isSelf bool, configuredService string) SupervisionInfo {
@@ -114,4 +115,28 @@ func restartOSServiceWithEnv(ctx context.Context, info SupervisionInfo, env []st
 		return fmt.Errorf("service %s restart failed: %w (%s)", info.ServiceName, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+func terminateHungExecutable(ctx context.Context, exePath string, ignorePID int) {
+	out, err := exec.CommandContext(ctx, "/bin/ps", "-ax", "-o", "pid=").Output()
+	if err != nil {
+		return
+	}
+	selfPID := os.Getpid()
+	for _, field := range strings.Fields(string(out)) {
+		pid, convErr := strconv.Atoi(field)
+		if convErr != nil || pid <= 1 || pid == selfPID || pid == ignorePID {
+			continue
+		}
+		binOut, binErr := exec.CommandContext(ctx, "/usr/bin/procstat", "-bh", strconv.Itoa(pid)).Output()
+		if binErr != nil {
+			continue
+		}
+		parts := strings.Fields(strings.TrimSpace(string(binOut)))
+		if len(parts) >= 4 && sameExecutablePath(parts[len(parts)-1], exePath) {
+			stopCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			_ = terminateProcess(stopCtx, pid, 5*time.Second)
+			cancel()
+		}
+	}
 }

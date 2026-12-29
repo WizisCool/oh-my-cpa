@@ -224,6 +224,7 @@ func readRemoteWindowsEnvironment(handle windows.Handle, paramsAddr uintptr) ([]
 	var envSize uintptr
 	_ = readRemoteBytes(handle, paramsAddr+0x3F0, unsafe.Pointer(&envSize), unsafe.Sizeof(envSize))
 	const maxEnvBytes = 256 << 10
+	const pageSize = 4096
 	if envSize == 0 || envSize > maxEnvBytes {
 		envSize = 64 << 10
 	}
@@ -233,9 +234,22 @@ func readRemoteWindowsEnvironment(handle windows.Handle, paramsAddr uintptr) ([]
 	offset := uintptr(0)
 	foundTerminator := false
 	for offset < maxEnvBytes {
+		// Cap every ReadProcessMemory call at the next 4 KiB page boundary so a read
+		// never crosses from the end of a committed environment block into an unmapped
+		// page (which makes ReadProcessMemory fail completely).
+		pageRem := pageSize - int((envPtr+offset)&(pageSize-1))
 		toRead := chunkWords * 2
+		if toRead > pageRem {
+			toRead = pageRem
+		}
 		if int(offset)+toRead > maxEnvBytes {
 			toRead = maxEnvBytes - int(offset)
+		}
+		if toRead > 2 && toRead%2 != 0 {
+			toRead--
+		}
+		if toRead < 2 {
+			break
 		}
 		var read uintptr
 		ok, _, _ := procReadProcessMemory.Call(uintptr(handle), envPtr+offset, uintptr(unsafe.Pointer(&chunk[0])), uintptr(toRead), uintptr(unsafe.Pointer(&read)))

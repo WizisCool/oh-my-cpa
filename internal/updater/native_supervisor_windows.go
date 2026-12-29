@@ -133,3 +133,34 @@ func waitWindowsServiceStopped(ctx context.Context, serviceName string, timeout 
 		}
 	}
 }
+
+func terminateHungExecutable(ctx context.Context, exePath string, ignorePID int) {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return
+	}
+	defer windows.CloseHandle(snapshot)
+
+	var entry windows.ProcessEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	if err := windows.Process32First(snapshot, &entry); err != nil {
+		return
+	}
+	selfPID := os.Getpid()
+	failedPath := exePath + ".omc-failed"
+	for {
+		pid := int(entry.ProcessID)
+		if pid > 0 && pid != selfPID && pid != ignorePID {
+			if procExe, qErr := queryWindowsExePath(pid); qErr == nil {
+				if sameExecutablePath(procExe, exePath) || sameExecutablePath(procExe, failedPath) {
+					stopCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+					_ = terminateProcess(stopCtx, pid, 5*time.Second)
+					cancel()
+				}
+			}
+		}
+		if err := windows.Process32Next(snapshot, &entry); err != nil {
+			break
+		}
+	}
+}

@@ -62,26 +62,30 @@ func discoverLocalCPAProcessByPort(targetHost string, port int) (CPADiscovery, e
 			continue
 		}
 
-		// A process in a different mount namespace (for example a host-network Docker
-		// container) cannot be updated via native host file replacement; surface its
-		// PID so the local Docker CPA backend can match and manage the container.
-		if selfMntNS != "" {
-			if pidMntNS, nsErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/mnt", pid)); nsErr == nil && pidMntNS != "" && pidMntNS != selfMntNS {
-				if nonCPAMatch == nil {
-					nonCPAMatch = &CPADiscovery{PID: pid, IsContainerListener: true, Reason: ReasonCPAProcessNotFound}
-				}
-				continue
-			}
-		}
-
-		exePath, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+		rawExe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
 		if err != nil {
 			if errors.Is(err, os.ErrPermission) {
 				permissionDenied = true
 			}
 			continue
 		}
-		exePath = strings.TrimSuffix(exePath, " (deleted)")
+
+		// A process in a different mount namespace may be either a container (e.g. a
+		// host-network Docker CPA container) or a native systemd unit using PrivateTmp/
+		// ProtectSystem. Only classify it as a container when it does not share the host
+		// executable file (or its cgroup shows a container runtime).
+		if selfMntNS != "" {
+			if pidMntNS, nsErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/mnt", pid)); nsErr == nil && pidMntNS != "" && pidMntNS != selfMntNS {
+				if linuxProcessIsContainer(pid, rawExe) {
+					if nonCPAMatch == nil {
+						nonCPAMatch = &CPADiscovery{PID: pid, IsContainerListener: true, Reason: ReasonCPAProcessNotFound}
+					}
+					continue
+				}
+			}
+		}
+
+		exePath := strings.TrimSuffix(rawExe, " (deleted)")
 		if !looksLikeCPABinary(exePath) {
 			if nonCPAMatch == nil {
 				nonCPAMatch = &CPADiscovery{PID: pid, ExePath: exePath, Reason: ReasonCPAProcessNotFound}
@@ -184,6 +188,30 @@ func parseProcNetIP(hexAddr string, ipv6 bool) net.IP {
 		ip[base+3] = raw[base+0]
 	}
 	return ip
+}
+
+func linuxProcessIsContainer(pid int, rawExe string) bool {
+	isDeleted := strings.HasSuffix(rawExe, " (deleted)")
+	if !isDeleted && strings.TrimSpace(rawExe) != "" {
+		procInfo, procErr := os.Stat(fmt.Sprintf("/proc/%d/exe", pid))
+		hostInfo, hostErr := os.Stat(rawExe)
+		if procErr == nil && hostErr == nil && os.SameFile(procInfo, hostInfo) {
+			// Same host device/inode (e.g. systemd PrivateTmp=yes / ProtectSystem=): native host binary.
+			return false
+		}
+	}
+	if rawCgroup, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid)); err == nil {
+		lower := strings.ToLower(string(rawCgroup))
+		for _, marker := range []string{"docker", "containerd", "kubepods", "podman", "libpod", "lxc", "crio-"} {
+			if strings.Contains(lower, marker) {
+				return true
+			}
+		}
+	}
+	// If the executable is not deleted and did not match the host path (e.g. container
+	// overlayfs rootfs), treat it as a container process. For a deleted executable without
+	// container cgroup markers, stay conservative and continue native inspection.
+	return !isDeleted
 }
 
 func readLinuxNullSeparated(path string) []string {

@@ -763,17 +763,21 @@ func (s *NativeService) launchNativeApplyHelper(
 	}
 
 	helperLog := filepath.Join(s.options.StateDir, "last-apply.log")
-	helperCmd := exec.Command(helperPath, ROLE_COMMAND, "apply-native", "--plan", planPath)
-	helperCmd.Dir = workDir
-	detachCmd(helperCmd)
-	if logFile, openErr := os.OpenFile(helperLog, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); openErr == nil {
-		helperCmd.Stdout = logFile
-		helperCmd.Stderr = logFile
-		defer logFile.Close()
-	}
-	if err := helperCmd.Start(); err != nil {
-		_ = removeFileRetry(planPath)
-		return "", fmt.Errorf("start updater helper: %w", err)
+	launchedViaTransientUnit := preSwapped && supervision.Kind == "systemd" &&
+		tryLaunchMonitorOutsideSystemd(helperPath, planPath, workDir, supervision.UserScope)
+	if !launchedViaTransientUnit {
+		helperCmd := exec.Command(helperPath, ROLE_COMMAND, "apply-native", "--plan", planPath)
+		helperCmd.Dir = workDir
+		detachCmd(helperCmd)
+		if logFile, openErr := os.OpenFile(helperLog, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); openErr == nil {
+			helperCmd.Stdout = logFile
+			helperCmd.Stderr = logFile
+			defer logFile.Close()
+		}
+		if err := helperCmd.Start(); err != nil {
+			_ = removeFileRetry(planPath)
+			return "", fmt.Errorf("start updater helper: %w", err)
+		}
 	}
 
 	// Wait for the helper to confirm it read the plan before mutating or shutting down OMC.
@@ -791,6 +795,30 @@ func (s *NativeService) launchNativeApplyHelper(
 		return "", errors.New("updater helper did not confirm startup; running server left untouched")
 	}
 	return planPath, nil
+}
+
+// tryLaunchMonitorOutsideSystemd spawns the supervisor rollback monitor in a transient
+// systemd unit so it survives default `KillMode=control-group` cleanup when the parent
+// OMC service exits. Falls back to a normal detached child if systemd-run is unavailable.
+func tryLaunchMonitorOutsideSystemd(helperPath, planPath, workDir string, userScope bool) bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	systemdRun, err := exec.LookPath("systemd-run")
+	if err != nil {
+		return false
+	}
+	args := []string{"--no-block", "--collect", "--quiet"}
+	if userScope {
+		args = append(args, "--user")
+	}
+	if strings.TrimSpace(workDir) != "" {
+		args = append(args, "--working-directory="+workDir)
+	}
+	args = append(args, "--", helperPath, ROLE_COMMAND, "apply-native", "--plan", planPath)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, systemdRun, args...).Run() == nil
 }
 
 func probeOMCBinaryVersion(ctx context.Context, binaryPath string) (string, error) {
