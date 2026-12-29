@@ -110,10 +110,11 @@ function typeComposing(input: HTMLInputElement | HTMLTextAreaElement, value: str
 
 function ConfigProviderMapDraft({ saveRef }: { saveRef: React.MutableRefObject<(() => Promise<unknown>) | null> }) {
   const draft = useConfigDraft();
-  const group = CONFIG_GROUPS.find((item) => item.id === 'grp_antigravity_behavior')!;
   saveRef.current = async () => draft.prepareSave()?.confirm();
   return <>
-    <ConfigGroupPanel group={group} draft={draft} onManageApiKeys={() => undefined} />
+    {CONFIG_GROUPS.filter((group) => group.sectionId === 'antigravity').map((group) => (
+      <ConfigGroupPanel key={group.id} group={group} draft={draft} onManageApiKeys={() => undefined} />
+    ))}
     <output data-testid="provider-map-draft">{draft.rawYaml}</output>
     <output data-testid="provider-map-errors">{String(draft.hasConfigErrors)}</output>
     <button type="button" data-testid="provider-map-discard" onClick={draft.handleDiscardChanges}>discard</button>
@@ -365,19 +366,20 @@ describe('ConfigOutline', () => {
 
 function ConfigServiceDraft({
   searchQuery = '',
-  groupId = 'grp_service',
+  groupIds = ['grp_service', 'grp_kv_store'],
 }: {
   searchQuery?: string;
-  groupId?: string;
+  groupIds?: string[];
 }) {
   const draft = useConfigDraft();
-  const serviceGroup = CONFIG_GROUPS.find((group) => group.id === groupId)!;
   return (
     <div>
       <output data-testid="service-draft">{draft.rawYaml}</output>
       <output data-testid="service-dirty">{String(draft.isDirty)}</output>
       <output data-testid="service-errors">{String(draft.hasConfigErrors)}</output>
-      <ConfigGroupPanel group={serviceGroup} draft={draft} query={searchQuery} onManageApiKeys={() => undefined} />
+      {CONFIG_GROUPS.filter((group) => groupIds.includes(group.id)).map((group) => (
+        <ConfigGroupPanel key={group.id} group={group} draft={draft} query={searchQuery} onManageApiKeys={() => undefined} />
+      ))}
       <ConfigSaveDialog review={draft.saveReview} onCancel={draft.cancelSaveReview} />
       <ConfigDirtyBar
         isDirty={draft.isDirty}
@@ -1169,7 +1171,7 @@ describe('Local KV sync mode, sync interval, and TTL refresh threshold workflows
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-          <ConfigServiceDraft groupId="grp_network_flags" searchQuery={query} />
+          <ConfigServiceDraft groupIds={['grp_network_flags']} searchQuery={query} />
         </>
       );
     }
@@ -1264,7 +1266,7 @@ it('blocks an invalid Antigravity refresh lead and saves only the accepted lead 
 describe('Config setting rows', () => {
   it('draws every setting of a group as one row in schema order, whatever its type', async () => {
     const client = createTestQueryClient();
-    client.setQueryData(['management-config'], { ...TEST_SCALARS_STUB, revision: 'fixture-r1', safe_yaml: 'server:\n  port: 8317\n' });
+    client.setQueryData(['management-config'], { ...TEST_SCALARS_STUB, revision: 'fixture-r1', safe_yaml: 'server:\n  port: 8317\noauth:\n  providers:\n    codex:\n      live-media-relay:\n        enabled: true\n' });
     const groups = ['grp_service', 'grp_routing_affinity', 'grp_codex_live_relay'].map((id) => CONFIG_GROUPS.find((item) => item.id === id)!);
     function Harness() {
       const draft = useConfigDraft();
@@ -1283,6 +1285,29 @@ describe('Config setting rows', () => {
       expect(relayCard.querySelector('.ice-servers-editor')?.classList.contains('has-rows')).toBe(false);
       fireEvent.click(within(relayCard).getByRole('button', { name: /Add server/i }));
       expect(relayCard.querySelector('.ice-servers-editor')?.classList.contains('has-rows')).toBe(true);
+    } finally {
+      client.clear();
+    }
+  });
+
+  it('folds what a switch turns on while it is off, except an edit that is still unsaved', async () => {
+    const client = createTestQueryClient();
+    client.setQueryData(['management-config'], { ...TEST_SCALARS_STUB, revision: 'fixture-r1', safe_yaml: 'server:\n  port: 8317\n' });
+    try {
+      const { container } = renderWithOmc(<ConfigServiceDraft groupIds={['grp_pprof']} />, { client, isStrict: true });
+      const enable = await screen.findByRole('switch', { name: 'Enable pprof' });
+      const shownRows = () => [...container.querySelectorAll('.setting-row')].map((row) => row.id);
+      expect(shownRows()).toEqual(['cfg-row-pprofEnable']);
+      fireEvent.click(enable);
+      expect(shownRows()).toEqual(['cfg-row-pprofEnable', 'cfg-row-pprofAddr']);
+      expect(container.querySelector('#desc-pprofEnable')?.textContent).toContain('localhost');
+      fireEvent.change(container.querySelector('#cfg-pprofAddr')!, { target: { value: '127.0.0.1:9999' } });
+      fireEvent.click(enable);
+      expect(shownRows()).toContain('cfg-row-pprofAddr');
+
+      // The undo that lets the fold close leaves the keyboard on the group, not on the page's body.
+      fireEvent.click(screen.getByTestId('cfg-revert-pprofAddr'));
+      expect(document.activeElement).toBe(container.querySelector('#cfg-group-grp_pprof'));
     } finally {
       client.clear();
     }
@@ -1345,7 +1370,7 @@ describe('Config setting rows', () => {
     client.setQueryData(['management-config'], {
       ...TEST_SCALARS_STUB,
       revision: 'fixture-r1',
-      safe_yaml: 'oauth:\n  providers:\n    google-ultra:\n      client-id: stored-id\n      client-secret: __OMCPA_UNCHANGED__\n',
+      safe_yaml: 'oauth:\n  providers:\n    google-ultra:\n      client-id: stored-id\n      client-secret: __OMCPA_UNCHANGED__\n    codex:\n      live-media-relay:\n        enabled: true\n',
     });
     let finishSave: (value: Awaited<ReturnType<typeof api.patchConfig>>) => void = () => undefined;
     const patchSpy = vi.spyOn(api, 'patchConfig').mockImplementation(() => new Promise((resolve) => { finishSave = resolve; }));
@@ -1755,6 +1780,7 @@ describe('Config setting rows', () => {
         'upstream:',
         '  meta:',
         '    connection-pool:',
+        '      enabled: true',
         `      max-idle-conns-per-host: ${initialCount}`,
         '',
       ].join('\n');
@@ -1815,7 +1841,7 @@ describe('Config setting rows', () => {
     });
 
     try {
-      renderWithOmc(<ConfigServiceDraft groupId="grp_proxy_retry" />, { client, isStrict: true });
+      renderWithOmc(<ConfigServiceDraft groupIds={['grp_proxy_retry']} />, { client, isStrict: true });
 
       const statusInput = (await screen.findByLabelText('Cooldown status code')) as HTMLInputElement;
       expect(statusInput.value).toBe('');

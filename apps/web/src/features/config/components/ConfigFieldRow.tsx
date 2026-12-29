@@ -16,7 +16,7 @@ import {
   isSameConfigValue,
   isStackedField,
 } from './configFields';
-import { focusFieldControl } from './fieldFocus';
+import { focusFieldControl, focusGroup } from './fieldFocus';
 import { formatConfigScalarIssue, type ConfigScalarIssue } from './goDuration';
 
 export interface ConfigFieldRowProps extends ConfigFieldDrafts {
@@ -37,6 +37,7 @@ export interface ConfigFieldRowProps extends ConfigFieldDrafts {
 function warningKey(field: ConfigFieldDefinition, value: unknown): MessageKey | undefined {
   if (field.id === 'kvStoreSyncMode' && value === 'periodic') return 'cfg.f_kv_store_sync_mode_periodic_warn';
   if (field.id === 'codexVideo' && value === true) return 'cfg.f_codex_video_warn';
+  if (field.id === 'pprofEnable' && value === true) return 'cfg.f_pprof_enable_warn';
   return undefined;
 }
 
@@ -95,12 +96,14 @@ export const ConfigFieldRow = React.memo(function ConfigFieldRow({
             label={t('common.action_on', { action: t('cfg.revert'), target: label })}
             tooltip={t('cfg.revert_to', { value: describeConfigValue(field, storedValue, t) })}
             disabled={isSaving}
-            onClick={() => {
+            onClick={(event) => {
+              const group = event.currentTarget.closest<HTMLElement>('.settings-section');
               // The restored value is drawn before the caret arrives: a number box takes up the text
               // it shows on focus and writes it back on leaving, which would redo the edit.
               flushSync(() => actions.revert(field));
-              // The button leaves with the edit it undoes; the caret goes to the setting it undid.
-              focusFieldControl(field.id);
+              // The button leaves with the edit it undoes; the caret goes to the setting it undid, or
+              // to its group where that setting rests or folded away.
+              if (!focusFieldControl(field.id) && group) focusGroup(group);
             }}
             data-testid={`cfg-revert-${field.id}`}
           />

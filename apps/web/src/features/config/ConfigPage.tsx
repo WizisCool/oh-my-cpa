@@ -1,4 +1,5 @@
 import React from 'react';
+import { cn } from '@/shared/lib/utils';
 import { MetaLine } from '../../shared/components/common/MetaLine';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/shared/components/ui/button';
@@ -36,7 +37,8 @@ import { resolveSourceWrap, type SourceWrap } from './components/sourceWrap';
 import { ActionMenu } from '../../shared/components/common/ActionMenu';
 import { ConfigChangesButton } from './components/ConfigChangesButton';
 import { ConfigGroupPanel } from './components/ConfigGroupPanel';
-import { focusFieldControl, focusGroup, isDrawn } from './components/fieldFocus';
+import { isDrawn, lightSettingRow } from '../../shared/utils/settingArrival';
+import { focusFieldControl, focusGroup } from './components/fieldFocus';
 import { configField, configGroupOf, fieldRowId, groupAnchorId, searchConfigFields } from './components/configFields';
 
 const YamlSourceEditor = React.lazy(() => import('./components/YamlSourceEditor'));
@@ -50,20 +52,28 @@ import {
   type ConfigSectionId,
 } from '../../shared/types/configSchema';
 import { LoadFailure, Notice, useToast } from '../../shared/components/feedback';
+import { LobeIcon } from '../../shared/components/LobeIcon';
 import { SearchInput } from '../../shared/components/common/SearchInput';
 import { SectionHeading } from '../../shared/components/common/SectionHeading';
 import { StatusLabel } from '../../shared/components/common/StatusLabel';
 import { CopyButton } from '../../shared/components/common/CopyButton';
 import { ToolButton } from '../../shared/components/common/ToolButton';
+import { useSectionEntrance, Workbench } from '../../shared/components/common/Workbench';
 import './components/config.css';
 import { AppModal } from '../../shared/components/common/AppModal';
 import { DepartureGuard } from '../../shared/components/common/DepartureGuard';
+
+/** A brand's mark in the rail takes the rail's own ink, like the glyphs beside it. */
+const RAIL_MARK = { size: 16, variant: 'mono', style: { color: 'currentColor' } } as const;
 
 const SECTION_ICONS: Readonly<Record<ConfigSectionId, React.ReactNode>> = {
   connectivity: <KeyOutlined />,
   network: <GlobalOutlined />,
   logging: <ProfileOutlined />,
   streaming: <NodeIndexOutlined />,
+  codex: <LobeIcon iconId="Codex" {...RAIL_MARK} />,
+  claude: <LobeIcon iconId="Claude" {...RAIL_MARK} />,
+  antigravity: <LobeIcon iconId="Antigravity" {...RAIL_MARK} />,
   providers: <ApiOutlined />,
   advanced: <ExperimentOutlined />,
   payload: <CodeOutlined />,
@@ -251,9 +261,7 @@ export const ConfigPage: React.FC = () => {
     });
     if (target && destination.fieldId) {
       focusFieldControl(destination.fieldId);
-      element.toggleAttribute('data-arrived', true);
-      const settle = () => element.removeAttribute('data-arrived');
-      element.addEventListener('animationend', settle, { once: true });
+      lightSettingRow(element);
     } else {
       focusGroup(element);
     }
@@ -291,6 +299,7 @@ export const ConfigPage: React.FC = () => {
   const changedSectionIds = React.useMemo(() => new Set(changes.map((change) => change.sectionId)), [changes]);
 
   const sectionGroups = React.useMemo(() => getGroupsForSection(activeSection), [activeSection]);
+  const entrance = useSectionEntrance(CONFIG_SECTIONS.indexOf(currentSectionDef));
   const outlineEntries = React.useMemo<ConfigOutlineEntry[]>(() => {
     const toEntry = (grp: ConfigGroupDefinition, fieldIds: string[]) => ({
       id: grp.id,
@@ -463,47 +472,33 @@ export const ConfigPage: React.FC = () => {
           onRetry={() => void configQuery.refetch()}
         />
       ) : viewMode === 'visual' ? (
-        /* Visual mode: sticky section nav beside the settings column, which on a
+        /* Visual mode: the section rail beside the settings column, which on a
            wide viewport carries the section's card nav as its own second track. */
-        <div className="config-workbench" inert={isReadingSource}>
-          {/* Left: sticky section navigation on the frame's leading rail */}
-          <aside className="config-section-nav scroll-fade-x" aria-label={t('cfg.nav_aria')}>
-            {CONFIG_SECTIONS.map((sec) => {
-              const isActive = !searchQuery && activeSection === sec.id;
-              return (
-                <button
-                  key={sec.id}
-                  type="button"
-                  className={`config-nav-btn${isActive ? ' is-active' : ''}`}
-                  aria-current={isActive ? 'page' : undefined}
-                  onClick={() => {
-                    if (searchQuery || activeSection !== sec.id) {
-                      scrollConfigToTop();
-                    }
-                    setSearchQuery('');
-                    setActiveSection(sec.id);
-                  }}
-                >
-                  <span className="config-nav-btn-left">
-                    {SECTION_ICONS[sec.id]}
-                    <span className="config-nav-btn-label glyph-label is-clipped" data-tip={t(sec.labelKey)} data-tip-overflow="">
-                      {t(sec.labelKey)}
-                    </span>
-                  </span>
-                  {changedSectionIds.has(sec.id) && (
-                    <span className="config-change-dot" role="img" aria-label={t('cfg.source_dirty')} />
-                  )}
-                </button>
-              );
-            })}
-          </aside>
-
+        <Workbench
+          className="config-workbench"
+          label={t('cfg.nav_aria')}
+          isInert={isReadingSource}
+          sections={CONFIG_SECTIONS.map((section) => ({
+            id: section.id,
+            label: t(section.labelKey),
+            icon: SECTION_ICONS[section.id],
+            mark: changedSectionIds.has(section.id)
+              ? <span className="config-change-dot" role="img" aria-label={t('cfg.source_dirty')} />
+              : undefined,
+          }))}
+          currentId={searchQuery ? undefined : activeSection}
+          onSelect={(id) => {
+            if (searchQuery || activeSection !== id) scrollConfigToTop();
+            setSearchQuery('');
+            setActiveSection(id);
+          }}
+        >
           {/* The settings column, centred between the rails once the frame outgrows its measure */}
-          <main ref={mainRef} className="config-main">
+          <main ref={mainRef} className="workbench-main config-main">
             <SectionHeading
               level="section"
               as="h2"
-              className={`config-section-header${isPhone && !searchQuery ? ' config-section-header-phone' : ''}`}
+              className={cn('workbench-heading', !searchQuery && 'is-rail-named')}
               title={searchQuery
                 ? t('cfg.search_results', { n: totalSearchMatches, q: searchQuery })
                 : t(currentSectionDef.labelKey)}
@@ -526,18 +521,19 @@ export const ConfigPage: React.FC = () => {
               </div>
             ) : (
               /* Standard Section Group Panels. */
-              <div key={activeSection}>
+              <div key={activeSection} className="workbench-section" data-enter={entrance}>
                 {sectionGroups.map((group) => (
-                  <ConfigGroupPanel key={group.id} group={group} draft={draft} onManageApiKeys={manageApiKeys} />
+                  <ConfigGroupPanel key={group.id} group={group} isOnlyGroup={sectionGroups.length === 1} draft={draft} onManageApiKeys={manageApiKeys} />
                 ))}
               </div>
             )}
 
             {/* Beside the cards: the section's cards, the navigation's second level, in the
-                column's own grid and level with the section rail and the heading. */}
-            <ConfigOutline entries={outlineEntries} />
+                column's own grid and level with the section rail and the heading. One card needs
+                no way to it. */}
+            {outlineEntries.length > 1 && <ConfigOutline entries={outlineEntries} />}
           </main>
-        </div>
+        </Workbench>
       ) : (
         /* ── Source Mode: YAML Editor ───────────────────────────────────── */
         <div

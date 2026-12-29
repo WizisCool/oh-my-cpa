@@ -24,7 +24,6 @@ import {
   renderTypedCategoryContent,
 } from './payloadRuleSections';
 import { usePayloadRulesDraft } from './usePayloadRulesDraft';
-import { Tag } from '../../../shared/components/common/Tag';
 import { Notice } from '../../../shared/components/feedback';
 import './config.css';
 import { AppModal } from '../../../shared/components/common/AppModal';
@@ -95,97 +94,26 @@ export const PayloadRulesEditor: React.FC<PayloadRulesEditorProps> = ({
     t,
   } = draft;
 
+  const category = (key: string, name: string, description: string, count: number, children: React.ReactNode) => ({
+    key,
+    label: (
+      <span className="payload-category">
+        <span className="payload-category-text">
+          <span className="setting-title">{name}</span>
+          <span className="setting-note">{description}</span>
+        </span>
+        {count > 0 && <span className="payload-category-count">{count}</span>}
+      </span>
+    ),
+    children,
+  });
   const items = [
-    {
-      key: 'default',
-      label: (
-        <div className="payload-panel-header">
-          <div className="payload-panel-title-wrap">
-            <span className="payload-panel-title">{t('cfg.payload_cat_default')}</span>
-            <span className="payload-panel-desc">{t('cfg.payload_cat_default_desc')}</span>
-          </div>
-          {defaultRules.length > 0 && (
-            <Tag>{defaultRules.length}</Tag>
-          )}
-        </div>
-      ),
-      children: renderTypedCategoryContent(draft, 'default'),
-    },
-    {
-      key: 'default-raw',
-      label: (
-        <div className="payload-panel-header">
-          <div className="payload-panel-title-wrap">
-            <span className="payload-panel-title">{t('cfg.payload_cat_default_raw')}</span>
-            <span className="payload-panel-desc">{t('cfg.payload_cat_default_raw_desc')}</span>
-          </div>
-          {defaultRawRules.length > 0 && (
-            <Tag>{defaultRawRules.length}</Tag>
-          )}
-        </div>
-      ),
-      children: renderRawCategoryContent(draft, 'default-raw'),
-    },
-    {
-      key: 'override',
-      label: (
-        <div className="payload-panel-header">
-          <div className="payload-panel-title-wrap">
-            <span className="payload-panel-title">{t('cfg.payload_cat_override')}</span>
-            <span className="payload-panel-desc">{t('cfg.payload_cat_override_desc')}</span>
-          </div>
-          {overrideRules.length > 0 && (
-            <Tag>{overrideRules.length}</Tag>
-          )}
-        </div>
-      ),
-      children: renderTypedCategoryContent(draft, 'override'),
-    },
-    {
-      key: 'override-raw',
-      label: (
-        <div className="payload-panel-header">
-          <div className="payload-panel-title-wrap">
-            <span className="payload-panel-title">{t('cfg.payload_cat_override_raw')}</span>
-            <span className="payload-panel-desc">{t('cfg.payload_cat_override_raw_desc')}</span>
-          </div>
-          {overrideRawRules.length > 0 && (
-            <Tag>{overrideRawRules.length}</Tag>
-          )}
-        </div>
-      ),
-      children: renderRawCategoryContent(draft, 'override-raw'),
-    },
-    {
-      key: 'replace',
-      label: (
-        <div className="payload-panel-header">
-          <div className="payload-panel-title-wrap">
-            <span className="payload-panel-title">{t('cfg.payload_cat_replace')}</span>
-            <span className="payload-panel-desc">{t('cfg.payload_cat_replace_desc')}</span>
-          </div>
-          {replaceRules.length > 0 && (
-            <Tag>{replaceRules.length}</Tag>
-          )}
-        </div>
-      ),
-      children: renderReplaceCategoryContent(draft),
-    },
-    {
-      key: 'filter',
-      label: (
-        <div className="payload-panel-header">
-          <div className="payload-panel-title-wrap">
-            <span className="payload-panel-title">{t('cfg.payload_cat_filter')}</span>
-            <span className="payload-panel-desc">{t('cfg.payload_cat_filter_desc')}</span>
-          </div>
-          {filterRules.length > 0 && (
-            <Tag>{filterRules.length}</Tag>
-          )}
-        </div>
-      ),
-      children: renderFilterCategoryContent(draft),
-    },
+    category('default', t('cfg.payload_cat_default'), t('cfg.payload_cat_default_desc'), defaultRules.length, renderTypedCategoryContent(draft, 'default')),
+    category('default-raw', t('cfg.payload_cat_default_raw'), t('cfg.payload_cat_default_raw_desc'), defaultRawRules.length, renderRawCategoryContent(draft, 'default-raw')),
+    category('override', t('cfg.payload_cat_override'), t('cfg.payload_cat_override_desc'), overrideRules.length, renderTypedCategoryContent(draft, 'override')),
+    category('override-raw', t('cfg.payload_cat_override_raw'), t('cfg.payload_cat_override_raw_desc'), overrideRawRules.length, renderRawCategoryContent(draft, 'override-raw')),
+    category('replace', t('cfg.payload_cat_replace'), t('cfg.payload_cat_replace_desc'), replaceRules.length, renderReplaceCategoryContent(draft)),
+    category('filter', t('cfg.payload_cat_filter'), t('cfg.payload_cat_filter_desc'), filterRules.length, renderFilterCategoryContent(draft)),
   ];
 
   // ── Advanced Model Modal ───────────────────────────────────────────────────
@@ -279,7 +207,7 @@ export const PayloadRulesEditor: React.FC<PayloadRulesEditorProps> = ({
   return (
     <div className="payload-rules-container">
       <Collapse
-        variant="cards"
+        variant="ghost"
         activeKey={activePanels}
         onChange={(keys) => setActivePanels(Array.isArray(keys) ? keys : [keys])}
         items={items}

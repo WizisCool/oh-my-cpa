@@ -12,94 +12,9 @@
   width: 280px;
   min-width: 160px;
 }
-/* The workbench spans the page frame under the toolbar, so the section rail stands under the title
-   and, once the frame is wide enough for a third track, the card outline stands under the save
-   action. The settings column between them grows to `--config-column`, the form measure, and then
-   centres in its track: past that measure a row's label and its control drift too far apart to
-   read as one setting. The track sizes are declared on `.config-page` (index.css) so the route's
-   loading frame draws the same tracks. */
-.config-workbench {
-  display: grid;
-  grid-template-columns: var(--config-rail) minmax(0, 1fr);
-  align-items: start;
-  gap: var(--config-gap);
-}
-.config-section-nav {
-  grid-column: 1;
-  position: sticky;
-  top: calc(var(--config-toolbar-height) + 16px);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 2px 0;
-}
-@media (width > 900px) {
-  .config-section-nav.scroll-fade-x { mask: none; animation: none; }
-}
-.config-nav-btn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  height: var(--config-nav-row);
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--fg-2);
-  font: inherit;
-  font-size: var(--text-body);
-  text-align: start;
-  cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
-}
-/* The section nav is a rail like the console's own: resting labels take `--fg-2` with fixed 16px
-   muted glyphs, hover and the current section are washes of the ink, and the current one takes
-   full foreground ink at weight 500. */
-.config-nav-btn:hover {
-  color: var(--fg);
-  background: color-mix(in srgb, var(--fg) 5%, transparent);
-}
-.config-nav-btn.is-active {
-  color: var(--fg);
-  font-weight: 500;
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
-}
-.config-nav-btn-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.config-nav-btn-left > .omc-icon {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  font-size: var(--text-title);
-  color: var(--muted);
-  transition: color var(--motion-fast) var(--ease-standard);
-}
-.config-nav-btn:is(:hover, .is-active) .config-nav-btn-left > .omc-icon {
-  color: var(--fg);
-}
-.config-nav-btn-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.config-main {
-  grid-column: 2;
-  display: block;
-  max-width: var(--config-column);
-  min-width: 0;
-}
-.config-section-header {
-  margin-bottom: 20px;
-}
+/* The workbench (`.workbench` in index.css) spans the page frame under the toolbar, so the section
+   rail stands under the title and, once the frame is wide enough for a third track, the card outline
+   stands under the save action. */
 /* A card the nav jumps to lands this far below the scroller's top, clear of the sticky toolbar. A
    card its row points at takes the stronger ring a focused field's enclosure does. */
 .config-main .settings-section { scroll-margin-top: calc(var(--config-toolbar-height) + 16px); }
@@ -118,7 +33,7 @@
   grid-column: 2;
   grid-row: 1 / span 2;
   position: sticky;
-  top: calc(var(--config-toolbar-height) + 16px);
+  top: calc(var(--config-toolbar-height) + 8px);
   max-height: calc(100dvh - var(--config-toolbar-height) - 136px);
   overflow-y: auto;
   padding: 2px 0;
@@ -213,8 +128,9 @@
 }
 /* The outline joins as a third track once both rails fit beside a settings column of the form
    measure (216 + 32 + 920 + 32 + 216). */
-@container config-page (min-width: 1416px) {
+@container workbench (min-width: 1416px) {
   .config-main {
+    grid-column: 2 / -1;
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--config-rail);
     column-gap: var(--config-gap);
@@ -231,7 +147,7 @@
     display: block;
   }
 }
-@container config-page (max-width: 900px) {
+@container workbench (max-width: 900px) {
   .config-toolbar-inner {
     flex-direction: column;
     align-items: stretch;
@@ -250,36 +166,6 @@
   }
 }
 @media (max-width: 900px) {
-  .config-workbench {
-    grid-template-columns: 1fr;
-    gap: 20px;
-  }
-  .config-section-nav,
-  .config-main {
-    grid-column: 1;
-  }
-  .config-section-nav {
-    position: static;
-    flex-direction: row;
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
-    padding-bottom: 8px;
-    border-bottom: var(--hairline) solid var(--border-soft);
-  }
-  .config-nav-btn {
-    width: auto;
-    height: 34px;
-    white-space: nowrap;
-  }
-  .config-nav-btn-left,
-  .config-nav-btn-label {
-    flex: none;
-  }
-  .config-nav-btn-label {
-    overflow: visible;
-    text-overflow: clip;
-  }
   .config-toolbar-actions {
     width: 100%;
   }
@@ -457,92 +343,61 @@
   width: 100%;
 }
 .payload-collapse {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  gap: 0;
   overflow: visible;
 }
 .payload-collapse > [data-slot="accordion-item"] {
-  background: var(--surface);
-  border: 0;
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-edge);
+  position: relative;
   overflow: visible;
 }
+/* A category is a row of the settings grammar whose control is the fold itself. */
 .payload-collapse > [data-slot="accordion-item"] [data-slot="accordion-trigger"] {
-  padding: 14px 18px;
-  border-radius: inherit;
+  min-height: 52px;
+  padding: 10px 20px;
+  border-radius: var(--radius-xl);
 }
-.payload-collapse > [data-slot="accordion-item"][data-open] [data-slot="accordion-trigger"] {
-  border-end-start-radius: 0;
-  border-end-end-radius: 0;
-}
-.payload-collapse > [data-slot="accordion-item"] > [data-slot="accordion-panel"] {
-  background: var(--bg);
-  border-top: 1px solid var(--border-soft);
-  border-end-start-radius: inherit;
-  border-end-end-radius: inherit;
-}
+.payload-collapse > [data-slot="accordion-item"] [data-slot="accordion-trigger"]:hover { background: none; }
 .payload-collapse > [data-slot="accordion-item"] > [data-slot="accordion-panel"] > div {
-  padding: 16px;
+  padding: 4px 20px 20px;
 }
-.payload-panel-header {
+.payload-category {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  width: 100%;
-  padding-inline-end: 12px;
   gap: 12px;
+  font-weight: 400;
+  white-space: normal;
 }
-.payload-panel-title-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.payload-panel-title {
-  font-size: var(--text-body);
-  font-weight: 600;
-  color: var(--fg);
-}
-.payload-panel-desc {
-  font-size: var(--text-caption);
+.payload-category-text { min-width: 0; }
+.payload-category .setting-note { color: var(--muted); }
+.payload-category-count {
+  flex: none;
   color: var(--muted);
-  line-height: var(--leading-normal);
+  font-variant-numeric: tabular-nums;
 }
 .payload-empty-box {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 14px;
-  padding: 32px 20px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-xl);
-  background: var(--surface);
-  text-align: center;
+  justify-content: space-between;
+  gap: 16px;
 }
 .payload-rules-stack {
   display: flex;
   flex-direction: column;
-  gap: 14px;
 }
 .payload-rule-card {
-  border: 0;
-  box-shadow: var(--shadow-edge);
-  border-radius: var(--radius-xl);
-  background: var(--surface);
-  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  padding-block: 16px;
 }
+.payload-rule-card:first-child { padding-top: 0; }
+.payload-rule-card + .payload-rule-card { border-top: var(--hairline) solid var(--border-soft); }
 .payload-rule-card-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--border-soft);
 }
 .payload-rule-card-actions {
   display: inline-flex;
@@ -556,7 +411,7 @@
 }
 .payload-rule-card-title {
   font-size: var(--text-body);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--fg);
 }
 .payload-sub-section {
@@ -599,8 +454,8 @@
 }
 .payload-sub-title {
   font-size: var(--text-caption);
-  font-weight: 600;
-  color: var(--meta);
+  font-weight: 500;
+  color: var(--muted);
 }
 .payload-models-list,
 .payload-params-list {
@@ -1279,11 +1134,6 @@
 }
 @media (max-width: 640px) {
   .config-phone-status { font-size: var(--text-caption); color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
-  .config-workbench { gap: 12px; }
-  .config-section-nav { padding-block: 6px; }
-  .config-nav-btn { height: 32px; padding: 0 8px; }
-  .config-nav-btn-left { gap: 6px; }
-  .config-section-header-phone { display: none; }
   .config-source-container { gap: 8px; }
   .config-source-toolbar { padding: 4px 6px; border-radius: var(--radius-xl); flex-wrap: nowrap; gap: 4px; }
   .config-source-actions { flex: 1; gap: 4px; }
@@ -1299,9 +1149,7 @@
 @media (max-width: 640px) and (pointer: coarse) {
   /* Keep the touch targets separate when translated actions wrap to a second row. */
   .config-source-actions { row-gap: 12px; }
-  .config-nav-btn,
   .config-source-actions > [data-slot="button"] { position: relative; }
-  .config-nav-btn::before,
   .config-source-actions > [data-slot="button"]::before {
     content: '';
     position: absolute;

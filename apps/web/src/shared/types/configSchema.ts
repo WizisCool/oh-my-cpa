@@ -9,6 +9,9 @@ export type ConfigSectionId =
   | 'network'
   | 'logging'
   | 'streaming'
+  | 'codex'
+  | 'claude'
+  | 'antigravity'
   | 'providers'
   | 'advanced'
   | 'payload';
@@ -168,6 +171,9 @@ export const CONFIG_SECTIONS: { id: ConfigSectionId; labelKey: MessageKey }[] = 
   { id: 'network', labelKey: 'cfg.sec_network' },
   { id: 'logging', labelKey: 'cfg.sec_logging' },
   { id: 'streaming', labelKey: 'cfg.sec_streaming' },
+  { id: 'codex', labelKey: 'cfg.sec_codex' },
+  { id: 'claude', labelKey: 'cfg.sec_claude' },
+  { id: 'antigravity', labelKey: 'cfg.sec_antigravity' },
   { id: 'providers', labelKey: 'cfg.sec_providers' },
   { id: 'advanced', labelKey: 'cfg.sec_advanced' },
   { id: 'payload', labelKey: 'cfg.sec_payload' },
@@ -177,6 +183,7 @@ export interface ConfigGroupDefinition {
   id: string;
   sectionId: ConfigSectionId;
   labelKey: MessageKey;
+  /** What the caption and its rows cannot say, shown on demand beside the caption. */
   descKey?: MessageKey;
   /**
    * `rows` draws every setting as one row. `switched` is a group whose first field turns the rest
@@ -188,35 +195,25 @@ export interface ConfigGroupDefinition {
 }
 
 export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
-  // ── 1. Connectivity & auth ──────────────────────────────────────────
+  // ── Connectivity & auth ───────────────────────────────────────────────
   {
     id: 'grp_service',
     sectionId: 'connectivity',
     labelKey: 'cfg.grp_service',
-    descKey: 'cfg.grp_service_desc',
     variant: 'rows',
-    fieldIds: [
-      'host',
-      'port',
-      'serverId',
-      'authDir',
-      'kvStoreDisabled',
-      'kvStorePath',
-      'thoughtSignatureTTL',
-      'kvStoreSyncMode',
-      'kvStoreSyncInterval',
-      'kvStoreTtlRefreshThreshold',
-      'trustedProxies',
-      'maxRequestBodyBytes',
-      'shutdownTimeout',
-      'githubToken',
-    ],
+    fieldIds: ['host', 'port', 'serverId', 'authDir', 'trustedProxies', 'maxRequestBodyBytes', 'shutdownTimeout', 'githubToken'],
+  },
+  {
+    id: 'grp_kv_store',
+    sectionId: 'connectivity',
+    labelKey: 'cfg.grp_kv_store',
+    variant: 'rows',
+    fieldIds: ['kvStoreDisabled', 'kvStorePath', 'thoughtSignatureTTL', 'kvStoreSyncMode', 'kvStoreSyncInterval', 'kvStoreTtlRefreshThreshold'],
   },
   {
     id: 'grp_apikeys',
     sectionId: 'connectivity',
     labelKey: 'cfg.grp_apikeys',
-    descKey: 'cfg.grp_apikeys_desc',
     variant: 'managed-elsewhere',
     fieldIds: ['apiKeys'],
   },
@@ -224,7 +221,6 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     id: 'grp_tls',
     sectionId: 'connectivity',
     labelKey: 'cfg.grp_tls',
-    descKey: 'cfg.grp_tls_desc',
     variant: 'switched',
     fieldIds: ['tlsEnable', 'tlsCert', 'tlsKey'],
   },
@@ -232,30 +228,36 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     id: 'grp_remote',
     sectionId: 'connectivity',
     labelKey: 'cfg.grp_remote',
-    descKey: 'cfg.grp_remote_desc',
     variant: 'rows',
     fieldIds: ['rmAllowRemote', 'rmSecretKey', 'rmDisableControlPanel', 'rmDisableAutoUpdatePanel', 'rmPanelRepo', 'rmBaseUrl'],
   },
 
-  // ── 2. Network ────────────────────────────────────────────────
+  // ── Network ───────────────────────────────────────────────────────────
   {
     id: 'grp_proxy_retry',
     sectionId: 'network',
     labelKey: 'cfg.grp_proxy_retry',
-    descKey: 'cfg.grp_proxy_retry_desc',
     variant: 'rows',
-    fieldIds: ['proxyUrl', 'tlsHandshakeTimeoutSeconds', 'requestRetry', 'maxRetryCredentials', 'maxRetryInterval', 'transientErrorCooldownSeconds', 'cooldownStatusCode', 'authAutoRefreshWorkers'],
+    fieldIds: [
+      'proxyUrl',
+      'tlsHandshakeTimeoutSeconds',
+      'requestRetry',
+      'maxRetryCredentials',
+      'maxRetryInterval',
+      'transientErrorCooldownSeconds',
+      'cooldownStatusCode',
+      'authAutoRefreshWorkers',
+    ],
   },
   {
     id: 'grp_routing_affinity',
     sectionId: 'network',
     labelKey: 'cfg.grp_routing_affinity',
-    descKey: 'cfg.grp_routing_affinity_desc',
     variant: 'rows',
     fieldIds: [
       'routingStrategy',
-      'routingSessionAffinityTTL',
       'routingSessionAffinity',
+      'routingSessionAffinityTTL',
       'routingSessionAffinitySubagents',
       'routingSessionAffinityRebindOn',
       'routingSessionAffinityRebindOnModels',
@@ -266,24 +268,32 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     sectionId: 'network',
     labelKey: 'cfg.grp_response_compression',
     descKey: 'cfg.grp_response_compression_desc',
-    variant: 'rows',
+    variant: 'switched',
     fieldIds: ['responseCompressionEnabled', 'responseCompressionMinBytes'],
   },
   {
     id: 'grp_network_flags',
     sectionId: 'network',
     labelKey: 'cfg.grp_network_flags',
-    descKey: 'cfg.grp_network_flags_desc',
     variant: 'rows',
-    fieldIds: ['disableImageGeneration', 'gptImage2BaseModel', 'videoResultAuthCacheTTL', 'codexVideo', 'forceModelPrefix', 'passthroughHeaders', 'disableCooling', 'saveCooldownStatus', 'wsAuth'],
+    fieldIds: [
+      'disableImageGeneration',
+      'gptImage2BaseModel',
+      'videoResultAuthCacheTTL',
+      'codexVideo',
+      'forceModelPrefix',
+      'passthroughHeaders',
+      'disableCooling',
+      'saveCooldownStatus',
+      'wsAuth',
+    ],
   },
 
-  // ── 3. Logging & diagnostics ──────────────────────────────────────────────
+  // ── Logging & diagnostics ─────────────────────────────────────────────
   {
     id: 'grp_logging_mode',
     sectionId: 'logging',
     labelKey: 'cfg.grp_logging_mode',
-    descKey: 'cfg.grp_logging_mode_desc',
     variant: 'rows',
     fieldIds: ['debug', 'commercialMode', 'requestLog', 'loggingToFile', 'usageStatisticsEnabled'],
   },
@@ -291,47 +301,24 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     id: 'grp_logging_storage',
     sectionId: 'logging',
     labelKey: 'cfg.grp_logging_storage',
-    descKey: 'cfg.grp_logging_storage_desc',
     variant: 'rows',
     fieldIds: ['logsMaxTotalSizeMb', 'errorLogsMaxFiles', 'redisUsageQueueRetentionSeconds'],
   },
 
-  // ── 4. Streaming ──────────────────────────────────────────────
+  // ── Streaming ─────────────────────────────────────────────────────────
   {
     id: 'grp_streaming_transport',
     sectionId: 'streaming',
     labelKey: 'cfg.grp_streaming_transport',
-    descKey: 'cfg.grp_streaming_transport_desc',
     variant: 'rows',
     fieldIds: ['streamingKeepaliveSeconds', 'streamingBootstrapRetries', 'streamingNonstreamKeepalive', 'streamingSendKeepaliveBeforeFt'],
   },
 
-  // ── 5. Shared provider behaviour ──────────────────────────────────────────
-  {
-    id: 'grp_model_catalogs',
-    sectionId: 'providers',
-    labelKey: 'cfg.grp_model_catalogs',
-    descKey: 'cfg.grp_model_catalogs_desc',
-    variant: 'rows',
-    fieldIds: ['modelsCatalog', 'modelsCodexCatalog', 'modelsDevinCatalog'],
-  },
-  {
-    id: 'grp_google_ultra',
-    sectionId: 'providers',
-    labelKey: 'cfg.grp_google_ultra',
-    descKey: 'cfg.grp_google_ultra_desc',
-    variant: 'rows',
-    fieldIds: [
-      'googleUltraClientId',
-      'googleUltraClientVersion',
-      'googleUltraClientSecret',
-    ],
-  },
+  // ── Codex ─────────────────────────────────────────────────────────────
   {
     id: 'grp_codex_behavior',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.grp_codex_behavior',
-    descKey: 'cfg.grp_codex_behavior_desc',
     variant: 'rows',
     fieldIds: [
       'codexResponseSteering',
@@ -343,9 +330,6 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
       'codexOptimizeMultiAgentV2',
       'codexEnableApplyPatch',
       'codexExtraUserAgents',
-      'codexWebSearchCacheEnabled',
-      'codexWebSearchCacheTtl',
-      'codexWebSearchCacheLimit',
       'codexOrphanDelegationCompatibility',
       'codexModelLevelCooling',
       'codexStreamBootstrapBuffering',
@@ -353,26 +337,41 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
     ],
   },
   {
+    id: 'grp_codex_web_search',
+    sectionId: 'codex',
+    labelKey: 'cfg.grp_codex_web_search',
+    variant: 'switched',
+    fieldIds: ['codexWebSearchCacheEnabled', 'codexWebSearchCacheTtl', 'codexWebSearchCacheLimit'],
+  },
+  {
     id: 'grp_codex_live_relay',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.grp_codex_live_relay',
     descKey: 'cfg.grp_codex_live_relay_desc',
-    variant: 'rows',
-    fieldIds: ['codexLiveEnabled', 'codexLiveMaxSessions', 'codexLiveDisablePrivateRemoteIps', 'codexLivePublicIp', 'codexLiveUdpPortMin', 'codexLiveUdpPortMax', 'codexLiveIceServers'],
+    variant: 'switched',
+    fieldIds: [
+      'codexLiveEnabled',
+      'codexLiveMaxSessions',
+      'codexLiveDisablePrivateRemoteIps',
+      'codexLivePublicIp',
+      'codexLiveUdpPortMin',
+      'codexLiveUdpPortMax',
+      'codexLiveIceServers',
+    ],
   },
   {
     id: 'grp_codex_headers',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.grp_codex_headers',
-    descKey: 'cfg.grp_codex_headers_desc',
     variant: 'rows',
     fieldIds: ['codexHeaderUserAgent', 'codexHeaderBetaFeatures', 'codexSigninWithChatgptIdentifier'],
   },
+
+  // ── Claude ────────────────────────────────────────────────────────────
   {
     id: 'grp_claude_behavior',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.grp_claude_behavior',
-    descKey: 'cfg.grp_claude_behavior_desc',
     variant: 'rows',
     fieldIds: [
       'claudeOAuthIncludeCreateAPIKey',
@@ -393,9 +392,8 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
   },
   {
     id: 'grp_claude_headers',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.grp_claude_headers',
-    descKey: 'cfg.grp_claude_headers_desc',
     variant: 'rows',
     fieldIds: [
       'claudeHeaderUserAgent',
@@ -414,19 +412,12 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
       'claudeHeaderClientRequestId',
     ],
   },
-  {
-    id: 'grp_signature_cache',
-    sectionId: 'providers',
-    labelKey: 'cfg.grp_signature_cache',
-    descKey: 'cfg.grp_signature_cache_desc',
-    variant: 'rows',
-    fieldIds: ['antigravitySignatureCacheEnabled', 'antigravitySignatureBypassStrict'],
-  },
+
+  // ── Antigravity ───────────────────────────────────────────────────────
   {
     id: 'grp_antigravity_behavior',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.grp_antigravity_behavior',
-    descKey: 'cfg.grp_antigravity_behavior_desc',
     variant: 'rows',
     fieldIds: [
       'antigravityCredits',
@@ -439,69 +430,100 @@ export const CONFIG_GROUPS: ConfigGroupDefinition[] = [
       'antigravityStrictHubEnvelope',
       'antigravityTosPauseWindow',
       'antigravitySkipRefreshOnTOSViolation',
+    ],
+  },
+  {
+    id: 'grp_signature_cache',
+    sectionId: 'antigravity',
+    labelKey: 'cfg.grp_signature_cache',
+    descKey: 'cfg.grp_signature_cache_desc',
+    variant: 'rows',
+    fieldIds: ['antigravitySignatureCacheEnabled', 'antigravitySignatureBypassStrict'],
+  },
+  {
+    id: 'grp_antigravity_pool',
+    sectionId: 'antigravity',
+    labelKey: 'cfg.grp_antigravity_pool',
+    variant: 'switched',
+    fieldIds: [
       'antigravityPoolEnabled',
       'antigravityPoolIdleConnTimeout',
       'antigravityPoolMaxIdleConnsPerHost',
       'antigravityPoolReuseWithinTurn',
       'antigravityPoolShareWithProbes',
-      'antigravitySensitiveWords',
-      'antigravitySensitiveWordsReplace',
-      'antigravitySensitivePatternsReplace',
     ],
+  },
+  {
+    id: 'grp_antigravity_words',
+    sectionId: 'antigravity',
+    labelKey: 'cfg.grp_antigravity_words',
+    variant: 'rows',
+    fieldIds: ['antigravitySensitiveWords', 'antigravitySensitiveWordsReplace', 'antigravitySensitivePatternsReplace'],
+  },
+
+  // ── Other providers ───────────────────────────────────────────────────
+  {
+    id: 'grp_google_ultra',
+    sectionId: 'providers',
+    labelKey: 'cfg.grp_google_ultra',
+    variant: 'rows',
+    fieldIds: ['googleUltraClientId', 'googleUltraClientVersion', 'googleUltraClientSecret'],
   },
   {
     id: 'grp_meta_behavior',
     sectionId: 'providers',
     labelKey: 'cfg.grp_meta_behavior',
     descKey: 'cfg.grp_meta_behavior_desc',
-    variant: 'rows',
-    fieldIds: [
-      'metaPoolEnabled',
-      'metaPoolIdleConnTimeout',
-      'metaPoolMaxIdleConnsPerHost',
-    ],
+    variant: 'switched',
+    fieldIds: ['metaPoolEnabled', 'metaPoolIdleConnTimeout', 'metaPoolMaxIdleConnsPerHost'],
   },
   {
     id: 'grp_other_providers',
     sectionId: 'providers',
     labelKey: 'cfg.grp_other_providers',
-    descKey: 'cfg.grp_other_providers_desc',
     variant: 'rows',
-    fieldIds: [
-      'xaiInjectXSearch',
-      'devinModelLevelCooling',
-      'devinSensitiveWords',
-      'devinSensitiveWordsReplace',
-      'devinSensitivePatternsReplace',
-    ],
+    fieldIds: ['xaiInjectXSearch', 'devinModelLevelCooling', 'devinSensitiveWords', 'devinSensitiveWordsReplace', 'devinSensitivePatternsReplace'],
   },
 
-  // ── 6. Advanced & experimental ────────────────────────────────────────────
+  // ── Advanced ───────────────────────────────────────────
+  {
+    id: 'grp_model_catalogs',
+    sectionId: 'advanced',
+    labelKey: 'cfg.grp_model_catalogs',
+    descKey: 'cfg.grp_model_catalogs_desc',
+    variant: 'rows',
+    fieldIds: ['modelsCatalog', 'modelsCodexCatalog', 'modelsDevinCatalog'],
+  },
   {
     id: 'grp_discovery',
     sectionId: 'advanced',
     labelKey: 'cfg.grp_discovery',
     descKey: 'cfg.grp_discovery_desc',
-    variant: 'rows',
+    variant: 'switched',
     fieldIds: ['discoveryEnabled', 'discoveryServiceName', 'discoveryAuthRequired'],
   },
   {
     id: 'grp_pprof',
     sectionId: 'advanced',
     labelKey: 'cfg.grp_pprof',
-    descKey: 'cfg.grp_pprof_desc',
-    variant: 'rows',
+    variant: 'switched',
     fieldIds: ['pprofEnable', 'pprofAddr'],
   },
 
-  // ── 7. Payload rules ────────────────────────────────────────────
+  // ── Payload rules ─────────────────────────────────────────────────────
   {
     id: 'grp_payload_rules',
     sectionId: 'payload',
     labelKey: 'cfg.grp_payload_rules',
-    descKey: 'cfg.grp_payload_rules_desc',
     variant: 'payload-builder',
-    fieldIds: ['payloadDefaultRules', 'payloadDefaultRawRules', 'payloadOverrideRules', 'payloadOverrideRawRules', 'payloadReplaceRules', 'payloadFilterRules'],
+    fieldIds: [
+      'payloadDefaultRules',
+      'payloadDefaultRawRules',
+      'payloadOverrideRules',
+      'payloadOverrideRawRules',
+      'payloadReplaceRules',
+      'payloadFilterRules',
+    ],
   },
 ];
 
@@ -516,7 +538,6 @@ export function getGroupsForSection(sectionId: ConfigSectionId): ConfigGroupDefi
       id: `${sectionId}_other`,
       sectionId,
       labelKey: 'cfg.grp_other',
-      descKey: 'cfg.grp_other_desc',
       variant: 'rows',
       fieldIds: remainingFields.map((f) => f.id),
     });
@@ -525,7 +546,7 @@ export function getGroupsForSection(sectionId: ConfigSectionId): ConfigGroupDefi
 }
 
 export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
-  // ── 1. Connectivity & auth ──────────────────────────────────────────
+  // ── Connectivity & auth ──────────────────────────────────────────
   {
     id: 'host',
     sectionId: 'connectivity',
@@ -773,7 +794,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     keywords: ['management', 'tui', 'base-url'],
   },
 
-  // ── 2. Network ────────────────────────────────────────────────
+  // ── Network ────────────────────────────────────────────────
   {
     id: 'proxyUrl',
     sectionId: 'network',
@@ -1051,7 +1072,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     keywords: ['cooldown', 'persist', 'cds'],
   },
 
-  // ── 3. Logging & diagnostics ──────────────────────────────────────────────
+  // ── Logging & diagnostics ──────────────────────────────────────────────
   {
     id: 'debug',
     sectionId: 'logging',
@@ -1140,7 +1161,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     keywords: ['usage', 'stats', 'token'],
   },
 
-  // ── 4. Streaming ──────────────────────────────────────────
+  // ── Streaming ──────────────────────────────────────────
   {
     id: 'streamingKeepaliveSeconds',
     sectionId: 'streaming',
@@ -1187,12 +1208,12 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     keywords: ['stream', 'keepalive', 'heartbeat', 'first token', 'sse'],
   },
 
-  // ── 5. OAuth provider behaviour ──────────────────────────────────────────
+  // ── Providers ──────────────────────────────────────────
   // CPA v8 accepts http(s) URLs or absolute local paths under the canonical
   // top-level `models` root; these fields have no pre-relocation spelling.
   {
     id: 'modelsCatalog',
-    sectionId: 'providers',
+    sectionId: 'advanced',
     labelKey: 'cfg.f_models_catalog',
     descKey: 'cfg.f_models_catalog_desc',
     yamlPath: ['models', 'catalog'],
@@ -1202,7 +1223,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'modelsCodexCatalog',
-    sectionId: 'providers',
+    sectionId: 'advanced',
     labelKey: 'cfg.f_models_codex_catalog',
     yamlPath: ['models', 'codex-catalog'],
     type: 'string',
@@ -1211,7 +1232,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'modelsDevinCatalog',
-    sectionId: 'providers',
+    sectionId: 'advanced',
     labelKey: 'cfg.f_models_devin_catalog',
     yamlPath: ['models', 'devin-catalog'],
     type: 'string',
@@ -1220,7 +1241,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityCredits',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_antigravity_credits',
     descKey: 'cfg.f_antigravity_credits_desc',
     yamlPath: ['oauth', 'providers', 'antigravity', 'antigravity-credits'],
@@ -1230,7 +1251,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravitySignatureCacheEnabled',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_sig_cache',
     descKey: 'cfg.f_sig_cache_desc',
     // CPA treats an absent value as on.
@@ -1241,7 +1262,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravitySignatureBypassStrict',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_sig_strict',
     yamlPath: ['oauth', 'providers', 'antigravity', 'signature-bypass-strict'],
     type: 'switch',
@@ -1250,7 +1271,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeHeaderUserAgent',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_ua',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'user-agent'],
     legacyYamlPath: ['oauth', 'providers', 'claude', 'header-defaults', 'user-agent'],
@@ -1259,7 +1280,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeHeaderMinNativeVersion',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_min_native_version',
     descKey: 'cfg.f_claude_min_native_version_desc',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'min-native-version'],
@@ -1270,7 +1291,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeHeaderPackageVersion',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_pkg',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'package-version'],
     legacyYamlPath: ['oauth', 'providers', 'claude', 'header-defaults', 'package-version'],
@@ -1279,7 +1300,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeHeaderRuntimeVersion',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_runtime',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'runtime-version'],
     legacyYamlPath: ['oauth', 'providers', 'claude', 'header-defaults', 'runtime-version'],
@@ -1288,7 +1309,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeHeaderOs',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_os',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'os'],
     legacyYamlPath: ['oauth', 'providers', 'claude', 'header-defaults', 'os'],
@@ -1297,7 +1318,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeHeaderArch',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_arch',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'arch'],
     legacyYamlPath: ['oauth', 'providers', 'claude', 'header-defaults', 'arch'],
@@ -1306,7 +1327,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeHeaderTimeout',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_timeout',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'timeout'],
     legacyYamlPath: ['oauth', 'providers', 'claude', 'header-defaults', 'timeout'],
@@ -1315,7 +1336,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeHeaderStabilizeDeviceProfile',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_stabilize',
     descKey: 'cfg.f_claude_stabilize_desc',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'stabilize-device-profile'],
@@ -1326,7 +1347,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexHeaderUserAgent',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_ua',
     yamlPath: ['oauth', 'providers', 'codex', 'header-defaults', 'user-agent'],
     type: 'string',
@@ -1334,7 +1355,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexHeaderBetaFeatures',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_beta',
     yamlPath: ['oauth', 'providers', 'codex', 'header-defaults', 'beta-features'],
     type: 'string',
@@ -1342,7 +1363,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexSigninWithChatgptIdentifier',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_siwc_identifier',
     yamlPath: ['oauth', 'providers', 'codex', 'signin-with-chatgpt-identifier'],
     type: 'string',
@@ -1351,7 +1372,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexResponseSteering',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_response_steering',
     descKey: 'cfg.f_codex_response_steering_desc',
     yamlPath: ['upstream', 'codex', 'response-steering'],
@@ -1362,7 +1383,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexUpstreamRequestCompression',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_upstream_request_compression',
     yamlPath: ['upstream', 'codex', 'upstream-request-compression'],
     type: 'switch',
@@ -1371,7 +1392,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexUpstreamRequestCompressionMinBytes',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_upstream_request_compression_min_bytes',
     yamlPath: ['upstream', 'codex', 'upstream-request-compression-min-bytes'],
     type: 'number',
@@ -1382,7 +1403,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexWebsocketCompression',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_websocket_compression',
     yamlPath: ['upstream', 'codex', 'websocket-compression'],
     type: 'switch',
@@ -1391,7 +1412,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexIdentityConfuse',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_identity_confuse',
     descKey: 'cfg.f_codex_identity_confuse_desc',
     yamlPath: ['oauth', 'providers', 'codex', 'identity-confuse'],
@@ -1401,7 +1422,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexDisableCloaking',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_disable_cloaking',
     yamlPath: ['upstream', 'codex', 'disable-codex-cloaking'],
     legacyYamlPath: ['oauth', 'providers', 'codex', 'disable-codex-cloaking'],
@@ -1411,7 +1432,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexOptimizeMultiAgentV2',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_multi_agent_v2',
     descKey: 'cfg.f_codex_multi_agent_v2_desc',
     yamlPath: ['client', 'codex', 'optimize-multi-agent-v2'],
@@ -1422,7 +1443,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexEnableApplyPatch',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_apply_patch',
     descKey: 'cfg.f_codex_apply_patch_desc',
     yamlPath: ['client', 'codex', 'enable-apply-patch'],
@@ -1432,7 +1453,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexExtraUserAgents',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_extra_user_agents',
     descKey: 'cfg.f_codex_extra_user_agents_desc',
     yamlPath: ['client', 'codex', 'extra-user-agents'],
@@ -1447,7 +1468,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   // for whole seconds as well as durations.
   {
     id: 'codexWebSearchCacheEnabled',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_web_search_cache',
     yamlPath: ['client', 'codex', 'web-search-result-cache', 'enabled'],
     type: 'switch',
@@ -1456,7 +1477,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexWebSearchCacheTtl',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_web_search_cache_ttl',
     yamlPath: ['client', 'codex', 'web-search-result-cache', 'ttl'],
     type: 'string',
@@ -1465,7 +1486,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexWebSearchCacheLimit',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_web_search_cache_limit',
     yamlPath: ['client', 'codex', 'web-search-result-cache', 'limit'],
     type: 'number',
@@ -1476,7 +1497,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexOrphanDelegationCompatibility',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_orphan_delegation',
     descKey: 'cfg.f_codex_orphan_delegation_desc',
     yamlPath: ['upstream', 'codex', 'orphan-delegation-compatibility'],
@@ -1487,7 +1508,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexModelLevelCooling',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_model_cooling',
     descKey: 'cfg.f_codex_model_cooling_desc',
     yamlPath: ['upstream', 'codex', 'model-level-cooling'],
@@ -1498,7 +1519,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexStreamBootstrapBuffering',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_bootstrap_buffering',
     descKey: 'cfg.f_codex_bootstrap_buffering_desc',
     yamlPath: ['upstream', 'codex', 'stream-bootstrap-buffering'],
@@ -1509,7 +1530,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexStreamBootstrapTimeout',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_bootstrap_timeout',
     yamlPath: ['upstream', 'codex', 'stream-bootstrap-timeout'],
     legacyYamlPath: ['oauth', 'providers', 'codex', 'stream-bootstrap-timeout'],
@@ -1521,7 +1542,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   // keep/replace/clear states so a save never needs a secret readback.
   {
     id: 'codexLiveIceServers',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_live_ice_servers',
     yamlPath: ['oauth', 'providers', 'codex', 'live-media-relay', 'ice-servers'],
     type: 'ice_servers',
@@ -1532,7 +1553,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   // with matching URL arrays; the ICE editor above keeps that contract explicit.
   {
     id: 'codexLiveEnabled',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_live_enabled',
     yamlPath: ['oauth', 'providers', 'codex', 'live-media-relay', 'enabled'],
     type: 'switch',
@@ -1541,7 +1562,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexLiveMaxSessions',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_live_max_sessions',
     yamlPath: ['oauth', 'providers', 'codex', 'live-media-relay', 'max-sessions'],
     type: 'number',
@@ -1551,7 +1572,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexLiveDisablePrivateRemoteIps',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_live_private_ips',
     descKey: 'cfg.f_codex_live_private_ips_desc',
     yamlPath: ['oauth', 'providers', 'codex', 'live-media-relay', 'disable-private-remote-ips'],
@@ -1561,7 +1582,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexLivePublicIp',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_live_public_ip',
     descKey: 'cfg.f_codex_live_public_ip_desc',
     yamlPath: ['oauth', 'providers', 'codex', 'live-media-relay', 'public-ip'],
@@ -1571,7 +1592,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexLiveUdpPortMin',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_live_udp_min',
     yamlPath: ['oauth', 'providers', 'codex', 'live-media-relay', 'udp-port-min'],
     type: 'number',
@@ -1582,7 +1603,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'codexLiveUdpPortMax',
-    sectionId: 'providers',
+    sectionId: 'codex',
     labelKey: 'cfg.f_codex_live_udp_max',
     yamlPath: ['oauth', 'providers', 'codex', 'live-media-relay', 'udp-port-max'],
     type: 'number',
@@ -1593,7 +1614,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeOAuthIncludeCreateAPIKey',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_oauth_create_api_key',
     descKey: 'cfg.f_claude_oauth_create_api_key_desc',
     // CPA treats an absent value as true to match native Claude Code.
@@ -1606,7 +1627,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeToolSearch',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_tool_search',
     yamlPath: ['upstream', 'claude', 'tool-search'],
     type: 'switch',
@@ -1615,7 +1636,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeServerSideFallback',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_server_side_fallback',
     descKey: 'cfg.f_claude_server_side_fallback_desc',
     yamlPath: ['upstream', 'claude', 'server-side-fallback'],
@@ -1625,7 +1646,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeUpstreamRequestCompression',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_upstream_request_compression',
     descKey: 'cfg.f_claude_upstream_request_compression_desc',
     yamlPath: ['upstream', 'claude', 'upstream-request-compression'],
@@ -1635,7 +1656,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeSessionDatePinDays',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_session_date_pin',
     descKey: 'cfg.f_claude_session_date_pin_desc',
     yamlPath: ['upstream', 'claude', 'session-date-pin-days'],
@@ -1651,7 +1672,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeModelLevelCooling',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_model_cooling',
     descKey: 'cfg.f_claude_model_cooling_desc',
     yamlPath: ['upstream', 'claude', 'model-level-cooling'],
@@ -1662,7 +1683,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeDisableCloakMode',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_disable_cloak',
     yamlPath: ['upstream', 'claude', 'disable-claude-cloak-mode'],
     legacyYamlPath: ['oauth', 'providers', 'claude', 'disable-claude-cloak-mode'],
@@ -1672,7 +1693,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeCloakEntrypoint',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_cloak_entrypoint',
     descKey: 'cfg.f_claude_cloak_entrypoint_desc',
     yamlPath: ['upstream', 'claude', 'cloak', 'entrypoint'],
@@ -1686,7 +1707,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeCloakCacheTTL',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_cloak_cache_ttl',
     yamlPath: ['upstream', 'claude', 'cloak', 'cache-ttl'],
     type: 'select',
@@ -1702,7 +1723,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeCloakSystemPromptPrefix',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_cloak_system_prompt_prefix',
     descKey: 'cfg.f_claude_cloak_system_prompt_prefix_desc',
     yamlPath: ['upstream', 'claude', 'cloak', 'system-prompt-prefix'],
@@ -1711,7 +1732,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeCloakSystemPromptPrefixFile',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_cloak_system_prompt_prefix_file',
     descKey: 'cfg.f_claude_cloak_system_prompt_prefix_file_desc',
     yamlPath: ['upstream', 'claude', 'cloak', 'system-prompt-prefix-file'],
@@ -1721,7 +1742,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeCloakCallerSystemAsReminder',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_cloak_caller_system_as_reminder',
     descKey: 'cfg.f_claude_cloak_caller_system_as_reminder_desc',
     yamlPath: ['upstream', 'claude', 'cloak', 'caller-system-as-reminder'],
@@ -1731,7 +1752,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeDisableCloakingModelList',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_cloaking_model_list',
     yamlPath: ['upstream', 'claude', 'disable-cloaking-model-list'],
     legacyYamlPath: ['oauth', 'providers', 'claude', 'claude-code', 'disable-cloaking-model-list'],
@@ -1741,7 +1762,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeShowCodexCommentary',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_show_codex_commentary',
     descKey: 'cfg.f_claude_show_codex_commentary_desc',
     yamlPath: ['client', 'claude', 'show-codex-commentary'],
@@ -1751,7 +1772,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeHeaderTimezone',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_timezone',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'timezone'],
     legacyYamlPath: ['oauth', 'providers', 'claude', 'header-defaults', 'timezone'],
@@ -1761,7 +1782,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeHeaderNativeEntrypoints',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_native_entrypoints',
     descKey: 'cfg.f_claude_native_entrypoints_desc',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'native-entrypoints'],
@@ -1774,7 +1795,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   // canonical path, so they declare no historical spelling.
   {
     id: 'claudeHeaderAnthropicBetaStrip',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_beta_strip',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'anthropic-beta-strip'],
     type: 'string_list',
@@ -1783,7 +1804,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeHeaderAnthropicBetaAppend',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_beta_append',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'anthropic-beta-append'],
     type: 'string_list',
@@ -1792,7 +1813,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeHeaderInjectDiagnostics',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_inject_diagnostics',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'inject-diagnostics'],
     type: 'switch',
@@ -1801,7 +1822,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'claudeHeaderClientRequestId',
-    sectionId: 'providers',
+    sectionId: 'claude',
     labelKey: 'cfg.f_claude_client_request_id',
     yamlPath: ['upstream', 'claude', 'header-defaults', 'client-request-id'],
     type: 'select',
@@ -1815,7 +1836,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityAICodeEndpointMode',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_aicode_endpoint_mode',
     descKey: 'cfg.f_ag_aicode_endpoint_mode_desc',
     yamlPath: ['oauth', 'providers', 'antigravity', 'aicode-endpoint-mode'],
@@ -1829,7 +1850,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityRefreshMode',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_refresh_mode',
     descKey: 'cfg.f_ag_refresh_mode_desc',
     yamlPath: ['oauth', 'providers', 'antigravity', 'refresh-mode'],
@@ -1840,7 +1861,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityRefreshLead',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_refresh_lead',
     yamlPath: ['oauth', 'providers', 'antigravity', 'refresh-lead'],
     type: 'string',
@@ -1850,7 +1871,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityGzipRequestMinBytes',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_gzip_request_min_bytes',
     descKey: 'cfg.f_ag_gzip_request_min_bytes_desc',
     yamlPath: ['oauth', 'providers', 'antigravity', 'gzip-request-min-bytes'],
@@ -1863,7 +1884,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityPreserveStreamUsageMetadata',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_preserve_stream_usage_metadata',
     descKey: 'cfg.f_ag_preserve_stream_usage_metadata_desc',
     yamlPath: ['oauth', 'providers', 'antigravity', 'preserve-stream-usage-metadata'],
@@ -1873,7 +1894,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityUserAgentPlatform',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_user_agent_platform',
     yamlPath: ['oauth', 'providers', 'antigravity', 'user-agent-platform'],
     type: 'select',
@@ -1887,7 +1908,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityStrictHubEnvelope',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_strict_hub_envelope',
     descKey: 'cfg.f_ag_strict_hub_envelope_desc',
     yamlPath: ['oauth', 'providers', 'antigravity', 'strict-hub-envelope'],
@@ -1897,7 +1918,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityTosPauseWindow',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_tos_pause_window',
     descKey: 'cfg.f_ag_tos_pause_window_desc',
     yamlPath: ['oauth', 'providers', 'antigravity', 'tos-pause-window'],
@@ -1907,7 +1928,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravitySkipRefreshOnTOSViolation',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_skip_refresh_on_tos',
     descKey: 'cfg.f_ag_skip_refresh_on_tos_desc',
     yamlPath: ['oauth', 'providers', 'antigravity', 'skip-refresh-on-tos-violation'],
@@ -1917,7 +1938,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityPoolEnabled',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_pool_enabled',
     yamlPath: ['oauth', 'providers', 'antigravity', 'connection-pool', 'enabled'],
     type: 'switch',
@@ -1926,7 +1947,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityPoolIdleConnTimeout',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_pool_idle_timeout',
     yamlPath: ['oauth', 'providers', 'antigravity', 'connection-pool', 'idle-conn-timeout'],
     type: 'string',
@@ -1935,7 +1956,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityPoolMaxIdleConnsPerHost',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_pool_max_idle',
     yamlPath: ['oauth', 'providers', 'antigravity', 'connection-pool', 'max-idle-conns-per-host'],
     type: 'number',
@@ -1945,7 +1966,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityPoolReuseWithinTurn',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_pool_reuse_within_turn',
     yamlPath: ['oauth', 'providers', 'antigravity', 'connection-pool', 'reuse-within-turn'],
     type: 'switch',
@@ -1954,7 +1975,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravityPoolShareWithProbes',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_pool_share_with_probes',
     descKey: 'cfg.f_ag_pool_share_with_probes_desc',
     yamlPath: ['oauth', 'providers', 'antigravity', 'connection-pool', 'share-with-probes'],
@@ -1964,7 +1985,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravitySensitiveWords',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_sensitive_words',
     descKey: 'cfg.f_ag_sensitive_words_desc',
     yamlPath: ['oauth', 'providers', 'antigravity', 'sensitive-words'],
@@ -1974,7 +1995,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravitySensitiveWordsReplace',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_sensitive_words_replace',
     descKey: 'cfg.f_ag_sensitive_words_replace_desc',
     yamlPath: ['oauth', 'providers', 'antigravity', 'sensitive-words-replace'],
@@ -1985,7 +2006,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
   },
   {
     id: 'antigravitySensitivePatternsReplace',
-    sectionId: 'providers',
+    sectionId: 'antigravity',
     labelKey: 'cfg.f_ag_sensitive_patterns_replace',
     descKey: 'cfg.f_ag_sensitive_patterns_replace_desc',
     yamlPath: ['oauth', 'providers', 'antigravity', 'sensitive-patterns-replace'],
@@ -2105,7 +2126,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     keywords: ['devin', 'sensitive', 'patterns', 'regex', 're2', 'replace', 'sensitive-patterns-replace'],
   },
 
-  // ── 6. Advanced & experimental ────────────────────────────────────────────
+  // ── Advanced ────────────────────────────────────────────
   {
     id: 'discoveryEnabled',
     sectionId: 'advanced',
@@ -2153,7 +2174,7 @@ export const ALL_CONFIG_FIELDS: ConfigFieldDefinition[] = [
     keywords: ['pprof', 'address', 'listen'],
   },
 
-  // ── 7. Payload rules ────────────────────────────────────────────
+  // ── Payload rules ────────────────────────────────────────────
   {
     id: 'payloadDefaultRules',
     sectionId: 'payload',

@@ -1,13 +1,5 @@
+import { focusSettingControl, isDrawn } from '../../../shared/utils/settingArrival';
 import { fieldControlId, fieldRowId } from './configFields';
-
-const FOCUSABLE = 'input, textarea, select, button, [tabindex]';
-
-/** Whether an element is drawn; a folded group keeps its rows mounted but hidden. */
-export function isDrawn(element: Element): boolean {
-  // A fold hides its rows by `visibility` and leaves them their boxes, so where the browser cannot be
-  // asked it is that inherited value that tells, not whether there is a box.
-  return element.checkVisibility?.({ visibilityProperty: true }) ?? getComputedStyle(element).visibility !== 'hidden';
-}
 
 /** Moves focus to a group a jump landed on, so the keyboard goes on from there and not from where it was. */
 export function focusGroup(group: HTMLElement): void {
@@ -23,8 +15,6 @@ export function focusGroup(group: HTMLElement): void {
 export function focusFieldControl(fieldId: string): boolean {
   const row = document.getElementById(fieldRowId(fieldId));
   if (row && !isDrawn(row)) return false;
-  const candidates = [document.getElementById(fieldControlId(fieldId)), ...document.querySelectorAll<HTMLElement>(`#${CSS.escape(fieldRowId(fieldId))} .setting-control :is(${FOCUSABLE})`)];
-  const control = candidates.find((entry) => entry && !entry.matches(':disabled, [aria-hidden="true"], [tabindex="-1"]'));
-  control?.focus({ preventScroll: true });
-  return Boolean(control);
+  const control = document.getElementById(fieldControlId(fieldId));
+  return row ? focusSettingControl(row, control) : Boolean(control && focusSettingControl(control, control));
 }

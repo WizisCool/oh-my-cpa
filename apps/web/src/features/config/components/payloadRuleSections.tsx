@@ -529,7 +529,6 @@ export function renderTypedCategoryContent(draft: PayloadRulesDraft, category: '
           <span className="text-muted-foreground">{t('cfg.payload_no_rules')}</span>
           <Button
             size="sm"
-            variant="primary"
             icon={<PlusOutlined />}
             onClick={() => addTypedRule(category)}
           >
@@ -596,7 +595,6 @@ export function renderRawCategoryContent(draft: PayloadRulesDraft, category: 'de
           <span className="text-muted-foreground">{t('cfg.payload_no_rules')}</span>
           <Button
             size="sm"
-            variant="primary"
             icon={<PlusOutlined />}
             onClick={() => addRawRule(category)}
           >
@@ -661,7 +659,6 @@ export function renderFilterCategoryContent(draft: PayloadRulesDraft) {
           <span className="text-muted-foreground">{t('cfg.payload_no_rules')}</span>
           <Button
             size="sm"
-            variant="primary"
             icon={<PlusOutlined />}
             onClick={addFilterRule}
           >
@@ -1982,7 +1979,6 @@ export function renderReplaceCategoryContent(draft: PayloadRulesDraft) {
           <span className="text-muted-foreground">{t('cfg.payload_no_rules')}</span>
           <Button
             size="sm"
-            variant="primary"
             icon={<PlusOutlined />}
             onClick={addReplaceRule}
             data-testid="payload-replace-add-rule"

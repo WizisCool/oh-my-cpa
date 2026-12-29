@@ -1,15 +1,16 @@
 import { Segmented } from '../../../shared/components/ui/segmented';
 import { SettingRow } from '../../../shared/components/common/SettingRow';
-import { useIsNarrowViewport } from '../../../shared/hooks/useIsNarrowViewport';
 import { useI18n } from '../../../shared/i18n';
+import { omcSettingRowId } from '../../../shared/types/omcSettings';
 
 export function DirectionSetting() {
   const { direction, setDirection, t } = useI18n();
-  const isNarrow = useIsNarrowViewport();
   return (
     <SettingRow
+      id={omcSettingRowId('direction')}
       label={t('omc.direction')}
       hint={t('omc.direction_desc')}
+      controlWidth="fit"
       control={(
         <Segmented
           value={direction}
@@ -19,8 +20,6 @@ export function DirectionSetting() {
           ]}
           onChange={setDirection}
           aria-label={t('omc.direction')}
-          vertical={isNarrow}
-          block={isNarrow}
         />
       )}
     />

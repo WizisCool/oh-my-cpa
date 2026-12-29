@@ -34,13 +34,15 @@ import { SearchSelect } from '../../../shared/components/common/SearchSelect';
 import { SettingRow } from '../../../shared/components/common/SettingRow';
 import { useToast } from '../../../shared/components/feedback';
 import { CloudDownloadOutlined, DeleteOutlined, ExternalLinkOutlined, UploadOutlined } from '../../../shared/components/icons';
-import styles from './FontSettings.module.css';
 import { AppModal } from '../../../shared/components/common/AppModal';
+import { omcSettingRowId } from '../../../shared/types/omcSettings';
+import { DialogSettingRow } from './DialogSettingRow';
+import styles from './FontRows.module.css';
 
-const ROLE_LABEL_KEYS: Record<FontRole, { label: MessageKey; description: MessageKey }> = {
-  ui: { label: 'omc.font_ui', description: 'omc.font_ui_desc' },
-  mono: { label: 'omc.font_mono', description: 'omc.font_mono_desc' },
-};
+const ROLE_ROWS = {
+  ui: { id: 'font-ui', label: 'omc.font_ui', description: 'omc.font_ui_desc' },
+  mono: { id: 'font-mono', label: 'omc.font_mono', description: 'omc.font_mono_desc' },
+} as const satisfies Record<FontRole, { id: string; label: MessageKey; description: MessageKey }>;
 
 const ERROR_KEYS: Record<string, MessageKey> = {
   font_invalid_file: 'omc.font_error_invalid',
@@ -60,25 +62,18 @@ function useFontErrorText() {
   }, [t]);
 }
 
+type DeviceFonts = ReturnType<typeof useLocalFonts>;
+
 /**
- * FontSettings is the typeface half of the appearance group: the two role pickers, the fonts
- * on this device, and the entry to the font library behind them.
+ * The console's typefaces: one picker per role, and the library behind them.
  *
- * It follows the shape WordPress's Font Library settled on - one library of installed
- * families, filled by uploading files or by installing from Google Fonts, from which each
- * typographic role is chosen - because it keeps "which fonts this deployment has" apart
- * from "which font this role uses". Installing does not switch anything, and switching
- * never downloads anything: every family in a picker is already stored here or on the
- * device, so a choice repaints the console on the frame it is made.
- *
- * The library is managed in a dialog rather than inline. Choosing a role is the frequent
- * act and belongs on the page; maintaining the library is occasional, and a list of
- * families with their own actions would make a settings page of one-line rows grow a
- * panel no other setting has.
+ * The library is one collection of installed families, filled by upload or from Google Fonts, from which
+ * each role is chosen, so "which fonts this deployment has" stays apart from "which font this role uses".
+ * Installing switches nothing and switching downloads nothing: every family in a picker is already stored
+ * here or on the device, so a choice repaints the console on the frame it is made.
  */
-export const FontSettings: React.FC = () => {
+export const FontRows: React.FC = () => {
   const t = useT();
-  const toast = useToast();
   const library = useFontLibrary();
   const local = useLocalFonts();
   const fonts = React.useMemo(() => library.data ?? [], [library.data]);
@@ -95,32 +90,21 @@ export const FontSettings: React.FC = () => {
       {FONT_ROLES.map((role) => (
         <SettingRow
           key={role}
-          label={t(ROLE_LABEL_KEYS[role].label)}
-          hint={t(ROLE_LABEL_KEYS[role].description)}
+          id={omcSettingRowId(ROLE_ROWS[role].id)}
+          label={t(ROLE_ROWS[role].label)}
+          hint={t(ROLE_ROWS[role].description)}
+          controlWidth="medium"
           control={<FontPicker role={role} fonts={fonts} localFonts={local.fonts} />}
         />
       ))}
-      {local.isListable && (
-        <SettingRow
-          label={t('omc.font_local')}
-          description={t(local.isComplete ? 'omc.font_local_all' : 'omc.font_local_common', { n: local.fonts.length })}
-          control={!local.isComplete && (
-            <Button
-              loading={local.isListing}
-              onClick={() => { void local.listAll().then((isListed) => { if (!isListed) toast.error(t('omc.font_local_denied')); }); }}
-            >
-              {t('omc.font_local_list_all')}
-            </Button>
-          )}
-        />
-      )}
-      <SettingRow
+      <DialogSettingRow
+        id="font-library"
         label={t('omc.font_library')}
         hint={t('omc.font_library_desc')}
-        description={fonts.length ? t('omc.font_library_count', { n: fonts.length }) : undefined}
-        control={<Button onClick={() => setIsLibraryOpen(true)}>{t('omc.font_library_manage')}</Button>}
+        value={fonts.length > 0 ? t('omc.font_library_count', { n: fonts.length }) : undefined}
+        onEdit={() => setIsLibraryOpen(true)}
       />
-      <FontLibraryDialog open={isLibraryOpen} fonts={fonts} isLoading={library.isPending} onClose={() => setIsLibraryOpen(false)} />
+      <FontLibraryDialog open={isLibraryOpen} fonts={fonts} local={local} isLoading={library.isPending} onClose={() => setIsLibraryOpen(false)} />
     </>
   );
 };
@@ -175,8 +159,7 @@ const FontPicker: React.FC<{ role: FontRole; fonts: readonly InstalledFont[]; lo
 
   return (
     <SearchSelect<string, FontOption>
-      className={styles.picker}
-      label={t(ROLE_LABEL_KEYS[role].label)}
+      label={t(ROLE_ROWS[role].label)}
       value={value[role]}
       disabled={!loaded}
       onChange={choose}
@@ -191,8 +174,8 @@ const FontPicker: React.FC<{ role: FontRole; fonts: readonly InstalledFont[]; lo
 const GOOGLE_FONTS_SITE = 'https://fonts.google.com/';
 
 /**
- * FontLibraryDialog is the library: installing from Google Fonts, uploading, and the
- * installed families.
+ * FontLibraryDialog is every family there is to choose from: installing from Google Fonts,
+ * uploading, the installed families, and what the console has found on this device.
  *
  * The Google install is a field inside the dialog rather than a dialog of its own, so the
  * library never stacks a second modal over the first. The server does the download so
@@ -200,7 +183,13 @@ const GOOGLE_FONTS_SITE = 'https://fonts.google.com/';
  * live by the browser while browsing; Google's catalogue is linked for previews, and an
  * installed family previews itself in the list the moment it lands.
  */
-const FontLibraryDialog: React.FC<{ open: boolean; fonts: readonly InstalledFont[]; isLoading: boolean; onClose: () => void }> = ({ open, fonts, isLoading, onClose }) => {
+const FontLibraryDialog: React.FC<{
+  open: boolean;
+  fonts: readonly InstalledFont[];
+  local: DeviceFonts;
+  isLoading: boolean;
+  onClose: () => void;
+}> = ({ open, fonts, local, isLoading, onClose }) => {
   const t = useT();
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -316,6 +305,24 @@ const FontLibraryDialog: React.FC<{ open: boolean; fonts: readonly InstalledFont
             ? <FontLibraryList fonts={fonts} />
             : !isLoading && <EmptyState size="compact" title={t('omc.font_library_empty')} description={t('omc.font_library_desc')} />}
         </section>
+
+        {local.isListable && (
+          <section className={styles.section} aria-label={t('omc.font_local')}>
+            <div className={styles['section-head']}>
+              <span className={styles['field-label']}>{t('omc.font_local')}</span>
+              {!local.isComplete && (
+                <Button
+                  size="sm"
+                  loading={local.isListing}
+                  onClick={() => { void local.listAll().then((isListed) => { if (!isListed) toast.error(t('omc.font_local_denied')); }); }}
+                >
+                  {t('omc.font_local_list_all')}
+                </Button>
+              )}
+            </div>
+            <p className={styles.note}>{t(local.isComplete ? 'omc.font_local_all' : 'omc.font_local_common', { n: local.fonts.length })}</p>
+          </section>
+        )}
       </div>
     </AppModal>
   );
@@ -350,7 +357,7 @@ const FontLibraryList: React.FC<{ fonts: readonly InstalledFont[] }> = ({ fonts 
     <ul className={styles.library} aria-label={t('omc.font_installed')}>
       {fonts.map((font) => {
         const stack = fontStackFor(libraryRef(font.id), 'ui', fonts);
-        const usedBy = FONT_ROLES.filter((role) => roles[role] === libraryRef(font.id)).map((role) => t(ROLE_LABEL_KEYS[role].label));
+        const usedBy = FONT_ROLES.filter((role) => roles[role] === libraryRef(font.id)).map((role) => t(ROLE_ROWS[role].label));
         return (
           <li key={font.id} className={styles.row}>
             <div className={styles.identity}>

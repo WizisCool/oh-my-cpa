@@ -18,6 +18,7 @@ import {
   MoonOutlined,
   ReloadOutlined,
   SearchOutlined,
+  SettingOutlined,
   SunOutlined,
 } from '../../shared/components/icons';
 import { CredentialMark, ProviderMark } from '../../shared/components/LobeIcon';
@@ -30,6 +31,7 @@ import type { ThemeModePreference } from '../../shared/theme/themePreference';
 import { ALL_CONFIG_FIELDS, CONFIG_SECTIONS } from '../../shared/types/configSchema';
 import { formatCredentialAccount } from '../../shared/types/credentialIdentity';
 import { buildModelSquareEntries } from '../../shared/types/modelSquare';
+import { OMC_SETTINGS_SECTIONS, omcSettingPath } from '../../shared/types/omcSettings';
 import { providerDisplayName } from '../../shared/types/providerMetadata';
 import { navEntryLabel, type NavGroup } from '../../shared/types/sidebarNav';
 import { suppressChunkReload } from '../../shared/utils/chunkRecovery';
@@ -72,6 +74,7 @@ export interface SidebarSearchResultsProps extends CommandSources {
 const KIND_LABELS: Readonly<Record<CommandKind, MessageKey>> = {
   page: 'command.pages',
   setting: 'nav.config',
+  preference: 'nav.omc_settings',
   credential: 'nav.auth_files',
   connection: 'nav.api_connections',
   model: 'command.models',
@@ -130,6 +133,19 @@ function useCommands({ isActive, navGroups, isGatewayReady, onNavigate, onRefres
       isInPlace: entry.key === `${pathname}${search}`,
       run: () => onNavigate(entry.key),
     })));
+    for (const section of OMC_SETTINGS_SECTIONS) {
+      for (const setting of section.settings) {
+        commands.push({
+          id: `preference:${setting.id}`,
+          kind: 'preference',
+          label: t(setting.labelKey),
+          detail: t(section.labelKey),
+          icon: <SettingOutlined />,
+          keywords: `${setting.id.replace(/-/g, ' ')} ${english ? english(setting.labelKey) : ''}`,
+          run: () => onNavigate(omcSettingPath(setting.id)),
+        });
+      }
+    }
     if (isGatewayReady) {
       const sections = new Map(CONFIG_SECTIONS.map((section) => [section.id, t(section.labelKey)]));
       for (const field of ALL_CONFIG_FIELDS) {
@@ -358,8 +374,8 @@ export function SidebarSearchResults({
 }
 
 /**
- * Finds anything in the console by name and goes there: a page, one CPA setting, a credential, a
- * connection, a model, or something that can be done from anywhere. It adds no destination of its own - each
+ * Finds anything in the console by name and goes there: a page, one setting of CPA's or the console's
+ * own, a credential, a connection, a model, or something that can be done from anywhere. It adds no destination of its own - each
  * result is an address the console already has - so it is a shorter way to what is known, not one
  * more place to learn.
  */

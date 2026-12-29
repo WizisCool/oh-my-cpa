@@ -48,8 +48,8 @@ export function groupAnchorId(groupId: string): string {
  */
 export type ConfigControlWidth = 'fit' | 'short' | 'medium' | 'long';
 
-/** A setting whose example is a Go duration holds one, whether or not the console validates it. */
-const GO_DURATION_EXAMPLE = /^(?:\d+(?:\.\d+)?(?:ms|s|m|h))+$/;
+/** A setting whose example is a Go duration, `0` being one, holds a duration, whether or not the console validates it. */
+const GO_DURATION_EXAMPLE = /^(?:0|(?:\d+(?:\.\d+)?(?:ms|s|m|h))+)$/;
 
 export function configControlWidth(field: ConfigFieldDefinition): ConfigControlWidth {
   switch (field.type) {

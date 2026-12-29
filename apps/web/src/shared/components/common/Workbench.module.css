@@ -1,0 +1,106 @@
+/* The section rail is a rail like the console's own: resting labels take `--fg-2` with fixed 16px
+   muted glyphs, and the current section takes full foreground ink at weight 500 over a wash of it.
+   The wash is the group's selection thumb, so it glides from one section to the next. */
+.rail {
+  grid-column: 1;
+  position: sticky;
+  top: calc(var(--config-toolbar-height, 0px) + 8px);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 0;
+}
+@media (width > 900px) {
+  .rail:global(.scroll-fade-x) { mask: none; animation: none; }
+}
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: var(--config-nav-row);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--text-body);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.entry:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+.entry[aria-current] {
+  color: var(--fg);
+  font-weight: 500;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+.rail[data-thumb] .entry[aria-current] {
+  background: transparent;
+}
+.entry:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+.glyph {
+  display: inline-flex;
+  flex: none;
+  color: var(--muted);
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+.glyph > :global(.omc-icon) {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  font-size: var(--text-title);
+}
+.entry:is(:hover, [aria-current]) .glyph {
+  color: var(--fg);
+}
+.label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .rail {
+    position: relative;
+    top: auto;
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    /* Compensating bleed gutter so the 4px outset focus ring is not clipped by the scroll container. */
+    margin-inline: -4px;
+    padding: 4px 4px 8px;
+    border-bottom: var(--hairline) solid var(--border-soft);
+  }
+  .entry {
+    width: auto;
+    height: 34px;
+    white-space: nowrap;
+  }
+  .label {
+    flex: none;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
+@media (max-width: 640px) {
+  .rail { padding-block: 6px; }
+  .entry { gap: 6px; height: 32px; padding: 0 8px; }
+}
+@media (max-width: 640px) and (pointer: coarse) {
+  .entry { position: relative; }
+  .entry::before {
+    content: '';
+    position: absolute;
+    inset: -6px 0;
+  }
+}

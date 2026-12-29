@@ -873,7 +873,7 @@ test('data values in the mono role stay regular at reading sizes and medium abov
  * Edges are shadows. A neutral 1px stroke that encloses content is the edge shadow's job, so the
  * only ones left are glyphs: a ring drawn as a circle, a colour sample's outline, a table's grid.
  */
-const STROKED_GLYPHS = new Set(['.theme-swatch', '.country-flag', '.markdown-body th, .markdown-body td']);
+const STROKED_GLYPHS = new Set(['.country-flag', '.markdown-body th, .markdown-body td']);
 
 test('nothing encloses content with a neutral border', () => {
   const enclosed: string[] = [];
@@ -1333,8 +1333,7 @@ test('foldable panels, Collapse variants, and payload builder do not clip edge s
   assert.ok(accordionItemClassExpr.length > 0);
   assert.equal(/\boverflow-hidden\b/.test(accordionRootClassExpr), false);
   assert.equal(/\boverflow-hidden\b/.test(accordionItemClassExpr), false);
-  assert.match(collapseTsx, /isCards\s*&&\s*'rounded-xl bg-surface shadow-edge'/);
-  assert.match(payloadEditorTsx, /<Collapse[\s\S]*?\bvariant="cards"/);
+  assert.match(payloadEditorTsx, /<Collapse[\s\S]*?\bclassName="payload-collapse"/);
 
   // The payload-builder wrapper does not nest inside a clipping .settings-group shell.
   const payloadBranch = configPanelTsx.match(/group\.variant === 'payload-builder'[\s\S]*?return\s*\([\s\S]*?\);\s*\}/)?.[0] ?? '';
@@ -2151,7 +2150,7 @@ test('shared settings groups keep surface shadows outside paint containment', ()
   const css = readStrippedSource('index.css');
   const groupSource = readSource('shared/components/common/SettingsGroup.tsx');
   assert.match(groupSource, /className="settings-group"/);
-  assert.match(css, /\.settings-group\s*\{[^}]*box-shadow:\s*var\(--shadow-edge\)/);
+  assert.match(css, /:is\(\.settings-group, \.payload-collapse\)\s*\{[^}]*box-shadow:\s*var\(--shadow-edge\)/);
   const deferred = [...css.matchAll(/([^{}]+)\{([^{}]*content-visibility:\s*auto;[^{}]*)\}/g)]
     .filter(([, selector]) => /\.(?:settings-section|settings-group|omc-settings-group)/.test(selector!));
   assert.equal(deferred.length, 0, 'the shared settings layout does not contain descendant edge shadows');
@@ -2228,7 +2227,7 @@ test('the page measures and config rails scale proportionally across both optica
     const [standardPx, ...rest] = declaredPx(standard, measure);
     const [largePx] = declaredPx(large, measure);
     if (measure === 'config-rail') {
-      // Narrow desktop (`<= 1100px`) shrinks `--config-rail` to 200px inside `.config-page`.
+      // Narrow desktop (`<= 1100px`) shrinks `--config-rail` to 200px on the two workbench pages.
       assert.deepEqual(rest, [200], `--${measure} is declared once on :root and once for <=1100px`);
     } else {
       assert.deepEqual(rest, [], `--${measure} is declared once on the standard tier`);
@@ -2253,22 +2252,25 @@ test('the page measures and config rails scale proportionally across both optica
   assert.ok(largeRail * 2 + configGap * 2 + declaredPx(large, 'page-form-max')[0]! <= declaredPx(large, 'page-max')[0]!);
 
   const indexCss = readStrippedSource('index.css');
-  assert.match(indexCss, /\.terminal-page\.is-form\s*\{\s*--page-max:\s*var\(--page-form-max\);\s*\}/);
   assert.match(indexCss, /\.terminal-page\.is-wide\s*\{\s*--page-max:\s*var\(--page-wide-max\);\s*\}/);
-  // A form is one column: the preference groups are never split into side-by-side columns.
-  assert.match(readSource('features/settings/OmcSettingsPage.tsx'), /className="terminal-page is-form omc-settings-page"/);
-  assert.doesNotMatch(indexCss, /omc-settings-columns/);
+  // Both settings pages stand on one workbench, whose settings column is the form measure: a label and
+  // its control within one glance, and the column in one place on both.
+  assert.match(indexCss, /--config-column:\s*var\(--page-form-max\);/);
+  assert.match(indexCss, /\.workbench-main\s*\{[^}]*max-width:\s*var\(--config-column\);/);
+  assert.match(readSource('features/settings/OmcSettingsPage.tsx'), /<Workbench\b/);
+  assert.match(readSource('features/config/ConfigPage.tsx'), /<Workbench\b/);
 
-  // Config workbench rails share one row height, resting ink parity and non-shrinking 16px icons.
+  // The workbench rails share one row height, resting ink parity and non-shrinking 16px icons.
+  const railCss = readStrippedSource('shared/components/common/Workbench.module.css');
+  const entryRule = railCss.match(/\.entry\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(entryRule, /height:\s*var\(--config-nav-row\);/);
+  assert.match(entryRule, /color:\s*var\(--fg-2\);/);
+  assert.match(entryRule, /font-size:\s*var\(--text-body\);/);
+  const glyphRule = railCss.match(/\.glyph\s*>\s*:global\(\.omc-icon\)\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(glyphRule, /flex:\s*none;/);
+  assert.match(glyphRule, /width:\s*16px;/);
+  assert.match(glyphRule, /font-size:\s*var\(--text-title\);/);
   const configCss = readStrippedSource('features/config/components/config.css');
-  const navBtnRule = configCss.match(/\.config-nav-btn\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(navBtnRule, /height:\s*var\(--config-nav-row\);/);
-  assert.match(navBtnRule, /color:\s*var\(--fg-2\);/);
-  assert.match(navBtnRule, /font-size:\s*var\(--text-body\);/);
-  const navIconRule = configCss.match(/\.config-nav-btn-left\s*>\s*\.omc-icon\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(navIconRule, /flex:\s*none;/);
-  assert.match(navIconRule, /width:\s*16px;/);
-  assert.match(navIconRule, /font-size:\s*var\(--text-title\);/);
   const outlineTrackRule = configCss.match(/\.config-outline-track\s*\{([^}]*)\}/)?.[1] ?? '';
   assert.match(outlineTrackRule, /--outline-row:\s*var\(--config-nav-row\);/);
 });

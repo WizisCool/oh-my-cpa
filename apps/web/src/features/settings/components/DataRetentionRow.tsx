@@ -4,9 +4,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, apiErrorCode, describeError } from '../../../shared/api/client';
 import { useT } from '../../../shared/i18n';
 import { DATA_RETENTION_QUERY_KEY, formatRetentionDays, useDataRetention } from '../../../shared/hooks/useDataRetention';
-import { SettingsGroup } from '../../../shared/components/common/SettingsGroup';
 import { SettingRow } from '../../../shared/components/common/SettingRow';
 import { useConfirmModal, useToast } from '../../../shared/components/feedback';
+import { omcSettingRowId } from '../../../shared/types/omcSettings';
 
 /** The horizons offered; 0 keeps every record. */
 const REQUEST_RECORD_PRESETS = [7, 14, 30, 60, 90, 180, 365, 0];
@@ -24,7 +24,7 @@ function isShorter(next: number, previous: number): boolean {
 }
 
 /**
- * DataRetentionSettings is how long request records are kept.
+ * DataRetentionRow is how long request records are kept.
  *
  * Like the quota refresh policy it changes what the server does on its own: the maintenance loop
  * reads it on every pass. A pick is saved at once; shortening it asks first, because the records
@@ -32,7 +32,7 @@ function isShorter(next: number, previous: number): boolean {
  * short horizon and are not offered here. What the deletions have done is reported on the System
  * page, beside the database footprint.
  */
-export const DataRetentionSettings: React.FC = () => {
+export const DataRetentionRow: React.FC = () => {
   const t = useT();
   const toast = useToast();
   const modal = useConfirmModal();
@@ -75,21 +75,21 @@ export const DataRetentionSettings: React.FC = () => {
 
   const current = data?.request_record_days ?? 0;
   return (
-    <SettingsGroup title={t('omc.section_retention')} testId="omc-retention-settings">
-      <SettingRow
-        label={t('omc.retention_records')}
-        hint={t('omc.retention_records_desc')}
-        control={(
-          <Select<number>
-            value={data ? current : undefined}
-            disabled={!data || save.isPending}
-            options={withCurrent(current).map((days) => ({ value: days, label: formatRetentionDays(days, t) }))}
-            onChange={apply}
-            aria-label={t('omc.retention_records')}
-            popupMatchSelectWidth={false}
-          />
-        )}
-      />
-    </SettingsGroup>
+    <SettingRow
+      id={omcSettingRowId('data-retention')}
+      label={t('omc.retention_records')}
+      hint={t('omc.retention_records_desc')}
+      controlWidth="short"
+      control={(
+        <Select<number>
+          value={data ? current : undefined}
+          disabled={!data || save.isPending}
+          options={withCurrent(current).map((days) => ({ value: days, label: formatRetentionDays(days, t) }))}
+          onChange={apply}
+          aria-label={t('omc.retention_records')}
+          popupMatchSelectWidth={false}
+        />
+      )}
+    />
   );
 };

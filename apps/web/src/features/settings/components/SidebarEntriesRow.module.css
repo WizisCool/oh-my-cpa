@@ -1,6 +1,6 @@
 /* The panel's body: a list that fills the dialog the way the settings page fills a group.
    The modal supplies its own padding, so the rows drop the page's inline padding and keep only
-   their separators - the head line, the subheads and the row titles one left edge. The rail is
+   their separators - the subheads and the row titles share one left edge. The rail is
    taller than a dialog should be; the dialog's body scrolls under its fixed head. */
 .dialog {
   display: flex;
@@ -17,6 +17,10 @@
   padding: 16px 0 4px;
 }
 
+.subhead:first-child {
+  padding-top: 0;
+}
+
 /* One rail entry, wrapped so the row itself is the part that moves; the shared row stays the row's
    layout. */
 .entry {
@@ -30,7 +34,7 @@
   content: '';
   position: absolute;
   top: 0;
-  inset-inline: 20px;
+  inset-inline: 0;
   border-top: var(--hairline) solid var(--border-soft);
   pointer-events: none;
 }
@@ -55,7 +59,6 @@
   flex: none;
 }
 
-
 /* The row's trailing edge: the step pair, then the switch. The step pair is a separate group so
    the switch keeps the spacing it has in every other settings row. */
 .control {
@@ -75,32 +78,9 @@
   align-items: center;
 }
 
-/* The head carries the list's two resets at its trailing edge. In a phone-width dialog the longest
-   translation of those labels no longer fits beside the title, so the extra drops to its own line
-   and wraps inside it rather than squeezing the title or overflowing the dialog. */
-.panel-head {
-  flex-wrap: wrap;
-}
-
-.panel-head :global(.section-head-extra) {
-  flex-wrap: wrap;
-}
-
 @media (max-width: 900px) {
   .subhead {
     padding: 14px 0 4px;
-  }
-}
-
-/* A phone stacks a setting's control under its label so a wide picker has room. These controls are
-   two arrows and a switch, which fit beside the entry name, and the rail has sixteen of them. */
-@media (max-width: 640px) {
-  .dialog :global(.setting-row) {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .dialog :global(.setting-control) {
-    width: auto;
   }
 }
 

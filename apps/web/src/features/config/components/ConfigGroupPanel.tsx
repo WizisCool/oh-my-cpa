@@ -25,6 +25,8 @@ export interface ConfigGroupPanelProps {
   draft: ReturnType<typeof useConfigDraft>;
   /** The settings a search left of the group; absent, the group is shown whole. */
   visibleFieldIds?: string[];
+  /** The only group of its section, whose heading then names it already. */
+  isOnlyGroup?: boolean;
   /** The search in force. Its results cross sections, so each group then says where it lives. */
   query?: string;
   /** Opens the group in its own section, out of the search. */
@@ -36,7 +38,7 @@ export interface ConfigGroupPanelProps {
  * One group of CPA settings. Every kind of value is a row of the same grammar, in the order the
  * schema lists them; what differs between groups is only what surrounds the rows.
  */
-export function ConfigGroupPanel({ group, draft, visibleFieldIds, query = '', onOpenGroup, onManageApiKeys }: ConfigGroupPanelProps) {
+export function ConfigGroupPanel({ group, draft, visibleFieldIds, isOnlyGroup = false, query = '', onOpenGroup, onManageApiKeys }: ConfigGroupPanelProps) {
   const t = useT();
   const fields = group.fieldIds
     .filter((id) => !visibleFieldIds || visibleFieldIds.includes(id))
@@ -51,16 +53,16 @@ export function ConfigGroupPanel({ group, draft, visibleFieldIds, query = '', on
     </Button>
   ) : undefined;
   const caption = {
-    title: t(group.labelKey),
-    description: group.descKey && !query ? t(group.descKey) : undefined,
+    title: isOnlyGroup ? undefined : t(group.labelKey),
+    hint: group.descKey ? t(group.descKey) : undefined,
   };
 
   if (group.variant === 'payload-builder') {
-    // The section header already names the payload workspace, and its rule cards are surfaces of
-    // their own: a frame around them would be a card inside a card.
+    // Its rule categories draw the group's enclosure themselves, without its clip, which would cut
+    // the focus rings of what opens inside.
     return (
       <div id={groupAnchorId(group.id)} className="payload-builder-group">
-        {query && <SectionHeading className="settings-section-head" {...caption} extra={origin} />}
+        {caption.title && <SectionHeading className="settings-section-head" title={caption.title} extra={origin} />}
         <PayloadRulesEditor
           doc={draft.docRef.current}
           liveDocRef={draft.docRef}
@@ -114,10 +116,12 @@ export function ConfigGroupPanel({ group, draft, visibleFieldIds, query = '', on
   } else if (group.variant === 'switched' && !visibleFieldIds) {
     const [master, ...dependents] = fields;
     const isOn = Boolean(draft.getFieldValue(master));
+    // What still waits on the operator is never folded away with the switch.
+    const isPending = dependents.some((field) => draft.changedFieldIds.has(field.id) || draft.scalarFieldIssues[field.id]);
     rows = (
       <>
         {row(master)}
-        <Fold isOpen={isOn} className="settings-fold">{dependents.map((field) => row(field, !isOn))}</Fold>
+        <Fold isOpen={isOn || isPending} className="settings-fold">{dependents.map((field) => row(field, !isOn))}</Fold>
       </>
     );
   } else {

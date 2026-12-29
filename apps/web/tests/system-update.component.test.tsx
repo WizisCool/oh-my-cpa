@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { installOmcApi } from './support/omcApi';
 import { renderWithOmc } from './support/render';
 import { UpdateAction, UpdateProgress, UpdaterSetup, UPDATER_INSTALL_COMMAND } from '../src/features/system/SystemPage/UpdateControls';
-import { AutoRefreshSettings } from '../src/features/settings/components/AutoRefreshSettings';
+import { UpdateSettings } from '../src/features/settings/components/UpdateSettings';
 import { UPDATER_QUERY_KEY, useConsoleUpdate, type UpdateOutcome } from '../src/features/system/SystemPage/useConsoleUpdate';
 import { UPDATE_STATUS_REFRESH_MS, usePendingUpdates } from '../src/shared/hooks/useUpdateNotice';
 import * as systemLive from '../src/shared/api/systemLive';
@@ -206,7 +206,7 @@ it('cancels deferred ready revalidation when the page hides and catches up on fo
   }
 });
 
-it('toggles OMC and CPA auto-updates in AutoRefreshSettings and restores check interval when enabled from Off', async () => {
+it('toggles OMC and CPA auto-updates in OMC Settings and restores check interval when enabled from Off', async () => {
   const omc = installOmcApi({
     preferences: {
       omc_update_check: {
@@ -217,9 +217,8 @@ it('toggles OMC and CPA auto-updates in AutoRefreshSettings and restores check i
       },
     },
   });
-  omc.on('GET', '/pricing/sync-schedule', () => ({ interval_hours: 24 }));
 
-  const surface = renderWithOmc(<AutoRefreshSettings />);
+  const surface = renderWithOmc(<UpdateSettings />);
   const omcToggle = await screen.findByRole('switch', { name: 'Auto-update Oh My CPA' });
   const cpaToggle = await screen.findByRole('switch', { name: 'Auto-update CLIProxyAPI' });
   await waitFor(() => expect(omcToggle.getAttribute('aria-disabled')).not.toBe('true'));
