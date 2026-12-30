@@ -449,7 +449,7 @@ export const RequestRowView = React.memo<RequestRowViewProps>(
               data-request-tooltip={t('events.served_model_differs', { served: event.response_model })}
             >
               <SwapOutlined className="req-model-served-icon" aria-hidden />
-              <span className="req-model-served-name">{event.response_model}</span>
+              <span className="req-model-served-name glyph-label is-clipped">{event.response_model}</span>
             </span>
           ) : hasRoutedModel ? (
             <span
@@ -458,7 +458,7 @@ export const RequestRowView = React.memo<RequestRowViewProps>(
               data-request-tooltip={`${t('events.request_model')}: ${requestModel}`}
             >
               <RightOutlined className="rtl-mirror req-model-served-icon" aria-hidden />
-              <span className="req-model-served-name">{requestModel}</span>
+              <span className="req-model-served-name glyph-label is-clipped">{requestModel}</span>
             </span>
           ) : null}
         </div>

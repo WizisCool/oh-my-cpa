@@ -89,7 +89,7 @@ export function BackupRestore({ destinations, jobs, isBusy, onInspected, onSched
             <span className={styles['preview-icon']} aria-hidden>
               <SafetyCertificateOutlined />
             </span>
-            <h3 className={styles['preview-title']}>{t('sys.backup_preview_title')}</h3>
+            <h3 className={`${styles['preview-title']} glyph-label`}>{t('sys.backup_preview_title')}</h3>
           </div>
           <dl className={styles['facts']}>
             <dt>{t('sys.backup_source_time')}</dt>
@@ -264,7 +264,7 @@ function RestoreSteps({ current }: { current: number }) {
             <span className={styles['restore-step-index']} aria-hidden>
               {state === 'done' ? <CheckOutlined /> : index + 1}
             </span>
-            <span className={styles['restore-step-label']}>{t(key)}</span>
+            <span className={`${styles['restore-step-label']} glyph-label is-clipped`}>{t(key)}</span>
           </li>
         );
       })}

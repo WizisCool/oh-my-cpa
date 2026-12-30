@@ -104,10 +104,10 @@ export const CapabilityCall = React.memo(function CapabilityCall({ trace, permis
         <span className={styles['call-mark']} data-step-mark data-tone={tone} aria-hidden="true">
           {isRunning ? <LoadingOutlined /> : tone === 'warning' ? <WarningOutlined /> : tone === 'success' ? <CheckOutlined /> : tone === 'error' ? <CloseOutlined /> : null}
         </span>
-        <span className={styles['call-title']}>{title}</span>
-        <span className={styles['call-args']} data-tip={summary || undefined} data-tip-overflow="">{summary}</span>
-        {status !== 'success' && !isRunning && !children && <span className={styles['call-status']} data-tone={tone}>{t(callStatusKey(trace))}</span>}
-        <span className={styles['call-duration']}>
+        <span className={`${styles['call-title']} glyph-label is-clipped`}>{title}</span>
+        <span className={`${styles['call-args']} glyph-label is-clipped`} data-tip={summary || undefined} data-tip-overflow="">{summary}</span>
+        {status !== 'success' && !isRunning && !children && <span className={`${styles['call-status']} glyph-label`} data-tone={tone}>{t(callStatusKey(trace))}</span>}
+        <span className={`${styles['call-duration']} glyph-label`}>
           {isRunning
             ? !!trace.started_at_ms && <LiveElapsed startedAtMS={toBrowserTime(trace.started_at_ms)} isRunning />
             : duration !== undefined && status !== 'pending' && formatDuration(duration)}

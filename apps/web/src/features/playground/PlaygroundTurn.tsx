@@ -125,7 +125,7 @@ export function UserMessage() {
       <MessagePrimitive.Root className={cn(workspace['message'], styles['rerun-note'])} data-role="user" data-rerun="">
         <span className={styles['rerun-label']}>
           <SwapOutlined aria-hidden="true" />
-          {t('pg.rerun.note')}
+          <span className="glyph-label">{t('pg.rerun.note')}</span>
         </span>
       </MessagePrimitive.Root>
     );

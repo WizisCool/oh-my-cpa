@@ -341,7 +341,7 @@
 
 .keep-safe {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: 8px;
   margin: 0;
   color: var(--fg-2);
@@ -349,7 +349,7 @@
   line-height: var(--leading-normal);
 }
 
-.keep-safe > :global(.omc-icon) { flex: none; color: var(--warn); }
+.keep-safe-icon { color: var(--warn); }
 
 /* ── schedule: a settings group, as on every settings page ── */
 /* Short controls stay beside their label even on a phone; the row does not need two lines. */

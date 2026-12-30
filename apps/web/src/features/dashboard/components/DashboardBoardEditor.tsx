@@ -269,7 +269,7 @@ export const DashboardBoardEditor: React.FC<DashboardBoardProps> = ({
                         </span>
                       </Tooltip>
                     )}
-                    <span className={styles['name']} data-tip={label} data-tip-overflow="">{label}</span>
+                    <span className={`${styles['name']} glyph-label is-clipped`} data-tip={label} data-tip-overflow="">{label}</span>
                     <Tooltip title={t('dash.layout.move_earlier')}>
                       <Button
                         size="sm"
@@ -353,7 +353,7 @@ export const DashboardBoardEditor: React.FC<DashboardBoardProps> = ({
           <div className={styles['lifted']} data-span={dragged.span}>
             <div className={styles['lifted-head']}>
               <HolderOutlined aria-hidden="true" />
-              <span className={styles['name']}>{t(dashboardWidgetSpec(dragged.id).labelKey)}</span>
+              <span className={`${styles['name']} glyph-label is-clipped`}>{t(dashboardWidgetSpec(dragged.id).labelKey)}</span>
             </div>
             <div className={styles['content']} ref={markInert}>
               {renderWidget(dragged.id) ?? <div className={styles['empty']}>{t(dashboardWidgetSpec(dragged.id).labelKey)}</div>}

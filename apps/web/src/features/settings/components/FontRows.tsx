@@ -257,7 +257,8 @@ const FontLibraryDialog: React.FC<{
           <div className={styles['section-head']}>
             <span className={styles['field-label']}>{t('omc.font_google_title')}</span>
             <a className={styles.browse} href={GOOGLE_FONTS_SITE} target="_blank" rel="noreferrer noopener">
-              {t('omc.font_google_browse')} <ExternalLinkOutlined />
+              <span className="glyph-label">{t('omc.font_google_browse')}</span>
+              <ExternalLinkOutlined aria-hidden="true" />
             </a>
           </div>
           <form

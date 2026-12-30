@@ -88,8 +88,8 @@ export const UpdateBlockedReason: React.FC<{ offer: UpdateOffer }> = ({ offer })
   if (offer.kind !== 'blocked') return null;
   return (
     <div className={styles['update-blocked']} data-testid="sys-update-blocked">
-      <span className={styles['update-blocked-icon']} aria-hidden="true"><InfoCircleOutlined /></span>
-      <span>{t(offer.reasonKey, { image: offer.image })}</span>
+      <span className={`${styles['update-blocked-icon']} glyph-lead`} aria-hidden="true"><InfoCircleOutlined /></span>
+      <span className="glyph-label">{t(offer.reasonKey, { image: offer.image })}</span>
     </div>
   );
 };

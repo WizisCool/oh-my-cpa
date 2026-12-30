@@ -38,7 +38,7 @@ export const MaintenanceOutcome: React.FC<{
     <section className={styles['maintenance-outcome']} data-tone={tone} data-testid="sys-maintenance-outcome">
       <div className={styles['maintenance-outcome-head']}>
         <span className={styles['maintenance-outcome-icon']} aria-hidden="true">{icon}</span>
-        <span className={styles['maintenance-outcome-title']}>{title}</span>
+        <span className={`${styles['maintenance-outcome-title']} glyph-label`}>{title}</span>
         <Button
           variant="ghost"
           // The console's square row-action size, not `small`: a 28px control gains only 36px from
@@ -81,7 +81,7 @@ export const MaintenanceRunning: React.FC<{ actionLabel: string }> = ({ actionLa
     <section className={styles['maintenance-outcome']} data-tone="running" data-testid="sys-maintenance-running">
       <div className={styles['maintenance-outcome-head']}>
         <span className={styles['maintenance-outcome-icon']} aria-hidden="true"><Spinner size="sm" role="presentation" aria-live="off" /></span>
-        <span className={styles['maintenance-outcome-title']}>{t('sys.maintenance_in_progress', { action: actionLabel })}</span>
+        <span className={`${styles['maintenance-outcome-title']} glyph-label`}>{t('sys.maintenance_in_progress', { action: actionLabel })}</span>
       </div>
     </section>
   );

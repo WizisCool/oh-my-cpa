@@ -100,7 +100,10 @@ export const RankingTerms: React.FC<RankingTermsProps> = ({
             <h4 className={styles['terms-scope-title']}>{t('ranking.terms.sent_heading')}</h4>
             <ul className={styles['terms-list']} data-kind="sent">
               {SENT.map((key) => (
-                <li key={key}><CheckOutlined aria-hidden="true" /><span>{t(key)}</span></li>
+                <li key={key}>
+                  <span className={`${styles['terms-mark']} glyph-lead`} aria-hidden="true"><CheckOutlined /></span>
+                  <span className="glyph-label">{t(key)}</span>
+                </li>
               ))}
             </ul>
           </div>
@@ -108,7 +111,10 @@ export const RankingTerms: React.FC<RankingTermsProps> = ({
             <h4 className={styles['terms-scope-title']}>{t('ranking.terms.withheld_heading')}</h4>
             <ul className={styles['terms-list']} data-kind="withheld">
               {WITHHELD.map((key) => (
-                <li key={key}><CloseOutlined aria-hidden="true" /><span>{t(key)}</span></li>
+                <li key={key}>
+                  <span className={`${styles['terms-mark']} glyph-lead`} aria-hidden="true"><CloseOutlined /></span>
+                  <span className="glyph-label">{t(key)}</span>
+                </li>
               ))}
             </ul>
           </div>

@@ -685,7 +685,7 @@ export const UsageEventDrawer: React.FC<UsageEventDrawerProps> = ({
                                 <Tooltip title={t('events.served_substituted_hint')}>
                                   <span className="request-served-flag">
                                     <SwapOutlined aria-hidden />
-                                    {t('events.served_substituted')}
+                                    <span className="glyph-label">{t('events.served_substituted')}</span>
                                   </span>
                                 </Tooltip>
                               )}

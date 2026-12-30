@@ -41,6 +41,9 @@
 }
 
 .browse {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: var(--text-caption);
 }
 

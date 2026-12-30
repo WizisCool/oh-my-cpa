@@ -327,7 +327,8 @@ function SettingsCard({ event, caller }: { event: DetailEvent; caller?: string }
               <span className="req-route-label">{t('events.served_model')}</span>
               <Tooltip title={t('events.served_substituted_hint')}>
                 <strong className="req-model-substituted" tabIndex={0}>
-                  <SwapOutlined aria-hidden /> {event.response_model}
+                  <SwapOutlined aria-hidden />
+                  <span className="glyph-label">{event.response_model}</span>
                 </strong>
               </Tooltip>
             </span>

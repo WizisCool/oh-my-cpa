@@ -138,12 +138,15 @@ function ToastList({
                 'data-limited:hidden',
               )}
             >
-              <span className={cn('inline-flex shrink-0', isRich && 'mt-[2px]')}>{TONE_ICONS[tone]}</span>
+              <span className={cn('inline-flex shrink-0 items-center', isRich && 'text-body leading-normal h-[1lh]')}>{TONE_ICONS[tone]}</span>
               <ToastPrimitive.Content className={cn('flex min-w-0 flex-1 flex-col', isRich ? 'gap-1' : 'gap-0')}>
                 {data?.headline !== undefined && data.headline !== null && (
                   <ToastPrimitive.Title
                     render={<div />}
-                    className="m-0 text-body font-medium leading-normal text-foreground break-words"
+                    className={cn(
+                      'm-0 text-body font-medium leading-normal text-foreground break-words',
+                      !isRich && 'glyph-label',
+                    )}
                   >
                     {data.headline}
                   </ToastPrimitive.Title>

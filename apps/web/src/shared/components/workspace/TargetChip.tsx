@@ -168,7 +168,7 @@ export function TargetChip({
           {!isChoosingKey && (
             <button type="button" className={styles['picker-key']} onClick={() => setIsChoosingKey(true)}>
               <KeyOutlined aria-hidden="true" />
-              <span className={styles['picker-key-copy']}><span className={styles['picker-key-label']}>{t('conversation.client_key')}</span><span className={styles['picker-key-name']}>{selectedKey?.label || t('conversation.target.pick_key')}</span></span>
+              <span className={styles['picker-key-copy']}><span className={`${styles['picker-key-label']} glyph-label`}>{t('conversation.client_key')}</span><span className={`${styles['picker-key-name']} glyph-label is-clipped`}>{selectedKey?.label || t('conversation.target.pick_key')}</span></span>
               <DropdownCaret className={styles['picker-caret']} rotateOnOpen={false} />
             </button>
           )}

@@ -254,11 +254,6 @@
   line-height: 20px;
 }
 
-.note-glyph {
-  flex: none;
-  margin-block-start: 4px;
-}
-
 /* A phone reads the dialog top to bottom, so the forecast - what the dialog is opened for - leads,
    this window's usage that it is built on follows, and the window before closes; each card folds
    its four figures into a balanced 2x2 grid over the used-share foot. */

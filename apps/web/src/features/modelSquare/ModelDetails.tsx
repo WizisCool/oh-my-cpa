@@ -145,7 +145,7 @@ const Capabilities: React.FC<{ metadata: ModelReference; heading: string; isPart
     // Only an open-weight model names a repository; a closed one has nothing to report missing.
     ...(isSafeReferenceURL(weights) ? [{
       key: 'weights', isWide: true, label: t('models.weights'),
-      value: <a className={cn(styles.link, 'terminal-mono')} href={weights} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{repository}<ExternalLinkOutlined /></a>,
+      value: <a className={cn(styles.link, 'terminal-mono')} href={weights} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"><span className="glyph-label">{repository}</span><ExternalLinkOutlined /></a>,
     }] : []),
   ];
   return (
@@ -222,7 +222,7 @@ const Elsewhere: React.FC<{ identity: string; metadata?: ModelReference }> = ({ 
     <section className={styles.elsewhere} aria-label={t('models.external_resources')}>
       <span>{t('models.external_resources')}</span>
       {buildModelReferenceLinks(identity, metadata).filter(link => isSafeReferenceURL(link.url)).map(link => (
-        <a key={link.url} className={styles.link} href={link.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{link.label}<ExternalLinkOutlined /></a>
+        <a key={link.url} className={styles.link} href={link.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"><span className="glyph-label">{link.label}</span><ExternalLinkOutlined /></a>
       ))}
     </section>
   );

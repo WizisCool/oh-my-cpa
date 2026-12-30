@@ -687,7 +687,7 @@ export const SystemPage: React.FC = () => {
           data-testid="sys-card-versions"
           title={
             <div className={styles['card-head']} data-testid="sys-card-head">
-              <PanelTitle icon={<DashboardOutlined />}>{t('sys.version_card')}</PanelTitle>
+              <PanelTitle wrap icon={<DashboardOutlined />}>{t('sys.version_card')}</PanelTitle>
               {/* The check lives on the card it acts on: it refreshes the versions below
                   it, and a page-level button that changed one card was a control placed
                   away from its own effect. On a phone the button keeps the title's line and
@@ -763,10 +763,11 @@ export const SystemPage: React.FC = () => {
         <div className={styles['detail-grid']}>
           {/* Component health: one verdict and one or two readings per moving part. */}
           <Panel
-            className={`${styles['system-card']} ${styles['detail-card']}`}
+            className={styles['system-card']}
             data-testid="sys-card-health"
             title={(
               <PanelTitle
+                wrap
                 icon={<CloudServerOutlined />}
               >
                 {t('sys.topology_card')}
@@ -830,10 +831,11 @@ export const SystemPage: React.FC = () => {
               database's own verdict heads the card, since this card is the database: a broken
               connection is the reason the readings beside it stop answering. */}
           <Panel
-            className={`${styles['system-card']} ${styles['detail-card']}`}
+            className={styles['system-card']}
             data-testid="sys-card-storage"
             title={(
               <PanelTitle
+                wrap
                 icon={<DatabaseOutlined />}
                 extra={sysInfo && (
                   <StatusLabel tone={sysInfo.database.status === 'ok' ? 'success' : 'danger'}>
@@ -857,10 +859,11 @@ export const SystemPage: React.FC = () => {
         {/* Maintenance is a set of actions rather than readings, so it takes the full width and lays
             its actions side by side instead of stacking them in a narrow column. */}
         <Panel
-          className={`${styles['system-card']} ${styles['detail-card']}`}
+          className={styles['system-card']}
           data-testid="sys-card-maintenance"
           title={(
             <PanelTitle
+              wrap
               icon={<SafetyCertificateOutlined />}
             >
               {t('sys.maintenance_card')}

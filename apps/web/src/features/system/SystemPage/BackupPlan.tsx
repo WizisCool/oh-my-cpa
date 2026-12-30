@@ -547,7 +547,7 @@ function Locations(props: Props & { value: BackupAutomation }) {
             onClick={() => setIsChoosing((isOpen) => !isOpen)}
           >
             <PlusOutlined aria-hidden className={styles['add-glyph']} />
-            {t('sys.backup_add_cloud')}
+            <span className="glyph-label">{t('sys.backup_add_cloud')}</span>
           </button>
           <Fold isOpen={isChoosing} id="backup-provider-choices">
             <ProviderChoices

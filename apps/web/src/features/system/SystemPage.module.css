@@ -261,9 +261,6 @@
 }
 
 .update-blocked-icon {
-  flex: 0 0 auto;
-  display: inline-flex;
-  margin-top: 3px;
   color: var(--meta);
   font-size: var(--text-caption);
 }
@@ -570,27 +567,6 @@
   color: var(--accent);
   font-size: var(--text-caption);
   display: inline-block;
-}
-
-/* Long localized titles wrap without competing with card content. */
-.detail-card :global(.panel-title) {
-  flex-wrap: nowrap;
-  align-items: flex-start;
-}
-
-.detail-card :global(.panel-title-main) {
-  flex: 1;
-  align-items: flex-start;
-}
-
-.detail-card :global(.panel-title-icon) {
-  flex: 0 0 auto;
-}
-
-.detail-card :global(.panel-title-text) {
-  overflow: visible;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 .storage-footprint {
@@ -925,10 +901,6 @@
 .system-page :global([data-slot="panel-head-title"]) {
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.system-page :global([data-slot="panel-head"]) {
-  align-items: flex-start;
 }
 
 /* A hover colour change is the one motion this page carries, and a reader who has asked the

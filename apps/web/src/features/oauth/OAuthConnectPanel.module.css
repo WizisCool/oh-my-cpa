@@ -331,17 +331,12 @@
   color: var(--warn);
 }
 
-.status-icon {
-  flex: none;
-  margin-top: 2px;
-}
-
 .status-copy {
   flex: 1 1 180px;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 5px;
 }
 
 .status-title {

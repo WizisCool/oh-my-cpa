@@ -66,13 +66,13 @@ function PhaseLabel() {
     <>
       <span
         key={phase.kind}
-        className={cn(styles['ledger-label'], styles['is-phase'], workspace['live-text'])}
+        className={cn(styles['ledger-label'], styles['is-phase'], workspace['live-text'], 'glyph-label is-clipped')}
         data-tone={phase.kind === 'retrying' ? 'warning' : undefined}
         role="status"
       >
         {phaseLabel(phase, model, t)}
       </span>
-      <span className={styles['ledger-elapsed']} aria-hidden="true"><LiveElapsed startedAtMS={startedAtMS} isRunning /></span>
+      <span className={cn(styles['ledger-elapsed'], 'glyph-label')} aria-hidden="true"><LiveElapsed startedAtMS={startedAtMS} isRunning /></span>
     </>
   );
 }
@@ -147,7 +147,7 @@ export function RunLedger({ group, children }: { group: LedgerGroupPart; childre
             {isActive ? <LoadingOutlined /> : needsOperator ? <WarningOutlined /> : <StepsOutlined />}
           </span>
           {isActive ? <PhaseLabel /> : (
-            <span className={styles['ledger-label']} data-tone={needsOperator ? 'warning' : undefined}>
+            <span className={cn(styles['ledger-label'], 'glyph-label is-clipped')} data-tone={needsOperator ? 'warning' : undefined}>
               {needsOperator
                 ? t('agent.ledger.awaiting')
                 : summary.busyMS === undefined
@@ -155,7 +155,7 @@ export function RunLedger({ group, children }: { group: LedgerGroupPart; childre
                   : t('agent.ledger.steps_in', { count: steps, duration: formatDuration(summary.busyMS) })}
             </span>
           )}
-          {summary.failed > 0 && <span className={styles['ledger-failed']}>{t('agent.chain.failed', { count: String(summary.failed) })}</span>}
+          {summary.failed > 0 && <span className={cn(styles['ledger-failed'], 'glyph-label')}>{t('agent.chain.failed', { count: String(summary.failed) })}</span>}
           <RightOutlined className={`rtl-mirror ${styles['ledger-caret']}`} aria-hidden="true" />
         </button>
       )}

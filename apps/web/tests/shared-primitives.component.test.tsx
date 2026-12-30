@@ -26,6 +26,7 @@ import { Fold } from '../src/shared/components/common/Fold';
 import { Meter } from '../src/shared/components/common/Meter';
 import { NumberInput } from '../src/shared/components/common/NumberInput';
 import { Pager } from '../src/shared/components/common/Pager';
+import { PanelTitle } from '../src/shared/components/common/PanelTitle';
 import { SectionHeading } from '../src/shared/components/common/SectionHeading';
 import { SelectionBar } from '../src/shared/components/common/SelectionBar';
 import { EffortTag, Tag, ToggleTag } from '../src/shared/components/common/Tag';
@@ -427,6 +428,19 @@ describe('Tag', () => {
     );
     expect(toggles.container.querySelector('.glyph-label')?.textContent).toBe('Tokens');
     toggles.unmount();
+
+    const panelSingle = render(<PanelTitle icon={<svg data-icon="sys" />}>Versions &amp; updates</PanelTitle>);
+    expect(panelSingle.container.querySelector('.panel-title')?.classList.contains('is-wrapping')).toBe(false);
+    expect(panelSingle.container.querySelector('.panel-title-icon')?.classList.contains('glyph-lead')).toBe(false);
+    expect(panelSingle.container.querySelector('.panel-title-text')?.classList.contains('is-clipped')).toBe(true);
+    panelSingle.unmount();
+
+    const panelWrapped = render(<PanelTitle wrap icon={<svg data-icon="sys" />}>Component health</PanelTitle>);
+    expect(panelWrapped.container.querySelector('.panel-title')?.classList.contains('is-wrapping')).toBe(true);
+    expect(panelWrapped.container.querySelector('.panel-title-icon')?.classList.contains('glyph-lead')).toBe(true);
+    expect(panelWrapped.container.querySelector('.panel-title-text')?.classList.contains('glyph-label')).toBe(true);
+    expect(panelWrapped.container.querySelector('.panel-title-text')?.classList.contains('is-clipped')).toBe(false);
+    panelWrapped.unmount();
   });
 });
 

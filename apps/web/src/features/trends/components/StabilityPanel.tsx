@@ -612,7 +612,7 @@ export const StabilityPanel: React.FC<StabilityPanelProps> = ({
         ) : lanes.length === 0 && data.substitution_pairs.length === 0 ? (
           <div className={styles['stability-clear']} data-testid="trends-stability-clear">
             <CheckCircleOutlined className={styles['stability-clear-icon']} aria-hidden="true" />
-            <span>{t('trends.stability.clear')}</span>
+            <span className="glyph-label">{t('trends.stability.clear')}</span>
           </div>
         ) : (
           <div className={styles['panel-body']}>

@@ -70,8 +70,8 @@ export function AgentUserMessage() {
           {files?.map((file, index) => (
             <span key={`${file.name}:${index}`} className={styles['sent-file']}>
               <PaperClipOutlined aria-hidden="true" />
-              <span className={styles['sent-file-name']}>{file.name}</span>
-              <span className={styles['sent-file-size']}>{formatBytes(file.bytes)}</span>
+              <span className={`${styles['sent-file-name']} glyph-label is-clipped`}>{file.name}</span>
+              <span className={`${styles['sent-file-size']} glyph-label`}>{formatBytes(file.bytes)}</span>
             </span>
           ))}
         </div>
@@ -212,11 +212,11 @@ const TurnFooter = React.memo(function TurnFooter({ turn }: { turn: Turn }) {
         </StatusLabel>
       </Tooltip>
       {duration !== undefined && (
-        <span className={workspace['metric']}><ClockCircleOutlined aria-hidden="true" />{formatDuration(duration)}</span>
+        <span className={workspace['metric']}><ClockCircleOutlined aria-hidden="true" /><span className="glyph-label">{formatDuration(duration)}</span></span>
       )}
       {turn.usage?.total_tokens !== undefined && (
         <Tooltip title={t('agent.foot.tokens')}>
-          <span className={workspace['metric']}><DatabaseOutlined aria-hidden="true" />{formatTokens(turn.usage.total_tokens, tokenStyle)}</span>
+          <span className={workspace['metric']}><DatabaseOutlined aria-hidden="true" /><span className="glyph-label">{formatTokens(turn.usage.total_tokens, tokenStyle)}</span></span>
         </Tooltip>
       )}
       <span className={workspace['foot-spacer']} />
