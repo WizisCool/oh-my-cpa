@@ -43,7 +43,7 @@ export default {
   'quota.redeem_error_bank_unreadable': '无法读取上游卡片列表，未消耗重置卡',
   'quota.redeem_error_unavailable': '没有可用的重置卡，本次未消耗卡片',
   'quota.redeem_error_selected_unavailable': '所选重置卡已失效，本次未消耗卡片，请刷新配额后重试',
-  'quota.redeem_cooldown_warning': '配额已恢复，但网关仍在冷却。请对该凭据使用“清除冷却”，请勿再次使用重置卡。',
+  'quota.redeem_cooldown_warning': '配额已恢复，但未能清除网关冷却。请对该凭据使用“清除冷却”，请勿再次使用重置卡。',
   'quota.credential_disabled': '该凭据已在 CPA 中停用',
   'quota.reading_failed': '读数获取失败',
   'quota.low_quota_hint': '配额余量偏低',
