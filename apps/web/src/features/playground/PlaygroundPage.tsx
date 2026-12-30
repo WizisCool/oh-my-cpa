@@ -13,16 +13,13 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { cn } from '@/shared/lib/utils';
 import { api } from '../../shared/api/client';
-import { QUERY_KEYS } from '../../shared/api/queryKeys';
 import { DownloadOutlined, LayoutOutlined, MessageOutlined, PlayCircleOutlined } from '../../shared/components/icons';
 import { AssistantThread } from '../../shared/components/workspace/AssistantThread';
 import { ModelMark } from '../../shared/components/workspace/ModelMark';
-import type { ModelCatalogueFacts } from '../../shared/components/workspace/TargetChip';
 import { WorkspaceLayout } from '../../shared/components/workspace/WorkspaceLayout';
 import workspace from '../../shared/components/workspace/Workspace.module.css';
 import { readRecentModels, rememberRecentModel } from '../../shared/components/workspace/recentModels';
 import { exportFileName } from '../agent/conversation/export';
-import { PRICING_QUERY_KEYS } from '../pricing/components/pricingQueries';
 import { useConversationExport } from '../../shared/components/workspace/useConversationExport';
 import { saveBlob } from '../../shared/utils/download';
 import { useKeyedPreference } from '../../shared/hooks/usePreference';
@@ -33,7 +30,6 @@ import { getAppConfig } from '../../shared/types/config';
 import { isDemoMode } from '../../shared/types/demoMode';
 import { useDemoArrivalToast } from '../../shared/components/common/DemoNotice';
 import { gatewayCallPointOf } from '../../shared/types/gatewayModels';
-import { referenceContextWindow } from '../../shared/types/modelSquare';
 import type { ClientAPIKeyItem } from '../../shared/types/providers';
 import { failureCode } from './api';
 import { playgroundErrorKey } from './errors';
@@ -127,7 +123,6 @@ export const PlaygroundPage: React.FC = () => {
   const [hasOpenedRecord, setHasOpenedRecord] = React.useState(false);
   if (recordTurn && !hasOpenedRecord) setHasOpenedRecord(true);
   const [recent, setRecent] = React.useState<string[]>(() => readRecentModels());
-  const [isCatalogueWanted, setIsCatalogueWanted] = React.useState(false);
   const { turns, live, lastRunID, isRunning, send, retry, edit, stop, recover, replaceTurns } = usePlaygroundRun(lang);
   const toast = useToast();
   // A refused send, replay or attachment is the outcome of that gesture, so it is a toast. One key:
@@ -153,36 +148,6 @@ export const PlaygroundPage: React.FC = () => {
     staleTime: 60_000,
     subscribed: isPollingActive,
   });
-  // What the picker says about each model is reference data, read the first time the list opens.
-  const reference = useQuery({
-    queryKey: QUERY_KEYS.modelSquare,
-    queryFn: () => api.getModelSquare(),
-    staleTime: 60_000,
-    enabled: isCatalogueWanted,
-    subscribed: isPollingActive,
-  });
-  const pricing = useQuery({
-    queryKey: PRICING_QUERY_KEYS.book,
-    queryFn: () => api.getPricing(),
-    staleTime: 60_000,
-    retry: false,
-    enabled: isCatalogueWanted,
-    subscribed: isPollingActive,
-  });
-  const catalogue = React.useMemo(() => {
-    if (!reference.data && !pricing.data) return undefined;
-    const prices = new Map((pricing.data?.models ?? []).filter(item => !item.channel).map(item => [item.model, item]));
-    return (callPoint: string): ModelCatalogueFacts | undefined => {
-      const price = prices.get(callPoint);
-      const contextTokens = referenceContextWindow(reference.data, callPoint);
-      if (!price && contextTokens === undefined) return undefined;
-      return {
-        contextTokens,
-        ...(price ? { inputPer1M: price.prompt_price_per_1m, outputPer1M: price.completion_price_per_1m } : {}),
-      };
-    };
-  }, [reference.data, pricing.data]);
-  const onCatalogueWanted = React.useCallback(() => setIsCatalogueWanted(true), []);
 
   // ── restoring the stored session ───────────────────────────────────────────
   //
@@ -674,8 +639,6 @@ export const PlaygroundPage: React.FC = () => {
               isModelsLoading={models.isFetching}
               hasNoKeys={keys.isSuccess && keys.data.length === 0}
               hasNoModels={!!target.fingerprint && models.isSuccess && models.data.models.length === 0}
-              catalogue={catalogue}
-              onCatalogueWanted={onCatalogueWanted}
               onEndpointChange={onEndpointChange}
               onEffortChange={onEffortChange}
               onFingerprintChange={onFingerprintChange}

@@ -2,8 +2,10 @@ import React from 'react';
 import { AppModal } from '../../shared/components/common/AppModal';
 import { SearchInput } from '../../shared/components/common/SearchInput';
 import { ComposerPickerList } from '../../shared/components/workspace/ComposerPicker';
+import type { PickerOptionGroup } from '../../shared/components/workspace/ComposerPicker';
 import { ModelMark } from '../../shared/components/workspace/ModelMark';
 import { useI18n } from '../../shared/i18n';
+import { groupCallPointsByMaker } from '../../shared/types/modelSquare';
 import { effectiveModel } from './state';
 import type { Turn } from './state';
 import styles from './PlaygroundPage.module.css';
@@ -23,7 +25,13 @@ export function RerunDialog({ turn, models, onChoose, onClose }: RerunDialogProp
   const [query, setQuery] = React.useState('');
   const needle = query.trim().toLowerCase();
   const asked = turn ? effectiveModel(turn.request) : '';
-  const visible = models.filter(callPoint => callPoint !== asked && (!needle || callPoint.toLowerCase().includes(needle)));
+  const candidates = React.useMemo(() => models.filter(callPoint => callPoint !== asked), [models, asked]);
+  const makerGroups = React.useMemo(() => groupCallPointsByMaker(candidates, query), [candidates, query]);
+  const groups: PickerOptionGroup[] = makerGroups.map(group => ({
+    key: `maker:${group.id}`,
+    label: group.maker?.name ?? (makerGroups.length > 1 ? t('models.other_makers') : undefined),
+    options: group.models.map(callPoint => ({ value: callPoint, label: callPoint, icon: <ModelMark callPoint={callPoint} /> })),
+  }));
   return (
     <AppModal
       open={!!turn}
@@ -36,11 +44,11 @@ export function RerunDialog({ turn, models, onChoose, onClose }: RerunDialogProp
     >
       <div className={styles['rerun-dialog']}>
         <SearchInput label={t('conversation.target.search')} value={query} onChange={setQuery} />
-        {visible.length > 0 ? (
+        {groups.length > 0 ? (
           <ComposerPickerList
             key={needle}
             label={t('conversation.model')}
-            options={visible.map(callPoint => ({ value: callPoint, label: callPoint, icon: <ModelMark callPoint={callPoint} /> }))}
+            groups={groups}
             value=""
             shouldShowSelectionMark={false}
             onSelect={model => {

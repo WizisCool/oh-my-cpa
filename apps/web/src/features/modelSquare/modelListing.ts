@@ -8,13 +8,22 @@ import type { ModelLedgerEntry } from '../../shared/types/modelSquareLedger';
 import { formatRatePer1M } from '../../shared/types/pricingDisplay';
 import {
   buildModelSquareEntries,
+  compareModelText,
   knownManufacturer,
+  modelGeneration,
+  naturalModelKey,
+  normalizeModelText,
+  OTHER_MAKERS,
   resolveModelManufacturer,
+  splitCallName,
+  type CallNameParts,
   type ModelManufacturer,
   type ModelReference,
   type ModelSquareDirectory,
   type ModelSquareEntry,
 } from '../../shared/types/modelSquare';
+
+export { modelGeneration, normalizeModelText, OTHER_MAKERS, splitCallName, type CallNameParts };
 
 export const MODEL_CAPABILITIES = ['image', 'reasoning', 'tools', 'long', 'open', 'draws'] as const;
 export type ModelCapability = typeof MODEL_CAPABILITIES[number];
@@ -30,12 +39,7 @@ const COUNT_FORMAT = new Intl.NumberFormat('en');
 /** An exact figure as every surface of the page prints it. */
 export const formatCount = (value: number) => COUNT_FORMAT.format(value);
 
-/** A call name in the parts a reader takes it in by: whose namespace, which model, which variant. */
-export interface CallNameParts {
-  prefix: string;
-  name: string;
-  variant: string;
-}
+const nameKey = (identity: string) => normalizeModelText(splitCallName(identity).name);
 
 export interface ModelListing {
   identity: string;
@@ -53,33 +57,6 @@ export interface ModelListing {
   /** What a search reads: lowercase fields, one to a line, their separators levelled to spaces. */
   searchText: string;
 }
-
-/** The section of every maker the console has no artwork for, of mixed aliases and of unidentified names. */
-export const OTHER_MAKERS = 'other';
-
-export function splitCallName(identity: string): CallNameParts {
-  const slash = identity.lastIndexOf('/');
-  const rest = identity.slice(slash + 1);
-  const colon = rest.indexOf(':');
-  return {
-    prefix: identity.slice(0, slash + 1),
-    name: colon > 0 ? rest.slice(0, colon) : rest,
-    variant: colon > 0 ? rest.slice(colon) : '',
-  };
-}
-
-const SEPARATORS = /[\s._:/-]+/g;
-
-/** `claude-opus-5-6`, `Claude Opus 5.6` and `anthropic/claude-opus-5.6` differ only in how they are written. */
-export function normalizeModelText(text: string): string {
-  return text.toLowerCase().replace(SEPARATORS, ' ').trim();
-}
-
-const nameKey = (identity: string) => normalizeModelText(splitCallName(identity).name);
-
-/** A name key whose plain string order is its natural one: `gpt 5 10` after `gpt 5 9`. */
-const naturalKey = (key: string) => key.replace(/\d+/g, digits => digits.padStart(8, '0'));
-const compareText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 
 /** The upstream names a call name leaves unsaid; a relay's prefix or another separator says nothing new. */
 function unsaidUpstreams(entry: ModelSquareEntry, own: string): string[] {
@@ -125,17 +102,6 @@ function contextWindowOf(entry: ModelSquareEntry): number | undefined {
   return windows.every(window => window !== undefined) ? Math.min(...windows) : undefined;
 }
 
-/**
- * The generation a model name states, or -1 when it states none. Makers write it with a point or a
- * hyphen (`5.6`, `5-6`); a size (`27b`), a date (`2512`) and a count of anything else are not one.
- * It is read as the decimal its maker means by it: `grok-4.20` came before `grok-4.3`.
- */
-export function modelGeneration(identity: string): number {
-  const { name } = splitCallName(identity.toLowerCase());
-  const match = /(?<![\d.])(\d{1,2})(?:[.-](\d{1,2})(?![\d.]|[a-z]*b(?:[-_]|$)))?(?![\d]|\.\d|b(?:[-_]|$)|x\d)/.exec(name);
-  return match ? Number(`${match[1]}.${match[2] ?? 0}`) : -1;
-}
-
 /** Every advertised name, ready to list: newest generation first, one model's several names side by side. */
 export function buildModelListings(directory: ModelSquareDirectory): ModelListing[] {
   const connectionNames = new Map(directory.providers.map(provider => [provider.id, normalizeModelText(provider.name)]));
@@ -174,12 +140,12 @@ export function buildModelListings(directory: ModelSquareDirectory): ModelListin
         contextWindow: contextWindowOf(entry),
         searchText: ` ${[...fields].filter(Boolean).join('\n ')}`,
       };
-      return { listing, generation: modelGeneration(entry.identity), key: naturalKey(key) };
+      return { listing, generation: modelGeneration(entry.identity), key: naturalModelKey(key) };
     })
     .sort((left, right) => right.generation - left.generation
-      || compareText(left.key, right.key)
+      || compareModelText(left.key, right.key)
       || left.listing.parts.prefix.length - right.listing.parts.prefix.length
-      || compareText(left.listing.identity, right.listing.identity))
+      || compareModelText(left.listing.identity, right.listing.identity))
     .map(({ listing }) => listing);
 }
 

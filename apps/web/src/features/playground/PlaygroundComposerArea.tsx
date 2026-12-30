@@ -4,7 +4,6 @@ import { AssistantComposer } from '../../shared/components/workspace/AssistantCo
 import { EndpointPicker } from '../../shared/components/workspace/EndpointPicker';
 import { ReasoningEffortPicker } from '../../shared/components/workspace/ReasoningEffortPicker';
 import { TargetChip } from '../../shared/components/workspace/TargetChip';
-import type { ModelCatalogueFacts } from '../../shared/components/workspace/TargetChip';
 import { useI18n } from '../../shared/i18n';
 import type { GatewayModelItem } from '../../shared/types/gatewayModels';
 import type { ClientAPIKeyItem } from '../../shared/types/providers';
@@ -27,8 +26,6 @@ export interface PlaygroundComposerAreaProps {
   hasNoKeys: boolean;
   /** The chosen key's model directory loaded empty. */
   hasNoModels: boolean;
-  catalogue?: (callPoint: string) => ModelCatalogueFacts | undefined;
-  onCatalogueWanted: () => void;
   onEndpointChange: (endpoint: PlaygroundEndpoint) => void;
   onEffortChange: (effort: string) => void;
   onFingerprintChange: (fingerprint: string) => void;
@@ -45,7 +42,7 @@ export interface PlaygroundComposerAreaProps {
  */
 export const PlaygroundComposerArea = React.memo(function PlaygroundComposerArea({
   fingerprint, model, endpoint, reasoningEffort, isRunning, isPending, blockedReason, keys, models,
-  isKeysLoading, isModelsLoading, hasNoKeys, hasNoModels, catalogue, onCatalogueWanted,
+  isKeysLoading, isModelsLoading, hasNoKeys, hasNoModels,
   onEndpointChange, onEffortChange, onFingerprintChange, onModelChange, onRefresh,
 }: PlaygroundComposerAreaProps) {
   const { t } = useI18n();
@@ -80,8 +77,6 @@ export const PlaygroundComposerArea = React.memo(function PlaygroundComposerArea
             onFingerprintChange={onFingerprintChange}
             onModelChange={onModelChange}
             onRefresh={onRefresh}
-            catalogue={catalogue}
-            onOpen={onCatalogueWanted}
             emptyHint={hasNoKeys
               ? <>{t('pg.no_keys')} <Link to="/api-keys">{t('pg.manage_keys')}</Link></>
               : hasNoModels

@@ -12,6 +12,9 @@ import { AgentRunContext } from '../src/features/agent/tools/AgentViewContext';
 import type { AgentRunControls } from '../src/features/agent/useAgentRun';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import { createRunStore } from '../src/shared/components/workspace/runStore';
+import { RECENT_MODELS_STORAGE_KEY } from '../src/shared/components/workspace/recentModels';
+import { ReasoningEffortPicker } from '../src/shared/components/workspace/ReasoningEffortPicker';
+import { TargetChip } from '../src/shared/components/workspace/TargetChip';
 import { renderWithOmc } from './support/render';
 
 const operation = (extra: Partial<Operation> = {}): Operation => ({
@@ -146,4 +149,120 @@ test('reasoning whose summary comes at the end says so while it lasts, and for h
   } finally {
     now.mockRestore();
   }
+});
+
+test('TargetChip groups models by maker with clean icon+name rows and filters by maker or name', async () => {
+  const onModelChange = vi.fn();
+  const models = [
+    'custom-alias',
+    'aistudio/gemini-3.5-flash-lite',
+    'gemini-4-neon',
+    'gemini-2.5-pro',
+    'claude-sonnet-4-6',
+    'claude-opus-4-6',
+    'gpt-5.4',
+    'gpt-5-codex',
+    'deepseek-v4.1-flash',
+  ].map(id => ({ id, call_point: id, vision: 'unknown' }));
+  const keys = [{
+    index: 0,
+    key: 'sk-***main',
+    fingerprint: 'legacy-main',
+    usage_fingerprint: 'fp-main',
+    length: 24,
+    alias: 'Main',
+    alias_version: 1,
+  }];
+  window.localStorage.setItem(RECENT_MODELS_STORAGE_KEY, JSON.stringify(['deepseek-v4.1-flash']));
+  try {
+    renderWithOmc(
+      <TargetChip
+        keys={keys}
+        models={models}
+        fingerprint="fp-main"
+        model="gemini-4-neon"
+        isKeysLoading={false}
+        isModelsLoading={false}
+        isDisabled={false}
+        onFingerprintChange={() => undefined}
+        onModelChange={onModelChange}
+        onRefresh={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('target-chip'));
+    const popover = await screen.findByTestId('target-popover');
+    const groups = () => within(popover).getAllByRole('group');
+    const groupNames = () => groups().map(group => {
+      const labelledBy = group.getAttribute('aria-labelledby');
+      return labelledBy ? document.getElementById(labelledBy)?.textContent ?? '' : '';
+    });
+    expect(groups()).toHaveLength(6);
+    expect(groupNames().slice(1, 5)).toEqual(['Google', 'Anthropic', 'OpenAI', 'DeepSeek']);
+    expect(within(groups()[0]).getAllByRole('option').map(option => option.textContent)).toEqual(['deepseek-v4.1-flash']);
+    expect(within(groups()[5]).getAllByRole('option').map(option => option.textContent)).toEqual(['custom-alias']);
+
+    const googleGroup = groups()[1];
+    expect(within(googleGroup).getAllByRole('option').map(option => option.textContent)).toEqual([
+      'gemini-4-neon',
+      'aistudio/gemini-3.5-flash-lite',
+      'gemini-2.5-pro',
+    ]);
+
+    const search = within(popover).getByRole('textbox');
+    fireEvent.change(search, { target: { value: 'anthropic' } });
+    expect(groupNames()).toEqual(['Anthropic']);
+    const opus = within(popover).getByRole('option', { name: 'claude-opus-4-6' });
+    fireEvent.click(opus);
+    expect(onModelChange).toHaveBeenCalledExactlyOnceWith('claude-opus-4-6');
+  } finally {
+    window.localStorage.removeItem(RECENT_MODELS_STORAGE_KEY);
+  }
+});
+
+test('ReasoningEffortPicker lists minimal without ultra and edits custom strings in a second view', async () => {
+  const onChange = vi.fn();
+  const { rerender } = renderWithOmc(<ReasoningEffortPicker value="" onChange={onChange} />);
+  fireEvent.click(screen.getByTestId('effort-chip'));
+  const popover = await screen.findByTestId('effort-popover');
+
+  const values = within(popover).getAllByRole('option').map(option => option.getAttribute('data-value'));
+  expect(values).toEqual(['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+  const customTrigger = within(popover).getByTestId('effort-custom-trigger');
+  expect(customTrigger.hasAttribute('data-active')).toBe(false);
+  fireEvent.click(customTrigger);
+
+  const input = within(popover).getByTestId('effort-custom-input');
+  const apply = within(popover).getByTestId('effort-custom-apply') as HTMLButtonElement;
+  expect(apply.disabled).toBe(true);
+
+  fireEvent.change(input, { target: { value: '自定义' } });
+  expect(apply.disabled).toBe(true);
+  expect(within(popover).getByRole('alert')).toBeTruthy();
+
+  fireEvent.change(input, { target: { value: ` ${'a'.repeat(65)} ` } });
+  expect(apply.disabled).toBe(true);
+  expect(within(popover).getByRole('alert')).toBeTruthy();
+
+  fireEvent.change(input, { target: { value: '  auto  ' } });
+  expect(apply.disabled).toBe(false);
+  expect(within(popover).queryByRole('alert')).toBeNull();
+  // Enter in the custom input must not be intercepted by ComposerPicker's search-box shortcut.
+  expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true);
+  fireEvent.submit(within(popover).getByTestId('effort-custom-form'));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('auto');
+
+  rerender(<ReasoningEffortPicker value="auto" onChange={onChange} />);
+  expect(screen.getByTestId('effort-chip').textContent).toContain('auto');
+  fireEvent.click(screen.getByTestId('effort-chip'));
+  const reopened = await screen.findByTestId('effort-popover');
+  const activeCustom = within(reopened).getByTestId('effort-custom-trigger');
+  expect(activeCustom.getAttribute('data-active')).toBe('true');
+  expect(activeCustom.textContent).toContain('auto');
+
+  fireEvent.click(activeCustom);
+  expect((within(reopened).getByTestId('effort-custom-input') as HTMLInputElement).value).toBe('auto');
+  fireEvent.click(within(reopened).getByTestId('effort-custom-back'));
+  fireEvent.click(within(reopened).getByRole('option', { name: /minimal/i }));
+  expect(onChange).toHaveBeenLastCalledWith('minimal');
 });

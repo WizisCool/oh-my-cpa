@@ -115,7 +115,7 @@ export function ComposerPicker({
               event.stopPropagation();
               close();
             }
-            if (event.target instanceof HTMLInputElement) {
+            if (event.target instanceof HTMLInputElement && event.target.closest('[data-picker-search]')) {
               const options = contentRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]');
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault();
@@ -142,8 +142,6 @@ export interface PickerOption {
   accessibleLabel?: string;
   icon?: React.ReactNode;
   detail?: string;
-  /** A second, quieter line under the name: what the choice is, such as a model's window and price. */
-  secondary?: React.ReactNode;
 }
 
 /** A named run of options inside one list, such as the models chosen recently. */
@@ -210,14 +208,7 @@ export function ComposerPickerList({ label, options = NO_OPTIONS, groups, value,
               onClick={() => onSelect(option.value)}
             >
               {option.icon && <span className={styles['picker-option-icon']} aria-hidden="true">{option.icon}</span>}
-              {option.secondary ? (
-                <span className={styles['picker-option-copy']}>
-                  <span className={cn(styles['picker-option-name'], 'glyph-label is-clipped')} data-tip={option.label} data-tip-overflow="">{option.label}</span>
-                  <span className={styles['picker-option-secondary']}>{option.secondary}</span>
-                </span>
-              ) : (
-                <span className={cn(styles['picker-option-name'], 'glyph-label is-clipped')} data-tip={option.label} data-tip-overflow="">{option.label}</span>
-              )}
+              <span className={cn(styles['picker-option-name'], 'glyph-label is-clipped')} data-tip={option.label} data-tip-overflow="">{option.label}</span>
               {option.detail && <span className={cn(styles['picker-option-detail'], 'glyph-label is-clipped')}>{option.detail}</span>}
               {shouldShowSelectionMark && <span className={styles['picker-option-check']} aria-hidden="true">{option.value === value && <CheckOutlined />}</span>}
             </button>
