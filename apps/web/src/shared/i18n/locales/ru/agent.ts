@@ -16,7 +16,7 @@ export default {
   'agent.capability.oauth_connect.description': 'Просит вас приватно авторизовать учётную запись OAuth в OMC.',
   'agent.capability.omc_overview': 'Обзор развёртывания',
   'agent.capability.omc_overview.description': 'Читает состояние, основные показатели использования, активные оповещения и охлаждения, настройки, плагины и недавние события аудита.',
-  'agent.capability.omc_settings_update': 'Обновить настройки OMC',
+  'agent.capability.omc_settings_update': 'Обновить настройки консоли',
   'agent.capability.omc_settings_update.description': 'Меняет обратимые настройки: часовой пояс, способ расчёта TPS, обновление квот, отображаемые имена и значки.',
   'agent.capability.pricing_inspect': 'Просмотреть цены',
   'agent.capability.pricing_inspect.description': 'Читает цены моделей, множители каналов и модели без цены, ищет в каталоге цен и рассчитывает стоимость запроса.',

@@ -134,7 +134,7 @@
   --font-system-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   /* The two typographic roles (`types/fonts.ts`): the interface (with `tabular-nums` for aligned
      figures, metrics and dates), and monospace strictly for code and machine identifiers. An
-     operator's choice (OMC Settings → Appearance) is written over both on the root element. */
+     operator's choice (Console Settings → Appearance) is written over both on the root element. */
   --font-ui: var(--font-system-ui);
   --font-mono: var(--font-system-mono);
   font-family: var(--font-ui);
@@ -3545,13 +3545,11 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 .config-main:focus { outline: none; }
 .settings-section-head { padding-bottom: 10px; }
 .settings-section-head .section-head-title { font-size: var(--text-body); font-weight: 500; }
-:is(.settings-group, .payload-collapse) {
+.settings-group {
   border: 0;
   box-shadow: var(--shadow-edge);
   border-radius: var(--radius-xl);
   background: var(--bg);
-}
-.settings-group {
   container: settings-group / inline-size;
   overflow: hidden;
 }
@@ -3572,8 +3570,7 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
 }
 .setting-row ~ .setting-row::before,
 .settings-fold > .setting-row:first-child::before,
-.settings-inline-notice + .setting-row::before,
-.payload-collapse > [data-slot='accordion-item'] ~ [data-slot='accordion-item']::before {
+.settings-inline-notice + .setting-row::before {
   content: '';
   position: absolute;
   top: 0;
@@ -3729,7 +3726,7 @@ label.setting-title,
 /* At the shell's narrow width the toolbar stacks: the title row above, the search and its tools
    below. The title and the status pills wrap rather than share one squeezed line, and the title does
    not shrink below its own text. It was shrinking to its min-content width, which for a CJK title
-   is one character - the measured defect was "配置面板" printed as four stacked glyphs beside the
+   is one character - the measured defect was a four-character title stacked vertically beside the
    mode picker, because a flex item may shrink below its content and a title has no break
    opportunity to offer in exchange. The rule follows the shell's breakpoint, not the phone's: the
    sidebar leaves at 900px, and a tablet-width window met the defect with the desktop toolbar. */
@@ -3788,8 +3785,6 @@ label.setting-title,
 }
 
 /* ── Payload rules builder (rule builder) ───────────────────── */
-/* The rule categories stand in the settings group's enclosure (`.payload-collapse`), drawn without its
-   clip so that what opens inside keeps its focus rings. */
 .payload-builder-group {
   scroll-margin-top: calc(var(--config-toolbar-height) + 16px);
 }
@@ -4054,7 +4049,8 @@ button.menu-row:disabled,
   }
   .config-page { padding: 12px var(--page-gutter) 24px; }
   .config-toolbar-phone { display: flex; flex-direction: column; align-items: stretch; position: static; padding: 0; margin-bottom: 8px; gap: 8px; }
-  .config-toolbar-phone .config-toolbar-left { flex-wrap: nowrap; gap: 8px; width: 100%; justify-content: space-between; }
+  .config-toolbar-phone .config-toolbar-left { gap: 8px; width: 100%; }
+  .config-phone-tools { display: flex; flex: 1 1 auto; align-items: center; justify-content: space-between; gap: 8px; }
   .config-toolbar-phone [data-slot="segmented"] { flex-shrink: 0; }
   .settings-group-head, .settings-group-body { padding: 12px; }
   .settings-group-head { gap: 8px; }

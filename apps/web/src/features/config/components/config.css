@@ -326,6 +326,7 @@
   color: var(--fg);
 }
 .config-dirty-dot {
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -337,82 +338,72 @@
   margin-inline-start: 4px;
 }
 .payload-rules-container {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  width: 100%;
+  container: payload / inline-size;
 }
 .payload-collapse {
-  gap: 0;
   overflow: visible;
 }
 .payload-collapse > [data-slot="accordion-item"] {
-  position: relative;
   overflow: visible;
 }
-/* A category is a row of the settings grammar whose control is the fold itself. */
-.payload-collapse > [data-slot="accordion-item"] [data-slot="accordion-trigger"] {
-  min-height: 52px;
-  padding: 10px 20px;
-  border-radius: var(--radius-xl);
-}
-.payload-collapse > [data-slot="accordion-item"] [data-slot="accordion-trigger"]:hover { background: none; }
-.payload-collapse > [data-slot="accordion-item"] > [data-slot="accordion-panel"] > div {
-  padding: 4px 20px 20px;
+.payload-collapse [data-slot="accordion-panel"] {
+  box-shadow: inset 0 var(--hairline) var(--border-soft);
 }
 .payload-category {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  font-weight: 400;
   white-space: normal;
 }
-.payload-category-text { min-width: 0; }
-.payload-category .setting-note { color: var(--muted); }
-.payload-category-count {
-  flex: none;
+.payload-category-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.payload-category-title,
+.payload-rule-card-title {
+  font-weight: 600;
+  color: var(--fg);
+}
+.payload-category-desc {
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+  font-weight: 400;
   color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
-.payload-empty-box {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-.payload-rules-stack {
-  display: flex;
-  flex-direction: column;
-}
-.payload-rule-card {
+.payload-empty-box,
+.payload-rules-stack,
+.payload-rule-card,
+.payload-rule-card-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding-block: 16px;
 }
-.payload-rule-card:first-child { padding-top: 0; }
-.payload-rule-card + .payload-rule-card { border-top: var(--hairline) solid var(--border-soft); }
+.payload-empty-box {
+  align-items: center;
+  padding: 16px;
+  text-align: center;
+}
+.payload-rule-card {
+  padding: 12px 16px 14px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-edge);
+  background: var(--bg);
+}
 .payload-rule-card-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: var(--hairline) solid var(--border-soft);
 }
 .payload-rule-card-actions {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-.payload-rule-card-body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.payload-rule-card-title {
-  font-size: var(--text-body);
-  font-weight: 500;
-  color: var(--fg);
 }
 .payload-sub-section {
   display: flex;
@@ -455,7 +446,7 @@
 .payload-sub-title {
   font-size: var(--text-caption);
   font-weight: 500;
-  color: var(--muted);
+  color: var(--fg-2);
 }
 .payload-models-list,
 .payload-params-list {
@@ -492,9 +483,9 @@
 .payload-param-row.is-raw .payload-param-path {
   flex: 0 0 240px;
 }
-.payload-sub-actions,
-.payload-add-rule-footer {
-  margin-top: 4px;
+.payload-sub-actions {
+  align-self: flex-start;
+  margin-inline-start: -6px;
 }
 .payload-adv-modal-body {
   display: flex;
@@ -1060,19 +1051,32 @@
     bottom: max(12px, env(safe-area-inset-bottom));
     padding: 0 12px;
   }
-  .payload-model-row {
-    flex-wrap: wrap;
+}
+/* The rail also narrows the form on small laptops. Size the editor to its own lane. */
+@container payload (max-width: 580px) {
+  .payload-collapse [data-slot="accordion-trigger"] { padding-inline: 12px; }
+  .payload-collapse [data-slot="accordion-panel"] > div { padding: 12px; }
+  .payload-rule-card { padding: 10px 12px 12px; }
+  .payload-model-row,
+  .payload-param-row:not(.is-filter) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
-  .payload-param-row {
-    flex-wrap: wrap;
+  .payload-model-input,
+  .payload-param-path {
+    grid-column: 1 / -1;
   }
   .payload-protocol-select {
     width: 100% !important;
-    flex: 1 1 100%;
+  }
+  .payload-param-row:not(.is-filter) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .payload-param-row.is-raw {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .payload-param-type-select {
     width: 90px !important;
-    flex: 0 0 90px;
   }
   .payload-replace-row {
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -1133,7 +1137,7 @@
   padding: 8px 12px max(8px, env(safe-area-inset-bottom));
 }
 @media (max-width: 640px) {
-  .config-phone-status { font-size: var(--text-caption); color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+  .config-phone-status { flex: 1 1 auto; font-size: var(--text-caption); color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
   .config-source-container { gap: 8px; }
   .config-source-toolbar { padding: 4px 6px; border-radius: var(--radius-xl); flex-wrap: nowrap; gap: 4px; }
   .config-source-actions { flex: 1; gap: 4px; }
@@ -1144,7 +1148,8 @@
   .config-monaco-loading { min-height: 0; height: 100%; padding: 12px; }
   .config-source-hint { display: none; }
   .config-dirty-bar-portal { inset-inline: 0; padding-inline: 12px; bottom: max(12px, env(safe-area-inset-bottom)); }
-  .config-dirty-bar { gap: 8px; }
+  .config-dirty-bar { flex-wrap: wrap; gap: 2px 8px; }
+  .config-dirty-bar-actions { margin-inline-start: auto; }
 }
 @media (max-width: 640px) and (pointer: coarse) {
   /* Keep the touch targets separate when translated actions wrap to a second row. */

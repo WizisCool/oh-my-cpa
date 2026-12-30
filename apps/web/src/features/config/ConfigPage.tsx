@@ -364,23 +364,25 @@ export const ConfigPage: React.FC = () => {
             <span className="config-phone-status" role="status">
               {configQuery.isError ? t('cfg.status_error') : configQuery.isPending && !rawYaml ? t('cfg.status_loading') : isDirty ? t('cfg.source_dirty') : t('cfg.source_clean')}
             </span>
-            <Segmented
-              size="sm"
-              value={viewMode}
-              disabled={saveMutation.isPending}
-              onChange={(value) => void handleViewModeChange(value as 'visual' | 'source')}
-              options={[
-                { value: 'visual', label: t('cfg.mode_visual'), icon: <AppstoreOutlined /> },
-                { value: 'source', label: t('cfg.mode_source'), icon: <CodeOutlined /> },
-              ]}
-            />
-            <ActionMenu label={t('cfg.tools')}>
-              <ConfigBackupsButton isDirty={isDirty} isDisabled={isReadingSource} onRestored={reloadBaseline} />
-              <ToolButton icon={<ReloadOutlined />} label={t('cfg.reload')} disabled={isDirty || configQuery.isFetching || isReadingSource} onClick={() => void configQuery.refetch()} />
-              <span className="menu-label">
-                {isDirty ? t('cfg.source_dirty') : t('cfg.source_clean')}
-              </span>
-            </ActionMenu>
+            <div className="config-phone-tools">
+              <Segmented
+                size="sm"
+                value={viewMode}
+                disabled={saveMutation.isPending}
+                onChange={(value) => void handleViewModeChange(value as 'visual' | 'source')}
+                options={[
+                  { value: 'visual', label: t('cfg.mode_visual'), icon: <AppstoreOutlined /> },
+                  { value: 'source', label: t('cfg.mode_source'), icon: <CodeOutlined /> },
+                ]}
+              />
+              <ActionMenu label={t('cfg.tools')}>
+                <ConfigBackupsButton isDirty={isDirty} isDisabled={isReadingSource} onRestored={reloadBaseline} />
+                <ToolButton icon={<ReloadOutlined />} label={t('cfg.reload')} disabled={isDirty || configQuery.isFetching || isReadingSource} onClick={() => void configQuery.refetch()} />
+                <span className="menu-label">
+                  {isDirty ? t('cfg.source_dirty') : t('cfg.source_clean')}
+                </span>
+              </ActionMenu>
+            </div>
           </div>
           {viewMode === 'visual' && (
             <SearchInput

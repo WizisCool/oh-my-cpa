@@ -16,7 +16,7 @@ export default {
   'agent.capability.oauth_connect.description': 'Asks you to authorize an OAuth account privately in OMC.',
   'agent.capability.omc_overview': 'Read the deployment overview',
   'agent.capability.omc_overview.description': 'Reads health, headline usage, active alerts and cooldowns, settings, plugins and recent audit events.',
-  'agent.capability.omc_settings_update': 'Update OMC settings',
+  'agent.capability.omc_settings_update': 'Update console settings',
   'agent.capability.omc_settings_update.description': 'Changes reversible settings: the time zone, how TPS is counted, quota refresh, display names and icons.',
   'agent.capability.pricing_inspect': 'Inspect pricing',
   'agent.capability.pricing_inspect.description': 'Reads model prices, channel multipliers and unpriced models, searches the price catalog, and works out what a request would cost.',

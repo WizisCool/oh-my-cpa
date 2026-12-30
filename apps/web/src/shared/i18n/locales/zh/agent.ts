@@ -13,7 +13,7 @@ export default {
   'agent.capability.oauth_connect.description': '请你在 OMC 中私密完成 OAuth 账号授权。',
   'agent.capability.omc_overview': '查看部署概况',
   'agent.capability.omc_overview.description': '读取健康状态、核心用量、当前告警与冷却、设置、插件和近期审计事件。',
-  'agent.capability.omc_settings_update': '更新 OMC 设置',
+  'agent.capability.omc_settings_update': '更新控制台设置',
   'agent.capability.omc_settings_update.description': '修改可恢复的设置：时区、TPS 计算方式、配额刷新、显示名称与图标。',
   'agent.capability.pricing_inspect': '查看定价',
   'agent.capability.pricing_inspect.description': '读取模型价格、渠道倍率与未定价模型，搜索价格目录，并试算请求费用。',

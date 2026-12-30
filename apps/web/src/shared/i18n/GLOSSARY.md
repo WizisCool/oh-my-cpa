@@ -174,8 +174,8 @@ do not conflate them with timeout, fallback or ordinary sign-in.
 | `ru` | retention (genitive) | хранения | удержания | Genitive form of `удержание`; matches `настройки хранения`. |
 | `ru` | price book | справочник цен | price-book | Eliminates untranslated hyphenated English in Usage Events. |
 | `ru` | auth file | файл авторизации | auth файл | Eliminates unhyphenated mixed-script calques. |
-| `ru` | auth index | индекс авторизации | auth индекс | Unified across Usage Events and OMC Settings. |
-| `ru` | auth index | индекс авторизации | auth index | Unified across OMC Settings diagnostics and quota skip reasons. |
+| `ru` | auth index | индекс авторизации | auth индекс | Unified across Usage Events and Console Settings. |
+| `ru` | auth index | индекс авторизации | auth index | Unified across Console Settings diagnostics and quota skip reasons. |
 | `ru` | healthy | исправно | здорово | `Здорово` reads colloquially as "Cool!". |
 | `ru` | off-peak | внепиковая | вне пиковая | Correct Russian compound adjective spelling. |
 | `fa` | Insights | تحلیل مصرف | بینش‌ها | Approved Persian name for the usage-analysis page; avoids literal translation. |
@@ -214,7 +214,7 @@ These pairs are intentionally distinct and must not be merged by blind search-an
   range (`to − from`), so it reads `统计窗口：{n} 分钟` / `統計窗口：{n} 分鐘` / `{n}-minute window` /
   `Tetingkap {n} minit` / `Cửa sổ {n} phút` / `Окно {n} минут`; per-bar aggregation intervals in
   Insights read `interval` / `时间段`.
-- **Gateway deployment ID (`server_id`)**: Both CPA Configuration (`cfg.f_server_id`) and Ranking
+- **Gateway deployment ID (`server_id`)**: Both Gateway Configuration (`cfg.f_server_id`) and Ranking
   settings (`ranking.drawer.cpa_server_id`) render the same CPA `server_id` UUID, so both use
   `网关部署 ID` / `閘道部署 ID` / `Gateway deployment ID` across all locales.
 - **Request Records page parity**: Sidebar `nav.usage_events` and page heading `events.title` agree

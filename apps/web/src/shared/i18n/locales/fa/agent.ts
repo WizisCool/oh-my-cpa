@@ -16,7 +16,7 @@ export default {
   'agent.capability.oauth_connect.description': 'از شما می‌خواهد حساب OAuth را به‌صورت خصوصی در OMC مجوزدهی کنید.',
   "agent.capability.omc_overview": "مشاهدهٔ نمای کلی استقرار",
   "agent.capability.omc_overview.description": "سلامت، خلاصهٔ مصرف، هشدارها و دوره‌های انتظار فعال، تنظیمات، افزونه‌ها و فعالیت‌های اخیر را می‌خواند.",
-  "agent.capability.omc_settings_update": "به‌روزرسانی تنظیمات OMC",
+  "agent.capability.omc_settings_update": "به‌روزرسانی تنظیمات کنسول",
   "agent.capability.omc_settings_update.description": "تنظیمات برگشت‌پذیر را تغییر می‌دهد: منطقهٔ زمانی، نحوهٔ محاسبهٔ TPS، تازه‌سازی سهمیه، نام‌های نمایشی و آیکون‌ها.",
   "agent.capability.pricing_inspect": "بررسی قیمت‌گذاری",
   "agent.capability.pricing_inspect.description": "قیمت مدل‌ها، ضرایب کانال و مدل‌های بدون قیمت را می‌خواند، در فهرست قیمت‌ها جست‌وجو می‌کند و هزینهٔ یک درخواست را محاسبه می‌کند.",

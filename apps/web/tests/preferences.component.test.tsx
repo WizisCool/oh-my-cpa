@@ -459,7 +459,7 @@ describe('console motion preference', () => {
     api.on('GET', '/management/outbound-proxy', () => jsonResponse({ mode: 'environment', address: '', has_credentials: false, no_proxy: '', revision: 1, cpa_revision: 'cpa-1', cpa_in_sync: true }));
     api.on('GET', '/management/github-token', () => jsonResponse({ configured: false, cpa_revision: 'cpa-1' }));
     renderWithOmc(<ThemeProvider><OmcSettingsPage /></ThemeProvider>, { route: '/omc-settings#tps-calculation' });
-    const rail = await screen.findByRole('navigation', { name: 'Settings sections' });
+    const rail = await screen.findByRole('navigation', { name: 'Console Settings sections' });
     const current = () => rail.querySelector('[aria-current]')?.textContent;
     expect(current()).toBe('Language & formats');
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('switch', { name: 'TPS includes first-token latency' })));
@@ -493,7 +493,7 @@ describe('console motion preference', () => {
       expect(document.documentElement.dataset.themeMode).toBe('light');
     });
 
-    const rail = screen.getByRole('navigation', { name: 'Settings sections' });
+    const rail = screen.getByRole('navigation', { name: 'Console Settings sections' });
     fireEvent.click(rail.querySelectorAll('button')[1]);
     await waitFor(() => {
       expect(document.documentElement.dataset.themePreview).toBeUndefined();

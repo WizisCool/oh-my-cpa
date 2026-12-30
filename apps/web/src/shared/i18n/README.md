@@ -76,7 +76,7 @@ capabilities; other families are not, so adding the sentence is part of the serv
 ## Direction and bidirectional content
 
 `LanguageOption.dir` is the default direction of each language; never infer it from a language id.
-OMC Settings offers a two-option Direction control below Language. An explicit choice overrides
+Console Settings offers a two-option Direction control below Language. An explicit choice overrides
 the active language's default in this browser only, stored per language in `omc-directions` alongside
 the browser-owned `omc-lang` choice. Missing, stale or malformed values use the registry default.
 `I18nProvider` resolves the effective direction once and exposes `direction` and `setDirection`
@@ -104,7 +104,7 @@ Unicode directional controls into data to repair presentation. Free-form convers
 `dir="auto"`; numerical formatting is independent of layout direction.
 
 Persian (`fa`, `fa-IR`) is registered with `dir: 'rtl'` and can be overridden to LTR per browser in
-OMC Settings. Prose ICU counts use Persian digits; supplied values retain their formatting and
+Console Settings. Prose ICU counts use Persian digits; supplied values retain their formatting and
 technical readings use Latin digits. Dates use the Gregorian calendar and the configured time zone.
 Currency units and billing periods do not change with the language. An installed Vazirmatn font is
 preferred in the system UI stack when available.
