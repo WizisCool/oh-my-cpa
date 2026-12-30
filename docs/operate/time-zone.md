@@ -5,7 +5,7 @@ choose the server calendar. The supplied Compose files pass `TZ` to both OMC and
 default to `UTC`. For a standalone container, pass `-e TZ=Asia/Kuala_Lumpur`. Native
 deployments otherwise use the operating system timezone.
 
-In **OMC Settings → Language & formats → Time zone**, the server zone is selected automatically and marked
+In **Console Settings → Language & formats → Time zone**, the server zone is selected automatically and marked
 **Server time zone**. Every option includes its current UTC offset. A manual choice is
 persisted for the deployment; selecting the server zone restores the deployment default.
 Timestamp displays, calendar selections, daily totals and OMC service logs use this

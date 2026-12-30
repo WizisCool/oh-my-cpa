@@ -77,9 +77,30 @@ describe('payload rule disclosures', () => {
     expect(headers.map(header => header.getAttribute('aria-expanded'))).toEqual(Array(6).fill('false'));
 
     const getDefaultHeader = () => screen.getByRole('button', { name: /^Default rules/ });
-    rerender(<PayloadSurface doc={doc} onDocChange={onDocChange} validateTrigger={1} />);
+    const filterHeader = screen.getByRole('button', { name: /^Filter rules/ });
+    fireEvent.click(filterHeader);
+    rerender(<PayloadSurface doc={parseDocument(String(doc))} onDocChange={onDocChange} validateTrigger={1} />);
+    expect(getDefaultHeader().getAttribute('aria-expanded')).toBe('true');
+    expect(filterHeader.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(filterHeader);
     expect(getDefaultHeader().getAttribute('aria-expanded')).toBe('true');
     expect(onDocChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps edits scoped to the selected rule when adding and removing model rows', () => {
+    const doc = parseDocument(POPULATED_YAML);
+    render(<PayloadSurface doc={doc} onDocChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Default rules/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add rule' }));
+    const second = within(screen.getByRole('group', { name: 'Rule 2' }));
+    fireEvent.click(second.getByRole('button', { name: 'Add model' }));
+    const models = second.getAllByPlaceholderText(/Model name/);
+    fireEvent.change(models[1], { target: { value: 'model-two' } });
+    fireEvent.click(second.getByRole('button', { name: 'Remove model 1' }));
+    expect(readPayloadCategory(doc, 'default')).toMatchObject([
+      { models: [{ name: 'model-one' }] },
+      { models: [{ name: 'model-two' }] },
+    ]);
   });
 
   it('adds, validates, reorders, toggles target all vs positions, and preserves empty deletion in Replacement Rules', async () => {

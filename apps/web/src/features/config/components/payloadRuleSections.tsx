@@ -1,4 +1,5 @@
 import React from 'react';
+import { useT } from '@/shared/i18n';
 import { Select } from '@/shared/components/ui/select';
 import { Segmented } from '@/shared/components/ui/segmented';
 import { Button } from '@/shared/components/ui/button';
@@ -129,7 +130,8 @@ export function renderModelsSection(
                   >
                     {t('cfg.payload_model_advanced')}
                   </Button>
-                  <Button
+                  <ToolButton
+                    label={t('cfg.payload_model_remove', { n: mIdx + 1 })}
                     size="sm"
                     variant="ghost"
                     danger
@@ -153,7 +155,7 @@ export function renderModelsSection(
         <div className="payload-sub-actions">
           <Button
             size="sm"
-            variant="dashed"
+            variant="ghost"
             icon={<PlusOutlined />}
             onClick={() => addModelToRule(category, ruleIndex)}
           >
@@ -295,7 +297,8 @@ export function renderTypedParamsSection(draft: PayloadRulesDraft, category: 'de
                     )}
                   </div>
 
-                  <Button
+                  <ToolButton
+                    label={t('cfg.payload_param_remove', { n: pIdx + 1 })}
                     size="sm"
                     variant="ghost"
                     danger
@@ -313,7 +316,7 @@ export function renderTypedParamsSection(draft: PayloadRulesDraft, category: 'de
         </div>
 
         <div className="payload-sub-actions">
-          <Button size="sm" variant="dashed" icon={<PlusOutlined />} onClick={addParam}>
+          <Button size="sm" variant="ghost" icon={<PlusOutlined />} onClick={addParam}>
             {t('cfg.payload_param_add')}
           </Button>
         </div>
@@ -399,7 +402,8 @@ export function renderRawParamsSection(draft: PayloadRulesDraft, category: 'defa
                       onBlur={() => markTouched(p.id)}
                     />
                   </div>
-                  <Button
+                  <ToolButton
+                    label={t('cfg.payload_param_remove', { n: pIdx + 1 })}
                     size="sm"
                     variant="ghost"
                     danger
@@ -417,7 +421,7 @@ export function renderRawParamsSection(draft: PayloadRulesDraft, category: 'defa
         </div>
 
         <div className="payload-sub-actions">
-          <Button size="sm" variant="dashed" icon={<PlusOutlined />} onClick={addRawParam}>
+          <Button size="sm" variant="ghost" icon={<PlusOutlined />} onClick={addRawParam}>
             {t('cfg.payload_param_add')}
           </Button>
         </div>
@@ -489,7 +493,8 @@ export function renderFilterParamsSection(draft: PayloadRulesDraft, ruleIndex: n
                     onChange={(e) => updateFilterParam(pIdx, e.target.value)}
                     onBlur={() => markTouched(p.id)}
                   />
-                  <Button
+                  <ToolButton
+                    label={t('cfg.payload_param_remove', { n: pIdx + 1 })}
                     size="sm"
                     variant="ghost"
                     danger
@@ -505,7 +510,7 @@ export function renderFilterParamsSection(draft: PayloadRulesDraft, ruleIndex: n
         </div>
 
         <div className="payload-sub-actions">
-          <Button size="sm" variant="dashed" icon={<PlusOutlined />} onClick={addFilterParam}>
+          <Button size="sm" variant="ghost" icon={<PlusOutlined />} onClick={addFilterParam}>
             {t('cfg.payload_filter_add')}
           </Button>
         </div>
@@ -513,200 +518,106 @@ export function renderFilterParamsSection(draft: PayloadRulesDraft, ruleIndex: n
     );
 }
 
-export function renderTypedCategoryContent(draft: PayloadRulesDraft, category: 'default' | 'override') {
-  const {
-    defaultRules,
-    overrideRules,
-    addTypedRule,
-    deleteTypedRule,
-    t,
-  } = draft;
+function RuleList({ children, onAdd, addTestId, notice }: {
+  children: React.ReactElement[];
+  onAdd: () => void;
+  addTestId?: string;
+  notice?: React.ReactNode;
+}) {
+  const t = useT();
+  const isEmpty = children.length === 0;
+  return (
+    <div className="payload-rules-stack">
+      {notice}
+      {children}
+      <div className={isEmpty ? 'payload-empty-box' : undefined}>
+        {isEmpty && <span className="text-muted-foreground">{t('cfg.payload_no_rules')}</span>}
+        <Button
+          size="sm"
+          variant={isEmpty ? 'secondary' : 'dashed'}
+          block={!isEmpty}
+          icon={<PlusOutlined />}
+          onClick={onAdd}
+          data-testid={addTestId}
+        >
+          {t('cfg.payload_add_rule')}
+        </Button>
+      </div>
+    </div>
+  );
+}
 
-    const rules = category === 'default' ? defaultRules : overrideRules;
-    if (rules.length === 0) {
-      return (
-        <div className="payload-empty-box">
-          <span className="text-muted-foreground">{t('cfg.payload_no_rules')}</span>
-          <Button
-            size="sm"
-            icon={<PlusOutlined />}
-            onClick={() => addTypedRule(category)}
+function RuleCard({ index, onDelete, actions, testId, children }: {
+  index: number;
+  onDelete: () => void;
+  actions?: React.ReactNode;
+  testId?: string;
+  children: React.ReactNode;
+}) {
+  const t = useT();
+  const title = t('cfg.payload_rule_num', { n: index + 1 });
+  return (
+    <div className="payload-rule-card" role="group" aria-label={title} data-testid={testId}>
+      <div className="payload-rule-card-header">
+        <span className="payload-rule-card-title">{title}</span>
+        <div className="payload-rule-card-actions">
+          {actions}
+          <ConfirmAction
+            title={t('cfg.payload_delete_rule_confirm')}
+            confirmLabel={t('common.delete')}
+            isDanger
+            onConfirm={onDelete}
           >
-            {t('cfg.payload_add_rule')}
-          </Button>
-        </div>
-      );
-    }
-
-    return (
-      <div className="payload-rules-stack">
-        {rules.map((r, rIdx) => (
-          <div key={r.id} className="payload-rule-card">
-            <div className="payload-rule-card-header">
-              <span className="payload-rule-card-title">
-                {t('cfg.payload_rule_num', { n: rIdx + 1 })}
-              </span>
-              <ConfirmAction
-                title={t('cfg.payload_delete_rule_confirm')}
-                confirmLabel={t('common.delete')}
-                isDanger
-                onConfirm={() => deleteTypedRule(category, rIdx)}
-              >
-                <Button size="sm" variant="ghost" danger icon={<DeleteOutlined />}>
-                  {t('cfg.payload_delete_rule')}
-                </Button>
-              </ConfirmAction>
-            </div>
-
-            <div className="payload-rule-card-body">
-              {renderModelsSection(draft, category, rIdx, r.models, r.id)}
-              {renderTypedParamsSection(draft, category, rIdx, r.params)}
-            </div>
-          </div>
-        ))}
-
-        <div className="payload-add-rule-footer">
-          <Button
-            size="sm"
-            variant="dashed"
-            icon={<PlusOutlined />}
-            onClick={() => addTypedRule(category)}
-          >
-            {t('cfg.payload_add_rule')}
-          </Button>
+            <Button size="sm" variant="ghost" danger icon={<DeleteOutlined />}>
+              {t('cfg.payload_delete_rule')}
+            </Button>
+          </ConfirmAction>
         </div>
       </div>
-    );
+      <div className="payload-rule-card-body">{children}</div>
+    </div>
+  );
+}
+
+export function renderTypedCategoryContent(draft: PayloadRulesDraft, category: 'default' | 'override') {
+  const rules = category === 'default' ? draft.defaultRules : draft.overrideRules;
+  return (
+    <RuleList onAdd={() => draft.addTypedRule(category)}>
+      {rules.map((rule, index) => (
+        <RuleCard key={rule.id} index={index} onDelete={() => draft.deleteTypedRule(category, index)}>
+          {renderModelsSection(draft, category, index, rule.models, rule.id)}
+          {renderTypedParamsSection(draft, category, index, rule.params)}
+        </RuleCard>
+      ))}
+    </RuleList>
+  );
 }
 
 export function renderRawCategoryContent(draft: PayloadRulesDraft, category: 'default-raw' | 'override-raw') {
-  const {
-    defaultRawRules,
-    overrideRawRules,
-    addRawRule,
-    deleteRawRule,
-    t,
-  } = draft;
-
-    const rules = category === 'default-raw' ? defaultRawRules : overrideRawRules;
-    if (rules.length === 0) {
-      return (
-        <div className="payload-empty-box">
-          <span className="text-muted-foreground">{t('cfg.payload_no_rules')}</span>
-          <Button
-            size="sm"
-            icon={<PlusOutlined />}
-            onClick={() => addRawRule(category)}
-          >
-            {t('cfg.payload_add_rule')}
-          </Button>
-        </div>
-      );
-    }
-
-    return (
-      <div className="payload-rules-stack">
-        {rules.map((r, rIdx) => (
-          <div key={r.id} className="payload-rule-card">
-            <div className="payload-rule-card-header">
-              <span className="payload-rule-card-title">
-                {t('cfg.payload_rule_num', { n: rIdx + 1 })}
-              </span>
-              <ConfirmAction
-                title={t('cfg.payload_delete_rule_confirm')}
-                confirmLabel={t('common.delete')}
-                isDanger
-                onConfirm={() => deleteRawRule(category, rIdx)}
-              >
-                <Button size="sm" variant="ghost" danger icon={<DeleteOutlined />}>
-                  {t('cfg.payload_delete_rule')}
-                </Button>
-              </ConfirmAction>
-            </div>
-
-            <div className="payload-rule-card-body">
-              {renderModelsSection(draft, category, rIdx, r.models, r.id)}
-              {renderRawParamsSection(draft, category, rIdx, r.params)}
-            </div>
-          </div>
-        ))}
-
-        <div className="payload-add-rule-footer">
-          <Button
-            size="sm"
-            variant="dashed"
-            icon={<PlusOutlined />}
-            onClick={() => addRawRule(category)}
-          >
-            {t('cfg.payload_add_rule')}
-          </Button>
-        </div>
-      </div>
-    );
+  const rules = category === 'default-raw' ? draft.defaultRawRules : draft.overrideRawRules;
+  return (
+    <RuleList onAdd={() => draft.addRawRule(category)}>
+      {rules.map((rule, index) => (
+        <RuleCard key={rule.id} index={index} onDelete={() => draft.deleteRawRule(category, index)}>
+          {renderModelsSection(draft, category, index, rule.models, rule.id)}
+          {renderRawParamsSection(draft, category, index, rule.params)}
+        </RuleCard>
+      ))}
+    </RuleList>
+  );
 }
 
 export function renderFilterCategoryContent(draft: PayloadRulesDraft) {
-  const {
-    filterRules,
-    addFilterRule,
-    deleteFilterRule,
-    t,
-  } = draft;
-
-    if (filterRules.length === 0) {
-      return (
-        <div className="payload-empty-box">
-          <span className="text-muted-foreground">{t('cfg.payload_no_rules')}</span>
-          <Button
-            size="sm"
-            icon={<PlusOutlined />}
-            onClick={addFilterRule}
-          >
-            {t('cfg.payload_add_rule')}
-          </Button>
-        </div>
-      );
-    }
-
-    return (
-      <div className="payload-rules-stack">
-        {filterRules.map((r, rIdx) => (
-          <div key={r.id} className="payload-rule-card">
-            <div className="payload-rule-card-header">
-              <span className="payload-rule-card-title">
-                {t('cfg.payload_rule_num', { n: rIdx + 1 })}
-              </span>
-              <ConfirmAction
-                title={t('cfg.payload_delete_rule_confirm')}
-                confirmLabel={t('common.delete')}
-                isDanger
-                onConfirm={() => deleteFilterRule(rIdx)}
-              >
-                <Button size="sm" variant="ghost" danger icon={<DeleteOutlined />}>
-                  {t('cfg.payload_delete_rule')}
-                </Button>
-              </ConfirmAction>
-            </div>
-
-            <div className="payload-rule-card-body">
-              {renderModelsSection(draft, 'filter', rIdx, r.models, r.id)}
-              {renderFilterParamsSection(draft, rIdx, r.params)}
-            </div>
-          </div>
-        ))}
-
-        <div className="payload-add-rule-footer">
-          <Button
-            size="sm"
-            variant="dashed"
-            icon={<PlusOutlined />}
-            onClick={addFilterRule}
-          >
-            {t('cfg.payload_add_rule')}
-          </Button>
-        </div>
-      </div>
-    );
+  return (
+    <RuleList onAdd={draft.addFilterRule}>
+      {draft.filterRules.map((rule, index) => (
+        <RuleCard key={rule.id} index={index} onDelete={() => draft.deleteFilterRule(index)}>
+          {renderModelsSection(draft, 'filter', index, rule.models, rule.id)}
+          {renderFilterParamsSection(draft, index, rule.params)}
+        </RuleCard>
+      ))}
+    </RuleList>
+  );
 }
 
 // ── Replace rules: target (role: user, all | positions) & ordered replacements ─
@@ -1344,7 +1255,7 @@ const ReplaceEntriesList: React.FC<ReplaceEntriesListProps> = ({
       <div className="payload-sub-actions">
         <Button
           size="sm"
-          variant="dashed"
+          variant="ghost"
           icon={<PlusOutlined />}
           onClick={addReplacement}
           data-testid={`payload-replace-add-entry-${ruleIndex}`}
@@ -1559,7 +1470,7 @@ const ReplacePathsEditor: React.FC<ReplacePathsEditorProps> = ({
       <div className="payload-sub-actions">
         <Button
           size="sm"
-          variant="dashed"
+          variant="ghost"
           icon={<PlusOutlined />}
           onClick={addPath}
           data-testid={`payload-replace-add-path-${ruleIndex}`}
@@ -1971,91 +1882,48 @@ export function renderReplaceCategoryContent(draft: PayloadRulesDraft) {
     />
   ) : null;
 
-  if (replaceRules.length === 0) {
-    return (
-      <div className="payload-rules-stack">
-        {unresolvedBanner}
-        <div className="payload-empty-box">
-          <span className="text-muted-foreground">{t('cfg.payload_no_rules')}</span>
-          <Button
-            size="sm"
-            icon={<PlusOutlined />}
-            onClick={addReplaceRule}
-            data-testid="payload-replace-add-rule"
-          >
-            {t('cfg.payload_add_rule')}
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="payload-rules-stack">
-      {unresolvedBanner}
-      {replaceRules.map((r, rIdx) => (
-        <div key={r.id} className="payload-rule-card" data-testid={`payload-replace-rule-card-${rIdx}`}>
-          <div className="payload-rule-card-header">
-            <span className="payload-rule-card-title">
-              {t('cfg.payload_rule_num', { n: rIdx + 1 })}
-            </span>
-            <div className="payload-rule-card-actions">
-              <Button
+    <RuleList onAdd={addReplaceRule} addTestId="payload-replace-add-rule" notice={unresolvedBanner}>
+      {replaceRules.map((rule, index) => (
+        <RuleCard
+          key={rule.id}
+          index={index}
+          testId={`payload-replace-rule-card-${index}`}
+          onDelete={() => deleteReplaceRule(index)}
+          actions={(
+            <>
+              <ToolButton
                 size="sm"
                 variant="ghost"
                 icon={<ArrowUpOutlined />}
-                disabled={rIdx === 0}
-                aria-label={t('cfg.payload_replace_rule_move_up', { n: rIdx + 1 })}
-                onClick={() => moveReplaceRule(rIdx, -1)}
-                data-testid={`payload-replace-rule-up-${rIdx}`}
+                disabled={index === 0}
+                label={t('cfg.payload_replace_rule_move_up', { n: index + 1 })}
+                onClick={() => moveReplaceRule(index, -1)}
+                data-testid={`payload-replace-rule-up-${index}`}
               />
-              <Button
+              <ToolButton
                 size="sm"
                 variant="ghost"
                 icon={<ArrowDownOutlined />}
-                disabled={rIdx === replaceRules.length - 1}
-                aria-label={t('cfg.payload_replace_rule_move_down', { n: rIdx + 1 })}
-                onClick={() => moveReplaceRule(rIdx, 1)}
-                data-testid={`payload-replace-rule-down-${rIdx}`}
+                disabled={index === replaceRules.length - 1}
+                label={t('cfg.payload_replace_rule_move_down', { n: index + 1 })}
+                onClick={() => moveReplaceRule(index, 1)}
+                data-testid={`payload-replace-rule-down-${index}`}
               />
-              <ConfirmAction
-                title={t('cfg.payload_delete_rule_confirm')}
-                confirmLabel={t('common.delete')}
-                isDanger
-                onConfirm={() => deleteReplaceRule(rIdx)}
-              >
-                <Button size="sm" variant="ghost" danger icon={<DeleteOutlined />}>
-                  {t('cfg.payload_delete_rule')}
-                </Button>
-              </ConfirmAction>
-            </div>
-          </div>
-
-          <div className="payload-rule-card-body">
-            {renderModelsSection(draft, 'replace', rIdx, r.models, r.id)}
-            {renderReplaceTargetSection(draft, rIdx, r.target, r.id)}
-            <ReplaceEntriesList
-              draft={draft}
-              ruleIndex={rIdx}
-              ruleId={r.id}
-              replacements={r.replacements}
-              hasInvalidShape={Boolean(r.invalidReplacements)}
-            />
-          </div>
-        </div>
-      ))}
-
-      <div className="payload-add-rule-footer">
-        <Button
-          size="sm"
-          variant="dashed"
-          icon={<PlusOutlined />}
-          onClick={addReplaceRule}
-          data-testid="payload-replace-add-rule"
+            </>
+          )}
         >
-          {t('cfg.payload_add_rule')}
-        </Button>
-      </div>
-    </div>
+          {renderModelsSection(draft, 'replace', index, rule.models, rule.id)}
+          {renderReplaceTargetSection(draft, index, rule.target, rule.id)}
+          <ReplaceEntriesList
+            draft={draft}
+            ruleIndex={index}
+            ruleId={rule.id}
+            replacements={rule.replacements}
+            hasInvalidShape={Boolean(rule.invalidReplacements)}
+          />
+        </RuleCard>
+      ))}
+    </RuleList>
   );
 }

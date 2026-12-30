@@ -2,14 +2,14 @@
 
 ## Display currency
 
-**OMC Settings → Language & formats → Display currency** converts
+**Console Settings → Language & formats → Display currency** converts
 Dashboard, Request Records and Insights readouts using cached Frankfurter USD-base
 exchange rates (`api.frankfurter.dev`, refreshed daily or on demand and persisted in
 `exchange_rate_cache`). Model Pricing, price editing and stored accounting remain in USD.
 
 ## TPS calculation
 
-**OMC Settings → Language & formats → TPS includes first-token
+**Console Settings → Language & formats → TPS includes first-token
 latency** decides whether request-record and Playground TPS counts the wait for the first token (the
 default) or excludes it when valid first-token timing is available and either there are no reasoning
 tokens or a non-reasoning first-token boundary is known. Stored usage and timing are never rewritten.

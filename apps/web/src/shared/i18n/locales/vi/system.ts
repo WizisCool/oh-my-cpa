@@ -110,7 +110,7 @@ export default {
   'sys.update_already_current': '{product} đã chạy image mới nhất',
   'sys.update_rolled_back': 'Cập nhật {product} thất bại và đã khôi phục phiên bản trước: {msg}',
   'sys.update_failed': 'Cập nhật {product} thất bại: {msg}',
-  'sys.outbound_proxy_unavailable': 'Không có cài đặt mạng gửi đi. Kiểm tra Cài đặt OMC.',
+  'sys.outbound_proxy_unavailable': 'Không có cài đặt mạng gửi đi. Kiểm tra Cài đặt console.',
   'sys.image_pull_proxy_unsupported': 'Bộ cập nhật không hỗ trợ tuyến tải image đã chọn.',
   'sys.update_outcome_unknown': 'Không lấy được kết quả cập nhật {product}. Phiên bản hiển thị là bản đang chạy',
   'sys.update_stage.pulling': 'Đang tải image mới…',

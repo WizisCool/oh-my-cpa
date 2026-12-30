@@ -58,8 +58,7 @@ export function ConfigGroupPanel({ group, draft, visibleFieldIds, isOnlyGroup = 
   };
 
   if (group.variant === 'payload-builder') {
-    // Its rule categories draw the group's enclosure themselves, without its clip, which would cut
-    // the focus rings of what opens inside.
+    // Each category has its own surface; a surrounding settings group would clip focus rings.
     return (
       <div id={groupAnchorId(group.id)} className="payload-builder-group">
         {caption.title && <SectionHeading className="settings-section-head" title={caption.title} extra={origin} />}

@@ -2150,7 +2150,7 @@ test('shared settings groups keep surface shadows outside paint containment', ()
   const css = readStrippedSource('index.css');
   const groupSource = readSource('shared/components/common/SettingsGroup.tsx');
   assert.match(groupSource, /className="settings-group"/);
-  assert.match(css, /:is\(\.settings-group, \.payload-collapse\)\s*\{[^}]*box-shadow:\s*var\(--shadow-edge\)/);
+  assert.match(css, /\.settings-group\s*\{[^}]*box-shadow:\s*var\(--shadow-edge\)/);
   const deferred = [...css.matchAll(/([^{}]+)\{([^{}]*content-visibility:\s*auto;[^{}]*)\}/g)]
     .filter(([, selector]) => /\.(?:settings-section|settings-group|omc-settings-group)/.test(selector!));
   assert.equal(deferred.length, 0, 'the shared settings layout does not contain descendant edge shadows');

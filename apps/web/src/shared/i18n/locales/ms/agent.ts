@@ -16,7 +16,7 @@ export default {
   "agent.capability.oauth_connect.description": "Meminta anda membenarkan akaun OAuth secara peribadi dalam OMC.",
   "agent.capability.omc_overview": "Baca gambaran keseluruhan",
   "agent.capability.omc_overview.description": "Membaca kesihatan, penggunaan utama, amaran dan penyejukan aktif, tetapan, pemalam dan peristiwa audit terkini.",
-  "agent.capability.omc_settings_update": "Kemas kini tetapan OMC",
+  "agent.capability.omc_settings_update": "Kemas kini tetapan konsol",
   "agent.capability.omc_settings_update.description": "Mengubah tetapan yang boleh dipulihkan: zon waktu, cara TPS dikira, penyegaran kuota, nama paparan dan ikon.",
   "agent.capability.pricing_inspect": "Semak harga",
   "agent.capability.pricing_inspect.description": "Membaca harga model, pengganda saluran dan model tanpa harga, mencari katalog harga, dan mengira kos sesuatu permintaan.",

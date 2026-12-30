@@ -16,7 +16,7 @@ export default {
   "agent.capability.oauth_connect.description": "請你在 OMC 中私密完成 OAuth 帳戶授權。",
   "agent.capability.omc_overview": "查看部署概況",
   "agent.capability.omc_overview.description": "讀取健康狀態、核心用量、目前告警與冷卻、設定、外掛程式和近期稽核事件。",
-  "agent.capability.omc_settings_update": "更新 OMC 設定",
+  "agent.capability.omc_settings_update": "更新控制台設定",
   "agent.capability.omc_settings_update.description": "修改可還原的設定：時區、TPS 計算方式、配額重新整理、顯示名稱與圖示。",
   "agent.capability.pricing_inspect": "查看定價",
   "agent.capability.pricing_inspect.description": "讀取模型價格、渠道倍率與未定價模型，搜尋價格目錄，並試算請求費用。",

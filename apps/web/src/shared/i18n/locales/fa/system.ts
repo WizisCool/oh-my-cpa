@@ -110,7 +110,7 @@ export default {
   'sys.update_already_current': '{product} از قبل آخرین ایمیج را اجرا می‌کند',
   'sys.update_rolled_back': 'به‌روزرسانی {product} ناموفق بود و نسخهٔ قبل بازیابی شد: {msg}',
   'sys.update_failed': 'به‌روزرسانی {product} ناموفق بود: {msg}',
-  'sys.outbound_proxy_unavailable': 'تنظیمات شبکهٔ خروجی در دسترس نیست. تنظیمات OMC را بررسی کنید.',
+  'sys.outbound_proxy_unavailable': 'تنظیمات شبکهٔ خروجی در دسترس نیست. تنظیمات کنسول را بررسی کنید.',
   'sys.image_pull_proxy_unsupported': 'به‌روزرسان از مسیر دانلود ایمیج انتخابی پشتیبانی نمی‌کند.',
   'sys.update_outcome_unknown': 'نتیجهٔ به‌روزرسانی {product} دریافت نشد؛ نسخهٔ نمایش‌داده‌شده نسخهٔ در حال اجراست',
   'sys.update_stage.pulling': 'در حال دریافت ایمیج جدید…',

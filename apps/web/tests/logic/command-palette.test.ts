@@ -10,15 +10,15 @@ const labels = (groups: ReturnType<typeof rankCommands>) => groups.map((group) =
 
 test('an empty query lists the pages and actions, a query lists what answers every word', () => {
   const commands = [
-    command('page', '配置面板', { keywords: ' config' }),
+    command('page', '网关配置', { keywords: ' config' }),
     command('setting', '请求重试次数', { detail: '网络配置', code: 'routing.retry.request-retry' }),
     command('setting', '最长冷却等待', { detail: '网络配置', code: 'routing.retry.max-retry-interval' }),
     command('credential', 'Claude Pro main', { detail: 'Claude' }),
     command('action', '刷新全部', { keywords: 'refresh reload' }),
   ];
-  assert.deepEqual(labels(rankCommands(commands, '  ')), [['page', '配置面板'], ['action', '刷新全部']]);
+  assert.deepEqual(labels(rankCommands(commands, '  ')), [['page', '网关配置'], ['action', '刷新全部']]);
   // A page answers to its address in English while the console is read in Chinese.
-  assert.deepEqual(labels(rankCommands(commands, 'config')), [['page', '配置面板']]);
+  assert.deepEqual(labels(rankCommands(commands, 'config')), [['page', '网关配置']]);
   assert.deepEqual(labels(rankCommands(commands, 'retry max')), [['setting', '最长冷却等待']]);
   assert.deepEqual(labels(rankCommands(commands, '重试 routing')), [['setting', '请求重试次数']]);
   assert.deepEqual(rankCommands(commands, 'claude zzz'), []);

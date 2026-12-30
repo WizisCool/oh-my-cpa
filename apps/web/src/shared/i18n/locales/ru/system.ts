@@ -110,7 +110,7 @@ export default {
   'sys.update_already_current': '{product} уже использует последнюю версию образа',
   'sys.update_rolled_back': 'Обновление {product} не удалось и предыдущая версия восстановлена: {msg}',
   'sys.update_failed': 'Обновление {product} не удалось: {msg}',
-  'sys.outbound_proxy_unavailable': 'Настройки исходящей сети недоступны. Проверьте раздел «Настройки OMC».',
+  'sys.outbound_proxy_unavailable': 'Настройки исходящей сети недоступны. Проверьте раздел «Настройки консоли».',
   'sys.image_pull_proxy_unsupported': 'Updater не поддерживает выбранный маршрут загрузки образа.',
   'sys.update_outcome_unknown': 'Не удалось получить результат обновления {product}; показанная версия — то, что запущено сейчас',
   'sys.update_stage.pulling': 'Загрузка нового образа…',

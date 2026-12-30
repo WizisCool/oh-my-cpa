@@ -16,7 +16,7 @@ export default {
   'agent.capability.oauth_connect.description': 'Yêu cầu bạn cấp quyền một tài khoản OAuth một cách riêng tư trong OMC.',
   'agent.capability.omc_overview': 'Xem tổng quan hệ thống',
   'agent.capability.omc_overview.description': 'Đọc tình trạng, mức sử dụng chính, cảnh báo và thời gian chờ đang hiệu lực, cài đặt, plugin và sự kiện kiểm toán gần đây.',
-  'agent.capability.omc_settings_update': 'Cập nhật cài đặt OMC',
+  'agent.capability.omc_settings_update': 'Cập nhật cài đặt console',
   'agent.capability.omc_settings_update.description': 'Thay đổi các cài đặt có thể khôi phục: múi giờ, cách tính TPS, làm mới hạn mức, tên hiển thị và biểu tượng.',
   'agent.capability.pricing_inspect': 'Kiểm tra giá',
   'agent.capability.pricing_inspect.description': 'Đọc giá model, hệ số kênh và model chưa có giá, tìm trong danh mục giá và ước tính chi phí của một request.',

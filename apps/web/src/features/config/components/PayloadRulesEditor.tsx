@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useEffect, useState } from 'react';
 
+import { Tag } from '@/shared/components/common/Tag';
 import { Collapse } from '@/shared/components/common/Collapse';
 import { Combobox } from '@/shared/components/ui/combobox';
 import { Select } from '@/shared/components/ui/select';
@@ -99,10 +100,10 @@ export const PayloadRulesEditor: React.FC<PayloadRulesEditorProps> = ({
     label: (
       <span className="payload-category">
         <span className="payload-category-text">
-          <span className="setting-title">{name}</span>
-          <span className="setting-note">{description}</span>
+          <span className="payload-category-title">{name}</span>
+          <span className="payload-category-desc">{description}</span>
         </span>
-        {count > 0 && <span className="payload-category-count">{count}</span>}
+        {count > 0 && <Tag className="tabular-nums">{count}</Tag>}
       </span>
     ),
     children,
@@ -207,9 +208,9 @@ export const PayloadRulesEditor: React.FC<PayloadRulesEditorProps> = ({
   return (
     <div className="payload-rules-container">
       <Collapse
-        variant="ghost"
+        variant="cards"
         activeKey={activePanels}
-        onChange={(keys) => setActivePanels(Array.isArray(keys) ? keys : [keys])}
+        onChange={setActivePanels}
         items={items}
         className="payload-collapse"
       />

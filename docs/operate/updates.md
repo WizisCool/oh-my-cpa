@@ -10,7 +10,7 @@ updater behave.
 The System Information page reports the running and published versions of both Oh My
 CPA and your gateway. It reads release metadata from `api.github.com` only — fixed host,
 no operator-supplied URL — using the OMC outbound network policy. Background sweeps run on the
-intervals chosen in **OMC Settings → Updates & plugins** (OMC & CPA version checks and
+intervals chosen in **Console Settings → Updates & plugins** (OMC & CPA version checks and
 plugin store update checks can each be tuned independently from 15 minutes to 24 hours, or
 turned off, defaulting to hourly); opening the page and the
 **Check for updates** button also check, subject to a fifteen-minute floor per product
@@ -51,8 +51,8 @@ when it is opened, which is what an air-gapped or test deployment wants, since a
 visit is not an operator asking a question. The **Check for updates** button works
 either way. GitHub's unauthenticated budget is 60 requests per hour for the address
 making them, and the page says so when a check is refused for that reason. The checks use the
-gateway's GitHub token (`server.github-token`), managed directly in **OMC Settings → Network → GitHub token**
-(with live quota verification) and also editable via **Configuration → Access & Auth** or `config.yaml` —
+gateway's GitHub token (`server.github-token`), managed directly in **Console Settings → Network → GitHub token**
+(with live quota verification) and also editable via **Gateway Configuration → Access & auth** or `config.yaml` —
 so a deployment configures GitHub once and both processes benefit:
 a token raises that budget to 5,000 and exempts conditional requests from it. OMC reads it
 from the gateway's configuration, holds it in memory, and never returns it to a browser.
@@ -64,7 +64,7 @@ and links to the source while the notes themselves are unavailable.
 
 On both container deployments with an updater and native executable deployments (Windows,
 Linux, macOS and FreeBSD), the System Information page offers **Update now** beside a
-product that has a newer release. Under **OMC Settings → Updates & plugins**,
+product that has a newer release. Under **Console Settings → Updates & plugins**,
 operators can also enable opt-in **Auto-update Oh My CPA** and **Auto-update CLIProxyAPI**
 so scheduled version checks automatically apply newer releases (respecting version
 dismissals, applying at most one product per sweep with CPA before OMC, and refusing to
@@ -92,7 +92,7 @@ Security boundary:
 - The token is an HMAC of `OMCPA_MASTER_KEY`. Neither container stores it, and it is
   not logged. Changing the master key needs no step here: the updater reads the
   console's current value from Docker.
-- The updater accepts a product name and an optional route from OMC Settings → Network →
+- The updater accepts a product name and an optional route from Console Settings → Network →
   Network proxy: a proxy URL, `direct`, or nothing for the daemon's own configuration. It
   validates the proxy's protocol and address before downloading.
   It never takes an image, a container name or a command from the console.
@@ -142,7 +142,7 @@ following redirects only to GitHub's own asset hosts over HTTPS, through the sam
 settings as the update check. By default, the Docker daemon pulls images using its own
 registry and proxy configuration.
 
-**OMC Settings → Network → Network proxy** chooses the outbound route. The default follows the
+**Console Settings → Network → Network proxy** chooses the outbound route. The default follows the
 existing deployment: OMC uses its environment, CPA retains its configuration, and the
 Docker daemon pulls images. Choosing a proxy or direct route also sets CPA's
 `requests.proxy-url` through the normal revision-checked, audited configuration write
