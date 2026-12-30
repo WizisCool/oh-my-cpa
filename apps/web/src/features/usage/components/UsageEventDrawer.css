@@ -277,7 +277,7 @@
 }
 .req-model-substituted {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
   color: var(--warn);
 }

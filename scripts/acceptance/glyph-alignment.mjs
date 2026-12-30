@@ -258,9 +258,12 @@ export async function auditGlyphAlignment(page) {
           if (glyphBox.right > siblingBox.left + 4 && siblingBox.right > glyphBox.left + 4) continue;
 
           const glyphCenterY = (glyphBox.top + glyphBox.bottom) / 2;
-          // An icon intentionally centred on a multi-line stack (title + subtitle) aligns to the
-          // stack's midpoint rather than to line 1.
-          if (style.alignItems === 'center' && siblingBox.height > 28 && Math.abs(glyphCenterY - (siblingBox.top + siblingBox.bottom) / 2) <= 1.5) {
+          // An icon intentionally centred on a multi-part vertical stack (title + subtitle)
+          // aligns to the stack's midpoint rather than to line 1; never exempt a single wrapped
+          // label element, whose icon must stay aligned to its first line.
+          const visibleSubChildren = [...textSibling.children].filter((child) => isVisible(child) && !isScreenReaderOnly(child));
+          const isMultiPartStack = !textSibling.classList.contains('glyph-label') && visibleSubChildren.length >= 2;
+          if (style.alignItems === 'center' && isMultiPartStack && siblingBox.height > 28 && Math.abs(glyphCenterY - (siblingBox.top + siblingBox.bottom) / 2) <= 1.5) {
             continue;
           }
           const capCenterY = measureFirstLineCapCenter(textSibling);

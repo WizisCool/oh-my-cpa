@@ -1598,6 +1598,10 @@ test('a label beside a glyph trims its half-leading so the word centres on the c
 
   // System Information uses `PanelTitle wrap` instead of overriding `.panel-title` or
   // `[data-slot="panel-head"]` to `align-items: flex-start`, which shifted icons above titles.
+  const panelTitleTsx = readStrippedSource('shared/components/common/PanelTitle.tsx');
+  assert.match(panelTitleTsx, /cn\('panel-title',\s*wrap && 'is-wrapping'\)/);
+  assert.match(panelTitleTsx, /cn\('panel-title-icon',\s*wrap && 'glyph-lead'\)/);
+  assert.match(panelTitleTsx, /cn\('panel-title-text glyph-label',\s*!wrap && 'is-clipped'\)/);
   const systemCss = readStrippedSource('features/system/SystemPage.module.css');
   assert.doesNotMatch(systemCss, /:global\(\.panel-title-main\)/);
   assert.doesNotMatch(systemCss, /:global\(\[data-slot="panel-head"\]\)/);

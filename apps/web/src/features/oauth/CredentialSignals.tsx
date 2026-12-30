@@ -289,7 +289,7 @@ function CredentialNotices({ record, facts, actions }: RecordSignalProps) {
     >
       {first.isPassing ? <ClockCircleOutlined aria-hidden /> : <WarningOutlined aria-hidden />}
       <span className={cn(styles['notice-title'], 'glyph-label is-clipped')}>{first.title}</span>
-      {more > 0 && <span className={cn(styles['notice-more'], 'glyph-label')}>+{more}</span>}
+      {more > 0 && <span className={styles['notice-more']}><span className="glyph-label">+{more}</span></span>}
     </ConditionPopover>
   );
 }
