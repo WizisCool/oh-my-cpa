@@ -240,9 +240,15 @@ test('ReasoningEffortPicker lists minimal without ultra and edits custom strings
   expect(apply.disabled).toBe(true);
   expect(within(popover).getByRole('alert')).toBeTruthy();
 
+  fireEvent.change(input, { target: { value: ` ${'a'.repeat(65)} ` } });
+  expect(apply.disabled).toBe(true);
+  expect(within(popover).getByRole('alert')).toBeTruthy();
+
   fireEvent.change(input, { target: { value: '  auto  ' } });
   expect(apply.disabled).toBe(false);
   expect(within(popover).queryByRole('alert')).toBeNull();
+  // Enter in the custom input must not be intercepted by ComposerPicker's search-box shortcut.
+  expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true);
   fireEvent.submit(within(popover).getByTestId('effort-custom-form'));
   expect(onChange).toHaveBeenCalledExactlyOnceWith('auto');
 

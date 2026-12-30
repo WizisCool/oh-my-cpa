@@ -120,7 +120,6 @@ export function ReasoningEffortPicker({ value, onChange, isDisabled = false }: R
                     monospace
                     allowClear
                     clearLabel={t('cfg.ice_clear')}
-                    maxLength={MAX_REASONING_EFFORT_LENGTH}
                     value={draft}
                     placeholder={t('conversation.effort.custom_placeholder')}
                     aria-label={t('conversation.effort.custom_title')}
