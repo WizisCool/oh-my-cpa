@@ -89,7 +89,7 @@ func EvaluateStatusAndRecommendation(q *NormalizedQuota, nowMS int64) {
 						Status:   "credits_available",
 						Priority: "high",
 						Action:   "redeem_credit",
-						Reason:   "当前窗口配额已耗尽，有可用 Codex 重置积分，可立即重置恢复容量",
+						Reason:   "当前窗口配额已耗尽，可使用 Codex 重置卡立即恢复配额",
 					}
 				} else {
 					q.Recommendation = QuotaRecommendation{
@@ -111,7 +111,7 @@ func EvaluateStatusAndRecommendation(q *NormalizedQuota, nowMS int64) {
 						Status:   "credits_available",
 						Priority: "medium",
 						Action:   "redeem_credit",
-						Reason:   fmt.Sprintf("部分模型组配额已耗尽（%s），检测到有可用重置积分储备", exhaustedText),
+						Reason:   fmt.Sprintf("部分模型组配额已耗尽（%s），有可用的重置卡", exhaustedText),
 					}
 				} else if len(eval.AvailablePools) > 0 && eval.AvailableMinRemaining < 20 {
 					q.Recommendation = QuotaRecommendation{
@@ -145,7 +145,7 @@ func EvaluateStatusAndRecommendation(q *NormalizedQuota, nowMS int64) {
 						Status:   "credits_available",
 						Priority: "medium",
 						Action:   "redeem_credit",
-						Reason:   "配额余量低于 20%，检测到有可用重置积分储备",
+						Reason:   "配额余量低于 20%，有可用的重置卡",
 					}
 				} else {
 					q.Recommendation = QuotaRecommendation{

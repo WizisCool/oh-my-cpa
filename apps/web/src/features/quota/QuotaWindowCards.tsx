@@ -1,3 +1,5 @@
+import { cn } from '@/shared/lib/utils';
+import { RightOutlined } from '../../shared/components/icons';
 import { Meter } from '../../shared/components/common/Meter';
 import { useT } from '../../shared/i18n';
 import type { QuotaWindow } from '../../shared/types/quota';
@@ -72,7 +74,10 @@ function QuotaWindowCard({ window, siblings, name, nowMS, owner, provider, obser
   const content = (
     <>
       <span className={styles.head}>
-        <span className={styles.name} data-tip={quotaDetailWindowFullName(window, t, siblings)} data-tip-overflow="">{name}</span>
+        <span className={styles.period}>
+          <span className={cn(styles.name, 'glyph-label is-clipped')} data-tip={quotaDetailWindowFullName(window, t, siblings)} data-tip-overflow="">{name}</span>
+          {hasDetails && <RightOutlined className={styles.chevron} aria-hidden />}
+        </span>
         <span className={styles.value}>
           {!window.unlimited && <span className={styles['value-prefix']}>{t('omc.quota_remaining_prefix')}</span>}
           <b style={!window.unlimited && remaining != null && remaining < 70 ? { color: stroke } : undefined}>
@@ -80,14 +85,14 @@ function QuotaWindowCard({ window, siblings, name, nowMS, owner, provider, obser
           </b>
         </span>
       </span>
-      {!window.unlimited && <Meter value={remaining ?? 0} color={stroke} label={remaining == null ? undefined : name} />}
+      {!window.unlimited && <Meter value={remaining ?? 0} color={stroke} />}
       {description && <span className={styles.description} data-tip={description} data-tip-overflow="">{description}</span>}
-      <span className={styles.foot}>
-        <span className={styles.estimate}>
-          {forecastLabel}
+      {(forecastLabel || reset) && (
+        <span className={styles.foot}>
+          {forecastLabel && <span>{forecastLabel}</span>}
+          {reset && <span className={styles.reset} data-tip={resetTitle}>{isUnusedWindow || reset === t('quota.recovered') ? reset : t('quota.capacity_resets', { when: reset })}</span>}
         </span>
-        {reset && <span className={styles.reset} data-tip={resetTitle}>{isUnusedWindow || reset === t('quota.recovered') ? reset : t('quota.capacity_resets', { when: reset })}</span>}
-      </span>
+      )}
     </>
   );
   if (hasDetails && owner) {

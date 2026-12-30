@@ -403,9 +403,9 @@ describe('credential quota body details', () => {
     expect(document.querySelector('[data-reset-zero="codex"]')).toBeNull();
   });
 
-  it('keeps the drawer read-only and spends a credit only through the redemption dialog', async () => {
+  it('opens the chosen reset card or the earliest expiry and spends only after confirmation', async () => {
     const onRedeem = vi.fn(async () => undefined);
-    const body = (resetCredits: CodexResetCreditsInfo, isDemo = false) => (
+    const body = (resetCredits: CodexResetCreditsInfo, isDemo = false, isRefreshing = false) => (
       <MemoryRouter>
         <I18nProvider>
           <CredentialQuotaBody
@@ -416,6 +416,7 @@ describe('credential quota body details', () => {
             credentialLabel="Primary Codex"
             nowMS={NOW_MS}
             isDemo={isDemo}
+            isRefreshing={isRefreshing}
             onRedeemCredit={onRedeem}
           />
         </I18nProvider>
@@ -438,13 +439,16 @@ describe('credential quota body details', () => {
     const choices = (dialog: HTMLElement) =>
       within(within(dialog).getByRole('radiogroup', { name: 'Credit to redeem' })).getAllByRole('radio');
 
-    // Browsing carries no choice: no radios, nothing preselected, and a card click opens nothing.
+    // A card opens the chooser on that ID without spending it or preselecting anything in the drawer.
     const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-quota-reset-credit]'));
     expect(cards.map((card) => card.getAttribute('data-quota-reset-credit'))).toEqual(['c-1', 'c-2', 'c-3']);
     expect(screen.queryByRole('radio')).toBeNull();
     expect(document.querySelector('[data-quota-reset="credits"] [aria-checked], [data-quota-reset="credits"] [data-selected]')).toBeNull();
-    fireEvent.click(cards[0]);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Credit #2/ }));
+    const picked = await screen.findByRole('dialog');
+    expect(choices(picked)[1].getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(within(picked).getByRole('button', { name: 'Cancel' }));
+    expect(onRedeem).not.toHaveBeenCalled();
 
     // Reset quota opens the dialog on the earliest-expiring credit; picking only moves the choice.
     let dialog = await openDialog();
@@ -494,10 +498,9 @@ describe('credential quota body details', () => {
     expect(onRedeem).not.toHaveBeenCalled();
 
     rerender(body(threeCredits));
-    dialog = await openDialog();
-    radios = choices(dialog);
-    expect(radios[0].getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(radios[2]);
+    fireEvent.click(screen.getByRole('button', { name: /Credit #3/ }));
+    dialog = await screen.findByRole('dialog');
+    expect(choices(dialog)[2].getAttribute('aria-checked')).toBe('true');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Redeem credit' }));
     await waitFor(() => expect(onRedeem).toHaveBeenCalledWith('codex-select', 'c-3'));
     expect(onRedeem).toHaveBeenCalledTimes(1);
@@ -511,6 +514,7 @@ describe('credential quota body details', () => {
         { id: 'c-undated', status: 'available' },
       ],
     }));
+    expect(screen.queryByRole('button', { name: /Credit #1/ })).toBeNull();
     dialog = await openDialog();
     expect(within(dialog).queryByRole('radio')).toBeNull();
     expect(dialog.querySelector('[data-redeem-credit="c-undated"]')?.textContent).toContain('Credit #2');
@@ -545,10 +549,20 @@ describe('credential quota body details', () => {
     expect(entry.disabled).toBe(true);
     expect(entry.getAttribute('data-tip')).toBe(makeT('en')('quota.reset_credit_none_eligible'));
 
+    rerender(body(threeCredits, false, true));
+    const refreshingCard = screen.getByRole('button', { name: /Credit #2/ }) as HTMLButtonElement;
+    expect(refreshingCard.disabled).toBe(true);
+    fireEvent.click(refreshingCard);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    rerender(body(threeCredits, false, false));
+    expect(screen.getByRole('button', { name: /Credit #2/ })).toBe(refreshingCard);
+
     rerender(body(threeCredits, true));
     entry = screen.getByRole('button', { name: 'Reset quota' }) as HTMLButtonElement;
     expect(entry.disabled).toBe(true);
     expect(entry.getAttribute('data-tip')).toBe(makeT('en')('demo.blocked'));
+    fireEvent.click(document.querySelector('[data-quota-reset-credit="c-2"]')!);
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(onRedeem).toHaveBeenCalledTimes(3);
   });
 

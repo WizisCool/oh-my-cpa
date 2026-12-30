@@ -81,6 +81,7 @@ do not conflate them with timeout, fallback or ordinary sign-in.
 | `zh` | credential | 凭据 | 凭证 | Unified across OAuth, quota, audit, dashboard, settings, and usage views. |
 | `zh` | playground | 操练场 | 调试台 | Canonical console term for Playground; synced across UI, docs, and landing page. |
 | `zh` | subscription quota | 订阅配额 | 定额配额 | Matches the rest of the quota and trends copy. |
+| `zh` | reset credit | 重置卡 | 重置积分 | A single-use Codex entitlement, distinct from a credit balance. |
 | `zh` | time window | 统计窗口 | 桶宽 | `dash.window_minutes` renders the full span (`to − from`); avoids leaking internal bucket jargon. |
 | `zh` | request header | 请求头 | 协议头 | Standard HTTP terminology across Claude, Codex, and provider settings. |
 | `zh` | protocol type | 协议类型 | 协议驱动 | Wire protocol selection in API Connections; avoids internal "driver" jargon. |
@@ -131,8 +132,9 @@ do not conflate them with timeout, fallback or ordinary sign-in.
 | `zh-Hant` | request header | 請求標頭 | 協議頭 | Unified with `回應標頭` across API Connections and Config. |
 | `zh-Hant` | request header | 請求標頭 | 請求頭 | Unified with `請求標頭` across API Connections and Config. |
 | `zh-Hant` | protocol type | 協議類型 | 協議驅動 | Synced with `zh` `协议类型`. |
-| `zh-Hant` | reset credit | 重置積分 | 重設額度 | Unified reset-credit terminology across Quota, Settings, Logs, and Agent. |
-| `zh-Hant` | reset credit | 重置積分 | 重設積分 | Unified with `重置積分`. |
+| `zh-Hant` | reset credit | 重置卡 | 重置積分 | Synced with `zh` `重置卡`. |
+| `zh-Hant` | reset credit | 重置卡 | 重設額度 | Unified reset-credit terminology across Quota, Settings, Logs, and Agent. |
+| `zh-Hant` | reset credit | 重置卡 | 重設積分 | Unified with `重置卡`. |
 | `zh-Hant` | masked secret | 掩碼 | 遮罩 | Synced with `zh` `掩码`; `遮罩` means a UI overlay. |
 | `zh-Hant` | token (unit noun) | Token | Tokens | Synced with `zh` `Token`. |
 | `zh-Hant` | request ID | 請求 ID | Request ID | Synced with `zh` `请求 ID`. |
@@ -206,8 +208,8 @@ These pairs are intentionally distinct and must not be merged by blind search-an
   `Floating alias` / `Alias terapung` / `Bí danh động` / `Плавающий псевдоним` because it refers
   specifically to OpenRouter's unpinned `~vendor/...-latest` pointer tier, distinct from
   user-configured CPA model aliases (`模型别名`).
-- **Reset credit (noun) vs reset quota (verb) vs prepaid account credit**: Use `重置积分` /
-  `重置積分` / `reset credit` for redeemable Codex reset credits; keep `重置额度` / `重置額度` /
+- **Reset credit (noun) vs reset quota (verb) vs prepaid account credit**: Use `重置卡` (`zh` and `zh-Hant`) /
+  `reset credit` for redeemable Codex reset credits; keep `重置额度` / `重置額度` /
   `Reset quota` for the verb button (`quota.btn_reset_quota`); keep `Credit 余额` / `Credit 餘額` /
   `Credit balance` (`quota.col_credit_balance`) for prepaid upstream account credit balances.
 - **Dashboard time window vs chart interval**: `dash.window_minutes` renders the entire selected
@@ -261,6 +263,7 @@ zh	提供方	提供商
 zh	凭证	凭据
 zh	调试台	操练场
 zh	定额配额	订阅配额
+zh	重置积分	重置卡
 zh	桶宽	统计窗口
 zh	协议头	请求头
 zh	协议驱动	协议类型
@@ -311,8 +314,9 @@ zh-Hant	桶寬	統計窗口
 zh-Hant	協議頭	請求標頭
 zh-Hant	請求頭	請求標頭
 zh-Hant	協議驅動	協議類型
-zh-Hant	重設額度	重置積分
-zh-Hant	重設積分	重置積分
+zh-Hant	重置積分	重置卡
+zh-Hant	重設額度	重置卡
+zh-Hant	重設積分	重置卡
 zh-Hant	遮罩	掩碼
 zh-Hant	Tokens	Token
 zh-Hant	Request ID	請求 ID
