@@ -1,19 +1,20 @@
 .groups {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .group-name {
   min-width: 0;
-  color: var(--muted);
-  font-size: var(--text-caption);
+  color: var(--fg-2);
+  font-size: var(--text-body);
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
@@ -24,6 +25,18 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, max(220px, calc((100% - 24px) / 2))), 1fr));
   gap: 18px 24px;
+}
+
+/* Only the inline padding bleeds into the drawer gutter. Keep the block padding
+   in flow so the hover wash and focus ring clear both neighbouring headings. */
+.grid:has(button.limit) {
+  row-gap: 4px;
+}
+
+.grid:has(button.limit) .limit {
+  margin-inline: -8px;
+  padding: 10px 8px;
+  border-radius: var(--radius-md);
 }
 
 .limit {
@@ -39,16 +52,13 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A limit with details is pressable as a whole; its wash reaches past the track it is drawn on. */
 button.limit {
-  margin: -8px -10px;
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
-button.limit:hover {
+button.limit:hover,
+button.limit:focus-visible {
   background: color-mix(in srgb, var(--fg) 5%, transparent);
 }
 
@@ -65,6 +75,21 @@ button.limit:focus-visible {
   gap: 8px;
   min-width: 0;
 }
+
+.period {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.chevron {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.chevron:dir(rtl) { transform: scaleX(-1); }
 
 .name {
   min-width: 0;
@@ -101,27 +126,16 @@ button.limit:focus-visible {
 }
 
 .foot {
-  font-size: var(--text-caption);
-}
-
-.estimate {
-  min-width: 0;
-  overflow: hidden;
+  flex-wrap: wrap;
+  gap: 2px 8px;
   color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.estimate b {
-  color: var(--fg);
-  font-variant-numeric: tabular-nums;
-  font-weight: 400;
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
 }
 
 .reset {
-  flex: none;
-  color: var(--meta);
-  white-space: nowrap;
+  margin-inline-start: auto;
+  text-align: end;
 }
 
 .value-prefix {
@@ -147,8 +161,7 @@ button.limit:focus-visible {
   -webkit-line-clamp: 2;
 }
 
-/* Codex reset credits keep the limits' rhythm: one quiet header line holding the count and the
-   action, then the credits in the same grid. */
+/* Only spendable entitlements get a distinct card face, not the quota meters. */
 .reset-bar {
   display: flex;
   align-items: center;
@@ -177,32 +190,90 @@ button.limit:focus-visible {
   font-weight: 400;
 }
 
-/* A credit only reads: the drawer is for looking, and spending waits for the dialog. */
+.credits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 232px), 1fr));
+  gap: 12px;
+}
+
 .credit {
-  gap: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-control);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+button.credit:not(:disabled) {
+  cursor: pointer;
+  transition: var(--select-transition);
+}
+
+button.credit:disabled {
+  cursor: default;
+}
+
+button.credit:not(:disabled):hover {
+  box-shadow: var(--shadow-raised);
+  background: color-mix(in srgb, var(--fg) 4%, var(--elevated));
+}
+
+button.credit:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+@media (forced-colors: active) {
+  button.credit:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+.credit-head,
+.credit-expiry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.credit-head .chevron {
+  margin-inline-start: auto;
+  font-size: var(--text-body);
 }
 
 .credit-label {
-  color: var(--fg-2);
-  font-size: var(--text-caption);
-  white-space: nowrap;
-}
-
-.credit-primary {
-  min-width: 0;
   color: var(--fg);
-  font-size: var(--text-caption);
+  font-size: var(--text-body);
   font-weight: 500;
-  white-space: nowrap;
 }
 
-.credit-primary[data-expired='true'] {
-  color: var(--danger);
+.credit-expiry {
+  justify-content: space-between;
 }
 
-.credit-date {
-  color: var(--meta);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--text-caption);
-  white-space: nowrap;
+@container (width >= 500px) {
+  .credit:only-child {
+    flex-direction: row;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .credit:only-child .credit-head { display: contents; }
+  .credit:only-child .credit-expiry { margin-inline-start: auto; gap: 12px; }
+  .credit:only-child .chevron { order: 1; margin-inline-start: 0; }
 }
+
+.credit-primary { color: var(--fg-2); }
+.credit-primary[data-expired='true'] { color: var(--danger); }

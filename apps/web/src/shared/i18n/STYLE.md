@@ -193,7 +193,7 @@ interface, not a legal disclaimer, an architecture manual, or an agent safety cu
    entities: Community Ranking's reporting management panel (`管理端` / `Panel`, e.g. Oh-My-CPA,
    Keeper) vs API caller clients (`客户端` / `Client`); OpenRouter's unpinned `~vendor/...-latest`
    `floating alias` (`浮动别名`) vs user-configured CPA model aliases; the noun `reset credit`
-   (`重置积分`) vs the verb action `Reset quota` (`重置额度`); Markdown release-note images
+   (`重置卡`) vs the verb action `Reset quota` (`重置额度`); Markdown release-note images
    (`图片链接` / `Ссылка на изображение` / `Liên kết hình ảnh`) vs Docker container images
    (`镜像` / `образ` / `image`).
 4. **Word-order, part-of-speech, and false-friend calques.** Verify how each key renders before

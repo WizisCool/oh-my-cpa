@@ -122,8 +122,8 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
     || Object.keys(item.model_quotas ?? {}).length > 0
     || Boolean(item.error)
     || Boolean(item.last_refresh);
-  const hasMeta = Boolean(planLabel || item.plan?.expires_at_ms || creditBalanceText || extraUsage || metrics.length > 0
-    || showCodexZeroReset || showClaudeZeroReset) || !item.capabilities?.refresh_supported;
+  const hasMeta = Boolean(item.plan?.expires_at_ms || creditBalanceText || extraUsage || metrics.length > 0
+    || showCodexZeroReset || showClaudeZeroReset);
 
   return (
     <div
@@ -133,87 +133,17 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
       data-quota-window-count={windows.length}
       data-quota-unsupported={!item.capabilities?.refresh_supported ? 'true' : undefined}
     >
-      {/* The plan's own facts lead, with the tools that act on the reading at the end of their line.
-          Whether the credential serves, and what is in its way, is the drawer head's to say. */}
       <div className={styles['quota-status-row']}>
-        <span className={styles['quota-title']}>{t('omc.tab_quota')}</span>
-        {hasMeta && (
-          <div className={styles['meta-row']}>
-            {!item.capabilities?.refresh_supported && <Tag size="small">{t('omc.quota_unsupported')}</Tag>}
-            {planLabel && (
-              <span className={styles['meta-item']}>
-                <span className={styles['meta-label']}>{t('quota.col_plan')}</span>
-                <span className={styles['meta-value']}>{planLabel}</span>
-                </span>
-            )}
-            {item.plan?.expires_at_ms && (
-              <span className={styles['meta-item']} data-renewal-source={item.plan.expires_source ?? 'unknown'}>
-                <span className={styles['meta-label']}>{t('quota.col_renewal')}</span>
-                <span className={styles['meta-value']}>
-                  {isSnapshotBound
-                    ? formatSnapshotRenewalBound(item.plan.expires_at_ms)
-                    : formatTimeWithCountdown(item.plan.expires_at_ms, nowMS, t)}
-                </span>
-                {isSnapshotBound && (
-                  <span className={styles['meta-tag']} data-tip={t('quota.renewal_snapshot_hint')}>
-                    {t('quota.renewal_snapshot')}
-                  </span>
-                )}
-                {item.plan.auto_renews === false && (
-                  <span className={styles['meta-tag']} data-renewal-not-renewing="true" data-tip={t('quota.renewal_not_renewing_hint')}>
-                    {t('quota.renewal_not_renewing')}
-                  </span>
-                )}
-              </span>
-            )}
-            {creditBalanceText && (
-              <span className={styles['meta-item']} data-credit-balance="true">
-                <span className={styles['meta-label']}>{t('quota.col_credit_balance')}</span>
-                <span className={styles['meta-value']}>{creditBalanceText}</span>
-              </span>
-            )}
-            {extraUsage && (
-              <span className={styles['meta-item']} data-extra-usage={extraUsage.is_enabled ? 'on' : 'off'}>
-                <span className={styles['meta-label']}>{t('quota.col_extra_usage')}</span>
-                <span className={styles['meta-value']}>
-                  {extraUsage.is_enabled
-                    ? t('quota.extra_usage_spent', {
-                      used: formatQuotaMoney(extraUsage.used_credits_cents / 100, extraUsage.currency),
-                      limit: formatQuotaMoney(extraUsage.monthly_limit_cents / 100, extraUsage.currency),
-                    })
-                    : t('quota.extra_usage_off')}
-                </span>
-                {extraUsage.spend_limit_reached && (
-                  <span className={styles['meta-tag']}>{t('quota.extra_usage_limit_reached')}</span>
-                )}
-                {extraUsage.user_disabled && (
-                  <span className={styles['meta-tag']}>{t('quota.extra_usage_user_disabled')}</span>
-                )}
-                {extraUsage.disabled_reason && (
-                  <span className={styles['meta-tag']} data-tip={t('quota.extra_usage_reason')}>{extraUsage.disabled_reason}</span>
-                )}
-              </span>
-            )}
-            {metrics.map((metric, index) => (
-              <span className={styles['meta-item']} key={`${metric.key}-${index}`} data-quota-metric={metric.key}>
-                <span className={styles['meta-label']}>{metric.label}</span>
-                <span className={styles['meta-value']}>{formatQuotaMetric(metric)}</span>
-              </span>
-            ))}
-            {showCodexZeroReset && (
-              <span className={styles['meta-item']} data-reset-zero="codex">
-                <span className={styles['meta-label']}>{t('quota.reset_credits_title')}</span>
-                <span className={styles['meta-value']}>0</span>
-              </span>
-            )}
-            {showClaudeZeroReset && (
-              <span className={styles['meta-item']} data-reset-zero="claude">
-                <span className={styles['meta-label']}>{t('quota.resets_title')}</span>
-                <span className={styles['meta-value']}>0</span>
-              </span>
-            )}
-          </div>
-        )}
+        <div className={styles['quota-heading']}>
+          <span className={styles['quota-title']}>{t('omc.tab_quota')}</span>
+          {planLabel && (
+            <Tag size="small">
+              <span className="sr-only">{t('quota.col_plan')}</span>
+              <span className="glyph-label truncate" data-tip={planLabel} data-tip-overflow="">{planLabel}</span>
+            </Tag>
+          )}
+          {!item.capabilities?.refresh_supported && <Tag size="small">{t('omc.quota_unsupported')}</Tag>}
+        </div>
         <div className={styles['quota-tools']}>
           <span className={styles['card-meta-time']}>{formatObservedAgo(item.observed_at_ms, nowMS, t)}</span>
           {hasSubscriptionCycle && (
@@ -246,6 +176,79 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
         </div>
       </div>
 
+      {hasMeta && (
+        <dl className={styles['meta-row']}>
+          {item.plan?.expires_at_ms && (
+            <div data-renewal-source={item.plan.expires_source ?? 'unknown'}>
+              <dt>{t('quota.col_renewal')}</dt>
+              <dd>
+                <span>
+                  {isSnapshotBound
+                    ? formatSnapshotRenewalBound(item.plan.expires_at_ms)
+                    : formatTimeWithCountdown(item.plan.expires_at_ms, nowMS, t)}
+                </span>
+                {isSnapshotBound && (
+                  <span className={styles['meta-tag']} data-tip={t('quota.renewal_snapshot_hint')}>
+                    {t('quota.renewal_snapshot')}
+                  </span>
+                )}
+                {item.plan.auto_renews === false && (
+                  <span className={styles['meta-tag']} data-renewal-not-renewing="true" data-tip={t('quota.renewal_not_renewing_hint')}>
+                    {t('quota.renewal_not_renewing')}
+                  </span>
+                )}
+              </dd>
+            </div>
+          )}
+          {creditBalanceText && (
+            <div data-credit-balance="true">
+              <dt>{t('quota.col_credit_balance')}</dt>
+              <dd>{creditBalanceText}</dd>
+            </div>
+          )}
+          {extraUsage && (
+            <div data-extra-usage={extraUsage.is_enabled ? 'on' : 'off'}>
+              <dt>{t('quota.col_extra_usage')}</dt>
+              <dd>
+                {extraUsage.is_enabled
+                  ? t('quota.extra_usage_spent', {
+                    used: formatQuotaMoney(extraUsage.used_credits_cents / 100, extraUsage.currency),
+                    limit: formatQuotaMoney(extraUsage.monthly_limit_cents / 100, extraUsage.currency),
+                  })
+                  : t('quota.extra_usage_off')}
+                {extraUsage.spend_limit_reached && (
+                  <span className={styles['meta-tag']}>{t('quota.extra_usage_limit_reached')}</span>
+                )}
+                {extraUsage.user_disabled && (
+                  <span className={styles['meta-tag']}>{t('quota.extra_usage_user_disabled')}</span>
+                )}
+                {extraUsage.disabled_reason && (
+                  <span className={styles['meta-tag']} data-tip={t('quota.extra_usage_reason')}>{extraUsage.disabled_reason}</span>
+                )}
+              </dd>
+            </div>
+          )}
+          {metrics.map((metric, index) => (
+            <div key={`${metric.key}-${index}`} data-quota-metric={metric.key}>
+              <dt>{metric.label}</dt>
+              <dd>{formatQuotaMetric(metric)}</dd>
+            </div>
+          ))}
+          {showCodexZeroReset && (
+            <div data-reset-zero="codex">
+              <dt>{t('quota.reset_credits_title')}</dt>
+              <dd>0</dd>
+            </div>
+          )}
+          {showClaudeZeroReset && (
+            <div data-reset-zero="claude">
+              <dt>{t('quota.resets_title')}</dt>
+              <dd>0</dd>
+            </div>
+          )}
+        </dl>
+      )}
+
       {windows.length > 0 ? (
         <QuotaWindowCards
           windows={windows}
@@ -268,7 +271,6 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
           initialTab="subscription_cycle"
         />
       )}
-
 
       <QuotaResetCards
         key={item.auth_index}

@@ -168,7 +168,7 @@ export default {
   "audit.action.config.backup_settings": "變更設定備份保留份數",
   "audit.action.quota.refresh": "重新整理配額",
   "audit.action.quota.clear_cooldown": "解除冷卻",
-  "audit.action.quota.redeem_credit": "使用重置積分",
+  "audit.action.quota.redeem_credit": "使用重置卡",
   "audit.action.quota.reset": "重設配額",
   "audit.action.pricing.sync.start": "同步模型價格",
   "audit.action.pricing.models.update": "修改模型價格",

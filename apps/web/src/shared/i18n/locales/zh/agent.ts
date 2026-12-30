@@ -24,7 +24,7 @@ export default {
   'agent.capability.quota_analyze': '分析配额',
   'agent.capability.quota_analyze.description': '读取 OAuth 凭据的配额、套餐、消耗速度与预热计划，并预估何时耗尽。',
   'agent.capability.quota_mutate': '变更配额状态',
-  'agent.capability.quota_mutate.description': '经你允许后，清除冷却、使用重置积分，或保存、运行预热任务。',
+  'agent.capability.quota_mutate.description': '经你允许后，清除冷却、使用重置卡，或保存、运行预热任务。',
   'agent.capability.quota_refresh': '刷新配额',
   'agent.capability.quota_refresh.description': '从上游读取最多五个凭据的最新配额，不会重置，也不消耗额度。',
   'agent.capability.requests_inspect': '查看请求',

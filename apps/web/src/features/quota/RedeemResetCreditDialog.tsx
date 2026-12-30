@@ -2,6 +2,7 @@ import React from 'react';
 import { useDirection } from '@/shared/components/ui/direction';
 import { cn } from '@/shared/lib/utils';
 import { AppModal } from '../../shared/components/common/AppModal';
+import { CheckOutlined } from '../../shared/components/icons';
 import { Notice } from '../../shared/components/feedback';
 import { useT } from '../../shared/i18n';
 import type { CodexResetCredit, CodexResetCreditsInfo } from '../../shared/types/quota';
@@ -16,6 +17,8 @@ import styles from './RedeemResetCreditDialog.module.css';
 export interface RedeemResetCreditDialogProps {
   open: boolean;
   credits?: CodexResetCreditsInfo;
+  /** A card chosen in the drawer. Only sampled when opening, never on background updates. */
+  initialCreditId?: string;
   /** The credential the credit is spent for, named as the page names it (already masked). */
   targetName: string;
   /**
@@ -31,10 +34,10 @@ export interface RedeemResetCreditDialogProps {
 /**
  * The one place a Codex reset credit is spent. Every entry (the quota drawer's Reset quota and a
  * credential menu's Use a reset) opens it, so the credit to spend is always seen and confirmed in
- * the same shape: the earliest-expiring credit is preselected, another can be picked, and nothing
+ * the same shape: the chosen card or earliest expiry is preselected, another can be picked, and nothing
  * is spent until the destructive confirmation is pressed.
  */
-export function RedeemResetCreditDialog({ open, credits, targetName, nowMS, onConfirm, onClose }: RedeemResetCreditDialogProps) {
+export function RedeemResetCreditDialog({ open, credits, initialCreditId, targetName, nowMS, onConfirm, onClose }: RedeemResetCreditDialogProps) {
   const t = useT();
   const direction = useDirection();
   const optionRefs = React.useRef(new Map<string, HTMLButtonElement>());
@@ -53,12 +56,13 @@ export function RedeemResetCreditDialog({ open, credits, targetName, nowMS, onCo
   const numbered = listed.map((credit, index) => ({ credit, number: index + 1 }));
   const eligible = numbered.filter(({ credit }) => isCodexResetCreditEligible(credit, effectiveNowMS));
   const defaultId = eligible[0]?.credit.id.trim() ?? '';
+  const openingId = initialCreditId?.trim() || defaultId || null;
   const isUnlisted = listed.length === 0;
 
   // Latch the opening default and unlisted mode on first open mount and every reopen so a
   // background quota poll or clock advance removing/expiring credits cannot silently switch the
   // target credit or downgrade an explicit selection into automatic backend selection.
-  const [selectedId, setSelectedId] = React.useState<string | null>(() => (open ? (defaultId || null) : null));
+  const [selectedId, setSelectedId] = React.useState<string | null>(() => (open ? openingId : null));
   const [isOpenedSingle, setIsOpenedSingle] = React.useState(() => open && eligible.length === 1);
   const [isOpenedUnlisted, setIsOpenedUnlisted] = React.useState(() => open && isUnlisted);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
@@ -66,7 +70,7 @@ export function RedeemResetCreditDialog({ open, credits, targetName, nowMS, onCo
     setWasOpen(open);
     if (open) {
       if (isLiveClock) setLiveNowMS(effectiveNowMS);
-      setSelectedId(defaultId || null);
+      setSelectedId(openingId);
       setIsOpenedSingle(eligible.length === 1);
       setIsOpenedUnlisted(isUnlisted);
     }
@@ -196,7 +200,7 @@ export function RedeemResetCreditDialog({ open, credits, targetName, nowMS, onCo
       <>
         <span className={styles['option-name']}>
           <span className={styles['option-label']}>{t('quota.reset_credit_item', { n: number })}</span>
-          {isSoonest && <span className={styles['option-soonest']}>{t('quota.reset_credit_soonest')}</span>}
+          {isSoonest && expiry.hasExpiry && <span className={styles['option-soonest']}>{t('quota.reset_credit_soonest')}</span>}
         </span>
         <span className={styles['option-expiry']}>
           <span className={styles['option-countdown']}>{expiry.primary}</span>
@@ -257,6 +261,7 @@ export function RedeemResetCreditDialog({ open, credits, targetName, nowMS, onCo
                 onClick={() => pick(credit)}
                 onKeyDown={(event) => handleKeyDown(event, position)}
               >
+                <span className={styles.check} aria-hidden>{isSelected && <CheckOutlined />}</span>
                 {renderFacts(credit, number, eligible.length > 1 && id === defaultId)}
               </button>
             );
@@ -271,7 +276,11 @@ export function RedeemResetCreditDialog({ open, credits, targetName, nowMS, onCo
       open={open}
       size="small"
       title={t('quota.redeem_credit_confirm_title')}
-      description={t(isAutoMode ? 'quota.redeem_credit_confirm_auto' : 'quota.redeem_credit_confirm_desc', { name: targetName })}
+      description={(
+        <span className={styles.description}>
+          {t(isAutoMode ? 'quota.redeem_credit_confirm_auto' : 'quota.redeem_credit_confirm_desc', { name: targetName })}
+        </span>
+      )}
       okText={t('quota.redeem_credit_confirm_ok')}
       okButtonProps={{ danger: true, disabled: !canConfirm && !isSubmitting }}
       cancelButtonProps={{ disabled: isSubmitting }}

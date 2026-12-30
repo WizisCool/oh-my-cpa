@@ -2,13 +2,14 @@ import React from 'react';
 import { cn } from '@/shared/lib/utils';
 import { Button } from '@/shared/components/ui/button';
 import { useT } from '../../shared/i18n';
-import { ThunderboltOutlined } from '../../shared/components/icons';
+import { RightOutlined, ThunderboltOutlined } from '../../shared/components/icons';
 import { MetaLine } from '../../shared/components/common/MetaLine';
 import type { ClaudeResetGrant, CodexResetCreditsInfo } from '../../shared/types/quota';
 import {
   formatCodexResetCreditExpiry,
   formatResetReadError,
   formatTimeWithCountdown,
+  isCodexResetCreditEligible,
   orderClaudeResetGrants,
   orderCodexResetCredits,
   resolveSelectedCodexResetCredit,
@@ -30,28 +31,26 @@ export interface QuotaResetCardsProps {
 }
 
 /**
- * The resets a credential holds, read in the same two tracks as the limits above.
- * The drawer only shows them: each Codex credit stands with its expiry, and choosing
- * which one to spend waits for Reset quota, which opens the shared redemption dialog. Claude
- * grants are read the same way. A read that failed since is a remark on the resets still
- * counted; with none to show, it is one of the credential's notices instead.
+ * A Codex card opens the same confirmation as Reset quota, starting on that card instead of
+ * the earliest expiry. Claude grants are readings only. A read error accompanies a retained
+ * balance; with nothing to show, it belongs to the credential's notices instead.
  */
 export function QuotaResetCards({ credits, grants = [], grantsError, credentialLabel, nowMS, isDemo, isRedeeming = false, onRedeem }: QuotaResetCardsProps) {
   const t = useT();
   const creditsHeadingId = React.useId();
-  const [isDialogOpen, setIsDialogOpen] = React.useState(false);
+  const [redemption, setRedemption] = React.useState<{ creditId?: string } | null>(null);
   const liveGrants = orderClaudeResetGrants(grants, nowMS);
-  const hasCredits = (credits?.available_count ?? 0) > 0;
+  const hasCredits = credits && credits.available_count > 0;
   if (!hasCredits && liveGrants.length === 0) return null;
   const readError = (error: string | undefined) => {
     const text = formatResetReadError(error, t);
     return text && <span className={styles.detail} data-quota-reset-error="">{text}</span>;
   };
 
-  const creditRows = hasCredits && credits ? orderCodexResetCredits(credits.credits) : [];
-  const { eligibleCount } = resolveSelectedCodexResetCredit(creditRows, null, nowMS);
+  const creditRows = hasCredits ? orderCodexResetCredits(credits.credits) : [];
+  const { defaultCredit, eligibleCount } = resolveSelectedCodexResetCredit(creditRows, null, nowMS);
   const hasApplicableNote = Boolean(
-    hasCredits && credits && credits.applicable_available_count > 0 && credits.applicable_available_count !== credits.available_count,
+    hasCredits && credits.applicable_available_count > 0 && credits.applicable_available_count !== credits.available_count,
   );
   const hasListedButNoneEligible = creditRows.length > 0 && eligibleCount === 0;
   const isRedeemDisabled = isDemo || isRedeeming || hasListedButNoneEligible;
@@ -69,61 +68,80 @@ export function QuotaResetCards({ credits, grants = [], grantsError, credentialL
           <div className={styles['reset-bar']}>
             <div className={styles['reset-bar-info']}>
               <span id={creditsHeadingId} className={styles['group-name']}>{t('quota.reset_credits_title')}</span>
-              {hasCredits && credits && (
-                <MetaLine className={styles['reset-bar-meta']}>
-                  <span>
-                    {t('quota.reset_available')} <b>{credits.available_count}</b>
-                  </span>
-                  {hasApplicableNote && (
-                    <span>{t('omc.quota_credit_applicable', { n: credits.applicable_available_count })}</span>
-                  )}
-                </MetaLine>
-              )}
+              <MetaLine className={styles['reset-bar-meta']}>
+                <span>
+                  {t('quota.reset_available')} <b>{credits.available_count}</b>
+                </span>
+                {hasApplicableNote && (
+                  <span>{t('omc.quota_credit_applicable', { n: credits.applicable_available_count })}</span>
+                )}
+              </MetaLine>
             </div>
-            {hasCredits && onRedeem && (
+            {onRedeem && (
               <Button
                 size="sm"
                 icon={<ThunderboltOutlined />}
                 loading={isRedeeming}
                 disabled={isRedeemDisabled}
                 data-tip={redeemTip}
-                onClick={() => setIsDialogOpen(true)}
+                aria-haspopup="dialog"
+                onClick={() => setRedemption({})}
               >
                 {t('quota.btn_reset_quota')}
               </Button>
             )}
           </div>
-          {readError(credits?.error)}
+          {readError(credits.error)}
           {creditRows.length > 0 && (
-            <div className={styles.grid} data-quota-reset-list="credits">
+            <div className={styles.credits} data-quota-reset-list="credits">
               {creditRows.map((credit, index) => {
                 const expiry = formatCodexResetCreditExpiry(credit, nowMS, t);
-                return (
-                  <div
-                    className={cn(styles.limit, styles.credit)}
-                    key={`${credit.id || 'credit'}-${index}`}
-                    data-quota-reset-credit={credit.id || String(index)}
-                  >
-                    <span className={styles.head}>
-                      <span className={styles['credit-label']}>{t('quota.reset_credit_item', { n: index + 1 })}</span>
-                      <span className={styles['credit-primary']} data-expired={expiry.isExpired ? 'true' : undefined}>
+                const isCardInteractive = Boolean(onRedeem && !isDemo && isCodexResetCreditEligible(credit, nowMS));
+                const isSoonest = eligibleCount > 1 && credit === defaultCredit && expiry.hasExpiry;
+                const facts = (
+                  <>
+                    <span className={styles['credit-head']}>
+                      <span className={cn(styles['credit-label'], 'glyph-label')}>{t('quota.reset_credit_item', { n: index + 1 })}</span>
+                      {isSoonest && <span className="glyph-label">{t('quota.reset_credit_soonest')}</span>}
+                      {isCardInteractive && <RightOutlined className={styles.chevron} aria-hidden />}
+                    </span>
+                    <span className={styles['credit-expiry']}>
+                      <span className={styles['credit-primary']} data-expired={expiry.isExpired || undefined}>
                         {expiry.primary}
                       </span>
+                      {expiry.dateText && <span>{expiry.dateText}</span>}
                     </span>
-                    {expiry.dateText && <span className={styles['credit-date']}>{expiry.dateText}</span>}
-                  </div>
+                  </>
+                );
+                const creditKey = credit.id || String(index);
+                const reactKey = `${credit.id || 'credit'}-${index}`;
+                return isCardInteractive ? (
+                  <button
+                    key={reactKey}
+                    type="button"
+                    className={styles.credit}
+                    data-quota-reset-credit={creditKey}
+                    aria-haspopup="dialog"
+                    disabled={isRedeeming}
+                    onClick={() => setRedemption({ creditId: credit.id })}
+                  >
+                    {facts}
+                  </button>
+                ) : (
+                  <div key={reactKey} className={styles.credit} data-quota-reset-credit={creditKey}>{facts}</div>
                 );
               })}
             </div>
           )}
-          {hasCredits && credits && onRedeem && (
+          {onRedeem && (
             <RedeemResetCreditDialog
-              open={isDialogOpen}
+              open={redemption !== null}
+              initialCreditId={redemption?.creditId}
               credits={credits}
               targetName={credentialLabel}
               nowMS={nowMS}
               onConfirm={onRedeem}
-              onClose={() => setIsDialogOpen(false)}
+              onClose={() => setRedemption(null)}
             />
           )}
         </section>
