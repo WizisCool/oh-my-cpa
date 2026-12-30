@@ -68,3 +68,17 @@ export function effortStep(effort: string | undefined | null): number | null {
 export function effortColor(step: number | null): string | null {
   return step !== null && step >= 1 && step <= EFFORT_STEPS ? `var(--effort-${step})` : null;
 }
+
+/** Matches `gateway.ValidReasoningEffort` on the server. */
+export const MAX_REASONING_EFFORT_LENGTH = 64;
+
+/** Printable ASCII (0x20–0x7E) after trimming, up to 64 characters — the gateway's exact contract. */
+export function isValidReasoningEffort(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_REASONING_EFFORT_LENGTH) return false;
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const code = trimmed.charCodeAt(index);
+    if (code < 32 || code > 126) return false;
+  }
+  return true;
+}

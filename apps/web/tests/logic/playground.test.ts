@@ -16,6 +16,8 @@ import { segmentColor, telemetryText, thoughtDurationMS, turnTimeline } from '..
 import { createRunStore, RUN_STORE_MIN_COMMIT_MS, shallowEqual } from '../../src/shared/components/workspace/runStore.ts';
 import { hasDocumentReferences, mendTail, splitMarkdownBlocks } from '../../src/shared/components/workspace/markdownBlocks.ts';
 import { parseRecentModels, RECENT_MODELS_LIMIT, withRecentModel } from '../../src/shared/components/workspace/recentModels.ts';
+import { EFFORT_LEVELS, isValidReasoningEffort, MAX_REASONING_EFFORT_LENGTH } from '../../src/shared/theme/effortScale.ts';
+import { groupCallPointsByMaker, OTHER_MAKERS } from '../../src/shared/types/modelSquare.ts';
 import type { Turn } from '../../src/features/playground/state.ts';
 import { readEventQuery } from '../../src/shared/types/usageEventQuery.ts';
 import { calculateTokensPerSecond, outputTotalWithReasoning } from '../../src/shared/types/tpsCalculation.ts';
@@ -897,4 +899,58 @@ test('runStore survives StrictMode dispose-then-resubscribe and never leaks list
   stop2();
   assert.equal(activeVisibilityListeners, 0);
   store.dispose();
+});
+
+test('model picker groups call points by maker, newest generation first, and filters by name or maker', () => {
+  const models = [
+    'custom-b',
+    'aistudio/gemini-3.5-flash-lite',
+    'gemini-4-neon',
+    'gemini-3.5-flash-lite',
+    'gemini-2.5-pro',
+    'claude-sonnet-4-6',
+    'claude-opus-4-6',
+    'deepseek-v4.1-flash',
+    'openai/gpt-5.4',
+    'gpt-5.4',
+    'custom-a',
+    'custom-b',
+  ];
+  const groups = groupCallPointsByMaker(models);
+  assert.deepEqual(
+    groups.map(group => [group.id, group.maker?.name, group.models]),
+    [
+      ['google', 'Google', ['gemini-4-neon', 'gemini-3.5-flash-lite', 'aistudio/gemini-3.5-flash-lite', 'gemini-2.5-pro']],
+      ['anthropic', 'Anthropic', ['claude-opus-4-6', 'claude-sonnet-4-6']],
+      ['openai', 'OpenAI', ['gpt-5.4', 'openai/gpt-5.4']],
+      ['deepseek', 'DeepSeek', ['deepseek-v4.1-flash']],
+      [OTHER_MAKERS, undefined, ['custom-a', 'custom-b']],
+    ],
+  );
+  // Searching by maker name finds that maker's models without losing group identity.
+  assert.deepEqual(
+    groupCallPointsByMaker(models, 'google').map(group => [group.id, group.models]),
+    [['google', ['gemini-4-neon', 'gemini-3.5-flash-lite', 'aistudio/gemini-3.5-flash-lite', 'gemini-2.5-pro']]],
+  );
+  // Searching keeps full-list maker order (Google leads DeepSeek even when both have 1 match) and drops emptied makers.
+  assert.deepEqual(
+    groupCallPointsByMaker(models, 'flash').map(group => [group.id, group.models]),
+    [
+      ['google', ['gemini-3.5-flash-lite', 'aistudio/gemini-3.5-flash-lite']],
+      ['deepseek', ['deepseek-v4.1-flash']],
+    ],
+  );
+  assert.deepEqual(groupCallPointsByMaker([], 'gpt'), []);
+});
+
+test('reasoning effort presets omit ultra, include minimal, and validate custom values to the gateway rule', () => {
+  assert.deepEqual(EFFORT_LEVELS, ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+  assert.equal(isValidReasoningEffort('auto'), true);
+  assert.equal(isValidReasoningEffort('  budget_4096  '), true);
+  assert.equal(isValidReasoningEffort('a'.repeat(MAX_REASONING_EFFORT_LENGTH)), true);
+  assert.equal(isValidReasoningEffort(''), false);
+  assert.equal(isValidReasoningEffort('   '), false);
+  assert.equal(isValidReasoningEffort('a'.repeat(MAX_REASONING_EFFORT_LENGTH + 1)), false);
+  assert.equal(isValidReasoningEffort('极高'), false);
+  assert.equal(isValidReasoningEffort('high\nX-Injected: 1'), false);
 });

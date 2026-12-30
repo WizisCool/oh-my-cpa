@@ -1404,25 +1404,6 @@
   font-weight: 500;
 }
 
-/* The name over what the catalogue knows about it. */
-.picker-option-copy {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.picker-option-secondary {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .picker-option-check {
   flex-shrink: 0;
   width: 14px;
@@ -1497,11 +1478,117 @@
 }
 
 .effort-surface {
-  width: min(180px, calc(100vw - 32px));
+  width: min(244px, calc(100vw - 32px));
 }
 
 .effort-surface .picker-option-detail {
   color: var(--muted);
+  font-family: var(--font-ui);
+}
+
+/* Custom effort keeps the preset list uncluttered: one footer row aligned to the options above
+   it, opening a dedicated form view inside the same popover surface. */
+.effort-custom-footer {
+  flex-shrink: 0;
+  padding: 4px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.effort-custom-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: var(--text-caption);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--motion-fast), color var(--motion-fast);
+}
+
+.effort-custom-trigger:hover,
+.effort-custom-trigger:focus-visible {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.effort-custom-trigger[data-active='true'] {
+  background: var(--selected-inset);
+  color: var(--fg);
+}
+
+.effort-custom-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.effort-custom-trigger[data-active='true'] .effort-custom-name {
+  font-weight: 600;
+}
+
+.effort-custom-value {
+  direction: ltr;
+  unicode-bidi: isolate;
+  flex-shrink: 0;
+  max-width: 112px;
+  overflow: hidden;
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.effort-custom-chevron {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  transition: color var(--motion-fast);
+}
+
+.effort-custom-trigger:hover .effort-custom-chevron,
+.effort-custom-trigger:focus-visible .effort-custom-chevron,
+.effort-custom-trigger[data-active='true'] .effort-custom-chevron {
+  color: var(--fg);
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .effort-custom-trigger {
+    min-height: 44px;
+  }
+}
+
+.effort-custom-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+}
+
+.effort-custom-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.effort-custom-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+}
+
+.effort-custom-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .endpoint-surface {

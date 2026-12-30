@@ -26,7 +26,6 @@ import {
 } from '../../shared/components/icons';
 import type { ComposerCommand, ComposerTriggers } from '../../shared/components/workspace/AssistantComposer';
 import { AssistantThread } from '../../shared/components/workspace/AssistantThread';
-import type { ModelCatalogueFacts } from '../../shared/components/workspace/TargetChip';
 import { ThreadPlaceholder } from '../../shared/components/workspace/ThreadPlaceholder';
 import { useConversationExport } from '../../shared/components/workspace/useConversationExport';
 import workspace from '../../shared/components/workspace/Workspace.module.css';
@@ -47,7 +46,6 @@ import { useTokenDisplayStyle } from '../../shared/types/tokenDisplayContext';
 import { saveBlob } from '../../shared/utils/download';
 import { createNamedLoader, lazyRoute } from '../../shared/utils/routeLoader';
 import { writeDemoQuestion } from '../demo/session';
-import { PRICING_QUERY_KEYS } from '../pricing/components/pricingQueries';
 import { AgentComposerArea, PRESENTATIONS } from './AgentComposerArea';
 import type { AgentTargetChange } from './AgentComposerArea';
 import { AgentMessage } from './AgentMessage';
@@ -183,7 +181,7 @@ export function AgentPage() {
   const capabilities = useQuery({ queryKey: ['capabilities'], queryFn: ({ signal }) => getCapabilities(signal), subscribed: isPollingActive });
   // The console's own key list entry, so creating a key on the key page refreshes this selector.
   const keys = useQuery({ queryKey: ['management-client-keys'], queryFn: () => api.getClientAPIKeys(), subscribed: isPollingActive });
-  // Shared with the model directory page's cache, for the context window and the picker's facts.
+  // Shared with the model directory page's cache, for the context window readout.
   const reference = useQuery({ queryKey: QUERY_KEYS.modelSquare, queryFn: () => api.getModelSquare(), staleTime: 30_000, subscribed: isPollingActive });
   const directory = useQuery({
     queryKey: ['playground-models', fingerprint],
@@ -191,31 +189,6 @@ export function AgentPage() {
     enabled: !!fingerprint,
     subscribed: isPollingActive,
   });
-
-  // Prices are read the first time the model list opens: nothing else on the page shows them.
-  const [isCatalogueWanted, setIsCatalogueWanted] = React.useState(false);
-  const onCatalogueWanted = React.useCallback(() => setIsCatalogueWanted(true), []);
-  const pricing = useQuery({
-    queryKey: PRICING_QUERY_KEYS.book,
-    queryFn: () => api.getPricing(),
-    staleTime: 60_000,
-    retry: false,
-    enabled: isCatalogueWanted,
-    subscribed: isPollingActive,
-  });
-  const catalogue = React.useMemo(() => {
-    if (!reference.data && !pricing.data) return undefined;
-    const prices = new Map((pricing.data?.models ?? []).filter(item => !item.channel).map(item => [item.model, item]));
-    return (callPoint: string): ModelCatalogueFacts | undefined => {
-      const price = prices.get(callPoint);
-      const contextTokens = referenceContextWindow(reference.data, callPoint);
-      if (!price && contextTokens === undefined) return undefined;
-      return {
-        contextTokens,
-        ...(price ? { inputPer1M: price.prompt_price_per_1m, outputPer1M: price.completion_price_per_1m } : {}),
-      };
-    };
-  }, [reference.data, pricing.data]);
 
   const acceptConversation = React.useCallback((conversation: Conversation) => {
     queryClient.setQueryData(['agent-session'], conversation);
@@ -694,8 +667,6 @@ export function AgentPage() {
                     isModelsLoading={directory.isFetching}
                     hasNoKeys={hasNoKeys}
                     hasNoModels={!isDemo && !!fingerprint && directory.isSuccess}
-                    catalogue={catalogue}
-                    onCatalogueWanted={onCatalogueWanted}
                     onTargetChange={chooseTarget}
                     onRefresh={refreshTarget}
                     approvalID={openOperation && openOperation.human_input !== 'answer' ? openOperation.id : ''}

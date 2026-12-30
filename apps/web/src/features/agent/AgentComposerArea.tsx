@@ -10,7 +10,6 @@ import { ContextReadout } from '../../shared/components/workspace/ContextReadout
 import { EndpointPicker } from '../../shared/components/workspace/EndpointPicker';
 import { ReasoningEffortPicker } from '../../shared/components/workspace/ReasoningEffortPicker';
 import { TargetChip } from '../../shared/components/workspace/TargetChip';
-import type { ModelCatalogueFacts } from '../../shared/components/workspace/TargetChip';
 import workspace from '../../shared/components/workspace/Workspace.module.css';
 import { useIsPhoneViewport } from '../../shared/hooks/useIsPhoneViewport';
 import { useI18n } from '../../shared/i18n';
@@ -49,8 +48,6 @@ export interface AgentComposerAreaProps extends AgentTargetChange {
   isModelsLoading: boolean;
   hasNoKeys: boolean;
   hasNoModels: boolean;
-  catalogue?: (callPoint: string) => ModelCatalogueFacts | undefined;
-  onCatalogueWanted: () => void;
   onTargetChange: (change: Partial<AgentTargetChange>) => void;
   onRefresh: () => void;
   /** The approval waiting in the transcript, for the line that leads to its card; empty for none. */
@@ -80,7 +77,7 @@ export interface AgentComposerAreaProps extends AgentTargetChange {
  */
 export const AgentComposerArea = React.memo(function AgentComposerArea({
   fingerprint, model, reasoningEffort, endpoint, isRunning, isAwaiting, isTargetPending, isTargetRequired, keys, models,
-  isKeysLoading, isModelsLoading, hasNoKeys, hasNoModels, catalogue, onCatalogueWanted, onTargetChange, onRefresh,
+  isKeysLoading, isModelsLoading, hasNoKeys, hasNoModels, onTargetChange, onRefresh,
   approvalID, onShowApproval, isFormWaiting, isSkipping, onSkipForm, editedFiles, editedImageCount, onEditCancel,
   present, onPresentClear, usedTokens, windowTokens, triggers,
 }: AgentComposerAreaProps) {
@@ -183,8 +180,6 @@ export const AgentComposerArea = React.memo(function AgentComposerArea({
             onFingerprintChange={value => onTargetChange({ fingerprint: value, model: '' })}
             onModelChange={value => onTargetChange({ model: value })}
             onRefresh={onRefresh}
-            catalogue={catalogue}
-            onOpen={onCatalogueWanted}
             emptyHint={hasNoKeys
               ? <>{t('pg.no_keys')} <Link to="/api-keys">{t('pg.manage_keys')}</Link></>
               : hasNoModels

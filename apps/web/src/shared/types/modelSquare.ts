@@ -249,6 +249,106 @@ export function knownManufacturer(id: string): ModelManufacturer | undefined {
   return Object.prototype.hasOwnProperty.call(MODEL_MANUFACTURERS, id) ? MODEL_MANUFACTURERS[id] : undefined;
 }
 
+/** The section of every maker the console has no artwork for, of mixed aliases and of unidentified names. */
+export const OTHER_MAKERS = 'other';
+
+/** A call name in the parts a reader takes it in by: whose namespace, which model, which variant. */
+export interface CallNameParts {
+  prefix: string;
+  name: string;
+  variant: string;
+}
+
+export function splitCallName(identity: string): CallNameParts {
+  const slash = identity.lastIndexOf('/');
+  const rest = identity.slice(slash + 1);
+  const colon = rest.indexOf(':');
+  return {
+    prefix: identity.slice(0, slash + 1),
+    name: colon > 0 ? rest.slice(0, colon) : rest,
+    variant: colon > 0 ? rest.slice(colon) : '',
+  };
+}
+
+const MODEL_SEPARATORS = /[\s._:/-]+/g;
+
+/** `claude-opus-5-6`, `Claude Opus 5.6` and `anthropic/claude-opus-5.6` differ only in how they are written. */
+export function normalizeModelText(text: string): string {
+  return text.toLowerCase().replace(MODEL_SEPARATORS, ' ').trim();
+}
+
+/** A name key whose plain string order is its natural one: `gpt 5 10` after `gpt 5 9`. */
+export const naturalModelKey = (key: string) => key.replace(/\d+/g, digits => digits.padStart(8, '0'));
+export const compareModelText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+
+/**
+ * The generation a model name states, or -1 when it states none. Makers write it with a point or a
+ * hyphen (`5.6`, `5-6`); a size (`27b`), a date (`2512`) and a count of anything else are not one.
+ * It is read as the decimal its maker means by it: `grok-4.20` came before `grok-4.3`.
+ */
+export function modelGeneration(identity: string): number {
+  const { name } = splitCallName(identity.toLowerCase());
+  const match = /(?<![\d.])(\d{1,2})(?:[.-](\d{1,2})(?![\d.]|[a-z]*b(?:[-_]|$)))?(?![\d]|\.\d|b(?:[-_]|$)|x\d)/.exec(name);
+  return match ? Number(`${match[1]}.${match[2] ?? 0}`) : -1;
+}
+
+export interface ModelMakerGroup {
+  /** Known manufacturer id, or `OTHER_MAKERS` for unidentified call points. */
+  id: string;
+  maker?: ModelManufacturer;
+  models: string[];
+}
+
+/**
+ * Groups callable model names by manufacturer and orders both groups and rows the way Model Square
+ * does: makers with more models lead (ties alphabetically, unidentified makers last), and each
+ * group lists newest generations first with unprefixed names ahead of prefixed aliases.
+ *
+ * Maker order is derived from the full list before filtering by `query`, so groups stay in place
+ * while the operator types. A query matches either the call point or its resolved maker's name.
+ */
+export function groupCallPointsByMaker(callPoints: readonly string[], query = ''): ModelMakerGroup[] {
+  const unique = [...new Set(callPoints)];
+  if (unique.length === 0) return [];
+  const counts = new Map<string, number>();
+  const entries = unique.map(callPoint => {
+    const maker = knownManufacturer(resolveModelManufacturer(callPoint).id);
+    const id = maker?.id ?? OTHER_MAKERS;
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+    const parts = splitCallName(callPoint);
+    return {
+      callPoint,
+      id,
+      maker,
+      generation: modelGeneration(callPoint),
+      key: naturalModelKey(normalizeModelText(parts.name)),
+      prefixLength: parts.prefix.length,
+    };
+  });
+  const needle = query.trim().toLowerCase();
+  const byMaker = new Map<string, typeof entries>();
+  for (const entry of entries) {
+    if (needle && !entry.callPoint.toLowerCase().includes(needle) && !(entry.maker?.name.toLowerCase().includes(needle))) continue;
+    const bucket = byMaker.get(entry.id);
+    if (bucket) bucket.push(entry);
+    else byMaker.set(entry.id, [entry]);
+  }
+  const order = [...counts.entries()]
+    .map(([id, count]) => ({ id, count, maker: knownManufacturer(id) }))
+    .sort((left, right) => Number(!left.maker) - Number(!right.maker)
+      || right.count - left.count
+      || (left.maker?.name ?? '').localeCompare(right.maker?.name ?? ''));
+  return order.flatMap(({ id, maker }) => {
+    const bucket = byMaker.get(id);
+    if (!bucket) return [];
+    bucket.sort((left, right) => right.generation - left.generation
+      || compareModelText(left.key, right.key)
+      || left.prefixLength - right.prefixLength
+      || compareModelText(left.callPoint, right.callPoint));
+    return [{ id, maker, models: bucket.map(entry => entry.callPoint) }];
+  });
+}
+
 /** Where to read more about a model: its own OpenRouter page when the catalog matched it, else a search. */
 export function buildModelReferenceLinks(identity: string, metadata?: ModelReference): ModelReferenceLink[] {
   const canonical = metadata?.id ?? identity;
