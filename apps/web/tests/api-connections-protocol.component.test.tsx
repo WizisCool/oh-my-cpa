@@ -1,5 +1,5 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { useLocation } from 'react-router-dom';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider, useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { useT } from '../src/shared/i18n';
 import { useState } from 'react';
@@ -465,5 +465,80 @@ it('preserves unrelated query parameters and URL hash when consuming one-shot de
     const finalUrl = new URL(screen.getByTestId('location-probe').textContent ?? '', 'http://localhost');
     expect(finalUrl.searchParams.get('source')).toBe('acceptance route');
     expect(finalUrl.hash).toBe('#details');
+  } finally { view.unmount(); }
+});
+
+it('consumes ?action=add once under DataRouter so cancel, close, and save all dismiss the drawer cleanly', async () => {
+  const api = installOmcApi({ providers: [PROVIDER] });
+  api.on('GET', '/management/providers/balances', () => ({ providers: [] }));
+  api.on('GET', '/management/dashboard/providers', () => ({ providers: [] }));
+  api.on('POST', '/management/providers', () => ({ id: 'openai-compat-1' }));
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/api-connections',
+        element: (
+          <>
+            <LocationProbe />
+            <ApiConnectionsPage />
+          </>
+        ),
+      },
+    ],
+    { initialEntries: ['/api-connections?action=add&source=palette#new'] },
+  );
+
+  const navigateSpy = vi.spyOn(router, 'navigate');
+  const view = renderWithOmc(<RouterProvider router={router} />, { client, isStrict: true });
+  try {
+    const dialog = await screen.findByRole('dialog', {}, { timeout: 5000 });
+    expect(dialog).toBeTruthy();
+    await waitFor(() => {
+      const current = new URL(screen.getByTestId('location-probe').textContent ?? '', 'http://localhost');
+      expect(current.searchParams.has('action')).toBe(false);
+      expect(current.searchParams.get('source')).toBe('palette');
+      expect(current.hash).toBe('#new');
+    });
+    expect(navigateSpy).toHaveBeenCalledTimes(1);
+
+    // Cancel closes the drawer and keeps it closed.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // Re-entering ?action=add opens the drawer again, and the header close (X) button dismisses it.
+    navigateSpy.mockClear();
+    await act(async () => {
+      await router.navigate('/api-connections?action=add');
+    });
+    const reopened = await screen.findByRole('dialog');
+    await waitFor(() => {
+      const current = new URL(screen.getByTestId('location-probe').textContent ?? '', 'http://localhost');
+      expect(current.searchParams.has('action')).toBe(false);
+    });
+    // 1 explicit navigation + 1 consumption replacement.
+    expect(navigateSpy).toHaveBeenCalledTimes(2);
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // Simultaneous ?action=add&provider=... consumes both in one replace, and Save closes the drawer.
+    navigateSpy.mockClear();
+    await act(async () => {
+      await router.navigate('/api-connections?action=add&provider=openai-compat-0');
+    });
+    const saveDialog = await screen.findByRole('dialog');
+    await waitFor(() => {
+      const current = new URL(screen.getByTestId('location-probe').textContent ?? '', 'http://localhost');
+      expect(current.searchParams.has('action')).toBe(false);
+      expect(current.searchParams.has('provider')).toBe(false);
+    });
+    expect(navigateSpy).toHaveBeenCalledTimes(2);
+    fireEvent.change(within(saveDialog).getByRole('textbox', { name: 'Display name' }), { target: { value: 'Quick Relay' } });
+    fireEvent.change(within(saveDialog).getByRole('textbox', { name: 'Endpoint Base URL' }), { target: { value: 'https://quick.example.test/v1' } });
+    fireEvent.click(within(saveDialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.writes('/management/providers')).toHaveLength(1);
   } finally { view.unmount(); }
 });

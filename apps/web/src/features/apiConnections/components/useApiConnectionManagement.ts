@@ -149,6 +149,9 @@ export function useApiConnectionManagement({
   const probeCountsRef = useRef<Map<string, number>>(new Map());
   const pendingProbeDismissersRef = useRef<Set<() => void>>(new Set());
 
+  const providerIconsRef = useRef(providerIcons);
+  providerIconsRef.current = providerIcons;
+
   const dismissPendingProbeToasts = React.useCallback(() => {
     for (const hide of [...pendingProbeDismissersRef.current]) {
       pendingProbeDismissersRef.current.delete(hide);
@@ -524,7 +527,7 @@ export function useApiConnectionManagement({
     }
   };
 
-  const handleCloseApiConnectionDrawer = () => {
+  const handleCloseApiConnectionDrawer = React.useCallback(() => {
     drawerSessionRef.current += 1;
     modelFetchSeqRef.current += 1;
     probeSessionRef.current += 1;
@@ -535,7 +538,7 @@ export function useApiConnectionManagement({
     setTestingKeyIds(new Set());
     setIsTestingAllKeys(false);
     setApiConnectionDrawerOpen(false);
-  };
+  }, [dismissPendingProbeToasts]);
 
   const closeDrawerForSession = (session: number) => {
     if (drawerSessionRef.current === session) {
@@ -812,7 +815,7 @@ export function useApiConnectionManagement({
     }
   };
 
-  const handleOpenCreate = () => {
+  const handleOpenCreate = React.useCallback(() => {
     drawerSessionRef.current += 1;
     setEditingApiConnection(null);
     setFormFamily('openai-compatibility');
@@ -847,9 +850,10 @@ export function useApiConnectionManagement({
     setModelsSectionOpen(false);
     setBalanceSectionOpen(false);
     setApiConnectionDrawerOpen(true);
-  };
+  }, []);
 
-  const handleOpenEdit = (apiConnection: ProviderItem) => {
+  const handleOpenEdit = React.useCallback((apiConnection: ProviderItem) => {
+    const currentProviderIcons = providerIconsRef.current;
     drawerSessionRef.current += 1;
     setEditingApiConnection(apiConnection);
     setFormFamily(apiConnection.family);
@@ -869,9 +873,9 @@ export function useApiConnectionManagement({
     setIsPolicyChecked(false);
 
     setFormTestModel(apiConnection.test_model || '');
-    const existingIcon = resolveProviderPickerIcon(apiConnection, { providerIcons });
+    const existingIcon = resolveProviderPickerIcon(apiConnection, { providerIcons: currentProviderIcons });
     setFormIcon(existingIcon);
-    setIconManuallySelected(Boolean(providerIcons[apiConnection.id] || providerIcons[apiConnection.name]));
+    setIconManuallySelected(Boolean(currentProviderIcons[apiConnection.id] || currentProviderIcons[apiConnection.name]));
     // Populate keys (plaintext — the tool mirrors the CPA config file as-is)
     if (apiConnection.key_entries && apiConnection.key_entries.length > 0) {
       setFormKeys(
@@ -978,7 +982,7 @@ export function useApiConnectionManagement({
     setExpandedModelIds(new Set());
 
     setApiConnectionDrawerOpen(true);
-  };
+  }, []);
 
   const handleSaveApiConnection = () => {
     if (lookupProviderFamily(formFamily)?.requiresBaseURL && !formBaseURL.trim()) {

@@ -256,30 +256,52 @@ export const ApiConnectionsPage: React.FC = () => {
       { replace: true, state: location.state },
     );
   }, [location.hash, location.pathname, location.state, navigate]);
-  // Consumed as it opens, so closing the editor or coming back does not open it again.
-  React.useEffect(() => {
-    if (searchParams.get('action') !== 'add') return;
-    const next = new URLSearchParams(searchParams);
-    next.delete('action');
-    replaceSearchParamsPreservingHash(next);
-    handleOpenCreateOwned();
-  }, [handleOpenCreateOwned, replaceSearchParamsPreservingHash, searchParams]);
+  // Consumed once per navigation entry (`location.key`) so urgent drawer state updates cannot
+  // re-run this effect before React Router's transition clears the one-shot query parameters.
+  const consumedIntentKeyRef = useRef<string | null>(null);
+  const wantsAddAction = searchParams.get('action') === 'add';
   const addressedConnection = searchParams.get('provider');
   React.useEffect(() => {
-    if (!addressedConnection) return;
+    if (!wantsAddAction && !addressedConnection) {
+      consumedIntentKeyRef.current = null;
+      return;
+    }
+    if (consumedIntentKeyRef.current === location.key) return;
+    if (wantsAddAction) {
+      consumedIntentKeyRef.current = location.key;
+      const next = new URLSearchParams(searchParams);
+      next.delete('action');
+      next.delete('provider');
+      replaceSearchParamsPreservingHash(next);
+      handleOpenCreateOwned();
+      return;
+    }
     let matched: ProviderItem | undefined;
     // An address still being looked up gives way to an editor opened meanwhile, and to its draft.
     if (!isApiConnectionDrawerOpen) {
       if (!isPlaintextReady) return;
-      matched = findAddressedConnection(apiConnections, addressedConnection);
+      matched = findAddressedConnection(apiConnections, addressedConnection!);
       // The palette may know a connection this list is only now reading.
       if (!matched && isFetchingApiConnections) return;
     }
+    consumedIntentKeyRef.current = location.key;
     const next = new URLSearchParams(searchParams);
     next.delete('provider');
     replaceSearchParamsPreservingHash(next);
     if (matched) handleOpenEdit(matched);
-  }, [addressedConnection, apiConnections, handleOpenEdit, isApiConnectionDrawerOpen, isFetchingApiConnections, isPlaintextReady, replaceSearchParamsPreservingHash, searchParams]);
+  }, [
+    addressedConnection,
+    apiConnections,
+    handleOpenCreateOwned,
+    handleOpenEdit,
+    isApiConnectionDrawerOpen,
+    isFetchingApiConnections,
+    isPlaintextReady,
+    location.key,
+    replaceSearchParamsPreservingHash,
+    searchParams,
+    wantsAddAction,
+  ]);
 
   // Family labels and the picker's options both come from the family registry, so a
   // family the console manages cannot appear in one and not the other.

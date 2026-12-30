@@ -1,5 +1,6 @@
 import type { OAuthRecoveryTarget, OAuthStatusOutcome } from '../../shared/types/oauth';
 import React from 'react';
+import { useLocation } from 'react-router-dom';
 import { Select } from '@/shared/components/ui/select';
 import { Button } from '@/shared/components/ui/button';
 import { ButtonGroup } from '@/shared/components/ui/button-group';
@@ -239,6 +240,7 @@ export const OAuthManagementPage: React.FC = () => {
     isPluginsPending: pluginsQuery.isPending,
     isQuotaPending: quotaQuery.isPending,
   }), [filesQuery.data?.files, pluginsQuery.isPending, quotaQuery.isPending, sectionProviders]);
+  const location = useLocation();
   const { searchParams, setSearchParams, queryState, setSearch, isViewLoaded } = useOAuthManagementViewState(providerAvailability);
   const scopeProvider = queryState.provider;
   // The scope is everything the provider, the search and the filters let through; the health band
@@ -686,9 +688,17 @@ export const OAuthManagementPage: React.FC = () => {
     const target = pageOfRecord(visibleRecords, key, pageSize);
     if (target !== page) setSearch({ page: target === 1 ? null : target }, { replace: true });
   });
+  const consumedCredentialKeyRef = React.useRef<string | null>(null);
   const requestedCredential = searchParams.get('credential');
   React.useEffect(() => {
-    if (!requestedCredential || !isRouteActive) return;
+    if (!requestedCredential) {
+      consumedCredentialKeyRef.current = null;
+      return;
+    }
+    // Consume at most once per navigation entry (`location.key`) so opening the drawer
+    // (`hasActiveOverlay` flipping true) cannot re-run this effect before React Router's
+    // transition commits and clobber the target `page` parameter.
+    if (!isRouteActive || consumedCredentialKeyRef.current === location.key) return;
     let record: OAuthWorkspaceRecord | undefined;
     // An address still being looked up gives way to what was opened meanwhile, and to its draft.
     if (!hasActiveOverlay) {
@@ -703,9 +713,11 @@ export const OAuthManagementPage: React.FC = () => {
     if (record && visibleRecords.length < records.length && !visibleRecords.includes(record)) {
       // Hidden by a filter, it would open over a list it is not in. The filters open for this visit;
       // the saved view keeps them.
+      consumedCredentialKeyRef.current = location.key;
       setSearchParams(withoutListFilters(searchParams), { replace: true });
       return;
     }
+    consumedCredentialKeyRef.current = location.key;
     const next = consumeOneShotIntent(searchParams);
     if (record) {
       const target = pageOfRecord(visibleRecords, record.key, pageSize);
@@ -716,7 +728,7 @@ export const OAuthManagementPage: React.FC = () => {
     if (!record) return;
     setDrawerSection('overview');
     setSelectedIdentity({ key: record.key, name: record.fileName, authIndex: record.authIndex });
-  }, [filesQuery.data, filesQuery.isFetching, hasActiveOverlay, isRouteActive, isViewLoaded, pageSize, records, requestedCredential, searchParams, setSearchParams, visibleRecords]);
+  }, [filesQuery.data, filesQuery.isFetching, hasActiveOverlay, isRouteActive, isViewLoaded, location.key, pageSize, records, requestedCredential, searchParams, setSearchParams, visibleRecords]);
 
   const openConnectForRecord = (record: OAuthWorkspaceRecord) => {
     const providerId = record.authorizationProviderId;

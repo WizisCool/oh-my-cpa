@@ -1646,6 +1646,29 @@ describe('provider sections across pages', () => {
     }
   });
 
+  it('keeps the target page and closes cleanly when opening a page-2 credential via ?credential= under DataRouter', async () => {
+    const files = Array.from({ length: 13 }, (_, index) => file(`account-${String(index + 1).padStart(2, '0')}`));
+    const api = installOmcApi({ authFiles: files.map(entry => ({ file: entry, fields: {} })) });
+    api.on('GET', '/management/quota', () => ({ quotas: [] }));
+    const router = createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], {
+      initialEntries: ['/oauth-management?page_size=12&credential=account-13'],
+    });
+    const view = renderWithOmc(<RouterProvider router={router} />);
+    try {
+      await waitFor(() => expect(screen.getAllByTestId('oauth-credential-record').length).toBeGreaterThan(0));
+      const drawer = await screen.findByRole('dialog', {}, { timeout: 5000 });
+      await waitFor(() => {
+        const params = new URLSearchParams(router.state.location.search);
+        expect(params.has('credential')).toBe(false);
+        expect(params.get('page')).toBe('2');
+      });
+      fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('dismisses and blocks row capacity dialogs while a page overlay is active', async () => {
     const api = installOmcApi();
     api.on('GET', '/management/quota/acct-1/capacity', () => ({ current: null, previous: null }));
