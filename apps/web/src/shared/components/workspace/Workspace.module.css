@@ -849,7 +849,7 @@
 
 .composer-chip-text {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   min-width: 0;
   overflow: hidden;
@@ -1466,7 +1466,7 @@
   display: flex;
   flex: 1;
   min-width: 0;
-  align-items: baseline;
+  align-items: center;
   gap: 12px;
 }
 

@@ -1568,7 +1568,10 @@ test('chip primitives keep unified breathing room, centered icons, and unclipped
 test('a label beside a glyph trims its half-leading so the word centres on the control', () => {
   const indexCss = readStrippedSource('index.css');
   assert.match(indexCss, /@layer\s+components\s*\{\s*\.glyph-label\s*\{\s*display:\s*inline-block;\s*\}\s*\}/);
+  assert.match(indexCss, /@layer\s+components\s*\{\s*\.glyph-lead\s*\{[^}]*height:\s*1lh;/);
   assert.match(indexCss, /\.glyph-label\s*\{\s*text-box:\s*trim-both\s+cap\s+alphabetic;/);
+  assert.match(indexCss, /\.panel-title\.is-wrapping\s+\.panel-title-main\s*\{[^}]*align-items:\s*flex-start;/);
+  assert.match(indexCss, /\.panel-title\.is-wrapping\s+\.panel-title-text\s*\{[^}]*overflow:\s*visible;/);
   // Shared single-line primitives trim direct non-glyph children automatically even when callers
   // pass child spans beside inline marks (e.g. `<Tag><LobeIcon /><span>…</span></Tag>`).
   assert.match(indexCss, /\.tag\s*>\s*:not\([^)]*\.tag-icon[^)]*\)[\s\S]*?text-box:\s*trim-both\s+cap\s+alphabetic;/);
@@ -1584,6 +1587,7 @@ test('a label beside a glyph trims its half-leading so the word centres on the c
   // Trimming ends the box at the baseline, so clipped labels recover symmetric descender room;
   // guarded by `@supports` so browsers without `text-box` never bloat untrimmed line boxes.
   const supportsClipped = /@supports\s*\(\s*text-box:\s*trim-both\s+cap\s+alphabetic\s*\)\s*\{([\s\S]*?)\n\}/.exec(indexCss)?.[1] ?? '';
+  assert.match(supportsClipped, /\.glyph-lead\s*\{\s*height:\s*1cap;\s*\}/);
   assert.match(supportsClipped, /\.glyph-label\.is-clipped/);
   assert.match(supportsClipped, /\.glyph-label\.truncate/);
   assert.match(supportsClipped, /\.status-label-text/);
@@ -1591,6 +1595,17 @@ test('a label beside a glyph trims its half-leading so the word centres on the c
   assert.match(supportsClipped, /padding-block:\s*[\d.]+em;/);
   // Symmetric, so the room for a descender or an accent never moves the word off the middle.
   assert.doesNotMatch(supportsClipped, /padding-(?:top|bottom|block-start|block-end)/);
+
+  // System Information uses `PanelTitle wrap` instead of overriding `.panel-title` or
+  // `[data-slot="panel-head"]` to `align-items: flex-start`, which shifted icons above titles.
+  const panelTitleTsx = readStrippedSource('shared/components/common/PanelTitle.tsx');
+  assert.match(panelTitleTsx, /cn\('panel-title',\s*wrap && 'is-wrapping'\)/);
+  assert.match(panelTitleTsx, /cn\('panel-title-icon',\s*wrap && 'glyph-lead'\)/);
+  assert.match(panelTitleTsx, /cn\('panel-title-text glyph-label',\s*!wrap && 'is-clipped'\)/);
+  const systemCss = readStrippedSource('features/system/SystemPage.module.css');
+  assert.doesNotMatch(systemCss, /:global\(\.panel-title-main\)/);
+  assert.doesNotMatch(systemCss, /:global\(\[data-slot="panel-head"\]\)/);
+  assert.doesNotMatch(readStrippedSource('features/system/SystemPage/DatabaseBackups.module.css'), /\.keep-safe\s*\{[^}]*align-items:\s*baseline;/);
 
   const appliesTheLabel = {
     'shared/components/ui/button.tsx': /lineSlotChildren\(effectiveChildren,\s*'glyph-label'\)/,

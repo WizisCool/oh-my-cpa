@@ -324,7 +324,7 @@ export const ApiKeysList: React.FC<ApiKeysListProps> = ({
       {isPhone && records.length > 0 && (
         <div className={styles['phone-group-head']}>
           <KeyOutlined />
-          <span className={styles['phone-group-title']}>{t('keys.stat_all')}</span>
+          <span className={`${styles['phone-group-title']} glyph-label`}>{t('keys.stat_all')}</span>
           <Count>{records.length}</Count>
         </div>
       )}

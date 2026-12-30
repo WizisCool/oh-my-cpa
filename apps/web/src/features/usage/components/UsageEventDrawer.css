@@ -276,6 +276,9 @@
   padding-bottom: 4px;
 }
 .req-model-substituted {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
   color: var(--warn);
 }
 .req-settings {

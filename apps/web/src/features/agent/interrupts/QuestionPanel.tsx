@@ -149,9 +149,9 @@ export function QuestionPanel({ operation, onDecided }: QuestionPanelProps) {
     >
       <header className={styles['question-head']}>
         <QuestionCircleOutlined className={styles['question-icon']} aria-hidden="true" />
-        <span className={styles['question-title']}>{t('agent.question.title')}</span>
+        <span className={`${styles['question-title']} glyph-label`}>{t('agent.question.title')}</span>
         {hasReview && (
-          <span className={styles['question-progress']}>
+          <span className={`${styles['question-progress']} glyph-label`}>
             {t('agent.question.progress', { current: String(Math.min(step + 1, questions.length)), total: String(questions.length) })}
           </span>
         )}
@@ -190,7 +190,7 @@ export function QuestionPanel({ operation, onDecided }: QuestionPanelProps) {
               <span className={styles['question-tab-mark']} aria-hidden="true">
                 {isAnswered(index) ? <CheckOutlined /> : index + 1}
               </span>
-              <span className={styles['question-tab-label']}>{tabLabel(item, index)}</span>
+              <span className={`${styles['question-tab-label']} glyph-label is-clipped`}>{tabLabel(item, index)}</span>
             </button>
           ))}
           <button
@@ -201,7 +201,7 @@ export function QuestionPanel({ operation, onDecided }: QuestionPanelProps) {
             className={styles['question-tab']}
             onClick={() => setStep(questions.length)}
           >
-            <span className={styles['question-tab-label']}>{t('agent.question.review')}</span>
+            <span className={`${styles['question-tab-label']} glyph-label is-clipped`}>{t('agent.question.review')}</span>
           </button>
         </div>
       )}

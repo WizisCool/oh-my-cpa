@@ -110,7 +110,7 @@ export const ReasoningBlock = React.memo(function ReasoningBlock({ text, isThink
         }}
       >
         <span className={styles['reasoning-mark']} data-step-mark aria-hidden="true"><BulbOutlined /></span>
-        <span className={cn(styles['reasoning-label'], isLiveLabel && styles['live-text'])}>{label}</span>
+        <span className={cn(styles['reasoning-label'], isLiveLabel && styles['live-text'], 'glyph-label is-clipped')}>{label}</span>
         {hasText && <RightOutlined className={`rtl-mirror ${styles['reasoning-caret']}`} aria-hidden="true" />}
       </button>
       <Fold isOpen={isOpen && hasText} id={contentID}>

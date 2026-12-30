@@ -104,20 +104,20 @@ export const AgentComposerArea = React.memo(function AgentComposerArea({
       {approvalID && !isRunning && (
         <div className={styles['awaiting']} role="status" data-testid="agent-awaiting">
           <WarningOutlined aria-hidden="true" />
-          <span>{t('agent.operation.hint')}</span>
+          <span className="glyph-label">{t('agent.operation.hint')}</span>
           <Button variant="link" size="sm" onClick={onShowApproval}>{t('agent.operation.jump')}</Button>
         </div>
       )}
       {isFormWaiting && !isRunning && (
         <div className={styles['awaiting']} role="status" data-testid="agent-question">
           <QuestionCircleOutlined aria-hidden="true" />
-          <span>{t('agent.openui.form_hint')}</span>
+          <span className="glyph-label">{t('agent.openui.form_hint')}</span>
           <Button variant="link" size="sm" loading={isSkipping} onClick={onSkipForm}>{t('agent.openui.form_skip')}</Button>
         </div>
       )}
       <ComposerPrimitive.Quote className={styles['quote']}>
         <QuoteOutlined aria-hidden="true" />
-        <ComposerPrimitive.QuoteText className={styles['quote-text']} />
+        <ComposerPrimitive.QuoteText className={`${styles['quote-text']} glyph-label is-clipped`} />
         <ComposerPrimitive.QuoteDismiss asChild>
           <Button variant="ghost" size="sm" aria-label={t('agent.quote.dismiss')} icon={<CloseOutlined />} />
         </ComposerPrimitive.QuoteDismiss>
@@ -131,9 +131,9 @@ export const AgentComposerArea = React.memo(function AgentComposerArea({
         <span className={workspace['composer-chip']} data-testid="agent-editing">
           <EditOutlined aria-hidden="true" />
           <span className={workspace['composer-chip-text']}>
-            <span className={workspace['composer-chip-title']}>{t('agent.turn.editing')}</span>
-            {editedFiles.map(file => <code key={file.name} className={workspace['composer-chip-attachment']}>{file.name}</code>)}
-            {editedImageCount > 0 && <span className={workspace['composer-chip-attachment']}>{t('agent.turn.images', { n: editedImageCount })}</span>}
+            <span className={`${workspace['composer-chip-title']} glyph-label is-clipped`}>{t('agent.turn.editing')}</span>
+            {editedFiles.map(file => <code key={file.name} className={`${workspace['composer-chip-attachment']} glyph-label is-clipped`}>{file.name}</code>)}
+            {editedImageCount > 0 && <span className={`${workspace['composer-chip-attachment']} glyph-label is-clipped`}>{t('agent.turn.images', { n: editedImageCount })}</span>}
           </span>
           <Tooltip title={t('agent.turn.edit_cancel')}>
             <Button variant="ghost" size="sm" aria-label={t('agent.turn.edit_cancel')} icon={<CloseOutlined />} onClick={onEditCancel} />

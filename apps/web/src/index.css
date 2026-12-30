@@ -1318,6 +1318,11 @@ h1, h2, h3, h4 { font-family: inherit; }
 .panel-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-title-meta { flex: none; color: var(--muted); font-size: var(--text-caption); font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .panel-title-extra { display: inline-flex; align-items: center; gap: 8px; font-weight: 400; }
+/* Long localized titles wrap cleanly across lines while `.panel-title-icon.glyph-lead` stays
+   optically centred on the first line's cap band and `.panel-title` keeps `extra` centred. */
+.panel-title.is-wrapping { flex-wrap: nowrap; }
+.panel-title.is-wrapping .panel-title-main { flex: 1; align-items: flex-start; }
+.panel-title.is-wrapping .panel-title-text { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
 
 /* A state led by a 6px pip (`StatusLabel`). The default is text on the surface's own ground: a
    healthy or neutral state reads in the secondary ink with only the pip in colour, and a warning,
@@ -3314,6 +3319,20 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
     display: inline-block;
   }
 }
+/* A leading glyph wrapper pinned to line 1 of a wrappable `.glyph-label` (or a multi-line stack
+   in an `align-items: flex-start` row). Without `text-box`, line 1 spans `1lh`; with `text-box`
+   trimming active, line 1 spans `1cap`, so centring the icon inside a `1cap` slot lands it on
+   line 1's exact optical middle across every font, script, line count and optical tier without
+   magic pixel offsets. Always place `.glyph-lead` on a wrapper element, never directly on an SVG. */
+@layer components {
+  .glyph-lead {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    height: 1lh;
+  }
+}
 .glyph-label {
   text-box: trim-both cap alphabetic;
 }
@@ -3330,6 +3349,9 @@ button.app-menu-group-title { position: relative; cursor: pointer; }
    overflow (an ellipsis) would cut them off. Guarded by `@supports` so browsers without `text-box`
    never add extra block height on top of an untrimmed line box. Symmetric, so it moves nothing. */
 @supports (text-box: trim-both cap alphabetic) {
+  .glyph-lead {
+    height: 1cap;
+  }
   .glyph-label.is-clipped,
   .glyph-label.truncate,
   .status-label-text,

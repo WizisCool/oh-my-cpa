@@ -97,8 +97,10 @@ export function CredentialConditionList({ conditions, isBusy, isQuiet = false, o
               ) : (
                 // A notice keeps the glyph and the ink it has in the row.
                 <span className={cn(styles['condition-title'], styles['condition-notice'], (isPassing || isQuiet) && styles['notice-quiet'])}>
-                  {isPassing ? <ClockCircleOutlined aria-hidden /> : <WarningOutlined aria-hidden />}
-                  <span>{condition.title}</span>
+                  <span className={cn(styles['condition-notice-icon'], 'glyph-lead')} aria-hidden="true">
+                    {isPassing ? <ClockCircleOutlined /> : <WarningOutlined />}
+                  </span>
+                  <span className="glyph-label">{condition.title}</span>
                 </span>
               )}
               {(condition.fix || condition.link) && (
@@ -286,8 +288,8 @@ function CredentialNotices({ record, facts, actions }: RecordSignalProps) {
       data-credential-notice={first.id}
     >
       {first.isPassing ? <ClockCircleOutlined aria-hidden /> : <WarningOutlined aria-hidden />}
-      <span className={styles['notice-title']}>{first.title}</span>
-      {more > 0 && <span className={styles['notice-more']}>+{more}</span>}
+      <span className={cn(styles['notice-title'], 'glyph-label is-clipped')}>{first.title}</span>
+      {more > 0 && <span className={styles['notice-more']}><span className="glyph-label">+{more}</span></span>}
     </ConditionPopover>
   );
 }

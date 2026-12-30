@@ -64,7 +64,7 @@ export const AssistantThread = React.memo(function AssistantThread({ empty, late
       </ThreadPrimitive.Viewport>
       <ThreadPrimitive.ScrollToBottom className={styles['latest']} behavior={isReducedMotion ? 'instant' : 'smooth'}>
         <ArrowDownOutlined aria-hidden="true" />
-        <span>{latestLabel}</span>
+        <span className="glyph-label">{latestLabel}</span>
       </ThreadPrimitive.ScrollToBottom>
       {toolbar}
     </ThreadPrimitive.Root>

@@ -335,7 +335,7 @@ function ComposerSurface({
             {({ queueItem }) => (
               <div className={styles['queue-item']} data-testid="composer-queue-item" key={queueItem.id}>
                 <ArrowUpOutlined className={styles['queue-mark']} aria-hidden="true" />
-                <QueueItemPrimitive.Text className={styles['queue-text']} />
+                <QueueItemPrimitive.Text className={`${styles['queue-text']} glyph-label is-clipped`} />
                 <Tooltip title={queue.removeLabel}>
                   <QueueItemPrimitive.Remove asChild>
                     <Button variant="ghost" size="sm" aria-label={queue.removeLabel} icon={<CloseOutlined />} />

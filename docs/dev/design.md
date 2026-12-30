@@ -191,7 +191,13 @@ primitive (`Button`, `Tag`, `ToggleTag`, `EffortTag`, `StatusLabel`, `GlyphBadge
 `LineSlot`, `Select`, `Combobox`, `SummaryStrip`, `StatTiles`, `ChartLegend`, `Count`,
 `ComposerPicker`) applies this automatically to bare text, fragments and direct label spans so
 callers inherit cross-platform alignment without per-site classes; feature-local flex rows pairing
-a glyph with text outside those primitives carry `.glyph-label` directly. A label that clips its
+a glyph with text outside those primitives carry `.glyph-label` directly. Where an icon stays
+pinned to the first line of text that may wrap (`align-items: flex-start`, or `PanelTitle`'s
+`wrap` prop), wrap the icon in `.glyph-lead` (`height: 1lh` fallback, `height: 1cap` under
+`@supports (text-box: trim-both cap alphabetic)`) and pair it with an unclipped `.glyph-label`
+(no `is-clipped` padding): the icon centres on the first line's cap band across every typeface,
+script, line count and optical tier without per-site pixel margins, and `PanelTitle` keeps its
+`extra` control centred beside it. A label that clips its
 own overflow adds `.is-clipped` (or Tailwind `truncate`), which returns symmetric block padding
 (`0.35em`) under `@supports (text-box: trim-both cap alphabetic)` so descenders, CJK glyphs and
 stacked accents are never sliced while browsers without `text-box` keep their untrimmed line box

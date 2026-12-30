@@ -503,9 +503,9 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
                   )}
                   {isSuccess && effectiveCompletion?.tone === 'error' && (
                     <div className={styles['status-error-box']} data-oauth-completion-tone="error">
-                      <CloseCircleOutlined className={styles['status-icon']} aria-hidden />
+                      <span className="glyph-lead" aria-hidden="true"><CloseCircleOutlined /></span>
                       <div className={styles['status-copy']}>
-                        <span className={styles['status-title']}>{effectiveCompletion.title}</span>
+                        <span className={`${styles['status-title']} glyph-label`}>{effectiveCompletion.title}</span>
                         {effectiveCompletion.detail && (
                           <span className={styles['status-detail']}>{effectiveCompletion.detail}</span>
                         )}
@@ -514,9 +514,9 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
                   )}
                   {isSuccess && effectiveCompletion?.tone === 'warning' && (
                     <div className={styles['status-warning-box']} data-oauth-completion-tone="warning">
-                      <WarningOutlined className={styles['status-icon']} aria-hidden />
+                      <span className="glyph-lead" aria-hidden="true"><WarningOutlined /></span>
                       <div className={styles['status-copy']}>
-                        <span className={styles['status-title']}>{effectiveCompletion.title}</span>
+                        <span className={`${styles['status-title']} glyph-label`}>{effectiveCompletion.title}</span>
                         {effectiveCompletion.detail && (
                           <span className={styles['status-detail']}>{effectiveCompletion.detail}</span>
                         )}
@@ -540,8 +540,8 @@ export const OAuthConnectPanel: React.FC<OAuthConnectPanelProps> = ({
                   )}
                   {isError && (
                     <div className={styles['status-error-box']}>
-                      <CloseCircleOutlined aria-hidden />
-                      <span>{session.error || t('oauth.status_failed')}</span>
+                      <span className="glyph-lead" aria-hidden="true"><CloseCircleOutlined /></span>
+                      <span className="glyph-label">{session.error || t('oauth.status_failed')}</span>
                     </div>
                   )}
                 </div>

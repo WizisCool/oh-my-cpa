@@ -1774,23 +1774,22 @@ a.terms-destination-name:focus-visible {
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr);
   gap: 8px;
-  align-items: baseline;
+  align-items: start;
   color: var(--fg-2);
   font-size: var(--text-caption);
   line-height: var(--leading-relaxed);
 }
 
-.terms-list li > svg {
-  align-self: center;
+.terms-mark > svg {
   width: 12px;
   height: 12px;
 }
 
-.terms-list[data-kind='sent'] li > svg {
+.terms-list[data-kind='sent'] .terms-mark {
   color: var(--success);
 }
 
-.terms-list[data-kind='withheld'] li > svg {
+.terms-list[data-kind='withheld'] .terms-mark {
   color: var(--muted);
 }
 

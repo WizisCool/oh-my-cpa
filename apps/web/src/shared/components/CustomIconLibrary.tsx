@@ -370,8 +370,8 @@ export const CustomIconLibrary: React.FC<Props> = ({
             {preview && (
               <div className={styles['validated']} role="status">
                 <CheckCircleOutlined />
-                {t('icons.validated')}
-                <span>
+                <span className="glyph-label">{t('icons.validated')}</span>
+                <span className="glyph-label">
                   {previewMIME
                     .replace('image/', '')
                     .replace('svg+xml', 'SVG')
@@ -448,11 +448,11 @@ export const CustomIconLibrary: React.FC<Props> = ({
         </p>
         {Boolean(deletingIcon.reference_count) && (
           <div className={styles['delete-impact']}>
-            <span>
+            <span className="glyph-label">
               {t('icons.references', { n: deletingIcon.reference_count })}
             </span>
             <ArrowLeftOutlined className="rtl-mirror" />
-            <span>{t('icons.default_artwork')}</span>
+            <span className="glyph-label">{t('icons.default_artwork')}</span>
           </div>
         )}
         {error && <Notice tone="error" title={error} />}

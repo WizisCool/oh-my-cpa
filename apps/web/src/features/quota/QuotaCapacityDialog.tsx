@@ -284,8 +284,8 @@ export default function QuotaCapacityDialog({ open, onClose, owner, window, wind
       </div>
 
       <div className={styles.note}>
-        <InfoCircleOutlined className={styles['note-glyph']} />
-        <span>
+        <span className="glyph-lead" aria-hidden="true"><InfoCircleOutlined /></span>
+        <span className="glyph-label">
           {t(
             isSubscriptionTab
               ? (subscription.isError

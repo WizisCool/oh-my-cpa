@@ -72,8 +72,8 @@ export function PassphraseFields({
         </Rule>
       </ul>
       <p className={styles['keep-safe']}>
-        <WarningOutlined aria-hidden />
-        <span>{t('sys.backup_keep_safe')}</span>
+        <span className={`${styles['keep-safe-icon']} glyph-lead`} aria-hidden="true"><WarningOutlined /></span>
+        <span className="glyph-label">{t('sys.backup_keep_safe')}</span>
       </p>
     </div>
   );
@@ -102,7 +102,7 @@ function Rule({
       <span className={styles['rule-mark']} aria-hidden>
         {isBroken ? <CloseOutlined /> : <CheckOutlined />}
       </span>
-      {children}
+      <span className="glyph-label">{children}</span>
       {isMet && <span className="sr-only"> {metLabel}</span>}
       {isBroken && brokenLabel && <span className="sr-only"> {brokenLabel}</span>}
     </li>

@@ -189,7 +189,10 @@
   align-items: flex-start;
   padding: 6px 10px;
 }
-.rail-option-rich .icon { margin-top: 2px; }
+.rail-option-rich .icon {
+  align-items: center;
+  height: calc(var(--text-body) * var(--leading-tight));
+}
 .rail-option[data-active] {
   background: var(--selected-inset);
   color: var(--fg);
