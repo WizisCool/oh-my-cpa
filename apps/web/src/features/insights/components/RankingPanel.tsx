@@ -54,9 +54,9 @@ interface RankingPanelProps {
  * its head and unfolds into a bounded, searchable list, so a deployment with a hundred credentials
  * does not get a page a hundred rows longer.
  */
-export const RankingPanel: React.FC<RankingPanelProps> = ({
+export const RankingPanel: React.FC<RankingPanelProps> = React.memo(function RankingPanel({
   dimension, title, groups, metric, labels, colorOf, selected, compare, limit = 8, onSelect, onClear, onOpen, testId,
-}) => {
+}) {
   const t = useT();
   const { style } = useTokenDisplayStyle();
   const { formatMetric, formatMetricExact } = useInsightsFormat();
@@ -156,4 +156,4 @@ export const RankingPanel: React.FC<RankingPanelProps> = ({
       )}
     </Panel>
   );
-};
+});

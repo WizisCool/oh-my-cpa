@@ -50,7 +50,7 @@ const clock = (hour: number) => `${String(hour % 24).padStart(2, '0')}:00`;
  * a window of a week or more the weekday-by-hour grid is one switch away. The grid carries its own
  * scale, so a shade is never a guess.
  */
-export const RhythmGrid: React.FC<RhythmGridProps> = ({ data, measure, tokenScope = 'all', isLoading, isUncaptured, error, onRetry }) => {
+export const RhythmGrid: React.FC<RhythmGridProps> = React.memo(function RhythmGrid({ data, measure, tokenScope = 'all', isLoading, isUncaptured, error, onRetry }) {
   const t = useT();
   const { style } = useTokenDisplayStyle();
   const { formatMetric } = useInsightsFormat();
@@ -159,4 +159,4 @@ export const RhythmGrid: React.FC<RhythmGridProps> = ({ data, measure, tokenScop
       {body}
     </Panel>
   );
-};
+});

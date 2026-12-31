@@ -56,10 +56,10 @@ interface ClientAttributionPanelProps {
  * User-Agent. The records are kept for less time than the page's facts, so a window reaching past
  * them says how much of it the ranking covers rather than letting the missing part read as idle.
  */
-export const ClientAttributionPanel: React.FC<ClientAttributionPanelProps> = ({
+export const ClientAttributionPanel: React.FC<ClientAttributionPanelProps> = React.memo(function ClientAttributionPanel({
   data, metric, isLoading, isUncaptured, error, onRetry, isPlaceholder = false, limit = 8, canViewRequests = true, hrefFor, onNavigate,
   selected = [], onSelect, onClear,
-}) => {
+}) {
   const t = useT();
   const { style } = useTokenDisplayStyle();
   const { formatMetric, formatMetricExact } = useInsightsFormat();
@@ -147,4 +147,4 @@ export const ClientAttributionPanel: React.FC<ClientAttributionPanelProps> = ({
       )}
     </Panel>
   );
-};
+});

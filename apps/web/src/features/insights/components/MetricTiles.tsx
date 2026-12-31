@@ -35,7 +35,7 @@ interface MetricTilesProps {
  * toward the ink: they say which way a figure moved, and stay clear of the saturated state colours
  * that mark a failure.
  */
-export const MetricTiles: React.FC<MetricTilesProps> = ({ current, baseline, metric, tokenScope, onMetricChange }) => {
+export const MetricTiles: React.FC<MetricTilesProps> = React.memo(function MetricTiles({ current, baseline, metric, tokenScope, onMetricChange }) {
   const t = useT();
   const { style } = useTokenDisplayStyle();
   const { currency } = useDisplayCurrency();
@@ -97,4 +97,4 @@ export const MetricTiles: React.FC<MetricTilesProps> = ({ current, baseline, met
       tileTestIdPrefix="insights-tile"
     />
   );
-};
+});

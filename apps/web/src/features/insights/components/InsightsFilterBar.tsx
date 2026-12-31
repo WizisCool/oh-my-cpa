@@ -41,7 +41,7 @@ interface InsightsFilterBarProps {
  * While anything is chosen the bar holds to the top of the scroll, so a narrowing made from a ranking
  * far down the page stays in sight, and a new chip settles in with a short entrance.
  */
-export const InsightsFilterBar: React.FC<InsightsFilterBarProps> = ({ cube, filters, labels, modelDimension, clients, onChange, onOpen, onViewRequests, canViewRequests = true }) => {
+export const InsightsFilterBar: React.FC<InsightsFilterBarProps> = React.memo(function InsightsFilterBar({ cube, filters, labels, modelDimension, clients, onChange, onOpen, onViewRequests, canViewRequests = true }) {
   const t = useT();
   const [isOpen, setIsOpen] = React.useState(false);
   const [dimension, setDimension] = React.useState<InsightsFilterKey | null>(null);
@@ -165,4 +165,4 @@ export const InsightsFilterBar: React.FC<InsightsFilterBarProps> = ({ cube, filt
       )}
     </div>
   );
-};
+});

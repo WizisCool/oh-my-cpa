@@ -41,7 +41,7 @@ const reasoningShare = (group: RankedGroup) => measuresReasoningShare(group.meas
  * The order is the page's ranking; each column sorts. Anywhere on a row opens the key's detail; the
  * name stays a button so the keyboard reaches it too.
  */
-export const KeyTable: React.FC<KeyTableProps> = ({ groups, sparklines, lastActive, metric, labels, compare, isLoading, onOpen }) => {
+export const KeyTable: React.FC<KeyTableProps> = React.memo(function KeyTable({ groups, sparklines, lastActive, metric, labels, compare, isLoading, onOpen }) {
   const t = useT();
   const { style } = useTokenDisplayStyle();
   const { formatMetric } = useInsightsFormat();
@@ -170,4 +170,4 @@ export const KeyTable: React.FC<KeyTableProps> = ({ groups, sparklines, lastActi
       />
     </>
   );
-};
+});

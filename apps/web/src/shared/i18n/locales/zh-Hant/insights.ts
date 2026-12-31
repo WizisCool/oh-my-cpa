@@ -63,6 +63,8 @@ export default {
   "insights.total": "合計",
   "insights.trend_label": "{metric} 趨勢",
   "insights.flow_title": "流量流向",
+  "insights.flow.share_of": "佔 {name}",
+  "insights.flow.share_total": "佔總流量",
   "insights.rhythm_title": "時段分布",
   "insights.rhythm_uncaptured": "示範資料未收錄篩選後的時段分佈",
   "insights.keys_title": "金鑰比較",

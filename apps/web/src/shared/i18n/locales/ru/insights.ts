@@ -63,6 +63,8 @@ export default {
   'insights.total': 'Всего',
   'insights.trend_label': 'Тренд {metric}',
   'insights.flow_title': 'Поток трафика',
+  'insights.flow.share_of': 'Доля от {name}',
+  'insights.flow.share_total': 'Доля от всего',
   'insights.rhythm_title': 'Использование по часам',
   'insights.rhythm_uncaptured': 'В демо-режиме использование по часам для отфильтрованного вида недоступно',
   'insights.keys_title': 'Сравнение ключей',

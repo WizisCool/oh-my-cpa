@@ -530,6 +530,82 @@ describe('insights page', () => {
     await waitFor(() => expect(lastPath).toBe('/usage/events'));
     expect(new URLSearchParams(lastSearch).getAll('auth_index')).toEqual(['c1', 'c2']);
   });
+
+  it('traces traffic flow nodes with shared Base UI tooltips, Escape dismissal, and node/ribbon click filtering', async () => {
+    mount('/insights');
+    const flowChart = await screen.findByTestId('insights-flow-chart', undefined, { timeout: 5000 });
+    const modelButton = within(flowChart).getByRole('button', { name: /^sonnet(?!.*→)/ });
+
+    // Focusing a node opens the shared portaled Base UI tooltip readout; Escape dismisses it.
+    fireEvent.focus(modelButton);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(within(tooltip).getByText('Total')).toBeTruthy();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+
+    // Clicking a node narrows the URL filter and marks the node pressed immediately.
+    fireEvent.click(modelButton);
+    await waitFor(() => expect(new URLSearchParams(lastSearch).getAll('call_point')).toEqual(['sonnet']));
+    expect(modelButton.getAttribute('aria-pressed')).toBe('true');
+    expect(modelButton.getAttribute('data-selected')).toBe('true');
+
+    // Clicking the same node again toggles the filter back off cleanly.
+    fireEvent.click(modelButton);
+    await waitFor(() => expect(new URLSearchParams(lastSearch).getAll('call_point')).toEqual([]));
+    expect(modelButton.getAttribute('aria-pressed')).toBe('false');
+
+    // Clicking a stage-1 ribbon between two multi-node columns narrows to both endpoints; clicking again clears both.
+    const stage1Ribbon = flowChart.querySelector<SVGPathElement>('[data-ribbon="true"][data-ribbon-key="0:hmac:a->1:sonnet"]');
+    expect(stage1Ribbon).toBeTruthy();
+    expect(stage1Ribbon?.getAttribute('role')).toBe('button');
+    expect(stage1Ribbon?.getAttribute('tabindex')).toBe('0');
+    expect(stage1Ribbon?.getAttribute('aria-label')).toContain('sonnet');
+    fireEvent.click(stage1Ribbon!);
+    await waitFor(() => {
+      const params = new URLSearchParams(lastSearch);
+      expect(params.getAll('key')).toEqual(['hmac:a']);
+      expect(params.getAll('call_point')).toEqual(['sonnet']);
+    });
+    expect(stage1Ribbon?.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(stage1Ribbon!);
+    await waitFor(() => {
+      const params = new URLSearchParams(lastSearch);
+      expect(params.getAll('key')).toEqual([]);
+      expect(params.getAll('call_point')).toEqual([]);
+    });
+
+    // Keyboard users can focus and activate a ribbon with Enter/Space to replace or clear the pair filter.
+    fireEvent.keyDown(document, { key: 'Tab' });
+    fireEvent.focus(stage1Ribbon!);
+    expect(await screen.findByRole('tooltip')).toBeTruthy();
+    fireEvent.keyDown(stage1Ribbon!, { key: 'Enter' });
+    await waitFor(() => {
+      const params = new URLSearchParams(lastSearch);
+      expect(params.getAll('key')).toEqual(['hmac:a']);
+      expect(params.getAll('call_point')).toEqual(['sonnet']);
+    });
+    fireEvent.keyDown(stage1Ribbon!, { key: ' ' });
+    await waitFor(() => {
+      const params = new URLSearchParams(lastSearch);
+      expect(params.getAll('key')).toEqual([]);
+      expect(params.getAll('call_point')).toEqual([]);
+    });
+    fireEvent.blur(stage1Ribbon!);
+
+    // Touch tap toggles the filter without leaving a focus-driven highlight or tooltip behind.
+    fireEvent.pointerDown(modelButton, { pointerType: 'touch' });
+    fireEvent.focus(modelButton);
+    fireEvent.pointerUp(modelButton, { pointerType: 'touch' });
+    fireEvent.click(modelButton);
+    await waitFor(() => expect(new URLSearchParams(lastSearch).getAll('call_point')).toEqual(['sonnet']));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerDown(modelButton, { pointerType: 'touch' });
+    fireEvent.pointerUp(modelButton, { pointerType: 'touch' });
+    fireEvent.click(modelButton);
+    await waitFor(() => expect(new URLSearchParams(lastSearch).getAll('call_point')).toEqual([]));
+    expect(modelButton.getAttribute('data-state')).toBe('rest');
+  });
 });
 
 describe('insights rhythm token scope', () => {

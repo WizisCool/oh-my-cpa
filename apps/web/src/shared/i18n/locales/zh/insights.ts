@@ -60,6 +60,8 @@ export default {
   'insights.total': '合计',
   'insights.trend_label': '{metric} 趋势',
   'insights.flow_title': '流量流向',
+  'insights.flow.share_of': '占 {name}',
+  'insights.flow.share_total': '占总流量',
   'insights.rhythm_title': '时段分布',
   'insights.rhythm_uncaptured': '演示数据未收录筛选后的时段分布',
   'insights.keys_title': '密钥对比',

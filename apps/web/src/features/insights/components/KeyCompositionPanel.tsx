@@ -69,9 +69,9 @@ interface KeyCompositionPanelProps {
  * Each view reads every filter except its own dimensions, so narrowing to a model or key keeps the
  * rest stepped back on screen and the panel's head offers to clear them.
  */
-export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = ({
+export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = React.memo(function KeyCompositionPanel({
   cube, rows, columnDimension, metric, labels, filters, isPhone = false, selectedKeys, selectedColumns, onSelect, onSelectColumn, onOpenColumn, onClearColumns, onClear,
-}) => {
+}) {
   const t = useT();
   const { theme } = useTheme();
   const [chosenView, setView] = React.useState<CompositionView>('profile');
@@ -254,7 +254,7 @@ export const KeyCompositionPanel: React.FC<KeyCompositionPanelProps> = ({
       )}
     </Panel>
   );
-};
+});
 
 const avgTps = (profile: EntityProfile) => anatomyAvgTps(profile.anatomy, profile.measures.latencySumMs);
 const peakTps = (profile: EntityProfile) => measuresPeakTps(profile.measures);

@@ -63,6 +63,8 @@ export default {
   'insights.total': 'Tổng',
   'insights.trend_label': 'Xu hướng {metric}',
   'insights.flow_title': 'Luồng lưu lượng',
+  'insights.flow.share_of': 'Tỷ trọng của {name}',
+  'insights.flow.share_total': 'Tỷ trọng tổng',
   'insights.rhythm_title': 'Mức sử dụng theo giờ',
   'insights.rhythm_uncaptured': 'Bản demo không có phân bố theo giờ đã lọc',
   'insights.keys_title': 'So sánh khóa',

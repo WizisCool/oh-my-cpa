@@ -63,6 +63,8 @@ export default {
   'insights.total': 'مجموع',
   'insights.trend_label': 'روند {metric}',
   'insights.flow_title': 'جریان ترافیک',
+  'insights.flow.share_of': 'سهم از {name}',
+  'insights.flow.share_total': 'سهم از کل',
   'insights.rhythm_title': 'توزیع ساعتی مصرف',
   'insights.rhythm_uncaptured': 'داده‌های نمایشی شامل توزیع ساعتی مصرف برای نمای فیلترشده نیست',
   'insights.keys_title': 'مقایسهٔ کلیدها',
