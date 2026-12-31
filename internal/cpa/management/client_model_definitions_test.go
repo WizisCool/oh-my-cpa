@@ -107,22 +107,44 @@ func TestRefreshPluginModels(t *testing.T) {
 		t.Fatalf("expected model cache invalidation after refresh, reads=%d", modelReads.Load())
 	}
 
-	// Structured CPA v8.1.42 errors keep their status and error body.
+	// Structured CPA v8.1.42 errors keep their status and error body, and even
+	// 4xx failures (such as 409 plugin_fused or a plugin-supplied 429) invalidate
+	// cached per-credential model lists because partial registrations may have run.
 	for _, tc := range []struct {
 		code int
 		body string
 	}{
 		{http.StatusNotFound, `{"error":"plugin_not_found","message":"plugin not found or disabled"}`},
 		{http.StatusConflict, `{"error":"plugin_fused","message":"plugin is fused"}`},
+		{http.StatusTooManyRequests, `{"error":"plugin_model_refresh_failed","message":"rate limited"}`},
 		{http.StatusServiceUnavailable, `{"error":"plugin_model_refresh_unavailable","message":"plugin model refresh is unavailable"}`},
 		{http.StatusBadGateway, `{"error":"plugin_model_refresh_failed","message":"plugin failed"}`},
 	} {
+		// Prime the per-credential model cache before each failure and assert the
+		// next read refetches rather than returning stale cached models.
+		readsBefore := modelReads.Load()
+		if _, err := client.AuthFileModelsForFile(context.Background(), authFile); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.AuthFileModelsForFile(context.Background(), authFile); err != nil {
+			t.Fatal(err)
+		}
+		primedReads := modelReads.Load()
+		if primedReads > readsBefore+1 {
+			t.Fatalf("status %d: expected primed cache hit, reads=%d->%d", tc.code, readsBefore, primedReads)
+		}
 		status.Store(int32(tc.code))
 		response.Store(tc.body)
 		_, err := client.RefreshPluginModels(context.Background(), "workbuddy")
 		var httpErr *HTTPError
 		if !errors.As(err, &httpErr) || httpErr.StatusCode != tc.code || !strings.Contains(httpErr.Body, tc.body) {
 			t.Fatalf("status %d: err = %v", tc.code, err)
+		}
+		if _, err := client.AuthFileModelsForFile(context.Background(), authFile); err != nil {
+			t.Fatal(err)
+		}
+		if modelReads.Load() != primedReads+1 {
+			t.Fatalf("status %d: expected model cache invalidation on error, reads=%d want %d", tc.code, modelReads.Load(), primedReads+1)
 		}
 	}
 
@@ -215,13 +237,25 @@ func TestRefreshModelCatalogsPluginOptions(t *testing.T) {
 		t.Fatalf("502 plugin failure: res=%#v meta=%#v err=%v", res, meta, err)
 	}
 
-	// Non-502 partial failure (such as 504 on a plugin deadline) preserves catalogs and plugins
-	// even when the JSON payload exceeds the 16 KiB generic error-body cap.
-	status.Store(http.StatusGatewayTimeout)
-	response.Store(strings.Repeat(" ", 20*1024) + `{"ok":false,"error":"plugin_model_refresh_failed","message":"secret-timeout-detail","catalogs":{"catalog":{"refreshed":true},"codex-catalog":{"refreshed":true},"devin-catalog":{"skipped":true}},"plugins":[{"plugin_id":"alpha","refreshed_auths":1,"registered_models":4}]}`)
-	res, meta, err = client.RefreshModelCatalogs(context.Background(), ModelCatalogRefreshRequest{IncludePlugins: true})
-	if err != nil || meta.StatusCode != http.StatusGatewayTimeout || res.Error != "plugin_model_refresh_failed" || len(res.Catalogs) != 3 || res.Plugins == nil || len(*res.Plugins) != 1 || (*res.Plugins)[0].PluginID != "alpha" {
-		t.Fatalf("504 partial plugin failure: res=%#v meta=%#v err=%v", res, meta, err)
+	// Non-502 partial failures (such as 504 on a plugin deadline, or 403 from an expired
+	// plugin credential) preserve catalogs and plugins even when the JSON payload exceeds
+	// the 16 KiB generic error-body cap.
+	for _, partialCode := range []int32{http.StatusGatewayTimeout, http.StatusForbidden} {
+		status.Store(partialCode)
+		response.Store(strings.Repeat(" ", 20*1024) + `{"ok":false,"error":"plugin_model_refresh_failed","message":"secret-timeout-detail","catalogs":{"catalog":{"refreshed":true},"codex-catalog":{"refreshed":true},"devin-catalog":{"skipped":true}},"plugins":[{"plugin_id":"alpha","refreshed_auths":1,"registered_models":4}]}`)
+		res, meta, err = client.RefreshModelCatalogs(context.Background(), ModelCatalogRefreshRequest{IncludePlugins: true})
+		if err != nil || meta.StatusCode != int(partialCode) || res.Error != "plugin_model_refresh_failed" || len(res.Catalogs) != 3 || res.Plugins == nil || len(*res.Plugins) != 1 || (*res.Plugins)[0].PluginID != "alpha" {
+			t.Fatalf("%d partial plugin failure: res=%#v meta=%#v err=%v", partialCode, res, meta, err)
+		}
+	}
+
+	// Genuine management 401/403 without catalogs stays a sanitized error.
+	status.Store(http.StatusForbidden)
+	response.Store(`{"error":"forbidden","message":"management key rejected"}`)
+	_, _, err = client.RefreshModelCatalogs(context.Background(), ModelCatalogRefreshRequest{IncludePlugins: true})
+	var authErr *HTTPError
+	if !errors.As(err, &authErr) || authErr.StatusCode != http.StatusForbidden || authErr.Body != "" {
+		t.Fatalf("403 without catalogs: err=%v", err)
 	}
 
 	// Non-502 structured plugin error without catalogs preserves only the allowlisted code without raw message prose.

@@ -342,8 +342,8 @@ func TestModelCatalogRefreshWithPlugins(t *testing.T) {
 	}
 
 	// 3. Partial 502 and 504 plugin refresh failures surface plugin_error_code alongside refreshed catalogs and plugins.
-	for _, upstreamCode := range []int{http.StatusBadGateway, http.StatusGatewayTimeout} {
-		upstreamStatus.Store(int32(upstreamCode))
+	for _, upstreamCode := range []int32{http.StatusBadGateway, http.StatusGatewayTimeout} {
+		upstreamStatus.Store(upstreamCode)
 		upstreamBody.Store(`{"ok":false,"error":"plugin_model_refresh_failed","message":"private-upstream-detail","catalogs":{"catalog":{"refreshed":true},"codex-catalog":{"refreshed":true},"devin-catalog":{"skipped":true}},"plugins":[{"plugin_id":"alpha","refreshed_auths":1,"registered_models":3}]}`)
 		resp, body = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+"/omc/api/v1/management/model-square/refresh-catalogs", `{"include_plugins":true}`)
 		if resp.StatusCode != http.StatusBadGateway || strings.Contains(string(body), "private-upstream-detail") {

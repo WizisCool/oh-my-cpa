@@ -384,9 +384,9 @@ func (c *Client) RefreshPluginModels(ctx context.Context, id string) (PluginMode
 	}
 	var result PluginModelRefreshResult
 	if err := c.DoJSON(ctx, http.MethodPost, endpoint, &result); err != nil {
-		if writeMayHaveMutatedCPA(err) {
-			c.invalidateCredentialModelsCache()
-		}
+		// CPA v8.1.42+ can return a 4xx (such as 409 plugin_fused or a plugin-supplied
+		// 429) after re-registering some models, so invalidate on every failure.
+		c.invalidateCredentialModelsCache()
 		return PluginModelRefreshResult{}, err
 	}
 	c.invalidateCredentialModelsCache()

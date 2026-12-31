@@ -196,11 +196,13 @@ func (c *Client) RefreshModelCatalogs(ctx context.Context, opts ...ModelCatalogR
 
 	if meta.StatusCode == http.StatusUnauthorized || meta.StatusCode == http.StatusForbidden {
 		c.invalidateAllCredentialCache()
-	} else if readErr == nil && len(body) <= MODEL_CATALOG_REFRESH_RESPONSE_LIMIT {
+	}
+	if readErr == nil && len(body) <= MODEL_CATALOG_REFRESH_RESPONSE_LIMIT {
 		// CPA v8.1.42+ refreshes built-in catalogs before running plugin refreshes and
-		// may return a non-502 status (such as 504 on a plugin timeout) carrying the
-		// completed catalogs and plugins in the body. Preserve those partial outcomes
-		// whenever the JSON body reports catalogs.
+		// may return a non-502 status (such as 504 on a plugin timeout, or 401/403 from
+		// an expired plugin credential) carrying completed catalogs and plugins in the
+		// body. Preserve those partial outcomes whenever the JSON body reports catalogs;
+		// genuine management authentication failures omit catalogs and stay errors.
 		var partial ModelCatalogRefreshResult
 		if json.Unmarshal(body, &partial) == nil && len(partial.Catalogs) > 0 {
 			c.invalidateCredentialModelsCache()
