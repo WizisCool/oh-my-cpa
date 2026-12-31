@@ -283,3 +283,52 @@ it('stands the connections of a name side by side, and lets one go as it is swit
   await act(async () => { await reconcileStateSyncEvent(client, { type: 'state_sync', version: 2, scopes: ['management-providers'] }, { lastVersion: 1 }); });
   await waitFor(async () => expect((await cell()).textContent).toBe('North'));
 });
+
+it('sends include_plugins on catalog refresh and reports per-plugin outcomes alongside built-in catalogs', async () => {
+  const api = renderPage();
+  await row('gpt-5');
+
+  // 1. CPA v8.1.42+ success with per-plugin refresh outcomes keeps the built-in success wording.
+  api.on('POST', '/management/model-square/refresh-catalogs', (request) => {
+    expect(request.body).toEqual({ include_plugins: true });
+    return {
+      ok: true,
+      catalogs: [
+        { catalog: 'catalog', status: 'refreshed', changed_providers: ['claude'] },
+        { catalog: 'codex-catalog', status: 'refreshed', changed_providers: ['codex'] },
+        { catalog: 'devin-catalog', status: 'refreshed', changed_providers: [] },
+      ],
+      changed_providers: ['claude', 'codex'],
+      plugins: [
+        { plugin_id: 'workbuddy', refreshed_auths: 2, registered_models: 12 },
+      ],
+    };
+  });
+  const refreshBtn = screen.getByRole('button', { name: 'Refresh catalogs' });
+  fireEvent.click(refreshBtn);
+  expect(await screen.findByText('Model catalogs refreshed')).toBeTruthy();
+  expect(screen.getByText('Plugin models refreshed')).toBeTruthy();
+  expect(screen.getByText('workbuddy')).toBeTruthy();
+  expect(screen.getByText('12 models registered, 2 credentials refreshed')).toBeTruthy();
+
+  // 2. Partial 502 plugin refresh failure reports the plugin failure alongside the built-in catalogs (including all-skipped).
+  api.on('POST', '/management/model-square/refresh-catalogs', () => json({
+    ok: false,
+    code: 'catalog_refresh_failed',
+    plugin_error_code: 'plugin_model_refresh_failed',
+    catalogs: [
+      { catalog: 'catalog', status: 'skipped', changed_providers: [] },
+      { catalog: 'codex-catalog', status: 'skipped', changed_providers: [] },
+      { catalog: 'devin-catalog', status: 'skipped', changed_providers: [] },
+    ],
+    changed_providers: [],
+    plugins: [
+      { plugin_id: 'alpha', refreshed_auths: 1, registered_models: 4 },
+    ],
+  }, 502));
+  fireEvent.click(refreshBtn);
+  expect(await screen.findByText('Some plugin models could not be refreshed')).toBeTruthy();
+  expect(screen.getByText('CPA could not refresh some plugin models')).toBeTruthy();
+  expect(screen.getByText('alpha')).toBeTruthy();
+  expect(screen.getByText('4 models registered, 1 credential refreshed')).toBeTruthy();
+});

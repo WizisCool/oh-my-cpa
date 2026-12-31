@@ -1,6 +1,7 @@
 package management
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,11 +99,25 @@ func (c *Client) OAuthChannelModelDefinitions(ctx context.Context, channel strin
 	return cloneAuthModels(res.models), res.available, nil
 }
 
+// ModelCatalogRefreshRequest specifies optional runtime plugin model refresh options
+// accepted by CPA v8.1.42+ on POST /v8/management/routing/model-definitions/refresh.
+// When zero-valued, no body is transmitted, preserving legacy catalog-only refresh.
+type ModelCatalogRefreshRequest struct {
+	IncludePlugins bool   `json:"include_plugins,omitempty"`
+	PluginID       string `json:"plugin_id,omitempty"`
+}
+
 // ModelCatalogRefreshResult decodes only the native fields the facade needs.
 // Sources and raw errors never belong in an ordinary response or audit record.
+// Error retains only allowlisted CPA plugin-refresh error codes; arbitrary native
+// catalog errors are discarded during decoding.
 type ModelCatalogRefreshResult struct {
 	OK       *bool                                 `json:"ok"`
+	Error    string                                `json:"error,omitempty"`
 	Catalogs map[string]ModelCatalogRefreshOutcome `json:"catalogs"`
+	// Plugins is non-nil only when CPA v8.1.42+ included a plugins array in the response.
+	// Gateways below v8.1.42 omit the field, leaving Plugins nil.
+	Plugins *[]PluginModelRefreshResult `json:"plugins,omitempty"`
 }
 
 type ModelCatalogRefreshOutcome struct {
@@ -112,15 +127,42 @@ type ModelCatalogRefreshOutcome struct {
 	ChangedProviders []string `json:"changed_providers"`
 }
 
+func allowlistedPluginRefreshErrorCode(code string) string {
+	switch strings.TrimSpace(code) {
+	case "plugin_model_refresh_failed", "plugin_model_refresh_unavailable", "plugin_fused", "plugin_not_found", "invalid_plugin_id":
+		return strings.TrimSpace(code)
+	default:
+		return ""
+	}
+}
+
 const MODEL_CATALOG_REFRESH_RESPONSE_LIMIT = 64 * 1024
 
 // RefreshModelCatalogs delegates source and Home policy to CPA. It does not
 // rewrite configuration or substitute catalog reads for an unsupported POST.
-func (c *Client) RefreshModelCatalogs(ctx context.Context) (ModelCatalogRefreshResult, ResponseMeta, error) {
+// Optional request options enable runtime plugin model refresh on CPA v8.1.42+;
+// gateways below v8.1.42 ignore the body and omit the plugins field.
+func (c *Client) RefreshModelCatalogs(ctx context.Context, opts ...ModelCatalogRefreshRequest) (ModelCatalogRefreshResult, ResponseMeta, error) {
 	if err := c.requireManagementV8(ctx); err != nil {
 		return ModelCatalogRefreshResult{}, ResponseMeta{}, err
 	}
-	request, err := c.newRequest(ctx, http.MethodPost, "/routing/model-definitions/refresh", nil, "")
+	var bodyReader io.Reader
+	contentType := ""
+	if len(opts) > 0 {
+		payload := ModelCatalogRefreshRequest{
+			IncludePlugins: opts[0].IncludePlugins,
+			PluginID:       strings.TrimSpace(opts[0].PluginID),
+		}
+		if payload.IncludePlugins || payload.PluginID != "" {
+			encoded, err := json.Marshal(payload)
+			if err != nil {
+				return ModelCatalogRefreshResult{}, ResponseMeta{}, fmt.Errorf("encode model catalog refresh request: %w", err)
+			}
+			bodyReader = bytes.NewReader(encoded)
+			contentType = "application/json"
+		}
+	}
+	request, err := c.newRequest(ctx, http.MethodPost, "/routing/model-definitions/refresh", bodyReader, contentType)
 	if err != nil {
 		return ModelCatalogRefreshResult{}, ResponseMeta{}, err
 	}
@@ -131,10 +173,20 @@ func (c *Client) RefreshModelCatalogs(ctx context.Context) (ModelCatalogRefreshR
 			c.invalidateCredentialModelsCache()
 		}
 		// Other error bodies may contain source paths or credentials. Even the
-		// shared facade error renderer must not inspect their native wording.
+		// shared facade error renderer must not inspect their native wording;
+		// retain only allowlisted plugin error codes without upstream prose.
 		var httpErr *HTTPError
 		if errors.As(err, &httpErr) {
-			err = &HTTPError{StatusCode: httpErr.StatusCode}
+			sanitized := &HTTPError{StatusCode: httpErr.StatusCode}
+			var errPayload struct {
+				Error string `json:"error"`
+			}
+			if json.Unmarshal([]byte(httpErr.Body), &errPayload) == nil {
+				if code := allowlistedPluginRefreshErrorCode(errPayload.Error); code != "" {
+					sanitized.Body = fmt.Sprintf(`{"error":%q}`, code)
+				}
+			}
+			err = sanitized
 		}
 		return ModelCatalogRefreshResult{}, meta, err
 	}
@@ -151,5 +203,6 @@ func (c *Client) RefreshModelCatalogs(ctx context.Context) (ModelCatalogRefreshR
 	if err := json.Unmarshal(body, &result); err != nil {
 		return ModelCatalogRefreshResult{}, meta, errors.New("invalid model catalog refresh response")
 	}
+	result.Error = allowlistedPluginRefreshErrorCode(result.Error)
 	return result, meta, nil
 }

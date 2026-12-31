@@ -582,3 +582,88 @@ it('shows the loaded copy\'s identity and routes in the drawer, copies full valu
   await waitFor(() => expect(screen.getByRole('dialog').querySelector('[data-plugin-runtime]')).toBeNull());
   Reflect.deleteProperty(navigator, 'clipboard');
 });
+
+it('offers Refresh models only on running non-fused plugins, disables it in demo, shows row busy state and reports counts or errors', async () => {
+  const t = makeT('en');
+  const server = installOmcApi();
+  const running: PluginItem = { ...installed, id: 'workbuddy', fused: false, metadata: { name: 'WorkBuddy' } };
+  const fused: PluginItem = { ...installed, id: 'fused-p', fused: true, metadata: { name: 'FusedP' } };
+  const stopped: PluginItem = { ...installed, id: 'stopped-p', enabled: false, effective_enabled: false, metadata: { name: 'StoppedP' } };
+  server.on('POST', '/management/plugins/workbuddy/models/refresh', () => ({
+    status: 'ok',
+    plugin_id: 'workbuddy',
+    refreshed_auths: 2,
+    registered_models: 12,
+  }));
+
+  const { unmount } = renderWithOmc(
+    <InstalledPluginsPanel
+      plugins={[running, fused, stopped]}
+      catalog={new Map()}
+      isLoading={false}
+      isPluginSystemEnabled
+      isDemo={false}
+      onConfigure={() => {}}
+      onBrowseStore={() => {}}
+      onOpenSettings={() => {}}
+      onCheckUpdates={async () => {}}
+      isCheckingUpdates={false}
+    />,
+  );
+
+  // Fused and disabled plugins do not expose Refresh models in their card menu.
+  for (const label of ['FusedP', 'StoppedP']) {
+    const trigger = await screen.findByRole('button', { name: `${t('common.more')}: ${label}` });
+    fireEvent.click(trigger);
+    await screen.findByRole('menuitem', { name: new RegExp(t('plugin.delete')) });
+    expect(screen.queryByRole('menuitem', { name: new RegExp(t('plugin.refresh_models')) })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menuitem', { name: new RegExp(t('plugin.delete')) })).toBeNull());
+  }
+
+  // Running non-fused plugin exposes Refresh models, marks the row busy while in flight, and reports counts.
+  const hold = server.hold('POST', '/management/plugins/workbuddy/models/refresh');
+  const more = screen.getByRole('button', { name: `${t('common.more')}: WorkBuddy` });
+  fireEvent.click(more);
+  fireEvent.click(await screen.findByRole('menuitem', { name: new RegExp(t('plugin.refresh_models')) }));
+  await hold.arrived;
+  await waitFor(() => expect(more.getAttribute('aria-busy')).toBe('true'));
+  expect((more as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => hold.release());
+  await waitFor(() => expect(more.getAttribute('aria-busy')).toBeNull());
+  expect(await screen.findByText(t('plugin.refresh_models_success', { name: 'WorkBuddy' }))).toBeTruthy();
+  expect(screen.getByText('12 models registered, 2 credentials refreshed')).toBeTruthy();
+
+  // Specific CPA error codes map to localized warnings.
+  for (const [status, code, expectedKey] of [
+    [501, 'capability_missing', 'plugin.refresh_models_unsupported'],
+    [409, 'plugin_fused', 'plugin.refresh_models_fused'],
+    [404, 'plugin_not_found', 'plugin.refresh_models_not_found'],
+    [503, 'plugin_model_refresh_unavailable', 'plugin.refresh_models_unavailable'],
+  ] as const) {
+    server.on('POST', '/management/plugins/workbuddy/models/refresh', () => json({ error: code, code }, status));
+    fireEvent.click(more);
+    fireEvent.click(await screen.findByRole('menuitem', { name: new RegExp(t('plugin.refresh_models')) }));
+    expect(await screen.findByText(t(expectedKey))).toBeTruthy();
+  }
+
+  // Demo mode keeps Refresh models disabled.
+  unmount();
+  renderWithOmc(
+    <InstalledPluginsPanel
+      plugins={[running]}
+      catalog={new Map()}
+      isLoading={false}
+      isPluginSystemEnabled
+      isDemo
+      onConfigure={() => {}}
+      onBrowseStore={() => {}}
+      onOpenSettings={() => {}}
+      onCheckUpdates={async () => {}}
+      isCheckingUpdates={false}
+    />,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: `${t('common.more')}: WorkBuddy` }));
+  const demoItem = await screen.findByRole('menuitem', { name: new RegExp(t('plugin.refresh_models')) });
+  expect(demoItem.getAttribute('aria-disabled')).toBe('true');
+});

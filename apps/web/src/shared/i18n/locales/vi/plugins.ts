@@ -240,4 +240,13 @@ export default {
   'plugin.routes_hint': 'Các đường dẫn API quản lý mà CPA chỉ định tuyến đến {name}',
   'plugin.routes_empty': 'Không có tuyến nào đang hoạt động',
   'plugin.routes_copy': 'Sao chép đường dẫn',
+  'plugin.refresh_models': 'Làm mới model',
+  'plugin.refresh_models_busy': 'Đang làm mới model…',
+  'plugin.refresh_models_success': 'Đã làm mới model cho “{name}”',
+  'plugin.refresh_models_summary': 'Đã đăng ký {models} model, làm mới {auths} thông tin xác thực',
+  'plugin.refresh_models_unsupported': 'Gateway này không thể làm mới model của plugin',
+  'plugin.refresh_models_fused': 'Plugin đã ngắt mạch nên không thể làm mới model',
+  'plugin.refresh_models_not_found': 'Plugin không chạy hoặc đã bị tắt',
+  'plugin.refresh_models_unavailable': 'Tính năng làm mới model plugin hiện không khả dụng',
+  'plugin.refresh_models_failed': 'Không thể làm mới model của plugin',
 } satisfies Translation<typeof source>;

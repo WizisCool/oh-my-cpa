@@ -240,4 +240,13 @@ export default {
   'plugin.routes_hint': 'مسیرهای API مدیریت که CPA فقط به {name} هدایت می‌کند',
   'plugin.routes_empty': 'مسیر فعالی نیست',
   'plugin.routes_copy': 'کپی مسیر',
+  'plugin.refresh_models': 'به‌روزرسانی مدل‌ها',
+  'plugin.refresh_models_busy': 'در حال به‌روزرسانی مدل‌ها…',
+  'plugin.refresh_models_success': 'مدل‌های «{name}» به‌روزرسانی شد',
+  'plugin.refresh_models_summary': '{models} مدل ثبت شد، {auths} مورد اطلاعات احراز هویت به‌روزرسانی شد',
+  'plugin.refresh_models_unsupported': 'این درگاه از به‌روزرسانی مدل‌های افزونه پشتیبانی نمی‌کند',
+  'plugin.refresh_models_fused': 'افزونه به‌طور حفاظتی قطع شده و نمی‌تواند مدل‌ها را به‌روزرسانی کند',
+  'plugin.refresh_models_not_found': 'افزونه در حال اجرا نیست یا غیرفعال شده است',
+  'plugin.refresh_models_unavailable': 'به‌روزرسانی مدل‌های افزونه هم‌اکنون در دسترس نیست',
+  'plugin.refresh_models_failed': 'به‌روزرسانی مدل‌های افزونه ناموفق بود',
 } satisfies Translation<typeof source>;

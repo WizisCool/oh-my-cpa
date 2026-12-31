@@ -1,4 +1,5 @@
 import type { GatewayModelItem } from './gatewayModels';
+import { isPluginModelRefreshResult, type PluginModelRefreshResult } from './plugin';
 
 export interface ModelSquareProvider {
   id: string;
@@ -54,15 +55,35 @@ export interface ModelCatalogRefreshOutcome {
   changed_providers: string[];
   error_code?: 'refresh_failed' | 'invalid_response';
 }
+export interface ModelCatalogRefreshRequest {
+  include_plugins?: boolean;
+  plugin_id?: string;
+}
+export type ModelCatalogPluginErrorCode =
+  | 'plugin_model_refresh_failed'
+  | 'plugin_model_refresh_unavailable'
+  | 'plugin_fused'
+  | 'plugin_not_found'
+  | 'invalid_plugin_id';
 export interface ModelCatalogRefreshResult {
   ok: boolean;
   catalogs: ModelCatalogRefreshOutcome[];
   changed_providers: string[];
+  /** Present on CPA v8.1.42+ when plugin refresh was requested; omitted on older gateways. */
+  plugins?: PluginModelRefreshResult[];
+  plugin_error_code?: ModelCatalogPluginErrorCode;
   code?: 'catalog_refresh_failed';
 }
 
 const REFRESH_STATUSES: readonly string[] = ['refreshed', 'skipped', 'error'];
 const REFRESH_ERROR_CODES: readonly string[] = ['refresh_failed', 'invalid_response'];
+const REFRESH_PLUGIN_ERROR_CODES: readonly string[] = [
+  'plugin_model_refresh_failed',
+  'plugin_model_refresh_unavailable',
+  'plugin_fused',
+  'plugin_not_found',
+  'invalid_plugin_id',
+];
 
 const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 
@@ -78,6 +99,8 @@ export function isModelCatalogRefreshResult(value: unknown): value is ModelCatal
   const result = value as Partial<ModelCatalogRefreshResult>;
   return typeof result.ok === 'boolean'
     && (result.code === undefined || result.code === 'catalog_refresh_failed')
+    && (result.plugin_error_code === undefined || REFRESH_PLUGIN_ERROR_CODES.includes(result.plugin_error_code))
+    && (result.plugins === undefined || (Array.isArray(result.plugins) && result.plugins.every(isPluginModelRefreshResult)))
     && isStringArray(result.changed_providers)
     && Array.isArray(result.catalogs)
     && result.catalogs.length === MODEL_CATALOGS.length

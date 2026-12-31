@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { buildModelSquareEntries, buildModelReferenceLinks, isSafeReferenceURL, referenceContextWindow, resolveModelManufacturer, type ModelSquareDirectory, type ModelReference } from '../../src/shared/types/modelSquare.ts';
+import { buildModelSquareEntries, buildModelReferenceLinks, isModelCatalogRefreshResult, isSafeReferenceURL, referenceContextWindow, resolveModelManufacturer, type ModelSquareDirectory, type ModelReference } from '../../src/shared/types/modelSquare.ts';
 import {
   buildModelListings, countMakers, filterModelListings, formatContextWindow, formatModelSort, formatPriceSpan, groupByMaker, highlightPattern, isInScope,
   modelGeneration, nextModelSort, parseModelSort, readModelPrice, searchPhrases, sortModelListings, splitCallName, type ModelFilters, type ModelSort,
@@ -319,4 +319,44 @@ test('Copilot-prefixed models resolve to their true maker including MAI-Code, fa
     modelIconId: 'GithubCopilot',
   });
   assert.ok(LOBE_ICON_CATALOG.some((item) => item.id === fallback.iconId));
+});
+
+test('isModelCatalogRefreshResult accepts legacy responses and validates v8.1.42 plugin refresh entries', () => {
+  const base = {
+    ok: true,
+    catalogs: [
+      { catalog: 'catalog', status: 'refreshed', changed_providers: ['claude'] },
+      { catalog: 'codex-catalog', status: 'refreshed', changed_providers: ['codex'] },
+      { catalog: 'devin-catalog', status: 'skipped', changed_providers: [] },
+    ],
+    changed_providers: ['claude', 'codex'],
+  };
+  assert.equal(isModelCatalogRefreshResult(base), true);
+  assert.equal(isModelCatalogRefreshResult({
+    ...base,
+    plugins: [{ plugin_id: 'workbuddy', refreshed_auths: 2, registered_models: 12 }],
+  }), true);
+  assert.equal(isModelCatalogRefreshResult({
+    ...base,
+    ok: false,
+    code: 'catalog_refresh_failed',
+    plugin_error_code: 'plugin_model_refresh_failed',
+    plugins: [],
+  }), true);
+  assert.equal(isModelCatalogRefreshResult({
+    ...base,
+    plugins: [{ plugin_id: '', refreshed_auths: 1, registered_models: 1 }],
+  }), false);
+  assert.equal(isModelCatalogRefreshResult({
+    ...base,
+    plugins: [{ plugin_id: 'workbuddy', refreshed_auths: -1, registered_models: 1 }],
+  }), false);
+  assert.equal(isModelCatalogRefreshResult({
+    ...base,
+    plugins: [{ plugin_id: 'workbuddy', refreshed_auths: 1.5, registered_models: 1 }],
+  }), false);
+  assert.equal(isModelCatalogRefreshResult({
+    ...base,
+    plugin_error_code: 'unexpected_code',
+  }), false);
 });

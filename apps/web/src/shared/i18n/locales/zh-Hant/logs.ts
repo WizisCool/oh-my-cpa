@@ -179,6 +179,7 @@ export default {
   "audit.action.plugin.disable": "停用外掛",
   "audit.action.plugin.delete": "刪除外掛",
   "audit.action.plugin.config": "修改外掛設定",
+  "audit.action.plugin.refresh_models": "重新整理外掛模型",
   "audit.action.plugin.route_call": "呼叫外掛介面",
   "audit.action.plugin.source": "更新外掛來源",
   "audit.action.logs.clear": "清空 CPA 日誌",

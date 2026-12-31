@@ -312,7 +312,7 @@ func shouldForgetManagementV8(request *http.Request, httpErr *HTTPError) bool {
 	if subpath == "/routing/session-affinity" && isSessionAffinityCredentialNotFoundError(httpErr) {
 		return false
 	}
-	if strings.HasPrefix(subpath, "/plugins/") && isStructuredV8NotFound(httpErr, "plugin_not_found") {
+	if (strings.HasPrefix(subpath, "/plugins/") || subpath == "/routing/model-definitions/refresh") && isStructuredV8NotFound(httpErr, "plugin_not_found") {
 		return false
 	}
 	return true

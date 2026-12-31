@@ -228,6 +228,13 @@ type PluginDeleteResult struct {
 	RestartRequired   bool   `json:"restart_required"`
 }
 
+// PluginModelRefreshResult summarizes one plugin's runtime model registration refresh (CPA v8.1.42+).
+type PluginModelRefreshResult struct {
+	PluginID         string `json:"plugin_id"`
+	RefreshedAuths   int    `json:"refreshed_auths"`
+	RegisteredModels int    `json:"registered_models"`
+}
+
 // ClonePluginList returns a deep copy of list with independent slices, pointers,
 // and nested metadata so concurrent callers can safely enrich entries without
 // racing or mutating shared flight/cache state.
@@ -363,6 +370,30 @@ func (c *Client) FetchPluginQuota(ctx context.Context, pluginID, authIndex strin
 		return nil, err
 	}
 	return raw, nil
+}
+
+// RefreshPluginModels triggers CPA v8.1.42+'s runtime-only model registration refresh
+// (`POST /v8/management/plugins/:id/models/refresh`). It does not write config.yaml or
+// save a pre-write backup, and drops cached per-credential model lists so subsequent
+// reads observe the refreshed registrations immediately. On gateways older than v8.1.42,
+// CPA answers 404/405/501 without a plugin error code (IsMissingCapability).
+func (c *Client) RefreshPluginModels(ctx context.Context, id string) (PluginModelRefreshResult, error) {
+	endpoint, err := pluginEndpoint(id, "/models/refresh")
+	if err != nil {
+		return PluginModelRefreshResult{}, err
+	}
+	var result PluginModelRefreshResult
+	if err := c.DoJSON(ctx, http.MethodPost, endpoint, &result); err != nil {
+		if writeMayHaveMutatedCPA(err) {
+			c.invalidateCredentialModelsCache()
+		}
+		return PluginModelRefreshResult{}, err
+	}
+	c.invalidateCredentialModelsCache()
+	if strings.TrimSpace(result.PluginID) == "" {
+		result.PluginID = strings.TrimSpace(id)
+	}
+	return result, nil
 }
 
 // pluginConfigPath is `plugins.configs.<id>` in the v8 configuration.

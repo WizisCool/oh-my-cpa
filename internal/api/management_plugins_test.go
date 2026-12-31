@@ -54,6 +54,9 @@ type pluginMockState struct {
 	storeUnavailable   bool
 	storeFailureBody   string
 	storeFailureStatus int
+	modelRefreshCalls  []string
+	modelRefreshStatus int
+	modelRefreshBody   string
 }
 
 type pluginRouteCall struct {
@@ -229,6 +232,16 @@ func startPluginTestServer(t *testing.T) (*http.Client, string, *repository.Repo
 			state.configYAML += "# written\n"
 			state.configPuts++
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
+		case strings.HasPrefix(path, "/v8/management/plugins/") && strings.HasSuffix(path, "/models/refresh") && request.Method == http.MethodPost:
+			trimmed := strings.TrimPrefix(path, "/v8/management/plugins/")
+			id := strings.TrimSuffix(trimmed, "/models/refresh")
+			state.modelRefreshCalls = append(state.modelRefreshCalls, id)
+			if state.modelRefreshStatus != 0 {
+				writer.WriteHeader(state.modelRefreshStatus)
+				_, _ = writer.Write([]byte(state.modelRefreshBody))
+				return
+			}
+			_, _ = writer.Write([]byte(`{"status":"ok","plugin_id":"` + id + `","refreshed_auths":2,"registered_models":11}`))
 		case strings.HasPrefix(path, "/v8/management/plugins/") && request.Method == http.MethodDelete:
 			parts := strings.Split(path, "/")
 			id := parts[len(parts)-1]
@@ -1270,5 +1283,122 @@ func TestListPluginsProjectsBoundedV8RuntimeIdentity(t *testing.T) {
 		if _, exists := unregRaw[omitted]; exists {
 			t.Fatalf("unregistered plugin exposed %s = %s", omitted, unregRaw[omitted])
 		}
+	}
+}
+
+func TestRefreshPluginModelsRuntimeAction(t *testing.T) {
+	t.Parallel()
+	client, baseURL, repo, state := startPluginTestServer(t)
+
+	// Runtime refresh must NOT contend on the config write lock, edit config.yaml, or create a backup.
+	gate := &state.handler.providerWrites
+	gate.acquireTimeout = 50 * time.Millisecond
+	if err := gate.acquire(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer gate.release()
+
+	genBefore := state.handler.readCaches.pluginGen.Load()
+	resp, body := doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/plugins/logger/models/refresh", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST models/refresh status = %d body = %s", resp.StatusCode, body)
+	}
+	if resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", resp.Header.Get("Cache-Control"))
+	}
+	var dto RefreshPluginModelsResponseDTO
+	if err := json.Unmarshal(body, &dto); err != nil {
+		t.Fatal(err)
+	}
+	if dto.Status != "ok" || dto.PluginID != "logger" || dto.RefreshedAuths != 2 || dto.RegisteredModels != 11 {
+		t.Fatalf("dto = %#v", dto)
+	}
+	if state.handler.readCaches.pluginGen.Load() <= genBefore {
+		t.Fatal("expected management-plugins read cache invalidation on success")
+	}
+	state.mu.Lock()
+	if state.configPuts != 0 || len(state.configWrites) != 0 {
+		t.Fatalf("runtime refresh wrote config: puts=%d writes=%v", state.configPuts, state.configWrites)
+	}
+	if !slices.Equal(state.modelRefreshCalls, []string{"logger"}) {
+		t.Fatalf("CPA model refresh calls = %v", state.modelRefreshCalls)
+	}
+	state.mu.Unlock()
+	if backups, err := (repository.ConfigBackupStore{Repo: repo}).List(context.Background()); err != nil || len(backups) != 0 {
+		t.Fatalf("runtime refresh must not write config backups: backups=%d err=%v", len(backups), err)
+	}
+
+	// Verify attempt and success audit rows in the plugin.* family with target_type "plugin".
+	events, err := repo.ListAuditEvents(context.Background(), 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawAttempt, sawSuccess bool
+	for _, ev := range events {
+		if ev.Action != "plugin.refresh_models" || ev.TargetType != "plugin" || ev.TargetID != "logger" {
+			continue
+		}
+		if ev.Result == "attempt" {
+			sawAttempt = true
+		}
+		if ev.Result == "success" {
+			sawSuccess = true
+			if ev.Details["refreshed_auths"] != float64(2) || ev.Details["registered_models"] != float64(11) {
+				t.Fatalf("success audit details = %#v", ev.Details)
+			}
+		}
+	}
+	if !sawAttempt || !sawSuccess {
+		t.Fatalf("missing audit rows: attempt=%t success=%t", sawAttempt, sawSuccess)
+	}
+
+	// Preserve CPA plugin error codes & statuses (including 409 plugin_fused and 503 unavailable)
+	// and map older gateways (< v8.1.42) to 501 capability_missing.
+	for _, tc := range []struct {
+		name           string
+		upstreamStatus int
+		upstreamBody   string
+		wantStatus     int
+		wantCode       string
+	}{
+		{"fused", http.StatusConflict, `{"error":"plugin_fused","message":"plugin is fused"}`, http.StatusConflict, "plugin_fused"},
+		{"not found", http.StatusNotFound, `{"error":"plugin_not_found","message":"plugin not found or disabled"}`, http.StatusNotFound, "plugin_not_found"},
+		{"unavailable", http.StatusServiceUnavailable, `{"error":"plugin_model_refresh_unavailable","message":"plugin model refresh is unavailable"}`, http.StatusServiceUnavailable, "plugin_model_refresh_unavailable"},
+		{"failed", http.StatusBadGateway, `{"error":"plugin_model_refresh_failed","message":"upstream error"}`, http.StatusBadGateway, "plugin_model_refresh_failed"},
+		{"legacy 404", http.StatusNotFound, "404 page not found", http.StatusNotImplemented, "capability_missing"},
+		{"legacy 405", http.StatusMethodNotAllowed, "405 method not allowed", http.StatusNotImplemented, "capability_missing"},
+		{"legacy 501", http.StatusNotImplemented, "501 not implemented", http.StatusNotImplemented, "capability_missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state.mu.Lock()
+			state.modelRefreshStatus = tc.upstreamStatus
+			state.modelRefreshBody = tc.upstreamBody
+			state.mu.Unlock()
+			errResp, errBody := doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/plugins/logger/models/refresh", "")
+			var payload map[string]any
+			if err := json.Unmarshal(errBody, &payload); err != nil {
+				t.Fatalf("%s: non-json body %q", tc.name, string(errBody))
+			}
+			if errResp.StatusCode != tc.wantStatus || payload["code"] != tc.wantCode {
+				t.Fatalf("%s: got status=%d code=%v body=%s, want status=%d code=%s", tc.name, errResp.StatusCode, payload["code"], errBody, tc.wantStatus, tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestRefreshPluginModelsFailsClosedWhenAuditUnavailable(t *testing.T) {
+	t.Parallel()
+	client, baseURL, repo, state := startPluginTestServer(t)
+	if _, err := repo.SQL().Exec(`CREATE TRIGGER deny_plugin_model_refresh BEFORE INSERT ON audit_events WHEN NEW.action = 'plugin.refresh_models' BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	resp, body := doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/plugins/logger/models/refresh", "")
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d body = %s, want 500", resp.StatusCode, body)
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if len(state.modelRefreshCalls) != 0 {
+		t.Fatalf("unaudited refresh reached CPA: %v", state.modelRefreshCalls)
 	}
 }

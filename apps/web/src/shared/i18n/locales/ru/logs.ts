@@ -179,6 +179,7 @@ export default {
   'audit.action.plugin.disable': 'Плагин выключен',
   'audit.action.plugin.delete': 'Плагин удалён',
   'audit.action.plugin.config': 'Настроен плагин',
+  'audit.action.plugin.refresh_models': 'Обновлены модели плагина',
   'audit.action.plugin.route_call': 'Вызван маршрут плагина',
   'audit.action.plugin.source': 'Обновлены источники плагинов',
   'audit.action.logs.clear': 'Журнал CPA очищен',

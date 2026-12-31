@@ -237,4 +237,13 @@ export default {
   'plugin.routes_hint': 'CPA 仅转发给 {name} 的管理 API 路径',
   'plugin.routes_empty': '暂无活跃路由',
   'plugin.routes_copy': '复制路径',
+  'plugin.refresh_models': '刷新模型',
+  'plugin.refresh_models_busy': '正在刷新模型…',
+  'plugin.refresh_models_success': '已刷新“{name}”的模型',
+  'plugin.refresh_models_summary': '已注册 {models} 个模型，刷新 {auths} 个凭据',
+  'plugin.refresh_models_unsupported': '当前网关不支持刷新插件模型',
+  'plugin.refresh_models_fused': '插件已熔断，无法刷新模型',
+  'plugin.refresh_models_not_found': '插件未运行或已停用，无法刷新模型',
+  'plugin.refresh_models_unavailable': '网关暂不可刷新插件模型',
+  'plugin.refresh_models_failed': '无法刷新插件模型',
 };

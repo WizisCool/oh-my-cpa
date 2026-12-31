@@ -98,6 +98,28 @@ export interface PluginDeleteResponse {
   restart_required: boolean;
 }
 
+/** Runtime model registration refresh outcome for one plugin (CPA v8.1.42+). */
+export interface PluginModelRefreshResult {
+  status?: string;
+  plugin_id: string;
+  refreshed_auths: number;
+  registered_models: number;
+}
+
+export function isPluginModelRefreshResult(value: unknown): value is PluginModelRefreshResult {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Partial<PluginModelRefreshResult>;
+  return typeof item.plugin_id === 'string'
+    && item.plugin_id.trim().length > 0
+    && typeof item.refreshed_auths === 'number'
+    && Number.isInteger(item.refreshed_auths)
+    && item.refreshed_auths >= 0
+    && typeof item.registered_models === 'number'
+    && Number.isInteger(item.registered_models)
+    && item.registered_models >= 0
+    && (item.status === undefined || typeof item.status === 'string');
+}
+
 export interface PluginStoreSource {
   id: string;
   name: string;

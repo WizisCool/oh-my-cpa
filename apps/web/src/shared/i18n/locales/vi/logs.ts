@@ -179,6 +179,7 @@ export default {
   'audit.action.plugin.disable': 'Tắt plugin',
   'audit.action.plugin.delete': 'Gỡ plugin',
   'audit.action.plugin.config': 'Cấu hình plugin',
+  'audit.action.plugin.refresh_models': 'Làm mới model plugin',
   'audit.action.plugin.route_call': 'Gọi route của plugin',
   'audit.action.plugin.source': 'Cập nhật nguồn plugin',
   'audit.action.logs.clear': 'Xóa nhật ký CPA',

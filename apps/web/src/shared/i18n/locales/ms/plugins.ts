@@ -240,4 +240,13 @@ export default {
   "plugin.routes_hint": "Laluan API pengurusan yang dihalakan oleh CPA kepada {name} sahaja",
   "plugin.routes_empty": "Tiada laluan aktif",
   "plugin.routes_copy": "Salin laluan",
+  "plugin.refresh_models": "Muat semula model",
+  "plugin.refresh_models_busy": "Memuat semula model…",
+  "plugin.refresh_models_success": "Model dimuat semula untuk “{name}”",
+  "plugin.refresh_models_summary": "{models} model didaftarkan, {auths} kelayakan dimuat semula",
+  "plugin.refresh_models_unsupported": "Gerbang ini tidak dapat memuat semula model pemalam",
+  "plugin.refresh_models_fused": "Pemalam diputus litar dan tidak dapat memuat semula model",
+  "plugin.refresh_models_not_found": "Pemalam tidak berjalan atau telah dilumpuhkan",
+  "plugin.refresh_models_unavailable": "Muat semula model pemalam tidak tersedia buat masa ini",
+  "plugin.refresh_models_failed": "Tidak dapat memuat semula model pemalam",
 } satisfies Translation<typeof source>;

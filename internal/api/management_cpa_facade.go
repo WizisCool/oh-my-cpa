@@ -100,7 +100,7 @@ func classifyCPAFacadeError(err error) (status int, code string, message string,
 		reason = cpaReason
 	} else if errors.As(err, &httpErr) {
 		switch httpErr.StatusCode {
-		case http.StatusNotFound, http.StatusMethodNotAllowed:
+		case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
 			status = http.StatusNotImplemented
 			code = "capability_missing"
 			message = "CPA does not support this management operation"
@@ -191,7 +191,7 @@ func publicCPAErrorMessage(err error) string {
 	}
 	var httpErr *management.HTTPError
 	if errors.As(err, &httpErr) {
-		if httpErr.StatusCode == http.StatusNotFound || httpErr.StatusCode == http.StatusMethodNotAllowed {
+		if httpErr.StatusCode == http.StatusNotFound || httpErr.StatusCode == http.StatusMethodNotAllowed || httpErr.StatusCode == http.StatusNotImplemented {
 			return "CPA does not support this operation"
 		}
 		return fmt.Sprintf("CPA returned HTTP %d", httpErr.StatusCode)

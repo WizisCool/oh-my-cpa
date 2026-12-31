@@ -179,6 +179,7 @@ export default {
   "audit.action.plugin.disable": "Menyahdayakan pemalam",
   "audit.action.plugin.delete": "Membuang pemalam",
   "audit.action.plugin.config": "Mengkonfigurasi pemalam",
+  "audit.action.plugin.refresh_models": "Memuat semula model pemalam",
   "audit.action.plugin.route_call": "Memanggil laluan pemalam",
   "audit.action.plugin.source": "Mengemas kini sumber pemalam",
   "audit.action.logs.clear": "Mengosongkan log CPA",
