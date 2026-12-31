@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
 func (h *Handler) resolveCurrentCycleUsage(
@@ -152,13 +153,17 @@ type capacityCycleDTO struct {
 	Usage       *quota.WindowUsage `json:"usage,omitempty"`
 }
 
-// QuotaCapacityHistoryResponseDTO returns current and previous quota cycle consumption and estimated capacity.
+// QuotaCapacityHistoryResponseDTO returns current and previous quota cycle
+// consumption, estimated capacity, and the retained cycle value ledger.
 type QuotaCapacityHistoryResponseDTO struct {
-	WindowID            string                `json:"window_id"`
-	Current             *capacityCycleDTO     `json:"current"`
-	Previous            *capacityCycleDTO     `json:"previous"`
-	Capacity            *quota.WindowCapacity `json:"capacity,omitempty"`
-	CapacityUnavailable string                `json:"capacity_unavailable,omitempty"`
+	WindowID            string                       `json:"window_id"`
+	Current             *capacityCycleDTO            `json:"current"`
+	Previous            *capacityCycleDTO            `json:"previous"`
+	Capacity            *quota.WindowCapacity        `json:"capacity,omitempty"`
+	CapacityUnavailable string                       `json:"capacity_unavailable,omitempty"`
+	RetainedCycleLimit  int                          `json:"retained_cycle_limit"`
+	Cycles              []QuotaCycleLedgerEntryDTO   `json:"cycles,omitempty"`
+	Summary             *QuotaCycleHistorySummaryDTO `json:"summary,omitempty"`
 }
 
 // getQuotaCapacityHistory returns recorded consumption for the current and
@@ -225,10 +230,16 @@ func (h *Handler) getQuotaCapacityHistory(writer http.ResponseWriter, request *h
 
 	windowKey := quota.CapacityWindowKey(snapshot.Provider, window)
 	windowObservedAtMS := quota.WindowObservedAtMS(window, snapshot.ObservedAtMS)
-	windowCycles := h.repo.ReconcileLiveCycleForRead(ctx, authIndex, window, plan, windowObservedAtMS, cycles[windowKey])
+	windowCycles := quota.FilterCyclesByOwner(
+		h.repo.ReconcileLiveCycleForRead(ctx, authIndex, window, plan, windowObservedAtMS, cycles[windowKey]),
+		snapshot.OwnerFingerprint,
+	)
 	previous := quota.PreviousCapacityCycle(window, plan, windowObservedAtMS, windowCycles)
 
-	response := QuotaCapacityHistoryResponseDTO{WindowID: window.ID}
+	response := QuotaCapacityHistoryResponseDTO{
+		WindowID:           window.ID,
+		RetainedCycleLimit: repository.CapacityRetainedCycles,
+	}
 	var currentFromMS *int64
 	if fromMS, toMS, reason := quota.WindowCycleRange(window, windowObservedAtMS, windowObservedAtMS); reason == "" {
 		currentFromMS = &fromMS
@@ -269,16 +280,38 @@ func (h *Handler) getQuotaCapacityHistory(writer http.ResponseWriter, request *h
 		response.Previous = &cycle
 	}
 
+	nowMS := h.now().UnixMilli()
 	observation := normalizedQuotaFromSnapshot(authIndex, snapshot)
 	attempts := h.lastQuotaAttempts(ctx, []string{authIndex})
-	quota.ApplyReadingHealth(observation, quotaAttemptOf(attempts[authIndex]), true, h.now().UnixMilli())
-	h.attachQuotaCapacity(ctx, observation, h.now().UnixMilli())
+	quota.ApplyReadingHealth(observation, quotaAttemptOf(attempts[authIndex]), true, nowMS)
+	h.attachQuotaCapacity(ctx, observation, nowMS)
 	result := observation.Windows[index]
 	if result.Capacity != nil {
 		response.Capacity = result.Capacity
 	}
 	if result.CapacityUnavailable != "" {
 		response.CapacityUnavailable = result.CapacityUnavailable
+	}
+
+	ownerMatches := true
+	files, _, _, _, isLive := h.trendsOAuthFiles(ctx)
+	if isLive {
+		if file, hasFile := files[authIndex]; hasFile {
+			ownerMatches = snapshotMatchesFile(file, snapshot)
+		}
+	}
+	if ownerMatches {
+		liveState := h.buildQuotaLiveCycleState(ctx, authIndex, window, plan, windowObservedAtMS, nowMS, windowCycles)
+		ledgerEntries, ledgerSummary := quota.BuildWindowCycleHistory(windowCycles, liveState, nowMS, snapshot.OwnerFingerprint)
+		if len(ledgerEntries) > 0 {
+			dtoEntries := make([]QuotaCycleLedgerEntryDTO, len(ledgerEntries))
+			for i, entry := range ledgerEntries {
+				dtoEntries[i] = toQuotaCycleLedgerEntryDTO(entry, true)
+			}
+			dtoSummary := toQuotaCycleHistorySummaryDTO(ledgerSummary)
+			response.Cycles = dtoEntries
+			response.Summary = &dtoSummary
+		}
 	}
 	writeJSON(writer, http.StatusOK, response)
 }

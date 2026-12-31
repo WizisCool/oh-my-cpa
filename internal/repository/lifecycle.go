@@ -120,7 +120,7 @@ var TABLE_LIFECYCLES = map[string]TableLifecycle{
 	"quota_refresh_attempts":        {Kind: LifecycleReplaced, Reason: "one row per credential, overwritten by the next attempt"},
 	"quota_auto_pauses":             {Kind: LifecycleOwnerBounded, Reason: "one active pause or reset-cycle suppression row per credential auth_index, cleared on resume and pruned once reset passes"},
 	"quota_snapshots":               {Kind: LifecycleOwnerBounded, Reason: "trimmed on every write to the newest observations per credential; capacity evidence lives in quota_capacity_cycles"},
-	"quota_capacity_cycles":         {Kind: LifecycleOwnerBounded, Reason: "the newest three cycles per credential window, pruned on write"},
+	"quota_capacity_cycles":         {Kind: LifecycleOwnerBounded, Reason: "the newest 24 cycles per credential window (up to 256 coalesced calibration points each), pruned on write"},
 	"cpa_config_backups":            {Kind: LifecycleOwnerBounded, Reason: "trimmed to the operator's retention in the transaction that stores a copy"},
 	"agent_documents":               {Kind: LifecycleOwnerBounded, Reason: "sessions are capped by turns; terminal operations expire lazily on agent requests"},
 	"cpa_config_backup_settings":    {Kind: LifecycleReplaced, Reason: "one settings row"},

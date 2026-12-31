@@ -48,12 +48,35 @@ func (point CalibrationPoint) windowUsage(fromMS, toMS int64) WindowUsage {
 
 // CycleCalibration is the recorded consumption evidence of one window cycle.
 type CycleCalibration struct {
-	WindowKey      string
-	CycleResetAtMS int64
-	PeriodHours    float64
-	PlanType       string
-	PlanTier       string
-	Points         []CalibrationPoint
+	WindowKey        string
+	CycleResetAtMS   int64
+	PeriodHours      float64
+	PlanType         string
+	PlanTier         string
+	OwnerFingerprint string
+	LastObservedAtMS int64
+	Points           []CalibrationPoint
+}
+
+// SameCalibrationOwner reports whether cycle belongs to ownerFingerprint.
+// Empty fingerprints stay compatible with rows captured before owner tracking.
+func SameCalibrationOwner(cycle CycleCalibration, ownerFingerprint string) bool {
+	return ownerFingerprint == "" || cycle.OwnerFingerprint == "" || cycle.OwnerFingerprint == ownerFingerprint
+}
+
+// FilterCyclesByOwner returns cycles matching ownerFingerprint while preserving
+// newest-first ordering.
+func FilterCyclesByOwner(cycles []CycleCalibration, ownerFingerprint string) []CycleCalibration {
+	if ownerFingerprint == "" || len(cycles) == 0 {
+		return cycles
+	}
+	out := make([]CycleCalibration, 0, len(cycles))
+	for _, cycle := range cycles {
+		if SameCalibrationOwner(cycle, ownerFingerprint) {
+			out = append(out, cycle)
+		}
+	}
+	return out
 }
 
 // CycleStartMS is where the cycle's recorded usage starts.

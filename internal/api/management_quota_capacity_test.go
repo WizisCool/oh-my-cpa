@@ -780,3 +780,183 @@ func TestQuotaSubscriptionCycleSlicesRenewedMonthlyTenure(t *testing.T) {
 		t.Fatalf("projection = %+v, want $75 / 5 req / 15k tokens scaled from 20%% elapsed", proj)
 	}
 }
+
+func TestQuotaCapacityHistoryLedgerAndFleetComparison(t *testing.T) {
+	t.Parallel()
+	const (
+		managementKey = "management-secret"
+		hour          = int64(3600 * 1000)
+		usd           = int64(1_000_000_000)
+	)
+	now := time.Date(2026, time.December, 15, 13, 0, 0, 0, time.UTC)
+	nowMS := now.UnixMilli()
+
+	// Two Codex credentials: codex-unused (20% used per completed cycle -> $16 unused)
+	// and codex-tight (95% used per completed cycle -> $0.50 unused).
+	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "Bearer "+managementKey {
+			writer.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/v8/management/credentials":
+			_, _ = writer.Write([]byte(`{"files":[
+				{"id":"f-1","name":"codex-waste.json","auth_index":"codex-waste","type":"codex","provider":"codex","account_type":"oauth","email":"waste@example.test","priority":0,"status":"ready"},
+				{"id":"f-2","name":"codex-fast.json","auth_index":"codex-fast","type":"codex","provider":"codex","account_type":"oauth","email":"fast@example.test","priority":1,"status":"ready"}
+			]}`))
+		case "/v8/management/config/oauth/model-alias":
+			_, _ = writer.Write([]byte(`{}`))
+		default:
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	handler := testHandler(t, "")
+	handler.nowFn = func() time.Time { return now }
+	cipher, err := crypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ciphertext, nonce, err := cipher.Encrypt([]byte(managementKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := handler.repo.UpsertInstance(ctx, domain.CPAInstance{
+		ID: "default", Name: "Default", BaseURL: cpaServer.URL, UsageAddr: "127.0.0.1:8317",
+		ManagementKeyCiphertext: ciphertext, ManagementKeyNonce: nonce, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	insertUsage := func(authIndex, key string, atMS, tokens, costNanos int64) {
+		t.Helper()
+		if _, err := handler.repo.SQL().ExecContext(ctx,
+			`INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, timestamp_ms, created_at_ms, total_tokens, cost_nanos)
+			 VALUES ('default', ?, 'group', ?, ?, ?, ?, ?)`,
+			key, authIndex, atMS, atMS, tokens, costNanos,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveReading := func(authIndex string, observedAtMS, resetAtMS int64, used float64) {
+		t.Helper()
+		period := 5.0
+		rem := 100 - used
+		reading := &quota.NormalizedQuota{
+			AuthIndex: authIndex, Provider: "codex", Status: "healthy", ObservedAtMS: observedAtMS,
+			Plan: &quota.QuotaPlan{PlanType: "pro", PlanLabel: "Pro", Tier: "elite"},
+			Windows: []quota.QuotaWindow{{
+				ID: "five_hour", Kind: "five_hour", Scope: "standard",
+				UsedPercent: &used, RemainingPercent: &rem, ResetAtMS: &resetAtMS, PeriodHours: &period, ResetAccuracy: "exact",
+			}},
+		}
+		if err := handler.persistNormalizedQuotaSnapshot(ctx, reading); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Seed 13 completed cycles + 1 active cycle for codex-waste (verifies >=12 retained history & $16 unused per completed cycle).
+	currentReset := nowMS + 2*hour
+	currentStart := currentReset - 5*hour
+	for c := 13; c >= 1; c-- {
+		cReset := currentStart - int64(c-1)*5*hour
+		cStart := cReset - 5*hour
+		insertUsage("codex-waste", fmt.Sprintf("w-hist-%d", c), cStart+hour, 200_000, 4*usd)
+		saveReading("codex-waste", cStart+2*hour, cReset, 20)
+		saveReading("codex-waste", cReset-10*60*1000, cReset, 20)
+	}
+	insertUsage("codex-waste", "w-cur-1", currentStart+30*60*1000, 50_000, 1*usd)
+	saveReading("codex-waste", currentStart+hour, currentReset, 5)
+	insertUsage("codex-waste", "w-cur-2", currentStart+2*hour, 100_000, 2*usd)
+	saveReading("codex-waste", nowMS, currentReset, 15)
+
+	// Seed codex-fast: 1 completed cycle (95% used -> $0.50 unused) + active cycle.
+	fastReset := nowMS + 3*hour + 30*60*1000
+	fastStart := fastReset - 5*hour
+	insertUsage("codex-fast", "f-hist-1", fastStart-4*hour, 950_000, 95*usd/10)
+	saveReading("codex-fast", fastStart-10*60*1000, fastStart, 95)
+	insertUsage("codex-fast", "f-cur-1", fastStart+15*60*1000, 200_000, 2*usd)
+	saveReading("codex-fast", fastStart+30*60*1000, fastReset, 20)
+	insertUsage("codex-fast", "f-cur-2", fastStart+60*60*1000, 400_000, 4*usd)
+	saveReading("codex-fast", nowMS, fastReset, 60)
+
+	// 1. Inspect /capacity for codex-waste: 14 cycles returned (1 current + 13 completed >= 12),
+	//    populated observation bounds/sample_count/attributed_percent, and settled completed unused value.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/management/quota/codex-waste/capacity?window=five_hour", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("authIndex", "codex-waste")
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	rec := httptest.NewRecorder()
+	handler.getQuotaCapacityHistory(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("capacity status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var capResp QuotaCapacityHistoryResponseDTO
+	if err := json.Unmarshal(rec.Body.Bytes(), &capResp); err != nil {
+		t.Fatalf("decode capacity: %v", err)
+	}
+	if capResp.RetainedCycleLimit != repository.CapacityRetainedCycles || len(capResp.Cycles) != 14 {
+		t.Fatalf("retained=%d cycles=%d, want 24 and 14", capResp.RetainedCycleLimit, len(capResp.Cycles))
+	}
+	active := capResp.Cycles[0]
+	if !active.IsCurrent || active.Wasted != nil || active.SampleCount != 2 || active.AttributedPercent != 15 || active.FirstObservedAtMS != currentStart+hour {
+		t.Fatalf("active cycle = %+v, want current with Wasted=nil, SampleCount=2, AttributedPercent=15", active)
+	}
+	if len(active.Intervals) != 2 || !active.Intervals[0].IsFromCycleStart || active.Intervals[1].IsFromCycleStart {
+		t.Fatalf("active intervals = %+v, want first marked IsFromCycleStart", active.Intervals)
+	}
+	if capResp.Summary == nil || capResp.Summary.CompletedCycles != 13 {
+		t.Fatalf("summary = %+v, want 13 completed cycles", capResp.Summary)
+	}
+
+	// 2. Inspect /quota/ledger fleet comparison: sorted by latest completed unused monetary value
+	//    descending (codex-waste $16 before codex-fast $0.50), with zero raw email/filename leakage.
+	ledgerReq := httptest.NewRequest(http.MethodGet, "/api/v1/management/quota/ledger", nil)
+	ledgerRec := httptest.NewRecorder()
+	handler.getQuotaLedger(ledgerRec, ledgerReq)
+	if ledgerRec.Code != http.StatusOK {
+		t.Fatalf("ledger status = %d, body = %s", ledgerRec.Code, ledgerRec.Body.String())
+	}
+	bodyText := ledgerRec.Body.String()
+	if strings.Contains(bodyText, "waste@example.test") || strings.Contains(bodyText, "codex-waste.json") {
+		t.Fatalf("fleet ledger leaked private email or auth file name: %s", bodyText)
+	}
+	var ledgerResp QuotaLedgerFleetResponseDTO
+	if err := json.Unmarshal(ledgerRec.Body.Bytes(), &ledgerResp); err != nil {
+		t.Fatalf("decode ledger: %v", err)
+	}
+	if len(ledgerResp.Items) != 2 || ledgerResp.Items[0].AuthIndex != "codex-waste" || ledgerResp.Items[1].AuthIndex != "codex-fast" {
+		t.Fatalf("fleet items order = %+v, want codex-waste before codex-fast", ledgerResp.Items)
+	}
+	if ledgerResp.Summary.TotalWindows != 2 {
+		t.Fatalf("fleet summary = %+v, want 2 windows", ledgerResp.Summary)
+	}
+	if ledgerResp.Items[0].LatestCompleted == nil || ledgerResp.Items[0].LatestCompleted.Wasted == nil || ledgerResp.Items[0].LatestCompleted.Wasted.CostNanos == nil || *ledgerResp.Items[0].LatestCompleted.Wasted.CostNanos != 16*usd {
+		t.Fatalf("codex-waste latest completed wasted = %+v, want $16", ledgerResp.Items[0].LatestCompleted)
+	}
+
+	// 3. Snapshot ownership mismatch on /capacity must omit foreign cycles from the replacement account.
+	if _, err := handler.repo.SQL().ExecContext(ctx, `
+		UPDATE quota_snapshots SET owner_fingerprint = 'previous-account-fp' WHERE auth_index = 'codex-waste'`); err != nil {
+		t.Fatalf("mutate snapshot owner: %v", err)
+	}
+	mismatchReq := httptest.NewRequest(http.MethodGet, "/api/v1/management/quota/codex-waste/capacity?window=five_hour", nil)
+	mismatchRctx := chi.NewRouteContext()
+	mismatchRctx.URLParams.Add("authIndex", "codex-waste")
+	mismatchReq = mismatchReq.WithContext(context.WithValue(mismatchReq.Context(), chi.RouteCtxKey, mismatchRctx))
+	mismatchRec := httptest.NewRecorder()
+	handler.getQuotaCapacityHistory(mismatchRec, mismatchReq)
+	if mismatchRec.Code != http.StatusOK {
+		t.Fatalf("mismatch capacity status = %d, body = %s", mismatchRec.Code, mismatchRec.Body.String())
+	}
+	var mismatchResp QuotaCapacityHistoryResponseDTO
+	if err := json.Unmarshal(mismatchRec.Body.Bytes(), &mismatchResp); err != nil {
+		t.Fatalf("decode mismatch capacity: %v", err)
+	}
+	if len(mismatchResp.Cycles) != 0 {
+		t.Fatalf("owner mismatch must omit foreign cycles, got %+v", mismatchResp.Cycles)
+	}
+}

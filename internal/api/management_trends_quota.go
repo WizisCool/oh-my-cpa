@@ -1021,8 +1021,12 @@ func prepareTrendsQuotaCredentialWindows(cred *trendsQuotaPreparedCred, cyclesBy
 		if !isFeature {
 			cred.expandSpan(start, actualEnd)
 			tolerance := trendsQuotaCycleTolerance(source.ResetAccuracy)
+			const trendsQuotaMaxPriorCycles = 5
 			for idx, cycle := range cycles {
-				if idx == live || cycle.CycleResetAtMS > start+tolerance || len(cycle.Points) == 0 {
+				if len(w.priorCycles) >= trendsQuotaMaxPriorCycles {
+					break
+				}
+				if idx == live || !quota.SameCalibrationOwner(cycle, cred.snapshot.OwnerFingerprint) || cycle.CycleResetAtMS > start+tolerance || len(cycle.Points) == 0 {
 					continue
 				}
 				upperBound := min(cycle.CycleResetAtMS, start)
