@@ -22,6 +22,7 @@ export async function runPluginHostedPageAcceptance({ appURL, page, check }) {
   const statusSettled = await pluginStatus.filter({ hasText: 'logger running' }).waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
   check('the plugin page reaches its own management route through the console', statusSettled, await pluginStatus.innerText().catch(() => ''));
   check('inline plugin startup identifies its provider from the CPA resource pathname', await pluginDocument.locator('#plugin-provider').innerText() === 'fixture-logger');
+  check('inline plugin JS preserves native /v0/management/ and /v0/resource/plugins/ prefix comparisons', await pluginDocument.locator('#plugin-prefix-check').innerText() === 'fixture-logger/status');
   const nativeStartup = pluginDocument.locator('#plugin-contract');
   await nativeStartup.filter({ hasText: /models [1-9]\d*; groups [1-9]\d*; native startup ready/ }).waitFor({ timeout: 10000 });
   check('the built plugin starts through native v0/v8 config, model and namespaced routes', /native startup ready/.test(await nativeStartup.innerText()));

@@ -274,3 +274,355 @@ test('XHR shim preserves owner after failed reopen, handles synchronous OPENED c
   second.send();
   assert.equal(sent.at(-1).owner, null);
 });
+
+test('v8 plugin route discovery with literal /v0/management/ and /v8/management/ prefix checks resolves scoped routes', async () => {
+  const prefix = '/api/v1/plugin-host';
+  const requests = [];
+  const location = new URL(`http://console.example${prefix}/v0/resource/plugins/gemini-web2api/accounts`);
+  const window = {
+    fetch: async (input, options) => {
+      const request = new Request(input, options);
+      requests.push(request);
+      if (request.url.endsWith('/v8/management/plugins')) {
+        return new Response(JSON.stringify({
+          plugins: [{
+            id: 'gemini-web2api',
+            runtime_generation: 7,
+            management_routes: [{ method: 'GET', path: '/v0/management/gemini-web2api/status' }],
+          }],
+        }), { headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('{"ok":true}', { headers: { 'Content-Type': 'application/json' } });
+    },
+  };
+  const context = vm.createContext({ window, location, URL, Request });
+  vm.runInContext(shimSource.replace('"__OMC_PLUGIN_HOST_PREFIX__"', JSON.stringify(prefix)), context);
+
+  // Mirror cpa-plugin-gemini-web2api's toV8PluginRouteUrl helper directly against the shim.
+  const result = await vm.runInContext(`(async () => {
+    function toV8PluginRouteUrl(pluginId, rawPath) {
+      let p = rawPath;
+      if (p.startsWith('/v0/management/')) {
+        p = p.slice('/v0/management/'.length);
+      } else if (p.startsWith('/v8/management/')) {
+        p = p.slice('/v8/management/'.length);
+      }
+      return '/v8/management/plugin-routes/' + pluginId + '/' + p;
+    }
+    const listRes = await window.fetch('/v8/management/plugins');
+    const list = await listRes.json();
+    const plugin = list.plugins[0];
+    const url = toV8PluginRouteUrl(plugin.id, plugin.management_routes[0].path);
+    await window.fetch(url, { headers: { 'X-CPA-Plugin-Generation': String(plugin.runtime_generation) } });
+    return url;
+  })()`, context);
+
+  assert.equal(result, '/v8/management/plugin-routes/gemini-web2api/gemini-web2api/status');
+  assert.equal(requests.at(-1).url, `http://console.example${prefix}/v8/management/plugin-routes/gemini-web2api/gemini-web2api/status`);
+  assert.equal(requests.at(-1).headers.get('X-CPA-Plugin-Generation'), '7');
+  assert.equal(requests.at(-1).credentials, 'same-origin');
+});
+
+test('shim rebases window.open, sendBeacon, Worker, DOM resource setters, CSSOM, innerHTML, location navigation, and anchor activation', () => {
+  const prefix = '/omc/api/v1/plugin-host';
+  const opened = [];
+  const beacons = [];
+  const workers = [];
+  const listeners = new Map();
+  const navCalls = [];
+
+  class FakeElement {
+    constructor(tag) {
+      this.localName = tag;
+      this.nodeType = 1;
+      this.namespaceURI = 'http://www.w3.org/1999/xhtml';
+      this.attrs = new Map();
+      this.nsAttrs = new Map();
+      this.isConnected = false;
+      this._html = '';
+      this.adjacent = [];
+    }
+    setAttribute(name, value) {
+      this.attrs.set(String(name).toLowerCase(), String(value));
+    }
+    getAttribute(name) {
+      const key = String(name).toLowerCase();
+      return this.attrs.has(key) ? this.attrs.get(key) : null;
+    }
+    setAttributeNS(ns, name, value) {
+      const local = String(name).includes(':') ? String(name).split(':')[1] : String(name);
+      this.nsAttrs.set(`${ns || ''}|${local.toLowerCase()}`, String(value));
+    }
+    getAttributeNS(ns, local) {
+      const key = `${ns || ''}|${String(local).toLowerCase()}`;
+      return this.nsAttrs.has(key) ? this.nsAttrs.get(key) : null;
+    }
+    get innerHTML() {
+      if (this.localName === 'template') {
+        return this._children.map((c) => {
+          const attrs = Array.from(c.attrs.entries()).map(([k, v]) => `${k}="${v}"`).join(' ');
+          return `<${c.localName}${attrs ? ' ' + attrs : ''}>${c.textContent || ''}</${c.localName}>`;
+        }).join('');
+      }
+      return this._html;
+    }
+    set innerHTML(value) {
+      if (this.localName === 'template') {
+        this._children = [];
+        const re = /<(\w+)([^>]*)>([^<]*)<\/\1>|<(\w+)([^>]*)>/g;
+        let m;
+        while ((m = re.exec(String(value))) !== null) {
+          const tag = (m[1] || m[4]).toLowerCase();
+          const attrText = m[2] || m[5] || '';
+          const child = new FakeElement(tag);
+          child.textContent = m[3] || '';
+          const attrRe = /([a-zA-Z0-9:-]+)="([^"]*)"/g;
+          let am;
+          while ((am = attrRe.exec(attrText)) !== null) {
+            child.attrs.set(am[1].toLowerCase(), am[2]);
+          }
+          Object.defineProperty(child, 'attributes', {
+            get: () => Array.from(child.attrs.entries()).map(([name, val]) => ({ name, value: val, namespaceURI: null })),
+          });
+          this._children.push(child);
+        }
+        return;
+      }
+      this._html = String(value);
+    }
+    insertAdjacentHTML(position, html) { this.adjacent.push({ position, html: String(html) }); }
+    closest(selector) {
+      return selector === 'a' && this.localName === 'a' ? this : null;
+    }
+  }
+  class FakeImage extends FakeElement {
+    constructor() { super('img'); }
+    get src() { return this.getAttribute('src') || ''; }
+    set src(value) { this.attrs.set('src', String(value)); }
+    get srcset() { return this.getAttribute('srcset') || ''; }
+    set srcset(value) { this.attrs.set('srcset', String(value)); }
+  }
+  class FakeLink extends FakeElement {
+    constructor() { super('link'); }
+    get href() { return this.getAttribute('href') || ''; }
+    set href(value) { this.attrs.set('href', String(value)); }
+  }
+  class FakeForm extends FakeElement {
+    constructor() { super('form'); }
+    get action() { return this.getAttribute('action') || ''; }
+    set action(value) { this.attrs.set('action', String(value)); }
+  }
+  class FakeAnchor extends FakeElement {
+    constructor() { super('a'); this.clickedHrefs = []; }
+    get href() { return this.getAttribute('href') || ''; }
+    set href(value) { this.attrs.set('href', String(value)); }
+    click() { this.clickedHrefs.push(this.getAttribute('href')); }
+  }
+  class FakeCSSStyleDeclaration {
+    constructor() { this.props = new Map(); this._cssText = ''; }
+    setProperty(name, value) { this.props.set(String(name).toLowerCase(), String(value)); }
+    get backgroundImage() { return this.props.get('background-image') || ''; }
+    set backgroundImage(value) { this.props.set('background-image', String(value)); }
+    get cssText() { return this._cssText; }
+    set cssText(value) { this._cssText = String(value); }
+  }
+  class FakeWorker {
+    constructor(url, options) {
+      workers.push({ url, options });
+    }
+  }
+
+  // Minimal inert <template> mock verifying innerHTML / insertAdjacentHTML fragment rewriting.
+  class FakeTemplate extends FakeElement {
+    constructor() {
+      super('template');
+      this._children = [];
+      this.content = {
+        querySelectorAll: () => this._children,
+      };
+    }
+  }
+
+  const location = new URL(`http://console.example${prefix}/v0/resource/plugins/example/panel`);
+  location.assign = (u) => { navCalls.push({ kind: 'assign', url: u }); };
+  location.replace = (u) => { navCalls.push({ kind: 'replace', url: u }); };
+  const navigator = { sendBeacon: (url, data) => { beacons.push({ url, data }); return true; } };
+  const document = { createElement: (tag) => (tag === 'template' ? new FakeTemplate() : new FakeElement(tag)) };
+  const window = {
+    open: (url, target) => { opened.push({ url, target }); return null; },
+    Worker: FakeWorker,
+    Element: FakeElement,
+    HTMLImageElement: FakeImage,
+    HTMLLinkElement: FakeLink,
+    HTMLFormElement: FakeForm,
+    HTMLAnchorElement: FakeAnchor,
+    CSSStyleDeclaration: FakeCSSStyleDeclaration,
+    addEventListener: (type, fn) => { listeners.set(type, fn); },
+  };
+  const context = vm.createContext({ window, document, location, navigator, URL, Request });
+  vm.runInContext(shimSource.replace('"__OMC_PLUGIN_HOST_PREFIX__"', JSON.stringify(prefix)), context);
+
+  // Runtime dynamic-import URL helper and direct location navigation aliases.
+  assert.equal(context.__omcImportURL('/v0/resource/plugins/example/panel.js'), `${prefix}/v0/resource/plugins/example/panel.js`);
+  assert.equal(context.__omcImportURL('./local.js'), './local.js');
+  location._omcAs('/v0/resource/plugins/example/next');
+  location._omcRep('/v0/resource/plugins/example/login');
+  assert.deepEqual(navCalls, [
+    { kind: 'assign', url: `http://console.example${prefix}/v0/resource/plugins/example/next` },
+    { kind: 'replace', url: `http://console.example${prefix}/v0/resource/plugins/example/login` },
+  ]);
+  location._omH = '/v0/resource/plugins/example/settings';
+  assert.equal(location.href, `http://console.example${prefix}/v0/resource/plugins/example/settings`);
+
+  window.open('/v0/management/example/export', '_blank');
+  window.open('https://other.example/v0/management/example/export', '_blank');
+  assert.deepEqual(opened, [
+    { url: `${prefix}/v0/management/example/export`, target: '_blank' },
+    { url: 'https://other.example/v0/management/example/export', target: '_blank' },
+  ]);
+
+  navigator.sendBeacon('/v0/management/example/ping', 'ok');
+  navigator.sendBeacon(`${prefix}/v0/management/example/ping`, 'ok');
+  assert.deepEqual(beacons, [
+    { url: `${prefix}/v0/management/example/ping`, data: 'ok' },
+    { url: `${prefix}/v0/management/example/ping`, data: 'ok' },
+  ]);
+
+  // Worker subclass construction preserves prototype via Reflect.construct.
+  const subWorker = vm.runInContext(`
+    class PluginWorker extends window.Worker { ping() { return 'pong'; } }
+    new PluginWorker('/v0/resource/plugins/example/worker.js', { type: 'module' });
+  `, context);
+  assert.equal(subWorker.ping(), 'pong');
+  new window.Worker('./relative-worker.js');
+  assert.deepEqual(
+    workers.map((w) => ({ url: w.url, type: w.options?.type })),
+    [
+      { url: `${prefix}/v0/resource/plugins/example/worker.js`, type: 'module' },
+      { url: './relative-worker.js', type: undefined },
+    ],
+  );
+
+  const img = new FakeImage();
+  img.src = '/v0/resource/plugins/example/logo.png';
+  assert.equal(img.src, `${prefix}/v0/resource/plugins/example/logo.png`);
+  img.src = '';
+  assert.equal(img.src, '');
+  img.srcset = 'data:image/png;base64,AAA,BBB 1x, /v0/resource/plugins/example/logo@2x.png 2x';
+  assert.equal(img.srcset, `data:image/png;base64,AAA,BBB 1x, ${prefix}/v0/resource/plugins/example/logo@2x.png 2x`);
+  img.setAttribute('data-route', '/v0/management/example/status');
+  assert.equal(img.getAttribute('data-route'), '/v0/management/example/status');
+  img.setAttribute('toString', 'safe');
+  assert.equal(img.getAttribute('tostring'), 'safe');
+  img.setAttribute('style', 'background-image:url(/v0/resource/plugins/example/tile.png)');
+  assert.equal(img.getAttribute('style'), `background-image:url(${prefix}/v0/resource/plugins/example/tile.png)`);
+
+  // CSSOM style assignments rebase url(...) / image-set(...) without touching content strings.
+  const style = new FakeCSSStyleDeclaration();
+  style.backgroundImage = "url('/v0/resource/plugins/example/bg.png')";
+  assert.equal(style.backgroundImage, `url('${prefix}/v0/resource/plugins/example/bg.png')`);
+  style.setProperty('mask-image', 'image-set("/v0/resource/plugins/example/m1.png" 1x)');
+  assert.equal(style.props.get('mask-image'), `image-set("${prefix}/v0/resource/plugins/example/m1.png" 1x)`);
+  style.setProperty('content', '"/v0/management/example/status"');
+  assert.equal(style.props.get('content'), '"/v0/management/example/status"');
+  style.setProperty('content', '"url(/v0/resource/plugins/example/icon.png)"');
+  assert.equal(style.props.get('content'), '"url(/v0/resource/plugins/example/icon.png)"');
+  style.setProperty('content', 'url(/v0/resource/plugins/example/icon.png)');
+  assert.equal(style.props.get('content'), `url(${prefix}/v0/resource/plugins/example/icon.png)`);
+  style.backgroundImage = '/* url(/v0/resource/plugins/example/comment.png) */ url(/v0/resource/plugins/example/real.png)';
+  assert.equal(style.backgroundImage, `/* url(/v0/resource/plugins/example/comment.png) */ url(${prefix}/v0/resource/plugins/example/real.png)`);
+  style.cssText = 'background:url(/v0/resource/plugins/example/a.png);content:"url(/v0/resource/plugins/example/text.png)"';
+  assert.equal(style.cssText, `background:url(${prefix}/v0/resource/plugins/example/a.png);content:"url(/v0/resource/plugins/example/text.png)"`);
+
+  // innerHTML and insertAdjacentHTML rebase resource attributes while preserving text nodes.
+  const container = new FakeElement('div');
+  container.innerHTML = '<img src="/v0/resource/plugins/example/logo.png"><p>/v0/management/example/status</p>';
+  assert.equal(container.innerHTML, `<img src="${prefix}/v0/resource/plugins/example/logo.png"></img ><p>/v0/management/example/status</p>`.replace('</img >', '</img>'));
+  container.insertAdjacentHTML('beforeend', '<img src="/v0/resource/plugins/example/extra.png">');
+  assert.equal(container.adjacent.at(-1).html, `<img src="${prefix}/v0/resource/plugins/example/extra.png"></img>`);
+
+  const link = new FakeLink();
+  link.setAttribute('href', 'http://console.example/v0/resource/plugins/example/theme.css');
+  assert.equal(link.href, `http://console.example${prefix}/v0/resource/plugins/example/theme.css`);
+
+  const form = new FakeForm();
+  form.action = '/v0/management/example/upload';
+  assert.equal(form.action, `${prefix}/v0/management/example/upload`);
+
+  const svgImage = new FakeElement('image');
+  svgImage.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '/v0/resource/plugins/example/icon.svg');
+  assert.equal(svgImage.getAttributeNS('http://www.w3.org/1999/xlink', 'href'), `${prefix}/v0/resource/plugins/example/icon.svg`);
+
+  // Anchor href stays native until activation (click, auxclick, or contextmenu).
+  const detached = new FakeAnchor();
+  detached.href = '/v0/management/example/export';
+  assert.equal(detached.getAttribute('href'), '/v0/management/example/export');
+  detached.click();
+  assert.equal(detached.clickedHrefs.at(-1), `${prefix}/v0/management/example/export`);
+
+  const spaAnchor = new FakeAnchor();
+  spaAnchor.isConnected = true;
+  spaAnchor.setAttribute('href', '/v0/resource/plugins/example/tab2');
+  listeners.get('click')({ defaultPrevented: true, target: spaAnchor });
+  assert.equal(spaAnchor.getAttribute('href'), '/v0/resource/plugins/example/tab2');
+
+  listeners.get('click')({ defaultPrevented: false, target: spaAnchor });
+  assert.equal(spaAnchor.getAttribute('href'), `${prefix}/v0/resource/plugins/example/tab2`);
+
+  const middleAnchor = new FakeAnchor();
+  middleAnchor.isConnected = true;
+  middleAnchor.setAttribute('href', '/v0/resource/plugins/example/tab3');
+  listeners.get('auxclick')({ defaultPrevented: false, target: middleAnchor });
+  assert.equal(middleAnchor.getAttribute('href'), `${prefix}/v0/resource/plugins/example/tab3`);
+
+  const menuAnchor = new FakeAnchor();
+  menuAnchor.isConnected = true;
+  menuAnchor.setAttribute('href', '/v0/resource/plugins/example/tab4');
+  listeners.get('contextmenu')({ defaultPrevented: false, target: menuAnchor });
+  assert.equal(menuAnchor.getAttribute('href'), `${prefix}/v0/resource/plugins/example/tab4`);
+});
+
+test('shim runs cleanly in a Web Worker global scope (without window) and rebases importScripts and fetch', async () => {
+  const prefix = '/omc/api/v1/plugin-host';
+  const imported = [];
+  const requests = [];
+  const location = new URL(`http://console.example${prefix}/v0/resource/plugins/example/worker.js`);
+  const context = vm.createContext({
+    location,
+    URL,
+    Request,
+    importScripts: (...urls) => { imported.push(...urls); },
+    fetch: async (input, options) => {
+      const request = new Request(input, options);
+      requests.push(request);
+      return new Response('{}');
+    },
+  });
+  vm.runInContext(shimSource.replace('"__OMC_PLUGIN_HOST_PREFIX__"', JSON.stringify(prefix)), context);
+
+  context.importScripts('/v0/resource/plugins/example/lib.js', './relative.js');
+  assert.deepEqual(imported, [`${prefix}/v0/resource/plugins/example/lib.js`, './relative.js']);
+
+  await context.fetch('/v0/management/example/status');
+  assert.equal(requests.at(-1).url, `http://console.example${prefix}/v0/management/example/status`);
+  assert.equal(requests.at(-1).headers.get('X-OMC-Plugin-ID'), 'example');
+  assert.equal(requests.at(-1).credentials, 'same-origin');
+
+  // Strict worker directive prologue + module-local `const location` must not hit TDZ or break strict mode.
+  const isolatedLocation = new URL(`http://console.example${prefix}/v0/resource/plugins/example/strict-worker.js`);
+  const posted = [];
+  const strictContext = vm.createContext({
+    location: isolatedLocation,
+    URL,
+    Request,
+    postMessage: (msg) => { posted.push(msg); },
+  });
+  vm.runInContext(
+    `"use strict";\n${shimSource.replace('"__OMC_PLUGIN_HOST_PREFIX__"', JSON.stringify(prefix))}\nconst location = "cache";\npostMessage({ strict: (function(){ return this === undefined; })(), location });`,
+    strictContext,
+  );
+  assert.deepEqual(
+    { strict: posted[0].strict, location: posted[0].location },
+    { strict: true, location: 'cache' },
+  );
+});

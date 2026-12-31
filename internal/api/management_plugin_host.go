@@ -9,7 +9,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
@@ -46,18 +45,6 @@ var pluginHostRequestHeaders = []string{
 	"Authorization", "X-Management-Key",
 	management.PluginHeaderGeneration, management.PluginHeaderSHA256,
 }
-
-// pluginHostReference finds absolute references to the supported CPA trees.
-// A reference that continues a longer path or a full URL is left alone, so one that
-// already points at this host, or at another origin, is not re-based twice.
-var pluginHostReference = regexp.MustCompile(`(^|[^A-Za-z0-9_.:/\\-])(/(?:v0/resource/plugins|v[08]/management)/)`)
-var pluginHostModelsReference = regexp.MustCompile(`(^|[^A-Za-z0-9_.:/\\-])(/v1/models)([/?#\s\x22\x27\x60]|$)`)
-
-var (
-	htmlHeadOpen    = regexp.MustCompile(`(?i)<head(\s[^>]*)?>`)
-	htmlRootOpen    = regexp.MustCompile(`(?i)<html(\s[^>]*)?>`)
-	htmlDoctypeOpen = regexp.MustCompile(`(?i)^\s*<!doctype[^>]*>`)
-)
 
 func (h *Handler) pluginHostPrefix() string {
 	return joinURLPath(h.cfg.BasePath, "/api/v1"+PLUGIN_HOST_ROUTE)
@@ -118,37 +105,32 @@ func forwardedPluginHeaders(request *http.Request) http.Header {
 	return header
 }
 
-// rebasePluginReferences points a text body's absolute plugin references at the host.
-func rebasePluginReferences(body []byte, hostPrefix string) []byte {
-	body = pluginHostReference.ReplaceAll(body, []byte("${1}"+hostPrefix+"${2}"))
-	return pluginHostModelsReference.ReplaceAll(body, []byte("${1}"+hostPrefix+"${2}${3}"))
-}
-
 //go:embed management_plugin_host_shim.js
 var pluginHostShimSource string
 
-func pluginHostShim(hostPrefix string) []byte {
-	return []byte("<script>" + strings.Replace(pluginHostShimSource, `"__OMC_PLUGIN_HOST_PREFIX__"`, mustJSON(hostPrefix), 1) + "</script>")
+func pluginHostShimJS(hostPrefix string) string {
+	return strings.Replace(pluginHostShimSource, `"__OMC_PLUGIN_HOST_PREFIX__"`, mustJSON(hostPrefix), 1)
 }
 
-// hostPluginDocument re-bases an HTML document and installs the run-time shim as the
-// first thing in it that can run.
-func hostPluginDocument(body []byte, hostPrefix string) ([]byte, error) {
-	body, err := hostPluginInlineScripts(body)
-	if err != nil {
-		return nil, err
+func pluginHostShim(hostPrefix string) []byte {
+	return []byte("<script>" + pluginHostShimJS(hostPrefix) + "</script>")
+}
+
+func isPluginWorkerDestination(request *http.Request) bool {
+	dest := strings.ToLower(strings.TrimSpace(request.Header.Get("Sec-Fetch-Dest")))
+	return dest == "worker" || dest == "sharedworker"
+}
+
+func prependPluginWorkerShim(body []byte, hostPrefix string) []byte {
+	insertAt := directivePrologueEnd(body)
+	shim := pluginHostShimJS(hostPrefix) + "\n"
+	result := make([]byte, 0, len(body)+len(shim)+1)
+	result = append(result, body[:insertAt]...)
+	if insertAt > 0 && body[insertAt-1] != '\n' {
+		result = append(result, '\n')
 	}
-	body = rebasePluginReferences(body, hostPrefix)
-	shim := pluginHostShim(hostPrefix)
-	for _, anchor := range []*regexp.Regexp{htmlHeadOpen, htmlRootOpen, htmlDoctypeOpen} {
-		if location := anchor.FindIndex(body); location != nil {
-			result := make([]byte, 0, len(body)+len(shim))
-			result = append(result, body[:location[1]]...)
-			result = append(result, shim...)
-			return append(result, body[location[1]:]...), nil
-		}
-	}
-	return append(shim, body...), nil
+	result = append(result, shim...)
+	return append(result, body[insertAt:]...)
 }
 
 func pluginHostMediaType(header http.Header) string {
@@ -159,10 +141,6 @@ func pluginHostMediaType(header http.Header) string {
 	return strings.ToLower(mediaType)
 }
 
-func isRebasedPluginText(mediaType string) bool {
-	return mediaType == "text/css" || isPluginJavaScriptType(mediaType)
-}
-
 func (h *Handler) writePluginHostResponse(writer http.ResponseWriter, response management.PluginHostResponse, body []byte) {
 	for _, name := range pluginHostResponseHeaders {
 		if value := response.Header.Get(name); value != "" {
@@ -170,7 +148,7 @@ func (h *Handler) writePluginHostResponse(writer http.ResponseWriter, response m
 		}
 	}
 	if location := response.Header.Get("Location"); location != "" {
-		writer.Header().Set("Location", string(rebasePluginReferences([]byte(location), h.pluginHostPrefix())))
+		writer.Header().Set("Location", rebasePluginURL(location, h.pluginHostPrefix()))
 	}
 	if writer.Header().Get("Cache-Control") == "" {
 		writer.Header().Set("Cache-Control", "no-store")
@@ -232,12 +210,13 @@ func (h *Handler) servePluginResource(writer http.ResponseWriter, request *http.
 	switch {
 	case mediaType == "text/html":
 		body, err = hostPluginDocument(body, h.pluginHostPrefix())
-	case isRebasedPluginText(mediaType):
-		if mediaType != "text/css" {
-			body, err = hostPluginScript(body)
-		}
-		if err == nil {
-			body = rebasePluginReferences(body, h.pluginHostPrefix())
+	case mediaType == "text/css":
+		body = rebasePluginCSS(body, h.pluginHostPrefix())
+	case isPluginJavaScriptType(mediaType):
+		writer.Header().Add("Vary", "Sec-Fetch-Dest")
+		body, err = hostPluginScript(body, h.pluginHostPrefix())
+		if err == nil && isPluginWorkerDestination(request) {
+			body = prependPluginWorkerShim(body, h.pluginHostPrefix())
 		}
 	}
 	if err != nil {
