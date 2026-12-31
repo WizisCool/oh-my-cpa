@@ -243,7 +243,7 @@ export default {
   "plugin.refresh_models": "重新整理模型",
   "plugin.refresh_models_busy": "正在重新整理模型…",
   "plugin.refresh_models_success": "已重新整理「{name}」的模型",
-  "plugin.refresh_models_summary": "已註冊 {models} 個模型，重新整理 {auths} 個憑證",
+  "plugin.refresh_models_summary": "已註冊 {models} 個模型，已為 {auths} 個憑證更新模型",
   "plugin.refresh_models_unsupported": "目前閘道不支援重新整理外掛模型",
   "plugin.refresh_models_fused": "外掛已熔斷，無法重新整理模型",
   "plugin.refresh_models_not_found": "外掛未執行或已停用，無法重新整理模型",

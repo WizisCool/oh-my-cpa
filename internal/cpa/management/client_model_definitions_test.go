@@ -215,7 +215,16 @@ func TestRefreshModelCatalogsPluginOptions(t *testing.T) {
 		t.Fatalf("502 plugin failure: res=%#v meta=%#v err=%v", res, meta, err)
 	}
 
-	// Non-502 structured plugin error preserves only the allowlisted code without raw message prose.
+	// Non-502 partial failure (such as 504 on a plugin deadline) preserves catalogs and plugins
+	// even when the JSON payload exceeds the 16 KiB generic error-body cap.
+	status.Store(http.StatusGatewayTimeout)
+	response.Store(strings.Repeat(" ", 20*1024) + `{"ok":false,"error":"plugin_model_refresh_failed","message":"secret-timeout-detail","catalogs":{"catalog":{"refreshed":true},"codex-catalog":{"refreshed":true},"devin-catalog":{"skipped":true}},"plugins":[{"plugin_id":"alpha","refreshed_auths":1,"registered_models":4}]}`)
+	res, meta, err = client.RefreshModelCatalogs(context.Background(), ModelCatalogRefreshRequest{IncludePlugins: true})
+	if err != nil || meta.StatusCode != http.StatusGatewayTimeout || res.Error != "plugin_model_refresh_failed" || len(res.Catalogs) != 3 || res.Plugins == nil || len(*res.Plugins) != 1 || (*res.Plugins)[0].PluginID != "alpha" {
+		t.Fatalf("504 partial plugin failure: res=%#v meta=%#v err=%v", res, meta, err)
+	}
+
+	// Non-502 structured plugin error without catalogs preserves only the allowlisted code without raw message prose.
 	status.Store(http.StatusConflict)
 	response.Store(`{"ok":false,"error":"plugin_fused","message":"raw-secret-message"}`)
 	_, _, err = client.RefreshModelCatalogs(context.Background(), ModelCatalogRefreshRequest{PluginID: "workbuddy"})

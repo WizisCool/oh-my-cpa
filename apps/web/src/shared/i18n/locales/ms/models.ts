@@ -114,7 +114,7 @@ export default {
   "models.catalog_error.invalid_response": "Hasil muat semula katalog ini tidak dapat dibaca",
   "models.catalog_plugins_group": "Model pemalam dimuat semula",
   "models.catalog_plugins_label": "Model pemalam",
-  "models.catalog_plugin_summary": "{models} model didaftarkan, {auths} kelayakan dimuat semula",
+  "models.catalog_plugin_summary": "{models} model didaftarkan, model dikemas kini untuk {auths} kelayakan",
   "models.catalogs_plugins_failed": "Sebahagian model pemalam tidak dapat dimuat semula",
   "models.catalog_plugin_refresh_failed": "CPA tidak dapat memuat semula sebahagian model pemalam",
 } satisfies Translation<typeof source>;

@@ -243,7 +243,7 @@ export default {
   'plugin.refresh_models': 'به‌روزرسانی مدل‌ها',
   'plugin.refresh_models_busy': 'در حال به‌روزرسانی مدل‌ها…',
   'plugin.refresh_models_success': 'مدل‌های «{name}» به‌روزرسانی شد',
-  'plugin.refresh_models_summary': '{models} مدل ثبت شد، {auths} مورد اطلاعات احراز هویت به‌روزرسانی شد',
+  'plugin.refresh_models_summary': '{models, plural, other {# مدل ثبت شد}}، مدل‌ها برای {auths, plural, other {# مورد اطلاعات احراز هویت}} به‌روزرسانی شد',
   'plugin.refresh_models_unsupported': 'این درگاه از به‌روزرسانی مدل‌های افزونه پشتیبانی نمی‌کند',
   'plugin.refresh_models_fused': 'افزونه به‌طور حفاظتی قطع شده و نمی‌تواند مدل‌ها را به‌روزرسانی کند',
   'plugin.refresh_models_not_found': 'افزونه در حال اجرا نیست یا غیرفعال شده است',

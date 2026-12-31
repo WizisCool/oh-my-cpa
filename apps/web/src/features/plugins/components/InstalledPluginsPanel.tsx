@@ -216,11 +216,6 @@ export function InstalledPluginsPanel({
           auths: result.refreshed_auths,
         }),
       });
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.plugins });
-      void queryClient.invalidateQueries({ queryKey: ['management-oauth-provider-models'] });
-      void queryClient.invalidateQueries({ queryKey: ['auth-file-models'] });
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.modelSquare });
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.quota });
     },
     onError: (err: unknown) => {
       const code = apiErrorCode(err);
@@ -230,12 +225,10 @@ export function InstalledPluginsPanel({
       }
       if (code === 'plugin_fused') {
         toast.warning(t('plugin.refresh_models_fused'));
-        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.plugins });
         return;
       }
       if (code === 'plugin_not_found') {
         toast.warning(t('plugin.refresh_models_not_found'));
-        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.plugins });
         return;
       }
       if (code === 'plugin_model_refresh_unavailable') {
@@ -251,6 +244,15 @@ export function InstalledPluginsPanel({
         next.delete(variables.id);
         return next;
       });
+      // Reconcile model queries regardless of outcome: an ambiguous failure (dropped response
+      // or timeout) may follow a completed registration update on CPA.
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.plugins });
+      void queryClient.invalidateQueries({ queryKey: ['management-oauth-provider-models'] });
+      void queryClient.invalidateQueries({ queryKey: ['auth-file-models'] });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.modelSquare });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.quota });
+      void queryClient.invalidateQueries({ queryKey: ['playground-models'] });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.routingModels });
     },
   });
 

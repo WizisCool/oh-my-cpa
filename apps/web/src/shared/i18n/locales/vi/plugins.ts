@@ -243,7 +243,7 @@ export default {
   'plugin.refresh_models': 'Làm mới model',
   'plugin.refresh_models_busy': 'Đang làm mới model…',
   'plugin.refresh_models_success': 'Đã làm mới model cho “{name}”',
-  'plugin.refresh_models_summary': 'Đã đăng ký {models} model, làm mới {auths} thông tin xác thực',
+  'plugin.refresh_models_summary': 'Đã đăng ký {models} model, cập nhật model cho {auths} thông tin xác thực',
   'plugin.refresh_models_unsupported': 'Gateway này không thể làm mới model của plugin',
   'plugin.refresh_models_fused': 'Plugin đã ngắt mạch nên không thể làm mới model',
   'plugin.refresh_models_not_found': 'Plugin không chạy hoặc đã bị tắt',

@@ -341,19 +341,21 @@ func TestModelCatalogRefreshWithPlugins(t *testing.T) {
 		t.Fatalf("legacy gateway: status=%d body=%s", resp.StatusCode, body)
 	}
 
-	// 3. Partial 502 plugin refresh failure surfaces plugin_error_code alongside refreshed catalogs and plugins.
-	upstreamStatus.Store(http.StatusBadGateway)
-	upstreamBody.Store(`{"ok":false,"error":"plugin_model_refresh_failed","message":"private-upstream-detail","catalogs":{"catalog":{"refreshed":true},"codex-catalog":{"refreshed":true},"devin-catalog":{"skipped":true}},"plugins":[{"plugin_id":"alpha","refreshed_auths":1,"registered_models":3}]}`)
-	resp, body = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+"/omc/api/v1/management/model-square/refresh-catalogs", `{"include_plugins":true}`)
-	if resp.StatusCode != http.StatusBadGateway || strings.Contains(string(body), "private-upstream-detail") {
-		t.Fatalf("502 partial plugin failure: status=%d body=%s", resp.StatusCode, body)
-	}
-	dto = modelCatalogRefreshDTO{}
-	if err := json.Unmarshal(body, &dto); err != nil {
-		t.Fatal(err)
-	}
-	if dto.OK || dto.Code != "catalog_refresh_failed" || dto.PluginErrorCode != "plugin_model_refresh_failed" || dto.Plugins == nil || len(*dto.Plugins) != 1 {
-		t.Fatalf("502 partial dto = %#v", dto)
+	// 3. Partial 502 and 504 plugin refresh failures surface plugin_error_code alongside refreshed catalogs and plugins.
+	for _, upstreamCode := range []int{http.StatusBadGateway, http.StatusGatewayTimeout} {
+		upstreamStatus.Store(int32(upstreamCode))
+		upstreamBody.Store(`{"ok":false,"error":"plugin_model_refresh_failed","message":"private-upstream-detail","catalogs":{"catalog":{"refreshed":true},"codex-catalog":{"refreshed":true},"devin-catalog":{"skipped":true}},"plugins":[{"plugin_id":"alpha","refreshed_auths":1,"registered_models":3}]}`)
+		resp, body = doJSON(t, fixture.client, http.MethodPost, fixture.baseURL+"/omc/api/v1/management/model-square/refresh-catalogs", `{"include_plugins":true}`)
+		if resp.StatusCode != http.StatusBadGateway || strings.Contains(string(body), "private-upstream-detail") {
+			t.Fatalf("%d partial plugin failure: status=%d body=%s", upstreamCode, resp.StatusCode, body)
+		}
+		dto = modelCatalogRefreshDTO{}
+		if err := json.Unmarshal(body, &dto); err != nil {
+			t.Fatal(err)
+		}
+		if dto.OK || dto.Code != "catalog_refresh_failed" || dto.PluginErrorCode != "plugin_model_refresh_failed" || dto.Plugins == nil || len(*dto.Plugins) != 1 || len(dto.Catalogs) != 3 {
+			t.Fatalf("%d partial dto = %#v", upstreamCode, dto)
+		}
 	}
 
 	// 4. Structured plugin errors for targeted plugin_id keep their status/code instead of folding into 501.

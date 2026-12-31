@@ -114,7 +114,7 @@ export default {
   'models.catalog_error.invalid_response': 'Không đọc được kết quả làm mới của danh mục này',
   'models.catalog_plugins_group': 'Đã làm mới model plugin',
   'models.catalog_plugins_label': 'Model plugin',
-  'models.catalog_plugin_summary': 'Đã đăng ký {models} model, làm mới {auths} thông tin xác thực',
+  'models.catalog_plugin_summary': 'Đã đăng ký {models} model, cập nhật model cho {auths} thông tin xác thực',
   'models.catalogs_plugins_failed': 'Không thể làm mới một số model plugin',
   'models.catalog_plugin_refresh_failed': 'CPA không thể làm mới một số model plugin',
 } satisfies Translation<typeof source>;

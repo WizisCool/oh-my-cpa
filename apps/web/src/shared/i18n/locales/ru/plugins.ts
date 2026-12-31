@@ -243,7 +243,7 @@ export default {
   'plugin.refresh_models': 'Обновить модели',
   'plugin.refresh_models_busy': 'Обновление моделей…',
   'plugin.refresh_models_success': 'Модели для «{name}» обновлены',
-  'plugin.refresh_models_summary': '{models, plural, one {Зарегистрирована # модель} few {Зарегистрированы # модели} many {Зарегистрировано # моделей} other {Зарегистрировано # моделей}}, обновлено учётных данных: {auths}',
+  'plugin.refresh_models_summary': '{models, plural, one {Зарегистрирована # модель} few {Зарегистрированы # модели} many {Зарегистрировано # моделей} other {Зарегистрировано # моделей}}, модели обновлены для {auths, plural, one {# учётной записи} few {# учётных записей} many {# учётных записей} other {# учётных записей}}',
   'plugin.refresh_models_unsupported': 'Этот шлюз не поддерживает обновление моделей плагинов',
   'plugin.refresh_models_fused': 'Плагин аварийно остановлен и не может обновить модели',
   'plugin.refresh_models_not_found': 'Плагин не запущен или выключен',

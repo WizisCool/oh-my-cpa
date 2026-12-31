@@ -114,7 +114,7 @@ export default {
   'models.catalog_error.invalid_response': 'نتیجهٔ به‌روزرسانی این فهرست خوانا نیست',
   'models.catalog_plugins_group': 'مدل‌های افزونه به‌روزرسانی شد',
   'models.catalog_plugins_label': 'مدل‌های افزونه',
-  'models.catalog_plugin_summary': '{models} مدل ثبت شد، {auths} مورد اطلاعات احراز هویت به‌روزرسانی شد',
+  'models.catalog_plugin_summary': '{models, plural, other {# مدل ثبت شد}}، مدل‌ها برای {auths, plural, other {# مورد اطلاعات احراز هویت}} به‌روزرسانی شد',
   'models.catalogs_plugins_failed': 'برخی مدل‌های افزونه به‌روزرسانی نشدند',
   'models.catalog_plugin_refresh_failed': 'CPA نتوانست برخی مدل‌های افزونه را به‌روزرسانی کند',
 } satisfies Translation<typeof source>;

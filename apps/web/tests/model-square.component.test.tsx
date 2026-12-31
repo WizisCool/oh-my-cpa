@@ -309,7 +309,7 @@ it('sends include_plugins on catalog refresh and reports per-plugin outcomes alo
   expect(await screen.findByText('Model catalogs refreshed')).toBeTruthy();
   expect(screen.getByText('Plugin models refreshed')).toBeTruthy();
   expect(screen.getByText('workbuddy')).toBeTruthy();
-  expect(screen.getByText('12 models registered, 2 credentials refreshed')).toBeTruthy();
+  expect(screen.getByText('12 models registered, models updated for 2 credentials')).toBeTruthy();
 
   // 2. Partial 502 plugin refresh failure reports the plugin failure alongside the built-in catalogs (including all-skipped).
   api.on('POST', '/management/model-square/refresh-catalogs', () => json({
@@ -330,5 +330,24 @@ it('sends include_plugins on catalog refresh and reports per-plugin outcomes alo
   expect(await screen.findByText('Some plugin models could not be refreshed')).toBeTruthy();
   expect(screen.getByText('CPA could not refresh some plugin models')).toBeTruthy();
   expect(screen.getByText('alpha')).toBeTruthy();
-  expect(screen.getByText('4 models registered, 1 credential refreshed')).toBeTruthy();
+  expect(screen.getByText('4 models registered, models updated for 1 credential')).toBeTruthy();
+
+  // 3. Unconfirmed outcome (e.g. provenance refresh failure) retains refreshed plugin outcomes on the warning toast.
+  api.on('POST', '/management/model-square/refresh-catalogs', () => json({
+    ok: false,
+    code: 'catalog_refresh_failed',
+    catalogs: [
+      { catalog: 'catalog', status: 'refreshed', changed_providers: ['claude'] },
+      { catalog: 'codex-catalog', status: 'refreshed', changed_providers: [] },
+      { catalog: 'devin-catalog', status: 'skipped', changed_providers: [] },
+    ],
+    changed_providers: ['claude'],
+    plugins: [
+      { plugin_id: 'beta', refreshed_auths: 1, registered_models: 3 },
+    ],
+  }, 502));
+  fireEvent.click(refreshBtn);
+  expect(await screen.findByText('CPA did not confirm the catalog refresh')).toBeTruthy();
+  expect(screen.getByText('beta')).toBeTruthy();
+  expect(screen.getByText('3 models registered, models updated for 1 credential')).toBeTruthy();
 });

@@ -353,18 +353,21 @@ func (h *Handler) refreshPluginModels(writer http.ResponseWriter, request *http.
 	}
 
 	result, err := client.RefreshPluginModels(request.Context(), pluginID)
-	if err != nil {
-		h.recordPluginAuditOutcome(request, "plugin.refresh_models", target, "failure", map[string]any{"error": security.RedactText(err.Error())})
-		writePluginFacadeError(writer, err)
-		return
-	}
-
+	// Invalidate handler read caches and schedule provenance refresh even on error:
+	// an ambiguous failure (timeout, dropped connection, undecodable 2xx body) may
+	// follow a completed registration update, and state errors (404/409) benefit
+	// from converging immediately instead of serving a stale read-cache entry.
 	h.invalidateReadCachesForScopes("management-plugins")
 	if h.readCaches != nil {
 		h.readCaches.gatewayModels.Invalidate()
 		h.readCaches.routingModels.Invalidate()
 	}
 	h.requestModelSquareProvenanceRefresh()
+	if err != nil {
+		h.recordPluginAuditOutcome(request, "plugin.refresh_models", target, "failure", map[string]any{"error": security.RedactText(err.Error())})
+		writePluginFacadeError(writer, err)
+		return
+	}
 
 	resolvedID := boundedText(result.PluginID, pluginTextLimit)
 	if resolvedID == "" {

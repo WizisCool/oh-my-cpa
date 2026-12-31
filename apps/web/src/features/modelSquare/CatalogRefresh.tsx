@@ -27,6 +27,8 @@ export const CatalogRefresh: React.FC<{ onReread: () => Promise<unknown> }> = ({
     queryClient.invalidateQueries({ queryKey: ['management-oauth-provider-models'] }),
     queryClient.invalidateQueries({ queryKey: ['auth-file-models'] }),
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.plugins }),
+    queryClient.invalidateQueries({ queryKey: ['playground-models'] }),
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.routingModels }),
   ]);
   const report = (result: ModelCatalogRefreshResult) => {
     const catalogName = (catalog: ModelCatalogRefreshOutcome['catalog']) => t(`models.catalog_name.${catalog}`);
@@ -77,12 +79,12 @@ export const CatalogRefresh: React.FC<{ onReread: () => Promise<unknown> }> = ({
       toast.warning(t('models.catalogs_plugins_failed'), { items });
       return;
     }
+    const pluginOptions = pluginItems.length > 0 ? { items: pluginItems } : undefined;
     // `ok` is the verdict: a success is reported only when the server vouches for the whole refresh.
     if (!result.ok) {
-      toast.warning(t('models.catalogs_unconfirmed'));
+      toast.warning(t('models.catalogs_unconfirmed'), pluginOptions);
       return;
     }
-    const pluginOptions = pluginItems.length > 0 ? { items: pluginItems } : undefined;
     if (skipped.length === result.catalogs.length) {
       toast.info(t('models.catalogs_all_skipped'), pluginOptions);
       return;

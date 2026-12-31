@@ -243,7 +243,7 @@ export default {
   'plugin.refresh_models': 'Refresh models',
   'plugin.refresh_models_busy': 'Refreshing models…',
   'plugin.refresh_models_success': 'Models refreshed for “{name}”',
-  'plugin.refresh_models_summary': '{models, plural, one {# model registered} other {# models registered}}, {auths, plural, one {# credential refreshed} other {# credentials refreshed}}',
+  'plugin.refresh_models_summary': '{models, plural, one {# model registered} other {# models registered}}, models updated for {auths, plural, one {# credential} other {# credentials}}',
   'plugin.refresh_models_unsupported': 'This gateway cannot refresh plugin models',
   'plugin.refresh_models_fused': 'Plugin is fused and cannot refresh models',
   'plugin.refresh_models_not_found': 'Plugin is not running or has been disabled',

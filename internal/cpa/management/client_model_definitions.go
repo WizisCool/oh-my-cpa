@@ -167,42 +167,72 @@ func (c *Client) RefreshModelCatalogs(ctx context.Context, opts ...ModelCatalogR
 		return ModelCatalogRefreshResult{}, ResponseMeta{}, err
 	}
 	request.Header.Set("Accept", "application/json")
-	response, meta, err := c.sendAccepting(request, http.StatusBadGateway)
+	response, meta, err := c.sendRaw(request)
 	if err != nil {
 		if writeMayHaveMutatedCPA(err) {
 			c.invalidateCredentialModelsCache()
 		}
-		// Other error bodies may contain source paths or credentials. Even the
-		// shared facade error renderer must not inspect their native wording;
-		// retain only allowlisted plugin error codes without upstream prose.
-		var httpErr *HTTPError
-		if errors.As(err, &httpErr) {
-			sanitized := &HTTPError{StatusCode: httpErr.StatusCode}
-			var errPayload struct {
-				Error string `json:"error"`
-			}
-			if json.Unmarshal([]byte(httpErr.Body), &errPayload) == nil {
-				if code := allowlistedPluginRefreshErrorCode(errPayload.Error); code != "" {
-					sanitized.Body = fmt.Sprintf(`{"error":%q}`, code)
-				}
-			}
-			err = sanitized
-		}
 		return ModelCatalogRefreshResult{}, meta, err
 	}
-	// CPA may have updated upstream definitions even on partial/502 outcomes.
-	// Drop cached per-credential model lists so the immediate provenance read
-	// observes the newly refreshed catalog without re-downloading credential files.
-	c.invalidateCredentialModelsCache()
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, MODEL_CATALOG_REFRESH_RESPONSE_LIMIT+1))
-	if err != nil || len(body) > MODEL_CATALOG_REFRESH_RESPONSE_LIMIT {
-		return ModelCatalogRefreshResult{}, meta, errors.New("invalid model catalog refresh response")
+
+	body, readErr := io.ReadAll(io.LimitReader(response.Body, MODEL_CATALOG_REFRESH_RESPONSE_LIMIT+1))
+	isSuccess := meta.StatusCode >= http.StatusOK && meta.StatusCode < http.StatusMultipleChoices
+	if isSuccess || meta.StatusCode == http.StatusBadGateway {
+		// CPA may have updated upstream definitions even on partial/502 outcomes.
+		// Drop cached per-credential model lists so the immediate provenance read
+		// observes the newly refreshed catalog without re-downloading credential files.
+		c.invalidateCredentialModelsCache()
+		if readErr != nil || len(body) > MODEL_CATALOG_REFRESH_RESPONSE_LIMIT {
+			return ModelCatalogRefreshResult{}, meta, errors.New("invalid model catalog refresh response")
+		}
+		var result ModelCatalogRefreshResult
+		if err := json.Unmarshal(body, &result); err != nil {
+			return ModelCatalogRefreshResult{}, meta, errors.New("invalid model catalog refresh response")
+		}
+		result.Error = allowlistedPluginRefreshErrorCode(result.Error)
+		return result, meta, nil
 	}
-	var result ModelCatalogRefreshResult
-	if err := json.Unmarshal(body, &result); err != nil {
-		return ModelCatalogRefreshResult{}, meta, errors.New("invalid model catalog refresh response")
+
+	if meta.StatusCode == http.StatusUnauthorized || meta.StatusCode == http.StatusForbidden {
+		c.invalidateAllCredentialCache()
+	} else if readErr == nil && len(body) <= MODEL_CATALOG_REFRESH_RESPONSE_LIMIT {
+		// CPA v8.1.42+ refreshes built-in catalogs before running plugin refreshes and
+		// may return a non-502 status (such as 504 on a plugin timeout) carrying the
+		// completed catalogs and plugins in the body. Preserve those partial outcomes
+		// whenever the JSON body reports catalogs.
+		var partial ModelCatalogRefreshResult
+		if json.Unmarshal(body, &partial) == nil && len(partial.Catalogs) > 0 {
+			c.invalidateCredentialModelsCache()
+			partial.Error = allowlistedPluginRefreshErrorCode(partial.Error)
+			return partial, meta, nil
+		}
 	}
-	result.Error = allowlistedPluginRefreshErrorCode(result.Error)
-	return result, meta, nil
+
+	rawBody := body
+	if len(rawBody) > 16*1024 {
+		rawBody = rawBody[:16*1024]
+	}
+	rawErr := &HTTPError{StatusCode: meta.StatusCode, Body: redactSecret(strings.TrimSpace(string(rawBody)), c.management)}
+	if shouldForgetManagementV8(request, rawErr) {
+		c.forgetManagementV8()
+	}
+	if writeMayHaveMutatedCPA(rawErr) {
+		c.invalidateCredentialModelsCache()
+	}
+	// Other error bodies may contain source paths or credentials. Even the
+	// shared facade error renderer must not inspect their native wording;
+	// retain only allowlisted plugin error codes without upstream prose.
+	sanitized := &HTTPError{StatusCode: meta.StatusCode}
+	if readErr == nil && len(body) <= MODEL_CATALOG_REFRESH_RESPONSE_LIMIT {
+		var errPayload struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(body, &errPayload) == nil {
+			if code := allowlistedPluginRefreshErrorCode(errPayload.Error); code != "" {
+				sanitized.Body = fmt.Sprintf(`{"error":%q}`, code)
+			}
+		}
+	}
+	return ModelCatalogRefreshResult{}, meta, sanitized
 }

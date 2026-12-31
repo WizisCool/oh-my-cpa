@@ -114,7 +114,7 @@ export default {
   'models.catalog_error.invalid_response': 'Нечитаемый результат обновления этого каталога',
   'models.catalog_plugins_group': 'Модели плагинов обновлены',
   'models.catalog_plugins_label': 'Модели плагинов',
-  'models.catalog_plugin_summary': '{models, plural, one {Зарегистрирована # модель} few {Зарегистрированы # модели} many {Зарегистрировано # моделей} other {Зарегистрировано # моделей}}, обновлено учётных данных: {auths}',
+  'models.catalog_plugin_summary': '{models, plural, one {Зарегистрирована # модель} few {Зарегистрированы # модели} many {Зарегистрировано # моделей} other {Зарегистрировано # моделей}}, модели обновлены для {auths, plural, one {# учётной записи} few {# учётных записей} many {# учётных записей} other {# учётных записей}}',
   'models.catalogs_plugins_failed': 'Некоторые модели плагинов не удалось обновить',
   'models.catalog_plugin_refresh_failed': 'CPA не удалось обновить часть моделей плагинов',
 } satisfies Translation<typeof source>;

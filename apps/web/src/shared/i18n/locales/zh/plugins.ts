@@ -240,7 +240,7 @@ export default {
   'plugin.refresh_models': '刷新模型',
   'plugin.refresh_models_busy': '正在刷新模型…',
   'plugin.refresh_models_success': '已刷新“{name}”的模型',
-  'plugin.refresh_models_summary': '已注册 {models} 个模型，刷新 {auths} 个凭据',
+  'plugin.refresh_models_summary': '已注册 {models} 个模型，已为 {auths} 个凭据更新模型',
   'plugin.refresh_models_unsupported': '当前网关不支持刷新插件模型',
   'plugin.refresh_models_fused': '插件已熔断，无法刷新模型',
   'plugin.refresh_models_not_found': '插件未运行或已停用，无法刷新模型',

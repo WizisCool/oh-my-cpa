@@ -1,14 +1,15 @@
 import React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { makeT, useI18n, type Lang } from '../src/shared/i18n';
+import { loadTranslator, makeT, useI18n, type Lang } from '../src/shared/i18n';
 import { PluginStorePanel } from '../src/features/plugins/components/PluginStorePanel';
 import { InstalledPluginsPanel } from '../src/features/plugins/components/InstalledPluginsPanel';
 import { PluginConfigDrawer } from '../src/features/plugins/components/PluginConfigDrawer';
 import { storeListingsByPluginId } from '../src/features/plugins/components/pluginStoreLogic';
 import type { PluginItem, PluginStoreResponse, StorePluginItem } from '../src/shared/types/plugin';
 import { installOmcApi, json } from './support/omcApi';
-import { openSelect, renderWithOmc } from './support/render';
+import { createTestQueryClient, openSelect, renderWithOmc } from './support/render';
+import { QUERY_KEYS } from '../src/shared/api/queryKeys';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import { PluginsPage } from '../src/features/plugins/PluginsPage';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -596,6 +597,8 @@ it('offers Refresh models only on running non-fused plugins, disables it in demo
     registered_models: 12,
   }));
 
+  const queryClient = createTestQueryClient();
+  const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
   const { unmount } = renderWithOmc(
     <InstalledPluginsPanel
       plugins={[running, fused, stopped]}
@@ -609,6 +612,7 @@ it('offers Refresh models only on running non-fused plugins, disables it in demo
       onCheckUpdates={async () => {}}
       isCheckingUpdates={false}
     />,
+    { client: queryClient },
   );
 
   // Fused and disabled plugins do not expose Refresh models in their card menu.
@@ -632,7 +636,40 @@ it('offers Refresh models only on running non-fused plugins, disables it in demo
   await act(async () => hold.release());
   await waitFor(() => expect(more.getAttribute('aria-busy')).toBeNull());
   expect(await screen.findByText(t('plugin.refresh_models_success', { name: 'WorkBuddy' }))).toBeTruthy();
-  expect(screen.getByText('12 models registered, 2 credentials refreshed')).toBeTruthy();
+  expect(screen.getByText('12 models registered, models updated for 2 credentials')).toBeTruthy();
+  // Persian summary formats both counts with Persian digits through ICU `#`.
+  const tFa = await loadTranslator('fa');
+  expect(tFa('plugin.refresh_models_summary', { models: 12, auths: 2 })).toContain('۱۲');
+  expect(tFa('plugin.refresh_models_summary', { models: 12, auths: 2 })).toContain('۲');
+  expect(tFa('models.catalog_plugin_summary', { models: 12, auths: 2 })).toContain('۱۲');
+  expect(tFa('models.catalog_plugin_summary', { models: 12, auths: 2 })).toContain('۲');
+
+  const invalidatedKeys = () => invalidateSpy.mock.calls.map(([arg]) => arg?.queryKey);
+  expect(invalidatedKeys()).toEqual(expect.arrayContaining([
+    QUERY_KEYS.plugins,
+    ['management-oauth-provider-models'],
+    ['auth-file-models'],
+    QUERY_KEYS.modelSquare,
+    QUERY_KEYS.quota,
+    ['playground-models'],
+    QUERY_KEYS.routingModels,
+  ]));
+
+  // Ambiguous failures (e.g. 502 after CPA mutated) still reconcile model queries via onSettled.
+  invalidateSpy.mockClear();
+  server.on('POST', '/management/plugins/workbuddy/models/refresh', () => json({ error: 'upstream timeout' }, 502));
+  fireEvent.click(more);
+  fireEvent.click(await screen.findByRole('menuitem', { name: new RegExp(t('plugin.refresh_models')) }));
+  expect(await screen.findByText(t('plugin.refresh_models_failed'))).toBeTruthy();
+  expect(invalidatedKeys()).toEqual(expect.arrayContaining([
+    QUERY_KEYS.plugins,
+    ['management-oauth-provider-models'],
+    ['auth-file-models'],
+    QUERY_KEYS.modelSquare,
+    QUERY_KEYS.quota,
+    ['playground-models'],
+    QUERY_KEYS.routingModels,
+  ]));
 
   // Specific CPA error codes map to localized warnings.
   for (const [status, code, expectedKey] of [
