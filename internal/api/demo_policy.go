@@ -309,6 +309,7 @@ var demoPolicy = []demoPolicyRule{
 	{http.MethodGet, "/api/v1/management/oauth/providers", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/oauth/status", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/quota", demoAllow, ""},
+	{http.MethodGet, "/api/v1/management/quota/ledger", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/quota/{authIndex}", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/quota/{authIndex}/capacity", demoAllow, ""},
 	{http.MethodGet, "/api/v1/management/quota/{authIndex}/subscription-cycle", demoAllow, ""},

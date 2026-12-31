@@ -4,16 +4,23 @@ import type { QuotaWindow } from '../../shared/types/quota';
 import QuotaCapacityDialog from './QuotaCapacityDialog';
 import styles from './QuotaPresentation.module.css';
 
+export type OpenQuotaLedger = (authIndex: string, windowId?: string) => void;
+
 interface QuotaCapacityScopeValue {
+  onOpenLedger?: OpenQuotaLedger;
   isBlocked: boolean;
 }
 
 const QuotaCapacityScopeContext = React.createContext<QuotaCapacityScopeValue | null>(null);
 
 /** Suppresses or dismisses row-level capacity dialogs while a page overlay is active. */
-export function QuotaCapacityScope({ isBlocked, children }: { isBlocked: boolean; children: React.ReactNode }) {
-  const value = React.useMemo(() => ({ isBlocked }), [isBlocked]);
+export function QuotaCapacityScope({ isBlocked, onOpenLedger, children }: React.PropsWithChildren<QuotaCapacityScopeValue>) {
+  const value = React.useMemo(() => ({ isBlocked, onOpenLedger }), [isBlocked, onOpenLedger]);
   return <QuotaCapacityScopeContext.Provider value={value}>{children}</QuotaCapacityScopeContext.Provider>;
+}
+
+export function useOpenQuotaLedger() {
+  return React.useContext(QuotaCapacityScopeContext)?.onOpenLedger;
 }
 
 /** Reports whether an ancestor page overlay currently suppresses capacity dialogs. */
@@ -46,6 +53,7 @@ export interface QuotaCapacityButtonProps {
 /** Opens recorded consumption and model-conditioned forecast details. */
 export function QuotaCapacityButton({ owner, window, windows, className, hasTrigger = true, children }: QuotaCapacityButtonProps) {
   const isBlocked = useQuotaCapacityBlocked();
+  const onOpenLedger = useOpenQuotaLedger();
   const [isOpen, setIsOpen] = React.useState(false);
   const [hasOpened, setHasOpened] = React.useState(false);
 
@@ -75,6 +83,7 @@ export function QuotaCapacityButton({ owner, window, windows, className, hasTrig
         <QuotaCapacityDialog
           open={isOpen && !isBlocked}
           onClose={() => setIsOpen(false)}
+          onOpenLedger={onOpenLedger}
           owner={owner}
           window={window}
           windows={windows}

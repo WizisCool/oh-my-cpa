@@ -127,12 +127,14 @@ func (r *Repository) saveQuotaSnapshot(ctx context.Context, snapshot QuotaSnapsh
 	); err != nil {
 		return false, fmt.Errorf("insert quota snapshot: %w", err)
 	}
+	// Record cycle evidence before trimming so legacy pre-owner rows and
+	// owner-replacement boundaries can still see all retained snapshots.
+	if err := recordCapacityCycles(ctx, tx, snapshot); err != nil {
+		return false, err
+	}
 	// Trim synchronously so a stuck writer cannot accumulate snapshots without
 	// bound.
 	if err := trimQuotaSnapshots(ctx, tx, snapshot.AuthIndex, 50); err != nil {
-		return false, err
-	}
-	if err := recordCapacityCycles(ctx, tx, snapshot); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {

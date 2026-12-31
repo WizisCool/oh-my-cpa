@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
 
 func (h *Handler) resolveCurrentCycleUsage(
@@ -20,8 +21,9 @@ func (h *Handler) resolveCurrentCycleUsage(
 	plan *quota.QuotaPlan,
 	observedAtMS, fromMS, toMS int64,
 	reconciledCycles []quota.CycleCalibration,
+	ownerCutoffMS int64,
 ) (quota.WindowUsage, string, error) {
-	live, scopeReason, err := h.repo.QueryCapacityUsage(ctx, authIndex, window, fromMS, toMS)
+	live, scopeReason, err := h.repo.QueryCapacityUsageWithOwnerCutoff(ctx, authIndex, window, fromMS, fromMS, toMS, ownerCutoffMS)
 	if err != nil || scopeReason != "" {
 		return quota.WindowUsage{}, scopeReason, err
 	}
@@ -40,7 +42,7 @@ func (h *Handler) resolveCurrentCycleUsage(
 			UnmatchedRequests: latest.UnmatchedRequests,
 		}
 		if latest.ObservedAtMS < toMS {
-			if postPoint, reason, postErr := h.repo.QueryCapacityUsageSinceCycleStart(ctx, authIndex, window, fromMS, max(fromMS, latest.ObservedAtMS), toMS); postErr == nil && reason == "" {
+			if postPoint, reason, postErr := h.repo.QueryCapacityUsageWithOwnerCutoff(ctx, authIndex, window, fromMS, max(fromMS, latest.ObservedAtMS), toMS, ownerCutoffMS); postErr == nil && reason == "" {
 				fromPoint = quota.AddWindowUsage(fromPoint, postPoint)
 			}
 		}
@@ -87,11 +89,15 @@ func (h *Handler) attachQuotaCapacityWithCycles(
 		windowKey := quota.CapacityWindowKey(observation.Provider, *window)
 		windowObservedAtMS := quota.WindowObservedAtMS(*window, observation.ObservedAtMS)
 		var windowCycles []quota.CycleCalibration
+		var ownerCutoffMS int64
 		if loadCycles() {
 			windowCycles = h.repo.ReconcileLiveCycleForRead(ctx, observation.AuthIndex, *window, observation.Plan, windowObservedAtMS, cycles[windowKey])
+			if liveIdx := quota.LiveCycleIndex(*window, windowObservedAtMS, windowCycles); liveIdx >= 0 {
+				ownerCutoffMS = h.repo.OwnerCutoffMS(ctx, observation.AuthIndex, windowCycles[liveIdx].OwnerFingerprint, windowCycles)
+			}
 		}
 		if fromMS, toMS, reason := quota.WindowCycleRange(*window, windowObservedAtMS, windowObservedAtMS); reason == "" {
-			usage, scopeReason, err := h.resolveCurrentCycleUsage(ctx, observation.AuthIndex, *window, observation.Plan, windowObservedAtMS, fromMS, toMS, windowCycles)
+			usage, scopeReason, err := h.resolveCurrentCycleUsage(ctx, observation.AuthIndex, *window, observation.Plan, windowObservedAtMS, fromMS, toMS, windowCycles, ownerCutoffMS)
 			if err != nil {
 				window.CapacityUnavailable = quota.CapacityReasonUsageUnavailable
 			} else if scopeReason != "" {
@@ -129,7 +135,7 @@ func (h *Handler) attachQuotaCapacityWithCycles(
 				CostNanos:         cutoff.CostNanos,
 				UnmatchedRequests: cutoff.UnmatchedRequests,
 			}
-			if livePreFull, scopeReason, err := h.repo.QueryCapacityUsage(ctx, observation.AuthIndex, *window, estimateUsage.FromMS, cutoff.ObservedAtMS); err == nil && scopeReason == "" && livePreFull.Requests > preFull.Requests {
+			if livePreFull, scopeReason, err := h.repo.QueryCapacityUsageWithOwnerCutoff(ctx, observation.AuthIndex, *window, estimateUsage.FromMS, estimateUsage.FromMS, cutoff.ObservedAtMS, ownerCutoffMS); err == nil && scopeReason == "" && livePreFull.Requests > preFull.Requests {
 				preFull = livePreFull
 			}
 			estimateUsage = &preFull
@@ -152,13 +158,17 @@ type capacityCycleDTO struct {
 	Usage       *quota.WindowUsage `json:"usage,omitempty"`
 }
 
-// QuotaCapacityHistoryResponseDTO returns current and previous quota cycle consumption and estimated capacity.
+// QuotaCapacityHistoryResponseDTO returns current and previous quota cycle
+// consumption, estimated capacity, and the retained cycle value ledger.
 type QuotaCapacityHistoryResponseDTO struct {
-	WindowID            string                `json:"window_id"`
-	Current             *capacityCycleDTO     `json:"current"`
-	Previous            *capacityCycleDTO     `json:"previous"`
-	Capacity            *quota.WindowCapacity `json:"capacity,omitempty"`
-	CapacityUnavailable string                `json:"capacity_unavailable,omitempty"`
+	WindowID            string                       `json:"window_id"`
+	Current             *capacityCycleDTO            `json:"current"`
+	Previous            *capacityCycleDTO            `json:"previous"`
+	Capacity            *quota.WindowCapacity        `json:"capacity,omitempty"`
+	CapacityUnavailable string                       `json:"capacity_unavailable,omitempty"`
+	RetainedCycleLimit  int                          `json:"retained_cycle_limit"`
+	Cycles              []QuotaCycleLedgerEntryDTO   `json:"cycles,omitempty"`
+	Summary             *QuotaCycleHistorySummaryDTO `json:"summary,omitempty"`
 }
 
 // getQuotaCapacityHistory returns recorded consumption for the current and
@@ -225,10 +235,18 @@ func (h *Handler) getQuotaCapacityHistory(writer http.ResponseWriter, request *h
 
 	windowKey := quota.CapacityWindowKey(snapshot.Provider, window)
 	windowObservedAtMS := quota.WindowObservedAtMS(window, snapshot.ObservedAtMS)
-	windowCycles := h.repo.ReconcileLiveCycleForRead(ctx, authIndex, window, plan, windowObservedAtMS, cycles[windowKey])
+	rawWindowCycles := cycles[windowKey]
+	ownerCutoffMS := h.repo.OwnerCutoffMS(ctx, authIndex, snapshot.OwnerFingerprint, rawWindowCycles)
+	windowCycles := h.repo.ReconcileLiveCycleForRead(
+		ctx, authIndex, window, plan, windowObservedAtMS,
+		quota.FilterCyclesByOwner(rawWindowCycles, snapshot.OwnerFingerprint),
+	)
 	previous := quota.PreviousCapacityCycle(window, plan, windowObservedAtMS, windowCycles)
 
-	response := QuotaCapacityHistoryResponseDTO{WindowID: window.ID}
+	response := QuotaCapacityHistoryResponseDTO{
+		WindowID:           window.ID,
+		RetainedCycleLimit: repository.CapacityRetainedCycles,
+	}
 	var currentFromMS *int64
 	if fromMS, toMS, reason := quota.WindowCycleRange(window, windowObservedAtMS, windowObservedAtMS); reason == "" {
 		currentFromMS = &fromMS
@@ -236,7 +254,7 @@ func (h *Handler) getQuotaCapacityHistory(writer http.ResponseWriter, request *h
 		if used, hasReading := quota.WindowUsedPercent(window); hasReading {
 			current.UsedPercent = &used
 		}
-		if usage, scopeReason, err := h.resolveCurrentCycleUsage(ctx, authIndex, window, plan, windowObservedAtMS, fromMS, toMS, windowCycles); err == nil && scopeReason == "" {
+		if usage, scopeReason, err := h.resolveCurrentCycleUsage(ctx, authIndex, window, plan, windowObservedAtMS, fromMS, toMS, windowCycles, ownerCutoffMS); err == nil && scopeReason == "" {
 			current.Usage = &usage
 		}
 		response.Current = &current
@@ -261,7 +279,7 @@ func (h *Handler) getQuotaCapacityHistory(writer http.ResponseWriter, request *h
 			CostNanos:      last.CostNanos,
 		}
 		if measuredToMS > cycle.FromMS {
-			if recorded, scopeReason, err := h.repo.QueryCapacityUsage(ctx, authIndex, window, cycle.FromMS, measuredToMS); err == nil && scopeReason == "" && recorded.Requests >= usage.Requests {
+			if recorded, scopeReason, err := h.repo.QueryCapacityUsageWithOwnerCutoff(ctx, authIndex, window, cycle.FromMS, cycle.FromMS, measuredToMS, previous.OwnerCutoffMS); err == nil && scopeReason == "" && recorded.Requests >= usage.Requests {
 				usage = recorded
 			}
 		}
@@ -269,16 +287,41 @@ func (h *Handler) getQuotaCapacityHistory(writer http.ResponseWriter, request *h
 		response.Previous = &cycle
 	}
 
+	nowMS := h.now().UnixMilli()
 	observation := normalizedQuotaFromSnapshot(authIndex, snapshot)
 	attempts := h.lastQuotaAttempts(ctx, []string{authIndex})
-	quota.ApplyReadingHealth(observation, quotaAttemptOf(attempts[authIndex]), true, h.now().UnixMilli())
-	h.attachQuotaCapacity(ctx, observation, h.now().UnixMilli())
+	quota.ApplyReadingHealth(observation, quotaAttemptOf(attempts[authIndex]), true, nowMS)
+	h.attachQuotaCapacity(ctx, observation, nowMS)
 	result := observation.Windows[index]
 	if result.Capacity != nil {
 		response.Capacity = result.Capacity
 	}
 	if result.CapacityUnavailable != "" {
 		response.CapacityUnavailable = result.CapacityUnavailable
+	}
+
+	ownerMatches := true
+	_, rawFiles, _, _, isLive := h.trendsOAuthFiles(ctx)
+	if isLive {
+		for _, file := range rawFiles {
+			if strings.TrimSpace(file.AuthIndex) == authIndex {
+				ownerMatches = snapshotMatchesFile(file, snapshot)
+				break
+			}
+		}
+	}
+	if ownerMatches {
+		liveState := h.buildQuotaLiveCycleState(ctx, authIndex, window, plan, windowObservedAtMS, nowMS, windowCycles, ownerCutoffMS)
+		ledgerEntries, ledgerSummary := quota.BuildWindowCycleHistory(windowCycles, liveState, nowMS, snapshot.OwnerFingerprint)
+		if len(ledgerEntries) > 0 {
+			dtoEntries := make([]QuotaCycleLedgerEntryDTO, len(ledgerEntries))
+			for i, entry := range ledgerEntries {
+				dtoEntries[i] = toQuotaCycleLedgerEntryDTO(entry, true)
+			}
+			dtoSummary := toQuotaCycleHistorySummaryDTO(ledgerSummary)
+			response.Cycles = dtoEntries
+			response.Summary = &dtoSummary
+		}
 	}
 	writeJSON(writer, http.StatusOK, response)
 }

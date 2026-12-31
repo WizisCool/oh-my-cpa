@@ -12,7 +12,7 @@ import {
 import { DashboardProviders } from '../src/features/dashboard/components/DashboardProviders';
 import { RoutingPanel } from '../src/features/dashboard/components/routing/RoutingPanel';
 import { dashboardTailSwr } from '../src/features/dashboard/components/dashboardQueries';
-import { RouteActivityContext, RoutePollingContext } from '../src/shared/performance/routeContract';
+import { RouteActivityContext, RouteCommittedActiveContext, RoutePollingContext } from '../src/shared/performance/routeContract';
 import { useSwrQuery } from '../src/shared/performance/swrContract';
 import { livePollInterval } from '../src/shared/types/dashboard';
 import { setReducedMotionPreference } from '../src/shared/utils/motionPreference';
@@ -29,6 +29,7 @@ import { buildCredentialQuotaBoard, credentialQuotaRefreshTargets } from '../src
 import { resolveCredentialMark } from '../src/shared/types/brandMark';
 import { CredentialQuotaBody } from '../src/features/quota/CredentialQuotaBody';
 import { QuotaCapacityButton, QuotaCapacityScope } from '../src/features/quota/QuotaCapacityButton';
+import QuotaLedgerDrawer from '../src/features/quota/QuotaLedgerDrawer';
 import QuotaCapacityDialog from '../src/features/quota/QuotaCapacityDialog';
 import { CredentialList } from '../src/features/oauth/CredentialList';
 import { CredentialCards } from '../src/features/oauth/CredentialCards';
@@ -37,11 +38,11 @@ import type { CredentialActions } from '../src/features/oauth/credentialFacts';
 import { OAuthManagementPage } from '../src/features/oauth/OAuthManagementPage';
 import { BatchActionBar } from '../src/features/oauth/credentials/BatchActionBar';
 import { installOmcApi, json } from './support/omcApi';
-import { renderWithOmc, preferReducedMotionForTest } from './support/render';
+import { openSelect, renderWithOmc, preferReducedMotionForTest } from './support/render';
 import { buildCredentialSections } from '../src/features/oauth/credentialSections';
 import { buildOAuthWorkspaceProjection } from '../src/features/oauth/oauthWorkspaceLogic';
 import type { ManagementAuthFile } from '../src/shared/types/managementAuthFile';
-import type { CodexResetCreditsInfo, QuotaItem, QuotaWindow, QuotaWindowCapacity } from '../src/shared/types/quota';
+import type { CodexResetCreditsInfo, QuotaCycleLedgerEntry, QuotaItem, QuotaWindow, QuotaWindowCapacity } from '../src/shared/types/quota';
 
 const NOW_MS = Date.parse('2026-10-10T08:00:00Z');
 const HOUR_MS = 3_600_000;
@@ -2084,6 +2085,185 @@ describe('quota consumption and window capacity dialog', () => {
       await waitFor(() => expect(subscriptionReads()).toBe(3));
       await waitFor(() => expect(within(reopened).getByRole('region', { name: 'This cycle' }).textContent).toContain('$0.50'));
     } finally { view.unmount(); }
+  });
+
+  const usage = { from_ms: NOW_MS - HOUR_MS, to_ms: NOW_MS, requests: 30, priced_requests: 30, tokens: 6000, cost_nanos: 3e9 };
+  const windows = [
+    { ...quotaWindow('five_hour', 70, 4), usage, period_hours: 5 },
+    { ...quotaWindow('weekly', 70, 167), usage, period_hours: 168 },
+  ];
+  const intervals = [5, 10, 15].map((delta_percent, index) => ({
+    ...usage, from_percent: [0, 5, 15][index], to_percent: [5, 15, 30][index], delta_percent,
+    is_from_cycle_start: index === 0, is_coarse_jump: index === 2,
+    per_percent: { requests: 1, tokens: 200 + index, cost_nanos: 100_000_000 },
+  }));
+  const active: QuotaCycleLedgerEntry = {
+    from_ms: usage.from_ms, reset_at_ms: NOW_MS + 4 * HOUR_MS, period_hours: 5, is_current: true,
+    used_percent: 30, unused_percent: 70, first_observed_at_ms: usage.from_ms, last_observed_at_ms: NOW_MS,
+    sample_count: 4, usage, confidence: 'high', intervals,
+    full_value: { requests: 100, tokens: 20_000, cost_nanos: 10e9 }, per_percent: intervals[0].per_percent,
+  };
+  const previous: QuotaCycleLedgerEntry = {
+    ...active, from_ms: active.from_ms - 5 * HOUR_MS, reset_at_ms: active.from_ms, is_current: false,
+    intervals: intervals.slice(0, 2), wasted: { requests: 70, tokens: 14_000, cost_nanos: 7e9 },
+  };
+  const owner = { authIndex: 'seat', credentialName: 'Primary seat' };
+
+  it('closes the three-card capacity dialog before handing the selected window to the ledger', async () => {
+    const api = installOmcApi();
+    api.on('GET', '/management/quota/seat/capacity', (req) => ({ window_id: req.query.get('window'), current: null, previous: null, cycles: [active] }));
+    const handoff = vi.fn();
+    renderWithOmc(
+      <QuotaCapacityScope isBlocked={false} onOpenLedger={handoff}>
+        <QuotaCapacityButton owner={owner} window={windows[0]} windows={windows}>Read capacity</QuotaCapacityButton>
+      </QuotaCapacityScope>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Read capacity' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Weekly limit' }));
+    expect(within(dialog).getAllByRole('region')).toHaveLength(3);
+    expect(within(dialog).queryByText('Cycle history')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'View cycle ledger' }));
+    await waitFor(() => expect(handoff).toHaveBeenCalledWith('seat', 'weekly'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(handoff).toHaveBeenCalledTimes(1);
+  });
+
+  it('selects cycles and windows, reads variable-width bars by keyboard and omits sparse charts without hiding intervals', async () => {
+    const api = installOmcApi();
+    api.on('GET', '/management/quota/seat/capacity', (req) => ({
+      window_id: req.query.get('window'), current: null, previous: null,
+      cycles: req.query.get('window') === 'weekly' ? [{ ...active, sample_count: 1, intervals: [] }] : [previous, active],
+    }));
+    renderWithOmc(<QuotaLedgerDrawer open onClose={vi.fn()} owner={owner} provider="Codex" windows={windows} />);
+    const chart = await screen.findByTestId('quota-interval-chart');
+    expect(chart.querySelectorAll('svg rect')).toHaveLength(3);
+    const bars = chart.querySelectorAll('svg rect');
+    expect(parseFloat(bars[1].getAttribute('width')!)).toBeCloseTo(2 * parseFloat(bars[0].getAttribute('width')!));
+    fireEvent.click(within(chart).getByRole('radio', { name: 'Tokens per 1%' }));
+    fireEvent.keyDown(within(chart).getByRole('group', { name: 'Tokens per 1%' }), { key: 'End' });
+    expect(within(chart).getByText('202')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Percentage intervals (3)' }));
+    expect(within(screen.getByRole('table')).getByText('From cycle start')).toBeTruthy();
+    expect(within(screen.getByRole('table')).getByText('Large observation gap')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { pressed: false, name: /\$7.00/ }));
+    expect(screen.getByText('Completed')).toBeTruthy();
+    expect(screen.queryByTestId('quota-interval-chart')).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Percentage intervals (2)' }));
+    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(3);
+    fireEvent.click(screen.getByRole('radio', { name: 'Weekly limit' }));
+    expect(await screen.findByText('1 observation')).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('keeps the period across model families and distinguishes an unattributed gap from a reset', async () => {
+    const api = installOmcApi();
+    const modelWindows = windows.map((w) => ({ ...w, scope: 'model' as const, model: 'Sonnet',
+      label: `Sonnet ${w.kind === 'weekly' ? 'weekly' : '5-hour'} limit`, id: `sonnet-${w.id}` }));
+    const separated = [intervals[0],
+      { ...intervals[1], per_percent: undefined, is_unattributed: true, requests: 0, priced_requests: 0, tokens: 0, cost_nanos: 0 },
+      { ...intervals[1], per_percent: undefined, is_mid_cycle_reset: true, from_percent: 15, to_percent: 5, delta_percent: 0 },
+      intervals[1], intervals[2]];
+    api.on('GET', '/management/quota/seat/capacity', (req) => ({
+      window_id: req.query.get('window'), current: null, previous: null,
+      cycles: [{ ...active, intervals: req.query.get('window') === 'sonnet-weekly' ? separated : [] }],
+    }));
+    renderWithOmc(<QuotaLedgerDrawer open onClose={vi.fn()} owner={owner} provider="Codex"
+      initialWindowId="weekly" windows={[...windows, ...modelWindows]} />);
+    await openSelect(screen.getByRole('combobox', { name: 'Quota group' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Sonnet' }));
+    const chart = await screen.findByTestId('quota-interval-chart');
+    expect(chart.querySelectorAll('svg rect')).toHaveLength(3);
+    const plot = within(chart).getByRole('group', { name: 'Value per 1%' });
+    fireEvent.keyDown(plot, { key: 'Home' });
+    fireEvent.keyDown(plot, { key: 'ArrowRight' });
+    expect(within(chart).getByText('No matching requests')).toBeTruthy();
+    fireEvent.keyDown(plot, { key: 'ArrowRight' });
+    expect(within(chart).getByText('Reset within cycle')).toBeTruthy();
+  });
+
+  it('opens from the credential menu and returns from the overview ledger with the unsaved configuration intact', async () => {
+    const seat = file('seat.json', { auth_index: 'seat', display_name: 'Primary seat', note: 'Original note' });
+    const api = installOmcApi({ authFiles: [{ file: seat, fields: { note: 'Original note' } }] });
+    api.on('GET', '/management/quota', () => ({ quotas: [quota('seat', windows, { name: seat.name })] }));
+    api.on('GET', '/management/quota/seat/capacity', () => ({ window_id: 'five_hour', current: null, previous: null, cycles: [active] }));
+    const router = createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] });
+    renderWithOmc(<RouterProvider router={router} />);
+    const menu = async () => fireEvent.click(await screen.findByRole('button', { name: 'More actions: seat.json' }));
+    await menu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Cycle ledger' }));
+    const ledger = await screen.findByTestId('quota-ledger-drawer');
+    fireEvent.click(within(ledger).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await menu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Details' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Configuration' }));
+    const note = await screen.findByDisplayValue('Original note');
+    fireEvent.change(note, { target: { value: 'Keep this draft' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cycle ledger' }));
+    const fromDetails = await screen.findByTestId('quota-ledger-drawer');
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    fireEvent.click(within(fromDetails).getByRole('button', { name: 'Close' }));
+    fireEvent.click(await screen.findByRole('tab', { name: /Configuration/ }));
+    expect(await screen.findByDisplayValue('Keep this draft')).toBeTruthy();
+    expect(api.writes('/management/auth-files/fields')).toHaveLength(0);
+  });
+
+  it('holds pending ledger handoff across callback updates until close and ignores handoffs after route departure', async () => {
+    const api = installOmcApi();
+    api.on('GET', '/management/quota/seat/capacity', (req) => ({ window_id: req.query.get('window'), current: null, previous: null, cycles: [active] }));
+
+    // 1. Replacing onOpenLedger before close completion must not trigger the unmount fallback early.
+    const firstHandoff = vi.fn();
+    const nextHandoff = vi.fn();
+    let swapHandoff!: (fn: typeof firstHandoff) => void;
+    function DialogHarness() {
+      const [fn, setFn] = React.useState(() => firstHandoff);
+      swapHandoff = (next) => setFn(() => next);
+      return <QuotaCapacityDialog open onClose={vi.fn()} onOpenLedger={fn} owner={owner} window={windows[0]} windows={windows} />;
+    }
+    const dialogView = renderWithOmc(<DialogHarness />);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'View cycle ledger' }));
+    act(() => { swapHandoff(nextHandoff); });
+    expect(firstHandoff).not.toHaveBeenCalled();
+    expect(nextHandoff).not.toHaveBeenCalled();
+    dialogView.unmount();
+    expect(firstHandoff).not.toHaveBeenCalled();
+    expect(nextHandoff).toHaveBeenCalledWith('seat', 'five_hour');
+
+    // 2. Departing the OAuth route during a capacity->ledger handoff must not leave a stuck overlay on return.
+    const seat = file('seat.json', { auth_index: 'seat', display_name: 'Primary seat' });
+    const inspectableWindows: QuotaWindow[] = windows.map((w) => ({ ...w, capacity_unavailable: 'low_usage' as const }));
+    const routeApi = installOmcApi({ authFiles: [{ file: seat, fields: {} }] });
+    routeApi.on('GET', '/management/quota', () => ({ quotas: [quota('seat', inspectableWindows, { name: seat.name })] }));
+    routeApi.on('GET', '/management/quota/seat/capacity', () => ({ window_id: 'five_hour', current: null, previous: null, cycles: [active] }));
+    const router = createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] });
+    let setRouteActive!: (active: boolean) => void;
+    function RouteHarness() {
+      const [isActive, setIsActive] = React.useState(true);
+      setRouteActive = setIsActive;
+      return (
+        <RouteCommittedActiveContext.Provider value={isActive}>
+          <RouteActivityContext.Provider value={isActive}>
+            <RouterProvider router={router} />
+          </RouteActivityContext.Provider>
+        </RouteCommittedActiveContext.Provider>
+      );
+    }
+    renderWithOmc(<RouteHarness />);
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions: seat.json' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Details' }));
+    fireEvent.click(await screen.findByRole('button', { name: /5-hour limit/i }));
+    const capacityModal = await screen.findByRole('dialog', { name: /5-hour limit/i });
+    fireEvent.click(within(capacityModal).getByRole('button', { name: 'View cycle ledger' }));
+    act(() => { setRouteActive(false); });
+    act(() => { setRouteActive(true); });
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions: seat.json' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Details' }));
+    expect(await screen.findByRole('tab', { name: 'Overview' })).toBeTruthy();
   });
 });
 

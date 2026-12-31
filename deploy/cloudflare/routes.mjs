@@ -115,6 +115,7 @@ const FIXED_ROUTES = new Map([
   ['/api/v1/management/auth-files/request-scoped-errors', 'auth-files-request-scoped-errors'],
   ['/api/v1/management/oauth/providers', 'oauth-providers'],
   ['/api/v1/management/quota', 'quota'],
+  ['/api/v1/management/quota/ledger', 'quota-ledger'],
   ['/api/v1/management/quota/warmup/settings', 'warmup-settings'],
   ['/api/v1/management/logs/status', 'logs-status'],
   ['/api/v1/management/service-logs', 'service-logs'],

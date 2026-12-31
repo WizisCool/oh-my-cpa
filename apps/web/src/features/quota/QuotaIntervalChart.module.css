@@ -1,0 +1,37 @@
+.chart {
+  display: grid;
+  justify-items: start;
+  gap: 20px;
+  padding-block: 4px 22px;
+  font-size: var(--text-caption);
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+}
+.graph {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 10px;
+  inline-size: 100%;
+}
+.axis { display: grid; position: relative; justify-items: end; }
+.axis > bdi {
+  position: relative;
+  grid-area: 1 / 1;
+  align-self: end;
+  transform: translateY(50%);
+}
+.plot { position: relative; block-size: 132px; cursor: crosshair; }
+.bar { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
+.ends { display: flex; justify-content: space-between; margin-block-start: 4px; }
+.readout {
+  position: absolute;
+  inset-block-start: 0;
+  z-index: 1;
+  max-inline-size: min(300px, 100%);
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-float);
+  color: var(--fg);
+  pointer-events: none;
+}

@@ -118,6 +118,10 @@ oh-my-cpa database restore --file /backup/recovered.omcbackup --passphrase-file 
 
 - **永久聚合表（`usage_facts_15m` / `usage_facts_daily` / `usage_facts_local_daily`）**：支撑仪表盘与洞察，体积随模型与凭据组合数增长而非原始请求条数，永久保留且可随时按新时区重建。
 - **滚动请求明细与收件箱载荷**：分别受 `OMCPA_USAGE_RETENTION_DAYS`（默认 `90` 天，控制台 **控制台设置 → 数据 → 请求记录保留** 可实时调整）和 `OMCPA_USAGE_INBOX_RETENTION_DAYS`（默认 `7` 天）控制，仅在聚合检查点完成后才会安全清理，并配合 `incremental_vacuum` 逐步归还空闲页，在每轮维护结束后执行受限 `PRAGMA optimize`（`analysis_limit=1000`）以保持查询规划器统计信息（`sqlite_stat1`）最新。
+- **配额采样与周期价值账本（`quota_snapshots` / `quota_capacity_cycles`）**：
+  - 原始配额观测快照 `quota_snapshots` 在每次写入时同步裁剪，每个凭据（`auth_index`）仅保留最新 **50** 条读数。
+  - 配额周期账本 `quota_capacity_cycles` 在每次写入同一事务内同步按 `(auth_index, window_key)` 保留最新 **24** 个周期；每个周期自动合并无变化采样点并硬性限制最多 **256** 个校准点（`points_json`，另含可选的周期末平顶计数 `terminal_point_json`）。在 256 点满额写入时，单周期 `points_json` 约 `50 KiB`（24 个满额周期合计约 `1.2 MiB`，不含 SQLite 页开销），存储增量严格按周期数与点数有界。
+  - 所有每 1% 价值、满额估算、已用与浪费金额均由留存校准点直接复算，复用既有配额观测信号，不新增对上游的额外请求。
 - **不可变版本表**：价格版本（`model_price_versions` / `pricing_channel_versions`）与审计日志只增不改；每次 CPA 配置修改前均会在 `cpa_config_backups` 保留加密副本（默认留存 20 份）。
 - **人工压缩与 16 KiB 无损离线重建**：在控制台 **系统信息** 可在线执行 `PRAGMA wal_checkpoint(TRUNCATE);` 与 `VACUUM;` 回收空间、在检查点预留时间充足时顺带执行受限 `PRAGMA optimize` 并升级 `auto_vacuum=INCREMENTAL`；由于 SQLite 无法在 WAL 在线模式下更改既有库的 `page_size`，如需将旧版 4 KiB 数据库无损升级为 16 KiB 页与 `auto_vacuum=INCREMENTAL`，请先停止 OMC 并确保无其他进程访问该数据库，再以 OMC 服务用户身份运行内置离线重建命令（Docker Compose 默认以 `10001:10001` 运行，无需宿主机安装 `sqlite3`；命令会先记录审计日志，再通过 `VACUUM INTO` 生成副本、执行受限 `ANALYZE` 与完整性校验、保留原文件属主后原子替换原库）：
 

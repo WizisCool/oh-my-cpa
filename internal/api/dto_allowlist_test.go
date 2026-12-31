@@ -181,6 +181,7 @@ func TestBrowserDTOAllowlistAndSecretExclusion(t *testing.T) {
 		// must clear the same secret-leakage assertions.
 		"/api/v1/management/dashboard/models?preset=1h",
 		"/api/v1/management/insights/clients?preset=24h",
+		"/api/v1/management/quota/ledger",
 		"/api/v1/management/trends/quota",
 		"/api/v1/management/trends/usage?preset=24h",
 		"/api/v1/management/trends/telemetry?preset=24h",

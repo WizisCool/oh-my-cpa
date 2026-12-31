@@ -48,12 +48,37 @@ func (point CalibrationPoint) windowUsage(fromMS, toMS int64) WindowUsage {
 
 // CycleCalibration is the recorded consumption evidence of one window cycle.
 type CycleCalibration struct {
-	WindowKey      string
-	CycleResetAtMS int64
-	PeriodHours    float64
-	PlanType       string
-	PlanTier       string
-	Points         []CalibrationPoint
+	WindowKey        string
+	CycleResetAtMS   int64
+	PeriodHours      float64
+	PlanType         string
+	PlanTier         string
+	OwnerFingerprint string
+	OwnerCutoffMS    int64
+	LastObservedAtMS int64
+	TerminalPoint    *CalibrationPoint
+	Points           []CalibrationPoint
+}
+
+// SameCalibrationOwner reports whether cycle belongs to ownerFingerprint.
+// Empty fingerprints stay compatible with rows captured before owner tracking.
+func SameCalibrationOwner(cycle CycleCalibration, ownerFingerprint string) bool {
+	return ownerFingerprint == "" || cycle.OwnerFingerprint == "" || cycle.OwnerFingerprint == ownerFingerprint
+}
+
+// FilterCyclesByOwner returns cycles matching ownerFingerprint while preserving
+// newest-first ordering.
+func FilterCyclesByOwner(cycles []CycleCalibration, ownerFingerprint string) []CycleCalibration {
+	if ownerFingerprint == "" || len(cycles) == 0 {
+		return cycles
+	}
+	out := make([]CycleCalibration, 0, len(cycles))
+	for _, cycle := range cycles {
+		if SameCalibrationOwner(cycle, ownerFingerprint) {
+			out = append(out, cycle)
+		}
+	}
+	return out
 }
 
 // CycleStartMS is where the cycle's recorded usage starts.
@@ -76,6 +101,26 @@ func cycleBoundaryTolerance(window QuotaWindow) int64 {
 		return approximateCycleBoundaryToleranceMS
 	}
 	return cycleBoundaryToleranceMS
+}
+
+// CycleSegmentExhausted reports whether the latest segment in points (after any
+// mid-cycle reset exceeding capacityResetTolerancePercent) has already reached 100%.
+func CycleSegmentExhausted(points []CalibrationPoint) bool {
+	exhausted := false
+	for idx, pt := range points {
+		if idx > 0 && pt.UsedPercent < points[idx-1].UsedPercent-capacityResetTolerancePercent {
+			exhausted = false
+		}
+		if pt.UsedPercent >= 100 {
+			exhausted = true
+		}
+	}
+	return exhausted
+}
+
+// IsSameCycle reports whether a reading's reset boundary belongs to cycle.
+func IsSameCycle(cycle CycleCalibration, window QuotaWindow) bool {
+	return isSameCycle(cycle, window)
 }
 
 // isSameCycle compares a reading's boundary with a stored cycle's.

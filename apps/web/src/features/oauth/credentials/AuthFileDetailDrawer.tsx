@@ -107,6 +107,9 @@ interface AuthFileDetailDrawerProps {
   /** Its key in the list, which closing returns focus to. */
   record?: React.Key;
   open: boolean;
+  /** Hide the sheet without ending this editing session. */
+  isSuspended?: boolean;
+  afterOpenChange?: (open: boolean) => void;
   onClose: () => void;
   onSaved: (file?: ManagementAuthFile) => void;
   onDownload: (file: ManagementAuthFile) => void;
@@ -222,6 +225,8 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
   pager,
   record,
   open,
+  isSuspended,
+  afterOpenChange,
   onClose,
   onSaved,
   onDownload,
@@ -823,9 +828,10 @@ export const AuthFileDetailDrawer: React.FC<AuthFileDetailDrawerProps> = ({
         </span>
       )}
       width="wide"
-      open={open}
+      open={open && !isSuspended}
+      afterOpenChange={afterOpenChange}
       pager={guardedPager}
-      record={record}
+      record={isSuspended ? undefined : record}
       onClose={handleAttemptClose}
       // The configuration tab finishes with a save, so its footer is that save: it stays in reach
       // however far down the form an edit was made. The other tabs keep the credential's actions.

@@ -906,14 +906,25 @@ func TestQuotaCapacityCycleEvidence(t *testing.T) {
 		t.Fatalf("cumulative cost was not preserved across retention: %+v", got[2])
 	}
 
-	// Later cycles keep the evidence of the last three.
-	for index := range 3 {
+	// Later cycles keep the newest CapacityRetainedCycles (24) per window and
+	// prune older ones synchronously, while preserving owner & flat observation time.
+	for index := range CapacityRetainedCycles + 1 {
 		next := resetAtMS + int64(index+1)*5*hour
 		save(next-hour, 10, next)
 	}
 	cycles, err := repo.LoadCapacityCycles(ctx, "auth-1")
-	if err != nil || len(cycles[key]) != 3 || cycles[key][0].CycleResetAtMS != resetAtMS+15*hour || cycles[key][2].CycleResetAtMS != resetAtMS+5*hour {
-		t.Fatalf("cycle retention = %+v err %v", cycles, err)
+	if err != nil || len(cycles[key]) != CapacityRetainedCycles ||
+		cycles[key][0].CycleResetAtMS != resetAtMS+int64(CapacityRetainedCycles+1)*5*hour ||
+		cycles[key][CapacityRetainedCycles-1].CycleResetAtMS != resetAtMS+2*5*hour {
+		t.Fatalf("cycle retention = len %d (err %v), want %d newest cycles", len(cycles[key]), err, CapacityRetainedCycles)
+	}
+	// Flat observation >= 5 minutes later advances LastObservedAtMS without appending a duplicate point.
+	latestReset := cycles[key][0].CycleResetAtMS
+	flatObservedAt := latestReset - 30*60*1000
+	save(flatObservedAt, 10, latestReset)
+	cycles, err = repo.LoadCapacityCycles(ctx, "auth-1")
+	if err != nil || len(cycles[key][0].Points) != 1 || cycles[key][0].LastObservedAtMS != flatObservedAt {
+		t.Fatalf("flat observation update = points %d lastObserved %d (want 1, %d)", len(cycles[key][0].Points), cycles[key][0].LastObservedAtMS, flatObservedAt)
 	}
 }
 
@@ -1426,5 +1437,299 @@ func TestWriteWarmupTaskMonotonicVersionOnScheduleChange(t *testing.T) {
 	vA2, err := repo.ReadWarmupTask(ctx, "default", taskA.ID)
 	if err != nil || vA2 == nil || vA2.Version <= vB.Version {
 		t.Fatalf("retarget B->A must strictly advance version beyond B: vB=%d vA2=%+v err=%v", vB.Version, vA2, err)
+	}
+}
+
+func TestSaveQuotaSnapshotOwnerSwitchMidCycleExcludesPriorOwnerUsage(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := usageTestRepository(t)
+
+	const hour = int64(time.Hour / time.Millisecond)
+	start := time.Date(2026, 10, 22, 0, 0, 0, 0, time.UTC).UnixMilli()
+	reset := start + 5*hour
+	obsA := start + 1*hour
+	obsB := start + 3*hour
+	p5 := 5.0
+	usedA, usedB := 50.0, 10.0
+
+	// Owner A logs 100 requests before obsA.
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, model, timestamp_ms, created_at_ms, input_tokens, output_tokens, total_tokens, cost_nanos)
+		VALUES ('default', 'owner-a-ev', 'group', 'auth-swap', 'gpt-5', ?, ?, 8000, 2000, 10000, 500000)`,
+		start+30*int64(time.Minute/time.Millisecond), start+30*int64(time.Minute/time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+	winA, _ := json.Marshal([]quota.QuotaWindow{
+		{ID: "five_hour", Kind: "five_hour", Scope: "standard", PeriodHours: &p5, UsedPercent: &usedA, ResetAtMS: &reset, ResetAccuracy: "exact"},
+	})
+	if err := repo.SaveQuotaSnapshot(ctx, QuotaSnapshotRecord{
+		ID: "snap-owner-a", AuthIndex: "auth-swap", Provider: "codex", Status: "healthy",
+		OwnerFingerprint: "owner-a-fp", WindowsJSON: string(winA), ObservedAtMS: obsA, CreatedAtMS: obsA,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Owner B replaces Owner A on the same auth_index and cycle reset_at_ms, and sends 1 request after obsA.
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, model, timestamp_ms, created_at_ms, input_tokens, output_tokens, total_tokens, cost_nanos)
+		VALUES ('default', 'owner-b-ev', 'group', 'auth-swap', 'gpt-5', ?, ?, 800, 200, 1000, 50000)`,
+		start+2*hour, start+2*hour,
+	); err != nil {
+		t.Fatal(err)
+	}
+	winB, _ := json.Marshal([]quota.QuotaWindow{
+		{ID: "five_hour", Kind: "five_hour", Scope: "standard", PeriodHours: &p5, UsedPercent: &usedB, ResetAtMS: &reset, ResetAccuracy: "exact"},
+	})
+	if err := repo.SaveQuotaSnapshot(ctx, QuotaSnapshotRecord{
+		ID: "snap-owner-b", AuthIndex: "auth-swap", Provider: "codex", Status: "healthy",
+		OwnerFingerprint: "owner-b-fp", WindowsJSON: string(winB), ObservedAtMS: obsB, CreatedAtMS: obsB,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	cycles, err := repo.LoadCapacityCycles(ctx, "auth-swap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := cycles["codex|five_hour|standard|"]
+	if len(list) != 1 || list[0].OwnerFingerprint != "owner-b-fp" || len(list[0].Points) != 1 {
+		t.Fatalf("cycles after owner switch = %+v, want 1 cycle owned by owner-b-fp with 1 point", list)
+	}
+	if list[0].Points[0].Requests != 1 || list[0].Points[0].Tokens != 1000 {
+		t.Fatalf("owner B's first calibration point contaminated by owner A: got reqs=%d tokens=%d, want 1 and 1000", list[0].Points[0].Requests, list[0].Points[0].Tokens)
+	}
+
+	// Late-arriving usage from Owner A (finished before obsA, inserted after Owner B's
+	// watermark) must remain excluded during both read-time and write-time reconciliation.
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, model, timestamp_ms, created_at_ms, input_tokens, output_tokens, total_tokens, cost_nanos)
+		VALUES ('default', 'owner-a-late-ev', 'group', 'auth-swap', 'gpt-5', ?, ?, 8000, 2000, 10000, 500000)`,
+		start+40*int64(time.Minute/time.Millisecond), obsB+10*int64(time.Minute/time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+	winBRef := quota.QuotaWindow{ID: "five_hour", Kind: "five_hour", Scope: "standard", PeriodHours: &p5, UsedPercent: &usedB, ResetAtMS: &reset, ResetAccuracy: "exact"}
+	reconciled := repo.ReconcileLiveCycleForRead(ctx, "auth-swap", winBRef, nil, obsB, list)
+	if len(reconciled) != 1 || reconciled[0].Points[0].Requests != 1 || reconciled[0].Points[0].Tokens != 1000 {
+		t.Fatalf("read-time late reconciliation leaked owner A usage into owner B: %+v", reconciled)
+	}
+	obsB2 := obsB + 15*int64(time.Minute/time.Millisecond)
+	if err := repo.SaveQuotaSnapshot(ctx, QuotaSnapshotRecord{
+		ID: "snap-owner-b-2", AuthIndex: "auth-swap", Provider: "codex", Status: "healthy",
+		OwnerFingerprint: "owner-b-fp", WindowsJSON: string(winB), ObservedAtMS: obsB2, CreatedAtMS: obsB2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cyclesAfterLate, err := repo.LoadCapacityCycles(ctx, "auth-swap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listAfterLate := cyclesAfterLate["codex|five_hour|standard|"]
+	if len(listAfterLate) != 1 || listAfterLate[0].Points[0].Requests != 1 || listAfterLate[0].Points[0].Tokens != 1000 {
+		t.Fatalf("write-time late reconciliation leaked owner A usage into owner B: %+v", listAfterLate)
+	}
+
+	// After 51 additional owner-B snapshots prune every owner-A snapshot from
+	// quota_snapshots, owner B's persisted owner_cutoff_ms must still exclude a
+	// newly arriving late usage event from owner A.
+	for i := range 51 {
+		obs := obsB2 + int64(i+1)*1000
+		if err := repo.SaveQuotaSnapshot(ctx, QuotaSnapshotRecord{
+			ID: fmt.Sprintf("snap-owner-b-prune-%d", i), AuthIndex: "auth-swap", Provider: "codex", Status: "healthy",
+			OwnerFingerprint: "owner-b-fp", WindowsJSON: string(winB), ObservedAtMS: obs, CreatedAtMS: obs,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, model, timestamp_ms, created_at_ms, input_tokens, output_tokens, total_tokens, cost_nanos)
+		VALUES ('default', 'owner-a-post-prune-late', 'group', 'auth-swap', 'gpt-5', ?, ?, 8000, 2000, 10000, 500000)`,
+		start+45*int64(time.Minute/time.Millisecond), obsB2+100_000,
+	); err != nil {
+		t.Fatal(err)
+	}
+	cyclesPostPrune, err := repo.LoadCapacityCycles(ctx, "auth-swap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listPostPrune := cyclesPostPrune["codex|five_hour|standard|"]
+	if len(listPostPrune) != 1 || listPostPrune[0].OwnerCutoffMS != obsA {
+		t.Fatalf("persisted owner_cutoff_ms = %+v, want %d", listPostPrune, obsA)
+	}
+	reconciledPostPrune := repo.ReconcileLiveCycleForRead(ctx, "auth-swap", winBRef, nil, obsB2+51_000, listPostPrune)
+	if len(reconciledPostPrune) != 1 || reconciledPostPrune[0].Points[0].Requests != 1 || reconciledPostPrune[0].Points[0].Tokens != 1000 {
+		t.Fatalf("post-prune read reconciliation leaked owner A usage: %+v", reconciledPostPrune)
+	}
+	if cutoff := repo.OwnerCutoffMS(ctx, "auth-swap", "owner-b-fp", listPostPrune); cutoff != obsA {
+		t.Fatalf("OwnerCutoffMS after snapshot pruning = %d, want %d", cutoff, obsA)
+	}
+}
+
+func TestQuotaCapacityTerminalUsageAndLegacyOwnerProvenance(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := usageTestRepository(t)
+
+	const hour = int64(time.Hour / time.Millisecond)
+	start := time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC).UnixMilli()
+	reset := start + 5*hour
+	p5 := 5.0
+	used20 := 20.0
+	winJSON, _ := json.Marshal([]quota.QuotaWindow{
+		{ID: "five_hour", Kind: "five_hour", Scope: "standard", PeriodHours: &p5, UsedPercent: &used20, ResetAtMS: &reset, ResetAccuracy: "exact"},
+	})
+
+	// 1. Flat observation after additional traffic persists terminal counters without mutating the 20% anchor point.
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, model, timestamp_ms, created_at_ms, total_tokens, cost_nanos)
+		VALUES ('default', 'term-1', 'group', 'auth-term', 'gpt-5', ?, ?, 200000, 2000000000)`,
+		start+30*int64(time.Minute/time.Millisecond), start+30*int64(time.Minute/time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveQuotaSnapshot(ctx, QuotaSnapshotRecord{
+		ID: "term-snap-1", AuthIndex: "auth-term", Provider: "codex", Status: "healthy",
+		OwnerFingerprint: "owner-t", WindowsJSON: string(winJSON), ObservedAtMS: start + hour, CreatedAtMS: start + hour,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, model, timestamp_ms, created_at_ms, total_tokens, cost_nanos)
+		VALUES ('default', 'term-2', 'group', 'auth-term', 'gpt-5', ?, ?, 40000, 400000000)`,
+		start+2*hour, start+2*hour,
+	); err != nil {
+		t.Fatal(err)
+	}
+	flatObs := reset - 5*int64(time.Minute/time.Millisecond)
+	if err := repo.SaveQuotaSnapshot(ctx, QuotaSnapshotRecord{
+		ID: "term-snap-2", AuthIndex: "auth-term", Provider: "codex", Status: "healthy",
+		OwnerFingerprint: "owner-t", WindowsJSON: string(winJSON), ObservedAtMS: flatObs, CreatedAtMS: flatObs,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cycles, err := repo.LoadCapacityCycles(ctx, "auth-term")
+	if err != nil {
+		t.Fatal(err)
+	}
+	termList := cycles["codex|five_hour|standard|"]
+	if len(termList) != 1 || len(termList[0].Points) != 1 || termList[0].Points[0].CostNanos != 2_000_000_000 {
+		t.Fatalf("anchor point mutated unexpectedly: %+v", termList)
+	}
+	if termList[0].TerminalPoint == nil || termList[0].TerminalPoint.CostNanos != 2_400_000_000 || termList[0].TerminalPoint.Requests != 2 {
+		t.Fatalf("terminal point = %+v, want $2.40 / 2 req", termList[0].TerminalPoint)
+	}
+	archived := quota.BuildCycleLedger(termList[0], nil, reset+hour, nil)
+	if archived.Usage.CostNanos != 2_400_000_000 || archived.Wasted == nil || archived.Wasted.CostNanos == nil || *archived.Wasted.CostNanos != 7_600_000_000 {
+		t.Fatalf("archived ledger lost terminal usage: usage=%+v wasted=%+v", archived.Usage, archived.Wasted)
+	}
+
+	// 1b. Pruning tail usage_events shorter than the cycle must still extend
+	//     terminal counters and subsequent percentage checkpoints incrementally.
+	if _, err := repo.SQL().ExecContext(ctx, `DELETE FROM usage_events WHERE event_key = 'term-2'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, model, timestamp_ms, created_at_ms, total_tokens, cost_nanos)
+		VALUES ('default', 'term-3', 'group', 'auth-term', 'gpt-5', ?, ?, 20000, 200000000)`,
+		flatObs+60_000, flatObs+60_000,
+	); err != nil {
+		t.Fatal(err)
+	}
+	flatObs2 := flatObs + 2*60_000
+	if err := repo.SaveQuotaSnapshot(ctx, QuotaSnapshotRecord{
+		ID: "term-snap-3", AuthIndex: "auth-term", Provider: "codex", Status: "healthy",
+		OwnerFingerprint: "owner-t", WindowsJSON: string(winJSON), ObservedAtMS: flatObs2, CreatedAtMS: flatObs2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cyclesExt, err := repo.LoadCapacityCycles(ctx, "auth-term")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extList := cyclesExt["codex|five_hour|standard|"]
+	if len(extList) != 1 || extList[0].TerminalPoint == nil || extList[0].TerminalPoint.Requests != 3 || extList[0].TerminalPoint.CostNanos != 2_600_000_000 {
+		t.Fatalf("incremental terminal extension after pruning = %+v, want 3 req / $2.60", extList)
+	}
+	// Shared 1% reset threshold: 100% -> 98.5% clears exhaustion.
+	if quota.CycleSegmentExhausted([]quota.CalibrationPoint{{UsedPercent: 100}, {UsedPercent: 98.5}}) {
+		t.Fatalf("100%% -> 98.5%% drop (>1%%) must clear segment exhaustion")
+	}
+	// Owner cutoff inside the 15-minute latency lookback excludes a prior-owner
+	// request that started before the cutoff and completed after cycleStartMS.
+	lookbackStart := start + 5*hour
+	lookbackCutoff := lookbackStart - 5*int64(time.Minute/time.Millisecond)
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, model, timestamp_ms, latency_ms, created_at_ms, total_tokens, cost_nanos)
+		VALUES ('default', 'pre-cutoff-slow', 'group', 'auth-lookback', 'gpt-5', ?, ?, ?, 1000, 10000),
+		       ('default', 'post-cutoff-req', 'group', 'auth-lookback', 'gpt-5', ?, ?, ?, 500, 5000)`,
+		lookbackStart-10*int64(time.Minute/time.Millisecond), 11*int64(time.Minute/time.Millisecond), lookbackStart+60_000,
+		lookbackStart+2*int64(time.Minute/time.Millisecond), 1000, lookbackStart+2*int64(time.Minute/time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+	lbWin := quota.QuotaWindow{ID: "five_hour", Scope: "standard"}
+	lbUsage, lbReason, err := repo.QueryCapacityUsageWithOwnerCutoff(ctx, "auth-lookback", lbWin, lookbackStart, lookbackStart, lookbackStart+hour, lookbackCutoff)
+	if err != nil || lbReason != "" || lbUsage.Requests != 1 || lbUsage.Tokens != 500 {
+		t.Fatalf("lookback owner cutoff leaked prior-owner request: usage=%+v reason=%q err=%v", lbUsage, lbReason, err)
+	}
+
+	// 2. Legacy pre-migration cycle with empty owner_fingerprint resolves provenance from
+	//    retained snapshots (rejecting replacement owner B) while truly unknown rows stay empty.
+	legacyResetKnown := start - 5*hour
+	legacyResetUnknown := start - 10*hour
+	key := "codex|five_hour|standard|"
+	for _, row := range []struct {
+		resetAt int64
+		obsAt   int64
+	}{{legacyResetKnown, legacyResetKnown - hour}, {legacyResetUnknown, legacyResetUnknown - hour}} {
+		ptsJSON := fmt.Sprintf(`[{"at":%d,"used":40,"requests":4,"priced":4,"tokens":400000,"cost_nanos":4000000000}]`, row.obsAt)
+		if _, err := repo.SQL().ExecContext(ctx, `
+			INSERT INTO quota_capacity_cycles (auth_index, window_key, cycle_reset_at_ms, period_hours, plan_type, plan_tier, owner_fingerprint, last_observed_at_ms, points_json, updated_at_ms)
+			VALUES ('auth-prov', ?, ?, 5, 'pro', 'elite', '', 0, ?, ?)`,
+			key, row.resetAt, ptsJSON, row.obsAt,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	knownWinJSON, _ := json.Marshal([]quota.QuotaWindow{
+		{ID: "five_hour", Kind: "five_hour", Scope: "standard", PeriodHours: &p5, UsedPercent: new(float64(40)), ResetAtMS: &legacyResetKnown, ResetAccuracy: "exact"},
+	})
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO quota_snapshots (id, auth_index, provider, status, plan_type, plan_tier, plan_json, windows_json, owner_fingerprint, observed_at_ms, created_at_ms)
+		VALUES ('prov-snap-a', 'auth-prov', 'codex', 'healthy', 'pro', 'elite', '', ?, 'owner-a-fp', ?, ?)`,
+		string(knownWinJSON), legacyResetKnown-hour, legacyResetKnown-hour,
+	); err != nil {
+		t.Fatal(err)
+	}
+	provCycles, err := repo.LoadCapacityCycles(ctx, "auth-prov")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provList := provCycles[key]
+	if len(provList) != 2 || provList[0].OwnerFingerprint != "owner-a-fp" || provList[1].OwnerFingerprint != "" {
+		t.Fatalf("legacy provenance resolution = %+v, want [owner-a-fp, '']", provList)
+	}
+	if filtered := quota.FilterCyclesByOwner(provList, "owner-b-fp"); len(filtered) != 1 || filtered[0].CycleResetAtMS != legacyResetUnknown {
+		t.Fatalf("owner B must exclude owner A's resolved legacy cycle while keeping unknown legacy rows: %+v", filtered)
+	}
+	// Once owner B writes a new snapshot, owner A's legacy cycle fingerprint is
+	// persisted on the row so even deleting A's snapshot keeps owner A isolated.
+	if err := repo.SaveQuotaSnapshot(ctx, QuotaSnapshotRecord{
+		ID: "prov-snap-b", AuthIndex: "auth-prov", Provider: "codex", Status: "healthy",
+		OwnerFingerprint: "owner-b-fp", WindowsJSON: string(winJSON), ObservedAtMS: start + hour, CreatedAtMS: start + hour,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().ExecContext(ctx, `DELETE FROM quota_snapshots WHERE id = 'prov-snap-a'`); err != nil {
+		t.Fatal(err)
+	}
+	provCyclesAfter, err := repo.LoadCapacityCycles(ctx, "auth-prov")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filtered := quota.FilterCyclesByOwner(provCyclesAfter[key], "owner-b-fp"); len(filtered) != 2 || filtered[0].CycleResetAtMS != reset || filtered[1].CycleResetAtMS != legacyResetUnknown {
+		t.Fatalf("backfilled legacy owner A cycle leaked after snapshot removal: %+v", filtered)
 	}
 }

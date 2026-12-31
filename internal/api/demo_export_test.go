@@ -187,6 +187,7 @@ func demoExportCases() []demoExportCase {
 		{Name: "oauth-status", Path: "/api/v1/management/oauth/status?state=demo-idle"},
 		{Name: "warmup-settings", Path: "/api/v1/management/quota/warmup/settings"},
 		{Name: "quota", Path: "/api/v1/management/quota"},
+		{Name: "quota-ledger", Path: "/api/v1/management/quota/ledger"},
 		// One credential's quota detail, for the page the quota list links into.
 		{Name: "quota-codex", Path: "/api/v1/management/quota/auth-codex-01"},
 		{Name: "trends-quota", Path: "/api/v1/management/trends/quota"},

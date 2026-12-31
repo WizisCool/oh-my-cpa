@@ -67,13 +67,135 @@ export interface QuotaCapacityCycle {
   usage?: QuotaWindowUsage;
 }
 
-/** `GET /management/quota/{authIndex}/capacity?window=`: the cycle being read, the one before it, and estimated full-window capacity. */
+export type QuotaCycleConfidence = 'high' | 'medium' | 'low' | 'unavailable';
+
+export type QuotaCycleUncertaintyReason =
+  | 'low_sample'
+  | 'unattributed_jump'
+  | 'partial_pricing'
+  | 'unpriced'
+  | 'mid_cycle_reset'
+  | 'incomplete_observation'
+  | 'prior_cycle_basis'
+  | 'no_traffic'
+  | 'usage_unavailable';
+
+export interface QuotaCycleUnitValue {
+  requests: number;
+  tokens: number;
+  cost_nanos?: number;
+  is_partial_cost?: boolean;
+}
+
+export interface QuotaCycleValueTotals {
+  basis?: 'current_window' | 'previous_window' | string;
+  requests: number;
+  tokens: number;
+  cost_nanos?: number;
+  is_partial_cost?: boolean;
+}
+
+export interface QuotaCycleInterval {
+  from_ms: number;
+  to_ms: number;
+  from_percent: number;
+  to_percent: number;
+  delta_percent: number;
+  requests: number;
+  priced_requests: number;
+  tokens: number;
+  cost_nanos: number;
+  per_percent?: QuotaCycleUnitValue;
+  is_unattributed?: boolean;
+  is_coarse_jump?: boolean;
+  is_mid_cycle_reset?: boolean;
+  is_from_cycle_start?: boolean;
+}
+
+export interface QuotaCycleLedgerEntry {
+  from_ms: number;
+  reset_at_ms: number;
+  period_hours: number;
+  is_current: boolean;
+  plan_type?: string;
+  plan_tier?: string;
+  used_percent: number;
+  unused_percent: number;
+  first_observed_at_ms?: number;
+  last_observed_at_ms: number;
+  sample_count: number;
+  usage: QuotaWindowUsage;
+  per_percent?: QuotaCycleUnitValue;
+  full_value?: QuotaCycleValueTotals;
+  wasted?: QuotaCycleValueTotals;
+  confidence: QuotaCycleConfidence;
+  uncertainty_reasons?: QuotaCycleUncertaintyReason[];
+  attributed_percent?: number;
+  unattributed_percent?: number;
+  intervals?: QuotaCycleInterval[];
+}
+
+export interface QuotaCycleHistorySummary {
+  completed_cycles: number;
+  estimable_cycles: number;
+  avg_used_percent?: number;
+  avg_unused_percent?: number;
+  total_used_requests: number;
+  total_used_tokens: number;
+  total_used_cost_nanos?: number;
+  total_full_cost_nanos?: number;
+  total_wasted_cost_nanos?: number;
+  total_wasted_tokens?: number;
+  has_partial_cost?: boolean;
+}
+
+/** `GET /management/quota/{authIndex}/capacity?window=`: the cycle being read, the one before it, estimated full-window capacity, and the retained cycle ledger. */
 export interface QuotaCapacityHistory {
   window_id: string;
   current: QuotaCapacityCycle | null;
   previous: QuotaCapacityCycle | null;
   capacity?: QuotaWindowCapacity;
   capacity_unavailable?: QuotaCapacityUnavailableReason;
+  retained_cycle_limit?: number;
+  cycles?: QuotaCycleLedgerEntry[];
+  summary?: QuotaCycleHistorySummary;
+}
+
+export interface QuotaLedgerFleetSummary {
+  total_windows: number;
+  completed_wasted_cost_nanos?: number;
+  completed_used_cost_nanos?: number;
+  has_partial_cost?: boolean;
+}
+
+export interface QuotaLedgerFleetItem {
+  auth_index: string;
+  provider: string;
+  oauth_provider?: string;
+  display_name?: string;
+  account_label?: string;
+  plan_label?: string;
+  plan_type?: string;
+  plan_tier?: string;
+  disabled?: boolean;
+  window_id: string;
+  window_label?: string;
+  window_kind?: string;
+  window_scope: string;
+  window_model?: string;
+  window_model_families?: string[];
+  period_hours?: number;
+  current?: QuotaCycleLedgerEntry;
+  latest_completed?: QuotaCycleLedgerEntry;
+  history_summary: QuotaCycleHistorySummary;
+}
+
+/** `GET /management/quota/ledger`: fleet-wide subscription quota value & unused-quota comparison. */
+export interface QuotaLedgerFleetResponse {
+  as_of_ms: number;
+  retained_cycle_limit: number;
+  summary: QuotaLedgerFleetSummary;
+  items: QuotaLedgerFleetItem[];
 }
 
 export type QuotaSubscriptionCycleSource = 'live_subscription';

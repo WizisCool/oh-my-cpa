@@ -21,6 +21,7 @@ import {
   DisconnectOutlined,
   DownloadOutlined,
   EditOutlined,
+  HistoryOutlined,
   LinkOutlined,
   LoginOutlined,
   MoreOutlined,
@@ -34,6 +35,8 @@ import {
 } from '../../shared/components/icons';
 import { useT, type TFunc } from '../../shared/i18n';
 import { Switch } from '../../shared/components/common/Switch';
+import { useOpenQuotaLedger, type OpenQuotaLedger } from '../quota/QuotaCapacityButton';
+import { isEstimableQuotaWindow } from '../quota/quotaWindowSelection';
 import { RedeemResetCreditDialog } from '../quota/RedeemResetCreditDialog';
 import { isRangeCheckboxClick } from '../../shared/types/rowSelection';
 import type { CredentialActions, CredentialFacts } from './credentialFacts';
@@ -204,18 +207,22 @@ export function RefreshQuotaButton({ record, facts, actions }: { record: OAuthWo
 }
 
 type ActionKey =
-  | 'details' | 'refresh' | 'select' | 'edit' | 'models' | 'model-rules' | 'rename' | 'reauth' | 'clear-cooldown' | 'release-affinity' | 'redeem' | 'siwc' | 'download' | 'delete';
+  | 'details' | 'ledger' | 'refresh' | 'select' | 'edit' | 'models' | 'model-rules' | 'rename' | 'reauth' | 'clear-cooldown' | 'release-affinity' | 'redeem' | 'siwc' | 'download' | 'delete';
 
 /**
  * Every action one credential can take, in one order, behind a row's or card's ellipsis. What
  * cannot be done now is offered disabled rather than hidden, so the menu does not change shape
  * between credentials.
  */
-function actionList(record: OAuthWorkspaceRecord, facts: CredentialFacts, t: TFunc, hasRefresh: boolean) {
+function actionList(record: OAuthWorkspaceRecord, facts: CredentialFacts, t: TFunc, hasRefresh: boolean, hasLedger: boolean) {
   const { file } = record;
   const canFile = record.canSelectForFileBatch;
   return [
     { key: 'details' as const, icon: <ProfileOutlined />, label: t('common.details'), disabled: facts.isBusy },
+    {
+      key: 'ledger' as const, icon: <HistoryOutlined />, label: t('quota.ledger_title'), disabled: facts.isBusy,
+      hidden: !hasLedger || !record.hasUniqueAuthIndex || !record.quota?.windows?.some(isEstimableQuotaWindow),
+    },
     {
       key: 'refresh' as const, icon: <SyncOutlined />, label: t('quota.btn_refresh_quota'),
       disabled: facts.isBusy || facts.isRefreshing, hidden: !hasRefresh || !record.canRefreshQuota,
@@ -235,12 +242,13 @@ function actionList(record: OAuthWorkspaceRecord, facts: CredentialFacts, t: TFu
   ].filter((action) => !action.hidden);
 }
 
-function useRunAction(record: OAuthWorkspaceRecord, actions: CredentialActions, onRename: () => void, onRedeem: () => void) {
+function useRunAction(record: OAuthWorkspaceRecord, actions: CredentialActions, onRename: () => void, onRedeem: () => void, openLedger?: OpenQuotaLedger) {
   const t = useT();
   const modal = useConfirmModal();
   return (key: ActionKey) => {
     switch (key) {
       case 'details': actions.onOpen(record, 'overview'); break;
+      case 'ledger': if (record.authIndex) openLedger?.(record.authIndex); break;
       case 'refresh': actions.onRefreshQuota(record); break;
       case 'select': actions.onSelect([record], true); break;
       case 'edit': actions.onOpen(record, 'configuration'); break;
@@ -277,8 +285,9 @@ export function CredentialMenu({ record, facts, actions, onRename, hasRefresh = 
 }) {
   const t = useT();
   const [isRedeemOpen, setIsRedeemOpen] = React.useState(false);
-  const run = useRunAction(record, actions, onRename, () => setIsRedeemOpen(true));
-  const list = actionList(record, facts, t, hasRefresh);
+  const openLedger = useOpenQuotaLedger();
+  const run = useRunAction(record, actions, onRename, () => setIsRedeemOpen(true), openLedger);
+  const list = actionList(record, facts, t, hasRefresh, Boolean(openLedger));
   const splitIndex = list.findIndex((action) => action.key === 'download');
   const groups = splitIndex > 0 ? [list.slice(0, splitIndex), list.slice(splitIndex)] : [list];
   const [isOpen, setIsOpen] = React.useState(false);
