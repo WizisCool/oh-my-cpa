@@ -223,10 +223,12 @@ export default function QuotaCapacityDialog({ open, onClose, onOpenLedger, owner
     pendingWindow.current = null;
     onOpenLedger?.(owner.authIndex, windowId);
   }, [onOpenLedger, owner.authIndex]);
+  const flushPendingLedgerRef = React.useRef(flushPendingLedger);
+  flushPendingLedgerRef.current = flushPendingLedger;
 
   React.useEffect(() => () => {
-    flushPendingLedger();
-  }, [flushPendingLedger]);
+    flushPendingLedgerRef.current();
+  }, []);
 
   return (
     <AppModal

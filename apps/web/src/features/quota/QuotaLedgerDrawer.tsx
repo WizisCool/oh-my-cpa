@@ -31,7 +31,7 @@ import { quotaDetailWindowName } from './quotaWindowNaming';
 import { quotaWindowGroupKey, siblingCapacityWindows } from './quotaWindowSelection';
 import styles from './QuotaLedgerDrawer.module.css';
 
-interface LedgerProps extends Pick<AppDrawerProps, 'pager' | 'record' | 'afterOpenChange'> {
+export interface QuotaLedgerDrawerProps extends Pick<AppDrawerProps, 'pager' | 'record' | 'afterOpenChange'> {
   open: boolean;
   onClose: () => void;
   owner: QuotaCapacityOwner;
@@ -42,7 +42,7 @@ interface LedgerProps extends Pick<AppDrawerProps, 'pager' | 'record' | 'afterOp
   initialCycleResetAtMs?: number;
 }
 
-export default function QuotaLedgerDrawer(props: LedgerProps) {
+export default function QuotaLedgerDrawer(props: QuotaLedgerDrawerProps) {
   const { open, onClose, afterOpenChange, owner, provider, plan, pager, record } = props;
   return (
     <AppDrawer width="wide" widthKey="quota_ledger" open={open} onClose={onClose} afterOpenChange={afterOpenChange}
@@ -61,7 +61,7 @@ export default function QuotaLedgerDrawer(props: LedgerProps) {
   );
 }
 
-function LedgerBody({ owner, windows, initialWindowId, initialCycleResetAtMs }: LedgerProps) {
+function LedgerBody({ owner, windows, initialWindowId, initialCycleResetAtMs }: QuotaLedgerDrawerProps) {
   const t = useT();
   useTimeZone();
   const groups = ledgerFamilies(windows);

@@ -137,10 +137,6 @@ type cycleValueBasis struct {
 	fullValue  CycleValueTotals
 }
 
-func round1(v float64) float64 {
-	return math.Round(v*10) / 10
-}
-
 func round2(v float64) float64 {
 	return math.Round(v*100) / 100
 }
@@ -253,6 +249,9 @@ func BuildCycleLedger(
 	if len(points) > 0 && points[len(points)-1].ObservedAtMS > lastObservedAtMS {
 		lastObservedAtMS = points[len(points)-1].ObservedAtMS
 	}
+	if cycle.TerminalPoint != nil && cycle.TerminalPoint.ObservedAtMS <= resetAtMS && cycle.TerminalPoint.ObservedAtMS > lastObservedAtMS {
+		lastObservedAtMS = cycle.TerminalPoint.ObservedAtMS
+	}
 	if live != nil && live.ObservedAtMS > lastObservedAtMS {
 		lastObservedAtMS = min(live.ObservedAtMS, resetAtMS)
 	}
@@ -269,6 +268,9 @@ func BuildCycleLedger(
 		firstExhaustPoint  *CalibrationPoint
 		segStartPoint      CalibrationPoint
 		hasSegStart        bool
+		segLastPoint       CalibrationPoint
+		hasSegPoint        bool
+		completedSegUsage  WindowUsage
 		attrPercent        float64
 		unattrPercent      float64
 		attrReqs           int64
@@ -285,16 +287,35 @@ func BuildCycleLedger(
 		clampedUsed := clamp(pt.UsedPercent, 0, 100)
 		isReset := idx > 0 && clampedUsed < clamp(points[idx-1].UsedPercent, 0, 100)-capacityResetTolerancePercent
 		if isReset {
+			// Fold pre-reset segment usage into whole-cycle recorded totals while
+			// preserving any 100% exhaustion cutoff inside that segment.
+			var preResetEnd *CalibrationPoint
+			if firstExhaustPoint != nil {
+				preResetEnd = firstExhaustPoint
+			} else if hasSegPoint {
+				cp := segLastPoint
+				preResetEnd = &cp
+			}
+			if preResetEnd != nil {
+				segEndMS := min(max(fromMS, preResetEnd.ObservedAtMS), resetAtMS)
+				segUsage := preResetEnd.windowUsage(fromMS, segEndMS)
+				if hasSegStart {
+					segUsage = subtractWindowUsage(segUsage, segStartPoint.windowUsage(0, 0))
+				}
+				completedSegUsage = AddWindowUsage(completedSegUsage, segUsage)
+			}
 			hasMidCycleReset = true
 			exhaustedInSegment = false
 			firstExhaustPoint = nil
 			segStartPoint = pt
 			hasSegStart = true
+			segLastPoint = pt
+			hasSegPoint = true
 			intervals = append(intervals, CycleIntervalAttribution{
 				FromMS:          prev.ObservedAtMS,
 				ToMS:            pt.ObservedAtMS,
-				FromPercent:     round1(clamp(prev.UsedPercent, 0, 100)),
-				ToPercent:       round1(clampedUsed),
+				FromPercent:     round2(clamp(prev.UsedPercent, 0, 100)),
+				ToPercent:       round2(clampedUsed),
 				DeltaPercent:    0,
 				IsMidCycleReset: true,
 			})
@@ -302,6 +323,8 @@ func BuildCycleLedger(
 			prevIsObserved = true
 			continue
 		}
+		segLastPoint = pt
+		hasSegPoint = true
 		if exhaustedInSegment {
 			// Post-100% overflow traffic is excluded from subscription quota valuation.
 			continue
@@ -318,9 +341,9 @@ func BuildCycleLedger(
 			interval := CycleIntervalAttribution{
 				FromMS:           max(fromMS, prev.ObservedAtMS),
 				ToMS:             pt.ObservedAtMS,
-				FromPercent:      round1(clamp(prev.UsedPercent, 0, 100)),
-				ToPercent:        round1(clampedUsed),
-				DeltaPercent:     round1(deltaPct),
+				FromPercent:      round2(clamp(prev.UsedPercent, 0, 100)),
+				ToPercent:        round2(clampedUsed),
+				DeltaPercent:     round2(deltaPct),
 				Requests:         dReqs,
 				PricedRequests:   dPriced,
 				Tokens:           dTokens,
@@ -361,8 +384,8 @@ func BuildCycleLedger(
 	var endPoint CalibrationPoint
 	if firstExhaustPoint != nil {
 		endPoint = *firstExhaustPoint
-	} else if len(points) > 0 {
-		endPoint = points[len(points)-1]
+	} else if hasSegPoint {
+		endPoint = segLastPoint
 	}
 	usedPercent := clamp(endPoint.UsedPercent, 0, 100)
 	if live != nil && firstExhaustPoint == nil {
@@ -370,16 +393,30 @@ func BuildCycleLedger(
 	}
 	unusedPercent := clamp(100-usedPercent, 0, 100)
 
-	// Recorded usage for the active segment (or whole cycle when no reset happened).
-	var recorded WindowUsage
-	measuredToMS := min(max(fromMS, endPoint.ObservedAtMS), resetAtMS)
-	if hasSegStart {
-		recorded = subtractWindowUsage(endPoint.windowUsage(fromMS, measuredToMS), segStartPoint.windowUsage(0, 0))
-	} else {
-		recorded = endPoint.windowUsage(fromMS, measuredToMS)
+	// Retain terminal flat-observation counters on non-exhausted segments without
+	// shifting interval attribution or the 100% exhaustion cutoff.
+	usageEndPoint := endPoint
+	if firstExhaustPoint == nil && cycle.TerminalPoint != nil &&
+		cycle.TerminalPoint.ObservedAtMS <= resetAtMS &&
+		(!hasSegStart || cycle.TerminalPoint.ObservedAtMS >= segStartPoint.ObservedAtMS) &&
+		cycle.TerminalPoint.Requests > usageEndPoint.Requests {
+		usageEndPoint = *cycle.TerminalPoint
 	}
-	if live != nil && live.Usage != nil && !hasSegStart && firstExhaustPoint == nil && live.Usage.Requests > recorded.Requests {
-		recorded = *live.Usage
+
+	// Recorded usage accumulates across all segments (preserving each segment's
+	// 100% cutoff) while used/unused percentages remain relative to the final segment.
+	var recorded WindowUsage
+	measuredToMS := min(max(fromMS, usageEndPoint.ObservedAtMS), resetAtMS)
+	if hasSegStart {
+		finalSegUsage := subtractWindowUsage(usageEndPoint.windowUsage(fromMS, measuredToMS), segStartPoint.windowUsage(0, 0))
+		recorded = AddWindowUsage(completedSegUsage, finalSegUsage)
+		recorded.FromMS = fromMS
+		recorded.ToMS = measuredToMS
+	} else {
+		recorded = usageEndPoint.windowUsage(fromMS, measuredToMS)
+		if live != nil && live.Usage != nil && firstExhaustPoint == nil && live.Usage.Requests > recorded.Requests {
+			recorded = *live.Usage
+		}
 	}
 
 	// Compute weighted per-1% and 100% full-window valuation.
@@ -486,8 +523,8 @@ func BuildCycleLedger(
 		IsCurrent:           isCurrent,
 		PlanType:            planType,
 		PlanTier:            planTier,
-		UsedPercent:         round1(usedPercent),
-		UnusedPercent:       round1(unusedPercent),
+		UsedPercent:         round2(usedPercent),
+		UnusedPercent:       round2(unusedPercent),
 		FirstObservedAtMS:   firstObservedAtMS,
 		LastObservedAtMS:    lastObservedAtMS,
 		SampleCount:         len(points),
@@ -497,8 +534,8 @@ func BuildCycleLedger(
 		Wasted:              wasted,
 		Confidence:          confidence,
 		UncertaintyReasons:  reasons,
-		AttributedPercent:   round1(attrPercent),
-		UnattributedPercent: round1(unattrPercent),
+		AttributedPercent:   round2(attrPercent),
+		UnattributedPercent: round2(unattrPercent),
 		Intervals:           intervals,
 	}
 }
@@ -708,8 +745,8 @@ func SummarizeCycleHistory(entries []CycleLedgerEntry) CycleHistorySummary {
 		}
 	}
 	if summary.CompletedCycles > 0 {
-		avgUsed := round1(usedPctSum / float64(summary.CompletedCycles))
-		avgUnused := round1(unusedPctSum / float64(summary.CompletedCycles))
+		avgUsed := round2(usedPctSum / float64(summary.CompletedCycles))
+		avgUnused := round2(unusedPctSum / float64(summary.CompletedCycles))
 		summary.AvgUsedPercent = &avgUsed
 		summary.AvgUnusedPercent = &avgUnused
 	}

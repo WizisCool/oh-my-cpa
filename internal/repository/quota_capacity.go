@@ -87,13 +87,32 @@ func recordCapacityCycles(ctx context.Context, tx *sql.Tx, snapshot QuotaSnapsho
 		}
 		windowObservedAtMS := quota.WindowObservedAtMS(window, snapshot.ObservedAtMS)
 		key := quota.CapacityWindowKey(snapshot.Provider, window)
-		stored, err := queryCapacityCycles(ctx, tx, snapshot.AuthIndex, key, capacityRetainedCycles)
+		stored, resolvedLegacy, err := queryCapacityCyclesResolved(ctx, tx, snapshot.AuthIndex, key, capacityRetainedCycles, snapshot.ID)
 		if err != nil {
 			return err
 		}
-		ownerCutoffMS := maxForeignOwnerCutoffMS(foreignSnapshotCutoffMS, snapshot.OwnerFingerprint, stored)
+		// Persist resolved legacy cycle provenance before subsequent snapshot
+		// trimming can drop the earlier owner's snapshots.
+		for _, idx := range resolvedLegacy {
+			resolved := stored[idx]
+			if resolved.OwnerFingerprint == "" {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE quota_capacity_cycles
+				SET owner_fingerprint = ?
+				WHERE auth_index = ? AND window_key = ? AND cycle_reset_at_ms = ? AND owner_fingerprint = ''`,
+				resolved.OwnerFingerprint, snapshot.AuthIndex, resolved.WindowKey, resolved.CycleResetAtMS,
+			); err != nil {
+				return fmt.Errorf("backfill legacy capacity cycle owner: %w", err)
+			}
+		}
+		foreignCutoffMS := maxForeignOwnerCutoffMS(foreignSnapshotCutoffMS, snapshot.OwnerFingerprint, stored)
 		stored = quota.FilterCyclesByOwner(stored, snapshot.OwnerFingerprint)
 		cycle, isEvidence := quota.NextCalibrationCycle(stored, snapshot.Provider, window, plan, windowObservedAtMS)
+		prevOwnerCutoffMS := cycle.OwnerCutoffMS
+		ownerCutoffMS := max(foreignCutoffMS, cycle.OwnerCutoffMS)
+		cycle.OwnerCutoffMS = ownerCutoffMS
 		if !isEvidence {
 			if len(cycle.Points) == 0 {
 				continue
@@ -104,24 +123,39 @@ func recordCapacityCycles(ctx context.Context, tx *sql.Tx, snapshot QuotaSnapsho
 			}
 			last := &cycle.Points[len(cycle.Points)-1]
 			effectiveWatermark := max(watermark, last.UsageWatermarkID)
+			if cycle.TerminalPoint != nil {
+				effectiveWatermark = max(effectiveWatermark, cycle.TerminalPoint.UsageWatermarkID)
+			}
 			isLegacyUnwatermarked := cycleNeedsLegacyReconcile(cycle.Points)
 			needsFlatObserveBump := windowObservedAtMS > cycle.LastObservedAtMS &&
 				(cycle.LastObservedAtMS == 0 || windowObservedAtMS-cycle.LastObservedAtMS >= capacityFlatObserveUpdateGapMS)
-			if !isLegacyUnwatermarked && effectiveWatermark <= last.UsageWatermarkID && !needsFlatObserveBump {
+			cutoffChanged := ownerCutoffMS > prevOwnerCutoffMS
+			if !isLegacyUnwatermarked && effectiveWatermark <= last.UsageWatermarkID && !needsFlatObserveBump && !cutoffChanged {
 				continue
 			}
 			oldWatermark := last.UsageWatermarkID
-			changed := false
+			changed := cutoffChanged
 			if isLegacyUnwatermarked || effectiveWatermark > last.UsageWatermarkID {
 				var ok bool
-				changed, ok, err = reconcileCycleLateUsage(ctx, tx, snapshot.AuthIndex, window, &cycle, effectiveWatermark, ownerCutoffMS)
+				var reconciledChanged bool
+				reconciledChanged, ok, err = reconcileCycleLateUsage(ctx, tx, snapshot.AuthIndex, window, &cycle, effectiveWatermark, ownerCutoffMS)
 				if err != nil {
 					return err
 				}
-				if !ok {
-					if !needsFlatObserveBump {
-						continue
-					}
+				if reconciledChanged {
+					changed = true
+				}
+				if !ok && !needsFlatObserveBump && !cutoffChanged {
+					continue
+				}
+			}
+			if !cycleSegmentExhausted(cycle.Points) && windowObservedAtMS > last.ObservedAtMS {
+				termChanged, err := refreshCycleTerminalPoint(ctx, tx, snapshot.AuthIndex, window, &cycle, windowObservedAtMS, effectiveWatermark, ownerCutoffMS)
+				if err != nil {
+					return err
+				}
+				if termChanged {
+					changed = true
 				}
 			}
 			if !changed && !isLegacyUnwatermarked && effectiveWatermark-oldWatermark < capacityWatermarkCheckpointDelta && !needsFlatObserveBump {
@@ -136,6 +170,9 @@ func recordCapacityCycles(ctx context.Context, tx *sql.Tx, snapshot QuotaSnapsho
 			if len(cycle.Points) > 0 {
 				effectiveWatermark = max(watermark, cycle.Points[len(cycle.Points)-1].UsageWatermarkID)
 			}
+			if cycle.TerminalPoint != nil {
+				effectiveWatermark = max(effectiveWatermark, cycle.TerminalPoint.UsageWatermarkID)
+			}
 			point, isMeasured, err := capacityPoint(ctx, tx, snapshot.AuthIndex, window, &cycle, windowObservedAtMS, effectiveWatermark, ownerCutoffMS)
 			if err != nil {
 				return err
@@ -144,6 +181,7 @@ func recordCapacityCycles(ctx context.Context, tx *sql.Tx, snapshot QuotaSnapsho
 				continue
 			}
 			cycle.Points = quota.AppendCalibrationPoint(cycle.Points, point)
+			cycle.TerminalPoint = nil
 		}
 		if windowObservedAtMS > cycle.LastObservedAtMS {
 			cycle.LastObservedAtMS = windowObservedAtMS
@@ -155,18 +193,42 @@ func recordCapacityCycles(ctx context.Context, tx *sql.Tx, snapshot QuotaSnapsho
 		if err != nil {
 			return fmt.Errorf("encode capacity points: %w", err)
 		}
+		terminalJSON := ""
+		if cycle.TerminalPoint != nil {
+			rawTerminal, err := json.Marshal(cycle.TerminalPoint)
+			if err != nil {
+				return fmt.Errorf("encode capacity terminal point: %w", err)
+			}
+			terminalJSON = string(rawTerminal)
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO quota_capacity_cycles (
 				auth_index, window_key, cycle_reset_at_ms, period_hours, plan_type, plan_tier,
-				owner_fingerprint, last_observed_at_ms, points_json, updated_at_ms
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				owner_fingerprint, owner_cutoff_ms, last_observed_at_ms, terminal_point_json, points_json, updated_at_ms
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(auth_index, window_key, cycle_reset_at_ms) DO UPDATE SET
-				points_json = excluded.points_json, updated_at_ms = excluded.updated_at_ms,
-				plan_type = excluded.plan_type, plan_tier = excluded.plan_tier, period_hours = excluded.period_hours,
-				owner_fingerprint = CASE WHEN excluded.owner_fingerprint != '' THEN excluded.owner_fingerprint ELSE quota_capacity_cycles.owner_fingerprint END,
-				last_observed_at_ms = MAX(quota_capacity_cycles.last_observed_at_ms, excluded.last_observed_at_ms)`,
+				points_json = excluded.points_json,
+				terminal_point_json = excluded.terminal_point_json,
+				updated_at_ms = excluded.updated_at_ms,
+				plan_type = excluded.plan_type,
+				plan_tier = excluded.plan_tier,
+				period_hours = excluded.period_hours,
+				owner_fingerprint = CASE
+					WHEN excluded.owner_fingerprint != '' THEN excluded.owner_fingerprint
+					ELSE quota_capacity_cycles.owner_fingerprint
+				END,
+				owner_cutoff_ms = CASE
+					WHEN excluded.owner_fingerprint != '' AND quota_capacity_cycles.owner_fingerprint != '' AND excluded.owner_fingerprint != quota_capacity_cycles.owner_fingerprint
+						THEN MAX(excluded.owner_cutoff_ms, quota_capacity_cycles.last_observed_at_ms)
+					ELSE MAX(quota_capacity_cycles.owner_cutoff_ms, excluded.owner_cutoff_ms)
+				END,
+				last_observed_at_ms = CASE
+					WHEN excluded.owner_fingerprint != '' AND quota_capacity_cycles.owner_fingerprint != '' AND excluded.owner_fingerprint != quota_capacity_cycles.owner_fingerprint
+						THEN excluded.last_observed_at_ms
+					ELSE MAX(quota_capacity_cycles.last_observed_at_ms, excluded.last_observed_at_ms)
+				END`,
 			snapshot.AuthIndex, key, cycle.CycleResetAtMS, cycle.PeriodHours, cycle.PlanType, cycle.PlanTier,
-			cycle.OwnerFingerprint, cycle.LastObservedAtMS, string(pointsJSON), time.Now().UnixMilli(),
+			cycle.OwnerFingerprint, cycle.OwnerCutoffMS, cycle.LastObservedAtMS, terminalJSON, string(pointsJSON), time.Now().UnixMilli(),
 		); err != nil {
 			return fmt.Errorf("save capacity cycle: %w", err)
 		}
@@ -220,12 +282,105 @@ func (r *Repository) ReconcileLiveCycleForRead(
 	}
 	cloned := slices.Clone(cycles)
 	cloned[live].Points = slices.Clone(cycles[live].Points)
+	if cycles[live].TerminalPoint != nil {
+		tp := *cycles[live].TerminalPoint
+		cloned[live].TerminalPoint = &tp
+	}
 	trimmedAuth := strings.TrimSpace(authIndex)
-	ownerCutoffMS := queryForeignOwnerCutoffMS(ctx, r.SQL(), trimmedAuth, cloned[live].OwnerFingerprint, cycles)
+	ownerCutoffMS := max(cloned[live].OwnerCutoffMS, queryForeignOwnerCutoffMS(ctx, r.SQL(), trimmedAuth, cloned[live].OwnerFingerprint, cycles))
 	if _, ok, err := reconcileCycleLateUsage(ctx, r.SQL(), trimmedAuth, window, &cloned[live], effectiveWatermark, ownerCutoffMS); err != nil || !ok {
 		return cycles
 	}
 	return cloned
+}
+
+// OwnerCutoffMS returns the latest observation boundary belonging to a prior
+// credential owner at authIndex, combining retained foreign snapshots, foreign
+// cycles, and persisted cycle cutoffs that survive snapshot pruning.
+func (r *Repository) OwnerCutoffMS(ctx context.Context, authIndex, ownerFingerprint string, cycles []quota.CycleCalibration) int64 {
+	if r == nil || r.SQL() == nil {
+		return 0
+	}
+	trimmedAuth := strings.TrimSpace(authIndex)
+	cutoff := queryForeignOwnerCutoffMS(ctx, r.ReadSQL(), trimmedAuth, ownerFingerprint, cycles)
+	for _, cycle := range cycles {
+		if quota.SameCalibrationOwner(cycle, ownerFingerprint) && cycle.OwnerCutoffMS > cutoff {
+			cutoff = cycle.OwnerCutoffMS
+		}
+	}
+	return cutoff
+}
+
+func cycleSegmentExhausted(points []quota.CalibrationPoint) bool {
+	exhausted := false
+	for idx, pt := range points {
+		if idx > 0 && pt.UsedPercent < points[idx-1].UsedPercent-2.0 {
+			exhausted = false
+		}
+		if pt.UsedPercent >= 100 {
+			exhausted = true
+		}
+	}
+	return exhausted
+}
+
+func refreshCycleTerminalPoint(
+	ctx context.Context,
+	q capacityQuerier,
+	authIndex string,
+	window quota.QuotaWindow,
+	cycle *quota.CycleCalibration,
+	observedAtMS, watermark, ownerCutoffMS int64,
+) (bool, error) {
+	if len(cycle.Points) == 0 {
+		return false, nil
+	}
+	last := cycle.Points[len(cycle.Points)-1]
+	if observedAtMS <= last.ObservedAtMS {
+		return false, nil
+	}
+	startLowerBoundMS := max(0, cycle.CycleStartMS()-capacityLatencyLookbackMS)
+	if ownerCutoffMS > cycle.CycleStartMS() {
+		startLowerBoundMS = ownerCutoffMS
+	}
+	since, _, scopeReason, err := queryCapacityUsageBounded(ctx, q, authIndex, window, startLowerBoundMS, last.ObservedAtMS, observedAtMS, watermark)
+	if err != nil || scopeReason != "" {
+		return false, err
+	}
+	term := quota.CalibrationPoint{
+		ObservedAtMS:      observedAtMS,
+		UsedPercent:       last.UsedPercent,
+		Requests:          last.Requests + since.Requests,
+		PricedRequests:    last.PricedRequests + since.PricedRequests,
+		Tokens:            last.Tokens + since.Tokens,
+		PromptTokens:      last.PromptTokens + since.PromptTokens,
+		CachedTokens:      last.CachedTokens + since.CachedTokens,
+		CostNanos:         last.CostNanos + since.CostNanos,
+		UnmatchedRequests: last.UnmatchedRequests + since.UnmatchedRequests,
+		UsageWatermarkID:  watermark,
+	}
+	if cycle.TerminalPoint != nil && cycle.TerminalPoint.ObservedAtMS >= last.ObservedAtMS && cycle.TerminalPoint.Requests > term.Requests {
+		term.Requests = cycle.TerminalPoint.Requests
+		term.PricedRequests = max(term.PricedRequests, cycle.TerminalPoint.PricedRequests)
+		term.Tokens = max(term.Tokens, cycle.TerminalPoint.Tokens)
+		term.PromptTokens = max(term.PromptTokens, cycle.TerminalPoint.PromptTokens)
+		term.CachedTokens = max(term.CachedTokens, cycle.TerminalPoint.CachedTokens)
+		term.CostNanos = max(term.CostNanos, cycle.TerminalPoint.CostNanos)
+		term.UnmatchedRequests = max(term.UnmatchedRequests, cycle.TerminalPoint.UnmatchedRequests)
+	}
+	if term.Requests <= last.Requests && term.UnmatchedRequests <= last.UnmatchedRequests {
+		return false, nil
+	}
+	prev := cycle.TerminalPoint
+	changed := prev == nil ||
+		term.Requests != prev.Requests ||
+		term.PricedRequests != prev.PricedRequests ||
+		term.Tokens != prev.Tokens ||
+		term.CostNanos != prev.CostNanos ||
+		term.UnmatchedRequests != prev.UnmatchedRequests ||
+		term.ObservedAtMS != prev.ObservedAtMS
+	cycle.TerminalPoint = &term
+	return changed, nil
 }
 
 func queryForeignOwnerCutoffMS(ctx context.Context, q capacityQuerier, authIndex, ownerFingerprint string, cycles []quota.CycleCalibration) int64 {
@@ -317,13 +472,51 @@ func reconcileCycleLateUsage(ctx context.Context, q capacityQuerier, authIndex s
 				changed = true
 			}
 		}
+		if cycle.TerminalPoint != nil {
+			tp := cycle.TerminalPoint
+			fresh, _, scopeReason, err := queryCapacityUsageBounded(ctx, q, authIndex, window, startLowerBoundMS, effectiveStartMS, tp.ObservedAtMS, watermark)
+			if err != nil || scopeReason != "" {
+				return false, false, err
+			}
+			if fresh.Requests > tp.Requests {
+				tp.Requests = fresh.Requests
+				tp.PricedRequests = fresh.PricedRequests
+				tp.Tokens = fresh.Tokens
+				tp.PromptTokens = fresh.PromptTokens
+				tp.CachedTokens = fresh.CachedTokens
+				tp.CostNanos = fresh.CostNanos
+				changed = true
+			}
+			if fresh.UnmatchedRequests > tp.UnmatchedRequests {
+				tp.UnmatchedRequests = fresh.UnmatchedRequests
+				changed = true
+			}
+			if last.Requests > tp.Requests {
+				tp.Requests = last.Requests
+				tp.PricedRequests = max(tp.PricedRequests, last.PricedRequests)
+				tp.Tokens = max(tp.Tokens, last.Tokens)
+				tp.PromptTokens = max(tp.PromptTokens, last.PromptTokens)
+				tp.CachedTokens = max(tp.CachedTokens, last.CachedTokens)
+				tp.CostNanos = max(tp.CostNanos, last.CostNanos)
+				changed = true
+			}
+			if last.UnmatchedRequests > tp.UnmatchedRequests {
+				tp.UnmatchedRequests = last.UnmatchedRequests
+				changed = true
+			}
+			tp.UsageWatermarkID = watermark
+		}
 		last.UsageWatermarkID = watermark
 		return changed, true, nil
 	}
 	if watermark <= last.UsageWatermarkID {
 		return false, true, nil
 	}
-	entries, scopeReason, err := queryLateCapacityEntriesBounded(ctx, q, authIndex, window, startLowerBoundMS, effectiveStartMS, last.ObservedAtMS, last.UsageWatermarkID, watermark)
+	beforeMS := last.ObservedAtMS
+	if cycle.TerminalPoint != nil && cycle.TerminalPoint.ObservedAtMS > beforeMS {
+		beforeMS = cycle.TerminalPoint.ObservedAtMS
+	}
+	entries, scopeReason, err := queryLateCapacityEntriesBounded(ctx, q, authIndex, window, startLowerBoundMS, effectiveStartMS, beforeMS, last.UsageWatermarkID, watermark)
 	if err != nil || scopeReason != "" {
 		return false, false, err
 	}
@@ -341,8 +534,22 @@ func reconcileCycleLateUsage(ctx context.Context, q capacityQuerier, authIndex s
 				changed = true
 			}
 		}
+		if cycle.TerminalPoint != nil && entry.finishMS < cycle.TerminalPoint.ObservedAtMS {
+			tp := cycle.TerminalPoint
+			tp.Requests += entry.usage.Requests
+			tp.PricedRequests += entry.usage.PricedRequests
+			tp.Tokens += entry.usage.Tokens
+			tp.PromptTokens += entry.usage.PromptTokens
+			tp.CachedTokens += entry.usage.CachedTokens
+			tp.CostNanos += entry.usage.CostNanos
+			tp.UnmatchedRequests += entry.usage.UnmatchedRequests
+			changed = true
+		}
 	}
 	last.UsageWatermarkID = watermark
+	if cycle.TerminalPoint != nil {
+		cycle.TerminalPoint.UsageWatermarkID = watermark
+	}
 	return changed, true, nil
 }
 
@@ -957,11 +1164,14 @@ func capacityPoint(ctx context.Context, q capacityQuerier, authIndex string, win
 		return quota.CalibrationPoint{}, false, err
 	}
 	last := cycle.Points[len(cycle.Points)-1]
+	if ownerCutoffMS > cycle.CycleStartMS() {
+		startLowerBoundMS = ownerCutoffMS
+	}
 	since, _, scopeReason, err := queryCapacityUsageBounded(ctx, q, authIndex, window, startLowerBoundMS, last.ObservedAtMS, observedAtMS, watermark)
 	if err != nil || scopeReason != "" {
 		return quota.CalibrationPoint{}, false, err
 	}
-	return quota.CalibrationPoint{
+	point := quota.CalibrationPoint{
 		ObservedAtMS:      observedAtMS,
 		UsedPercent:       used,
 		Requests:          last.Requests + since.Requests,
@@ -972,7 +1182,17 @@ func capacityPoint(ctx context.Context, q capacityQuerier, authIndex string, win
 		CostNanos:         last.CostNanos + since.CostNanos,
 		UnmatchedRequests: last.UnmatchedRequests + since.UnmatchedRequests,
 		UsageWatermarkID:  watermark,
-	}, true, nil
+	}
+	if cycle.TerminalPoint != nil && cycle.TerminalPoint.Requests > point.Requests {
+		point.Requests = cycle.TerminalPoint.Requests
+		point.PricedRequests = max(point.PricedRequests, cycle.TerminalPoint.PricedRequests)
+		point.Tokens = max(point.Tokens, cycle.TerminalPoint.Tokens)
+		point.PromptTokens = max(point.PromptTokens, cycle.TerminalPoint.PromptTokens)
+		point.CachedTokens = max(point.CachedTokens, cycle.TerminalPoint.CachedTokens)
+		point.CostNanos = max(point.CostNanos, cycle.TerminalPoint.CostNanos)
+		point.UnmatchedRequests = max(point.UnmatchedRequests, cycle.TerminalPoint.UnmatchedRequests)
+	}
+	return point, true, nil
 }
 
 // LoadCapacityCycles returns a credential's retained cycle evidence by window
@@ -1024,22 +1244,27 @@ func (r *Repository) LoadCapacityCyclesBatch(ctx context.Context, authIndexes []
 			return nil, fmt.Errorf("marshal batch capacity auth indexes: %w", err)
 		}
 		rows, err := r.ReadSQL().QueryContext(ctx, `
-			SELECT auth_index, window_key, cycle_reset_at_ms, period_hours, plan_type, plan_tier, owner_fingerprint, last_observed_at_ms, points_json
+			SELECT auth_index, window_key, cycle_reset_at_ms, period_hours, plan_type, plan_tier, owner_fingerprint, owner_cutoff_ms, last_observed_at_ms, terminal_point_json, points_json
 			FROM quota_capacity_cycles
 			WHERE auth_index IN (SELECT value FROM json_each(?))
 			ORDER BY auth_index, window_key, cycle_reset_at_ms DESC`, string(chunkJSON))
 		if err != nil {
 			return nil, fmt.Errorf("query batch capacity cycles: %w", err)
 		}
+		legacyAuths := make(map[string]struct{})
 		for rows.Next() {
-			var authIndex, pointsJSON string
+			var authIndex, terminalJSON, pointsJSON string
 			var cycle quota.CycleCalibration
-			if err := rows.Scan(&authIndex, &cycle.WindowKey, &cycle.CycleResetAtMS, &cycle.PeriodHours, &cycle.PlanType, &cycle.PlanTier, &cycle.OwnerFingerprint, &cycle.LastObservedAtMS, &pointsJSON); err != nil {
+			if err := rows.Scan(&authIndex, &cycle.WindowKey, &cycle.CycleResetAtMS, &cycle.PeriodHours, &cycle.PlanType, &cycle.PlanTier, &cycle.OwnerFingerprint, &cycle.OwnerCutoffMS, &cycle.LastObservedAtMS, &terminalJSON, &pointsJSON); err != nil {
 				_ = rows.Close()
 				return nil, fmt.Errorf("scan batch capacity cycle: %w", err)
 			}
 			if err := json.Unmarshal([]byte(pointsJSON), &cycle.Points); err != nil {
 				cycle.Points = nil
+			}
+			cycle.TerminalPoint = decodeTerminalPoint(terminalJSON)
+			if cycle.OwnerFingerprint == "" {
+				legacyAuths[authIndex] = struct{}{}
 			}
 			byKey := result[authIndex]
 			if byKey == nil {
@@ -1053,35 +1278,159 @@ func (r *Repository) LoadCapacityCyclesBatch(ctx context.Context, authIndexes []
 			return nil, fmt.Errorf("iterate batch capacity cycles: %w", err)
 		}
 		_ = rows.Close()
+		for authIndex := range legacyAuths {
+			byKey := result[authIndex]
+			for windowKey, list := range byKey {
+				_, _ = resolveLegacyCycleOwners(ctx, r.ReadSQL(), authIndex, list, "")
+				byKey[windowKey] = list
+			}
+		}
 	}
 	return result, nil
 }
 
+func decodeTerminalPoint(raw string) *quota.CalibrationPoint {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var pt quota.CalibrationPoint
+	if err := json.Unmarshal([]byte(raw), &pt); err != nil {
+		return nil
+	}
+	return &pt
+}
+
 func queryCapacityCycles(ctx context.Context, q capacityQuerier, authIndex, key string, limit int) ([]quota.CycleCalibration, error) {
+	cycles, _, err := queryCapacityCyclesResolved(ctx, q, authIndex, key, limit, "")
+	return cycles, err
+}
+
+func queryCapacityCyclesResolved(ctx context.Context, q capacityQuerier, authIndex, key string, limit int, excludeSnapshotID string) ([]quota.CycleCalibration, []int, error) {
 	rows, err := q.QueryContext(ctx, `
-		SELECT window_key, cycle_reset_at_ms, period_hours, plan_type, plan_tier, owner_fingerprint, last_observed_at_ms, points_json
+		SELECT window_key, cycle_reset_at_ms, period_hours, plan_type, plan_tier, owner_fingerprint, owner_cutoff_ms, last_observed_at_ms, terminal_point_json, points_json
 		FROM quota_capacity_cycles
 		WHERE auth_index = ? AND (? = '' OR window_key = ?)
 		ORDER BY window_key, cycle_reset_at_ms DESC LIMIT ?`,
 		authIndex, key, key, limit,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("query capacity cycles: %w", err)
+		return nil, nil, fmt.Errorf("query capacity cycles: %w", err)
 	}
 	defer rows.Close()
 	var cycles []quota.CycleCalibration
 	for rows.Next() {
 		var cycle quota.CycleCalibration
-		var pointsJSON string
-		if err := rows.Scan(&cycle.WindowKey, &cycle.CycleResetAtMS, &cycle.PeriodHours, &cycle.PlanType, &cycle.PlanTier, &cycle.OwnerFingerprint, &cycle.LastObservedAtMS, &pointsJSON); err != nil {
-			return nil, fmt.Errorf("scan capacity cycle: %w", err)
+		var terminalJSON, pointsJSON string
+		if err := rows.Scan(&cycle.WindowKey, &cycle.CycleResetAtMS, &cycle.PeriodHours, &cycle.PlanType, &cycle.PlanTier, &cycle.OwnerFingerprint, &cycle.OwnerCutoffMS, &cycle.LastObservedAtMS, &terminalJSON, &pointsJSON); err != nil {
+			return nil, nil, fmt.Errorf("scan capacity cycle: %w", err)
 		}
 		if err := json.Unmarshal([]byte(pointsJSON), &cycle.Points); err != nil {
 			cycle.Points = nil
 		}
+		cycle.TerminalPoint = decodeTerminalPoint(terminalJSON)
 		cycles = append(cycles, cycle)
 	}
-	return cycles, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	resolved, err := resolveLegacyCycleOwners(ctx, q, authIndex, cycles, excludeSnapshotID)
+	return cycles, resolved, err
+}
+
+type ownerSnapshotCandidate struct {
+	provider         string
+	ownerFingerprint string
+	observedAtMS     int64
+	windows          []quota.QuotaWindow
+}
+
+// resolveLegacyCycleOwners infers owner provenance for pre-migration cycles
+// whose owner_fingerprint is empty whenever retained owner-tagged snapshots
+// establish which owner produced the cycle, while leaving genuinely unknown
+// legacy cycles empty for backward compatibility.
+func resolveLegacyCycleOwners(ctx context.Context, q capacityQuerier, authIndex string, cycles []quota.CycleCalibration, excludeSnapshotID string) ([]int, error) {
+	if authIndex == "" || len(cycles) == 0 {
+		return nil, nil
+	}
+	hasLegacy := false
+	for i := range cycles {
+		if cycles[i].OwnerFingerprint == "" {
+			hasLegacy = true
+			break
+		}
+	}
+	if !hasLegacy {
+		return nil, nil
+	}
+	rows, err := q.QueryContext(ctx, `
+		SELECT provider, owner_fingerprint, windows_json, observed_at_ms
+		FROM quota_snapshots
+		WHERE auth_index = ? AND owner_fingerprint != '' AND (? = '' OR id != ?)
+		ORDER BY observed_at_ms DESC`,
+		authIndex, excludeSnapshotID, excludeSnapshotID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("query legacy cycle snapshot provenance: %w", err)
+	}
+	defer rows.Close()
+	var candidates []ownerSnapshotCandidate
+	for rows.Next() {
+		var c ownerSnapshotCandidate
+		var windowsJSON string
+		if err := rows.Scan(&c.provider, &c.ownerFingerprint, &windowsJSON, &c.observedAtMS); err != nil {
+			return nil, fmt.Errorf("scan legacy cycle snapshot provenance: %w", err)
+		}
+		if json.Unmarshal([]byte(windowsJSON), &c.windows) != nil || len(c.windows) == 0 {
+			continue
+		}
+		candidates = append(candidates, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+
+	var resolved []int
+	for i := range cycles {
+		if cycles[i].OwnerFingerprint != "" {
+			continue
+		}
+		cycle := cycles[i]
+		pointTimes := make(map[int64]struct{}, len(cycle.Points))
+		for _, pt := range cycle.Points {
+			pointTimes[pt.ObservedAtMS] = struct{}{}
+		}
+		pointOwners := make(map[string]struct{})
+		cycleOwners := make(map[string]struct{})
+		for _, snap := range candidates {
+			for _, win := range snap.windows {
+				if quota.CapacityWindowKey(snap.provider, win) != cycle.WindowKey || !quota.IsSameCycle(cycle, win) {
+					continue
+				}
+				cycleOwners[snap.ownerFingerprint] = struct{}{}
+				obsMS := quota.WindowObservedAtMS(win, snap.observedAtMS)
+				if _, ok := pointTimes[obsMS]; ok {
+					pointOwners[snap.ownerFingerprint] = struct{}{}
+				}
+			}
+		}
+		if len(pointOwners) == 1 {
+			for owner := range pointOwners {
+				cycles[i].OwnerFingerprint = owner
+				resolved = append(resolved, i)
+			}
+			continue
+		}
+		if len(pointOwners) == 0 && len(cycleOwners) == 1 {
+			for owner := range cycleOwners {
+				cycles[i].OwnerFingerprint = owner
+				resolved = append(resolved, i)
+			}
+		}
+	}
+	return resolved, nil
 }
 
 // QueryCapacityUsage sums the requests that consumed a credential's window in
@@ -1097,10 +1446,31 @@ func (r *Repository) QueryCapacityUsage(ctx context.Context, authIndex string, w
 // so internal checkpoint-tail queries include long-running requests that started
 // more than 15 minutes before the checkpoint.
 func (r *Repository) QueryCapacityUsageSinceCycleStart(ctx context.Context, authIndex string, window quota.QuotaWindow, cycleStartMS, fromMS, toMS int64) (quota.WindowUsage, string, error) {
+	return r.QueryCapacityUsageWithOwnerCutoff(ctx, authIndex, window, cycleStartMS, fromMS, toMS, 0)
+}
+
+// QueryCapacityUsageWithOwnerCutoff sums requests completing in [fromMS, toMS)
+// while preventing requests from before ownerCutoffMS (a prior credential owner
+// at the same auth_index) from leaking into whole-window or checkpoint-tail queries.
+func (r *Repository) QueryCapacityUsageWithOwnerCutoff(ctx context.Context, authIndex string, window quota.QuotaWindow, cycleStartMS, fromMS, toMS, ownerCutoffMS int64) (quota.WindowUsage, string, error) {
 	if r == nil || r.SQL() == nil {
 		return quota.WindowUsage{}, "", errors.New("repository is not initialized")
 	}
-	usage, _, reason, err := queryCapacityUsageSince(ctx, r.SQL(), strings.TrimSpace(authIndex), window, max(0, min(cycleStartMS, fromMS)-capacityLatencyLookbackMS), fromMS, toMS)
+	effectiveFromMS := fromMS
+	startLowerBoundMS := max(0, min(cycleStartMS, fromMS)-capacityLatencyLookbackMS)
+	if ownerCutoffMS > cycleStartMS {
+		if ownerCutoffMS > effectiveFromMS {
+			effectiveFromMS = ownerCutoffMS
+		}
+		if ownerCutoffMS > startLowerBoundMS {
+			startLowerBoundMS = ownerCutoffMS
+		}
+	}
+	if effectiveFromMS >= toMS {
+		return quota.WindowUsage{FromMS: fromMS, ToMS: toMS}, "", nil
+	}
+	usage, _, reason, err := queryCapacityUsageSince(ctx, r.SQL(), strings.TrimSpace(authIndex), window, startLowerBoundMS, effectiveFromMS, toMS)
+	usage.FromMS = fromMS
 	return usage, reason, err
 }
 

@@ -14,7 +14,7 @@ import { credentialBrandIdentity } from '@/shared/types/credentialIdentity';
 import { useDisplayCurrency } from '@/shared/types/CurrencyDisplayContext';
 import { providerDisplayName } from '@/shared/types/providerMetadata';
 import type { QuotaLedgerFleetItem, QuotaLedgerFleetResponse } from '@/shared/types/quota';
-import QuotaLedgerDrawer from '../../quota/QuotaLedgerDrawer';
+import { LazyQuotaLedgerDrawer } from '../../quota/LazyQuotaLedgerDrawer';
 import { quotaPlanLabel } from '../../quota/quotaFormat';
 import { cycleValues, familyName, filterFleetItems, fleetPeriods, fleetWindow, ledgerPercent, partitionFleet } from '../../quota/quotaLedger';
 import { knownStandardAllowanceFamily } from '../../quota/quotaWindowNaming';
@@ -126,8 +126,9 @@ function WindowRanking({ items, all, limit, isRouteActive }: {
         </div>
       )}
       {target && (
-        <QuotaLedgerDrawer open={!isClosing && isRouteActive} onClose={() => setClosing(true)}
+        <LazyQuotaLedgerDrawer open={!isClosing && isRouteActive} onClose={() => setClosing(true)}
           afterOpenChange={(open) => { if (!open) { setTarget(undefined); setClosing(false); } }}
+          onLoadError={() => { setTarget(undefined); setClosing(false); }}
           owner={{ authIndex: target.auth_index, credentialName: displayName(target), mark: mark(target, 20) }}
           provider={providerDisplayName(brand(target).provider, pluginTitles)} plan={quotaPlanLabel({ plan_label: target.plan_label ?? '' }, t)}
           windows={all.filter((item) => item.auth_index === target.auth_index).map(fleetWindow)}

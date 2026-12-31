@@ -54,7 +54,9 @@ type CycleCalibration struct {
 	PlanType         string
 	PlanTier         string
 	OwnerFingerprint string
+	OwnerCutoffMS    int64
 	LastObservedAtMS int64
+	TerminalPoint    *CalibrationPoint
 	Points           []CalibrationPoint
 }
 
@@ -99,6 +101,11 @@ func cycleBoundaryTolerance(window QuotaWindow) int64 {
 		return approximateCycleBoundaryToleranceMS
 	}
 	return cycleBoundaryToleranceMS
+}
+
+// IsSameCycle reports whether a reading's reset boundary belongs to cycle.
+func IsSameCycle(cycle CycleCalibration, window QuotaWindow) bool {
+	return isSameCycle(cycle, window)
 }
 
 // isSameCycle compares a reading's boundary with a stored cycle's.

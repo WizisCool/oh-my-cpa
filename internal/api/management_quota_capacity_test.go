@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
@@ -958,5 +959,162 @@ func TestQuotaCapacityHistoryLedgerAndFleetComparison(t *testing.T) {
 	}
 	if len(mismatchResp.Cycles) != 0 {
 		t.Fatalf("owner mismatch must omit foreign cycles, got %+v", mismatchResp.Cycles)
+	}
+}
+
+func TestQuotaLedgerOwnerSwitchLiveIsolationAndUnpricedComparableOrdering(t *testing.T) {
+	t.Parallel()
+	const (
+		managementKey = "management-secret"
+		hour          = int64(3600 * 1000)
+		usd           = int64(1_000_000_000)
+	)
+	now := time.Date(2026, time.December, 16, 13, 0, 0, 0, time.UTC)
+	nowMS := now.UnixMilli()
+
+	cpaServer := newFakeCPA(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "Bearer "+managementKey {
+			writer.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/v8/management/credentials":
+			_, _ = writer.Write([]byte(`{"files":[
+				{"id":"f-swap","name":"codex-swap.json","auth_index":"codex-swap","type":"codex","provider":"codex","account_type":"oauth","email":"owner-b@example.test","priority":0,"status":"ready"}
+			]}`))
+		case "/v8/management/config/oauth/model-alias":
+			_, _ = writer.Write([]byte(`{}`))
+		default:
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(cpaServer.Close)
+
+	handler := testHandler(t, "")
+	handler.nowFn = func() time.Time { return now }
+	cipher, err := crypto.New("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ciphertext, nonce, err := cipher.Encrypt([]byte(managementKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := handler.repo.UpsertInstance(ctx, domain.CPAInstance{
+		ID: "default", Name: "Default", BaseURL: cpaServer.URL, UsageAddr: "127.0.0.1:8317",
+		ManagementKeyCiphertext: ciphertext, ManagementKeyNonce: nonce, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	reset := nowMS + 2*hour
+	start := reset - 5*hour
+	obsA := start + hour
+	obsB := start + 2*hour
+	period := 5.0
+
+	// Account A logs $50 before obsA and writes a snapshot tagged with owner A.
+	if _, err := handler.repo.SQL().ExecContext(ctx,
+		`INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, timestamp_ms, created_at_ms, total_tokens, cost_nanos)
+		 VALUES ('default', 'swap-a-1', 'group', 'codex-swap', ?, ?, 5000000, ?)`,
+		start+30*60*1000, start+30*60*1000, 50*usd,
+	); err != nil {
+		t.Fatal(err)
+	}
+	ownerAFP := headerCredentialIdentity(management.AuthFile{ID: "f-swap", Name: "codex-swap.json", AuthIndex: "codex-swap", Type: "codex", Provider: "codex", AccountType: "oauth", Email: "owner-a@example.test"})
+	ownerBFP := headerCredentialIdentity(management.AuthFile{ID: "f-swap", Name: "codex-swap.json", AuthIndex: "codex-swap", Type: "codex", Provider: "codex", AccountType: "oauth", Email: "owner-b@example.test"})
+	winA, _ := json.Marshal([]quota.QuotaWindow{{
+		ID: "five_hour", Kind: "five_hour", Scope: "standard",
+		UsedPercent: new(float64(50)), RemainingPercent: new(float64(50)), ResetAtMS: &reset, PeriodHours: &period, ResetAccuracy: "exact",
+	}})
+	if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		ID: "swap-snap-a", AuthIndex: "codex-swap", Provider: "codex", Status: "healthy",
+		OwnerFingerprint: ownerAFP,
+		WindowsJSON:      string(winA), ObservedAtMS: obsA, CreatedAtMS: obsA,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Account B replaces Account A on the same auth_index and same window reset,
+	// logging $1 before obsB and $0.50 between obsB and flat obsB2 (exercising
+	// both whole-window and checkpoint-tail live queries).
+	if _, err := handler.repo.SQL().ExecContext(ctx,
+		`INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, timestamp_ms, created_at_ms, total_tokens, cost_nanos)
+		 VALUES ('default', 'swap-b-1', 'group', 'codex-swap', ?, ?, 100000, ?)`,
+		obsA+30*60*1000, obsA+30*60*1000, 1*usd,
+	); err != nil {
+		t.Fatal(err)
+	}
+	winB, _ := json.Marshal([]quota.QuotaWindow{{
+		ID: "five_hour", Kind: "five_hour", Scope: "standard",
+		UsedPercent: new(float64(10)), RemainingPercent: new(float64(90)), ResetAtMS: &reset, PeriodHours: &period, ResetAccuracy: "exact",
+	}})
+	if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		ID: "swap-snap-b", AuthIndex: "codex-swap", Provider: "codex", Status: "healthy",
+		OwnerFingerprint: ownerBFP,
+		WindowsJSON:      string(winB), ObservedAtMS: obsB, CreatedAtMS: obsB,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handler.repo.SQL().ExecContext(ctx,
+		`INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, timestamp_ms, created_at_ms, total_tokens, cost_nanos)
+		 VALUES ('default', 'swap-b-2', 'group', 'codex-swap', ?, ?, 50000, ?)`,
+		obsB+15*60*1000, obsB+15*60*1000, 5*usd/10,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		ID: "swap-snap-b-2", AuthIndex: "codex-swap", Provider: "codex", Status: "healthy",
+		OwnerFingerprint: ownerBFP,
+		WindowsJSON:      string(winB), ObservedAtMS: nowMS, CreatedAtMS: nowMS,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. /capacity live ledger must count only Account B's $1.50 (excluding Account A's $50).
+	capReq := httptest.NewRequest(http.MethodGet, "/api/v1/management/quota/codex-swap/capacity?window=five_hour", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("authIndex", "codex-swap")
+	capReq = capReq.WithContext(context.WithValue(capReq.Context(), chi.RouteCtxKey, rctx))
+	capRec := httptest.NewRecorder()
+	handler.getQuotaCapacityHistory(capRec, capReq)
+	if capRec.Code != http.StatusOK {
+		t.Fatalf("capacity status = %d, body = %s", capRec.Code, capRec.Body.String())
+	}
+	var capResp QuotaCapacityHistoryResponseDTO
+	if err := json.Unmarshal(capRec.Body.Bytes(), &capResp); err != nil {
+		t.Fatalf("decode capacity: %v", err)
+	}
+	if len(capResp.Cycles) != 1 || capResp.Cycles[0].Usage.CostNanos != 15*usd/10 || capResp.Cycles[0].Usage.Requests != 2 {
+		t.Fatalf("capacity live cycle leaked prior owner usage: %+v", capResp.Cycles)
+	}
+
+	// 2. /quota/ledger fleet endpoint must likewise exclude Account A's $50.
+	ledgerReq := httptest.NewRequest(http.MethodGet, "/api/v1/management/quota/ledger", nil)
+	ledgerRec := httptest.NewRecorder()
+	handler.getQuotaLedger(ledgerRec, ledgerReq)
+	if ledgerRec.Code != http.StatusOK {
+		t.Fatalf("ledger status = %d, body = %s", ledgerRec.Code, ledgerRec.Body.String())
+	}
+	var ledgerResp QuotaLedgerFleetResponseDTO
+	if err := json.Unmarshal(ledgerRec.Body.Bytes(), &ledgerResp); err != nil {
+		t.Fatalf("decode ledger: %v", err)
+	}
+	if len(ledgerResp.Items) != 1 || ledgerResp.Items[0].Current == nil || ledgerResp.Items[0].Current.Usage.CostNanos != 15*usd/10 {
+		t.Fatalf("fleet ledger live cycle leaked prior owner usage: %+v", ledgerResp.Items)
+	}
+
+	// 3. Comparable completed ordering must exclude unpriced cycles even when a priced prior basis exists.
+	wastedCost := 10 * usd
+	unpricedPriorBasis := &QuotaCycleLedgerEntryDTO{
+		IsCurrent:          false,
+		Usage:              QuotaWindowUsageDTO{Requests: 1, PricedRequests: 0},
+		Wasted:             &QuotaCycleValueTotalsDTO{Basis: quota.CapacityBasisPreviousWindow, CostNanos: &wastedCost},
+		UncertaintyReasons: []string{quota.CycleUncertaintyPriorCycleBasis, quota.CycleUncertaintyUnpriced},
+	}
+	if _, ok := isComparableCompletedUnusedCost(unpricedPriorBasis); ok {
+		t.Fatalf("unpriced completed cycle with inherited prior basis must not be treated as comparable")
 	}
 }

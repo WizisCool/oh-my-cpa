@@ -189,7 +189,7 @@ export default {
   "quota.ledger_no_value": "Data tidak cukup untuk menganggar nilai",
   "quota.fleet_title": "Nilai kuota tidak digunakan",
   "quota.fleet_orientation": "Kitaran terakhir yang selesai bagi setiap tetingkap",
-  "quota.fleet_hint": "Setiap tetingkap kuota ditetapkan semula secara berasingan daripada julat tarikh Cerapan. Nilai dianggarkan mengikut harga API.",
+  "quota.fleet_hint": "Setiap tetingkap kuota ditetapkan semula secara berasingan daripada julat tarikh Wawasan. Nilai dianggarkan mengikut harga API.",
   "quota.fleet_share": "Bahagian tidak digunakan",
   "quota.fleet_other": "Tetingkap lain ({n})",
   "quota.fleet_error": "Gagal memuatkan nilai kuota",

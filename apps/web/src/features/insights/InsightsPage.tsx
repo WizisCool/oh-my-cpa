@@ -244,6 +244,7 @@ export const InsightsPage: React.FC = () => {
     subscribed: isPollingActive,
     staleTime: 60_000,
     refetchOnWindowFocus: isPollingActive,
+    refetchInterval: isPollingActive ? 60_000 : false,
   });
   const { configuredProviders, archivedCredentialsByIndex } = useProviderBranding();
   // A provider's own name is the identity of the connection that answered, and the credential that

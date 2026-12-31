@@ -126,6 +126,13 @@ func TestBuildCycleLedgerBoundariesResetsAndOverflowFreeze(t *testing.T) {
 		if got.UsedPercent != 25 || got.UnusedPercent != 75 {
 			t.Fatalf("post-reset used/unused = %.1f/%.1f, want 25/75", got.UsedPercent, got.UnusedPercent)
 		}
+		if got.Usage.CostNanos != 75*usd/10 || got.Usage.Requests != 30 || got.Usage.Tokens != 750_000 {
+			t.Fatalf("whole-cycle usage across reset = %+v, want $7.50 / 30 req / 750k tokens", got.Usage)
+		}
+		sum := SummarizeCycleHistory([]CycleLedgerEntry{got})
+		if sum.TotalUsedCostNanos == nil || *sum.TotalUsedCostNanos != 75*usd/10 {
+			t.Fatalf("summary total used cost across reset = %+v, want $7.50", sum)
+		}
 		if got.FullValue == nil || got.FullValue.CostNanos == nil || *got.FullValue.CostNanos != 10*usd {
 			t.Fatalf("full_value = %+v, want $10 (consistent $0.10/1%% across both segments)", got.FullValue)
 		}
@@ -136,6 +143,23 @@ func TestBuildCycleLedgerBoundariesResetsAndOverflowFreeze(t *testing.T) {
 			if iv.DeltaPercent < 0 || iv.Requests < 0 || iv.CostNanos < 0 {
 				t.Fatalf("negative interval delta after mid-cycle reset: %+v", iv)
 			}
+		}
+
+		// Pre-reset 100% exhaustion still excludes pre-reset overflow traffic while keeping both segments' quota usage.
+		cOverflowReset := CycleCalibration{
+			CycleResetAtMS:   10 * hourMS,
+			PeriodHours:      5,
+			LastObservedAtMS: 10*hourMS - 60_000,
+			Points: []CalibrationPoint{
+				point(6, 100, 40, 1_000_000, 10*usd),
+				point(6.5, 100, 50, 1_200_000, 12*usd), // pre-reset overflow excluded
+				point(7, 0, 50, 1_200_000, 12*usd),     // mid-cycle reset
+				point(9, 25, 60, 1_450_000, 145*usd/10),
+			},
+		}
+		gotOR := BuildCycleLedger(cOverflowReset, nil, 11*hourMS, nil)
+		if gotOR.UsedPercent != 25 || gotOR.Usage.CostNanos != 125*usd/10 || gotOR.Usage.Requests != 50 {
+			t.Fatalf("overflow+reset usage = used:%.2f%% cost:%d reqs:%d, want 25%% / $12.50 / 50", gotOR.UsedPercent, gotOR.Usage.CostNanos, gotOR.Usage.Requests)
 		}
 	})
 
@@ -328,6 +352,66 @@ func TestBuildCycleLedgerEvidenceMetadataAndSummaryPricing(t *testing.T) {
 		summary := SummarizeCycleHistory([]CycleLedgerEntry{priced, unpriced})
 		if !summary.HasPartialCost {
 			t.Fatalf("expected HasPartialCost=true when combining a priced cycle with a fully unpriced cycle: %+v", summary)
+		}
+	})
+
+	t.Run("preserves_hundredth_percent_interval_precision", func(t *testing.T) {
+		c := CycleCalibration{
+			CycleResetAtMS:   10 * hourMS,
+			PeriodHours:      5,
+			LastObservedAtMS: 10*hourMS - 60_000,
+			Points: []CalibrationPoint{
+				point(7, 0.01, 1, 1_000, usd/100),
+			},
+		}
+		got := BuildCycleLedger(c, nil, 11*hourMS, nil)
+		if len(got.Intervals) != 1 || got.Intervals[0].DeltaPercent != 0.01 || got.Intervals[0].ToPercent != 0.01 {
+			t.Fatalf("fractional interval lost precision: %+v", got.Intervals)
+		}
+		if got.UsedPercent != 0.01 || got.AttributedPercent != 0.01 {
+			t.Fatalf("fractional cycle percentages = used:%.4f attr:%.4f, want 0.01", got.UsedPercent, got.AttributedPercent)
+		}
+	})
+
+	t.Run("retains_terminal_flat_usage_without_shifting_intervals_or_exhaustion_cutoff", func(t *testing.T) {
+		term := point(9.9, 20, 12, 240_000, 24*usd/10)
+		c := CycleCalibration{
+			CycleResetAtMS:   10 * hourMS,
+			PeriodHours:      5,
+			LastObservedAtMS: term.ObservedAtMS,
+			TerminalPoint:    &term,
+			Points: []CalibrationPoint{
+				point(6, 20, 10, 200_000, 2*usd),
+			},
+		}
+		got := BuildCycleLedger(c, nil, 11*hourMS, nil)
+		if got.Usage.CostNanos != 24*usd/10 || got.Usage.Requests != 12 {
+			t.Fatalf("archived terminal usage = %+v, want $2.40 / 12 req", got.Usage)
+		}
+		if got.PerPercent == nil || got.PerPercent.CostNanos == nil || *got.PerPercent.CostNanos != float64(usd/10) {
+			t.Fatalf("per_percent shifted by terminal usage: %+v, want $0.10/1%%", got.PerPercent)
+		}
+		if got.FullValue == nil || got.FullValue.CostNanos == nil || *got.FullValue.CostNanos != 10*usd {
+			t.Fatalf("full_value = %+v, want $10", got.FullValue)
+		}
+		if got.Wasted == nil || got.Wasted.CostNanos == nil || *got.Wasted.CostNanos != 76*usd/10 {
+			t.Fatalf("wasted = %+v, want $7.60", got.Wasted)
+		}
+
+		// Exhausted cycle must ignore terminal point overflow.
+		overflowTerm := point(9.9, 100, 80, 1_800_000, 20*usd)
+		cFull := CycleCalibration{
+			CycleResetAtMS:   10 * hourMS,
+			PeriodHours:      5,
+			LastObservedAtMS: overflowTerm.ObservedAtMS,
+			TerminalPoint:    &overflowTerm,
+			Points: []CalibrationPoint{
+				point(7, 100, 50, 1_000_000, 10*usd),
+			},
+		}
+		gotFull := BuildCycleLedger(cFull, nil, 11*hourMS, nil)
+		if gotFull.Usage.CostNanos != 10*usd || gotFull.Usage.Requests != 50 {
+			t.Fatalf("exhausted cycle leaked terminal overflow: %+v", gotFull.Usage)
 		}
 	})
 }

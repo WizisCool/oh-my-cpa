@@ -96,8 +96,7 @@ import { DeferredMount } from '../../shared/components/common/DeferredMount';
 import { createRouteLoader } from '../../shared/utils/routeLoader';
 import { pickRows, type SelectionAnchor } from '../../shared/types/rowSelection';
 import { invalidateQueriesSilently } from '../../shared/utils/progressSources';
-
-const QuotaLedgerDrawer = React.lazy(createRouteLoader(() => import('../quota/QuotaLedgerDrawer')));
+import { LazyQuotaLedgerDrawer } from '../quota/LazyQuotaLedgerDrawer';
 const AuthFileDetailDrawer = React.lazy(createRouteLoader(() =>
   import('./credentials/AuthFileDetailDrawer').then(module => ({ default: module.AuthFileDetailDrawer }))));
 const QuotaAutoPauseDrawer = React.lazy(createRouteLoader(() =>
@@ -134,6 +133,11 @@ export const OAuthManagementPage: React.FC = () => {
   const queryClient = useQueryClient();
   const visibleNow = useVisibleNow();
   const isRouteActive = useIsRouteCommittedActive();
+  const isRouteActiveRef = React.useRef(isRouteActive);
+  React.useLayoutEffect(() => {
+    isRouteActiveRef.current = isRouteActive;
+    return () => { isRouteActiveRef.current = false; };
+  }, [isRouteActive]);
   const isPollingActive = useIsRoutePollingActive();
   const [isConnectOpen, setIsConnectOpen] = React.useState(false);
   const isPhone = useIsPhoneViewport();
@@ -608,14 +612,18 @@ export const OAuthManagementPage: React.FC = () => {
   const selectedRecord = selectedIdentity
     ? records.find((record) => record.key === selectedIdentity.key)
     : undefined;
+  const hasSelectedRecordRef = React.useRef(Boolean(selectedRecord));
+  hasSelectedRecordRef.current = Boolean(selectedRecord);
   const [ledger, setLedger] = React.useState<{
     key: string; windowId?: string; phase: 'waiting' | 'reading' | 'closing';
   }>();
   const ledgerRecord = ledger && records.find((record) => record.key === ledger.key);
   const openLedger = React.useCallback((authIndex: string, windowId?: string) => {
+    if (!isRouteActiveRef.current) return;
     const record = recordsRef.current.find((entry) => entry.hasUniqueAuthIndex && entry.authIndex === authIndex);
-    if (record) setLedger({ key: record.key, windowId, phase: selectedRecord ? 'waiting' : 'reading' });
-  }, [selectedRecord]);
+    if (record) setLedger({ key: record.key, windowId, phase: hasSelectedRecordRef.current ? 'waiting' : 'reading' });
+  }, []);
+  const clearLedger = React.useCallback(() => setLedger(undefined), []);
   React.useEffect(() => {
     if (ledger && !ledgerRecord) setLedger(undefined);
   }, [ledger, ledgerRecord]);
@@ -1370,24 +1378,23 @@ export const OAuthManagementPage: React.FC = () => {
           </DeferredMount>
 
           {ledgerRecord && ledger && ledger.phase !== 'waiting' && (
-            <React.Suspense fallback={null}>
-              <QuotaLedgerDrawer
-                open={ledger.phase === 'reading'}
-                onClose={() => setLedger({ ...ledger, phase: 'closing' })}
-                afterOpenChange={(isOpen) => { if (!isOpen) setLedger(undefined); }}
-                owner={{
-                  authIndex: ledgerRecord.authIndex!,
-                  credentialName: maskedCredentialLabel(ledgerRecord),
-                  mark: <CredentialMark credential={{ provider: ledgerRecord.displayProvider, hint: ledgerRecord.file.name }} pluginLogos={pluginLogos} size={20} />,
-                }}
-                provider={providerDisplayName(ledgerRecord.displayProvider, pluginTitles)}
-                plan={quotaPlanLabel(ledgerRecord.quota?.plan, t)}
-                windows={ledgerRecord.quota?.windows?.filter(isEstimableQuotaWindow) ?? []}
-                initialWindowId={ledger.windowId}
-                pager={ledgerPager}
-                record={selectedRecord ? undefined : ledgerRecord.key}
-              />
-            </React.Suspense>
+            <LazyQuotaLedgerDrawer
+              open={ledger.phase === 'reading'}
+              onClose={() => setLedger({ ...ledger, phase: 'closing' })}
+              afterOpenChange={(isOpen) => { if (!isOpen) setLedger(undefined); }}
+              onLoadError={clearLedger}
+              owner={{
+                authIndex: ledgerRecord.authIndex!,
+                credentialName: maskedCredentialLabel(ledgerRecord),
+                mark: <CredentialMark credential={{ provider: ledgerRecord.displayProvider, hint: ledgerRecord.file.name }} pluginLogos={pluginLogos} size={20} />,
+              }}
+              provider={providerDisplayName(ledgerRecord.displayProvider, pluginTitles)}
+              plan={quotaPlanLabel(ledgerRecord.quota?.plan, t)}
+              windows={ledgerRecord.quota?.windows?.filter(isEstimableQuotaWindow) ?? []}
+              initialWindowId={ledger.windowId}
+              pager={ledgerPager}
+              record={selectedRecord ? undefined : ledgerRecord.key}
+            />
           )}
 
           <DeferredMount isActive={Boolean(siwcRecord)}>

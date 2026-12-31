@@ -12,7 +12,7 @@ import {
 import { DashboardProviders } from '../src/features/dashboard/components/DashboardProviders';
 import { RoutingPanel } from '../src/features/dashboard/components/routing/RoutingPanel';
 import { dashboardTailSwr } from '../src/features/dashboard/components/dashboardQueries';
-import { RouteActivityContext, RoutePollingContext } from '../src/shared/performance/routeContract';
+import { RouteActivityContext, RouteCommittedActiveContext, RoutePollingContext } from '../src/shared/performance/routeContract';
 import { useSwrQuery } from '../src/shared/performance/swrContract';
 import { livePollInterval } from '../src/shared/types/dashboard';
 import { setReducedMotionPreference } from '../src/shared/utils/motionPreference';
@@ -2209,6 +2209,61 @@ describe('quota consumption and window capacity dialog', () => {
     fireEvent.click(await screen.findByRole('tab', { name: /Configuration/ }));
     expect(await screen.findByDisplayValue('Keep this draft')).toBeTruthy();
     expect(api.writes('/management/auth-files/fields')).toHaveLength(0);
+  });
+
+  it('holds pending ledger handoff across callback updates until close and ignores handoffs after route departure', async () => {
+    const api = installOmcApi();
+    api.on('GET', '/management/quota/seat/capacity', (req) => ({ window_id: req.query.get('window'), current: null, previous: null, cycles: [active] }));
+
+    // 1. Replacing onOpenLedger before close completion must not trigger the unmount fallback early.
+    const firstHandoff = vi.fn();
+    const nextHandoff = vi.fn();
+    let swapHandoff!: (fn: typeof firstHandoff) => void;
+    function DialogHarness() {
+      const [fn, setFn] = React.useState(() => firstHandoff);
+      swapHandoff = (next) => setFn(() => next);
+      return <QuotaCapacityDialog open onClose={vi.fn()} onOpenLedger={fn} owner={owner} window={windows[0]} windows={windows} />;
+    }
+    const dialogView = renderWithOmc(<DialogHarness />);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'View cycle ledger' }));
+    act(() => { swapHandoff(nextHandoff); });
+    expect(firstHandoff).not.toHaveBeenCalled();
+    expect(nextHandoff).not.toHaveBeenCalled();
+    dialogView.unmount();
+    expect(firstHandoff).not.toHaveBeenCalled();
+    expect(nextHandoff).toHaveBeenCalledWith('seat', 'five_hour');
+
+    // 2. Departing the OAuth route during a capacity->ledger handoff must not leave a stuck overlay on return.
+    const seat = file('seat.json', { auth_index: 'seat', display_name: 'Primary seat' });
+    const inspectableWindows: QuotaWindow[] = windows.map((w) => ({ ...w, capacity_unavailable: 'low_usage' as const }));
+    const routeApi = installOmcApi({ authFiles: [{ file: seat, fields: {} }] });
+    routeApi.on('GET', '/management/quota', () => ({ quotas: [quota('seat', inspectableWindows, { name: seat.name })] }));
+    routeApi.on('GET', '/management/quota/seat/capacity', () => ({ window_id: 'five_hour', current: null, previous: null, cycles: [active] }));
+    const router = createMemoryRouter([{ path: '*', element: <OAuthManagementPage /> }], { initialEntries: ['/oauth-management'] });
+    let setRouteActive!: (active: boolean) => void;
+    function RouteHarness() {
+      const [isActive, setIsActive] = React.useState(true);
+      setRouteActive = setIsActive;
+      return (
+        <RouteCommittedActiveContext.Provider value={isActive}>
+          <RouteActivityContext.Provider value={isActive}>
+            <RouterProvider router={router} />
+          </RouteActivityContext.Provider>
+        </RouteCommittedActiveContext.Provider>
+      );
+    }
+    renderWithOmc(<RouteHarness />);
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions: seat.json' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Details' }));
+    fireEvent.click(await screen.findByRole('button', { name: /5-hour limit/i }));
+    const capacityModal = await screen.findByRole('dialog', { name: /5-hour limit/i });
+    fireEvent.click(within(capacityModal).getByRole('button', { name: 'View cycle ledger' }));
+    act(() => { setRouteActive(false); });
+    act(() => { setRouteActive(true); });
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions: seat.json' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Details' }));
+    expect(await screen.findByRole('tab', { name: 'Overview' })).toBeTruthy();
   });
 });
 

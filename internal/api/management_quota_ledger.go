@@ -276,6 +276,7 @@ func (h *Handler) buildQuotaLiveCycleState(
 	windowObservedAtMS int64,
 	nowMS int64,
 	reconciledCycles []quota.CycleCalibration,
+	ownerCutoffMS int64,
 ) *quota.CycleLiveState {
 	fromMS, toMS, reason := quota.WindowCycleRange(window, windowObservedAtMS, nowMS)
 	if reason != "" || window.ResetAtMS == nil || window.PeriodHours == nil {
@@ -297,7 +298,7 @@ func (h *Handler) buildQuotaLiveCycleState(
 		state.PlanType = plan.PlanType
 		state.PlanTier = plan.Tier
 	}
-	usage, scopeReason, err := h.resolveCurrentCycleUsage(ctx, authIndex, window, plan, windowObservedAtMS, fromMS, toMS, reconciledCycles)
+	usage, scopeReason, err := h.resolveCurrentCycleUsage(ctx, authIndex, window, plan, windowObservedAtMS, fromMS, toMS, reconciledCycles, ownerCutoffMS)
 	if err != nil || scopeReason != "" {
 		state.UsageUnavailable = true
 	} else {
@@ -307,11 +308,23 @@ func (h *Handler) buildQuotaLiveCycleState(
 }
 
 func isComparableCompletedUnusedCost(entry *QuotaCycleLedgerEntryDTO) (int64, bool) {
-	if entry == nil || entry.Wasted == nil || entry.Wasted.CostNanos == nil || entry.Wasted.IsPartialCost {
+	if entry == nil || entry.IsCurrent || entry.Wasted == nil || entry.Wasted.CostNanos == nil {
 		return 0, false
 	}
-	if slices.Contains(entry.UncertaintyReasons, quota.CycleUncertaintyIncompleteObservation) {
+	if entry.Wasted.IsPartialCost ||
+		(entry.FullValue != nil && entry.FullValue.IsPartialCost) ||
+		(entry.PerPercent != nil && entry.PerPercent.IsPartialCost) ||
+		entry.Usage.Requests > entry.Usage.PricedRequests {
 		return 0, false
+	}
+	for _, reason := range entry.UncertaintyReasons {
+		switch reason {
+		case quota.CycleUncertaintyUsageUnavailable,
+			quota.CycleUncertaintyIncompleteObservation,
+			quota.CycleUncertaintyUnpriced,
+			quota.CycleUncertaintyPartialPricing:
+			return 0, false
+		}
 	}
 	return *entry.Wasted.CostNanos, true
 }
@@ -442,8 +455,13 @@ func (h *Handler) getQuotaLedger(writer http.ResponseWriter, request *http.Reque
 			}
 			windowKey := quota.CapacityWindowKey(provider, window)
 			windowObservedAtMS := quota.WindowObservedAtMS(window, snapshot.ObservedAtMS)
-			windowCycles := h.repo.ReconcileLiveCycleForRead(ctx, authIndex, window, plan, windowObservedAtMS, authCycles[windowKey])
-			liveState := h.buildQuotaLiveCycleState(ctx, authIndex, window, plan, windowObservedAtMS, nowMS, windowCycles)
+			rawWindowCycles := authCycles[windowKey]
+			ownerCutoffMS := h.repo.OwnerCutoffMS(ctx, authIndex, snapshot.OwnerFingerprint, rawWindowCycles)
+			windowCycles := h.repo.ReconcileLiveCycleForRead(
+				ctx, authIndex, window, plan, windowObservedAtMS,
+				quota.FilterCyclesByOwner(rawWindowCycles, snapshot.OwnerFingerprint),
+			)
+			liveState := h.buildQuotaLiveCycleState(ctx, authIndex, window, plan, windowObservedAtMS, nowMS, windowCycles, ownerCutoffMS)
 			entries, historySummary := quota.BuildWindowCycleHistory(windowCycles, liveState, nowMS, snapshot.OwnerFingerprint)
 			if len(entries) == 0 {
 				continue
