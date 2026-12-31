@@ -348,7 +348,10 @@ test('shim rebases window.open, sendBeacon, Worker, DOM resource setters, CSSOM,
       this.attrs = new Map();
       this.nsAttrs = new Map();
       this.isConnected = false;
+      this.parentElement = null;
+      this.parentNode = null;
       this._html = '';
+      this._outerHtml = '';
       this.adjacent = [];
     }
     setAttribute(name, value) {
@@ -399,6 +402,8 @@ test('shim rebases window.open, sendBeacon, Worker, DOM resource setters, CSSOM,
       }
       this._html = String(value);
     }
+    get outerHTML() { return this._outerHtml; }
+    set outerHTML(value) { this._outerHtml = value; }
     insertAdjacentHTML(position, html) { this.adjacent.push({ position, html: String(html) }); }
     closest(selector) {
       return selector === 'a' && this.localName === 'a' ? this : null;
@@ -460,6 +465,14 @@ test('shim rebases window.open, sendBeacon, Worker, DOM resource setters, CSSOM,
       };
     }
   }
+  class FakeShadowRoot {
+    constructor() {
+      this.nodeType = 11;
+      this._html = '';
+    }
+    get innerHTML() { return this._html; }
+    set innerHTML(value) { this._html = value; }
+  }
 
   const location = new URL(`http://console.example${prefix}/v0/resource/plugins/example/panel`);
   location.assign = (u) => { navCalls.push({ kind: 'assign', url: u }); };
@@ -472,6 +485,7 @@ test('shim rebases window.open, sendBeacon, Worker, DOM resource setters, CSSOM,
     Audio: FakeAudio,
     Node: FakeNode,
     Element: FakeElement,
+    ShadowRoot: FakeShadowRoot,
     HTMLImageElement: FakeImage,
     HTMLLinkElement: FakeLink,
     HTMLFormElement: FakeForm,
@@ -560,6 +574,8 @@ test('shim rebases window.open, sendBeacon, Worker, DOM resource setters, CSSOM,
   assert.equal(style.backgroundImage, `url('${prefix}/v0/resource/plugins/example/bg.png')`);
   style.backgroundImage = "url('/v0/resource/plugins/example/a\\ b.png')";
   assert.equal(style.backgroundImage, `url('${prefix}/v0/resource/plugins/example/a%20b.png')`);
+  style.backgroundImage = 'url(/v0/resource/plugins/example/a\\20 b.png)';
+  assert.equal(style.backgroundImage, `url(${prefix}/v0/resource/plugins/example/a%20b.png)`);
   style.setProperty('mask-image', 'image-set("/v0/resource/plugins/example/m1.png" 1x)');
   assert.equal(style.props.get('mask-image'), `image-set("${prefix}/v0/resource/plugins/example/m1.png" 1x)`);
   style.setProperty('content', '"/v0/management/example/status"');
@@ -585,12 +601,46 @@ test('shim rebases window.open, sendBeacon, Worker, DOM resource setters, CSSOM,
   styleEl.innerHTML = 'p { background-image: url(/v0/resource/plugins/example/ih.png) }';
   assert.equal(styleEl.innerHTML, `p { background-image: url(${prefix}/v0/resource/plugins/example/ih.png) }`);
 
-  // innerHTML and insertAdjacentHTML rebase resource attributes while preserving text nodes.
+  // innerHTML, outerHTML, ShadowRoot.innerHTML, and insertAdjacentHTML rebase
+  // resource attributes while preserving text nodes and unmodified inputs.
   const container = new FakeElement('div');
   container.innerHTML = '<img src="/v0/resource/plugins/example/logo.png"><p>/v0/management/example/status</p>';
   assert.equal(container.innerHTML, `<img src="${prefix}/v0/resource/plugins/example/logo.png"></img ><p>/v0/management/example/status</p>`.replace('</img >', '</img>'));
   container.insertAdjacentHTML('beforeend', '<img src="/v0/resource/plugins/example/extra.png">');
   assert.equal(container.adjacent.at(-1).html, `<img src="${prefix}/v0/resource/plugins/example/extra.png"></img>`);
+
+  const childInDiv = new FakeElement('span');
+  childInDiv.parentElement = container;
+  childInDiv.parentNode = container;
+  childInDiv.outerHTML = '<img src="/v0/resource/plugins/example/outer.png">';
+  assert.equal(childInDiv.outerHTML, `<img src="${prefix}/v0/resource/plugins/example/outer.png"></img>`);
+  const unchangedOuter = { toString: () => '<p>plain</p>' };
+  childInDiv.outerHTML = unchangedOuter;
+  assert.equal(childInDiv.outerHTML, unchangedOuter);
+
+  const shadowRoot = new FakeShadowRoot();
+  shadowRoot.innerHTML = '<img src="/v0/resource/plugins/example/shadow.png">';
+  assert.equal(shadowRoot.innerHTML, `<img src="${prefix}/v0/resource/plugins/example/shadow.png"></img>`);
+  const unchangedShadow = { toString: () => '<p>shadow</p>' };
+  shadowRoot.innerHTML = unchangedShadow;
+  assert.equal(shadowRoot.innerHTML, unchangedShadow);
+  shadowRoot.innerHTML = null;
+  assert.equal(shadowRoot.innerHTML, null);
+
+  const shadowChild = new FakeElement('div');
+  shadowChild.parentElement = null;
+  shadowChild.parentNode = shadowRoot;
+  shadowChild.outerHTML = '<img src="/v0/resource/plugins/example/shadow-outer.png">';
+  assert.equal(shadowChild.outerHTML, `<img src="${prefix}/v0/resource/plugins/example/shadow-outer.png"></img>`);
+  shadowChild.insertAdjacentHTML('afterend', '<img src="/v0/resource/plugins/example/shadow-adj.png">');
+  assert.equal(shadowChild.adjacent.at(-1).html, `<img src="${prefix}/v0/resource/plugins/example/shadow-adj.png"></img>`);
+
+  const childInTextarea = new FakeElement('span');
+  const textarea = new FakeElement('textarea');
+  childInTextarea.parentElement = textarea;
+  childInTextarea.parentNode = textarea;
+  childInTextarea.outerHTML = '<img src="/v0/resource/plugins/example/raw.png">';
+  assert.equal(childInTextarea.outerHTML, '<img src="/v0/resource/plugins/example/raw.png">');
 
   const link = new FakeLink();
   link.setAttribute('href', 'http://console.example/v0/resource/plugins/example/theme.css');

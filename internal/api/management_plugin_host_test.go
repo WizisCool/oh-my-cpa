@@ -100,15 +100,46 @@ func TestPluginHostServesThePluginPageRebasedOntoTheConsole(t *testing.T) {
 		t.Errorf("hosted worker JS = status %d body=%s", workerResp.StatusCode, workerBody)
 	}
 
-	// Directive prologue preservation: both semicolon-terminated and semicolonless
-	// `"use strict"` stay at the top and are safely separated from the shim IIFE.
+	// Directive prologue preservation: semicolon-terminated, semicolonless, and
+	// trailing-line-comment `"use strict"` directives stay at the top and terminate
+	// cleanly on a new line before the shim IIFE's leading semicolon.
 	strictWorker := string(prependPluginWorkerShim([]byte("\"use strict\";\npostMessage(1);"), "/omc/api/v1/plugin-host"))
-	if !strings.HasPrefix(strictWorker, "\"use strict\";\n(function(){var P=\"/omc/api/v1/plugin-host\";") || !strings.HasSuffix(strictWorker, "\npostMessage(1);") {
+	if !strings.HasPrefix(strictWorker, "\"use strict\";\n;(function(){var P=\"/omc/api/v1/plugin-host\";") || !strings.HasSuffix(strictWorker, "\npostMessage(1);") {
 		t.Errorf("strict worker prologue was not preserved: %s", strictWorker)
 	}
 	semicolonlessStrict := string(prependPluginWorkerShim([]byte("\"use strict\"\npostMessage(1);"), "/omc/api/v1/plugin-host"))
-	if !strings.HasPrefix(semicolonlessStrict, "\"use strict\";\n(function(){var P=\"/omc/api/v1/plugin-host\";") || !strings.HasSuffix(semicolonlessStrict, "\npostMessage(1);") {
+	if !strings.HasPrefix(semicolonlessStrict, "\"use strict\"\n;(function(){var P=\"/omc/api/v1/plugin-host\";") || !strings.HasSuffix(semicolonlessStrict, "\npostMessage(1);") {
 		t.Errorf("semicolonless strict worker prologue lacked statement separator: %s", semicolonlessStrict)
+	}
+	for _, tc := range []struct {
+		name   string
+		source string
+		prefix string
+		suffix string
+	}{
+		{
+			name:   "trailing line comment with newline",
+			source: "\"use strict\" // comment\npostMessage(1);",
+			prefix: "\"use strict\" // comment\n;(function(){var P=\"/omc/api/v1/plugin-host\";",
+			suffix: "\npostMessage(1);",
+		},
+		{
+			name:   "trailing line comment at EOF without newline",
+			source: "\"use strict\" // comment",
+			prefix: "\"use strict\" // comment\n;(function(){var P=\"/omc/api/v1/plugin-host\";",
+			suffix: "\n",
+		},
+		{
+			name:   "trailing line comment ending in semicolon",
+			source: "\"use strict\" // note;\npostMessage(1);",
+			prefix: "\"use strict\" // note;\n;(function(){var P=\"/omc/api/v1/plugin-host\";",
+			suffix: "\npostMessage(1);",
+		},
+	} {
+		got := string(prependPluginWorkerShim([]byte(tc.source), "/omc/api/v1/plugin-host"))
+		if !strings.HasPrefix(got, tc.prefix) || !strings.HasSuffix(got, tc.suffix) {
+			t.Errorf("worker prologue (%s) was not safely separated: %s", tc.name, got)
+		}
 	}
 	nonStrictExpr := string(prependPluginWorkerShim([]byte(`"hello" + "world";`), "/omc/api/v1/plugin-host"))
 	if !strings.HasPrefix(nonStrictExpr, `(function(){var P="/omc/api/v1/plugin-host";`) || !strings.HasSuffix(nonStrictExpr, `"hello" + "world";`) {

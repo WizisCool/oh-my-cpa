@@ -344,6 +344,7 @@ type jsParenKind uint8
 const (
 	jsParenNormal jsParenKind = iota
 	jsParenControlFlow
+	jsParenFor
 	jsParenFuncParams
 )
 
@@ -365,6 +366,14 @@ type jsBraceState struct {
 	exprClose bool
 }
 
+type jsPendingClass struct {
+	parenDepth    int
+	bracketDepth  int
+	braceDepth    int
+	templateDepth int
+	isExpr        bool
+}
+
 func isJSTriviaToken(tt js.TokenType) bool {
 	return tt == js.WhitespaceToken || tt == js.LineTerminatorToken || tt == js.CommentToken || tt == js.CommentLineTerminatorToken
 }
@@ -372,6 +381,7 @@ func isJSTriviaToken(tt js.TokenType) bool {
 func jsPrevExpectsExpr(prev js.TokenType) bool {
 	switch prev {
 	case js.OpenParenToken, js.OpenBracketToken,
+		js.TemplateStartToken, js.TemplateMiddleToken,
 		js.CommaToken, js.ColonToken, js.QuestionToken,
 		js.EqToken, js.AddEqToken, js.SubEqToken, js.MulEqToken, js.DivEqToken, js.ModEqToken, js.ExpEqToken,
 		js.BitAndEqToken, js.BitOrEqToken, js.BitXorEqToken, js.LtLtEqToken, js.GtGtEqToken, js.GtGtGtEqToken,
@@ -382,17 +392,30 @@ func jsPrevExpectsExpr(prev js.TokenType) bool {
 		js.LtToken, js.LtEqToken, js.GtToken, js.GtEqToken, js.LtLtToken, js.GtGtToken, js.GtGtGtToken,
 		js.EllipsisToken,
 		js.ReturnToken, js.CaseToken, js.ThrowToken, js.TypeofToken, js.VoidToken, js.DeleteToken,
-		js.InToken, js.InstanceofToken, js.NewToken, js.AwaitToken, js.YieldToken, js.OfToken:
+		js.InToken, js.InstanceofToken, js.NewToken, js.AwaitToken, js.YieldToken:
 		return true
 	}
 	return false
 }
 
-func jsTokenAllowsRegExpAfter(prev js.TokenType, prevClosedControlParen, prevClosedStmtBlock bool) bool {
+func jsPrevAllowsExpr(prev js.TokenType, prevIsPropName, prevIsOfOperator bool) bool {
+	if prevIsPropName {
+		return false
+	}
+	if prevIsOfOperator {
+		return true
+	}
+	return jsPrevExpectsExpr(prev)
+}
+
+func jsTokenAllowsRegExpAfter(prev js.TokenType, prevIsPropName, prevIsOfOperator, prevClosedControlParen, prevClosedStmtBlock bool) bool {
+	if prevIsPropName {
+		return false
+	}
 	if prevClosedControlParen || prevClosedStmtBlock {
 		return true
 	}
-	if jsPrevExpectsExpr(prev) {
+	if jsPrevAllowsExpr(prev, prevIsPropName, prevIsOfOperator) {
 		return true
 	}
 	switch prev {
@@ -413,12 +436,18 @@ func lexPluginJS(source []byte) ([]jsLexToken, bool) {
 	var tokens []jsLexToken
 	var parenStack []jsParenState
 	var braceStack []jsBraceState
+	var pendingClasses []jsPendingClass
 	pos := 0
+	bracketDepth := 0
+	templateDepth := 0
 	prevTT := js.ErrorToken
+	prevIsPropName := false
+	prevIsOfOperator := false
 	prevClosedControlParen := false
 	prevClosedStmtBlock := false
-	pendingClass := false
-	pendingClassIsExpr := false
+	sawLineTerm := false
+	pendingAsyncIsExpr := false
+	pendingForParen := false
 	pendingFuncParams := false
 	pendingFuncIsExpr := false
 	pendingFuncBody := false
@@ -432,7 +461,7 @@ func lexPluginJS(source []byte) ([]jsLexToken, bool) {
 			}
 			return nil, false
 		}
-		if (tt == js.DivToken || tt == js.DivEqToken) && jsTokenAllowsRegExpAfter(prevTT, prevClosedControlParen, prevClosedStmtBlock) {
+		if (tt == js.DivToken || tt == js.DivEqToken) && jsTokenAllowsRegExpAfter(prevTT, prevIsPropName, prevIsOfOperator, prevClosedControlParen, prevClosedStmtBlock) {
 			tt, data = lexer.RegExp()
 			if tt == js.ErrorToken {
 				return nil, false
@@ -441,8 +470,19 @@ func lexPluginJS(source []byte) ([]jsLexToken, bool) {
 		start := pos
 		pos += len(data)
 		if isJSTriviaToken(tt) {
+			if tt == js.LineTerminatorToken || tt == js.CommentLineTerminatorToken {
+				sawLineTerm = true
+			}
 			continue
 		}
+
+		prevAllowsExpr := jsPrevAllowsExpr(prevTT, prevIsPropName, prevIsOfOperator)
+		isPropName := (prevTT == js.DotToken || prevTT == js.OptChainToken) &&
+			tt != js.OpenParenToken && tt != js.OpenBracketToken
+		inForHeader := len(parenStack) > 0 && parenStack[len(parenStack)-1].kind == jsParenFor
+		isOfOperator := tt == js.OfToken && !isPropName && inForHeader &&
+			!prevAllowsExpr && prevTT != js.SemicolonToken && prevTT != js.OpenParenToken &&
+			prevTT != js.VarToken && prevTT != js.LetToken && prevTT != js.ConstToken
 
 		inMemberBody := len(braceStack) > 0 && (braceStack[len(braceStack)-1].kind == jsBraceObjectExpr || braceStack[len(braceStack)-1].kind == jsBraceClassBody)
 		tokens = append(tokens, jsLexToken{
@@ -453,35 +493,86 @@ func lexPluginJS(source []byte) ([]jsLexToken, bool) {
 			inMemberBody: inMemberBody,
 		})
 
+		if len(pendingClasses) > 0 {
+			top := pendingClasses[len(pendingClasses)-1]
+			atHeaderDepth := top.parenDepth == len(parenStack) &&
+				top.bracketDepth == bracketDepth &&
+				top.braceDepth == len(braceStack) &&
+				top.templateDepth == templateDepth
+			if atHeaderDepth && (tt == js.ColonToken || tt == js.CommaToken || tt == js.SemicolonToken || (tt == js.OpenParenToken && prevTT == js.ClassToken)) {
+				pendingClasses = pendingClasses[:len(pendingClasses)-1]
+			}
+		}
+		if pendingFuncParams && (tt == js.ColonToken || tt == js.CommaToken || tt == js.SemicolonToken || tt == js.CloseBraceToken || tt == js.EqToken) {
+			pendingFuncParams = false
+		}
+
 		closedControl := false
 		closedStmtBlock := false
+		nextForParen := false
 		switch tt {
+		case js.ForToken:
+			if !isPropName {
+				nextForParen = true
+			}
+		case js.AwaitToken:
+			if pendingForParen && !isPropName {
+				nextForParen = true
+			}
+		case js.AsyncToken:
+			if !isPropName {
+				pendingAsyncIsExpr = prevAllowsExpr || prevTT == js.ArrowToken
+			}
 		case js.ClassToken:
-			if prevTT != js.DotToken && prevTT != js.OptChainToken {
-				pendingClass = true
-				pendingClassIsExpr = jsPrevExpectsExpr(prevTT) || prevTT == js.ArrowToken
+			if !isPropName {
+				pendingClasses = append(pendingClasses, jsPendingClass{
+					parenDepth:    len(parenStack),
+					bracketDepth:  bracketDepth,
+					braceDepth:    len(braceStack),
+					templateDepth: templateDepth,
+					isExpr:        prevAllowsExpr || prevTT == js.ArrowToken,
+				})
 			}
 		case js.FunctionToken:
-			if prevTT != js.DotToken && prevTT != js.OptChainToken {
+			if !isPropName {
 				pendingFuncParams = true
-				pendingFuncIsExpr = jsPrevExpectsExpr(prevTT) || prevTT == js.ArrowToken
+				if prevTT == js.AsyncToken && !prevIsPropName && !sawLineTerm {
+					pendingFuncIsExpr = pendingAsyncIsExpr
+				} else {
+					pendingFuncIsExpr = prevAllowsExpr || prevTT == js.ArrowToken
+				}
+			}
+		case js.OpenBracketToken:
+			bracketDepth++
+		case js.CloseBracketToken:
+			if bracketDepth > 0 {
+				bracketDepth--
+			}
+		case js.TemplateStartToken:
+			templateDepth++
+		case js.TemplateEndToken:
+			if templateDepth > 0 {
+				templateDepth--
 			}
 		case js.OpenParenToken:
 			switch {
 			case pendingFuncParams:
 				parenStack = append(parenStack, jsParenState{kind: jsParenFuncParams, funcIsExpr: pendingFuncIsExpr})
 				pendingFuncParams = false
-			case isControlFlowParenKeyword(prevTT):
+			case pendingForParen:
+				parenStack = append(parenStack, jsParenState{kind: jsParenFor})
+			case !prevIsPropName && isControlFlowParenKeyword(prevTT):
 				parenStack = append(parenStack, jsParenState{kind: jsParenControlFlow})
 			default:
 				parenStack = append(parenStack, jsParenState{kind: jsParenNormal})
 			}
 		case js.CloseParenToken:
+			pendingFuncBody = false
 			if len(parenStack) > 0 {
 				top := parenStack[len(parenStack)-1]
 				parenStack = parenStack[:len(parenStack)-1]
 				switch top.kind {
-				case jsParenControlFlow:
+				case jsParenControlFlow, jsParenFor:
 					closedControl = true
 				case jsParenFuncParams:
 					pendingFuncBody = true
@@ -490,15 +581,20 @@ func lexPluginJS(source []byte) ([]jsLexToken, bool) {
 			}
 		case js.OpenBraceToken:
 			switch {
-			case pendingClass:
-				braceStack = append(braceStack, jsBraceState{kind: jsBraceClassBody, exprClose: pendingClassIsExpr})
-				pendingClass = false
+			case len(pendingClasses) > 0 &&
+				pendingClasses[len(pendingClasses)-1].parenDepth == len(parenStack) &&
+				pendingClasses[len(pendingClasses)-1].bracketDepth == bracketDepth &&
+				pendingClasses[len(pendingClasses)-1].braceDepth == len(braceStack) &&
+				pendingClasses[len(pendingClasses)-1].templateDepth == templateDepth:
+				top := pendingClasses[len(pendingClasses)-1]
+				pendingClasses = pendingClasses[:len(pendingClasses)-1]
+				braceStack = append(braceStack, jsBraceState{kind: jsBraceClassBody, exprClose: top.isExpr})
 			case pendingFuncBody:
 				braceStack = append(braceStack, jsBraceState{kind: jsBraceBlock, exprClose: pendingFuncBodyIsExpr})
 				pendingFuncBody = false
 			case prevTT == js.ArrowToken:
 				braceStack = append(braceStack, jsBraceState{kind: jsBraceBlock, exprClose: true})
-			case jsPrevExpectsExpr(prevTT):
+			case prevAllowsExpr:
 				braceStack = append(braceStack, jsBraceState{kind: jsBraceObjectExpr, exprClose: true})
 			default:
 				braceStack = append(braceStack, jsBraceState{kind: jsBraceBlock, exprClose: false})
@@ -509,14 +605,20 @@ func lexPluginJS(source []byte) ([]jsLexToken, bool) {
 				braceStack = braceStack[:len(braceStack)-1]
 				closedStmtBlock = !top.exprClose
 			}
-		default:
-			if pendingFuncBody {
-				pendingFuncBody = false
+			for len(pendingClasses) > 0 && pendingClasses[len(pendingClasses)-1].braceDepth > len(braceStack) {
+				pendingClasses = pendingClasses[:len(pendingClasses)-1]
 			}
 		}
+		if tt != js.CloseParenToken && tt != js.OpenBraceToken && pendingFuncBody {
+			pendingFuncBody = false
+		}
+		pendingForParen = nextForParen
 		prevTT = tt
+		prevIsPropName = isPropName
+		prevIsOfOperator = isOfOperator
 		prevClosedControlParen = closedControl
 		prevClosedStmtBlock = closedStmtBlock
+		sawLineTerm = false
 	}
 }
 

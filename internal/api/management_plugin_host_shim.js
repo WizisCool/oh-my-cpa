@@ -104,13 +104,13 @@
   }
   function unescapeCSS(str) {
     if (!str.includes('\\')) return str;
-    return str.replace(/\\(?:([0-9a-fA-F]{1,6})[ \t\r\n\f]?|([\s\S]))/g, function(_, hex, ch) {
+    return str.replace(/\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|(\r\n|[\s\S]))/g, function(_, hex, ch) {
       if (hex) {
         const cp = parseInt(hex, 16);
         if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '\uFFFD';
         return String.fromCodePoint(cp);
       }
-      return ch === '\n' || ch === '\r' || ch === '\f' ? '' : ch;
+      return ch === '\n' || ch === '\r' || ch === '\f' || ch === '\r\n' ? '' : ch;
     });
   }
   function escapeCSSQuoted(str, quote) {
@@ -222,7 +222,11 @@
           } else {
             let k = j;
             while (k < n && input[k] !== ')' && !/[\t\n\f\r "'(]/.test(input[k])) {
-              if (input[k] === '\\' && k + 1 < n) k++;
+              if (input[k] === '\\') {
+                const esc = /^\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[ \t\r\n\f])?|[\s\S])/.exec(input.slice(k, k + 9));
+                k += esc ? esc[0].length : 1;
+                continue;
+              }
               k++;
             }
             let m = k;
@@ -689,6 +693,15 @@
     visit(tpl.content);
     return changed ? innerHTMLDesc.get.call(tpl) : null;
   }
+  function isRewritableOuterHTMLContext(el) {
+    if (!el) return false;
+    if (el.parentElement) return isRewritableHTMLContext(el.parentElement);
+    const parent = el.parentNode;
+    if (!parent) return false;
+    return parent.nodeType === 11 ||
+      (typeof G.ShadowRoot === 'function' && parent instanceof G.ShadowRoot) ||
+      (typeof G.DocumentFragment === 'function' && parent instanceof G.DocumentFragment);
+  }
   if (ElementProto && innerHTMLDesc && innerHTMLDesc.set && innerHTMLDesc.configurable) {
     Object.defineProperty(ElementProto, 'innerHTML', {
       configurable: true,
@@ -697,10 +710,35 @@
       set(value) {
         if (isHTMLStyleElement(this) && value != null) {
           const nextCSS = rebaseCSSValue(String(value));
-          return innerHTMLDesc.set.call(this, nextCSS || value);
+          return innerHTMLDesc.set.call(this, nextCSS !== null ? nextCSS : value);
         }
         const next = isRewritableHTMLContext(this) && value != null ? rebaseHTMLFragment(String(value)) : null;
-        return innerHTMLDesc.set.call(this, next || value);
+        return innerHTMLDesc.set.call(this, next !== null ? next : value);
+      },
+    });
+  }
+  const outerHTMLDesc = ElementProto && Object.getOwnPropertyDescriptor(ElementProto, 'outerHTML');
+  if (ElementProto && outerHTMLDesc && outerHTMLDesc.set && outerHTMLDesc.configurable) {
+    Object.defineProperty(ElementProto, 'outerHTML', {
+      configurable: true,
+      enumerable: outerHTMLDesc.enumerable,
+      get: outerHTMLDesc.get,
+      set(value) {
+        const next = isRewritableOuterHTMLContext(this) && value != null ? rebaseHTMLFragment(String(value)) : null;
+        return outerHTMLDesc.set.call(this, next !== null ? next : value);
+      },
+    });
+  }
+  const ShadowRootProto = G.ShadowRoot && G.ShadowRoot.prototype;
+  const shadowInnerHTMLDesc = ShadowRootProto && Object.getOwnPropertyDescriptor(ShadowRootProto, 'innerHTML');
+  if (ShadowRootProto && shadowInnerHTMLDesc && shadowInnerHTMLDesc.set && shadowInnerHTMLDesc.configurable) {
+    Object.defineProperty(ShadowRootProto, 'innerHTML', {
+      configurable: true,
+      enumerable: shadowInnerHTMLDesc.enumerable,
+      get: shadowInnerHTMLDesc.get,
+      set(value) {
+        const next = value != null ? rebaseHTMLFragment(String(value)) : null;
+        return shadowInnerHTMLDesc.set.call(this, next !== null ? next : value);
       },
     });
   }
@@ -708,9 +746,11 @@
     const nativeInsertAdjacentHTML = ElementProto.insertAdjacentHTML;
     ElementProto.insertAdjacentHTML = function(position, htmlStr) {
       const pos = String(position).toLowerCase();
-      const target = pos === 'beforebegin' || pos === 'afterend' ? this.parentElement : this;
-      const next = isRewritableHTMLContext(target) && htmlStr != null ? rebaseHTMLFragment(String(htmlStr)) : null;
-      return nativeInsertAdjacentHTML.call(this, position, next || htmlStr);
+      const canRewrite = pos === 'beforebegin' || pos === 'afterend'
+        ? isRewritableOuterHTMLContext(this)
+        : isRewritableHTMLContext(this);
+      const next = canRewrite && htmlStr != null ? rebaseHTMLFragment(String(htmlStr)) : null;
+      return nativeInsertAdjacentHTML.call(this, position, next !== null ? next : htmlStr);
     };
   }
   const NodeProto = G.Node && G.Node.prototype;

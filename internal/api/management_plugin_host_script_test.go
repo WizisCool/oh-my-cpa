@@ -79,6 +79,9 @@ func TestPluginHostScriptPreservesUnrelatedCodeAndStringComparisons(t *testing.T
 		`with (custom) { location.pathname; location.href = '/v0/resource/plugins/x/a'; }`,
 		`window.location["'pathname'"];`,
 		`class Loader { import(spec) { return spec; } }`,
+		`class C extends mixin({}) { import(x) { return x; } }`,
+		`class Outer extends mixin(class Inner { import(x) { return x; } }) { import(y) { return y; } }`,
+		"class Tagged extends tag`${{}}` { import(z) { return z; } }",
 		`const loader = { import(spec) { return spec; } };`,
 		`loader?.import('/v0/resource/plugins/example/chunk.js');`,
 		`if (ok) /import(x)/.test(text);`,
@@ -166,6 +169,41 @@ func TestPluginHostScriptRebasesOnlyModuleSpecifiers(t *testing.T) {
 		{
 			`const n = {} / 2; import '/v0/resource/plugins/example/app.js';`,
 			`const n = {} / 2; import '/omc/api/v1/plugin-host/v0/resource/plugins/example/app.js';`,
+		},
+		// Contextual identifier `of`, keyword member names after `.`/`?.`, template
+		// interpolations `${...}`, and async function expressions must classify `/`
+		// accurately so subsequent static imports and dynamic import(expr) stay active.
+		{
+			`var of = 4; var q = of / 2; import '/v0/resource/plugins/example/a.js'; import(mod);`,
+			`var of = 4; var q = of / 2; import '/omc/api/v1/plugin-host/v0/resource/plugins/example/a.js'; import(((typeof __omcImportURL==="function"?__omcImportURL:(u=>u))(mod)));`,
+		},
+		{
+			`for (const x of /['"]/.exec(s)) {} import '/v0/resource/plugins/example/forof.js';`,
+			`for (const x of /['"]/.exec(s)) {} import '/omc/api/v1/plugin-host/v0/resource/plugins/example/forof.js';`,
+		},
+		{
+			`for await (const x of /['"]/.exec(s)) {} import '/v0/resource/plugins/example/forawait.js';`,
+			`for await (const x of /['"]/.exec(s)) {} import '/omc/api/v1/plugin-host/v0/resource/plugins/example/forawait.js';`,
+		},
+		{
+			`var q = o.in / 2; var r = o?.return / 2; fn?.(/['"]/); p.catch(fn) / 2; import '/v0/resource/plugins/example/member.js'; import(mod);`,
+			`var q = o.in / 2; var r = o?.return / 2; fn?.(/['"]/); p.catch(fn) / 2; import '/omc/api/v1/plugin-host/v0/resource/plugins/example/member.js'; import(((typeof __omcImportURL==="function"?__omcImportURL:(u=>u))(mod)));`,
+		},
+		{
+			"var q = `${/\"/.test(a)} ${/\"/.test(b)}`; import '/v0/resource/plugins/example/tpl.js'; import(mod);",
+			"var q = `${/\"/.test(a)} ${/\"/.test(b)}`; import '/omc/api/v1/plugin-host/v0/resource/plugins/example/tpl.js'; import(((typeof __omcImportURL===\"function\"?__omcImportURL:(u=>u))(mod)));",
+		},
+		{
+			`const f = async function(){} / 2; import '/v0/resource/plugins/example/async-expr.js'; import(mod);`,
+			`const f = async function(){} / 2; import '/omc/api/v1/plugin-host/v0/resource/plugins/example/async-expr.js'; import(((typeof __omcImportURL==="function"?__omcImportURL:(u=>u))(mod)));`,
+		},
+		{
+			`async function decl() {} /['"]/.test(s); import '/v0/resource/plugins/example/async-decl.js';`,
+			`async function decl() {} /['"]/.test(s); import '/omc/api/v1/plugin-host/v0/resource/plugins/example/async-decl.js';`,
+		},
+		{
+			`const obj = { class: {} / 2 }; import '/v0/resource/plugins/example/obj-class.js';`,
+			`const obj = { class: {} / 2 }; import '/omc/api/v1/plugin-host/v0/resource/plugins/example/obj-class.js';`,
 		},
 		// Semicolonless import(url) followed by a block statement must still be wrapped.
 		{
