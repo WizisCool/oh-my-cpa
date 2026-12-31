@@ -14,8 +14,9 @@ import { Switch } from '../../../shared/components/common/Switch';
 import { CardsPlaceholder } from '../../../shared/components/common/PageLoading';
 import { LoadingRegion } from '../../../shared/components/common/Placeholder';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { DeleteOutlined, ExternalLinkOutlined, GithubOutlined, MoreOutlined, PackageSearchOutlined, SettingOutlined, ShopOutlined, UpgradeOutlined } from '../../../shared/components/icons';
-import { api, apiErrorCode, describeError } from '../../../shared/api/client';
+import { DeleteOutlined, ExternalLinkOutlined, GithubOutlined, MoreOutlined, PackageSearchOutlined, ReloadOutlined, SettingOutlined, ShopOutlined, UpgradeOutlined } from '../../../shared/components/icons';
+import { api, ApiError, apiErrorCode, describeError } from '../../../shared/api/client';
+import { QUERY_KEYS } from '../../../shared/api/queryKeys';
 import { useI18n, useT } from '../../../shared/i18n';
 import { selectInstalledPluginMetadata } from '../../../shared/types/pluginStoreMetadata';
 import type { PluginItem, StorePluginItem } from '../../../shared/types/plugin';
@@ -24,7 +25,7 @@ import { filterInstalledPlugins, installedPluginOrigin, isStoreInstallBlocked, m
 import type { MessageKey } from '../../../shared/i18n/catalog';
 import { PluginInstallModal } from './PluginInstallModal';
 import { PluginUpdateAllModal } from './PluginUpdateAllModal';
-import { waitForPluginRuntime } from './pluginRuntime';
+import { isPluginRunning, waitForPluginRuntime } from './pluginRuntime';
 import { formatPluginVersion, PluginLogo, PluginOriginBadge, PluginStateLabel } from './PluginParts';
 import styles from './Plugins.module.css';
 import { useToast } from '../../../shared/components/feedback';
@@ -102,6 +103,7 @@ export function InstalledPluginsPanel({
   const [query, setQuery] = React.useState('');
   const [stateFilter, setStateFilter] = React.useState<InstalledStateFilter>('all');
   const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
+  const [refreshingModelIds, setRefreshingModelIds] = React.useState<ReadonlySet<string>>(() => new Set());
   const [updating, setUpdating] = React.useState<StorePluginItem | null>(null);
   const [bulkUpdates, setBulkUpdates] = React.useState<StorePluginItem[] | null>(null);
   const moreButtonRefs = React.useRef(new Map<string, HTMLElement>());
@@ -198,6 +200,62 @@ export function InstalledPluginsPanel({
     },
   });
 
+  const refreshModelsMutation = useMutation({
+    mutationFn: ({ id }: { id: string; name: string }) => api.refreshPluginModels(id),
+    onMutate: ({ id }) => {
+      setRefreshingModelIds((current) => {
+        const next = new Set(current);
+        next.add(id);
+        return next;
+      });
+    },
+    onSuccess: (result, variables) => {
+      toast.success(t('plugin.refresh_models_success', { name: variables.name }), {
+        detail: t('plugin.refresh_models_summary', {
+          models: result.registered_models,
+          auths: result.refreshed_auths,
+        }),
+      });
+    },
+    onError: (err: unknown) => {
+      const code = apiErrorCode(err);
+      if (code === 'capability_missing' || (err instanceof ApiError && err.status === 501)) {
+        toast.warning(t('plugin.refresh_models_unsupported'));
+        return;
+      }
+      if (code === 'plugin_fused') {
+        toast.warning(t('plugin.refresh_models_fused'));
+        return;
+      }
+      if (code === 'plugin_not_found') {
+        toast.warning(t('plugin.refresh_models_not_found'));
+        return;
+      }
+      if (code === 'plugin_model_refresh_unavailable') {
+        toast.warning(t('plugin.refresh_models_unavailable'));
+        return;
+      }
+      toast.error(t('plugin.refresh_models_failed'), { error: err });
+    },
+    onSettled: (_data, _err, variables) => {
+      setRefreshingModelIds((current) => {
+        if (!current.has(variables.id)) return current;
+        const next = new Set(current);
+        next.delete(variables.id);
+        return next;
+      });
+      // Reconcile model queries regardless of outcome: an ambiguous failure (dropped response
+      // or timeout) may follow a completed registration update on CPA.
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.plugins });
+      void queryClient.invalidateQueries({ queryKey: ['management-oauth-provider-models'] });
+      void queryClient.invalidateQueries({ queryKey: ['auth-file-models'] });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.modelSquare });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.quota });
+      void queryClient.invalidateQueries({ queryKey: ['playground-models'] });
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.routingModels });
+    },
+  });
+
   if (isLoading) {
     return (
       <LoadingRegion className={styles.empty}>
@@ -290,6 +348,9 @@ export function InstalledPluginsPanel({
                 const version = formatPluginVersion(plugin.metadata?.version || listing?.installed_version);
                 const isUpdating = enabledMutation.isPending && enabledMutation.variables?.id === plugin.id;
                 const isDeleting = deleteMutation.isPending && deleteMutation.variables === plugin.id;
+                const canRefreshModels = isPluginRunning(plugin);
+                const isRefreshingModels = refreshingModelIds.has(plugin.id);
+                const isRowBusy = isDeleting || isRefreshingModels;
                 const repositoryURL = safeExternalURL(plugin.repository_url || listing?.repository_url);
                 const homepageURL = safeExternalURL(metadata.homepage);
                 const hasHomepage = homepageURL !== undefined && homepageURL !== repositoryURL;
@@ -302,8 +363,9 @@ export function InstalledPluginsPanel({
                       else moreButtonRefs.current.delete(plugin.id);
                     }}
                     icon={<MoreOutlined />}
-                    loading={isDeleting}
-                    disabled={isDeleting}
+                    loading={isRowBusy}
+                    disabled={isRowBusy}
+                    data-tip={isRefreshingModels ? t('plugin.refresh_models_busy') : undefined}
                     aria-label={`${t('common.more')}: ${name}`}
                     aria-haspopup="menu"
                   />
@@ -392,10 +454,19 @@ export function InstalledPluginsPanel({
                                 </>
                               )}
                               <DropdownMenuGroup>
+                                {canRefreshModels && (
+                                  <DropdownMenuItem
+                                    icon={<ReloadOutlined />}
+                                    disabled={isDemo || isUpdating || isRefreshingModels}
+                                    onClick={() => refreshModelsMutation.mutate({ id: plugin.id, name })}
+                                  >
+                                    {isDemo ? <Tooltip title={t('demo.blocked')}>{t('plugin.refresh_models')}</Tooltip> : t('plugin.refresh_models')}
+                                  </DropdownMenuItem>
+                                )}
                                 <DropdownMenuItem
                                   icon={<DeleteOutlined />}
                                   danger
-                                  disabled={isDemo || isUpdating}
+                                  disabled={isDemo || isUpdating || isRefreshingModels}
                                   onClick={() => setPendingDeleteId(plugin.id)}
                                 >
                                   {isDemo ? <Tooltip title={t('demo.blocked')}>{t('plugin.delete')}</Tooltip> : t('plugin.delete')}
@@ -416,7 +487,7 @@ export function InstalledPluginsPanel({
                               size="sm"
                               className={styles['update-button']}
                               icon={<UpgradeOutlined />}
-                              disabled={isDemo || isDeleting || isStoreInstallBlocked(listing) !== undefined}
+                              disabled={isDemo || isRowBusy || isStoreInstallBlocked(listing) !== undefined}
                               onClick={() => setUpdating(listing)}
                               aria-label={t('plugin.update_label_to', { name, version: formatPluginVersion(listing.version) })}
                               data-testid="plugin-row-update"
@@ -430,7 +501,7 @@ export function InstalledPluginsPanel({
                           size="small"
                           checked={plugin.enabled}
                           loading={isUpdating}
-                          disabled={isDemo || isDeleting}
+                          disabled={isDemo || isRowBusy}
                           data-tip={isDemo ? t('demo.blocked') : undefined}
                           onChange={(checked) => enabledMutation.mutate({ id: plugin.id, enabled: checked })}
                           aria-label={t('plugin.toggle_label', { name })}

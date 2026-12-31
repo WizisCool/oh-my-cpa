@@ -62,7 +62,7 @@ func writePluginFacadeError(writer http.ResponseWriter, err error) {
 	}
 	status := http.StatusBadGateway
 	switch httpErr.StatusCode {
-	case http.StatusNotFound, http.StatusConflict, http.StatusTooManyRequests:
+	case http.StatusNotFound, http.StatusConflict, http.StatusTooManyRequests, http.StatusServiceUnavailable:
 		status = httpErr.StatusCode
 	case http.StatusBadRequest:
 		status = http.StatusUnprocessableEntity
@@ -102,6 +102,21 @@ type SetPluginEnabledResponseDTO struct {
 	Status  string `json:"status"`
 	ID      string `json:"id"`
 	Enabled bool   `json:"enabled"`
+}
+
+// PluginModelRefreshResultDTO summarizes one plugin's runtime model registration refresh.
+type PluginModelRefreshResultDTO struct {
+	PluginID         string `json:"plugin_id"`
+	RefreshedAuths   int    `json:"refreshed_auths"`
+	RegisteredModels int    `json:"registered_models"`
+}
+
+// RefreshPluginModelsResponseDTO reports the outcome of refreshing one plugin's runtime model registrations.
+type RefreshPluginModelsResponseDTO struct {
+	Status           string `json:"status"`
+	PluginID         string `json:"plugin_id"`
+	RefreshedAuths   int    `json:"refreshed_auths"`
+	RegisteredModels int    `json:"registered_models"`
 }
 
 // PluginConfigResponseDTO wraps a plugin's configuration object.
@@ -296,6 +311,88 @@ func (h *Handler) setPluginEnabled(writer http.ResponseWriter, request *http.Req
 		ID:      pluginID,
 		Enabled: *req.Enabled,
 	})
+}
+
+// refreshPluginModels triggers CPA v8.1.42+'s runtime-only model registration refresh
+// for one running plugin. It is a runtime action, not a configuration write: it takes
+// no config write lock, writes no backup, and does not modify plugins.configs.<id>.
+//
+// @Summary Refresh a plugin's model registrations
+// @Description Re-register static and per-auth models for a running CPA plugin without editing config.yaml.
+// @Tags Plugins
+// @Produce json
+// @Security CookieAuth
+// @Param id path string true "Plugin ID"
+// @Success 200 {object} RefreshPluginModelsResponseDTO
+// @Failure 400 {object} ErrorResponseDTO
+// @Failure 401 {object} ErrorResponseDTO
+// @Failure 404 {object} ErrorResponseDTO
+// @Failure 409 {object} ErrorResponseDTO
+// @Failure 422 {object} ErrorResponseDTO
+// @Failure 500 {object} ErrorResponseDTO
+// @Failure 501 {object} ErrorResponseDTO
+// @Failure 502 {object} ErrorResponseDTO
+// @Failure 503 {object} ErrorResponseDTO
+// @Router /v1/management/plugins/{id}/models/refresh [post]
+func (h *Handler) refreshPluginModels(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	pluginID, ok := pluginIDFromRequest(writer, request)
+	if !ok {
+		return
+	}
+
+	client, ok := h.managementClientOrError(writer, request)
+	if !ok {
+		return
+	}
+
+	target := security.RedactText(pluginID)
+	if auditErr := h.recordAudit(request, "plugin.refresh_models", "plugin", target, "attempt", nil); auditErr != nil {
+		writeError(writer, http.StatusInternalServerError, "audit failure; plugin model refresh aborted")
+		return
+	}
+
+	result, err := client.RefreshPluginModels(request.Context(), pluginID)
+	// Invalidate handler read caches and schedule provenance refresh even on error:
+	// an ambiguous failure (timeout, dropped connection, undecodable 2xx body) may
+	// follow a completed registration update, and state errors (404/409) benefit
+	// from converging immediately instead of serving a stale read-cache entry.
+	h.invalidateReadCachesForScopes("management-plugins")
+	if h.readCaches != nil {
+		h.readCaches.gatewayModels.Invalidate()
+		h.readCaches.routingModels.Invalidate()
+	}
+	h.requestModelSquareProvenanceRefresh()
+	if err != nil {
+		h.recordPluginAuditOutcome(request, "plugin.refresh_models", target, "failure", map[string]any{"error": security.RedactText(err.Error())})
+		writePluginFacadeError(writer, err)
+		return
+	}
+
+	resolvedID := boundedText(result.PluginID, pluginTextLimit)
+	if resolvedID == "" {
+		resolvedID = pluginID
+	}
+	refreshedAuths := max(0, result.RefreshedAuths)
+	registeredModels := max(0, result.RegisteredModels)
+
+	h.recordPluginAuditOutcome(request, "plugin.refresh_models", target, "success", map[string]any{
+		"refreshed_auths":   refreshedAuths,
+		"registered_models": registeredModels,
+	})
+
+	writeJSON(writer, http.StatusOK, RefreshPluginModelsResponseDTO{
+		Status:           "ok",
+		PluginID:         resolvedID,
+		RefreshedAuths:   refreshedAuths,
+		RegisteredModels: registeredModels,
+	})
+}
+
+func (h *Handler) recordPluginAuditOutcome(request *http.Request, action, target, outcome string, details map[string]any) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), 5*time.Second)
+	defer cancel()
+	_ = h.recordAudit(request.WithContext(ctx), action, "plugin", target, outcome, details)
 }
 
 // getPluginConfig reads one plugin's settings document.

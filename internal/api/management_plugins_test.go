@@ -22,6 +22,7 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/crypto"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/domain"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
+	"github.com/oh-my-cpa/oh-my-cpa/internal/statecoord"
 )
 
 type pluginMockState struct {
@@ -54,6 +55,13 @@ type pluginMockState struct {
 	storeUnavailable   bool
 	storeFailureBody   string
 	storeFailureStatus int
+	modelRefreshCalls  []string
+	modelRefreshStatus int
+	modelRefreshBody   string
+	onModelRefresh     func()
+	pluginsReads       int
+	gatewayModels      []string
+	gatewayModelReads  int
 }
 
 type pluginRouteCall struct {
@@ -108,7 +116,16 @@ func startPluginTestServer(t *testing.T) (*http.Client, string, *repository.Repo
 				_, _ = writer.Write([]byte(`{"error":"invalid client key"}`))
 				return
 			}
-			_, _ = writer.Write([]byte(`{"data":[{"id":"gpt-plugin-synthetic"}]}`))
+			state.gatewayModelReads++
+			models := state.gatewayModels
+			if len(models) == 0 {
+				models = []string{"gpt-plugin-synthetic"}
+			}
+			data := make([]map[string]string, 0, len(models))
+			for _, id := range models {
+				data = append(data, map[string]string{"id": id})
+			}
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": data})
 		case path == "/v8/management/config/config-version":
 			_, _ = writer.Write([]byte(`8`))
 		case path == "/v0/management/config.yaml":
@@ -183,6 +200,7 @@ func startPluginTestServer(t *testing.T) (*http.Client, string, *repository.Repo
 			state.routeCalls = append(state.routeCalls, pluginRouteCall{method: request.Method, path: path})
 			_, _ = writer.Write([]byte(`{"secret":"raw-core-document"}`))
 		case path == "/v8/management/plugins" && request.Method == http.MethodGet:
+			state.pluginsReads++
 			if state.pluginsResponse != "" {
 				_, _ = writer.Write([]byte(state.pluginsResponse))
 				return
@@ -229,6 +247,19 @@ func startPluginTestServer(t *testing.T) (*http.Client, string, *repository.Repo
 			state.configYAML += "# written\n"
 			state.configPuts++
 			_, _ = writer.Write([]byte(`{"status":"ok"}`))
+		case strings.HasPrefix(path, "/v8/management/plugins/") && strings.HasSuffix(path, "/models/refresh") && request.Method == http.MethodPost:
+			trimmed := strings.TrimPrefix(path, "/v8/management/plugins/")
+			id := strings.TrimSuffix(trimmed, "/models/refresh")
+			state.modelRefreshCalls = append(state.modelRefreshCalls, id)
+			if state.onModelRefresh != nil {
+				state.onModelRefresh()
+			}
+			if state.modelRefreshStatus != 0 {
+				writer.WriteHeader(state.modelRefreshStatus)
+				_, _ = writer.Write([]byte(state.modelRefreshBody))
+				return
+			}
+			_, _ = writer.Write([]byte(`{"status":"ok","plugin_id":"` + id + `","refreshed_auths":2,"registered_models":11}`))
 		case strings.HasPrefix(path, "/v8/management/plugins/") && request.Method == http.MethodDelete:
 			parts := strings.Split(path, "/")
 			id := parts[len(parts)-1]
@@ -1270,5 +1301,217 @@ func TestListPluginsProjectsBoundedV8RuntimeIdentity(t *testing.T) {
 		if _, exists := unregRaw[omitted]; exists {
 			t.Fatalf("unregistered plugin exposed %s = %s", omitted, unregRaw[omitted])
 		}
+	}
+}
+
+func TestRefreshPluginModelsRuntimeAction(t *testing.T) {
+	t.Parallel()
+	client, baseURL, repo, state := startPluginTestServer(t)
+
+	// Runtime refresh must NOT contend on the config write lock, edit config.yaml, or create a backup.
+	gate := &state.handler.providerWrites
+	gate.acquireTimeout = 50 * time.Millisecond
+	if err := gate.acquire(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer gate.release()
+
+	genBefore := state.handler.readCaches.pluginGen.Load()
+	resp, body := doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/plugins/logger/models/refresh", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST models/refresh status = %d body = %s", resp.StatusCode, body)
+	}
+	if resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", resp.Header.Get("Cache-Control"))
+	}
+	var dto RefreshPluginModelsResponseDTO
+	if err := json.Unmarshal(body, &dto); err != nil {
+		t.Fatal(err)
+	}
+	if dto.Status != "ok" || dto.PluginID != "logger" || dto.RefreshedAuths != 2 || dto.RegisteredModels != 11 {
+		t.Fatalf("dto = %#v", dto)
+	}
+	if state.handler.readCaches.pluginGen.Load() <= genBefore {
+		t.Fatal("expected management-plugins read cache invalidation on success")
+	}
+	state.mu.Lock()
+	if state.configPuts != 0 || len(state.configWrites) != 0 {
+		t.Fatalf("runtime refresh wrote config: puts=%d writes=%v", state.configPuts, state.configWrites)
+	}
+	if !slices.Equal(state.modelRefreshCalls, []string{"logger"}) {
+		t.Fatalf("CPA model refresh calls = %v", state.modelRefreshCalls)
+	}
+	state.mu.Unlock()
+	if backups, err := (repository.ConfigBackupStore{Repo: repo}).List(context.Background()); err != nil || len(backups) != 0 {
+		t.Fatalf("runtime refresh must not write config backups: backups=%d err=%v", len(backups), err)
+	}
+
+	// Verify attempt and success audit rows in the plugin.* family with target_type "plugin".
+	events, err := repo.ListAuditEvents(context.Background(), 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawAttempt, sawSuccess bool
+	for _, ev := range events {
+		if ev.Action != "plugin.refresh_models" || ev.TargetType != "plugin" || ev.TargetID != "logger" {
+			continue
+		}
+		if ev.Result == "attempt" {
+			sawAttempt = true
+		}
+		if ev.Result == "success" {
+			sawSuccess = true
+			if ev.Details["refreshed_auths"] != float64(2) || ev.Details["registered_models"] != float64(11) {
+				t.Fatalf("success audit details = %#v", ev.Details)
+			}
+		}
+	}
+	if !sawAttempt || !sawSuccess {
+		t.Fatalf("missing audit rows: attempt=%t success=%t", sawAttempt, sawSuccess)
+	}
+
+	// Preserve CPA plugin error codes & statuses (including 409 plugin_fused and 503 unavailable)
+	// and map older gateways (< v8.1.42) to 501 capability_missing.
+	for _, tc := range []struct {
+		name           string
+		upstreamStatus int
+		upstreamBody   string
+		wantStatus     int
+		wantCode       string
+	}{
+		{"fused", http.StatusConflict, `{"error":"plugin_fused","message":"plugin is fused"}`, http.StatusConflict, "plugin_fused"},
+		{"not found", http.StatusNotFound, `{"error":"plugin_not_found","message":"plugin not found or disabled"}`, http.StatusNotFound, "plugin_not_found"},
+		{"unavailable", http.StatusServiceUnavailable, `{"error":"plugin_model_refresh_unavailable","message":"plugin model refresh is unavailable"}`, http.StatusServiceUnavailable, "plugin_model_refresh_unavailable"},
+		{"failed", http.StatusBadGateway, `{"error":"plugin_model_refresh_failed","message":"upstream error"}`, http.StatusBadGateway, "plugin_model_refresh_failed"},
+		{"legacy 404", http.StatusNotFound, "404 page not found", http.StatusNotImplemented, "capability_missing"},
+		{"legacy 405", http.StatusMethodNotAllowed, "405 method not allowed", http.StatusNotImplemented, "capability_missing"},
+		{"legacy 501", http.StatusNotImplemented, "501 not implemented", http.StatusNotImplemented, "capability_missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state.mu.Lock()
+			state.modelRefreshStatus = tc.upstreamStatus
+			state.modelRefreshBody = tc.upstreamBody
+			state.mu.Unlock()
+			errResp, errBody := doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/plugins/logger/models/refresh", "")
+			var payload map[string]any
+			if err := json.Unmarshal(errBody, &payload); err != nil {
+				t.Fatalf("%s: non-json body %q", tc.name, string(errBody))
+			}
+			if errResp.StatusCode != tc.wantStatus || payload["code"] != tc.wantCode {
+				t.Fatalf("%s: got status=%d code=%v body=%s, want status=%d code=%s", tc.name, errResp.StatusCode, payload["code"], errBody, tc.wantStatus, tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestRefreshPluginModelsFailsClosedWhenAuditUnavailable(t *testing.T) {
+	t.Parallel()
+	client, baseURL, repo, state := startPluginTestServer(t)
+	if _, err := repo.SQL().Exec(`CREATE TRIGGER deny_plugin_model_refresh BEFORE INSERT ON audit_events WHEN NEW.action = 'plugin.refresh_models' BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	resp, body := doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/plugins/logger/models/refresh", "")
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d body = %s, want 500", resp.StatusCode, body)
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if len(state.modelRefreshCalls) != 0 {
+		t.Fatalf("unaudited refresh reached CPA: %v", state.modelRefreshCalls)
+	}
+}
+
+func TestRefreshPluginModelsInvalidatesCachesOnUnreadableResponse(t *testing.T) {
+	t.Parallel()
+	client, baseURL, repo, state := startPluginTestServer(t)
+	// Activate production read-cache TTLs so reads hit handler caches until invalidated.
+	state.handler.stateCoord = statecoord.New(statecoord.Options[projectedConfigState]{})
+
+	state.mu.Lock()
+	state.pluginsResponse = `{"plugins_enabled":true,"plugins_dir":"/srv/cpa/plugins","plugins":[{"id":"logger","configured":true,"registered":true,"enabled":true,"effective_enabled":true,"runtime_generation":1,"metadata":{"name":"Logger","version":"1.0.0"}}]}`
+	state.gatewayModels = []string{"gpt-plugin-before"}
+	state.mu.Unlock()
+
+	// Prime management-plugins, gatewayModels, and routingModels read caches.
+	resp, body := doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/management/plugins", "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"runtime_generation":"1"`) {
+		t.Fatalf("initial GET /plugins: %d %s", resp.StatusCode, body)
+	}
+	resp, _ = doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/management/plugins", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("cached GET /plugins: %d", resp.StatusCode)
+	}
+	instance, err := repo.GetInstance(context.Background(), defaultInstanceID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgmtClient, err := state.handler.clientForInstance(context.Background(), instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modelsBefore, err := state.handler.readCachedGatewayModels(context.Background(), mgmtClient, "fp-logger", "synthetic-client-key")
+	if err != nil || len(modelsBefore) != 1 || modelsBefore[0].ID != "gpt-plugin-before" {
+		t.Fatalf("initial gatewayModels = %#v err=%v", modelsBefore, err)
+	}
+	if _, err := state.handler.readCachedGatewayModels(context.Background(), mgmtClient, "fp-logger", "synthetic-client-key"); err != nil {
+		t.Fatal(err)
+	}
+	routingLoads := 0
+	if _, err := state.handler.readCaches.routingModels.GetOrLoad(context.Background(), "routing-test-key", 5*time.Second, func(context.Context) (routingModelsDTO, error) {
+		routingLoads++
+		return routingModelsDTO{Models: map[string][]string{"logger": {"gpt-plugin-before"}}}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state.mu.Lock()
+	if state.pluginsReads != 1 || state.gatewayModelReads != 1 {
+		t.Fatalf("expected caches to absorb repeat reads: pluginsReads=%d gatewayModelReads=%d", state.pluginsReads, state.gatewayModelReads)
+	}
+	// CPA applies the registration refresh, updates its served state, then returns an unreadable 200 body.
+	state.onModelRefresh = func() {
+		state.pluginsResponse = `{"plugins_enabled":true,"plugins_dir":"/srv/cpa/plugins","plugins":[{"id":"logger","configured":true,"registered":true,"enabled":true,"effective_enabled":true,"runtime_generation":2,"metadata":{"name":"Logger","version":"1.0.0"}}]}`
+		state.gatewayModels = []string{"gpt-plugin-before", "gpt-plugin-after"}
+	}
+	state.modelRefreshStatus = http.StatusOK
+	state.modelRefreshBody = `{"status":"ok","plugin_id":"logger"`
+	state.mu.Unlock()
+
+	// Drain any pending provenance refresh signal before triggering the refresh.
+	select {
+	case <-state.handler.modelSquareRefreshSignal():
+	default:
+	}
+
+	genBefore := state.handler.readCaches.pluginGen.Load()
+	resp, body = doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/plugins/logger/models/refresh", "")
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("unreadable refresh status = %d body = %s, want 502", resp.StatusCode, body)
+	}
+	if state.handler.readCaches.pluginGen.Load() <= genBefore {
+		t.Fatal("expected management-plugins cache invalidation on unreadable refresh response")
+	}
+	select {
+	case <-state.handler.modelSquareRefreshSignal():
+	default:
+		t.Fatal("expected provenance refresh signal on unreadable refresh response")
+	}
+
+	// Subsequent reads must converge on the updated registrations instead of serving primed caches.
+	resp, body = doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/management/plugins", "")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"runtime_generation":"2"`) {
+		t.Fatalf("post-error GET /plugins did not converge: %d %s", resp.StatusCode, body)
+	}
+	modelsAfter, err := state.handler.readCachedGatewayModels(context.Background(), mgmtClient, "fp-logger", "synthetic-client-key")
+	if err != nil || len(modelsAfter) != 2 || modelsAfter[0].ID != "gpt-plugin-after" || modelsAfter[1].ID != "gpt-plugin-before" {
+		t.Fatalf("post-error gatewayModels did not converge: %#v err=%v", modelsAfter, err)
+	}
+	if _, err := state.handler.readCaches.routingModels.GetOrLoad(context.Background(), "routing-test-key", 5*time.Second, func(context.Context) (routingModelsDTO, error) {
+		routingLoads++
+		return routingModelsDTO{Models: map[string][]string{"logger": {"gpt-plugin-after"}}}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if routingLoads != 2 {
+		t.Fatalf("routingModels cache was not invalidated: loads=%d, want 2", routingLoads)
 	}
 }

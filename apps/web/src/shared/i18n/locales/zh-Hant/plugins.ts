@@ -240,4 +240,13 @@ export default {
   "plugin.routes_hint": "CPA 僅轉發給 {name} 的管理 API 路徑",
   "plugin.routes_empty": "暫無活躍路由",
   "plugin.routes_copy": "複製路徑",
+  "plugin.refresh_models": "重新整理模型",
+  "plugin.refresh_models_busy": "正在重新整理模型…",
+  "plugin.refresh_models_success": "已重新整理「{name}」的模型",
+  "plugin.refresh_models_summary": "已註冊 {models} 個模型，已為 {auths} 個憑證更新模型",
+  "plugin.refresh_models_unsupported": "目前閘道不支援重新整理外掛模型",
+  "plugin.refresh_models_fused": "外掛已熔斷，無法重新整理模型",
+  "plugin.refresh_models_not_found": "外掛未執行或已停用，無法重新整理模型",
+  "plugin.refresh_models_unavailable": "閘道暫時無法重新整理外掛模型",
+  "plugin.refresh_models_failed": "無法重新整理外掛模型",
 } satisfies Translation<typeof source>;

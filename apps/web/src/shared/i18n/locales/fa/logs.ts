@@ -179,6 +179,7 @@ export default {
   'audit.action.plugin.disable': 'غیرفعال کردن افزونه',
   'audit.action.plugin.delete': 'حذف افزونه',
   'audit.action.plugin.config': 'پیکربندی افزونه',
+  'audit.action.plugin.refresh_models': 'به‌روزرسانی مدل‌های افزونه',
   'audit.action.plugin.route_call': 'فراخوانی مسیر افزونه',
   'audit.action.plugin.source': 'به‌روزرسانی منبع افزونه',
   'audit.action.logs.clear': 'پاک کردن لاگ CPA',

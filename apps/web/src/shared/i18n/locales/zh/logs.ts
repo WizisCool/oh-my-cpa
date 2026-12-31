@@ -176,6 +176,7 @@ export default {
   'audit.action.plugin.disable': '停用插件',
   'audit.action.plugin.delete': '删除插件',
   'audit.action.plugin.config': '修改插件配置',
+  'audit.action.plugin.refresh_models': '刷新插件模型',
   'audit.action.plugin.route_call': '调用插件接口',
   'audit.action.plugin.source': '更新插件源',
   'audit.action.logs.clear': '清空 CPA 日志',

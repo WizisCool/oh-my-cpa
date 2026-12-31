@@ -531,3 +531,59 @@ describe('plugin scoped route contract', () => {
     expect(calls[8]!.headers['x-omc-plugin-id']).toBeUndefined();
   });
 });
+
+describe('plugin model refresh contract', () => {
+  it('posts per-plugin refresh and optional catalog plugin refresh options under configured basePath', async () => {
+    vi.stubGlobal('window', { __OMCPA_CONFIG__: { basePath: '/omc' } });
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      calls.push({
+        url: input,
+        method: init?.method ?? 'GET',
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      if (input.includes('/models/refresh')) {
+        return new Response(
+          JSON.stringify({ status: 'ok', plugin_id: 'workbuddy', refreshed_auths: 2, registered_models: 15 }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          catalogs: [
+            { catalog: 'catalog', status: 'refreshed', changed_providers: [] },
+            { catalog: 'codex-catalog', status: 'refreshed', changed_providers: [] },
+            { catalog: 'devin-catalog', status: 'skipped', changed_providers: [] },
+          ],
+          changed_providers: [],
+          plugins: [{ plugin_id: 'workbuddy', refreshed_auths: 2, registered_models: 15 }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }));
+
+    const pluginResult = await api.refreshPluginModels('workbuddy');
+    expect(pluginResult).toEqual({ status: 'ok', plugin_id: 'workbuddy', refreshed_auths: 2, registered_models: 15 });
+    expect(calls[0]).toEqual({
+      url: '/omc/api/v1/management/plugins/workbuddy/models/refresh',
+      method: 'POST',
+      body: undefined,
+    });
+
+    await api.refreshModelCatalogs();
+    expect(calls[1]).toEqual({
+      url: '/omc/api/v1/management/model-square/refresh-catalogs',
+      method: 'POST',
+      body: undefined,
+    });
+
+    const catalogResult = await api.refreshModelCatalogs({ include_plugins: true });
+    expect(calls[2]).toEqual({
+      url: '/omc/api/v1/management/model-square/refresh-catalogs',
+      method: 'POST',
+      body: JSON.stringify({ include_plugins: true }),
+    });
+    expect(catalogResult.plugins).toEqual([{ plugin_id: 'workbuddy', refreshed_auths: 2, registered_models: 15 }]);
+  });
+});

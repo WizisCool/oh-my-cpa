@@ -112,4 +112,9 @@ export default {
   "models.catalog_status.error": "重新整理失敗",
   "models.catalog_error.refresh_failed": "CPA 未能重新整理此目錄",
   "models.catalog_error.invalid_response": "無法讀取此目錄的重新整理結果",
+  "models.catalog_plugins_group": "外掛模型已重新整理",
+  "models.catalog_plugins_label": "外掛模型",
+  "models.catalog_plugin_summary": "已註冊 {models} 個模型，已為 {auths} 個憑證更新模型",
+  "models.catalogs_plugins_failed": "部分外掛模型未能重新整理",
+  "models.catalog_plugin_refresh_failed": "CPA 未能重新整理部分外掛模型",
 } satisfies Translation<typeof source>;

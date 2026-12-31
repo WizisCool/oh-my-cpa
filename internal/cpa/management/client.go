@@ -216,9 +216,10 @@ func (c *Client) send(request *http.Request) (*http.Response, ResponseMeta, erro
 	return c.sendAccepting(request, 0)
 }
 
-// Catalog refresh can publish some providers while returning 502. Its caller
-// must decode that answer rather than discard the successful catalog outcomes.
-func (c *Client) sendAccepting(request *http.Request, acceptedStatus int) (*http.Response, ResponseMeta, error) {
+// sendRaw dispatches an authenticated management request and returns the raw HTTP
+// response without enforcing status codes. Callers own closing the body and any
+// status-driven cache invalidation.
+func (c *Client) sendRaw(request *http.Request) (*http.Response, ResponseMeta, error) {
 	request.Header.Set("Authorization", "Bearer "+c.management)
 	start := time.Now()
 	response, err := c.httpClient.Do(request)
@@ -230,13 +231,23 @@ func (c *Client) sendAccepting(request *http.Request, acceptedStatus int) (*http
 		Header:     response.Header.Clone(),
 		Duration:   time.Since(start),
 	}
-	if (response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices) || response.StatusCode == acceptedStatus {
+	if response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices &&
+		request.URL != nil && strings.HasPrefix(request.URL.Path, managementV8Prefix+"/") {
 		// Passively harvest non-secret gateway identity/version headers stamped
 		// by CPA's authenticated middleware on every 2xx management response.
-		if response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices &&
-			request.URL != nil && strings.HasPrefix(request.URL.Path, managementV8Prefix+"/") {
-			c.observeGatewayHeaders(meta.Header)
-		}
+		c.observeGatewayHeaders(meta.Header)
+	}
+	return response, meta, nil
+}
+
+// sendAccepting accepts 2xx responses plus one caller-owned non-2xx status (for
+// example 304 Not Modified on conditional config reads).
+func (c *Client) sendAccepting(request *http.Request, acceptedStatus int) (*http.Response, ResponseMeta, error) {
+	response, meta, err := c.sendRaw(request)
+	if err != nil {
+		return nil, ResponseMeta{}, err
+	}
+	if (response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices) || response.StatusCode == acceptedStatus {
 		return response, meta, nil
 	}
 	defer response.Body.Close()

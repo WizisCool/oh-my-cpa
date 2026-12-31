@@ -1,14 +1,15 @@
 import React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { makeT, useI18n, type Lang } from '../src/shared/i18n';
+import { loadTranslator, makeT, useI18n, type Lang } from '../src/shared/i18n';
 import { PluginStorePanel } from '../src/features/plugins/components/PluginStorePanel';
 import { InstalledPluginsPanel } from '../src/features/plugins/components/InstalledPluginsPanel';
 import { PluginConfigDrawer } from '../src/features/plugins/components/PluginConfigDrawer';
 import { storeListingsByPluginId } from '../src/features/plugins/components/pluginStoreLogic';
 import type { PluginItem, PluginStoreResponse, StorePluginItem } from '../src/shared/types/plugin';
 import { installOmcApi, json } from './support/omcApi';
-import { openSelect, renderWithOmc } from './support/render';
+import { createTestQueryClient, openSelect, renderWithOmc } from './support/render';
+import { QUERY_KEYS } from '../src/shared/api/queryKeys';
 import { ThemeProvider } from '../src/shared/theme/ThemeContext';
 import { PluginsPage } from '../src/features/plugins/PluginsPage';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -581,4 +582,125 @@ it('shows the loaded copy\'s identity and routes in the drawer, copies full valu
   act(() => show(installed));
   await waitFor(() => expect(screen.getByRole('dialog').querySelector('[data-plugin-runtime]')).toBeNull());
   Reflect.deleteProperty(navigator, 'clipboard');
+});
+
+it('offers Refresh models only on running non-fused plugins, disables it in demo, shows row busy state and reports counts or errors', async () => {
+  const t = makeT('en');
+  const server = installOmcApi();
+  const running: PluginItem = { ...installed, id: 'workbuddy', fused: false, metadata: { name: 'WorkBuddy' } };
+  const fused: PluginItem = { ...installed, id: 'fused-p', fused: true, metadata: { name: 'FusedP' } };
+  const stopped: PluginItem = { ...installed, id: 'stopped-p', enabled: false, effective_enabled: false, metadata: { name: 'StoppedP' } };
+  server.on('POST', '/management/plugins/workbuddy/models/refresh', () => ({
+    status: 'ok',
+    plugin_id: 'workbuddy',
+    refreshed_auths: 2,
+    registered_models: 12,
+  }));
+
+  const queryClient = createTestQueryClient();
+  const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+  const { unmount } = renderWithOmc(
+    <InstalledPluginsPanel
+      plugins={[running, fused, stopped]}
+      catalog={new Map()}
+      isLoading={false}
+      isPluginSystemEnabled
+      isDemo={false}
+      onConfigure={() => {}}
+      onBrowseStore={() => {}}
+      onOpenSettings={() => {}}
+      onCheckUpdates={async () => {}}
+      isCheckingUpdates={false}
+    />,
+    { client: queryClient },
+  );
+
+  // Fused and disabled plugins do not expose Refresh models in their card menu.
+  for (const label of ['FusedP', 'StoppedP']) {
+    const trigger = await screen.findByRole('button', { name: `${t('common.more')}: ${label}` });
+    fireEvent.click(trigger);
+    await screen.findByRole('menuitem', { name: new RegExp(t('plugin.delete')) });
+    expect(screen.queryByRole('menuitem', { name: new RegExp(t('plugin.refresh_models')) })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menuitem', { name: new RegExp(t('plugin.delete')) })).toBeNull());
+  }
+
+  // Running non-fused plugin exposes Refresh models, marks the row busy while in flight, and reports counts.
+  const hold = server.hold('POST', '/management/plugins/workbuddy/models/refresh');
+  const more = screen.getByRole('button', { name: `${t('common.more')}: WorkBuddy` });
+  fireEvent.click(more);
+  fireEvent.click(await screen.findByRole('menuitem', { name: new RegExp(t('plugin.refresh_models')) }));
+  await hold.arrived;
+  await waitFor(() => expect(more.getAttribute('aria-busy')).toBe('true'));
+  expect((more as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => hold.release());
+  await waitFor(() => expect(more.getAttribute('aria-busy')).toBeNull());
+  expect(await screen.findByText(t('plugin.refresh_models_success', { name: 'WorkBuddy' }))).toBeTruthy();
+  expect(screen.getByText('12 models registered, models updated for 2 credentials')).toBeTruthy();
+  // Persian summary formats both counts with Persian digits through ICU `#`.
+  const tFa = await loadTranslator('fa');
+  expect(tFa('plugin.refresh_models_summary', { models: 12, auths: 2 })).toContain('۱۲');
+  expect(tFa('plugin.refresh_models_summary', { models: 12, auths: 2 })).toContain('۲');
+  expect(tFa('models.catalog_plugin_summary', { models: 12, auths: 2 })).toContain('۱۲');
+  expect(tFa('models.catalog_plugin_summary', { models: 12, auths: 2 })).toContain('۲');
+
+  const invalidatedKeys = () => invalidateSpy.mock.calls.map(([arg]) => arg?.queryKey);
+  expect(invalidatedKeys()).toEqual(expect.arrayContaining([
+    QUERY_KEYS.plugins,
+    ['management-oauth-provider-models'],
+    ['auth-file-models'],
+    QUERY_KEYS.modelSquare,
+    QUERY_KEYS.quota,
+    ['playground-models'],
+    QUERY_KEYS.routingModels,
+  ]));
+
+  // Ambiguous failures (e.g. 502 after CPA mutated) still reconcile model queries via onSettled.
+  invalidateSpy.mockClear();
+  server.on('POST', '/management/plugins/workbuddy/models/refresh', () => json({ error: 'upstream timeout' }, 502));
+  fireEvent.click(more);
+  fireEvent.click(await screen.findByRole('menuitem', { name: new RegExp(t('plugin.refresh_models')) }));
+  expect(await screen.findByText(t('plugin.refresh_models_failed'))).toBeTruthy();
+  expect(invalidatedKeys()).toEqual(expect.arrayContaining([
+    QUERY_KEYS.plugins,
+    ['management-oauth-provider-models'],
+    ['auth-file-models'],
+    QUERY_KEYS.modelSquare,
+    QUERY_KEYS.quota,
+    ['playground-models'],
+    QUERY_KEYS.routingModels,
+  ]));
+
+  // Specific CPA error codes map to localized warnings.
+  for (const [status, code, expectedKey] of [
+    [501, 'capability_missing', 'plugin.refresh_models_unsupported'],
+    [409, 'plugin_fused', 'plugin.refresh_models_fused'],
+    [404, 'plugin_not_found', 'plugin.refresh_models_not_found'],
+    [503, 'plugin_model_refresh_unavailable', 'plugin.refresh_models_unavailable'],
+  ] as const) {
+    server.on('POST', '/management/plugins/workbuddy/models/refresh', () => json({ error: code, code }, status));
+    fireEvent.click(more);
+    fireEvent.click(await screen.findByRole('menuitem', { name: new RegExp(t('plugin.refresh_models')) }));
+    expect(await screen.findByText(t(expectedKey))).toBeTruthy();
+  }
+
+  // Demo mode keeps Refresh models disabled.
+  unmount();
+  renderWithOmc(
+    <InstalledPluginsPanel
+      plugins={[running]}
+      catalog={new Map()}
+      isLoading={false}
+      isPluginSystemEnabled
+      isDemo
+      onConfigure={() => {}}
+      onBrowseStore={() => {}}
+      onOpenSettings={() => {}}
+      onCheckUpdates={async () => {}}
+      isCheckingUpdates={false}
+    />,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: `${t('common.more')}: WorkBuddy` }));
+  const demoItem = await screen.findByRole('menuitem', { name: new RegExp(t('plugin.refresh_models')) });
+  expect(demoItem.getAttribute('aria-disabled')).toBe('true');
 });

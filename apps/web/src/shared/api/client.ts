@@ -24,7 +24,7 @@ import type {
   RankingSyncResult,
 } from '../types/ranking';
 import type { WarmupRunResponse, WarmupStateView, WarmupTaskInput } from '../types/warmup';
-import type { ModelCatalogRefreshResult, ModelSquareDirectory } from '../types/modelSquare';
+import type { ModelCatalogRefreshRequest, ModelCatalogRefreshResult, ModelSquareDirectory } from '../types/modelSquare';
 import type { CustomIcon } from '../types/customIcons';
 import type { IdentityDirectoryResponse } from '../types/identityDirectory';
 import type { InstalledFont } from '../types/fonts';
@@ -98,6 +98,7 @@ import {
   type PluginInstallResponse,
   type PluginItem,
   type PluginManagementRouteMethod,
+  type PluginModelRefreshResult,
   type PluginSettings,
   type PluginSettingsUpdate,
   type PluginsResponse,
@@ -942,11 +943,16 @@ export const api = {
   },
 
   /**
-   * Asks CPA to fetch its model catalogs now. A partial failure answers 502 with the same report,
-   * which `isModelCatalogRefreshResult` reads back out of the `ApiError`.
+   * Asks CPA to fetch its model catalogs now. Optional `include_plugins` or `plugin_id` also
+   * refreshes runtime plugin model registrations on CPA v8.1.42+. A partial failure answers 502
+   * with the same report, which `isModelCatalogRefreshResult` reads back out of the `ApiError`.
    */
-  async refreshModelCatalogs(): Promise<ModelCatalogRefreshResult> {
-    return request<ModelCatalogRefreshResult>('/management/model-square/refresh-catalogs', { method: 'POST' });
+  async refreshModelCatalogs(options?: ModelCatalogRefreshRequest): Promise<ModelCatalogRefreshResult> {
+    const hasBody = Boolean(options?.include_plugins || options?.plugin_id?.trim());
+    return request<ModelCatalogRefreshResult>('/management/model-square/refresh-catalogs', {
+      method: 'POST',
+      ...(hasBody ? { body: JSON.stringify(options) } : {}),
+    });
   },
 
   async getGatewayModels(fingerprint: string, signal?: AbortSignal): Promise<{ models: GatewayModelItem[] }> {
@@ -1687,6 +1693,12 @@ export const api = {
     return request<{ status: string; id: string; enabled: boolean }>(`/management/plugins/${encodeURIComponent(id)}/enabled`, {
       method: 'PATCH',
       body: JSON.stringify({ enabled }),
+    });
+  },
+
+  async refreshPluginModels(id: string): Promise<PluginModelRefreshResult> {
+    return request<PluginModelRefreshResult>(`/management/plugins/${encodeURIComponent(id)}/models/refresh`, {
+      method: 'POST',
     });
   },
 

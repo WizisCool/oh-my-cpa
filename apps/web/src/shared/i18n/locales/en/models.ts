@@ -112,4 +112,9 @@ export default {
   'models.catalog_status.error': 'Failed',
   'models.catalog_error.refresh_failed': 'CPA could not refresh this catalog',
   'models.catalog_error.invalid_response': 'Unreadable refresh result for this catalog',
+  'models.catalog_plugins_group': 'Plugin models refreshed',
+  'models.catalog_plugins_label': 'Plugin models',
+  'models.catalog_plugin_summary': '{models, plural, one {# model registered} other {# models registered}}, models updated for {auths, plural, one {# credential} other {# credentials}}',
+  'models.catalogs_plugins_failed': 'Some plugin models could not be refreshed',
+  'models.catalog_plugin_refresh_failed': 'CPA could not refresh some plugin models',
 } satisfies Translation<typeof source>;

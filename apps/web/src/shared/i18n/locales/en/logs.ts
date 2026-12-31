@@ -179,6 +179,7 @@ export default {
   'audit.action.plugin.disable': 'Disabled a plugin',
   'audit.action.plugin.delete': 'Removed a plugin',
   'audit.action.plugin.config': 'Configured a plugin',
+  'audit.action.plugin.refresh_models': 'Refreshed plugin models',
   'audit.action.plugin.route_call': 'Called a plugin route',
   'audit.action.plugin.source': 'Updated the plugin source',
   'audit.action.logs.clear': 'Cleared the CPA log',

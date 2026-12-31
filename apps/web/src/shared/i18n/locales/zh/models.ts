@@ -109,4 +109,9 @@ export default {
   'models.catalog_status.error': '刷新失败',
   'models.catalog_error.refresh_failed': 'CPA 未能刷新此目录',
   'models.catalog_error.invalid_response': '无法读取此目录的刷新结果',
+  'models.catalog_plugins_group': '插件模型已刷新',
+  'models.catalog_plugins_label': '插件模型',
+  'models.catalog_plugin_summary': '已注册 {models} 个模型，已为 {auths} 个凭据更新模型',
+  'models.catalogs_plugins_failed': '部分插件模型未能刷新',
+  'models.catalog_plugin_refresh_failed': 'CPA 未能刷新部分插件模型',
 };

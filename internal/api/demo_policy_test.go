@@ -289,6 +289,7 @@ func TestDemoGuardRefusesOverHTTP(t *testing.T) {
 		{http.MethodGet, "/omc/api/v1/management/request-logs/41dbb9ee", ""},
 		{http.MethodGet, "/omc/api/v1/usage/events/1/request-log", ""},
 		{http.MethodPost, "/omc/api/v1/management/plugin-store/x/install", `{}`},
+		{http.MethodPost, "/omc/api/v1/management/plugins/x/models/refresh", ""},
 		{http.MethodPut, "/omc/api/v1/management/config/source", `{"source":"debug: true"}`},
 		{http.MethodPost, "/omc/api/v1/management/quota/redeem-credit", `{"auth_index":"a"}`},
 		{http.MethodPost, "/omc/api/v1/management/model-square/refresh-catalogs", ""},
