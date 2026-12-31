@@ -1,0 +1,303 @@
+/* ── Traffic flow Sankey (`InsightsFlowChart.tsx`) ──────────────────────────
+   Three calm architectural lanes (Key -> Model -> Provider) joined by proportional cubic Bezier
+   ribbons. Node labels live in an aligned HTML layer with brand marks dead-centered on each bar,
+   and hover readouts use the shared Base UI tooltip portal for project-wide consistency. */
+
+.root {
+  --flow-ribbon-rest: 0.42;
+  --flow-ribbon-folded: 0.16;
+  --flow-ribbon-active: 0.82;
+  --flow-ribbon-secondary: 0.28;
+  --flow-ribbon-dim: 0.06;
+  --flow-bridge-rest: 0.72;
+  --flow-bridge-active: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  user-select: none;
+}
+
+:global(:root[data-theme-mode='light']) .root {
+  --flow-ribbon-rest: 0.34;
+  --flow-ribbon-folded: 0.14;
+  --flow-ribbon-active: 0.72;
+  --flow-ribbon-secondary: 0.22;
+  --flow-ribbon-dim: 0.05;
+  --flow-bridge-rest: 0.68;
+  --flow-bridge-active: 1;
+}
+
+/* ── Column header strip ─────────────────────────────────────────────────── */
+.headers {
+  position: relative;
+  height: 22px;
+  margin-bottom: 6px;
+}
+
+.header-col {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  padding-inline: 6px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.header-arrow {
+  position: absolute;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--meta);
+  font-size: var(--text-caption);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+/* ── Plot stage: SVG ribbons + aligned HTML label layer ──────────────────── */
+.stage {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  overflow: visible;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+/* ── Ribbons ─────────────────────────────────────────────────────────────── */
+.ribbon {
+  opacity: var(--flow-ribbon-rest);
+  cursor: default;
+}
+
+.ribbon[data-clickable='true'] {
+  cursor: pointer;
+}
+
+.ribbon[data-folded='true'] {
+  opacity: var(--flow-ribbon-folded);
+}
+
+.ribbon[data-state='active'] {
+  opacity: var(--flow-ribbon-active);
+}
+
+.ribbon[data-state='secondary'] {
+  opacity: var(--flow-ribbon-secondary);
+}
+
+.ribbon[data-state='dim'] {
+  opacity: var(--flow-ribbon-dim);
+}
+
+.ribbon-edge {
+  fill: none;
+  stroke-width: 0.9;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.ribbon-edge[data-active='true'] {
+  opacity: 0.52;
+}
+
+/* ── SVG bars & middle junction bridges ──────────────────────────────────── */
+.nodes-layer {
+  opacity: 1;
+}
+
+.bar-group {
+  cursor: pointer;
+}
+
+.bar-group[data-folded='true'] {
+  cursor: default;
+}
+
+.bar-segment {
+  opacity: 1;
+}
+
+.bar-segment[data-state='secondary'] {
+  opacity: 0.55;
+}
+
+.bar-segment[data-state='dim'] {
+  opacity: 0.22;
+}
+
+.bridge-fill {
+  opacity: var(--flow-bridge-rest);
+  pointer-events: none;
+}
+
+.bridge-fill[data-state='active'] {
+  opacity: var(--flow-bridge-active);
+}
+
+.bridge-fill[data-state='dim'] {
+  opacity: 0.14;
+}
+
+/* ── HTML node labels overlay ────────────────────────────────────────────── */
+.labels-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.node-label {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding-inline: 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  line-height: 1;
+  text-align: start;
+  transform: translateY(-50%);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.node-label[data-folded='true'] {
+  color: var(--muted);
+  cursor: default;
+}
+
+/* Tall junction nodes illuminate through their bridge; smaller and edge nodes take the subtle wash. */
+.node-label[data-clickable='true']:not([data-has-bridge='true']):hover,
+.node-label[data-hovered='true']:not([data-has-bridge='true']) {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+
+.node-label[data-hovered='true'] {
+  font-weight: 500;
+}
+
+.node-label[data-clickable='true']:active {
+  transform: translateY(-50%) scale(var(--press-scale));
+}
+
+.node-label[data-selected='true'] {
+  background: var(--select-surface);
+  box-shadow: var(--shadow-selected);
+  font-weight: 500;
+  opacity: 1;
+}
+
+.node-label[data-selected='true']:hover {
+  background: var(--select-surface);
+}
+
+.node-label[data-state='dim']:not([data-selected='true']) {
+  opacity: 0.34;
+}
+
+.node-label[data-state='secondary']:not([data-selected='true']) {
+  opacity: 0.78;
+}
+
+.node-label:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+.node-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+
+.node-mark-glyph {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.node-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.node-share {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.node-label[data-state='active'] .node-share,
+.node-label[data-hovered='true'] .node-share,
+.node-label[data-selected='true'] .node-share {
+  color: var(--fg-2);
+}
+
+/* ── Shared tooltip heading layout ───────────────────────────────────────── */
+.tip-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.tip-endpoint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tip-endpoint-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+
+.tip-arrow {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.tip-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+
+.tip-mark-glyph {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}

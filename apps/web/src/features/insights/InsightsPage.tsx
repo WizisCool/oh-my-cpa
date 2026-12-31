@@ -38,6 +38,7 @@ import { exportFileName } from '../agent/conversation/export';
 import { LoadFailure } from '../../shared/components/feedback';
 import {
   FOLDED_ID,
+  INSIGHTS_FILTER_KEYS,
   attributeServingProviders,
   baselineMeasures,
   buildFlow,
@@ -100,6 +101,58 @@ const TREND_TOP = 5;
 const FLOW_TOP = 6;
 const HOUR_LIMIT_MS = 14 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const EMPTY_STRINGS: readonly string[] = [];
+const EXCEPT_KEY: readonly InsightsDimension[] = ['key'];
+const EXCEPT_PROVIDER: readonly InsightsDimension[] = ['provider'];
+const EXCEPT_CREDENTIAL: readonly InsightsDimension[] = ['credential'];
+
+function filtersSignature(filters: InsightsFilters, except: readonly InsightsDimension[] = []): string {
+  let out = '';
+  for (const key of INSIGHTS_FILTER_KEYS) {
+    if ((except as readonly string[]).includes(key)) continue;
+    const values = filters[key];
+    if (!values || values.length === 0) continue;
+    out += `${key}=${values.join('\u001f')}\u001e`;
+  }
+  return out;
+}
+
+/**
+ * Returns a referentially stable subset of `filters` excluding `except`, so downstream panels
+ * skip redundant cube scans and React re-renders when an unrelated dimension's filter changes.
+ */
+function useStableFiltersSubset(
+  filters: InsightsFilters,
+  except: readonly InsightsDimension[],
+): InsightsFilters {
+  const ref = React.useRef<{ sig: string; value: InsightsFilters }>({ sig: '', value: {} });
+  const sig = filtersSignature(filters, except);
+  if (ref.current.sig !== sig) {
+    const next: InsightsFilters = {};
+    for (const key of INSIGHTS_FILTER_KEYS) {
+      if ((except as readonly string[]).includes(key)) continue;
+      const values = filters[key];
+      if (values && values.length > 0) next[key] = values;
+    }
+    ref.current = { sig, value: next };
+  }
+  return ref.current.value;
+}
+
+/** Keeps an unchanged filter array reference across renders so memoized panels bail out cleanly. */
+function useStableStrings(values: readonly string[] | undefined): readonly string[] {
+  const ref = React.useRef<readonly string[]>(EMPTY_STRINGS);
+  if (!values || values.length === 0) {
+    ref.current = EMPTY_STRINGS;
+    return EMPTY_STRINGS;
+  }
+  const prev = ref.current;
+  if (prev.length === values.length && prev.every((item, idx) => item === values[idx])) {
+    return prev;
+  }
+  ref.current = values;
+  return values;
+}
 
 /** The rhythm read's parameters: the request list's filter vocabulary, so the server needs no second one. */
 const RHYTHM_PARAMETERS: ReadonlyArray<[Exclude<InsightsDimension, 'provider' | 'credential'>, string]> = [
@@ -181,6 +234,12 @@ export const InsightsPage: React.FC = () => {
   const isViewPending = view !== requestedView;
   const setView = React.useCallback((patch: Partial<InsightsViewState>) => {
     setSearch((current) => writeInsightsView({ ...readInsightsView(current), ...patch }));
+  }, [setSearch]);
+  const updateFilters = React.useCallback((updater: (current: InsightsFilters) => InsightsFilters) => {
+    setSearch((current) => {
+      const prev = readInsightsView(current);
+      return writeInsightsView({ ...prev, filters: updater(prev.filters) });
+    });
   }, [setSearch]);
   // A narrowing reshapes the panels above the row it was chosen in; the row stays under the finger.
   const anchorPress = useScrollAnchor(view);
@@ -357,25 +416,60 @@ export const InsightsPage: React.FC = () => {
   // keeps the other models listed, stepped back, so the narrowing is visible where it was made. The
   // dashboard's split applies on top - a request served through an OAuth sign-in is credited to that
   // credential, any other to its AI provider - so the two panels never name the same traffic twice.
-  const rankPanel = React.useCallback((dimension: InsightsDimension, admits?: (row: CubeRow) => boolean) => {
-    if (!cube) return [];
-    const pick = (source: readonly CubeRow[]) => {
-      const narrowed = filterRows(cube, source, view.filters, dimension);
-      return admits ? narrowed.filter(admits) : narrowed;
-    };
-    const prevGroup = isComparing ? groupBaselines(cube, pick(cube.previous), dimension, scale) : undefined;
-    return rankGroups(groupTotals(cube, pick(cube.rows), dimension), metric, prevGroup?.baseline, prevGroup?.raw);
-  }, [cube, isComparing, metric, scale, view.filters]);
+  const rankPanelFor = React.useCallback(
+    (dimension: InsightsDimension, panelFilters: InsightsFilters, admits?: (row: CubeRow) => boolean) => {
+      if (!cube) return [];
+      const pick = (source: readonly CubeRow[]) => {
+        const narrowed = filterRows(cube, source, panelFilters, dimension);
+        return admits ? narrowed.filter(admits) : narrowed;
+      };
+      const prevGroup = isComparing ? groupBaselines(cube, pick(cube.previous), dimension, scale) : undefined;
+      return rankGroups(groupTotals(cube, pick(cube.rows), dimension), metric, prevGroup?.baseline, prevGroup?.raw);
+    },
+    [cube, isComparing, metric, scale],
+  );
   const rankings = React.useMemo(() => ({
     key: rank('key'),
     model: rank(modelDimension),
   }), [modelDimension, rank]);
-  const panels = React.useMemo(() => ({
-    key: rankPanel('key'),
-    model: rankPanel(modelDimension),
-    provider: cube ? rankPanel('provider', (row) => !isOAuthRow(cube, row)) : [],
-    credential: cube ? rankPanel('credential', (row) => isOAuthRow(cube, row)) : [],
-  }), [cube, modelDimension, rankPanel]);
+
+  const modelExcept = React.useMemo<readonly InsightsDimension[]>(() => [modelDimension], [modelDimension]);
+  const compositionExcept = React.useMemo<readonly InsightsDimension[]>(() => ['key', modelDimension], [modelDimension]);
+  const flowDimensions = React.useMemo<InsightsDimension[]>(() => ['key', modelDimension, 'provider'], [modelDimension]);
+
+  const keyPanelFilters = useStableFiltersSubset(view.filters, EXCEPT_KEY);
+  const modelPanelFilters = useStableFiltersSubset(view.filters, modelExcept);
+  const providerPanelFilters = useStableFiltersSubset(view.filters, EXCEPT_PROVIDER);
+  const credentialPanelFilters = useStableFiltersSubset(view.filters, EXCEPT_CREDENTIAL);
+  const compositionFilters = useStableFiltersSubset(view.filters, compositionExcept);
+  const flowFilters = useStableFiltersSubset(view.filters, flowDimensions);
+
+  // Reuse `rankings.key` / `rankings.model` directly when that dimension has no active filter so
+  // clicking another dimension skips redundant full-cube scans and baseline passes.
+  const hasKeyFilter = (view.filters.key?.length ?? 0) > 0;
+  const hasModelFilter = (view.filters[modelDimension]?.length ?? 0) > 0;
+  const keyPanelGroups = React.useMemo(
+    () => (hasKeyFilter ? rankPanelFor('key', keyPanelFilters) : rankings.key),
+    [hasKeyFilter, keyPanelFilters, rankPanelFor, rankings.key],
+  );
+  const modelPanelGroups = React.useMemo(
+    () => (hasModelFilter ? rankPanelFor(modelDimension, modelPanelFilters) : rankings.model),
+    [hasModelFilter, modelDimension, modelPanelFilters, rankPanelFor, rankings.model],
+  );
+  const providerPanelGroups = React.useMemo(
+    () => (cube ? rankPanelFor('provider', providerPanelFilters, (row) => !isOAuthRow(cube, row)) : []),
+    [cube, providerPanelFilters, rankPanelFor],
+  );
+  const credentialPanelGroups = React.useMemo(
+    () => (cube ? rankPanelFor('credential', credentialPanelFilters, (row) => isOAuthRow(cube, row)) : []),
+    [credentialPanelFilters, cube, rankPanelFor],
+  );
+
+  const selectedModel = useStableStrings(requestedView.filters[modelDimension]);
+  const selectedKey = useStableStrings(requestedView.filters.key);
+  const selectedProvider = useStableStrings(requestedView.filters.provider);
+  const selectedCredential = useStableStrings(requestedView.filters.credential);
+  const selectedClient = useStableStrings(requestedView.filters.client);
 
   const groupingDimension: InsightsDimension | null = view.grouping === 'none'
     ? null
@@ -439,25 +533,44 @@ export const InsightsPage: React.FC = () => {
     if (groupingDimension === null) return t(`insights.metric.${metric}`);
     return labels.label(groupingDimension, id);
   }, [groupingDimension, labels, metric, t]);
-  const groupedColor = React.useCallback(
-    (dimension: InsightsDimension) => (groupingDimension === dimension
-      ? (id: string) => (trendTop.includes(id) ? trendColor(id) : undefined)
-      : undefined),
+  const activeGroupedColor = React.useMemo(
+    () => (groupingDimension ? (id: string) => (trendTop.includes(id) ? trendColor(id) : undefined) : undefined),
     [groupingDimension, trendColor, trendTop],
   );
+  const modelColorOf = groupingDimension === modelDimension ? activeGroupedColor : undefined;
+  const keyColorOf = groupingDimension === 'key' ? activeGroupedColor : undefined;
+  const providerColorOf = groupingDimension === 'provider' ? activeGroupedColor : undefined;
+  const credentialColorOf = groupingDimension === 'credential' ? activeGroupedColor : undefined;
 
   const selectFilter = React.useCallback((dimension: InsightsDimension, id: string) => {
     if (id === FOLDED_ID) return;
-    setView({ filters: toggleFilter(requestedView.filters, dimension, id) });
-  }, [setView, requestedView.filters]);
+    updateFilters((current) => toggleFilter(current, dimension, id));
+  }, [updateFilters]);
+  const selectFlowLink = React.useCallback((source: FlowNode, target: FlowNode) => {
+    updateFilters((current) => {
+      const srcSelected = (current[source.dimension] ?? []).includes(source.value);
+      const dstSelected = (current[target.dimension] ?? []).includes(target.value);
+      if (srcSelected && dstSelected) {
+        return toggleFilter(toggleFilter(current, source.dimension, source.value), target.dimension, target.value);
+      }
+      return {
+        ...current,
+        [source.dimension]: [source.value],
+        [target.dimension]: [target.value],
+      };
+    });
+  }, [updateFilters]);
   const toggleTrendGroup = React.useCallback((id: string) => {
     setSelectedTrendIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   }, []);
   const clearFilter = React.useCallback((dimension: InsightsFilterKey) => {
-    const next = { ...requestedView.filters };
-    delete next[dimension];
-    setView({ filters: next });
-  }, [setView, requestedView.filters]);
+    updateFilters((current) => {
+      if (!current[dimension]?.length) return current;
+      const next = { ...current };
+      delete next[dimension];
+      return next;
+    });
+  }, [updateFilters]);
   const selectTrendGroup = React.useCallback((id: string | null) => {
     setSelectedTrendIds(id === null ? [] : [id]);
   }, []);
@@ -473,27 +586,85 @@ export const InsightsPage: React.FC = () => {
 
   // Like the rankings, the flow and the composition read every filter but their own dimensions, so a
   // choice made on them steps the rest back instead of collapsing the figure it was made on.
-  const flowDimensions = React.useMemo(() => ['key', modelDimension, 'provider'] as InsightsDimension[], [modelDimension]);
+  const flowMetric = isAdditiveMetric(metric) ? metric : 'requests';
   const flow = React.useMemo(
-    () => (cube && !isPhone ? buildFlow(cube, filterRows(cube, cube.rows, view.filters, flowDimensions), flowDimensions, metric, FLOW_TOP) : null),
-    [cube, flowDimensions, isPhone, metric, view.filters],
+    () => (cube && !isPhone ? buildFlow(cube, filterRows(cube, cube.rows, flowFilters, flowDimensions), flowDimensions, flowMetric, FLOW_TOP) : null),
+    [cube, flowDimensions, flowFilters, flowMetric, isPhone],
   );
-  const isFlowNarrowed = flowDimensions.some((dimension) => (view.filters[dimension]?.length ?? 0) > 0);
+  const isFlowNarrowed = selectedKey.length > 0 || selectedModel.length > 0 || selectedProvider.length > 0;
   const flowDimmed = React.useCallback((node: FlowNode) => {
-    const selected = view.filters[node.dimension] ?? [];
+    const selected = node.dimension === 'key'
+      ? selectedKey
+      : node.dimension === 'provider'
+        ? selectedProvider
+        : node.dimension === modelDimension
+          ? selectedModel
+          : EMPTY_STRINGS;
     return selected.length > 0 && (node.folded || !selected.includes(node.value));
-  }, [view.filters]);
+  }, [modelDimension, selectedKey, selectedModel, selectedProvider]);
+  const flowSelected = React.useCallback((node: FlowNode) => {
+    const selected = node.dimension === 'key'
+      ? selectedKey
+      : node.dimension === 'provider'
+        ? selectedProvider
+        : node.dimension === modelDimension
+          ? selectedModel
+          : EMPTY_STRINGS;
+    return !node.folded && selected.includes(node.value);
+  }, [modelDimension, selectedKey, selectedModel, selectedProvider]);
   const compositionRows = React.useMemo(
-    () => (cube ? filterRows(cube, cube.rows, view.filters, ['key', modelDimension]) : []),
-    [cube, modelDimension, view.filters],
+    () => (cube ? filterRows(cube, cube.rows, compositionFilters, compositionExcept) : []),
+    [compositionExcept, compositionFilters, cube],
   );
-  const flowColor = React.useCallback((node: FlowNode) => {
-    if (node.folded) return theme.palette.border;
-    if (node.level > 0) return theme.palette.muted;
-    const index = rankings.key.findIndex((group) => group.id === node.value);
-    return theme.palette.series[Math.max(0, index) % theme.palette.series.length];
-  }, [rankings.key, theme.palette]);
   const flowLabel = React.useCallback((node: FlowNode) => labels.label(node.dimension, node.folded ? FOLDED_ID : node.value), [labels]);
+  const flowMark = React.useCallback((node: FlowNode) => (node.folded ? null : labels.mark(node.dimension, node.value)), [labels]);
+
+  const handleFiltersChange = React.useCallback((filters: InsightsFilters) => setView({ filters }), [setView]);
+  const handleMetricChange = React.useCallback((next: InsightsMetric) => setView({ metric: next }), [setView]);
+  const handleClientSelect = React.useCallback(
+    (clientAgent: string) => updateFilters((current) => toggleFilter(current, 'client', clientAgent)),
+    [updateFilters],
+  );
+  const handleClearClient = React.useCallback(() => clearFilter('client'), [clearFilter]);
+  const handleOpenKey = React.useCallback((id: string) => openDetail('key', id), [openDetail]);
+  const handleSelectModelColumn = React.useCallback((columnId: string) => selectFilter(modelDimension, columnId), [modelDimension, selectFilter]);
+  const handleOpenModelColumn = React.useCallback((columnId: string) => openDetail(modelDimension, columnId), [modelDimension, openDetail]);
+  const handleClearModelColumn = React.useCallback(() => clearFilter(modelDimension), [clearFilter, modelDimension]);
+  const handleCompositionSelect = React.useCallback((keyId: string, columnId: string | null) => {
+    updateFilters((current) => {
+      const isSame = (current.key ?? []).join() === keyId
+        && (current[modelDimension] ?? []).join() === (columnId ?? '');
+      const next = { ...current };
+      delete next.key;
+      delete next[modelDimension];
+      return isSame ? next : { ...next, key: [keyId], ...(columnId === null ? {} : { [modelDimension]: [columnId] }) };
+    });
+  }, [modelDimension, updateFilters]);
+  const handleClearComposition = React.useCallback(() => {
+    updateFilters((current) => {
+      const next = { ...current };
+      delete next.key;
+      delete next[modelDimension];
+      return next;
+    });
+  }, [modelDimension, updateFilters]);
+  const handleClearFlow = React.useCallback(() => {
+    updateFilters((current) => {
+      const next = { ...current };
+      for (const dimension of flowDimensions) delete next[dimension];
+      return next;
+    });
+  }, [flowDimensions, updateFilters]);
+  const handleRetryRhythm = React.useCallback(() => {
+    void rhythmQuery.refetch();
+  }, [rhythmQuery.refetch]);
+  const handleRetryClients = React.useCallback(() => {
+    void (allClientsCubeError ? allClientsCubeQuery.refetch() : clientsQuery.refetch());
+  }, [allClientsCubeError, allClientsCubeQuery.refetch, clientsQuery.refetch]);
+  const handleClientHref = React.useCallback(
+    (clientAgent: string) => (allClientsCube ? usageEventsHref(allClientsCube, clientsFilters, clientAgent, clientsQuery.data?.window) : '/usage/events'),
+    [allClientsCube, clientsFilters, clientsQuery.data?.window],
+  );
 
   const sparklines = React.useMemo(() => (cube ? groupSparklines(cube, rows, 'key', metric) : new Map<string, number[]>()), [cube, metric, rows]);
   const lastActive = React.useMemo(() => (cube ? lastActiveBuckets(cube, rows, 'key') : new Map<string, number>()), [cube, rows]);
@@ -502,6 +673,18 @@ export const InsightsPage: React.FC = () => {
   const eventsHref = React.useCallback(
     (filters: InsightsFilters, clientAgent?: string, window?: InsightsWindow) => (cube ? usageEventsHref(cube, filters, clientAgent, window) : '/usage/events'),
     [cube],
+  );
+  const handleViewAllRequests = React.useCallback(
+    () => navigate(eventsHref(requestedView.filters)),
+    [eventsHref, navigate, requestedView.filters],
+  );
+  const canViewAllRequests = React.useMemo(
+    () => (cube ? canDrillUsageEvents(cube, requestedView.filters) : false),
+    [cube, requestedView.filters],
+  );
+  const canViewClientRequests = React.useMemo(
+    () => (allClientsCube ? canDrillUsageEvents(allClientsCube, clientsFilters) : false),
+    [allClientsCube, clientsFilters],
   );
   const exportCsv = React.useCallback(() => {
     if (!cube) return;
@@ -634,6 +817,7 @@ export const InsightsPage: React.FC = () => {
   const isEmpty = cube.rows.length === 0;
   const rankingLimit = isPhone ? 5 : 8;
   const metricName = t(`insights.metric.${metric}`);
+
   const clientPanel = (
     <ClientAttributionPanel
       // A ranking kept from the previous filters would read under credentials that could not be
@@ -644,18 +828,18 @@ export const InsightsPage: React.FC = () => {
       isUncaptured={apiErrorCode(clientsQuery.error) === 'demo_uncaptured'}
       // The ranking cannot be read until the connection's credentials are, so their failure is its own.
       error={allClientsCubeError ?? clientsQuery.error}
-      onRetry={() => void (allClientsCubeError ? allClientsCubeQuery.refetch() : clientsQuery.refetch())}
+      onRetry={handleRetryClients}
       // Either read still on the previous window or filters would build a link from mismatched halves.
       isPlaceholder={clientsQuery.isPlaceholderData || cubeQuery.isPlaceholderData}
       limit={rankingLimit}
       // A client's link reads like the ranking does: under every filter but the client, with the
       // connection spelled as all of its credentials.
-      canViewRequests={allClientsCube ? canDrillUsageEvents(allClientsCube, clientsFilters) : false}
-      hrefFor={(clientAgent) => (allClientsCube ? usageEventsHref(allClientsCube, clientsFilters, clientAgent, clientsQuery.data?.window) : '/usage/events')}
+      canViewRequests={canViewClientRequests}
+      hrefFor={handleClientHref}
       onNavigate={navigate}
-      selected={requestedView.filters.client ?? []}
-      onSelect={(clientAgent) => setView({ filters: toggleFilter(requestedView.filters, 'client', clientAgent) })}
-      onClear={() => clearFilter('client')}
+      selected={selectedClient}
+      onSelect={handleClientSelect}
+      onClear={handleClearClient}
     />
   );
   const groupingOptions = INSIGHTS_GROUPINGS.map((grouping) => ({ value: grouping, label: t(`insights.group.${grouping}`) }));
@@ -669,10 +853,10 @@ export const InsightsPage: React.FC = () => {
         labels={labels}
         modelDimension={modelDimension}
         clients={clientsQuery.data?.clients}
-        onChange={(filters) => setView({ filters })}
+        onChange={handleFiltersChange}
         onOpen={openDetail}
-        onViewRequests={() => navigate(eventsHref(requestedView.filters))}
-        canViewRequests={cube ? canDrillUsageEvents(cube, requestedView.filters) : false}
+        onViewRequests={handleViewAllRequests}
+        canViewRequests={canViewAllRequests}
       />
       {cubeQuery.isError && (
         <LoadFailure
@@ -686,7 +870,7 @@ export const InsightsPage: React.FC = () => {
           one sweep with a single measurement, rather than one per readout. The tiles switch what the
           trend plots, so the trend sits right under them and the token parts follow it. */}
       <RollingNumberGroup>
-        <MetricTiles current={current} baseline={baseline} metric={requestedView.metric} tokenScope={view.tokenScope} onMetricChange={(next: InsightsMetric) => setView({ metric: next })} />
+        <MetricTiles current={current} baseline={baseline} metric={requestedView.metric} tokenScope={view.tokenScope} onMetricChange={handleMetricChange} />
         <Panel
           className={styles['trend-panel']}
           title={(
@@ -773,15 +957,15 @@ export const InsightsPage: React.FC = () => {
           a panel was. The models and the programs that called them, the two most read, share the wide
           first row; keys, providers and credentials share the next. Only the width rearranges them. */}
       <div className={styles['rankings']}>
-        <RankingPanel dimension={modelDimension} title={t(`insights.dim.${modelDimension}`)} groups={panels.model} metric={metric} labels={labels} compare={baseline?.window}
-          colorOf={groupedColor(modelDimension)} selected={requestedView.filters[modelDimension] ?? []} onSelect={selectFilter} onClear={clearFilter} onOpen={openDetail} limit={rankingLimit} testId="insights-ranking-model" />
+        <RankingPanel dimension={modelDimension} title={t(`insights.dim.${modelDimension}`)} groups={modelPanelGroups} metric={metric} labels={labels} compare={baseline?.window}
+          colorOf={modelColorOf} selected={selectedModel} onSelect={selectFilter} onClear={clearFilter} onOpen={openDetail} limit={rankingLimit} testId="insights-ranking-model" />
         {clientPanel}
-        <RankingPanel dimension="key" title={t('insights.dim.key')} groups={panels.key} metric={metric} labels={labels} compare={baseline?.window}
-          colorOf={groupedColor('key')} selected={requestedView.filters.key ?? []} onSelect={selectFilter} onClear={clearFilter} onOpen={openDetail} limit={rankingLimit} testId="insights-ranking-key" />
-        <RankingPanel dimension="provider" title={t('insights.ranking.provider')} groups={panels.provider} metric={metric} labels={labels} compare={baseline?.window}
-          colorOf={groupedColor('provider')} selected={requestedView.filters.provider ?? []} onSelect={selectFilter} onClear={clearFilter} onOpen={openDetail} limit={rankingLimit} testId="insights-ranking-provider" />
-        <RankingPanel dimension="credential" title={t('insights.ranking.credential')} groups={panels.credential} metric={metric} labels={labels} compare={baseline?.window}
-          colorOf={groupedColor('credential')} selected={requestedView.filters.credential ?? []} onSelect={selectFilter} onClear={clearFilter} onOpen={openDetail} limit={rankingLimit} testId="insights-ranking-credential" />
+        <RankingPanel dimension="key" title={t('insights.dim.key')} groups={keyPanelGroups} metric={metric} labels={labels} compare={baseline?.window}
+          colorOf={keyColorOf} selected={selectedKey} onSelect={selectFilter} onClear={clearFilter} onOpen={openDetail} limit={rankingLimit} testId="insights-ranking-key" />
+        <RankingPanel dimension="provider" title={t('insights.ranking.provider')} groups={providerPanelGroups} metric={metric} labels={labels} compare={baseline?.window}
+          colorOf={providerColorOf} selected={selectedProvider} onSelect={selectFilter} onClear={clearFilter} onOpen={openDetail} limit={rankingLimit} testId="insights-ranking-provider" />
+        <RankingPanel dimension="credential" title={t('insights.ranking.credential')} groups={credentialPanelGroups} metric={metric} labels={labels} compare={baseline?.window}
+          colorOf={credentialColorOf} selected={selectedCredential} onSelect={selectFilter} onClear={clearFilter} onOpen={openDetail} limit={rankingLimit} testId="insights-ranking-credential" />
       </div>
       {/* On a phone the key ranking above already lists every key and opens its detail; the table
           would repeat it as a column of label rows. */}
@@ -791,7 +975,7 @@ export const InsightsPage: React.FC = () => {
         data-testid="insights-keys"
         title={<PanelTitle extra={<span className={styles['panel-meta']}>{t('insights.key_count', { n: clientKeys.length })}</span>}>{t('insights.keys_title')}</PanelTitle>}
       >
-        <KeyTable groups={rankings.key} sparklines={sparklines} lastActive={lastActive} metric={metric} labels={labels} compare={baseline?.window} isLoading={cubeQuery.isLoading} onOpen={(id) => openDetail('key', id)} />
+        <KeyTable groups={rankings.key} sparklines={sparklines} lastActive={lastActive} metric={metric} labels={labels} compare={baseline?.window} isLoading={cubeQuery.isLoading} onOpen={handleOpenKey} />
       </Panel>
       )}
       {/* Opens on the per-model load profile on both desktop and phone; desktop also switches to
@@ -807,28 +991,15 @@ export const InsightsPage: React.FC = () => {
             columnDimension={modelDimension}
             metric={metric}
             labels={labels}
-            filters={view.filters}
+            filters={modelPanelFilters}
             isPhone={isPhone}
-            selectedKeys={view.filters.key ?? []}
-            selectedColumns={view.filters[modelDimension] ?? []}
-            onSelect={(keyId, columnId) => {
-              const isSame = (requestedView.filters.key ?? []).join() === keyId
-                && (requestedView.filters[modelDimension] ?? []).join() === (columnId ?? '');
-              const next = { ...requestedView.filters };
-              delete next.key;
-              delete next[modelDimension];
-              // Choosing the segment already chosen takes it back, as a ranking row does.
-              setView({ filters: isSame ? next : { ...next, key: [keyId], ...(columnId === null ? {} : { [modelDimension]: [columnId] }) } });
-            }}
-            onSelectColumn={(columnId) => selectFilter(modelDimension, columnId)}
-            onOpenColumn={(columnId) => openDetail(modelDimension, columnId)}
-            onClearColumns={() => clearFilter(modelDimension)}
-            onClear={() => {
-              const next = { ...requestedView.filters };
-              delete next.key;
-              delete next[modelDimension];
-              setView({ filters: next });
-            }}
+            selectedKeys={selectedKey}
+            selectedColumns={selectedModel}
+            onSelect={handleCompositionSelect}
+            onSelectColumn={handleSelectModelColumn}
+            onOpenColumn={handleOpenModelColumn}
+            onClearColumns={handleClearModelColumn}
+            onClear={handleClearComposition}
           />
         </DeferredPanel>
       )}
@@ -836,7 +1007,7 @@ export const InsightsPage: React.FC = () => {
       {flow && flow.links.length > 0 && (
         <DeferredPanel
           priority="p2"
-          fallback={<Panel className={styles['trend-panel']}><ChartFallback height={320} kind="flow" /></Panel>}
+          fallback={<Panel className={styles['trend-panel']}><ChartFallback height={380} kind="flow" /></Panel>}
         >
           <Panel
             data-testid="insights-flow"
@@ -844,13 +1015,9 @@ export const InsightsPage: React.FC = () => {
               <PanelTitle
                 extra={(
                   <PanelNarrowing
-                    count={flowDimensions.reduce((sum, dimension) => sum + (view.filters[dimension]?.length ?? 0), 0)}
-                    unit={t(`insights.metric.${isAdditiveMetric(metric) ? metric : 'requests'}`)}
-                    onClear={() => {
-                      const next = { ...requestedView.filters };
-                      for (const dimension of flowDimensions) delete next[dimension];
-                      setView({ filters: next });
-                    }}
+                    count={selectedKey.length + selectedModel.length + selectedProvider.length}
+                    unit={t(`insights.metric.${flowMetric}`)}
+                    onClear={handleClearFlow}
                   />
                 )}
               >
@@ -858,15 +1025,17 @@ export const InsightsPage: React.FC = () => {
               </PanelTitle>
             )}
           >
-            <React.Suspense fallback={<ChartFallback height={320} kind="flow" />}>
+            <React.Suspense fallback={<ChartFallback height={380} kind="flow" />}>
               <InsightsFlowChart
                 nodes={flow.nodes}
                 links={flow.links}
-                metric={isAdditiveMetric(metric) ? metric : 'requests'}
-                colorOf={flowColor}
+                metric={flowMetric}
                 labelOf={flowLabel}
+                markOf={flowMark}
                 isDimmed={isFlowNarrowed ? flowDimmed : undefined}
+                isSelected={isFlowNarrowed ? flowSelected : undefined}
                 onSelect={selectFilter}
+                onSelectLink={selectFlowLink}
                 label={t('insights.flow_title')}
               />
             </React.Suspense>
@@ -883,7 +1052,7 @@ export const InsightsPage: React.FC = () => {
           tokenScope={view.tokenScope}
           isLoading={rhythmQuery.isLoading}
           error={rhythmQuery.error}
-          onRetry={() => void rhythmQuery.refetch()}
+          onRetry={handleRetryRhythm}
           isUncaptured={apiErrorCode(rhythmQuery.error) === 'demo_uncaptured'}
         />
       </DeferredPanel>

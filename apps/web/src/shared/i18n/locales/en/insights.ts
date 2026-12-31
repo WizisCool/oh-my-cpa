@@ -63,6 +63,8 @@ export default {
   'insights.total': 'Total',
   'insights.trend_label': '{metric} trend',
   'insights.flow_title': 'Traffic flow',
+  'insights.flow.share_of': 'Share of {name}',
+  'insights.flow.share_total': 'Share of total',
   'insights.rhythm_title': 'Usage by hour',
   'insights.rhythm_uncaptured': 'The demo does not include usage by hour for a filtered view',
   'insights.keys_title': 'Key comparison',

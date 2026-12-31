@@ -63,6 +63,8 @@ export default {
   "insights.total": "Jumlah",
   "insights.trend_label": "Trend {metric}",
   "insights.flow_title": "Aliran trafik",
+  "insights.flow.share_of": "Bahagian {name}",
+  "insights.flow.share_total": "Bahagian jumlah",
   "insights.rhythm_title": "Penggunaan mengikut jam",
   "insights.rhythm_uncaptured": "Demo tidak merangkumi taburan mengikut jam yang ditapis",
   "insights.keys_title": "Perbandingan kunci",

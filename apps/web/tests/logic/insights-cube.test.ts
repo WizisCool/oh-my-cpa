@@ -51,7 +51,7 @@ import type { InsightsCubeResponse } from '../../src/shared/types/insights.ts';
 import { buildReceiptLedger, receiptCubeParams } from '../../src/features/dashboard/components/receipt/receiptModel.ts';
 import { isSlidingRange, requestListWindowParams } from '../../src/shared/types/dashboard.ts';
 import { test } from 'vitest';
-import { buildSankeyLayout } from '../../src/features/insights/charts/InsightsFlowChart.tsx';
+import { buildSankeyLayout, computeFlowHighlights, resolveFlowColorSpine } from '../../src/features/insights/charts/InsightsFlowChart.tsx';
 
 test('insights cube', () => {
   const COLUMNS = [
@@ -501,7 +501,8 @@ test('dashboard receipt ledger and calendar windows', () => {
   const ltr = buildSankeyLayout(skewedNodes, skewedLinks, 640, chartHeight, () => '#00a2fb', (node) => node.value);
   const rtl = buildSankeyLayout(skewedNodes, skewedLinks, 640, chartHeight, () => '#00a2fb', (node) => node.value, 'rtl');
   ltr.layoutNodes.forEach((node, index) => {
-    assert.equal(rtl.layoutNodes[index]!.x, 640 - node.x - 10);
+    assert.equal(rtl.layoutNodes[index]!.x, 640 - node.x - node.w);
+    assert.equal(rtl.layoutNodes[index]!.labelX, 640 - node.labelX - node.labelW);
     assert.equal(rtl.layoutNodes[index]!.h, node.h);
     assert.equal(rtl.layoutNodes[index]!.y, node.y);
   });
@@ -512,8 +513,163 @@ test('dashboard receipt ledger and calendar windows', () => {
     assert.equal(mirrored.sy1 - mirrored.sy0, ribbon.sy1 - ribbon.sy0);
     assert.equal(mirrored.ty1 - mirrored.ty0, ribbon.ty1 - ribbon.ty0);
     assert.ok(mirrored.path.startsWith(`M ${mirrored.source.x} ${mirrored.sy0} `));
-    assert.ok(mirrored.path.includes(`, ${mirrored.target.x + 10} ${mirrored.ty0} `));
+    assert.ok(mirrored.path.includes(`, ${mirrored.target.x + mirrored.target.w} ${mirrored.ty0} `));
   });
+
+  // 3-stage adaptive chromatic spine, barycenter untangling, segmented bars, and label clearance.
+  const palette = ['#6588f5', '#10b981', '#9b7bf7', '#f43f5e', '#f59e0b', '#14b8a6'];
+  const threeStageNodes = [
+    { id: '0:main', level: 0, dimension: 'key' as const, value: 'main', folded: false },
+    { id: '1:m-top', level: 1, dimension: 'call_point' as const, value: 'm-top', folded: false },
+    { id: '1:m-mid', level: 1, dimension: 'call_point' as const, value: 'm-mid', folded: false },
+    { id: '1:m-low', level: 1, dimension: 'call_point' as const, value: 'm-low', folded: false },
+    { id: `1:${FOLDED_ID}`, level: 1, dimension: 'call_point' as const, value: FOLDED_ID, folded: true },
+    { id: '2:p-low', level: 2, dimension: 'provider' as const, value: 'p-low', folded: false },
+    { id: '2:p-top', level: 2, dimension: 'provider' as const, value: 'p-top', folded: false },
+    { id: '2:p-mid', level: 2, dimension: 'provider' as const, value: 'p-mid', folded: false },
+    { id: `2:${FOLDED_ID}`, level: 2, dimension: 'provider' as const, value: FOLDED_ID, folded: true },
+  ];
+  const threeStageLinks = [
+    { source: '0:main', target: '1:m-top', value: 500 },
+    { source: '0:main', target: '1:m-mid', value: 250 },
+    { source: '0:main', target: '1:m-low', value: 150 },
+    { source: '0:main', target: `1:${FOLDED_ID}`, value: 50 },
+    { source: '1:m-top', target: '2:p-top', value: 500 },
+    { source: '1:m-mid', target: '2:p-mid', value: 250 },
+    { source: '1:m-low', target: '2:p-low', value: 150 },
+    { source: `1:${FOLDED_ID}`, target: `2:${FOLDED_ID}`, value: 50 },
+  ];
+  const singleKeySpine = resolveFlowColorSpine(threeStageNodes, threeStageLinks, palette, '#7b7b7f');
+  assert.equal(singleKeySpine.colorLevel, 1, 'single-key 3-stage flow promotes models as the chromatic spine');
+  assert.equal(singleKeySpine.nodeColors.get('1:m-top'), palette[0]);
+  assert.equal(singleKeySpine.nodeColors.get('1:m-mid'), palette[1]);
+  assert.equal(singleKeySpine.nodeColors.get('1:m-low'), palette[2]);
+  assert.equal(singleKeySpine.nodeColors.get(`1:${FOLDED_ID}`), '#7b7b7f');
+
+  const threeLtr = buildSankeyLayout(
+    threeStageNodes,
+    threeStageLinks,
+    960,
+    352,
+    (node) => singleKeySpine.nodeColors.get(node.id) ?? '#7b7b7f',
+    (node) => node.value,
+    'ltr',
+    singleKeySpine.colorLevel,
+  );
+  const keyNode = threeLtr.layoutNodes.find((n) => n.node.id === '0:main')!;
+  assert.equal(keyNode.isJunction, false);
+  assert.equal(keyNode.segments.length, 4, 'single-key bar splits into color segments matching each outgoing model');
+  assert.deepEqual(keyNode.segments.map((s) => s.color), [palette[0], palette[1], palette[2], '#7b7b7f']);
+  const midNodes = threeLtr.layoutNodes.filter((n) => n.node.level === 1);
+  assert.ok(midNodes.every((n) => n.isJunction), 'middle model column uses dedicated junction lanes');
+  const providerOrder = threeLtr.layoutNodes.filter((n) => n.node.level === 2).map((n) => n.node.value);
+  assert.deepEqual(providerOrder, ['p-top', 'p-mid', 'p-low', FOLDED_ID], 'providers untangle to align with incoming models, folded last');
+
+  // Single-model multi-provider flow promotes providers so routing splits stay visually distinct.
+  const singleModelNodes = [
+    { id: '0:main', level: 0, dimension: 'key' as const, value: 'main', folded: false },
+    { id: '1:only-model', level: 1, dimension: 'call_point' as const, value: 'only-model', folded: false },
+    { id: '2:p1', level: 2, dimension: 'provider' as const, value: 'p1', folded: false },
+    { id: '2:p2', level: 2, dimension: 'provider' as const, value: 'p2', folded: false },
+  ];
+  const singleModelLinks = [
+    { source: '0:main', target: '1:only-model', value: 100 },
+    { source: '1:only-model', target: '2:p1', value: 70 },
+    { source: '1:only-model', target: '2:p2', value: 30 },
+  ];
+  const providerSpine = resolveFlowColorSpine(singleModelNodes, singleModelLinks, palette, '#7b7b7f');
+  assert.equal(providerSpine.colorLevel, 2);
+  assert.equal(providerSpine.nodeColors.get('2:p1'), palette[0]);
+  assert.equal(providerSpine.nodeColors.get('2:p2'), palette[1]);
+
+  // Heavily skewed 3-stage distribution (85% / 12.3% / 1.8% / 0.9% / <0.1% / <0.1%) must keep
+  // every node label dead-centered on its own bar without shifting onto neighboring bars.
+  const heavySkewNodes = [
+    { id: '0:main', level: 0, dimension: 'key' as const, value: 'main', folded: false },
+    { id: '1:neon', level: 1, dimension: 'call_point' as const, value: 'gemini-4-neon', folded: false },
+    { id: '1:astra', level: 1, dimension: 'call_point' as const, value: 'gpt-6.3-astra', folded: false },
+    { id: '1:deepseek', level: 1, dimension: 'call_point' as const, value: 'deepseek-v4.1-flash', folded: false },
+    { id: '1:retain', level: 1, dimension: 'call_point' as const, value: 'retain', folded: false },
+    { id: '1:aistudio', level: 1, dimension: 'call_point' as const, value: 'aistudio/gemini-3.5-flash', folded: false },
+    { id: '1:helium', level: 1, dimension: 'call_point' as const, value: 'gemini-helium', folded: false },
+    { id: '2:antigravity', level: 2, dimension: 'provider' as const, value: 'Antigravity', folded: false },
+    { id: '2:codex', level: 2, dimension: 'provider' as const, value: 'Codex', folded: false },
+    { id: '2:workbuddy', level: 2, dimension: 'provider' as const, value: 'WorkBuddy', folded: false },
+    { id: '2:deepseek', level: 2, dimension: 'provider' as const, value: 'Deepseek', folded: false },
+    { id: '2:aistudio', level: 2, dimension: 'provider' as const, value: 'AI Studio', folded: false },
+  ];
+  const heavySkewLinks = [
+    { source: '0:main', target: '1:neon', value: 209_000_000 },
+    { source: '0:main', target: '1:astra', value: 30_307_273 },
+    { source: '0:main', target: '1:deepseek', value: 4_353_147 },
+    { source: '0:main', target: '1:retain', value: 2_200_000 },
+    { source: '0:main', target: '1:aistudio', value: 100_000 },
+    { source: '0:main', target: '1:helium', value: 15_800 },
+    { source: '1:neon', target: '2:antigravity', value: 209_000_000 },
+    { source: '1:astra', target: '2:codex', value: 30_307_273 },
+    { source: '1:deepseek', target: '2:workbuddy', value: 2_420_000 },
+    { source: '1:deepseek', target: '2:deepseek', value: 1_933_147 },
+    { source: '1:retain', target: '2:codex', value: 2_200_000 },
+    { source: '1:aistudio', target: '2:aistudio', value: 100_000 },
+    { source: '1:helium', target: '2:antigravity', value: 15_800 },
+  ];
+  const heavySpine = resolveFlowColorSpine(heavySkewNodes, heavySkewLinks, palette, '#7b7b7f');
+  const heavyLayout = buildSankeyLayout(
+    heavySkewNodes,
+    heavySkewLinks,
+    1200,
+    352,
+    (node) => heavySpine.nodeColors.get(node.id) ?? '#7b7b7f',
+    (node) => node.value,
+    'ltr',
+    heavySpine.colorLevel,
+  );
+  for (const level of [0, 1, 2]) {
+    const col = heavyLayout.layoutNodes.filter((item) => item.node.level === level);
+    for (const item of col) {
+      const barCenter = item.y + item.h / 2;
+      assert.ok(
+        Math.abs(item.labelY - barCenter) < 1e-6,
+        `level ${level} node ${item.node.value} label (${item.labelY}) must align with its bar center (${barCenter})`,
+      );
+      assert.ok(item.y >= 10 - 1e-6 && item.y + item.h <= 342 + 1e-6, `node ${item.node.value} stays inside chart bounds`);
+    }
+    for (let i = 1; i < col.length; i += 1) {
+      const gap = col[i]!.labelY - col[i - 1]!.labelY;
+      assert.ok(gap >= 24 - 1e-6, `level ${level} labels ${col[i - 1]!.node.value} and ${col[i]!.node.value} must not overlap (gap=${gap})`);
+    }
+  }
+  // Ribbon slices on every node must fit strictly inside `[node.y, node.y + node.h]` with no overhang.
+  for (const ribbon of heavyLayout.ribbons) {
+    assert.ok(ribbon.sy0 >= ribbon.source.y - 1e-6 && ribbon.sy1 <= ribbon.source.y + ribbon.source.h + 1e-6, `source slice fits ${ribbon.key}`);
+    assert.ok(ribbon.ty0 >= ribbon.target.y - 1e-6 && ribbon.ty1 <= ribbon.target.y + ribbon.target.h + 1e-6, `target slice fits ${ribbon.key}`);
+  }
+
+  // Filtering by a trailing Provider (e.g. WorkBuddy) must dim unconnected upstream Stage-1 ribbons and Models end-to-end.
+  const providerFiltered = computeFlowHighlights(
+    null,
+    heavyLayout.layoutNodes,
+    heavyLayout.ribbons,
+    (node) => node.dimension === 'provider' && node.value !== 'WorkBuddy',
+  );
+  assert.equal(providerFiltered.nodeState.get('0:main'), 'rest');
+  assert.equal(providerFiltered.nodeState.get('1:deepseek'), 'rest');
+  assert.equal(providerFiltered.nodeState.get('2:workbuddy'), 'rest');
+  assert.equal(providerFiltered.nodeState.get('1:neon'), 'dim');
+  assert.equal(providerFiltered.nodeState.get('1:astra'), 'dim');
+  assert.equal(providerFiltered.ribbonState.get('0:main->1:deepseek'), 'active');
+  assert.equal(providerFiltered.ribbonState.get('1:deepseek->2:workbuddy'), 'active');
+  assert.equal(providerFiltered.ribbonState.get('0:main->1:neon'), 'dim');
+  assert.equal(providerFiltered.ribbonState.get('1:deepseek->2:deepseek'), 'dim');
+
+  // A stale/removed target after a data refresh must fall back to rest instead of dimming the whole chart.
+  const staleTarget = computeFlowHighlights(
+    { kind: 'ribbon', key: '1:removed->2:gone' },
+    heavyLayout.layoutNodes,
+    heavyLayout.ribbons,
+  );
+  assert.ok(heavyLayout.layoutNodes.every((item) => staleTarget.nodeState.get(item.node.id) === 'rest'));
+  assert.ok(heavyLayout.ribbons.every((ribbon) => staleTarget.ribbonState.get(ribbon.key) === 'rest'));
 });
 
 test('a tooltip card travels as one fact per line plus its structure, and an empty card adds no hint', async () => {
