@@ -301,10 +301,13 @@ func (h *Handler) getQuotaCapacityHistory(writer http.ResponseWriter, request *h
 	}
 
 	ownerMatches := true
-	files, _, _, _, isLive := h.trendsOAuthFiles(ctx)
+	_, rawFiles, _, _, isLive := h.trendsOAuthFiles(ctx)
 	if isLive {
-		if file, hasFile := files[authIndex]; hasFile {
-			ownerMatches = snapshotMatchesFile(file, snapshot)
+		for _, file := range rawFiles {
+			if strings.TrimSpace(file.AuthIndex) == authIndex {
+				ownerMatches = snapshotMatchesFile(file, snapshot)
+				break
+			}
 		}
 	}
 	if ownerMatches {

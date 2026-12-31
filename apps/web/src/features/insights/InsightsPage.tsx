@@ -1,5 +1,5 @@
 import React from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Select } from '@/shared/components/ui/select';
 import { api, apiErrorCode } from '../../shared/api/client';
@@ -237,6 +237,7 @@ export const InsightsPage: React.FC = () => {
     refetchOnWindowFocus: isPollingActive,
     refetchInterval: (query) => (isPollingActive ? insightsPollInterval(query.state.data?.window) : false),
   });
+  const queryClient = useQueryClient();
   const quotaLedgerQuery = useQuery({
     queryKey: QUERY_KEYS.quotaLedger,
     queryFn: ({ signal }) => api.getQuotaLedger(signal),
@@ -246,6 +247,14 @@ export const InsightsPage: React.FC = () => {
     refetchOnWindowFocus: isPollingActive,
     refetchInterval: isPollingActive ? 60_000 : false,
   });
+  const lastLedgerUpdateRef = React.useRef(0);
+  React.useEffect(() => {
+    if (!quotaLedgerQuery.dataUpdatedAt) return;
+    if (lastLedgerUpdateRef.current !== 0 && quotaLedgerQuery.dataUpdatedAt !== lastLedgerUpdateRef.current) {
+      void queryClient.invalidateQueries({ queryKey: ['quota-capacity'] });
+    }
+    lastLedgerUpdateRef.current = quotaLedgerQuery.dataUpdatedAt;
+  }, [queryClient, quotaLedgerQuery.dataUpdatedAt]);
   const { configuredProviders, archivedCredentialsByIndex } = useProviderBranding();
   // A provider's own name is the identity of the connection that answered, and the credential that
   // served a row is what says which connection that was: CPA labels an API-key request with its

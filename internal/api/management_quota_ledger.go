@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oh-my-cpa/oh-my-cpa/internal/cpa/management"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/quota"
 	"github.com/oh-my-cpa/oh-my-cpa/internal/repository"
 )
@@ -352,9 +353,21 @@ func (h *Handler) getQuotaLedger(writer http.ResponseWriter, request *http.Reque
 	defer cancel()
 	nowMS := h.now().UnixMilli()
 
-	files, _, _, _, isLive := h.trendsOAuthFiles(ctx)
-	authIndexes := make([]string, 0, len(files))
+	_, rawFiles, _, _, isLive := h.trendsOAuthFiles(ctx)
+	files := make(map[string]management.AuthFile, len(rawFiles))
+	authIndexes := make([]string, 0, len(rawFiles))
 	if isLive {
+		// Include disabled OAuth credentials (e.g. paused or auto-paused
+		// subscriptions) so completed-cycle fleet totals match offline fallback.
+		for _, file := range rawFiles {
+			index := strings.TrimSpace(file.AuthIndex)
+			if index == "" || isAPIKeyAuthFile(file) {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(file.AccountType), "oauth") || file.OAuthProvider != "" || quota.CapabilitiesForFile(file).RefreshSupported {
+				files[index] = file
+			}
+		}
 		for idx := range files {
 			authIndexes = append(authIndexes, idx)
 		}

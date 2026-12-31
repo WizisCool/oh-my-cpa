@@ -103,6 +103,21 @@ func cycleBoundaryTolerance(window QuotaWindow) int64 {
 	return cycleBoundaryToleranceMS
 }
 
+// CycleSegmentExhausted reports whether the latest segment in points (after any
+// mid-cycle reset exceeding capacityResetTolerancePercent) has already reached 100%.
+func CycleSegmentExhausted(points []CalibrationPoint) bool {
+	exhausted := false
+	for idx, pt := range points {
+		if idx > 0 && pt.UsedPercent < points[idx-1].UsedPercent-capacityResetTolerancePercent {
+			exhausted = false
+		}
+		if pt.UsedPercent >= 100 {
+			exhausted = true
+		}
+	}
+	return exhausted
+}
+
 // IsSameCycle reports whether a reading's reset boundary belongs to cycle.
 func IsSameCycle(cycle CycleCalibration, window QuotaWindow) bool {
 	return isSameCycle(cycle, window)

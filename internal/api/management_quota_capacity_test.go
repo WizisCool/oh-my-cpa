@@ -981,7 +981,8 @@ func TestQuotaLedgerOwnerSwitchLiveIsolationAndUnpricedComparableOrdering(t *tes
 		switch request.URL.Path {
 		case "/v8/management/credentials":
 			_, _ = writer.Write([]byte(`{"files":[
-				{"id":"f-swap","name":"codex-swap.json","auth_index":"codex-swap","type":"codex","provider":"codex","account_type":"oauth","email":"owner-b@example.test","priority":0,"status":"ready"}
+				{"id":"f-swap","name":"codex-swap.json","auth_index":"codex-swap","type":"codex","provider":"codex","account_type":"oauth","email":"owner-b@example.test","priority":0,"status":"ready"},
+				{"id":"f-dis","name":"codex-disabled.json","auth_index":"codex-disabled","type":"codex","provider":"codex","account_type":"oauth","email":"paused@example.test","priority":1,"status":"disabled","disabled":true}
 			]}`))
 		case "/v8/management/config/oauth/model-alias":
 			_, _ = writer.Write([]byte(`{}`))
@@ -1091,7 +1092,29 @@ func TestQuotaLedgerOwnerSwitchLiveIsolationAndUnpricedComparableOrdering(t *tes
 		t.Fatalf("capacity live cycle leaked prior owner usage: %+v", capResp.Cycles)
 	}
 
-	// 2. /quota/ledger fleet endpoint must likewise exclude Account A's $50.
+	// Disabled OAuth credential retains its completed-cycle ledger entry with Disabled=true.
+	disabledFP := headerCredentialIdentity(management.AuthFile{ID: "f-dis", Name: "codex-disabled.json", AuthIndex: "codex-disabled", Type: "codex", Provider: "codex", AccountType: "oauth", Email: "paused@example.test", Disabled: true})
+	if _, err := handler.repo.SQL().ExecContext(ctx,
+		`INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, timestamp_ms, created_at_ms, total_tokens, cost_nanos)
+		 VALUES ('default', 'dis-hist-1', 'group', 'codex-disabled', ?, ?, 200000, ?)`,
+		start-3*hour, start-3*hour, 2*usd,
+	); err != nil {
+		t.Fatal(err)
+	}
+	disWin, _ := json.Marshal([]quota.QuotaWindow{{
+		ID: "five_hour", Kind: "five_hour", Scope: "standard",
+		UsedPercent: new(float64(20)), RemainingPercent: new(float64(80)), ResetAtMS: &start, PeriodHours: &period, ResetAccuracy: "exact",
+	}})
+	if err := handler.repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		ID: "dis-snap-1", AuthIndex: "codex-disabled", Provider: "codex", Status: "healthy",
+		OwnerFingerprint: disabledFP,
+		WindowsJSON:      string(disWin), ObservedAtMS: start - 5*60*1000, CreatedAtMS: start - 5*60*1000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. /quota/ledger fleet endpoint must likewise exclude Account A's $50
+	//    and retain disabled OAuth credentials with Disabled=true.
 	ledgerReq := httptest.NewRequest(http.MethodGet, "/api/v1/management/quota/ledger", nil)
 	ledgerRec := httptest.NewRecorder()
 	handler.getQuotaLedger(ledgerRec, ledgerReq)
@@ -1102,8 +1125,23 @@ func TestQuotaLedgerOwnerSwitchLiveIsolationAndUnpricedComparableOrdering(t *tes
 	if err := json.Unmarshal(ledgerRec.Body.Bytes(), &ledgerResp); err != nil {
 		t.Fatalf("decode ledger: %v", err)
 	}
-	if len(ledgerResp.Items) != 1 || ledgerResp.Items[0].Current == nil || ledgerResp.Items[0].Current.Usage.CostNanos != 15*usd/10 {
-		t.Fatalf("fleet ledger live cycle leaked prior owner usage: %+v", ledgerResp.Items)
+	if len(ledgerResp.Items) != 2 {
+		t.Fatalf("fleet ledger items = %+v, want 2 items (including disabled)", ledgerResp.Items)
+	}
+	var swapItem, disabledItem *QuotaLedgerFleetItemDTO
+	for i := range ledgerResp.Items {
+		switch ledgerResp.Items[i].AuthIndex {
+		case "codex-swap":
+			swapItem = &ledgerResp.Items[i]
+		case "codex-disabled":
+			disabledItem = &ledgerResp.Items[i]
+		}
+	}
+	if swapItem == nil || swapItem.Current == nil || swapItem.Current.Usage.CostNanos != 15*usd/10 {
+		t.Fatalf("fleet ledger live cycle leaked prior owner usage: %+v", swapItem)
+	}
+	if disabledItem == nil || !disabledItem.Disabled || disabledItem.LatestCompleted == nil {
+		t.Fatalf("disabled OAuth credential missing or flag cleared in fleet ledger: %+v", disabledItem)
 	}
 
 	// 3. Comparable completed ordering must exclude unpriced cycles even when a priced prior basis exists.

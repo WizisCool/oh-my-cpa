@@ -70,6 +70,12 @@ function WindowRanking({ items, all, limit, isRouteActive }: {
   const [showOther, setShowOther] = React.useState(false);
   const [target, setTarget] = React.useState<QuotaLedgerFleetItem>();
   const [isClosing, setClosing] = React.useState(false);
+  React.useEffect(() => {
+    if (!isRouteActive) {
+      setTarget(undefined);
+      setClosing(false);
+    }
+  }, [isRouteActive]);
   const { comparable, other } = partitionFleet(items, t);
   const shown = expanded ? comparable : comparable.slice(0, limit);
   const visible = showOther ? shown.concat(other.map(({ item }) => item)) : shown;

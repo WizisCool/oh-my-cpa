@@ -1,5 +1,6 @@
 import React from 'react';
 import { OptionalSurfaceBoundary } from '@/shared/components/common/DeferredMount';
+import { SuspenseFallback } from '@/shared/components/common/PageLoading';
 import { useToast } from '@/shared/components/feedback';
 import { useT } from '@/shared/i18n';
 import { createOptionalChunkLoader } from '@/shared/utils/chunkRecovery';
@@ -50,7 +51,7 @@ export function LazyQuotaLedgerDrawer({ onLoadError, ...props }: LazyQuotaLedger
 
   return (
     <OptionalSurfaceBoundary key={attempt} fallback={<LedgerLoadFailure onFail={handleFail} />}>
-      <React.Suspense fallback={null}>
+      <React.Suspense fallback={<SuspenseFallback>{null}</SuspenseFallback>}>
         <Target {...props} />
       </React.Suspense>
     </OptionalSurfaceBoundary>

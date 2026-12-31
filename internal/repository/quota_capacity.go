@@ -149,7 +149,7 @@ func recordCapacityCycles(ctx context.Context, tx *sql.Tx, snapshot QuotaSnapsho
 					continue
 				}
 			}
-			if !cycleSegmentExhausted(cycle.Points) && windowObservedAtMS > last.ObservedAtMS {
+			if !quota.CycleSegmentExhausted(cycle.Points) && windowObservedAtMS > last.ObservedAtMS {
 				termChanged, err := refreshCycleTerminalPoint(ctx, tx, snapshot.AuthIndex, window, &cycle, windowObservedAtMS, effectiveWatermark, ownerCutoffMS)
 				if err != nil {
 					return err
@@ -311,19 +311,6 @@ func (r *Repository) OwnerCutoffMS(ctx context.Context, authIndex, ownerFingerpr
 	return cutoff
 }
 
-func cycleSegmentExhausted(points []quota.CalibrationPoint) bool {
-	exhausted := false
-	for idx, pt := range points {
-		if idx > 0 && pt.UsedPercent < points[idx-1].UsedPercent-2.0 {
-			exhausted = false
-		}
-		if pt.UsedPercent >= 100 {
-			exhausted = true
-		}
-	}
-	return exhausted
-}
-
 func refreshCycleTerminalPoint(
 	ctx context.Context,
 	q capacityQuerier,
@@ -339,24 +326,32 @@ func refreshCycleTerminalPoint(
 	if observedAtMS <= last.ObservedAtMS {
 		return false, nil
 	}
-	startLowerBoundMS := max(0, cycle.CycleStartMS()-capacityLatencyLookbackMS)
-	if ownerCutoffMS > cycle.CycleStartMS() {
-		startLowerBoundMS = ownerCutoffMS
+	startLowerBoundMS := max(ownerCutoffMS, max(0, cycle.CycleStartMS()-capacityLatencyLookbackMS))
+	// Extend incrementally from an existing terminal checkpoint when advancing
+	// forward so usage_events retention shorter than a cycle cannot lose tail traffic.
+	anchor := last
+	if cycle.TerminalPoint != nil && cycle.TerminalPoint.ObservedAtMS >= last.ObservedAtMS && cycle.TerminalPoint.ObservedAtMS <= observedAtMS {
+		anchor = *cycle.TerminalPoint
 	}
-	since, _, scopeReason, err := queryCapacityUsageBounded(ctx, q, authIndex, window, startLowerBoundMS, last.ObservedAtMS, observedAtMS, watermark)
-	if err != nil || scopeReason != "" {
-		return false, err
+	var since quota.WindowUsage
+	if observedAtMS > anchor.ObservedAtMS {
+		var scopeReason string
+		var err error
+		since, _, scopeReason, err = queryCapacityUsageBounded(ctx, q, authIndex, window, startLowerBoundMS, anchor.ObservedAtMS, observedAtMS, watermark)
+		if err != nil || scopeReason != "" {
+			return false, err
+		}
 	}
 	term := quota.CalibrationPoint{
 		ObservedAtMS:      observedAtMS,
 		UsedPercent:       last.UsedPercent,
-		Requests:          last.Requests + since.Requests,
-		PricedRequests:    last.PricedRequests + since.PricedRequests,
-		Tokens:            last.Tokens + since.Tokens,
-		PromptTokens:      last.PromptTokens + since.PromptTokens,
-		CachedTokens:      last.CachedTokens + since.CachedTokens,
-		CostNanos:         last.CostNanos + since.CostNanos,
-		UnmatchedRequests: last.UnmatchedRequests + since.UnmatchedRequests,
+		Requests:          anchor.Requests + since.Requests,
+		PricedRequests:    anchor.PricedRequests + since.PricedRequests,
+		Tokens:            anchor.Tokens + since.Tokens,
+		PromptTokens:      anchor.PromptTokens + since.PromptTokens,
+		CachedTokens:      anchor.CachedTokens + since.CachedTokens,
+		CostNanos:         anchor.CostNanos + since.CostNanos,
+		UnmatchedRequests: anchor.UnmatchedRequests + since.UnmatchedRequests,
 		UsageWatermarkID:  watermark,
 	}
 	if cycle.TerminalPoint != nil && cycle.TerminalPoint.ObservedAtMS >= last.ObservedAtMS && cycle.TerminalPoint.Requests > term.Requests {
@@ -425,12 +420,8 @@ func reconcileCycleLateUsage(ctx context.Context, q capacityQuerier, authIndex s
 		return false, true, nil
 	}
 	last := &cycle.Points[len(cycle.Points)-1]
-	effectiveStartMS := cycle.CycleStartMS()
-	startLowerBoundMS := max(0, effectiveStartMS-capacityLatencyLookbackMS)
-	if ownerCutoffMS > effectiveStartMS {
-		effectiveStartMS = ownerCutoffMS
-		startLowerBoundMS = ownerCutoffMS
-	}
+	effectiveStartMS := max(cycle.CycleStartMS(), ownerCutoffMS)
+	startLowerBoundMS := max(ownerCutoffMS, max(0, cycle.CycleStartMS()-capacityLatencyLookbackMS))
 	if cycleNeedsLegacyReconcile(cycle.Points) {
 		for index := range cycle.Points {
 			point := &cycle.Points[index]
@@ -1134,15 +1125,10 @@ func isValidJSONBareLiteral(tok string) bool {
 // previous account's requests cannot contaminate the replacement's first point.
 func capacityPoint(ctx context.Context, q capacityQuerier, authIndex string, window quota.QuotaWindow, cycle *quota.CycleCalibration, observedAtMS, watermark, ownerCutoffMS int64) (quota.CalibrationPoint, bool, error) {
 	used, _ := quota.WindowUsedPercent(window)
-	startLowerBoundMS := max(0, cycle.CycleStartMS()-capacityLatencyLookbackMS)
+	startLowerBoundMS := max(ownerCutoffMS, max(0, cycle.CycleStartMS()-capacityLatencyLookbackMS))
 	if len(cycle.Points) == 0 {
-		initialFromMS := cycle.CycleStartMS()
-		initialLowerMS := startLowerBoundMS
-		if ownerCutoffMS > initialFromMS {
-			initialFromMS = ownerCutoffMS
-			initialLowerMS = ownerCutoffMS
-		}
-		usage, _, scopeReason, err := queryCapacityUsageBounded(ctx, q, authIndex, window, initialLowerMS, initialFromMS, observedAtMS, watermark)
+		initialFromMS := max(cycle.CycleStartMS(), ownerCutoffMS)
+		usage, _, scopeReason, err := queryCapacityUsageBounded(ctx, q, authIndex, window, startLowerBoundMS, initialFromMS, observedAtMS, watermark)
 		if err != nil || scopeReason != "" {
 			return quota.CalibrationPoint{}, false, err
 		}
@@ -1164,23 +1150,29 @@ func capacityPoint(ctx context.Context, q capacityQuerier, authIndex string, win
 		return quota.CalibrationPoint{}, false, err
 	}
 	last := cycle.Points[len(cycle.Points)-1]
-	if ownerCutoffMS > cycle.CycleStartMS() {
-		startLowerBoundMS = ownerCutoffMS
+	anchor := last
+	if cycle.TerminalPoint != nil && cycle.TerminalPoint.ObservedAtMS >= last.ObservedAtMS && cycle.TerminalPoint.ObservedAtMS <= observedAtMS {
+		anchor = *cycle.TerminalPoint
 	}
-	since, _, scopeReason, err := queryCapacityUsageBounded(ctx, q, authIndex, window, startLowerBoundMS, last.ObservedAtMS, observedAtMS, watermark)
-	if err != nil || scopeReason != "" {
-		return quota.CalibrationPoint{}, false, err
+	var since quota.WindowUsage
+	if observedAtMS > anchor.ObservedAtMS {
+		var scopeReason string
+		var err error
+		since, _, scopeReason, err = queryCapacityUsageBounded(ctx, q, authIndex, window, startLowerBoundMS, anchor.ObservedAtMS, observedAtMS, watermark)
+		if err != nil || scopeReason != "" {
+			return quota.CalibrationPoint{}, false, err
+		}
 	}
 	point := quota.CalibrationPoint{
 		ObservedAtMS:      observedAtMS,
 		UsedPercent:       used,
-		Requests:          last.Requests + since.Requests,
-		PricedRequests:    last.PricedRequests + since.PricedRequests,
-		Tokens:            last.Tokens + since.Tokens,
-		PromptTokens:      last.PromptTokens + since.PromptTokens,
-		CachedTokens:      last.CachedTokens + since.CachedTokens,
-		CostNanos:         last.CostNanos + since.CostNanos,
-		UnmatchedRequests: last.UnmatchedRequests + since.UnmatchedRequests,
+		Requests:          anchor.Requests + since.Requests,
+		PricedRequests:    anchor.PricedRequests + since.PricedRequests,
+		Tokens:            anchor.Tokens + since.Tokens,
+		PromptTokens:      anchor.PromptTokens + since.PromptTokens,
+		CachedTokens:      anchor.CachedTokens + since.CachedTokens,
+		CostNanos:         anchor.CostNanos + since.CostNanos,
+		UnmatchedRequests: anchor.UnmatchedRequests + since.UnmatchedRequests,
 		UsageWatermarkID:  watermark,
 	}
 	if cycle.TerminalPoint != nil && cycle.TerminalPoint.Requests > point.Requests {
@@ -1456,16 +1448,8 @@ func (r *Repository) QueryCapacityUsageWithOwnerCutoff(ctx context.Context, auth
 	if r == nil || r.SQL() == nil {
 		return quota.WindowUsage{}, "", errors.New("repository is not initialized")
 	}
-	effectiveFromMS := fromMS
-	startLowerBoundMS := max(0, min(cycleStartMS, fromMS)-capacityLatencyLookbackMS)
-	if ownerCutoffMS > cycleStartMS {
-		if ownerCutoffMS > effectiveFromMS {
-			effectiveFromMS = ownerCutoffMS
-		}
-		if ownerCutoffMS > startLowerBoundMS {
-			startLowerBoundMS = ownerCutoffMS
-		}
-	}
+	effectiveFromMS := max(fromMS, ownerCutoffMS)
+	startLowerBoundMS := max(ownerCutoffMS, max(0, min(cycleStartMS, fromMS)-capacityLatencyLookbackMS))
 	if effectiveFromMS >= toMS {
 		return quota.WindowUsage{FromMS: fromMS, ToMS: toMS}, "", nil
 	}

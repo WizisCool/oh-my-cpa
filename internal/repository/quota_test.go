@@ -1625,6 +1625,56 @@ func TestQuotaCapacityTerminalUsageAndLegacyOwnerProvenance(t *testing.T) {
 		t.Fatalf("archived ledger lost terminal usage: usage=%+v wasted=%+v", archived.Usage, archived.Wasted)
 	}
 
+	// 1b. Pruning tail usage_events shorter than the cycle must still extend
+	//     terminal counters and subsequent percentage checkpoints incrementally.
+	if _, err := repo.SQL().ExecContext(ctx, `DELETE FROM usage_events WHERE event_key = 'term-2'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, model, timestamp_ms, created_at_ms, total_tokens, cost_nanos)
+		VALUES ('default', 'term-3', 'group', 'auth-term', 'gpt-5', ?, ?, 20000, 200000000)`,
+		flatObs+60_000, flatObs+60_000,
+	); err != nil {
+		t.Fatal(err)
+	}
+	flatObs2 := flatObs + 2*60_000
+	if err := repo.SaveQuotaSnapshot(ctx, QuotaSnapshotRecord{
+		ID: "term-snap-3", AuthIndex: "auth-term", Provider: "codex", Status: "healthy",
+		OwnerFingerprint: "owner-t", WindowsJSON: string(winJSON), ObservedAtMS: flatObs2, CreatedAtMS: flatObs2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cyclesExt, err := repo.LoadCapacityCycles(ctx, "auth-term")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extList := cyclesExt["codex|five_hour|standard|"]
+	if len(extList) != 1 || extList[0].TerminalPoint == nil || extList[0].TerminalPoint.Requests != 3 || extList[0].TerminalPoint.CostNanos != 2_600_000_000 {
+		t.Fatalf("incremental terminal extension after pruning = %+v, want 3 req / $2.60", extList)
+	}
+	// Shared 1% reset threshold: 100% -> 98.5% clears exhaustion.
+	if quota.CycleSegmentExhausted([]quota.CalibrationPoint{{UsedPercent: 100}, {UsedPercent: 98.5}}) {
+		t.Fatalf("100%% -> 98.5%% drop (>1%%) must clear segment exhaustion")
+	}
+	// Owner cutoff inside the 15-minute latency lookback excludes a prior-owner
+	// request that started before the cutoff and completed after cycleStartMS.
+	lookbackStart := start + 5*hour
+	lookbackCutoff := lookbackStart - 5*int64(time.Minute/time.Millisecond)
+	if _, err := repo.SQL().ExecContext(ctx, `
+		INSERT INTO usage_events (instance_id, event_key, api_group_key, auth_index, model, timestamp_ms, latency_ms, created_at_ms, total_tokens, cost_nanos)
+		VALUES ('default', 'pre-cutoff-slow', 'group', 'auth-lookback', 'gpt-5', ?, ?, ?, 1000, 10000),
+		       ('default', 'post-cutoff-req', 'group', 'auth-lookback', 'gpt-5', ?, ?, ?, 500, 5000)`,
+		lookbackStart-10*int64(time.Minute/time.Millisecond), 11*int64(time.Minute/time.Millisecond), lookbackStart+60_000,
+		lookbackStart+2*int64(time.Minute/time.Millisecond), 1000, lookbackStart+2*int64(time.Minute/time.Millisecond),
+	); err != nil {
+		t.Fatal(err)
+	}
+	lbWin := quota.QuotaWindow{ID: "five_hour", Scope: "standard"}
+	lbUsage, lbReason, err := repo.QueryCapacityUsageWithOwnerCutoff(ctx, "auth-lookback", lbWin, lookbackStart, lookbackStart, lookbackStart+hour, lookbackCutoff)
+	if err != nil || lbReason != "" || lbUsage.Requests != 1 || lbUsage.Tokens != 500 {
+		t.Fatalf("lookback owner cutoff leaked prior-owner request: usage=%+v reason=%q err=%v", lbUsage, lbReason, err)
+	}
+
 	// 2. Legacy pre-migration cycle with empty owner_fingerprint resolves provenance from
 	//    retained snapshots (rejecting replacement owner B) while truly unknown rows stay empty.
 	legacyResetKnown := start - 5*hour
