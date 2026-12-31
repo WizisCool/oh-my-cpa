@@ -36,19 +36,25 @@ func TestPluginHostServesThePluginPageRebasedOntoTheConsole(t *testing.T) {
 		t.Fatalf("plugin page: status %d type %q body %s", resp.StatusCode, resp.Header.Get("Content-Type"), body)
 	}
 	page := string(body)
-	// The page is written for CPA's root. Under the console it must reach the host for
-	// its API base and its stylesheet, or every request it makes lands outside the
-	// console's base path and never reaches a plugin.
+	// Static browser-fetched asset links are rebased onto the plugin host, while
+	// inline JS string literals and non-URL metadata remain intact so runtime
+	// route-prefix checks (e.g. startsWith('/v0/management/')) are never corrupted
+	// and network calls route through the injected shim.
 	for _, want := range []string{
-		`content="/omc/api/v1/plugin-host/v0/management/logger"`,
 		`href="/omc/api/v1/plugin-host/v0/resource/plugins/logger/app.css"`,
-		`const API='/omc/api/v1/plugin-host/v0/management/logger'`,
+		`<meta name="api" content="/v0/management/logger">`,
+		`const API='/v0/management/logger'`,
+		`p.startsWith('/v0/management/')`,
+		`p.startsWith('/v8/management/')`,
 		// A reference to another origin is that origin's, not a path to re-base.
 		`"https://cpa.example/v0/management/logger"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("plugin page does not contain %s:\n%s", want, page)
 		}
+	}
+	if strings.Contains(page, `'/omc/api/v1/plugin-host/v0/management/`) || strings.Contains(page, `'/omc/api/v1/plugin-host/v8/management/`) {
+		t.Errorf("inline JS string literals were corrupted:\n%s", page)
 	}
 	// The run-time shim has to be parsed before any script of the page's own.
 	shim, script := strings.Index(page, "<script>(function(){var P="), strings.Index(page, "<script>const API")
@@ -67,6 +73,84 @@ func TestPluginHostServesThePluginPageRebasedOntoTheConsole(t *testing.T) {
 	// while non-HTML assets retain the global no-referrer policy.
 	if got := resp.Header.Get("Referrer-Policy"); got != "same-origin" {
 		t.Errorf("hosted HTML Referrer-Policy = %q, want same-origin", got)
+	}
+
+	jsResp, jsBody := doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/plugin-host/v0/resource/plugins/logger/console.js", "")
+	if jsResp.StatusCode != http.StatusOK {
+		t.Fatalf("hosted JS status = %d body=%s", jsResp.StatusCode, jsBody)
+	}
+	if wantJS := `import '/omc/api/v1/plugin-host/v0/resource/plugins/logger/chunk.js';const isV0=p=>p.startsWith('/v0/management/');const selfPath=location._omcPath;`; string(jsBody) != wantJS {
+		t.Errorf("hosted JS = %s, want %s", jsBody, wantJS)
+	}
+	if !strings.Contains(jsResp.Header.Get("Vary"), "Sec-Fetch-Dest") {
+		t.Errorf("hosted JS Vary = %q, want Sec-Fetch-Dest", jsResp.Header.Get("Vary"))
+	}
+
+	// Worker script requests receive the runtime shim so fetch/XHR/importScripts
+	// stay inside the plugin host without mutating ordinary JS string literals.
+	workerReq, _ := http.NewRequest(http.MethodGet, baseURL+"/omc/api/v1/plugin-host/v0/resource/plugins/logger/console.js", nil)
+	workerReq.Header.Set("Sec-Fetch-Dest", "worker")
+	workerResp, err := client.Do(workerReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerBody, _ := io.ReadAll(workerResp.Body)
+	workerResp.Body.Close()
+	if workerResp.StatusCode != http.StatusOK || !strings.HasPrefix(string(workerBody), `(function(){var P="/omc/api/v1/plugin-host";`) || !strings.HasSuffix(string(workerBody), `import '/omc/api/v1/plugin-host/v0/resource/plugins/logger/chunk.js';const isV0=p=>p.startsWith('/v0/management/');const selfPath=location._omcPath;`) {
+		t.Errorf("hosted worker JS = status %d body=%s", workerResp.StatusCode, workerBody)
+	}
+
+	// Directive prologue preservation: semicolon-terminated, semicolonless, and
+	// trailing-line-comment `"use strict"` directives stay at the top and terminate
+	// cleanly on a new line before the shim IIFE's leading semicolon.
+	strictWorker := string(prependPluginWorkerShim([]byte("\"use strict\";\npostMessage(1);"), "/omc/api/v1/plugin-host"))
+	if !strings.HasPrefix(strictWorker, "\"use strict\";\n;(function(){var P=\"/omc/api/v1/plugin-host\";") || !strings.HasSuffix(strictWorker, "\npostMessage(1);") {
+		t.Errorf("strict worker prologue was not preserved: %s", strictWorker)
+	}
+	semicolonlessStrict := string(prependPluginWorkerShim([]byte("\"use strict\"\npostMessage(1);"), "/omc/api/v1/plugin-host"))
+	if !strings.HasPrefix(semicolonlessStrict, "\"use strict\"\n;(function(){var P=\"/omc/api/v1/plugin-host\";") || !strings.HasSuffix(semicolonlessStrict, "\npostMessage(1);") {
+		t.Errorf("semicolonless strict worker prologue lacked statement separator: %s", semicolonlessStrict)
+	}
+	for _, tc := range []struct {
+		name   string
+		source string
+		prefix string
+		suffix string
+	}{
+		{
+			name:   "trailing line comment with newline",
+			source: "\"use strict\" // comment\npostMessage(1);",
+			prefix: "\"use strict\" // comment\n;(function(){var P=\"/omc/api/v1/plugin-host\";",
+			suffix: "\npostMessage(1);",
+		},
+		{
+			name:   "trailing line comment at EOF without newline",
+			source: "\"use strict\" // comment",
+			prefix: "\"use strict\" // comment\n;(function(){var P=\"/omc/api/v1/plugin-host\";",
+			suffix: "\n",
+		},
+		{
+			name:   "trailing line comment ending in semicolon",
+			source: "\"use strict\" // note;\npostMessage(1);",
+			prefix: "\"use strict\" // note;\n;(function(){var P=\"/omc/api/v1/plugin-host\";",
+			suffix: "\npostMessage(1);",
+		},
+	} {
+		got := string(prependPluginWorkerShim([]byte(tc.source), "/omc/api/v1/plugin-host"))
+		if !strings.HasPrefix(got, tc.prefix) || !strings.HasSuffix(got, tc.suffix) {
+			t.Errorf("worker prologue (%s) was not safely separated: %s", tc.name, got)
+		}
+	}
+	nonStrictExpr := string(prependPluginWorkerShim([]byte(`"hello" + "world";`), "/omc/api/v1/plugin-host"))
+	if !strings.HasPrefix(nonStrictExpr, `(function(){var P="/omc/api/v1/plugin-host";`) || !strings.HasSuffix(nonStrictExpr, `"hello" + "world";`) {
+		t.Errorf("expression starting with string was misclassified as directive prologue: %s", nonStrictExpr)
+	}
+
+	noRedirectClient := *client
+	noRedirectClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	redirResp, _ := doJSON(t, &noRedirectClient, http.MethodGet, baseURL+"/omc/api/v1/plugin-host/v0/resource/plugins/logger/redirect", "")
+	if redirResp.StatusCode != http.StatusFound || redirResp.Header.Get("Location") != "/omc/api/v1/plugin-host/v0/resource/plugins/logger/console" {
+		t.Errorf("redirect = %d Location=%q, want 302 rebased Location", redirResp.StatusCode, redirResp.Header.Get("Location"))
 	}
 
 	cssResp, css := doJSON(t, client, http.MethodGet, baseURL+"/omc/api/v1/plugin-host/v0/resource/plugins/logger/app.css", "")
@@ -375,18 +459,32 @@ func TestPluginHostNativeWriteGateAndCredentialRefusal(t *testing.T) {
 	}
 }
 
-func TestPluginHostRebasesOnlySupportedReferences(t *testing.T) {
+func TestPluginHostRebasesOnlySupportedURLs(t *testing.T) {
 	t.Parallel()
 	for _, prefix := range []string{"/omc/api/v1/plugin-host", "/console/custom/api/v1/plugin-host", "/api/v1/plugin-host"} {
-		input := `const config="/v0/management/config";const groups='/v8/management/config/api-keys';const models="/v1/models?kind=a";const remote="https://other.example/v8/management/config";const already="` + prefix + `/v0/management/config";const chat="/v1/chat/completions";`
-		output := string(rebasePluginReferences([]byte(input), prefix))
-		for _, expected := range []string{prefix + "/v0/management/config", prefix + "/v8/management/config/api-keys", prefix + "/v1/models?kind=a", "https://other.example/v8/management/config", `const chat="/v1/chat/completions"`} {
-			if !strings.Contains(output, expected) {
-				t.Errorf("%s missing in %s", expected, output)
+		for _, pair := range []struct{ input, want string }{
+			{"/v0/resource/plugins/logger/app.css", prefix + "/v0/resource/plugins/logger/app.css"},
+			{"/v0/management/config", prefix + "/v0/management/config"},
+			{"/v8/management/config/api-keys", prefix + "/v8/management/config/api-keys"},
+			{"/v8/management/plugin-routes/gemini-web2api/gemini-web2api/status", prefix + "/v8/management/plugin-routes/gemini-web2api/gemini-web2api/status"},
+			{"/v1/models", prefix + "/v1/models"},
+			{"/v1/models?kind=a", prefix + "/v1/models?kind=a"},
+			{"/v1/models#list", prefix + "/v1/models#list"},
+			{prefix + "/v0/management/config", prefix + "/v0/management/config"},
+			{"https://other.example/v8/management/config", "https://other.example/v8/management/config"},
+			{"//other.example/v0/management/config", "//other.example/v0/management/config"},
+			{"/v1/models/extra", "/v1/models/extra"},
+			{"/v1/models-extra", "/v1/models-extra"},
+			{"/v1/chat/completions", "/v1/chat/completions"},
+			{"relative/app.js", "relative/app.js"},
+		} {
+			got := rebasePluginURL(pair.input, prefix)
+			if got != pair.want {
+				t.Errorf("prefix=%s rebasePluginURL(%q) = %q, want %q", prefix, pair.input, got, pair.want)
 			}
-		}
-		if strings.Contains(output, prefix+prefix) {
-			t.Fatalf("reference rebased twice: %s", output)
+			if strings.Contains(got, prefix+prefix) {
+				t.Fatalf("reference rebased twice: %s", got)
+			}
 		}
 	}
 }

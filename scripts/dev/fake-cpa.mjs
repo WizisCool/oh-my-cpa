@@ -542,8 +542,8 @@ export function createFakeCpaServer({ managementKey = FAKE_CPA_MANAGEMENT_KEY } 
       response.end([
         '<!doctype html><html><head><meta charset="utf-8"><title>Logger Console</title></head><body>',
         '<h1 id="plugin-title">Logger Console</h1><p id="plugin-status">loading</p><p id="plugin-theme"></p><p id="plugin-language"></p>',
-        '<p id="plugin-contract">loading</p><p id="plugin-credential-status"></p><p id="plugin-provider"></p>',
-        "<script>const parts = window.location.pathname.split('/').filter(Boolean);window.fixturePluginProvider = parts[0] === 'v0' && parts[1] === 'resource' && parts[2] === 'plugins' ? parts[3] : 'unrecognized';document.getElementById('plugin-provider').textContent = window.fixturePluginProvider;</script>",
+        '<p id="plugin-contract">loading</p><p id="plugin-credential-status"></p><p id="plugin-provider"></p><p id="plugin-prefix-check"></p>',
+        "<script>const parts = window.location.pathname.split('/').filter(Boolean);window.fixturePluginProvider = parts[0] === 'v0' && parts[1] === 'resource' && parts[2] === 'plugins' ? parts[3] : 'unrecognized';document.getElementById('plugin-provider').textContent = window.fixturePluginProvider;const sampleRoute = '/v0/management/fixture-logger/status';const stripped = sampleRoute.startsWith('/v0/management/') ? sampleRoute.slice('/v0/management/'.length) : 'corrupted';const matchesPath = window.location.pathname.startsWith('/v0/resource/plugins/fixture-logger/');document.getElementById('plugin-prefix-check').textContent = matchesPath ? stripped : 'corrupted-path';</script>",
         '<script src="/v0/resource/plugins/fixture-logger/console.js"></script>',
         '</body></html>',
       ].join(''));

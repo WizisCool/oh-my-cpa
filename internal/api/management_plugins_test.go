@@ -145,7 +145,13 @@ func startPluginTestServer(t *testing.T) (*http.Client, string, *repository.Repo
 			state.resourceAuthorization = request.Header.Get("Authorization")
 			writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 			writer.Header().Set("Set-Cookie", "plugin=1; Path=/")
-			_, _ = writer.Write([]byte(`<!doctype html><html><head><meta name="api" content="/v0/management/logger"><link rel="stylesheet" href="/v0/resource/plugins/logger/app.css"></head><body><script>const API='/v0/management/logger';const other="https://cpa.example/v0/management/logger";</script></body></html>`))
+			_, _ = writer.Write([]byte(`<!doctype html><html><head><meta name="api" content="/v0/management/logger"><link rel="stylesheet" href="/v0/resource/plugins/logger/app.css"></head><body><script>const API='/v0/management/logger';const other="https://cpa.example/v0/management/logger";function strip(p){if(p.startsWith('/v0/management/'))return p.slice('/v0/management/'.length);if(p.startsWith('/v8/management/'))return p.slice('/v8/management/'.length);return p;}</script></body></html>`))
+		case path == "/v0/resource/plugins/logger/console.js":
+			writer.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			_, _ = writer.Write([]byte(`import '/v0/resource/plugins/logger/chunk.js';const isV0=p=>p.startsWith('/v0/management/');const selfPath=location.pathname;`))
+		case path == "/v0/resource/plugins/logger/redirect":
+			writer.Header().Set("Location", "/v0/resource/plugins/logger/console")
+			writer.WriteHeader(http.StatusFound)
 		case path == "/v0/resource/plugins/logger/broken.js":
 			writer.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			_, _ = writer.Write([]byte(`const path = location.pathname; function { /* private plugin source */`))
