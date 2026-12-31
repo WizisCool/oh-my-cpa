@@ -670,6 +670,21 @@ test('dashboard receipt ledger and calendar windows', () => {
   );
   assert.ok(heavyLayout.layoutNodes.every((item) => staleTarget.nodeState.get(item.node.id) === 'rest'));
   assert.ok(heavyLayout.ribbons.every((ribbon) => staleTarget.ribbonState.get(ribbon.key) === 'rest'));
+
+  // Selecting a folded provider value (7th+ ranked) admits the folded node and keeps its upstream path visible.
+  const foldedSelected = computeFlowHighlights(
+    null,
+    threeLtr.layoutNodes,
+    threeLtr.ribbons,
+    (node) => node.dimension === 'provider' && !node.folded,
+  );
+  assert.equal(foldedSelected.nodeState.get(`2:${FOLDED_ID}`), 'rest');
+  assert.equal(foldedSelected.nodeState.get(`1:${FOLDED_ID}`), 'rest');
+  assert.equal(foldedSelected.nodeState.get('0:main'), 'rest');
+  assert.equal(foldedSelected.nodeState.get('2:p-top'), 'dim');
+  assert.equal(foldedSelected.ribbonState.get(`0:main->1:${FOLDED_ID}`), 'active');
+  assert.equal(foldedSelected.ribbonState.get(`1:${FOLDED_ID}->2:${FOLDED_ID}`), 'active');
+  assert.equal(foldedSelected.ribbonState.get('0:main->1:m-top'), 'dim');
 });
 
 test('a tooltip card travels as one fact per line plus its structure, and an empty card adds no hint', async () => {

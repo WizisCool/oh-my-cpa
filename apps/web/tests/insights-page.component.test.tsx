@@ -570,6 +570,19 @@ describe('insights page', () => {
       expect(params.getAll('key')).toEqual([]);
       expect(params.getAll('call_point')).toEqual([]);
     });
+
+    // Touch tap toggles the filter without leaving a focus-driven highlight or tooltip behind.
+    fireEvent.pointerDown(modelButton, { pointerType: 'touch' });
+    fireEvent.focus(modelButton);
+    fireEvent.pointerUp(modelButton, { pointerType: 'touch' });
+    fireEvent.click(modelButton);
+    await waitFor(() => expect(new URLSearchParams(lastSearch).getAll('call_point')).toEqual(['sonnet']));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerDown(modelButton, { pointerType: 'touch' });
+    fireEvent.pointerUp(modelButton, { pointerType: 'touch' });
+    fireEvent.click(modelButton);
+    await waitFor(() => expect(new URLSearchParams(lastSearch).getAll('call_point')).toEqual([]));
+    expect(modelButton.getAttribute('data-state')).toBe('rest');
   });
 });
 

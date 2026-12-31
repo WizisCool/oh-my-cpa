@@ -828,7 +828,6 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
   const tipPopupId = `${uid}-tip`;
   const tipGroup = useTooltipGroup();
   const tipGroupRef = React.useRef(tipGroup);
-  tipGroupRef.current = tipGroup;
   const { style } = useTokenDisplayStyle();
   const { formatMetric, formatMetricExact } = useInsightsFormat();
 
@@ -847,7 +846,10 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
   const [highlight, setHighlight] = React.useState<ActiveTarget | null>(null);
   const [tip, setTip] = React.useState<TipState | null>(null);
   const tipRef = React.useRef<TipState | null>(tip);
-  tipRef.current = tip;
+  React.useLayoutEffect(() => {
+    tipGroupRef.current = tipGroup;
+    tipRef.current = tip;
+  }, [tip, tipGroup]);
 
   const clearTimers = React.useCallback(() => {
     if (openTimerRef.current !== undefined) {
@@ -864,10 +866,8 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
   const closeTipImmediate = React.useCallback(() => {
     clearTimers();
     isPointerInPopupRef.current = false;
-    setTip((curr) => {
-      if (curr?.open) noteHintClosed();
-      return curr ? null : curr;
-    });
+    if (tipRef.current?.open) noteHintClosed();
+    setTip((curr) => (curr ? null : curr));
   }, [clearTimers]);
 
   const dismissAll = React.useCallback(() => {
@@ -881,11 +881,8 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = undefined;
       if (isPointerInPopupRef.current) return;
-      setTip((curr) => {
-        if (!curr || curr.isPinned) return curr;
-        if (curr.open) noteHintClosed();
-        return null;
-      });
+      if (tipRef.current?.open && !tipRef.current.isPinned) noteHintClosed();
+      setTip((curr) => (!curr || curr.isPinned ? curr : null));
       setHighlight(null);
     }, graceMs);
   }, [clearTimers]);
@@ -924,11 +921,16 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
     const clearPress = () => {
       isPointerPressingRef.current = false;
     };
+    const markKeyboard = () => {
+      lastPointerTypeRef.current = 'keyboard';
+    };
     window.addEventListener('pointerup', clearPress, true);
     window.addEventListener('pointercancel', clearPress, true);
+    window.addEventListener('keydown', markKeyboard, true);
     return () => {
       window.removeEventListener('pointerup', clearPress, true);
       window.removeEventListener('pointercancel', clearPress, true);
+      window.removeEventListener('keydown', markKeyboard, true);
     };
   }, []);
 
@@ -1007,12 +1009,11 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
       pendingTipTargetRef.current = null;
     }
     setHighlight((curr) => (curr && !hasTarget(curr) ? null : curr));
-    setTip((curr) => {
-      if (!curr || hasTarget(curr.target)) return curr;
+    if (tipRef.current && !hasTarget(tipRef.current.target)) {
       isPointerInPopupRef.current = false;
-      if (curr.open) noteHintClosed();
-      return null;
-    });
+      if (tipRef.current.open) noteHintClosed();
+      setTip(null);
+    }
   }, [graph]);
 
   const nodeMarks = React.useMemo(() => {
@@ -1486,10 +1487,8 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
 
                 const onDown = (e: React.PointerEvent) => {
                   lastPointerTypeRef.current = e.pointerType;
-                  if (e.pointerType !== 'touch') {
-                    isPointerPressingRef.current = true;
-                    closeTipImmediate();
-                  }
+                  isPointerPressingRef.current = true;
+                  closeTipImmediate();
                 };
                 const onEnter = (e: React.PointerEvent) => {
                   if (e.pointerType === 'touch') return;
@@ -1503,7 +1502,10 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                   scheduleTipClose();
                 };
                 const onActivate = () => {
+                  const wasTouch = lastPointerTypeRef.current === 'touch';
+                  lastPointerTypeRef.current = 'mouse';
                   isPointerPressingRef.current = false;
+                  if (wasTouch) setHighlight(null);
                   if (clickable) {
                     closeTipImmediate();
                     onSelect?.(item.node.dimension, item.node.value);
@@ -1634,12 +1636,15 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                         type: 'button' as const,
                         'aria-pressed': selected,
                         onClick: () => {
+                          const wasTouch = lastPointerTypeRef.current === 'touch';
+                          lastPointerTypeRef.current = 'mouse';
                           isPointerPressingRef.current = false;
                           closeTipImmediate();
+                          if (wasTouch) setHighlight(null);
                           onSelect?.(item.node.dimension, item.node.value);
                         },
                         onFocus: () => {
-                          if (isPointerPressingRef.current) return;
+                          if (isPointerPressingRef.current || lastPointerTypeRef.current === 'touch') return;
                           setHighlight(nodeTarget);
                           openTipFor(nodeTarget, { immediate: true });
                         },
@@ -1664,10 +1669,8 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                   }}
                   onPointerDown={(e) => {
                     lastPointerTypeRef.current = e.pointerType;
-                    if (e.pointerType !== 'touch') {
-                      isPointerPressingRef.current = true;
-                      closeTipImmediate();
-                    }
+                    isPointerPressingRef.current = true;
+                    closeTipImmediate();
                   }}
                   onPointerEnter={(e) => {
                     if (e.pointerType === 'touch') return;

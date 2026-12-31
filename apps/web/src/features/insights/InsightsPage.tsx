@@ -106,17 +106,6 @@ const EXCEPT_KEY: readonly InsightsDimension[] = ['key'];
 const EXCEPT_PROVIDER: readonly InsightsDimension[] = ['provider'];
 const EXCEPT_CREDENTIAL: readonly InsightsDimension[] = ['credential'];
 
-function filtersSignature(filters: InsightsFilters, except: readonly InsightsDimension[] = []): string {
-  let out = '';
-  for (const key of INSIGHTS_FILTER_KEYS) {
-    if ((except as readonly string[]).includes(key)) continue;
-    const values = filters[key];
-    if (!values || values.length === 0) continue;
-    out += `${key}=${values.join('\u001f')}\u001e`;
-  }
-  return out;
-}
-
 /**
  * Returns a referentially stable subset of `filters` excluding `except`, so downstream panels
  * skip redundant cube scans and React re-renders when an unrelated dimension's filter changes.
@@ -125,33 +114,20 @@ function useStableFiltersSubset(
   filters: InsightsFilters,
   except: readonly InsightsDimension[],
 ): InsightsFilters {
-  const ref = React.useRef<{ sig: string; value: InsightsFilters }>({ sig: '', value: {} });
-  const sig = filtersSignature(filters, except);
-  if (ref.current.sig !== sig) {
-    const next: InsightsFilters = {};
-    for (const key of INSIGHTS_FILTER_KEYS) {
-      if ((except as readonly string[]).includes(key)) continue;
-      const values = filters[key];
-      if (values && values.length > 0) next[key] = values;
-    }
-    ref.current = { sig, value: next };
+  const subset: InsightsFilters = {};
+  for (const key of INSIGHTS_FILTER_KEYS) {
+    if ((except as readonly string[]).includes(key)) continue;
+    const values = filters[key];
+    if (values && values.length > 0) subset[key] = values;
   }
-  return ref.current.value;
+  const serialized = JSON.stringify(subset);
+  return React.useMemo(() => JSON.parse(serialized) as InsightsFilters, [serialized]);
 }
 
 /** Keeps an unchanged filter array reference across renders so memoized panels bail out cleanly. */
 function useStableStrings(values: readonly string[] | undefined): readonly string[] {
-  const ref = React.useRef<readonly string[]>(EMPTY_STRINGS);
-  if (!values || values.length === 0) {
-    ref.current = EMPTY_STRINGS;
-    return EMPTY_STRINGS;
-  }
-  const prev = ref.current;
-  if (prev.length === values.length && prev.every((item, idx) => item === values[idx])) {
-    return prev;
-  }
-  ref.current = values;
-  return values;
+  const serialized = values && values.length > 0 ? JSON.stringify(values) : '';
+  return React.useMemo(() => (serialized === '' ? EMPTY_STRINGS : JSON.parse(serialized) as string[]), [serialized]);
 }
 
 /** The rhythm read's parameters: the request list's filter vocabulary, so the server needs no second one. */
@@ -591,6 +567,21 @@ export const InsightsPage: React.FC = () => {
     () => (cube && !isPhone ? buildFlow(cube, filterRows(cube, cube.rows, flowFilters, flowDimensions), flowDimensions, flowMetric, FLOW_TOP) : null),
     [cube, flowDimensions, flowFilters, flowMetric, isPhone],
   );
+  // Track named (non-folded) node values per flow dimension so selecting a 7th+ value from a ranking
+  // or filter picker keeps the folded "Others" bucket admitted instead of dimming the entire flow.
+  const flowVisibleValues = React.useMemo(() => {
+    const map = new Map<InsightsDimension, Set<string>>();
+    for (const node of flow?.nodes ?? []) {
+      if (node.folded) continue;
+      let set = map.get(node.dimension);
+      if (!set) {
+        set = new Set<string>();
+        map.set(node.dimension, set);
+      }
+      set.add(node.value);
+    }
+    return map;
+  }, [flow]);
   const isFlowNarrowed = selectedKey.length > 0 || selectedModel.length > 0 || selectedProvider.length > 0;
   const flowDimmed = React.useCallback((node: FlowNode) => {
     const selected = node.dimension === 'key'
@@ -600,8 +591,13 @@ export const InsightsPage: React.FC = () => {
         : node.dimension === modelDimension
           ? selectedModel
           : EMPTY_STRINGS;
-    return selected.length > 0 && (node.folded || !selected.includes(node.value));
-  }, [modelDimension, selectedKey, selectedModel, selectedProvider]);
+    if (selected.length === 0) return false;
+    if (node.folded) {
+      const visible = flowVisibleValues.get(node.dimension);
+      return !selected.some((value) => !visible?.has(value));
+    }
+    return !selected.includes(node.value);
+  }, [flowVisibleValues, modelDimension, selectedKey, selectedModel, selectedProvider]);
   const flowSelected = React.useCallback((node: FlowNode) => {
     const selected = node.dimension === 'key'
       ? selectedKey

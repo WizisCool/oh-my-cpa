@@ -11,6 +11,7 @@
   --flow-ribbon-dim: 0.06;
   --flow-bridge-rest: 0.72;
   --flow-bridge-active: 1;
+
   position: relative;
   display: flex;
   flex-direction: column;
