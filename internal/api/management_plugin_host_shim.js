@@ -1,7 +1,10 @@
 (function(){var P="__OMC_PLUGIN_HOST_PREFIX__";
   // Read all host globals off globalThis so prepending this shim to a worker
-  // module cannot collide with module-local `const location` / `const URL` TDZs.
+  // module cannot collide with module-local `const location` / `const URL` TDZs,
+  // and guard installation so multi-module worker graphs install once per global.
   const root = globalThis;
+  if (root.__omcPluginHostShimInstalled) return;
+  Object.defineProperty(root, '__omcPluginHostShimInstalled', { value: true });
   const G = root.window || root;
   const loc = G.location || root.location;
   const URLCtor = G.URL || root.URL;
@@ -99,14 +102,33 @@
   function isCSSIdentChar(ch) {
     return ch !== undefined && /[A-Za-z0-9_-]/.test(ch);
   }
-  // Scan CSS comments and quoted strings before recognizing `url(...)` or
-  // `image-set(...)` so text inside `content: "url(...)"` or comments stays intact.
+  function unescapeCSS(str) {
+    if (!str.includes('\\')) return str;
+    return str.replace(/\\(?:([0-9a-fA-F]{1,6})[ \t\r\n\f]?|([\s\S]))/g, function(_, hex, ch) {
+      if (hex) {
+        const cp = parseInt(hex, 16);
+        if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '\uFFFD';
+        return String.fromCodePoint(cp);
+      }
+      return ch === '\n' || ch === '\r' || ch === '\f' ? '' : ch;
+    });
+  }
+  function escapeCSSQuoted(str, quote) {
+    return str.replace(/\\/g, '\\\\').replace(quote === '"' ? /"/g : /'/g, '\\' + quote).replace(/\n/g, '\\a ');
+  }
+  function escapeCSSUnquotedURL(str) {
+    return str.replace(/[\\"'()\s]/g, '\\$&');
+  }
+  // Scan CSS comments and quoted strings before recognizing `url(...)`,
+  // `@import "..."`, or `image-set(...)` so text inside `content: "url(...)"`
+  // or comments stays intact, while CSS escapes inside URLs are decoded first.
   function rebaseCSSValue(input) {
     if (typeof input !== 'string' || !nativePathHint.test(input)) return null;
     let out = '';
     let i = 0;
     let changed = false;
     let imageSetDepth = 0;
+    let expectImportString = false;
     const n = input.length;
     while (i < n) {
       const ch = input[i];
@@ -117,6 +139,11 @@
         i = stop;
         continue;
       }
+      if (/[\t\n\f\r ]/.test(ch)) {
+        out += ch;
+        i++;
+        continue;
+      }
       if (ch === '"' || ch === "'") {
         let j = i + 1;
         while (j < n && input[j] !== ch) {
@@ -124,11 +151,13 @@
           j++;
         }
         const close = j < n ? j + 1 : n;
-        if (imageSetDepth === 1 && j < n) {
-          const raw = input.slice(i + 1, j);
-          const next = rebaseURL(raw);
+        const shouldRebaseStr = expectImportString || imageSetDepth === 1;
+        expectImportString = false;
+        if (shouldRebaseStr && j < n) {
+          const decoded = unescapeCSS(input.slice(i + 1, j));
+          const next = rebaseURL(decoded);
           if (next) {
-            out += ch + next + ch;
+            out += ch + escapeCSSQuoted(next, ch) + ch;
             changed = true;
             i = close;
             continue;
@@ -139,17 +168,29 @@
         continue;
       }
       if (ch === '(') {
+        expectImportString = false;
         if (imageSetDepth > 0) imageSetDepth++;
         out += ch;
         i++;
         continue;
       }
       if (ch === ')') {
+        expectImportString = false;
         if (imageSetDepth > 0) imageSetDepth--;
         out += ch;
         i++;
         continue;
       }
+      if (ch === '@' && !isCSSIdentChar(input[i - 1])) {
+        const impMatch = /^@import\b/i.exec(input.slice(i));
+        if (impMatch && !isCSSIdentChar(input[i + impMatch[0].length])) {
+          out += impMatch[0];
+          i += impMatch[0].length;
+          expectImportString = true;
+          continue;
+        }
+      }
+      expectImportString = false;
       if (!isCSSIdentChar(input[i - 1])) {
         const rest = input.slice(i);
         const urlMatch = /^url\(\s*/i.exec(rest);
@@ -166,10 +207,10 @@
               let m = k + 1;
               while (m < n && /[\t\n\f\r ]/.test(input[m])) m++;
               if (m < n && input[m] === ')') {
-                const raw = input.slice(j + 1, k);
-                const next = rebaseURL(raw);
+                const decoded = unescapeCSS(input.slice(j + 1, k));
+                const next = rebaseURL(decoded);
                 if (next) {
-                  out += input.slice(i, j + 1) + next + input.slice(k, m + 1);
+                  out += input.slice(i, j + 1) + escapeCSSQuoted(next, quote) + input.slice(k, m + 1);
                   changed = true;
                 } else {
                   out += input.slice(i, m + 1);
@@ -180,14 +221,17 @@
             }
           } else {
             let k = j;
-            while (k < n && input[k] !== ')' && !/[\t\n\f\r "'(]/.test(input[k])) k++;
+            while (k < n && input[k] !== ')' && !/[\t\n\f\r "'(]/.test(input[k])) {
+              if (input[k] === '\\' && k + 1 < n) k++;
+              k++;
+            }
             let m = k;
             while (m < n && /[\t\n\f\r ]/.test(input[m])) m++;
             if (m < n && input[m] === ')') {
-              const raw = input.slice(j, k);
-              const next = rebaseURL(raw);
+              const decoded = unescapeCSS(input.slice(j, k));
+              const next = rebaseURL(decoded);
               if (next) {
-                out += input.slice(i, j) + next + input.slice(k, m + 1);
+                out += input.slice(i, j) + escapeCSSUnquotedURL(next) + input.slice(k, m + 1);
                 changed = true;
               } else {
                 out += input.slice(i, m + 1);
@@ -264,6 +308,21 @@
       },
     });
   }
+  function defineLocationAlias(target) {
+    if (!target || Object.prototype.hasOwnProperty.call(target, '_omcLocn')) return;
+    try {
+      Object.defineProperty(target, '_omcLocn', {
+        get() { return loc; },
+        set(value) {
+          const next = rebaseHref(value);
+          loc.href = next || value;
+        },
+      });
+    } catch {}
+  }
+  defineLocationAlias(G);
+  if (root !== G) defineLocationAlias(root);
+  if (doc) defineLocationAlias(doc);
 
   // Pages also feed pathname back into history when removing a query-string key.
   // Keep those same-document URLs inside the host so reloads still reach OMC.
@@ -411,6 +470,21 @@
     }
   }
 
+  const NativeAudio = G.Audio;
+  if (typeof NativeAudio === 'function') {
+    G.Audio = function(src) {
+      const args = Array.prototype.slice.call(arguments);
+      if (args.length > 0 && args[0] != null) {
+        const next = rebaseURL(String(args[0]));
+        if (next) args[0] = next;
+      }
+      if (!new.target) return NativeAudio.apply(this, args);
+      return Reflect.construct(NativeAudio, args, new.target);
+    };
+    G.Audio.prototype = NativeAudio.prototype;
+    try { Object.setPrototypeOf(G.Audio, NativeAudio); } catch {}
+  }
+
   // Rebase dynamically assigned resource-loading URL attributes at runtime so JS
   // string literals stay uncorrupted. Anchor `href` is intentionally deferred until
   // activation so URL-parsing tricks and SPA routers observe the native path.
@@ -475,9 +549,9 @@
   function wrapURLProp(ctorName, prop, rebaser) {
     const ctor = G[ctorName];
     const proto = ctor && ctor.prototype;
-    if (!proto) return;
+    if (!proto) return false;
     const desc = Object.getOwnPropertyDescriptor(proto, prop);
-    if (!desc || !desc.set || !desc.configurable) return;
+    if (!desc || !desc.set || !desc.configurable) return false;
     Object.defineProperty(proto, prop, {
       configurable: true,
       enumerable: desc.enumerable,
@@ -487,6 +561,7 @@
         return desc.set.call(this, next || value);
       },
     });
+    return true;
   }
   for (const [ctor, prop] of [
     ['HTMLImageElement', 'src'],
@@ -513,8 +588,8 @@
   ]) wrapURLProp(ctor, prop, rebaseSrcset);
 
   const CSSStyleProto = G.CSSStyleDeclaration && G.CSSStyleDeclaration.prototype;
-  if (CSSStyleProto) {
-    const nativeSetProperty = CSSStyleProto.setProperty;
+  if (CSSStyleProto || (G.CSSStyleProperties && G.CSSStyleProperties.prototype)) {
+    const nativeSetProperty = CSSStyleProto && CSSStyleProto.setProperty;
     if (typeof nativeSetProperty === 'function') {
       CSSStyleProto.setProperty = function(property, value, priority) {
         if (value != null) {
@@ -531,13 +606,39 @@
       'webkitMask', 'webkitMaskImage', 'listStyle', 'listStyleImage',
       'borderImage', 'borderImageSource', 'cursor', 'clipPath',
       'shapeOutside', 'filter', 'offsetPath',
-    ]) wrapURLProp('CSSStyleDeclaration', prop, rebaseCSSValue);
+    ]) wrapURLProp('CSSStyleProperties', prop, rebaseCSSValue) || wrapURLProp('CSSStyleDeclaration', prop, rebaseCSSValue);
+  }
+
+  for (const [ctorName, method] of [
+    ['CSSStyleSheet', 'insertRule'],
+    ['CSSStyleSheet', 'replace'],
+    ['CSSStyleSheet', 'replaceSync'],
+    ['CSSGroupingRule', 'insertRule'],
+  ]) {
+    const proto = G[ctorName] && G[ctorName].prototype;
+    const nativeMethod = proto && proto[method];
+    if (typeof nativeMethod === 'function') {
+      proto[method] = function() {
+        const args = Array.prototype.slice.call(arguments);
+        if (args.length > 0 && args[0] != null) {
+          const next = rebaseCSSValue(String(args[0]));
+          if (next) args[0] = next;
+        }
+        return nativeMethod.apply(this, args);
+      };
+    }
   }
 
   // Rebase URL attributes in dynamically inserted HTML fragments inside an inert
-  // <template> before native parsing starts resource fetches.
+  // <template> before native parsing starts resource fetches, and route dynamic
+  // <style> text assignments through the CSS rebaser directly.
   const rawTextHTMLTags = new Set(['script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'plaintext', 'noscript']);
   const innerHTMLDesc = ElementProto && Object.getOwnPropertyDescriptor(ElementProto, 'innerHTML');
+  function isHTMLStyleElement(el) {
+    if (!el) return false;
+    if (el.namespaceURI && el.namespaceURI !== 'http://www.w3.org/1999/xhtml') return false;
+    return el.localName ? String(el.localName).toLowerCase() === 'style' : false;
+  }
   function isRewritableHTMLContext(el) {
     if (!el) return false;
     if (el.namespaceURI && el.namespaceURI !== 'http://www.w3.org/1999/xhtml') return false;
@@ -594,6 +695,10 @@
       enumerable: innerHTMLDesc.enumerable,
       get: innerHTMLDesc.get,
       set(value) {
+        if (isHTMLStyleElement(this) && value != null) {
+          const nextCSS = rebaseCSSValue(String(value));
+          return innerHTMLDesc.set.call(this, nextCSS || value);
+        }
         const next = isRewritableHTMLContext(this) && value != null ? rebaseHTMLFragment(String(value)) : null;
         return innerHTMLDesc.set.call(this, next || value);
       },
@@ -607,6 +712,22 @@
       const next = isRewritableHTMLContext(target) && htmlStr != null ? rebaseHTMLFragment(String(htmlStr)) : null;
       return nativeInsertAdjacentHTML.call(this, position, next || htmlStr);
     };
+  }
+  const NodeProto = G.Node && G.Node.prototype;
+  const textContentDesc = NodeProto && Object.getOwnPropertyDescriptor(NodeProto, 'textContent');
+  if (NodeProto && textContentDesc && textContentDesc.set && textContentDesc.configurable) {
+    Object.defineProperty(NodeProto, 'textContent', {
+      configurable: true,
+      enumerable: textContentDesc.enumerable,
+      get: textContentDesc.get,
+      set(value) {
+        if (isHTMLStyleElement(this) && value != null) {
+          const nextCSS = rebaseCSSValue(String(value));
+          return textContentDesc.set.call(this, nextCSS || value);
+        }
+        return textContentDesc.set.call(this, value);
+      },
+    });
   }
 
   function rebaseAnchorHref(anchor) {

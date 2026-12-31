@@ -29,17 +29,18 @@ type pluginByteEdit struct {
 // hostPluginScript adapts plugin JavaScript without corrupting ordinary string
 // literals (such as `/v0/management/` comparisons or route prefixes):
 //   - Pass 1 (scope-aware AST): rewrites global `location.pathname` (`_omcPath`),
-//     `location.assign` (`_omcAs`), `location.replace` (`_omcRep`), and direct
-//     assignments `location.href = ...` (`_omH`) using equal-width aliases that
-//     preserve source-map coordinates, and rebases global `importScripts(...)`
-//     string/template resource literals.
+//     `location.assign` (`_omcAs`), `location.replace` (`_omcRep`), direct
+//     assignments `location.href = ...` (`_omH`), and direct assignments
+//     `location = ...` / `window.location = ...` / `document.location = ...`
+//     (`_omcLocn`) using equal-width aliases that preserve source-map
+//     coordinates, and rebases global `importScripts(...)` resource literals.
 //   - Pass 2 (ECMAScript lexer): rebases static `import`/`export ... from`
 //     specifiers (including ES2025 import attributes such as `with { type: 'json' }`),
 //     static/template dynamic `import(...)` resource specifiers (preserving
 //     template whitespace), and wraps evaluated dynamic `import(expr)` arguments
 //     with the runtime shim helper so module loading stays inside the host.
 func hostPluginScript(body []byte, hostPrefix string) ([]byte, error) {
-	adapted, err := hostPluginScriptAST(body, hostPrefix)
+	adapted, err := hostPluginScriptAST(body, hostPrefix, true)
 	if err != nil {
 		return nil, err
 	}
@@ -49,10 +50,33 @@ func hostPluginScript(body []byte, hostPrefix string) ([]byte, error) {
 	return adapted, nil
 }
 
-func hostPluginScriptAST(body []byte, hostPrefix string) ([]byte, error) {
+// hostPluginInlineHandler adapts inline HTML `on*` event handler attributes in
+// a function-body context so top-level `return` statements parse cleanly and a
+// single malformed handler never rejects the entire document.
+func hostPluginInlineHandler(handler, hostPrefix string) string {
+	if !strings.Contains(handler, "location") && !strings.Contains(handler, "import") {
+		return handler
+	}
+	const prefix = "function _omcHandler(){\n"
+	const suffix = "\n}"
+	wrapped := []byte(prefix + handler + suffix)
+	adapted, err := hostPluginScriptAST(wrapped, hostPrefix, false)
+	if err != nil {
+		return handler
+	}
+	if hostPrefix != "" && (bytes.Contains(adapted, []byte("import")) || bytes.Contains(adapted, []byte("export"))) {
+		adapted = hostPluginScriptModules(adapted, hostPrefix)
+	}
+	if !bytes.HasPrefix(adapted, []byte(prefix)) || !bytes.HasSuffix(adapted, []byte(suffix)) {
+		return handler
+	}
+	return string(adapted[len(prefix) : len(adapted)-len(suffix)])
+}
+
+func hostPluginScriptAST(body []byte, hostPrefix string, failClosedOnPathname bool) ([]byte, error) {
 	hasLocation := bytes.Contains(body, []byte("location"))
 	hasPathname := hasLocation && bytes.Contains(body, []byte("pathname"))
-	hasLocationNav := hasLocation && (bytes.Contains(body, []byte("assign")) || bytes.Contains(body, []byte("replace")) || bytes.Contains(body, []byte("href")))
+	hasLocationNav := hasLocation && (bytes.Contains(body, []byte("assign")) || bytes.Contains(body, []byte("replace")) || bytes.Contains(body, []byte("href")) || bytes.Contains(body, []byte("=")))
 	hasImportScripts := hostPrefix != "" && bytes.Contains(body, []byte("importScripts")) && bytes.Contains(body, []byte(management.PluginResourcePrefix))
 	if !hasPathname && !hasLocationNav && !hasImportScripts {
 		return body, nil
@@ -61,7 +85,7 @@ func hostPluginScriptAST(body []byte, hostPrefix string) ([]byte, error) {
 	defer input.Restore()
 	tree, err := js.Parse(input, js.Options{})
 	if err != nil {
-		if hasPathname {
+		if failClosedOnPathname && hasPathname {
 			// Parser errors can quote source containing secrets; never surface their text.
 			return nil, errPluginHostAdaptation
 		}
@@ -112,10 +136,16 @@ func (v *pluginScriptVisitor) Enter(node js.INode) js.IVisitor {
 		// A with binding is resolved dynamically, not by the parser's lexical scope.
 		v.withDepth++
 	case *js.BinaryExpr:
-		// Only direct assignments `location.href = expr` navigate; reads stay native.
+		// Only direct `=` assignments to `location.href` or page `location` navigate;
+		// reads such as `const path = location.href` remain untouched.
 		if v.withDepth == 0 && current.Op == js.EqToken {
 			if target := locationMemberExpr(current.X, "href"); target != nil {
 				v.recordFixedAlias(target, "_omH")
+			} else if targetSlice := pageLocationAssignToken(current.X); len(targetSlice) == len("_omcLocn") {
+				v.edits[&targetSlice[0]] = pluginScriptEdit{
+					length:      len(targetSlice),
+					replacement: []byte("_omcLocn"),
+				}
 			}
 		}
 	case *js.DotExpr:
@@ -176,6 +206,58 @@ func locationMemberExpr(expr js.IExpr, name string) js.IExpr {
 		if pluginMemberName(member.Y) == name && isPluginPageLocation(member.X) {
 			return member.Y
 		}
+	}
+	return nil
+}
+
+// pageLocationAssignToken returns the borrowed `location` token slice for a direct
+// page-location assignment LHS (`location = ...`, `window.location = ...`,
+// `self.location = ...`, `globalThis.location = ...`, or `document.location = ...`).
+func pageLocationAssignToken(expr js.IExpr) []byte {
+	for {
+		group, ok := expr.(*js.GroupExpr)
+		if !ok {
+			break
+		}
+		expr = group.X
+	}
+	if isPluginGlobal(expr, "location") {
+		if variable, ok := expr.(*js.Var); ok {
+			return variable.Data
+		}
+		return nil
+	}
+	var object, prop js.IExpr
+	switch member := expr.(type) {
+	case *js.DotExpr:
+		object, prop = member.X, member.Y
+	case *js.IndexExpr:
+		object, prop = member.X, member.Y
+	default:
+		return nil
+	}
+	if pluginMemberName(prop) != "location" {
+		return nil
+	}
+	isPageHost := false
+	for _, name := range []string{"window", "self", "globalThis", "document"} {
+		if isPluginGlobal(object, name) {
+			isPageHost = true
+			break
+		}
+	}
+	if !isPageHost {
+		return nil
+	}
+	literal, ok := pluginMemberLiteral(prop)
+	if !ok {
+		return nil
+	}
+	if literal.TokenType == js.StringToken && len(literal.Data) >= 2 {
+		return literal.Data[1 : len(literal.Data)-1]
+	}
+	if literal.TokenType == js.IdentifierToken {
+		return literal.Data
 	}
 	return nil
 }
@@ -250,24 +332,47 @@ func rebaseExactPluginResourceSpecifier(raw, hostPrefix string) string {
 }
 
 type jsLexToken struct {
-	tt    js.TokenType
-	start int
-	end   int
-	data  []byte
+	tt           js.TokenType
+	start        int
+	end          int
+	data         []byte
+	inMemberBody bool // true when directly inside an object literal or class body
+}
+
+type jsParenKind uint8
+
+const (
+	jsParenNormal jsParenKind = iota
+	jsParenControlFlow
+	jsParenFuncParams
+)
+
+type jsParenState struct {
+	kind       jsParenKind
+	funcIsExpr bool
+}
+
+type jsBraceKind uint8
+
+const (
+	jsBraceBlock jsBraceKind = iota
+	jsBraceObjectExpr
+	jsBraceClassBody
+)
+
+type jsBraceState struct {
+	kind      jsBraceKind
+	exprClose bool
 }
 
 func isJSTriviaToken(tt js.TokenType) bool {
 	return tt == js.WhitespaceToken || tt == js.LineTerminatorToken || tt == js.CommentToken || tt == js.CommentLineTerminatorToken
 }
 
-func jsTokenAllowsRegExpAfter(prev js.TokenType, prevClosedControlParen bool) bool {
-	if prevClosedControlParen {
-		return true
-	}
+func jsPrevExpectsExpr(prev js.TokenType) bool {
 	switch prev {
-	case js.ErrorToken,
-		js.OpenParenToken, js.OpenBracketToken, js.OpenBraceToken,
-		js.CommaToken, js.SemicolonToken, js.ColonToken, js.QuestionToken,
+	case js.OpenParenToken, js.OpenBracketToken,
+		js.CommaToken, js.ColonToken, js.QuestionToken,
 		js.EqToken, js.AddEqToken, js.SubEqToken, js.MulEqToken, js.DivEqToken, js.ModEqToken, js.ExpEqToken,
 		js.BitAndEqToken, js.BitOrEqToken, js.BitXorEqToken, js.LtLtEqToken, js.GtGtEqToken, js.GtGtGtEqToken,
 		js.AndEqToken, js.OrEqToken, js.NullishEqToken,
@@ -275,16 +380,30 @@ func jsTokenAllowsRegExpAfter(prev js.TokenType, prevClosedControlParen bool) bo
 		js.BitAndToken, js.BitOrToken, js.BitXorToken, js.AndToken, js.OrToken, js.NullishToken,
 		js.EqEqToken, js.EqEqEqToken, js.NotEqToken, js.NotEqEqToken,
 		js.LtToken, js.LtEqToken, js.GtToken, js.GtEqToken, js.LtLtToken, js.GtGtToken, js.GtGtGtToken,
-		js.ArrowToken, js.EllipsisToken,
+		js.EllipsisToken,
 		js.ReturnToken, js.CaseToken, js.ThrowToken, js.TypeofToken, js.VoidToken, js.DeleteToken,
-		js.InToken, js.InstanceofToken, js.NewToken, js.AwaitToken, js.YieldToken, js.DoToken, js.ElseToken, js.OfToken:
+		js.InToken, js.InstanceofToken, js.NewToken, js.AwaitToken, js.YieldToken, js.OfToken:
+		return true
+	}
+	return false
+}
+
+func jsTokenAllowsRegExpAfter(prev js.TokenType, prevClosedControlParen, prevClosedStmtBlock bool) bool {
+	if prevClosedControlParen || prevClosedStmtBlock {
+		return true
+	}
+	if jsPrevExpectsExpr(prev) {
+		return true
+	}
+	switch prev {
+	case js.ErrorToken, js.OpenBraceToken, js.SemicolonToken, js.ArrowToken, js.DoToken, js.ElseToken:
 		return true
 	}
 	return false
 }
 
 func isControlFlowParenKeyword(tt js.TokenType) bool {
-	return tt == js.IfToken || tt == js.WhileToken || tt == js.ForToken || tt == js.WithToken
+	return tt == js.IfToken || tt == js.WhileToken || tt == js.ForToken || tt == js.WithToken || tt == js.CatchToken
 }
 
 func lexPluginJS(source []byte) ([]jsLexToken, bool) {
@@ -292,10 +411,19 @@ func lexPluginJS(source []byte) ([]jsLexToken, bool) {
 	defer input.Restore()
 	lexer := js.NewLexer(input)
 	var tokens []jsLexToken
-	var parenStack []bool
+	var parenStack []jsParenState
+	var braceStack []jsBraceState
 	pos := 0
 	prevTT := js.ErrorToken
 	prevClosedControlParen := false
+	prevClosedStmtBlock := false
+	pendingClass := false
+	pendingClassIsExpr := false
+	pendingFuncParams := false
+	pendingFuncIsExpr := false
+	pendingFuncBody := false
+	pendingFuncBodyIsExpr := false
+
 	for {
 		tt, data := lexer.Next()
 		if tt == js.ErrorToken {
@@ -304,7 +432,7 @@ func lexPluginJS(source []byte) ([]jsLexToken, bool) {
 			}
 			return nil, false
 		}
-		if (tt == js.DivToken || tt == js.DivEqToken) && jsTokenAllowsRegExpAfter(prevTT, prevClosedControlParen) {
+		if (tt == js.DivToken || tt == js.DivEqToken) && jsTokenAllowsRegExpAfter(prevTT, prevClosedControlParen, prevClosedStmtBlock) {
 			tt, data = lexer.RegExp()
 			if tt == js.ErrorToken {
 				return nil, false
@@ -312,21 +440,83 @@ func lexPluginJS(source []byte) ([]jsLexToken, bool) {
 		}
 		start := pos
 		pos += len(data)
-		if !isJSTriviaToken(tt) {
-			tokens = append(tokens, jsLexToken{tt: tt, start: start, end: pos, data: data})
-			closedControl := false
-			switch tt {
-			case js.OpenParenToken:
-				parenStack = append(parenStack, isControlFlowParenKeyword(prevTT))
-			case js.CloseParenToken:
-				if len(parenStack) > 0 {
-					closedControl = parenStack[len(parenStack)-1]
-					parenStack = parenStack[:len(parenStack)-1]
+		if isJSTriviaToken(tt) {
+			continue
+		}
+
+		inMemberBody := len(braceStack) > 0 && (braceStack[len(braceStack)-1].kind == jsBraceObjectExpr || braceStack[len(braceStack)-1].kind == jsBraceClassBody)
+		tokens = append(tokens, jsLexToken{
+			tt:           tt,
+			start:        start,
+			end:          pos,
+			data:         data,
+			inMemberBody: inMemberBody,
+		})
+
+		closedControl := false
+		closedStmtBlock := false
+		switch tt {
+		case js.ClassToken:
+			if prevTT != js.DotToken && prevTT != js.OptChainToken {
+				pendingClass = true
+				pendingClassIsExpr = jsPrevExpectsExpr(prevTT) || prevTT == js.ArrowToken
+			}
+		case js.FunctionToken:
+			if prevTT != js.DotToken && prevTT != js.OptChainToken {
+				pendingFuncParams = true
+				pendingFuncIsExpr = jsPrevExpectsExpr(prevTT) || prevTT == js.ArrowToken
+			}
+		case js.OpenParenToken:
+			switch {
+			case pendingFuncParams:
+				parenStack = append(parenStack, jsParenState{kind: jsParenFuncParams, funcIsExpr: pendingFuncIsExpr})
+				pendingFuncParams = false
+			case isControlFlowParenKeyword(prevTT):
+				parenStack = append(parenStack, jsParenState{kind: jsParenControlFlow})
+			default:
+				parenStack = append(parenStack, jsParenState{kind: jsParenNormal})
+			}
+		case js.CloseParenToken:
+			if len(parenStack) > 0 {
+				top := parenStack[len(parenStack)-1]
+				parenStack = parenStack[:len(parenStack)-1]
+				switch top.kind {
+				case jsParenControlFlow:
+					closedControl = true
+				case jsParenFuncParams:
+					pendingFuncBody = true
+					pendingFuncBodyIsExpr = top.funcIsExpr
 				}
 			}
-			prevTT = tt
-			prevClosedControlParen = closedControl
+		case js.OpenBraceToken:
+			switch {
+			case pendingClass:
+				braceStack = append(braceStack, jsBraceState{kind: jsBraceClassBody, exprClose: pendingClassIsExpr})
+				pendingClass = false
+			case pendingFuncBody:
+				braceStack = append(braceStack, jsBraceState{kind: jsBraceBlock, exprClose: pendingFuncBodyIsExpr})
+				pendingFuncBody = false
+			case prevTT == js.ArrowToken:
+				braceStack = append(braceStack, jsBraceState{kind: jsBraceBlock, exprClose: true})
+			case jsPrevExpectsExpr(prevTT):
+				braceStack = append(braceStack, jsBraceState{kind: jsBraceObjectExpr, exprClose: true})
+			default:
+				braceStack = append(braceStack, jsBraceState{kind: jsBraceBlock, exprClose: false})
+			}
+		case js.CloseBraceToken:
+			if len(braceStack) > 0 {
+				top := braceStack[len(braceStack)-1]
+				braceStack = braceStack[:len(braceStack)-1]
+				closedStmtBlock = !top.exprClose
+			}
+		default:
+			if pendingFuncBody {
+				pendingFuncBody = false
+			}
 		}
+		prevTT = tt
+		prevClosedControlParen = closedControl
+		prevClosedStmtBlock = closedStmtBlock
 	}
 }
 
@@ -343,6 +533,9 @@ func directivePrologueEnd(source []byte) int {
 	for {
 		tt, data := lexer.Next()
 		if tt == js.ErrorToken {
+			if inDirective && errors.Is(lexer.Err(), io.EOF) {
+				return pos
+			}
 			return insertAt
 		}
 		start := pos
@@ -370,7 +563,9 @@ func directivePrologueEnd(source []byte) int {
 	}
 }
 
-const dynamicImportWrapPrefix = "((globalThis.__omcImportURL||(u=>u))("
+// Use bare `typeof __omcImportURL` rather than `globalThis.__omcImportURL` so a
+// plugin-local parameter or variable named `globalThis` cannot shadow or throw.
+const dynamicImportWrapPrefix = `((typeof __omcImportURL==="function"?__omcImportURL:(u=>u))(`
 const dynamicImportWrapSuffix = "))"
 
 // hostPluginScriptModules uses the ECMAScript lexer to rebase static
@@ -438,12 +633,13 @@ func hostPluginScriptModules(body []byte, hostPrefix string) []byte {
 			}
 			i++
 		case js.OpenParenToken:
-			// Dynamic `import(...)` unless it is a method definition `{ import(x) { ... } }`.
+			// Dynamic `import(...)` unless it is a method definition directly inside
+			// an object literal or class body (`{ import(x) { ... } }`).
 			argEndIdx, closeParenIdx, valid := findDynamicImportCallBounds(tokens, i+1)
 			if !valid {
 				continue
 			}
-			if closeParenIdx+1 < len(tokens) && tokens[closeParenIdx+1].tt == js.OpenBraceToken {
+			if tok.inMemberBody && closeParenIdx+1 < len(tokens) && tokens[closeParenIdx+1].tt == js.OpenBraceToken {
 				continue
 			}
 			firstArgTokens := tokens[i+2 : argEndIdx]

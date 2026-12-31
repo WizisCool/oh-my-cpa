@@ -328,11 +328,20 @@ test('shim rebases window.open, sendBeacon, Worker, DOM resource setters, CSSOM,
   const opened = [];
   const beacons = [];
   const workers = [];
+  const audios = [];
+  const insertedRules = [];
+  const replacedCSS = [];
   const listeners = new Map();
   const navCalls = [];
 
-  class FakeElement {
+  class FakeNode {
+    constructor() { this._text = ''; }
+    get textContent() { return this._text; }
+    set textContent(value) { this._text = String(value); }
+  }
+  class FakeElement extends FakeNode {
     constructor(tag) {
+      super();
       this.localName = tag;
       this.nodeType = 1;
       this.namespaceURI = 'http://www.w3.org/1999/xhtml';
@@ -421,10 +430,19 @@ test('shim rebases window.open, sendBeacon, Worker, DOM resource setters, CSSOM,
   class FakeCSSStyleDeclaration {
     constructor() { this.props = new Map(); this._cssText = ''; }
     setProperty(name, value) { this.props.set(String(name).toLowerCase(), String(value)); }
-    get backgroundImage() { return this.props.get('background-image') || ''; }
-    set backgroundImage(value) { this.props.set('background-image', String(value)); }
     get cssText() { return this._cssText; }
     set cssText(value) { this._cssText = String(value); }
+  }
+  class FakeCSSStyleProperties extends FakeCSSStyleDeclaration {
+    get backgroundImage() { return this.props.get('background-image') || ''; }
+    set backgroundImage(value) { this.props.set('background-image', String(value)); }
+  }
+  class FakeCSSStyleSheet {
+    insertRule(rule, index) { insertedRules.push({ rule, index }); return 0; }
+    replaceSync(css) { replacedCSS.push(css); }
+  }
+  class FakeAudio {
+    constructor(src) { audios.push(src); }
   }
   class FakeWorker {
     constructor(url, options) {
@@ -451,20 +469,28 @@ test('shim rebases window.open, sendBeacon, Worker, DOM resource setters, CSSOM,
   const window = {
     open: (url, target) => { opened.push({ url, target }); return null; },
     Worker: FakeWorker,
+    Audio: FakeAudio,
+    Node: FakeNode,
     Element: FakeElement,
     HTMLImageElement: FakeImage,
     HTMLLinkElement: FakeLink,
     HTMLFormElement: FakeForm,
     HTMLAnchorElement: FakeAnchor,
     CSSStyleDeclaration: FakeCSSStyleDeclaration,
+    CSSStyleProperties: FakeCSSStyleProperties,
+    CSSStyleSheet: FakeCSSStyleSheet,
     addEventListener: (type, fn) => { listeners.set(type, fn); },
   };
   const context = vm.createContext({ window, document, location, navigator, URL, Request });
   vm.runInContext(shimSource.replace('"__OMC_PLUGIN_HOST_PREFIX__"', JSON.stringify(prefix)), context);
 
-  // Runtime dynamic-import URL helper and direct location navigation aliases.
+  // Runtime dynamic-import URL helper (even when a local param shadows globalThis) and location aliases.
   assert.equal(context.__omcImportURL('/v0/resource/plugins/example/panel.js'), `${prefix}/v0/resource/plugins/example/panel.js`);
   assert.equal(context.__omcImportURL('./local.js'), './local.js');
+  assert.equal(
+    vm.runInContext(`(function load(globalThis, spec) { return ((typeof __omcImportURL==="function"?__omcImportURL:(u=>u))(spec)); })(null, '/v0/resource/plugins/example/panel.js')`, context),
+    `${prefix}/v0/resource/plugins/example/panel.js`,
+  );
   location._omcAs('/v0/resource/plugins/example/next');
   location._omcRep('/v0/resource/plugins/example/login');
   assert.deepEqual(navCalls, [
@@ -473,6 +499,12 @@ test('shim rebases window.open, sendBeacon, Worker, DOM resource setters, CSSOM,
   ]);
   location._omH = '/v0/resource/plugins/example/settings';
   assert.equal(location.href, `http://console.example${prefix}/v0/resource/plugins/example/settings`);
+  window._omcLocn = '/v0/resource/plugins/example/from-window';
+  assert.equal(location.href, `http://console.example${prefix}/v0/resource/plugins/example/from-window`);
+  document._omcLocn = '/v0/resource/plugins/example/from-document';
+  assert.equal(location.href, `http://console.example${prefix}/v0/resource/plugins/example/from-document`);
+  context._omcLocn = '/v0/resource/plugins/example/from-global';
+  assert.equal(location.href, `http://console.example${prefix}/v0/resource/plugins/example/from-global`);
 
   window.open('/v0/management/example/export', '_blank');
   window.open('https://other.example/v0/management/example/export', '_blank');
@@ -517,10 +549,17 @@ test('shim rebases window.open, sendBeacon, Worker, DOM resource setters, CSSOM,
   img.setAttribute('style', 'background-image:url(/v0/resource/plugins/example/tile.png)');
   assert.equal(img.getAttribute('style'), `background-image:url(${prefix}/v0/resource/plugins/example/tile.png)`);
 
-  // CSSOM style assignments rebase url(...) / image-set(...) without touching content strings.
-  const style = new FakeCSSStyleDeclaration();
+  new window.Audio('/v0/resource/plugins/example/sound.mp3');
+  new window.Audio();
+  assert.deepEqual(audios, [`${prefix}/v0/resource/plugins/example/sound.mp3`, undefined]);
+
+  // CSSOM style assignments (including CSSStyleProperties layout, CSS escapes, and CSSStyleSheet rules)
+  // rebase url(...) / @import / image-set(...) without touching content strings or comments.
+  const style = new FakeCSSStyleProperties();
   style.backgroundImage = "url('/v0/resource/plugins/example/bg.png')";
   assert.equal(style.backgroundImage, `url('${prefix}/v0/resource/plugins/example/bg.png')`);
+  style.backgroundImage = "url('/v0/resource/plugins/example/a\\ b.png')";
+  assert.equal(style.backgroundImage, `url('${prefix}/v0/resource/plugins/example/a%20b.png')`);
   style.setProperty('mask-image', 'image-set("/v0/resource/plugins/example/m1.png" 1x)');
   assert.equal(style.props.get('mask-image'), `image-set("${prefix}/v0/resource/plugins/example/m1.png" 1x)`);
   style.setProperty('content', '"/v0/management/example/status"');
@@ -533,6 +572,18 @@ test('shim rebases window.open, sendBeacon, Worker, DOM resource setters, CSSOM,
   assert.equal(style.backgroundImage, `/* url(/v0/resource/plugins/example/comment.png) */ url(${prefix}/v0/resource/plugins/example/real.png)`);
   style.cssText = 'background:url(/v0/resource/plugins/example/a.png);content:"url(/v0/resource/plugins/example/text.png)"';
   assert.equal(style.cssText, `background:url(${prefix}/v0/resource/plugins/example/a.png);content:"url(/v0/resource/plugins/example/text.png)"`);
+
+  const sheet = new FakeCSSStyleSheet();
+  sheet.insertRule('p { background-image: url(/v0/resource/plugins/example/rule.png) }', 0);
+  sheet.replaceSync('@import "/v0/resource/plugins/example/theme.css";');
+  assert.equal(insertedRules[0].rule, `p { background-image: url(${prefix}/v0/resource/plugins/example/rule.png) }`);
+  assert.equal(replacedCSS[0], `@import "${prefix}/v0/resource/plugins/example/theme.css";`);
+
+  const styleEl = new FakeElement('style');
+  styleEl.textContent = 'p { background-image: url(/v0/resource/plugins/example/tc.png) }';
+  assert.equal(styleEl.textContent, `p { background-image: url(${prefix}/v0/resource/plugins/example/tc.png) }`);
+  styleEl.innerHTML = 'p { background-image: url(/v0/resource/plugins/example/ih.png) }';
+  assert.equal(styleEl.innerHTML, `p { background-image: url(${prefix}/v0/resource/plugins/example/ih.png) }`);
 
   // innerHTML and insertAdjacentHTML rebase resource attributes while preserving text nodes.
   const container = new FakeElement('div');
@@ -608,7 +659,12 @@ test('shim runs cleanly in a Web Worker global scope (without window) and rebase
   assert.equal(requests.at(-1).headers.get('X-OMC-Plugin-ID'), 'example');
   assert.equal(requests.at(-1).credentials, 'same-origin');
 
-  // Strict worker directive prologue + module-local `const location` must not hit TDZ or break strict mode.
+  // Repeated shim execution in the same worker global (e.g., module worker + static import)
+  // must be idempotent rather than throwing on redefining _omcPath.
+  vm.runInContext(shimSource.replace('"__OMC_PLUGIN_HOST_PREFIX__"', JSON.stringify(prefix)), context);
+
+  // Strict worker directive prologue (including semicolonless `"use strict"\n`) + module-local `const location`
+  // must not hit TDZ, syntax/TypeError, or disable strict mode.
   const isolatedLocation = new URL(`http://console.example${prefix}/v0/resource/plugins/example/strict-worker.js`);
   const posted = [];
   const strictContext = vm.createContext({

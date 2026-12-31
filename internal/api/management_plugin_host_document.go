@@ -463,6 +463,11 @@ func rebaseHTMLTagAttrs(token *html.Token, hostPrefix string) bool {
 				attr.Val = next
 				changed = true
 			}
+		case strings.HasPrefix(attr.Key, "on") && len(attr.Key) > 2:
+			if next := hostPluginInlineHandler(attr.Val, hostPrefix); next != attr.Val {
+				attr.Val = next
+				changed = true
+			}
 		}
 	}
 	return changed

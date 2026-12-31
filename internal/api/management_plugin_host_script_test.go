@@ -29,6 +29,9 @@ func TestPluginHostScriptPathname(t *testing.T) {
 		// Direct location navigation keeps source-map byte length while routing through shim aliases.
 		{`location.href = '/v0/resource/plugins/example/settings';`, `location._omH = '/v0/resource/plugins/example/settings';`},
 		{`window.location['href'] = '/v0/resource/plugins/example/settings';`, `window.location['_omH'] = '/v0/resource/plugins/example/settings';`},
+		{`window.location = '/v0/resource/plugins/example/settings';`, `window._omcLocn = '/v0/resource/plugins/example/settings';`},
+		{`location = '/v0/resource/plugins/example/settings';`, `_omcLocn = '/v0/resource/plugins/example/settings';`},
+		{`document.location = '/v0/resource/plugins/example/settings';`, `document._omcLocn = '/v0/resource/plugins/example/settings';`},
 		{`window.location.assign('/v0/resource/plugins/example/next');`, `window.location._omcAs('/v0/resource/plugins/example/next');`},
 		{`location.replace('/v0/resource/plugins/example/login');`, `location._omcRep('/v0/resource/plugins/example/login');`},
 	} {
@@ -67,7 +70,8 @@ func TestPluginHostScriptPreservesUnrelatedCodeAndStringComparisons(t *testing.T
 		"const example = `location.pathname`;",
 		`const custom = other.location.pathname;`,
 		`function example(location) { return location.pathname; }`,
-		`function example(location) { location.href = '/v0/resource/plugins/x/a'; location.assign('/v0/resource/plugins/x/b'); location.replace('/v0/resource/plugins/x/c'); }`,
+		`function example(location) { location = '/v0/resource/plugins/x/a'; location.href = '/v0/resource/plugins/x/a'; location.assign('/v0/resource/plugins/x/b'); location.replace('/v0/resource/plugins/x/c'); }`,
+		`const currentLoc = window.location;`,
 		`function example(window) { return window.location.pathname; }`,
 		`const location = {pathname: 'custom'}; location.pathname;`,
 		`const path = location.href;`,
@@ -147,13 +151,26 @@ func TestPluginHostScriptRebasesOnlyModuleSpecifiers(t *testing.T) {
 		},
 		{
 			"const load = () => import(`${base}/${a,b}.js`, { with: { type: 'json' } });",
-			"const load = () => import(((globalThis.__omcImportURL||(u=>u))(`${base}/${a,b}.js`)), { with: { type: 'json' } });",
+			"const load = () => import(((typeof __omcImportURL===\"function\"?__omcImportURL:(u=>u))(`${base}/${a,b}.js`)), { with: { type: 'json' } });",
 		},
-		// Division after a non-control-flow closing parenthesis remains division, while
-		// a regex after if(...)/while(...) is not parsed as executable import(...).
+		// Division after a non-control-flow closing parenthesis or object literal stays division,
+		// while a regex after a statement block or control-flow paren is lexed as a regex.
 		{
 			`const ratio = (a + b) / 2; import(moduleURL);`,
-			`const ratio = (a + b) / 2; import(((globalThis.__omcImportURL||(u=>u))(moduleURL)));`,
+			`const ratio = (a + b) / 2; import(((typeof __omcImportURL==="function"?__omcImportURL:(u=>u))(moduleURL)));`,
+		},
+		{
+			`if (ok) {} /['"]/.test(text); import '/v0/resource/plugins/example/app.js';`,
+			`if (ok) {} /['"]/.test(text); import '/omc/api/v1/plugin-host/v0/resource/plugins/example/app.js';`,
+		},
+		{
+			`const n = {} / 2; import '/v0/resource/plugins/example/app.js';`,
+			`const n = {} / 2; import '/omc/api/v1/plugin-host/v0/resource/plugins/example/app.js';`,
+		},
+		// Semicolonless import(url) followed by a block statement must still be wrapped.
+		{
+			"const url = '/v0/resource/plugins/example/chunk.js';\nimport(url)\n{ console.log('next'); }",
+			"const url = '/v0/resource/plugins/example/chunk.js';\nimport(((typeof __omcImportURL===\"function\"?__omcImportURL:(u=>u))(url)))\n{ console.log('next'); }",
 		},
 		// ES2025 import attributes (not supported by tdewolff/parse AST) must still be rebased.
 		{
@@ -161,18 +178,22 @@ func TestPluginHostScriptRebasesOnlyModuleSpecifiers(t *testing.T) {
 			`import data from '/omc/api/v1/plugin-host/v0/resource/plugins/example/data.json' with { type: 'json' };`,
 		},
 		// Evaluated dynamic import arguments (variables, concatenations, dynamic-base templates)
-		// are wrapped at the call site without mutating the underlying string literal.
+		// are wrapped at the call site without mutating the underlying string literal or shadowing globalThis.
 		{
 			`const moduleURL = '/v0/resource/plugins/example/panel.js'; await import(moduleURL);`,
-			`const moduleURL = '/v0/resource/plugins/example/panel.js'; await import(((globalThis.__omcImportURL||(u=>u))(moduleURL)));`,
+			`const moduleURL = '/v0/resource/plugins/example/panel.js'; await import(((typeof __omcImportURL==="function"?__omcImportURL:(u=>u))(moduleURL)));`,
+		},
+		{
+			`export function load(globalThis, spec) { return import(spec); }`,
+			`export function load(globalThis, spec) { return import(((typeof __omcImportURL==="function"?__omcImportURL:(u=>u))(spec))); }`,
 		},
 		{
 			`import('/v0/resource/plugins/example/' + name + '.js', { with: { type: 'json' } });`,
-			`import(((globalThis.__omcImportURL||(u=>u))('/v0/resource/plugins/example/' + name + '.js')), { with: { type: 'json' } });`,
+			`import(((typeof __omcImportURL==="function"?__omcImportURL:(u=>u))('/v0/resource/plugins/example/' + name + '.js')), { with: { type: 'json' } });`,
 		},
 		{
 			`import(path.replace(/,|\)/g, ''));`,
-			`import(((globalThis.__omcImportURL||(u=>u))(path.replace(/,|\)/g, ''))));`,
+			`import(((typeof __omcImportURL==="function"?__omcImportURL:(u=>u))(path.replace(/,|\)/g, ''))));`,
 		},
 		// Classic worker global importScripts rebases resource literals cleanly.
 		{
@@ -220,6 +241,8 @@ func TestPluginHostDocumentRebasesOnlyURLContextsAndAdaptsExecutableScripts(t *t
 		`</head><body>`,
 		`<p data-route="/v0/management/example/status">Endpoint: /v0/management/example/status</p>`,
 		`<button onclick="if (p.startsWith('/v0/management/')) run()">Check</button>`,
+		`<button onclick="location.href='/v0/resource/plugins/example/settings'; return false;">Navigate</button>`,
+		`<button onclick="location.pathname; invalid {">Broken</button>`,
 		`<button onclick="if (p.startsWith('/v0/management/')) run()" formaction="/v0/management/example/reset">Reset</button>`,
 		`<form action="/v0/management/example/upload"><input value="/v0/management/example/status"></form>`,
 		`<a href="/v0/resource/plugins/example/settings">Settings</a>`,
@@ -279,6 +302,8 @@ func TestPluginHostDocumentRebasesOnlyURLContextsAndAdaptsExecutableScripts(t *t
 		`const inline = window.location._omcPath; if (p.startsWith('/v0/management/')) p = p.slice('/v0/management/'.length); else if (p.startsWith('/v8/management/')) p = p.slice('/v8/management/'.length);`,
 		`<p data-route="/v0/management/example/status">Endpoint: /v0/management/example/status</p>`,
 		`<button onclick="if (p.startsWith('/v0/management/')) run()">Check</button>`,
+		`<button onclick="location._omH=&#39;/v0/resource/plugins/example/settings&#39;; return false;">Navigate</button>`,
+		`<button onclick="location.pathname; invalid {">Broken</button>`,
 		`onclick="if (p.startsWith(&#39;/v0/management/&#39;)) run()" formaction="` + prefix + `/v0/management/example/reset"`,
 		`<input value="/v0/management/example/status">`,
 	} {

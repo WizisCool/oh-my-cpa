@@ -124,10 +124,15 @@ func isPluginWorkerDestination(request *http.Request) bool {
 func prependPluginWorkerShim(body []byte, hostPrefix string) []byte {
 	insertAt := directivePrologueEnd(body)
 	shim := pluginHostShimJS(hostPrefix) + "\n"
-	result := make([]byte, 0, len(body)+len(shim)+1)
+	result := make([]byte, 0, len(body)+len(shim)+2)
 	result = append(result, body[:insertAt]...)
-	if insertAt > 0 && body[insertAt-1] != '\n' {
-		result = append(result, '\n')
+	if insertAt > 0 {
+		if body[insertAt-1] != ';' {
+			result = append(result, ';')
+		}
+		if body[insertAt-1] != '\n' {
+			result = append(result, '\n')
+		}
 	}
 	result = append(result, shim...)
 	return append(result, body[insertAt:]...)
