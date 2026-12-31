@@ -567,21 +567,6 @@ export const InsightsPage: React.FC = () => {
     () => (cube && !isPhone ? buildFlow(cube, filterRows(cube, cube.rows, flowFilters, flowDimensions), flowDimensions, flowMetric, FLOW_TOP) : null),
     [cube, flowDimensions, flowFilters, flowMetric, isPhone],
   );
-  // Track named (non-folded) node values per flow dimension so selecting a 7th+ value from a ranking
-  // or filter picker keeps the folded "Others" bucket admitted instead of dimming the entire flow.
-  const flowVisibleValues = React.useMemo(() => {
-    const map = new Map<InsightsDimension, Set<string>>();
-    for (const node of flow?.nodes ?? []) {
-      if (node.folded) continue;
-      let set = map.get(node.dimension);
-      if (!set) {
-        set = new Set<string>();
-        map.set(node.dimension, set);
-      }
-      set.add(node.value);
-    }
-    return map;
-  }, [flow]);
   const isFlowNarrowed = selectedKey.length > 0 || selectedModel.length > 0 || selectedProvider.length > 0;
   const flowDimmed = React.useCallback((node: FlowNode) => {
     const selected = node.dimension === 'key'
@@ -593,11 +578,10 @@ export const InsightsPage: React.FC = () => {
           : EMPTY_STRINGS;
     if (selected.length === 0) return false;
     if (node.folded) {
-      const visible = flowVisibleValues.get(node.dimension);
-      return !selected.some((value) => !visible?.has(value));
+      return !node.foldedValues?.some((value) => selected.includes(value));
     }
     return !selected.includes(node.value);
-  }, [flowVisibleValues, modelDimension, selectedKey, selectedModel, selectedProvider]);
+  }, [modelDimension, selectedKey, selectedModel, selectedProvider]);
   const flowSelected = React.useCallback((node: FlowNode) => {
     const selected = node.dimension === 'key'
       ? selectedKey

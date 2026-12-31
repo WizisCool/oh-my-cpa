@@ -89,6 +89,18 @@
   cursor: pointer;
 }
 
+.ribbon:focus {
+  outline: none;
+}
+
+.ribbon:focus-visible {
+  outline: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  opacity: var(--flow-ribbon-active);
+}
+
 .ribbon[data-folded='true'] {
   opacity: var(--flow-ribbon-folded);
 }

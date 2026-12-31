@@ -1163,6 +1163,8 @@ export interface FlowNode {
   dimension: InsightsDimension;
   value: string;
   folded: boolean;
+  /** Distinct values aggregated into this node when `folded` is true. */
+  foldedValues?: readonly string[];
 }
 
 export interface FlowLink {
@@ -1210,6 +1212,12 @@ export function buildFlow(
   }
 
   const seenNodeMasks = levelNodeIds.map((ids) => new Uint8Array(ids.length));
+  const foldedSets = levels.map(() => new Set<string>());
+  const recordFolded = (level: number, slot: number, dictIdx: number) => {
+    if (slot !== levelNodeIds[level].length - 1) return;
+    const dict = cube.values[levels[level]];
+    foldedSets[level].add(dictIdx >= 0 && dictIdx < dict.length ? (dict[dictIdx] ?? '') : '');
+  };
   const linkGrids = levelNodeIds.slice(0, -1).map((ids, level) => new Float64Array(ids.length * levelNodeIds[level + 1].length));
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i];
@@ -1219,12 +1227,14 @@ export function buildFlow(
     const s0Map = levelSlotsByDict[0];
     let prevSlot = d0 >= 0 && d0 < s0Map.length ? s0Map[d0] : levelEmptySlot[0];
     seenNodeMasks[0][prevSlot] = 1;
+    recordFolded(0, prevSlot, d0);
     for (let level = 0; level < levelCount - 1; level += 1) {
       const nextPos = levelDimPos[level + 1];
       const nextDictIdx = row.dims[nextPos];
       const nextSlots = levelSlotsByDict[level + 1];
       const nextSlot = nextDictIdx >= 0 && nextDictIdx < nextSlots.length ? nextSlots[nextDictIdx] : levelEmptySlot[level + 1];
       seenNodeMasks[level + 1][nextSlot] = 1;
+      recordFolded(level + 1, nextSlot, nextDictIdx);
       linkGrids[level][prevSlot * levelNodeIds[level + 1].length + nextSlot] += amount;
       prevSlot = nextSlot;
     }
@@ -1240,7 +1250,12 @@ export function buildFlow(
       const id = ids[slot];
       const separator = id.indexOf(':');
       const value = id.slice(separator + 1);
-      levelNodes.push({ id, level, dimension: levels[level], value, folded: value === FOLDED_ID });
+      const folded = value === FOLDED_ID;
+      levelNodes.push(
+        folded
+          ? { id, level, dimension: levels[level], value, folded, foldedValues: [...foldedSets[level]].sort() }
+          : { id, level, dimension: levels[level], value, folded },
+      );
     }
     levelNodes.sort((left, right) => left.id.localeCompare(right.id));
     nodes.push(...levelNodes);

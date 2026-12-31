@@ -1224,7 +1224,9 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
     const ribbon = graph.ribbonByKey.get(tip.target.key);
     if (!stage || !ribbon) return null;
     const pt = tip.point ?? {
-      x: (ribbon.source.x + ribbon.source.w + ribbon.target.x) / 2,
+      x: direction === 'rtl'
+        ? (ribbon.source.x + ribbon.target.x + ribbon.target.w) / 2
+        : (ribbon.source.x + ribbon.source.w + ribbon.target.x) / 2,
       y: ((ribbon.sy0 + ribbon.sy1) / 2 + (ribbon.ty0 + ribbon.ty1) / 2) / 2,
     };
     return {
@@ -1309,7 +1311,32 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
         const state = highlights.ribbonState.get(ribbon.key) ?? 'rest';
         const isEdgeLit = Boolean(activeHighlight) && state === 'active';
         const gradId = ribbonGradId.get(ribbon.key);
-        const clickable = Boolean(onSelect || onSelectLink) && (!ribbon.source.node.folded || !ribbon.target.node.folded);
+        const src = ribbon.source.node;
+        const dst = ribbon.target.node;
+        const clickable = Boolean(onSelect || onSelectLink) && (!src.folded || !dst.folded);
+        const ribbonTarget: ActiveTarget = { kind: 'ribbon', key: ribbon.key };
+        const ribbonMidpoint = {
+          x: direction === 'rtl'
+            ? (ribbon.source.x + ribbon.target.x + ribbon.target.w) / 2
+            : (ribbon.source.x + ribbon.source.w + ribbon.target.x) / 2,
+          y: (ribbon.sy0 + ribbon.sy1 + ribbon.ty0 + ribbon.ty1) / 4,
+        };
+        const isDescribedByTip = Boolean(tip?.open && tip.target.kind === 'ribbon' && tip.target.key === ribbon.key);
+        const srcSelectable = !src.folded && ((graph.levelCounts.get(src.level) ?? 0) > 1 || Boolean(isSelected?.(src)));
+        const dstSelectable = !dst.folded && ((graph.levelCounts.get(dst.level) ?? 0) > 1 || Boolean(isSelected?.(dst)));
+        const ribbonSelected = Boolean(
+          isSelected && (
+            srcSelectable && dstSelectable && onSelectLink
+              ? isSelected(src) && isSelected(dst)
+              : dstSelectable
+                ? isSelected(dst)
+                : srcSelectable
+                  ? isSelected(src)
+                  : !dst.folded
+                    ? isSelected(dst)
+                    : !src.folded && isSelected(src)
+          ),
+        );
         return (
           <g key={ribbon.key}>
             <path
@@ -1321,10 +1348,38 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
               data-state={state}
               data-clickable={clickable || undefined}
               data-folded={ribbon.folded || undefined}
+              aria-describedby={isDescribedByTip ? tipPopupId : undefined}
+              {...(clickable
+                ? {
+                    role: 'button' as const,
+                    tabIndex: 0,
+                    'aria-label': `${ribbon.source.label} → ${ribbon.target.label}`,
+                    'aria-pressed': ribbonSelected,
+                    onFocus: () => {
+                      if (isPointerPressingRef.current || lastPointerTypeRef.current === 'touch') return;
+                      setHighlight(ribbonTarget);
+                      openTipFor(ribbonTarget, { immediate: true, point: ribbonMidpoint });
+                    },
+                    onBlur: (e: React.FocusEvent) => {
+                      if (e.relatedTarget instanceof Node && popupRef.current?.contains(e.relatedTarget)) return;
+                      setHighlight((curr) => (curr?.kind === 'ribbon' && curr.key === ribbon.key ? null : curr));
+                      closeTipImmediate();
+                    },
+                    onKeyDown: (e: React.KeyboardEvent) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        isPointerPressingRef.current = false;
+                        lastPointerTypeRef.current = 'keyboard';
+                        handleRibbonActivate(ribbon, ribbonMidpoint);
+                      }
+                    },
+                  }
+                : {})}
               onPointerDown={(e) => {
                 lastPointerTypeRef.current = e.pointerType;
+                isPointerPressingRef.current = true;
                 if (e.pointerType !== 'touch') {
-                  isPointerPressingRef.current = true;
                   closeTipImmediate();
                 }
               }}
@@ -1332,9 +1387,8 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                 if (e.pointerType === 'touch') return;
                 const rect = stageRef.current?.getBoundingClientRect();
                 const point = rect ? { x: e.clientX - rect.left, y: e.clientY - rect.top } : undefined;
-                const target: ActiveTarget = { kind: 'ribbon', key: ribbon.key };
-                setHighlight(target);
-                openTipFor(target, { point });
+                setHighlight(ribbonTarget);
+                openTipFor(ribbonTarget, { point });
               }}
               onPointerLeave={(e) => {
                 if (e.pointerType === 'touch') return;
@@ -1346,9 +1400,7 @@ const InsightsFlowChartView: React.FC<InsightsFlowChartProps> = ({
                 e.stopPropagation();
                 isPointerPressingRef.current = false;
                 const rect = stageRef.current?.getBoundingClientRect();
-                const point = rect
-                  ? { x: e.clientX - rect.left, y: e.clientY - rect.top }
-                  : { x: (ribbon.source.x + ribbon.source.w + ribbon.target.x) / 2, y: (ribbon.sy0 + ribbon.sy1 + ribbon.ty0 + ribbon.ty1) / 4 };
+                const point = rect ? { x: e.clientX - rect.left, y: e.clientY - rect.top } : ribbonMidpoint;
                 handleRibbonActivate(ribbon, point);
               }}
             />

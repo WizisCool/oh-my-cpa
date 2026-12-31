@@ -182,7 +182,13 @@ test('insights cube', () => {
 
   const flow = buildFlow(cube, cube.rows, ['key', 'call_point', 'provider'], 'requests', 1);
   assert.ok(flow.nodes.some((node) => node.id === '0:hmac:a'));
-  assert.ok(flow.nodes.some((node) => node.folded && node.level === 0), 'keys past the limit fold into one node per level');
+  const foldedKey = flow.nodes.find((node) => node.folded && node.level === 0);
+  assert.ok(foldedKey, 'keys past the limit fold into one node per level');
+  assert.deepEqual(foldedKey?.foldedValues, ['claude', 'hmac:b']);
+  // Under credential=c2, only hmac:a (top 1) and claude (folded) are present; hmac:b is absent and must not enter foldedValues.
+  const c2Flow = buildFlow(cube, filterRows(cube, cube.rows, { credential: ['c2'] }, ['key', 'call_point']), ['key', 'call_point'], 'requests', 1);
+  const c2FoldedKey = c2Flow.nodes.find((node) => node.folded && node.level === 0);
+  assert.deepEqual(c2FoldedKey?.foldedValues, ['claude']);
   const keyTotal = flow.links.filter((link) => link.source.startsWith('0:')).reduce((sum, link) => sum + link.value, 0);
   assert.equal(keyTotal, 20, 'every request flows out of the first level once');
 
