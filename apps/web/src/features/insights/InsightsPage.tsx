@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Select } from '@/shared/components/ui/select';
 import { api, apiErrorCode } from '../../shared/api/client';
+import { QUERY_KEYS } from '../../shared/api/queryKeys';
 import { useT } from '../../shared/i18n';
 import { useTheme } from '../../shared/theme/ThemeContext';
 import { useLocalPreference } from '../../shared/hooks/useLocalPreference';
@@ -90,6 +91,7 @@ import { EntityDetailDrawer, type InsightsEntity } from './components/EntityDeta
 import { TokenAnatomyStrip } from './components/TokenAnatomyStrip';
 import { RollingNumberGroup } from '../../shared/components/common/RollingNumber';
 import { ClientAttributionPanel } from './components/ClientAttributionPanel';
+import { UnusedQuotaPanel } from './components/UnusedQuotaPanel';
 import { canDrillUsageEvents, insightsCsv, usageEventsHref, type ExportEntity } from './insightsDrill';
 import {
   LazyInsightsFlowChart as InsightsFlowChart,
@@ -235,6 +237,14 @@ export const InsightsPage: React.FC = () => {
     refetchOnWindowFocus: isPollingActive,
     refetchInterval: (query) => (isPollingActive ? insightsPollInterval(query.state.data?.window) : false),
   });
+  const quotaLedgerQuery = useQuery({
+    queryKey: QUERY_KEYS.quotaLedger,
+    queryFn: ({ signal }) => api.getQuotaLedger(signal),
+    meta: { silent: true },
+    subscribed: isPollingActive,
+    staleTime: 60_000,
+    refetchOnWindowFocus: isPollingActive,
+  });
   const { configuredProviders, archivedCredentialsByIndex } = useProviderBranding();
   // A provider's own name is the identity of the connection that answered, and the credential that
   // served a row is what says which connection that was: CPA labels an API-key request with its
@@ -336,6 +346,9 @@ export const InsightsPage: React.FC = () => {
     if (cubeQuery.isStale && !cubeQuery.isFetching) {
       void cubeQuery.refetch();
     }
+    if (quotaLedgerQuery.isStale && !quotaLedgerQuery.isFetching) {
+      void quotaLedgerQuery.refetch();
+    }
     if (needsAllClientsCube && allClientsCubeQuery.isStale && !allClientsCubeQuery.isFetching) {
       void allClientsCubeQuery.refetch();
     }
@@ -353,6 +366,9 @@ export const InsightsPage: React.FC = () => {
     cubeQuery.isStale,
     cubeQuery.isFetching,
     cubeQuery.refetch,
+    quotaLedgerQuery.isStale,
+    quotaLedgerQuery.isFetching,
+    quotaLedgerQuery.refetch,
     needsAllClientsCube,
     allClientsCubeQuery.isStale,
     allClientsCubeQuery.isFetching,
@@ -947,6 +963,20 @@ export const InsightsPage: React.FC = () => {
         <RankingPanel dimension="credential" title={t('insights.ranking.credential')} groups={credentialPanelGroups} metric={metric} labels={labels} compare={baseline?.window}
           colorOf={credentialColorOf} selected={selectedCredential} onSelect={selectFilter} onClear={clearFilter} onOpen={openDetail} limit={rankingLimit} testId="insights-ranking-credential" />
       </div>
+      <DeferredPanel
+        priority="p1"
+        fallback={null}
+      >
+        <UnusedQuotaPanel
+          limit={rankingLimit}
+          providers={selectedProvider}
+          credentials={selectedCredential}
+          isRouteActive={isRouteActive}
+          data={quotaLedgerQuery.data}
+          error={quotaLedgerQuery.error}
+          onRetry={() => void quotaLedgerQuery.refetch()}
+        />
+      </DeferredPanel>
       {/* On a phone the key ranking above already lists every key and opens its detail; the table
           would repeat it as a column of label rows. */}
       {!isPhone && (

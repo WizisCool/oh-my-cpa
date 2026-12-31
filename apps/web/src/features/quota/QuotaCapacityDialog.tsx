@@ -1,4 +1,5 @@
 import React from 'react';
+import { Button } from '@/shared/components/ui/button';
 import { MetaLine } from '../../shared/components/common/MetaLine';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../shared/api/client';
@@ -23,7 +24,7 @@ import {
   subscriptionProjectionNote,
   supportsSubscriptionCycleTab,
 } from './quotaCapacity';
-import type { QuotaCapacityOwner } from './QuotaCapacityButton';
+import type { OpenQuotaLedger, QuotaCapacityOwner } from './QuotaCapacityButton';
 import { quotaWindowGroupName, siblingCapacityWindows } from './quotaWindowSelection';
 import { quotaDetailWindowName } from '../oauth/credentialSections';
 import styles from './QuotaCapacityDialog.module.css';
@@ -33,6 +34,7 @@ export const SUBSCRIPTION_CYCLE_TAB = '__subscription_cycle__';
 export interface QuotaCapacityDialogProps {
   open: boolean;
   onClose: () => void;
+  onOpenLedger?: OpenQuotaLedger;
   owner: QuotaCapacityOwner;
   window?: QuotaWindow;
   windows?: readonly QuotaWindow[];
@@ -41,8 +43,9 @@ export interface QuotaCapacityDialogProps {
 }
 
 /** Recorded consumption, estimated full-window capacity, and subscription-cycle totals share one period switcher. */
-export default function QuotaCapacityDialog({ open, onClose, owner, window, windows, initialTab }: QuotaCapacityDialogProps) {
+export default function QuotaCapacityDialog({ open, onClose, onOpenLedger, owner, window, windows, initialTab }: QuotaCapacityDialogProps) {
   const t = useT();
+  const pendingWindow = React.useRef<string | null>(null);
   const { style: tokenStyle } = useTokenDisplayStyle();
   const siblingWindows = React.useMemo(
     () => (window ? siblingCapacityWindows(window, windows) : []),
@@ -214,10 +217,24 @@ export default function QuotaCapacityDialog({ open, onClose, owner, window, wind
       tag: t('quota.capacity_forecast_tag'),
     };
 
+  const flushPendingLedger = React.useCallback(() => {
+    if (!pendingWindow.current) return;
+    const windowId = pendingWindow.current;
+    pendingWindow.current = null;
+    onOpenLedger?.(owner.authIndex, windowId);
+  }, [onOpenLedger, owner.authIndex]);
+
+  React.useEffect(() => () => {
+    flushPendingLedger();
+  }, [flushPendingLedger]);
+
   return (
     <AppModal
       open={open}
       onCancel={onClose}
+      afterOpenChange={(isOpen) => {
+        if (!isOpen) flushPendingLedger();
+      }}
       footer={null}
       size="large"
       title={(
@@ -230,16 +247,26 @@ export default function QuotaCapacityDialog({ open, onClose, owner, window, wind
       )}
       description={group ? <MetaLine>{owner.credentialName}{group}</MetaLine> : owner.credentialName}
     >
-      {tabOptions.length > 1 && (
+      {(tabOptions.length > 1 || (onOpenLedger && !isSubscriptionTab && activeWindow)) && (
         <div className={styles['cycle-bar']} data-quota-capacity-toolbar="">
-          <ResponsiveSegmented
-            size="sm"
-            className={styles['window-switch']}
-            aria-label={t('quota.capacity_window_switch')}
-            value={isSubscriptionTab ? SUBSCRIPTION_CYCLE_TAB : activeWindow?.id ?? SUBSCRIPTION_CYCLE_TAB}
-            onChange={setSelectedTab}
-            options={tabOptions}
-          />
+          {tabOptions.length > 1 && (
+            <ResponsiveSegmented
+              size="sm"
+              className={styles['window-switch']}
+              aria-label={t('quota.capacity_window_switch')}
+              value={isSubscriptionTab ? SUBSCRIPTION_CYCLE_TAB : activeWindow?.id ?? SUBSCRIPTION_CYCLE_TAB}
+              onChange={setSelectedTab}
+              options={tabOptions}
+            />
+          )}
+          {onOpenLedger && !isSubscriptionTab && activeWindow && (
+            <Button size="sm" variant="ghost" className="ms-auto" onClick={() => {
+              pendingWindow.current = activeWindow.id;
+              onClose();
+            }}>
+              {t('quota.ledger_view')}
+            </Button>
+          )}
         </div>
       )}
 

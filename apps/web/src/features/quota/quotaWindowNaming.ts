@@ -34,7 +34,7 @@ const PERIOD_KEYS: Record<QuotaPeriod, MessageKey> = {
   five_hour: 'quota.slot_five_hour', daily: 'quota.slot_daily', weekly: 'quota.slot_weekly', monthly: 'quota.slot_monthly',
 };
 
-function knownStandardAllowanceFamily(window: Pick<QuotaWindow, 'id' | 'label'>, t: TFunc): string | undefined {
+export function knownStandardAllowanceFamily(window: Pick<QuotaWindow, 'id' | 'label'>, t: TFunc): string | undefined {
   if (window.id === 'seven_day_oauth_apps') return t('omc.quota_family_oauth_apps');
   if (window.id === 'seven_day_cowork') return 'Cowork';
   return undefined;

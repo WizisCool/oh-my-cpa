@@ -2,6 +2,7 @@ import { useTimeZone } from '../../shared/utils/TimeZoneProvider';
 import { cn } from '@/shared/lib/utils';
 import { MetaLine } from '../../shared/components/common/MetaLine';
 import React from 'react';
+import { Button } from '@/shared/components/ui/button';
 import { CodeOutlined, InsightsOutlined, SyncOutlined } from '../../shared/components/icons';
 import { useT } from '../../shared/i18n';
 import type { QuotaItem } from '../../shared/types/quota';
@@ -19,7 +20,7 @@ import {
 import { QuotaWindowCards } from './QuotaWindowCards';
 import { QuotaResetCards } from './QuotaResetCards';
 import QuotaCapacityDialog from './QuotaCapacityDialog';
-import { useQuotaCapacityBlocked, type QuotaCapacityOwner } from './QuotaCapacityButton';
+import { useOpenQuotaLedger, useQuotaCapacityBlocked, type QuotaCapacityOwner } from './QuotaCapacityButton';
 import { quotaSubscriptionPeriodKey } from './quotaCapacity';
 import { ToolButton } from '../../shared/components/common/ToolButton';
 import { AppModal } from '../../shared/components/common/AppModal';
@@ -68,6 +69,7 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
     setIsSubscriptionOpen(false);
     setHasOpenedSubscription(false);
   }
+  const onOpenLedger = useOpenQuotaLedger();
   const isCapacityBlocked = useQuotaCapacityBlocked();
   React.useEffect(() => {
     if (isCapacityBlocked && isSubscriptionOpen) setIsSubscriptionOpen(false);
@@ -146,6 +148,11 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
         </div>
         <div className={styles['quota-tools']}>
           <span className={styles['card-meta-time']}>{formatObservedAgo(item.observed_at_ms, nowMS, t)}</span>
+          {onOpenLedger && windows.some(isEstimableQuotaWindow) && (
+            <Button size="sm" variant="ghost" onClick={() => onOpenLedger(item.auth_index)}>
+              {t('quota.ledger_title')}
+            </Button>
+          )}
           {hasSubscriptionCycle && (
             <ToolButton
               size="sm"
@@ -266,6 +273,7 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
           open={isSubscriptionOpen && !isCapacityBlocked}
           onClose={() => setIsSubscriptionOpen(false)}
           owner={owner}
+          onOpenLedger={onOpenLedger}
           window={standardCapacityWindows[0]}
           windows={standardCapacityWindows}
           initialTab="subscription_cycle"

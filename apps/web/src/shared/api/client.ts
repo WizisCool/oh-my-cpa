@@ -74,7 +74,14 @@ import {
 import { ClientAPIKeyItem, ClientKeyUsageItem, ProviderErrorRule, ProviderItem, SaveProviderPayload } from '../types/providers';
 import { GatewayModelItem } from '../types/gatewayModels';
 import { OAuthProviderItem, StartOAuthResponse, OAuthStatusResponse, OAuthCallbackResponse, OAuthCancelResponse, SIWCBindingStart, SIWCBindingStatus } from '../types/oauth';
-import { QuotaOverviewResponse, CredentialQuotaDetailResponse, QuotaItem, QuotaCapacityHistory, QuotaSubscriptionCycleHistory } from '../types/quota';
+import {
+  QuotaOverviewResponse,
+  CredentialQuotaDetailResponse,
+  QuotaItem,
+  QuotaCapacityHistory,
+  QuotaSubscriptionCycleHistory,
+  QuotaLedgerFleetResponse,
+} from '../types/quota';
 import {
   SystemInfoResponse,
   SystemReleasesResponse,
@@ -1987,6 +1994,13 @@ export const api = {
   async getQuotaCapacityHistory(authIndex: string, windowId: string): Promise<QuotaCapacityHistory> {
     return request<QuotaCapacityHistory>(`/management/quota/${encodeURIComponent(authIndex)}/capacity?window=${encodeURIComponent(windowId)}`, {
       method: 'GET',
+    });
+  },
+
+  async getQuotaLedger(signal?: AbortSignal): Promise<QuotaLedgerFleetResponse> {
+    return request<QuotaLedgerFleetResponse>('/management/quota/ledger', {
+      method: 'GET',
+      signal,
     });
   },
 
