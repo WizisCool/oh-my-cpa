@@ -100,4 +100,14 @@ test('a newer observation supersedes an older failed refresh attempt', () => {
   });
   assert.ok(refreshFailureLine(activeFailure, NOW_MS, t)?.includes('quota.last_refresh_failed'));
   assert.equal(outlivedResetLine(activeFailure, t), null);
+
+  const persistFailure = baseQuota({
+    status: 'stale',
+    observed_at_ms: NOW_MS - 120_000,
+    last_refresh: { attempted_at_ms: NOW_MS - 60_000, outcome: 'failed', error: 'quota_snapshot_persist_failed' },
+  });
+  const tWithReason = ((key: Parameters<TFunc>[0], params?: Parameters<TFunc>[1]) => (
+    key === 'quota.last_refresh_failed' ? `${key}:${params?.reason ?? ''}` : t(key, params)
+  )) as TFunc;
+  assert.ok(refreshFailureLine(persistFailure, NOW_MS, tWithReason)?.includes('quota.snapshot_persist_failed'));
 });

@@ -1,5 +1,6 @@
 import type { TFunc } from '../../shared/i18n';
 import type { QuotaItem } from '../../shared/types/quota';
+import { formatQuotaError } from '../../shared/utils/quotaRefresh';
 import { formatObservedAgo } from './quotaFormat';
 
 /**
@@ -29,7 +30,7 @@ function hasCurrentRefreshFailure(item: QuotaItem): boolean {
 export function refreshFailureLine(item: QuotaItem, nowMS: number, t: TFunc): string | null {
   if (!hasCurrentRefreshFailure(item)) return null;
   const attempt = item.last_refresh!;
-  const reason = attempt.error || item.error || t('quota.status_error');
+  const reason = formatQuotaError(attempt.error || item.error, t) || t('quota.status_error');
   return t('quota.last_refresh_failed', {
     ago: formatObservedAgo(attempt.attempted_at_ms, nowMS, t),
     reason,

@@ -29,6 +29,7 @@ export default {
   'quota.status_error': 'Lỗi',
   'quota.status_stale': 'Đã cũ',
   'quota.last_refresh_failed': 'Lần làm mới gần nhất thất bại ({ago}): {reason}',
+  'quota.snapshot_persist_failed': 'Không thể lưu ảnh chụp hạn mức',
   'quota.reading_outlived_reset': 'Số liệu này đã quá thời điểm đặt lại của cửa sổ; hãy làm mới để xem hạn mức hiện tại',
   'quota.last_refresh_at': 'Lần làm mới gần nhất',
   'quota.last_refresh_outcome_failed': 'thất bại',

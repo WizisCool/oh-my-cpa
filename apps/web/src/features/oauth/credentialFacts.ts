@@ -7,6 +7,7 @@ import { formatCredentialAccount } from '../../shared/types/credentialIdentity';
 import type { QuotaMetric } from '../../shared/types/quota';
 import { ACCOUNT_MASK, maskAccountIn } from '../../shared/utils/maskAccount';
 import { formatGatewayTimestamp } from '../../shared/utils/time';
+import { formatQuotaError } from '../../shared/utils/quotaRefresh';
 import { outlivedResetLine, refreshFailureLine } from '../quota/quotaAttempt';
 import { describeQuotaCooldown } from '../quota/quotaCooldown';
 import { quotaWindowParts } from '../quota/quotaWindowSelection';
@@ -480,7 +481,7 @@ function noticeContext(record: OAuthWorkspaceRecord, actions: NoticeSources, now
     // Normal; the credential has to say so, or whoever opens the page later trusts numbers nobody has.
     // Older records hold only the reading's own error, with no attempt recorded beside it.
     failure: quota
-      ? refreshFailureLine(quota, nowMS, t) ?? ((!quota.last_refresh && quota.error?.trim()) || null)
+      ? refreshFailureLine(quota, nowMS, t) ?? (!quota.last_refresh ? formatQuotaError(quota.error, t) : null)
       : null,
     siwc: actions.siwcBadge(record),
     warmup: actions.warmup?.(record),

@@ -29,6 +29,7 @@ export default {
   "quota.status_error": "異常",
   "quota.status_stale": "讀數過期",
   "quota.last_refresh_failed": "最近一次重新整理失敗（{ago}）：{reason}",
+  "quota.snapshot_persist_failed": "配額快照儲存失敗",
   "quota.reading_outlived_reset": "讀數已超過其窗口的重置時間，重新整理以取得目前額度",
   "quota.last_refresh_at": "最近重新整理",
   "quota.last_refresh_outcome_failed": "失敗",

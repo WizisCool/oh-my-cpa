@@ -29,6 +29,7 @@ export default {
   "quota.status_error": "Ralat",
   "quota.status_stale": "Lapuk",
   "quota.last_refresh_failed": "Penyegaran terakhir gagal ({ago}): {reason}",
+  "quota.snapshot_persist_failed": "Gagal menyimpan syot kilat kuota",
   "quota.reading_outlived_reset": "Bacaan ini melepasi tetapan semula tetingkapnya; segarkan untuk kuota semasa",
   "quota.last_refresh_at": "Penyegaran terakhir",
   "quota.last_refresh_outcome_failed": "gagal",

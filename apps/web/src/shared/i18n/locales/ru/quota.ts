@@ -29,6 +29,7 @@ export default {
   'quota.status_error': 'Ошибка',
   'quota.status_stale': 'Устарело',
   'quota.last_refresh_failed': 'Последнее обновление не удалось ({ago}): {reason}',
+  'quota.snapshot_persist_failed': 'Не удалось сохранить снимок квоты',
   'quota.reading_outlived_reset': 'Это показание уже прошло сброс своего окна; обновите, чтобы увидеть текущую квоту',
   'quota.last_refresh_at': 'Последнее обновление',
   'quota.last_refresh_outcome_failed': 'не удалось',

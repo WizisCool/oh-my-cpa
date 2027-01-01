@@ -2331,3 +2331,205 @@ func TestCodexQuotaRefreshHonorsCredentialUserAgentAndPatchInvalidation(t *testi
 	}
 	refreshAndCheck("codex-custom", quota.CodexUserAgent)
 }
+
+func TestQuotaRefreshSurfacesSnapshotPersistFailure(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	var mu sync.Mutex
+	claudeEmail := "alice@example.test"
+	claudeName := "claude-alice.json"
+	claudeUsagePct := 20.0
+
+	var handler *Handler
+	client, baseURL, repo := startDashboardTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v8/management/credentials":
+			mu.Lock()
+			cEmail, cName := claudeEmail, claudeName
+			mu.Unlock()
+			fmt.Fprintf(w, `{"files":[
+				{"name":"codex-main.json","auth_index":"codex-persist-fail","type":"codex","provider":"codex","email":"dev@example.test"},
+				{"name":"codex-fresh.json","auth_index":"codex-no-prior","type":"codex","provider":"codex","email":"fresh@example.test"},
+				{"name":%q,"auth_index":"claude-replaced","type":"claude","provider":"claude","email":%q}
+			]}`, cName, cEmail)
+		case "/v8/management/requests/api-call":
+			var payload struct {
+				AuthIndex string `json:"auth_index"`
+				URL       string `json:"url"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			switch {
+			case payload.AuthIndex == "claude-replaced" && strings.Contains(payload.URL, "/api/oauth/profile"):
+				io.WriteString(w, `{"status_code":200,"body":{"account":{"has_claude_pro":true}}}`)
+			case payload.AuthIndex == "claude-replaced" && strings.Contains(payload.URL, "/api/oauth/usage"):
+				mu.Lock()
+				pct := claudeUsagePct
+				mu.Unlock()
+				fmt.Fprintf(w, `{"status_code":200,"body":{"five_hour":{"utilization":%.0f,"resets_at":%q}}}`,
+					pct, time.Now().UTC().Add(4*time.Hour).Format(time.RFC3339))
+			case payload.AuthIndex == "claude-replaced" && strings.Contains(payload.URL, "reset"):
+				io.WriteString(w, `{"status_code":200,"body":{"eligible":false,"grants":[]}}`)
+			default:
+				io.WriteString(w, `{"status_code":200,"body":{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":18000,"reset_after_seconds":14400}}}}`)
+			}
+		default:
+			io.WriteString(w, `{}`)
+		}
+	}, func(h *Handler) {
+		handler = h
+		zero := time.Duration(0)
+		h.claudeResetGrantsDelay = &zero
+	})
+
+	// Prime the Claude gate with Alice's reading, then replace its stored snapshot with a legacy
+	// (empty owner_fingerprint) snapshot and swap CPA's auth_index to Bob.
+	respPrime, primeBody := doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/quota/refresh", `{"auth_index":"claude-replaced"}`)
+	if respPrime.StatusCode != http.StatusOK {
+		t.Fatalf("prime claude refresh status=%d body=%s", respPrime.StatusCode, string(primeBody))
+	}
+	if _, err := repo.SQL().Exec(`UPDATE quota_snapshots SET owner_fingerprint = '' WHERE auth_index = 'claude-replaced'`); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	claudeEmail = "bob@example.test"
+	claudeName = "claude-bob.json"
+	claudeUsagePct = 5.0
+	mu.Unlock()
+
+	// Seed an older Codex snapshot (with prior WarmupEvidence) that has outlived its reset.
+	priorObserved := handler.now().Add(-16 * time.Hour).UnixMilli()
+	priorReset := handler.now().Add(-12 * time.Hour).UnixMilli()
+	priorWarmupJSON := fmt.Sprintf(`{"observed_at_ms":%d,"five_hour":{"used_percent":80,"reset_at_ms":%d}}`, priorObserved, priorReset)
+	if err := repo.SaveQuotaSnapshot(ctx, repository.QuotaSnapshotRecord{
+		AuthIndex:        "codex-persist-fail",
+		Provider:         "codex",
+		Status:           "healthy",
+		PlanType:         "plus",
+		WindowsJSON:      fmt.Sprintf(`[{"id":"five_hour","label":"5h","kind":"five_hour","scope":"standard","used_percent":80,"remaining_percent":20,"period_hours":5,"reset_at_ms":%d,"reset_accuracy":"exact"}]`, priorReset),
+		WarmupJSON:       priorWarmupJSON,
+		OwnerFingerprint: headerCredentialIdentity(management.AuthFile{Name: "codex-main.json", AuthIndex: "codex-persist-fail", Type: "codex", Provider: "codex", Email: "dev@example.test"}),
+		ObservedAtMS:     priorObserved,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a storage failure during snapshot persistence (e.g., schema drift or DB write error).
+	if _, err := repo.SQL().Exec(`CREATE TRIGGER reject_quota_snapshot_insert BEFORE INSERT ON quota_snapshots
+		WHEN NEW.auth_index IN ('codex-persist-fail', 'codex-no-prior', 'claude-replaced')
+		BEGIN SELECT RAISE(ABORT, 'simulated quota persistence failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Single-target POST /quota/refresh must return 500 with stable error code instead of 200 OK.
+	resp, body := doJSON(t, client, http.MethodPost, baseURL+"/omc/api/v1/management/quota/refresh", `{"auth_index":"codex-persist-fail"}`)
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("single refresh status = %d, want 500; body=%s", resp.StatusCode, string(body))
+	}
+	if !strings.Contains(string(body), quotaSnapshotPersistFailedCode) {
+		t.Fatalf("single refresh missing code %q: %s", quotaSnapshotPersistFailedCode, string(body))
+	}
+	if strings.Contains(string(body), "simulated quota persistence failure") {
+		t.Fatalf("single refresh leaked raw SQLite error: %s", string(body))
+	}
+
+	postBatchSSE := func(authIndexes string) string {
+		t.Helper()
+		sseReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/omc/api/v1/management/quota/refresh",
+			bytes.NewBufferString(authIndexes))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sseReq.Header.Set("Content-Type", "application/json")
+		sseReq.Header.Set("Accept", "text/event-stream")
+		sseResp, err := client.Do(sseReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(sseResp.Body)
+		sseResp.Body.Close()
+		if sseResp.StatusCode != http.StatusOK {
+			t.Fatalf("batch SSE status = %d, want 200; body=%s", sseResp.StatusCode, string(raw))
+		}
+		return string(raw)
+	}
+
+	decodeFirstSSEQuota := func(sseBody string) (string, quota.NormalizedQuota) {
+		t.Helper()
+		for _, line := range strings.Split(sseBody, "\n") {
+			if strings.HasPrefix(line, "data: ") {
+				rawJSON := strings.TrimPrefix(line, "data: ")
+				var parsed quota.NormalizedQuota
+				if err := json.Unmarshal([]byte(rawJSON), &parsed); err != nil {
+					t.Fatalf("decode SSE quota frame: %v; raw=%s", err, rawJSON)
+				}
+				return rawJSON, parsed
+			}
+		}
+		t.Fatalf("SSE response had no data frame: %s", sseBody)
+		return "", quota.NormalizedQuota{}
+	}
+
+	// 2. Batch SSE refresh with prior snapshot restores prior windows and prior WarmupEvidence
+	// instead of flashing unpersisted live values or mixing live WarmupEvidence with prior windows.
+	priorRaw, priorGot := decodeFirstSSEQuota(postBatchSSE(`{"auth_indexes":["codex-persist-fail"]}`))
+	if priorGot.Status != "stale" || priorGot.Error != quotaSnapshotPersistFailedCode || priorGot.ObservedAtMS != priorObserved {
+		t.Fatalf("batch SSE refresh with prior = status:%q error:%q observed:%d, want stale/%s/%d; raw=%s",
+			priorGot.Status, priorGot.Error, priorGot.ObservedAtMS, quotaSnapshotPersistFailedCode, priorObserved, priorRaw)
+	}
+	if len(priorGot.Windows) != 1 || priorGot.Windows[0].RemainingPercent == nil || *priorGot.Windows[0].RemainingPercent != 20 {
+		t.Fatalf("batch SSE refresh did not restore prior windows: %+v", priorGot.Windows)
+	}
+	if priorGot.WarmupEvidence == nil || priorGot.WarmupEvidence.ObservedAtMS != priorObserved || priorGot.WarmupEvidence.FiveHour.UsedPercent == nil || *priorGot.WarmupEvidence.FiveHour.UsedPercent != 80 {
+		t.Fatalf("batch SSE refresh did not restore prior warmup_evidence: %+v", priorGot.WarmupEvidence)
+	}
+
+	// 3. Batch SSE refresh with NO prior snapshot emits status=error, "windows":[], and no warmup_evidence.
+	noPriorRaw, noPriorGot := decodeFirstSSEQuota(postBatchSSE(`{"auth_indexes":["codex-no-prior"]}`))
+	if noPriorGot.Status != "error" || noPriorGot.Error != quotaSnapshotPersistFailedCode || noPriorGot.WarmupEvidence != nil {
+		t.Fatalf("batch SSE no-prior refresh = status:%q error:%q warmup:%+v; raw=%s",
+			noPriorGot.Status, noPriorGot.Error, noPriorGot.WarmupEvidence, noPriorRaw)
+	}
+	if !strings.Contains(noPriorRaw, `"windows":[]`) || strings.Contains(noPriorRaw, `"windows":null`) {
+		t.Fatalf("batch SSE no-prior refresh must serialize windows as []: %s", noPriorRaw)
+	}
+
+	// 4. Replaced Claude credential whose legacy snapshot was rejected by the Claude gate must NOT
+	// restore the previous owner's windows or plan on persistence failure.
+	replacedRaw, replacedGot := decodeFirstSSEQuota(postBatchSSE(`{"auth_indexes":["claude-replaced"]}`))
+	if replacedGot.Status != "error" || replacedGot.Error != quotaSnapshotPersistFailedCode || replacedGot.Plan != nil || len(replacedGot.Windows) != 0 {
+		t.Fatalf("replaced Claude credential leaked predecessor observation: %+v; raw=%s", replacedGot, replacedRaw)
+	}
+	if !strings.Contains(replacedRaw, `"windows":[]`) || strings.Contains(replacedRaw, `"windows":null`) {
+		t.Fatalf("replaced Claude credential must serialize windows as []: %s", replacedRaw)
+	}
+
+	// 5. Overview must reflect the failed refresh attempt alongside the preserved prior snapshot.
+	overviewResp, overviewRaw := getJSON(t, client, baseURL+"/omc/api/v1/management/quota")
+	if overviewResp.StatusCode != http.StatusOK {
+		t.Fatalf("overview status=%d body=%s", overviewResp.StatusCode, string(overviewRaw))
+	}
+	var overview struct {
+		Quotas []QuotaItemDTO `json:"quotas"`
+	}
+	if err := json.Unmarshal(overviewRaw, &overview); err != nil {
+		t.Fatalf("decode overview: %v %s", err, string(overviewRaw))
+	}
+	var got *QuotaItemDTO
+	for i := range overview.Quotas {
+		if overview.Quotas[i].AuthIndex == "codex-persist-fail" {
+			got = &overview.Quotas[i]
+			break
+		}
+	}
+	if got == nil {
+		t.Fatalf("codex-persist-fail missing from overview: %s", string(overviewRaw))
+	}
+	if got.Status != "stale" || got.LastRefresh == nil || got.LastRefresh.Outcome != repository.QuotaRefreshAttemptFailed || got.LastRefresh.Error != quotaSnapshotPersistFailedCode {
+		t.Fatalf("overview after persist failure = status:%q last_refresh:%+v, want stale + failed attempt", got.Status, got.LastRefresh)
+	}
+	if got.ObservedAtMS != priorObserved {
+		t.Fatalf("observed_at_ms = %d, want preserved prior %d", got.ObservedAtMS, priorObserved)
+	}
+}

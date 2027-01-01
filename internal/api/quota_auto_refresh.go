@@ -398,7 +398,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 				return
 			}
 
-			refreshed, err := h.refreshAutomaticQuotaReadingWithRoute(ctx, svc, file, prior, route)
+			refreshed, attemptedAtMS, err := h.refreshAutomaticQuotaReadingWithAttemptAndRoute(ctx, svc, file, prior, route)
 			if err == nil && refreshed != nil && refreshed.IsDeferred {
 				// Nothing was sent, so the attempt this round recorded is taken back: the read
 				// stays due as it was and goes out once the provider's pause has passed.
@@ -415,6 +415,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 				if isUsable, _ := quota.ReadOutcome(refreshed, nil); !isUsable {
 					isRefreshed = false
 				} else if persistErr := h.persistNormalizedQuotaSnapshotForFile(ctx, file, refreshed); persistErr != nil {
+					h.recordQuotaReadAttempt(ctx, file, attemptedAtMS, nil, errQuotaSnapshotPersistFailed)
 					isRefreshed = false
 				} else {
 					h.quotaAutoPause.clearDirtyUpTo(authIndex, refreshed.ObservedAtMS)
