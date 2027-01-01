@@ -3,8 +3,7 @@ import { formatQuotaError } from '../../shared/utils/quotaRefresh';
 import { cn } from '@/shared/lib/utils';
 import { MetaLine } from '../../shared/components/common/MetaLine';
 import React from 'react';
-import { Button } from '@/shared/components/ui/button';
-import { CodeOutlined, InsightsOutlined, SyncOutlined } from '../../shared/components/icons';
+import { BookOpenOutlined, CodeOutlined, InsightsOutlined, SyncOutlined } from '../../shared/components/icons';
 import { useT } from '../../shared/i18n';
 import type { QuotaItem } from '../../shared/types/quota';
 import {
@@ -150,9 +149,8 @@ export const CredentialQuotaBody: React.FC<CredentialQuotaBodyProps> = ({
         <div className={styles['quota-tools']}>
           <span className={styles['card-meta-time']}>{formatObservedAgo(item.observed_at_ms, nowMS, t)}</span>
           {onOpenLedger && windows.some(isEstimableQuotaWindow) && (
-            <Button size="sm" variant="ghost" onClick={() => onOpenLedger(item.auth_index)}>
-              {t('quota.ledger_title')}
-            </Button>
+            <ToolButton size="sm" variant="ghost" icon={<BookOpenOutlined />} label={t('quota.ledger_title')}
+              aria-haspopup="dialog" onClick={() => onOpenLedger(item.auth_index)} />
           )}
           {hasSubscriptionCycle && (
             <ToolButton

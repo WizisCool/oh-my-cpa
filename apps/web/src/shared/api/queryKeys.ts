@@ -37,7 +37,7 @@ export const QUERY_KEYS = {
   pluginStore: ['management-plugin-store'] as const,
   pluginSettings: ['management-plugin-settings'] as const,
   quota: ['management-quota'] as const,
-  quotaLedger: ['management-quota-ledger'] as const,
+  quotaCapacity: ['quota-capacity'] as const,
   /** The warmup drawer's full state, with every credential's models; its prefix also covers the summary. */
   warmup: ['quota-warmup-settings'] as const,
   /** The tasks, runs and next triggers OAuth Management polls, read without the model catalog. */
@@ -89,7 +89,7 @@ const SCOPE_TO_QUERY_KEYS = new Map<string, ReadonlyArray<QueryKey>>([
   ['management-oauth-excluded-models', [QUERY_KEYS.oauthExcludedModels, QUERY_KEYS.projectedState]],
   ['management-oauth-request-scoped-errors', [QUERY_KEYS.oauthRequestScopedErrors, QUERY_KEYS.projectedState]],
   ['management-auth-files', [QUERY_KEYS.authFiles, QUERY_KEYS.projectedState, QUERY_KEYS.identityDirectory, QUERY_KEYS.modelSquare, QUERY_KEYS.overview]],
-  ['management-quota', [QUERY_KEYS.quota, QUERY_KEYS.trendsQuota, QUERY_KEYS.quotaLedger]],
+  ['management-quota', [QUERY_KEYS.quota, QUERY_KEYS.trendsQuota, QUERY_KEYS.quotaCapacity]],
   ['management-warmup', [QUERY_KEYS.warmup]],
   ['management-plugins', [QUERY_KEYS.plugins, QUERY_KEYS.identityDirectory]],
 ]);

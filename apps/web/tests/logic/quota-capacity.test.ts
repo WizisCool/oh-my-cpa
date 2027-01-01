@@ -23,9 +23,9 @@ import {
 } from '../../src/features/quota/quotaFormat.ts';
 import { siblingCapacityWindows } from '../../src/features/quota/quotaWindowSelection.ts';
 import {
-  cycleEvidence, cycleValues, filterFleetItems, fleetPeriods, fleetWindow, intervalEvidence, ledgerFamilies, partitionFleet,
+  cycleEvidence, cycleValues, intervalEvidence, ledgerFamilies,
 } from '../../src/features/quota/quotaLedger.ts';
-import type { QuotaCycleLedgerEntry, QuotaLedgerFleetItem } from '../../src/shared/types/quota.ts';
+import type { QuotaCycleLedgerEntry, QuotaWindow } from '../../src/shared/types/quota.ts';
 
 const t = ((key: string, params?: Record<string, unknown>) => params ? `${key}(${Object.values(params).join(',')})` : key) as TFunc;
 const usage = { from_ms: 0, to_ms: 1, requests: 40, priced_requests: 40, tokens: 480_000, cost_nanos: 1_200_000_000 };
@@ -276,13 +276,6 @@ const completed: QuotaCycleLedgerEntry = {
   wasted: { requests: 60, tokens: 720_000, cost_nanos: 1_800_000_000 },
 };
 
-function fleetItem(auth_index: string, latest_completed?: QuotaCycleLedgerEntry, window_kind = 'weekly'): QuotaLedgerFleetItem {
-  return {
-    auth_index, provider: 'codex', window_id: window_kind, window_scope: 'standard', window_kind, latest_completed,
-    history_summary: { completed_cycles: 1, estimable_cycles: 1, total_used_requests: 40, total_used_tokens: 480_000 },
-  };
-}
-
 test('only recorded partial subtotals are lower bounds, and missing observations are not free usage', () => {
   const partial: QuotaCycleLedgerEntry = {
     ...completed, usage: { ...usage, priced_requests: 10 },
@@ -299,38 +292,11 @@ test('only recorded partial subtotals are lower bounds, and missing observations
     is_coarse_jump: true, is_from_cycle_start: true }, t), ['quota.ledger_from_start', 'quota.ledger_coarse']);
 });
 
-test('only comparable completed monetary windows are ranked, including genuinely zero unused value', () => {
-  const { comparable, other } = partitionFleet([
-    fleetItem('fully-used', { ...completed, wasted: { requests: 0, tokens: 0, cost_nanos: 0 } }),
-    fleetItem('active'), fleetItem('incomplete', { ...completed, uncertainty_reasons: ['incomplete_observation'] }),
-    fleetItem('partial', { ...completed, usage: { ...usage, priced_requests: 30 } }),
-    fleetItem('not-priced', { ...completed, uncertainty_reasons: ['unpriced'] }),
-    fleetItem('missing', { ...completed, wasted: undefined, uncertainty_reasons: ['usage_unavailable'] }),
-    fleetItem('unused', completed),
-  ], t);
-  assert.deepEqual(comparable.map((i) => i.auth_index), ['unused', 'fully-used']);
-  assert.deepEqual(other.map((i) => i.reason), ['quota.ledger_no_completed', 'quota.ledger_incomplete_observation',
-    'quota.ledger_priced(75%)', 'quota.ledger_unpriced', 'quota.ledger_usage_unavailable']);
-});
-
-test('fleet periods default to weekly, otherwise the most represented, and model families keep sibling periods together', () => {
-  const windows = ['monthly', 'five_hour', 'monthly'].map((kind, i) => fleetItem(String(i), undefined, kind));
-  assert.equal(fleetPeriods(windows, t).preferred.value, 'monthly');
-  assert.equal(fleetPeriods([...windows, fleetItem('four')], t).preferred.value, 'weekly');
-  const model = (kind: string, name: string) => fleetWindow({ ...fleetItem('one', completed, kind), window_scope: 'model', window_model: name });
+test('ledger groups sibling periods by model and puts the shortest window first', () => {
+  const model = (kind: 'weekly' | 'five_hour', name: string): QuotaWindow => ({
+    id: kind, label: kind, kind, scope: 'model', model: name,
+  });
   const groups = ledgerFamilies([model('weekly', 'A'), model('weekly', 'B'), model('five_hour', 'A')]);
   assert.deepEqual([...groups.keys()], ['model:A', 'model:B']);
   assert.deepEqual(groups.get('model:A')?.map((w) => w.id), ['five_hour', 'weekly']);
-
-  // Exact provider and credential matching never matches prefixes, and absent periods are excluded.
-  const filtered = filterFleetItems(
-    [
-      { ...fleetItem('c1', completed, 'weekly'), provider: 'codex' },
-      { ...fleetItem('c2', completed, 'five_hour'), provider: 'codex-team' },
-    ],
-    ['codex'],
-    [],
-  );
-  assert.deepEqual(filtered.map((item) => item.auth_index), ['c1']);
-  assert.deepEqual(fleetPeriods(filtered, t).options.map((option) => option.value), ['weekly']);
 });
