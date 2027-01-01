@@ -1250,8 +1250,9 @@ export const api = {
     model?: string;
     headers?: Record<string, string>;
     interactions?: boolean;
-  }): Promise<{ ok: boolean; status_code?: number; error?: string }> {
-    return request<{ ok: boolean; status_code?: number; error?: string }>('/management/providers/probe', {
+    use_max_completion_tokens?: boolean;
+  }): Promise<{ ok: boolean; status_code?: number; model?: string; latency_ms?: number; error?: string }> {
+    return request<{ ok: boolean; status_code?: number; model?: string; latency_ms?: number; error?: string }>('/management/providers/probe', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

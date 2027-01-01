@@ -1,14 +1,18 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,11 +20,24 @@ import (
 	"github.com/oh-my-cpa/oh-my-cpa/internal/security"
 )
 
-const probeTimeout = 30 * time.Second
-const probeMaxErrorSnippet = 16 * 1024
+const (
+	probeTimeout                   = 30 * time.Second
+	probeMaxErrorSnippet           = 16 * 1024
+	probeMaxSuccessBody            = 256 * 1024
+	probeMaxCompletionTokensBudget = 64
+	probeMaxDiagnosticTextRunes    = 2048
+)
 
 var errInvalidProbeURL = errors.New("invalid probe URL")
 var errProbeRedirectRefused = errors.New("probe redirect refused")
+
+var (
+	probeModernGPTModelPattern = regexp.MustCompile(`(?i)^gpt-(\d+)(?:[.-]|$)`)
+	probeModernOModelPattern   = regexp.MustCompile(`(?i)^o\d+(?:[.-]|$)`)
+	probeLegacyOpenAIPattern   = regexp.MustCompile(`(?i)^(?:gpt-|o\d)`)
+	probeUnsupportedParamRe    = regexp.MustCompile(`(?i)unsupported parameter|is not supported|not supported|(?:does not|doesn't) support|unrecognized|unknown parameter|unknown field|extra inputs are not permitted|not permitted`)
+	probeUnsupportedValueRe    = regexp.MustCompile(`(?i)unsupported[\s_]+value|invalid[\s_]+value`)
+)
 
 type probeProviderRequest struct {
 	ProviderID string            `json:"provider_id"`
@@ -33,18 +50,27 @@ type probeProviderRequest struct {
 	// Interactions selects the Interactions dialect for a vertex draft whose
 	// stored entry has not been read; stored entries resolve it server-side.
 	Interactions bool `json:"interactions,omitempty"`
+	// UseMaxCompletionTokens selects max_completion_tokens instead of max_tokens
+	// for an openai-compatibility draft; stored entries resolve the matching model
+	// option server-side when omitted.
+	UseMaxCompletionTokens *bool `json:"use_max_completion_tokens,omitempty"`
 }
 
 // probeSpec is the fixed minimal inference request one provider family is
 // tested with. The shapes mirror CPAMC's connectivity test: a short "Hi"
 // through the family's own dialect, so a key that passes can actually serve.
 type probeSpec struct {
-	target string
-	body   map[string]any
-	apply  func(header http.Header, apiKey string)
+	target     string
+	body       map[string]any
+	tokenParam string
+	apply      func(header http.Header, apiKey string)
 }
 
 func probeEndpointForFamily(family, baseURL, model string) (probeSpec, error) {
+	return probeEndpointSpec(family, baseURL, model, usesCompletionTokensByModelName(model))
+}
+
+func probeEndpointSpec(family, baseURL, model string, useMaxCompletionTokens bool) (probeSpec, error) {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	join := func(suffix string) string { return trimmed + suffix }
 	switch family {
@@ -56,9 +82,22 @@ func probeEndpointForFamily(family, baseURL, model string) (probeSpec, error) {
 		if !strings.HasSuffix(strings.ToLower(target), "/chat/completions") {
 			target = join("/chat/completions")
 		}
+		tokenParam := "max_tokens"
+		tokenBudget := 5
+		if useMaxCompletionTokens {
+			tokenParam = "max_completion_tokens"
+			tokenBudget = probeMaxCompletionTokensBudget
+		}
+		body := map[string]any{
+			"model":    model,
+			"messages": []any{map[string]any{"role": "user", "content": "Hi"}},
+			"stream":   false,
+			tokenParam: tokenBudget,
+		}
 		return probeSpec{
-			target: target,
-			body:   map[string]any{"model": model, "messages": []any{map[string]any{"role": "user", "content": "Hi"}}, "stream": false, "max_tokens": 5},
+			target:     target,
+			body:       body,
+			tokenParam: tokenParam,
 			apply: func(header http.Header, apiKey string) {
 				setProbeAuthHeader(header, "Authorization", "Bearer "+apiKey)
 			},
@@ -70,7 +109,7 @@ func probeEndpointForFamily(family, baseURL, model string) (probeSpec, error) {
 		lower := strings.ToLower(trimmed)
 		target := trimmed
 		switch {
-		case strings.HasSuffix(lower, "/v1/responses"):
+		case strings.HasSuffix(lower, "/responses"):
 		case strings.HasSuffix(lower, "/v1/models"):
 			target = trimmed[:len(trimmed)-len("/models")] + "/responses"
 		case strings.HasSuffix(lower, "/v1"):
@@ -294,18 +333,22 @@ func probeSecrets(apiKey string, headers map[string]string) []string {
 type ProbeProviderResponseDTO struct {
 	OK         bool   `json:"ok"`
 	StatusCode int    `json:"status_code,omitempty"`
+	Model      string `json:"model,omitempty"`
+	LatencyMS  int64  `json:"latency_ms,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
 
 // probeProvider answers whether one provider entry can actually serve: it sends
-// the family's fixed minimal inference request with the operator's values and
-// reports the outcome. Stored entries resolve server-side through provider_id,
-// so the browser never holds their secrets; typed values win over stored ones.
-// The upstream body is discarded — only the status and a redacted snippet come
-// back, so a relay that echoes the request cannot hand the key to the caller.
+// the family's fixed minimal inference request with the operator's values,
+// validates that a 2xx response actually contains a non-error inference result
+// for that protocol dialect, and reports the outcome. Stored entries resolve
+// server-side through provider_id, so the browser never holds their secrets;
+// typed values win over stored ones. Successful response bodies are never
+// echoed back — only status, model, latency, and redacted failure diagnostics
+// return to the caller.
 //
 // @Summary Probe provider connectivity
-// @Description Send a minimal inference request against a draft or stored provider entry and return redacted diagnostics.
+// @Description Send a minimal inference request against a draft or stored provider entry, validate the inference response, and return redacted diagnostics.
 // @Tags Providers
 // @Accept json
 // @Produce json
@@ -337,6 +380,7 @@ func (h *Handler) probeProvider(writer http.ResponseWriter, request *http.Reques
 	storedBaseURL := ""
 	storedKey := ""
 	storedInteractions := false
+	storedUseMaxCompletionTokens := false
 
 	if req.ProviderID != "" {
 		if client, ok := h.managementClientOrError(writer, request); ok {
@@ -348,6 +392,7 @@ func (h *Handler) probeProvider(writer http.ResponseWriter, request *http.Reques
 					if entries, err := client.EditableOpenAICompatibility(ctx); err == nil && index < len(entries) {
 						entry := entries[index]
 						storedBaseURL = entry.BaseURL
+						storedUseMaxCompletionTokens = storedModelUsesMaxCompletionTokens(entry.Models, model)
 						if len(entry.APIKeyEntries) > 0 {
 							stored := entry.APIKeyEntries[0]
 							storedKey = stored.APIKey
@@ -405,8 +450,9 @@ func (h *Handler) probeProvider(writer http.ResponseWriter, request *http.Reques
 		apiKey = strings.TrimSpace(req.APIKey)
 		headers = req.Headers
 	}
+	useMaxCompletionTokens := resolveProbeUseMaxCompletionTokens(req.UseMaxCompletionTokens, storedUseMaxCompletionTokens, model)
 	secrets := probeSecrets(apiKey, headers)
-	spec, err := probeEndpointForFamily(family, baseURL, model)
+	spec, err := probeEndpointSpec(family, baseURL, model, useMaxCompletionTokens)
 	if err != nil {
 		writeError(writer, http.StatusBadRequest, security.RedactText(err.Error(), secrets...))
 		return
@@ -423,6 +469,19 @@ func (h *Handler) probeProvider(writer http.ResponseWriter, request *http.Reques
 		writeError(writer, http.StatusBadRequest, "api_key is required")
 		return
 	}
+
+	transport := &http.Transport{Proxy: h.providerProxy()}
+	if proxyURL != "" {
+		// A proxy the operator named must be the path taken: falling back to
+		// a direct connection on a parse failure would silently change it.
+		parsedProxy, err := url.Parse(proxyURL)
+		if err != nil || parsedProxy.Host == "" {
+			writeError(writer, http.StatusBadRequest, "proxy_url is not a valid URL")
+			return
+		}
+		transport.Proxy = http.ProxyURL(parsedProxy)
+	}
+	defer transport.CloseIdleConnections()
 
 	// The probe exercises a credential outside the process, so the attempt is
 	// audited before anything is sent, and a lost audit record aborts the
@@ -444,15 +503,82 @@ func (h *Handler) probeProvider(writer http.ResponseWriter, request *http.Reques
 		_ = h.recordAudit(request, "provider.probe", "provider", auditTarget, result, details)
 	}
 
+	client := &http.Client{
+		Timeout:       probeTimeout,
+		Transport:     pinProviderHostname(transport, parsed, addresses),
+		CheckRedirect: sameOriginRedirectGuard(errProbeRedirectRefused, MAX_MODEL_PULL_REDIRECTS),
+	}
+
+	startedAt := time.Now()
+	outcome := executeProviderProbe(ctx, client, family, spec, headers, apiKey, secrets)
+	// Retry once on openai-compatibility only when the upstream explicitly
+	// rejects max_tokens or max_completion_tokens as an unsupported parameter
+	// (never on auth, balance, quota, or rate-limit errors).
+	if !outcome.ok && family == openAICompatibilityFamily && probeRejectsTokenParameter(outcome.statusCode, outcome.rawErrorBody, spec.tokenParam) {
+		retrySpec, retryErr := probeEndpointSpec(family, baseURL, model, !useMaxCompletionTokens)
+		if retryErr == nil {
+			outcome = executeProviderProbe(ctx, client, family, retrySpec, headers, apiKey, secrets)
+		}
+	}
+	elapsed := time.Since(startedAt)
+	latencyMS := elapsed.Milliseconds()
+	if elapsed > 0 && latencyMS == 0 {
+		latencyMS = 1
+	}
+
+	if outcome.ok {
+		auditOutcome("success", map[string]any{"status_code": outcome.statusCode})
+		writeJSON(writer, http.StatusOK, ProbeProviderResponseDTO{
+			OK:         true,
+			StatusCode: outcome.statusCode,
+			Model:      model,
+			LatencyMS:  latencyMS,
+		})
+		return
+	}
+
+	auditDetails := map[string]any{}
+	if outcome.statusCode > 0 {
+		auditDetails["status_code"] = outcome.statusCode
+	}
+	if outcome.auditError != "" {
+		auditDetails["error"] = outcome.auditError
+	}
+	auditOutcome("failure", auditDetails)
+	writeJSON(writer, http.StatusOK, ProbeProviderResponseDTO{
+		OK:         false,
+		StatusCode: outcome.statusCode,
+		Model:      model,
+		LatencyMS:  latencyMS,
+		Error:      outcome.errText,
+	})
+}
+
+type probeAttemptOutcome struct {
+	ok           bool
+	statusCode   int
+	errText      string
+	auditError   string
+	rawErrorBody []byte
+}
+
+func executeProviderProbe(
+	ctx context.Context,
+	client *http.Client,
+	family string,
+	spec probeSpec,
+	headers map[string]string,
+	apiKey string,
+	secrets []string,
+) probeAttemptOutcome {
 	payload, err := json.Marshal(spec.body)
 	if err != nil {
-		writeError(writer, http.StatusBadRequest, "failed to encode probe request")
-		return
+		return probeAttemptOutcome{errText: "failed to encode probe request", auditError: "failed to encode probe request"}
 	}
 	outgoing, err := http.NewRequestWithContext(ctx, http.MethodPost, spec.target, bytes.NewReader(payload))
 	if err != nil {
-		writeJSON(writer, http.StatusOK, map[string]any{"ok": false, "error": security.RedactText(err.Error(), secrets...)})
-		return
+		msg := security.RedactText(err.Error(), secrets...)
+		return probeAttemptOutcome{errText: msg, auditError: msg}
 	}
 	outgoing.Header.Set("Content-Type", "application/json")
 	for key, value := range headers {
@@ -460,23 +586,6 @@ func (h *Handler) probeProvider(writer http.ResponseWriter, request *http.Reques
 	}
 	spec.apply(outgoing.Header, apiKey)
 
-	transport := &http.Transport{Proxy: h.providerProxy()}
-	if proxyURL != "" {
-		// A proxy the operator named must be the path taken: falling back to
-		// a direct connection on a parse failure would silently change it.
-		parsedProxy, err := url.Parse(proxyURL)
-		if err != nil || parsedProxy.Host == "" {
-			writeError(writer, http.StatusBadRequest, "proxy_url is not a valid URL")
-			return
-		}
-		transport.Proxy = http.ProxyURL(parsedProxy)
-	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{
-		Timeout:       probeTimeout,
-		Transport:     pinProviderHostname(transport, parsed, addresses),
-		CheckRedirect: sameOriginRedirectGuard(errProbeRedirectRefused, MAX_MODEL_PULL_REDIRECTS),
-	}
 	resp, err := client.Do(outgoing)
 	if err != nil {
 		if errors.Is(err, errProbeRedirectRefused) {
@@ -490,23 +599,41 @@ func (h *Handler) probeProvider(writer http.ResponseWriter, request *http.Reques
 				refusal = urlErr.Err.Error()
 			}
 			refusal = security.RedactText(refusal, secrets...)
-			auditOutcome("failure", map[string]any{"error": refusal})
-			writeJSON(writer, http.StatusOK, ProbeProviderResponseDTO{OK: false, Error: refusal})
-			return
+			return probeAttemptOutcome{errText: refusal, auditError: refusal}
 		}
-		auditOutcome("failure", map[string]any{"error": security.RedactText(probeTransportError(err), secrets...)})
-		writeJSON(writer, http.StatusOK, ProbeProviderResponseDTO{OK: false, Error: security.RedactText(probeTransportError(err), secrets...)})
-		return
+		msg := security.RedactText(probeTransportError(err), secrets...)
+		return probeAttemptOutcome{errText: msg, auditError: msg}
 	}
 	defer resp.Body.Close()
+
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		auditOutcome("success", map[string]any{"status_code": resp.StatusCode})
-		writeJSON(writer, http.StatusOK, ProbeProviderResponseDTO{OK: true, StatusCode: resp.StatusCode})
-		return
+		if validErr := validateProbeSuccessResponse(family, resp, secrets); validErr != "" {
+			return probeAttemptOutcome{
+				ok:         false,
+				statusCode: resp.StatusCode,
+				errText:    fmt.Sprintf("upstream answered %d: %s", resp.StatusCode, sanitizeProbeDiagnostic(validErr, secrets)),
+			}
+		}
+		return probeAttemptOutcome{ok: true, statusCode: resp.StatusCode}
 	}
+
 	// Never expose a partial response: it can contain a truncated secret.
 	snippet, readErr := io.ReadAll(io.LimitReader(resp.Body, probeMaxErrorSnippet+1))
-	reason := http.StatusText(resp.StatusCode)
+	reason := formatProbeErrorBody(resp.StatusCode, resp.Header.Get("Content-Type"), snippet, readErr, secrets)
+	var rawBody []byte
+	if readErr == nil && len(snippet) <= probeMaxErrorSnippet {
+		rawBody = snippet
+	}
+	return probeAttemptOutcome{
+		ok:           false,
+		statusCode:   resp.StatusCode,
+		errText:      fmt.Sprintf("upstream answered %d: %s", resp.StatusCode, reason),
+		rawErrorBody: rawBody,
+	}
+}
+
+func formatProbeErrorBody(statusCode int, contentType string, snippet []byte, readErr error, secrets []string) string {
+	reason := http.StatusText(statusCode)
 	if len(snippet) > probeMaxErrorSnippet || readErr != nil {
 		reason += " (response unavailable or too large)"
 	} else if json.Valid(snippet) {
@@ -514,17 +641,1021 @@ func (h *Handler) probeProvider(writer http.ResponseWriter, request *http.Reques
 		if safe, err := security.RedactJSON(snippet, secrets...); err == nil {
 			reason = string(safe)
 		}
-	} else if !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "json") && !strings.HasPrefix(strings.TrimSpace(string(snippet)), "{") && !strings.HasPrefix(strings.TrimSpace(string(snippet)), "[") {
+	} else if !strings.Contains(strings.ToLower(contentType), "json") && !strings.HasPrefix(strings.TrimSpace(string(snippet)), "{") && !strings.HasPrefix(strings.TrimSpace(string(snippet)), "[") {
 		if text := strings.TrimSpace(string(snippet)); text != "" {
 			reason = text
 		}
 	}
-	auditOutcome("failure", map[string]any{"status_code": resp.StatusCode})
-	writeJSON(writer, http.StatusOK, ProbeProviderResponseDTO{
-		OK:         false,
-		StatusCode: resp.StatusCode,
-		Error:      fmt.Sprintf("upstream answered %d: %s", resp.StatusCode, security.RedactText(reason, secrets...)),
-	})
+	return security.RedactText(reason, secrets...)
+}
+
+func resolveProbeUseMaxCompletionTokens(explicit *bool, stored bool, model string) bool {
+	if explicit != nil {
+		return *explicit
+	}
+	if stored {
+		return true
+	}
+	return usesCompletionTokensByModelName(model)
+}
+
+func storedModelUsesMaxCompletionTokens(models []management.ModelAlias, target string) bool {
+	normalizedTarget := normalizeProbeModelName(target)
+	if normalizedTarget == "" {
+		return false
+	}
+	for _, entry := range models {
+		if normalizeProbeModelName(entry.Name) == normalizedTarget {
+			return entry.UseMaxCompletionTokens
+		}
+	}
+	for _, entry := range models {
+		if normalizeProbeModelName(entry.Alias) == normalizedTarget {
+			return entry.UseMaxCompletionTokens
+		}
+	}
+	return false
+}
+
+func normalizeProbeModelName(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if lastOpen := strings.LastIndexByte(trimmed, '('); lastOpen >= 0 && strings.HasSuffix(trimmed, ")") {
+		trimmed = strings.TrimSpace(trimmed[:lastOpen])
+	}
+	return strings.ToLower(trimmed)
+}
+
+func isModernOpenAIModelSegment(segment string) bool {
+	base := strings.TrimSpace(segment)
+	if cut := strings.IndexAny(base, "@("); cut >= 0 {
+		base = strings.TrimSpace(base[:cut])
+	}
+	if base == "" {
+		return false
+	}
+	if match := probeModernGPTModelPattern.FindStringSubmatch(base); len(match) == 2 {
+		if generation, err := strconv.Atoi(match[1]); err == nil && generation >= 5 {
+			return true
+		}
+	}
+	return probeModernOModelPattern.MatchString(base)
+}
+
+func usesCompletionTokensByModelName(model string) bool {
+	trimmed := strings.TrimSpace(model)
+	if trimmed == "" {
+		return false
+	}
+	if strings.HasPrefix(strings.ToLower(trimmed), "ft:") {
+		parts := strings.Split(trimmed, ":")
+		if len(parts) < 2 {
+			return false
+		}
+		base := strings.TrimSpace(parts[1])
+		if slash := strings.LastIndexByte(base, '/'); slash >= 0 {
+			base = base[slash+1:]
+		}
+		return isModernOpenAIModelSegment(base)
+	}
+	tail := trimmed
+	if slash := strings.LastIndexByte(tail, '/'); slash >= 0 {
+		tail = strings.TrimSpace(tail[slash+1:])
+	}
+	if tail == "" {
+		return false
+	}
+	rawParts := strings.Split(tail, ":")
+	colonParts := make([]string, 0, len(rawParts))
+	for _, part := range rawParts {
+		if p := strings.TrimSpace(part); p != "" {
+			colonParts = append(colonParts, p)
+		}
+	}
+	if len(colonParts) == 0 {
+		return false
+	}
+	if strings.EqualFold(colonParts[0], "ft") {
+		return len(colonParts) > 1 && isModernOpenAIModelSegment(colonParts[1])
+	}
+	if isModernOpenAIModelSegment(colonParts[0]) {
+		return true
+	}
+	if probeLegacyOpenAIPattern.MatchString(colonParts[0]) {
+		return false
+	}
+	return len(colonParts) > 1 && isModernOpenAIModelSegment(colonParts[1])
+}
+
+func probeRejectsTokenParameter(statusCode int, rawBody []byte, tokenParam string) bool {
+	if tokenParam != "max_tokens" && tokenParam != "max_completion_tokens" {
+		return false
+	}
+	if statusCode != http.StatusBadRequest && statusCode != http.StatusUnprocessableEntity {
+		return false
+	}
+	if len(rawBody) == 0 {
+		return false
+	}
+	var param, code, message string
+	var body map[string]any
+	if err := json.Unmarshal(rawBody, &body); err == nil && body != nil {
+		if errObj, ok := body["error"].(map[string]any); ok {
+			param, _ = errObj["param"].(string)
+			code = probeScalarString(errObj["code"])
+			message, _ = errObj["message"].(string)
+		} else if errText, ok := body["error"].(string); ok {
+			message = errText
+		}
+		if param == "" {
+			param, _ = body["param"].(string)
+		}
+		if code == "" {
+			code = probeScalarString(body["code"])
+		}
+		if strings.TrimSpace(message) == "" {
+			message, _ = body["message"].(string)
+		}
+	}
+	if strings.TrimSpace(message) == "" {
+		message = string(rawBody)
+	}
+	normalizedCode := strings.ToLower(strings.TrimSpace(code))
+	if normalizedCode == "unsupported_value" || normalizedCode == "invalid_value" {
+		return false
+	}
+	trimmedParam := strings.TrimSpace(param)
+	if trimmedParam != "" && trimmedParam != tokenParam {
+		return false
+	}
+	lowerMsg := strings.ToLower(message)
+	if trimmedParam != tokenParam && !containsTokenWord(lowerMsg, tokenParam) {
+		return false
+	}
+	if normalizedCode == "unsupported_parameter" {
+		return true
+	}
+	if probeUnsupportedValueRe.MatchString(lowerMsg) {
+		return false
+	}
+	return probeUnsupportedParamRe.MatchString(lowerMsg)
+}
+
+func containsTokenWord(text, word string) bool {
+	offset := 0
+	for {
+		idx := strings.Index(text[offset:], word)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(word)
+		leftOK := start == 0 || !isWordChar(text[start-1])
+		rightOK := end == len(text) || !isWordChar(text[end])
+		if leftOK && rightOK {
+			return true
+		}
+		offset = start + len(word)
+	}
+}
+
+func isWordChar(ch byte) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
+}
+
+// validateProbeSuccessResponse verifies that a 2xx upstream response actually
+// represents a successful model inference rather than a 200-wrapped error
+// payload, an SSE error frame, an HTML portal page, or an empty catch-all body.
+// It returns an empty string on a verified inference result, or a redacted
+// diagnostic string on failure.
+func validateProbeSuccessResponse(family string, resp *http.Response, secrets []string) string {
+	mediaType := ""
+	if rawCT := strings.TrimSpace(resp.Header.Get("Content-Type")); rawCT != "" {
+		if parsedCT, _, err := mime.ParseMediaType(rawCT); err == nil {
+			mediaType = strings.ToLower(parsedCT)
+		} else {
+			mediaType = strings.ToLower(strings.TrimSpace(strings.Split(rawCT, ";")[0]))
+		}
+	}
+	if mediaType == "text/html" || mediaType == "application/xhtml+xml" {
+		return "response is an HTML page instead of a model response"
+	}
+
+	reader := bufio.NewReader(io.LimitReader(resp.Body, probeMaxSuccessBody+1))
+	if mediaType == "text/event-stream" {
+		return validateProbeSSEResponse(family, reader, 0, secrets)
+	}
+
+	// Skip leading ASCII whitespace/blank lines before inspecting the opening
+	// bytes, so text/plain streams starting with blank lines before "data:"
+	// route to the SSE parser without exceeding probeMaxSuccessBody.
+	skippedBytes, skipErr := skipProbeLeadingWhitespace(reader, probeMaxSuccessBody)
+	if skipErr != nil {
+		if errors.Is(skipErr, io.EOF) {
+			return "empty response body"
+		}
+		if errors.Is(skipErr, errProbeBodyLimit) {
+			return "response body exceeded probe validation limit"
+		}
+		return "response body could not be read"
+	}
+
+	head, _ := reader.Peek(6)
+	if looksLikeHTML(head) {
+		return "response is an HTML page instead of a model response"
+	}
+	if looksLikeSSE(head) {
+		return validateProbeSSEResponse(family, reader, skippedBytes, secrets)
+	}
+
+	raw, readErr := io.ReadAll(reader)
+	if readErr != nil {
+		return "response body could not be read"
+	}
+	if skippedBytes+len(raw) > probeMaxSuccessBody {
+		return "response body exceeded probe validation limit"
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return "empty response body"
+	}
+	if looksLikeHTML(trimmed) {
+		return "response is an HTML page instead of a model response"
+	}
+	if !json.Valid(trimmed) {
+		return "non-JSON response instead of a model response"
+	}
+	return validateProbeJSONPayload(family, trimmed, secrets)
+}
+
+var errProbeBodyLimit = errors.New("probe body limit exceeded")
+
+func skipProbeLeadingWhitespace(reader *bufio.Reader, maxBytes int) (int, error) {
+	skipped := 0
+	for {
+		b, err := reader.ReadByte()
+		if err != nil {
+			return skipped, err
+		}
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			skipped++
+			if skipped > maxBytes {
+				return skipped, errProbeBodyLimit
+			}
+		default:
+			if unreadErr := reader.UnreadByte(); unreadErr != nil {
+				return skipped, unreadErr
+			}
+			return skipped, nil
+		}
+	}
+}
+
+func looksLikeHTML(trimmed []byte) bool {
+	if len(trimmed) == 0 || trimmed[0] != '<' {
+		return false
+	}
+	sampleLen := len(trimmed)
+	if sampleLen > 64 {
+		sampleLen = 64
+	}
+	prefix := asciiLower(string(trimmed[:sampleLen]))
+	return strings.HasPrefix(prefix, "<!doctype") ||
+		strings.HasPrefix(prefix, "<html") ||
+		strings.HasPrefix(prefix, "<head") ||
+		strings.HasPrefix(prefix, "<body") ||
+		strings.HasPrefix(prefix, "<title")
+}
+
+func looksLikeSSE(trimmed []byte) bool {
+	return bytes.HasPrefix(trimmed, []byte("data:")) ||
+		bytes.HasPrefix(trimmed, []byte("event:")) ||
+		bytes.HasPrefix(trimmed, []byte(":"))
+}
+
+func validateProbeJSONPayload(family string, raw []byte, secrets []string) string {
+	var decoded any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return "malformed JSON instead of a model response"
+	}
+	switch typed := decoded.(type) {
+	case map[string]any:
+		return validateProbeJSONObject(family, typed, secrets)
+	case []any:
+		// Gemini / Vertex relays occasionally wrap generateContent chunks in a JSON array.
+		if family == string(management.ConfigFamilyGemini) || family == string(management.ConfigFamilyVertex) {
+			return validateProbeGeminiArray(typed, secrets)
+		}
+		return "unexpected JSON array instead of a model response"
+	default:
+		return "unexpected JSON value instead of a model response"
+	}
+}
+
+func validateProbeGeminiArray(items []any, secrets []string) string {
+	if len(items) == 0 {
+		return "empty response list"
+	}
+	sawCandidate := false
+	for _, item := range items {
+		obj, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if errMsg := extractProbeObjectError(obj, secrets); errMsg != "" {
+			return errMsg
+		}
+		if hasNonEmptyObjectList(obj["candidates"]) {
+			sawCandidate = true
+		} else if blockReason := extractGeminiBlockReason(obj, secrets); blockReason != "" {
+			return blockReason
+		}
+	}
+	if sawCandidate {
+		return ""
+	}
+	return "missing Gemini candidate output"
+}
+
+func validateProbeJSONObject(family string, obj map[string]any, secrets []string) string {
+	if errMsg := extractProbeObjectError(obj, secrets); errMsg != "" {
+		return errMsg
+	}
+	switch family {
+	case openAICompatibilityFamily:
+		return validateOpenAIChatObject(obj, secrets)
+	case string(management.ConfigFamilyCodex), string(management.ConfigFamilyMeta), string(management.ConfigFamilyXAI):
+		return validateOpenAIResponsesObject(obj, secrets)
+	case string(management.ConfigFamilyClaude):
+		return validateClaudeMessageObject(obj, secrets)
+	case string(management.ConfigFamilyGemini), string(management.ConfigFamilyVertex):
+		return validateGeminiGenerateObject(obj, secrets)
+	case string(management.ConfigFamilyInteractions):
+		return validateInteractionsObject(obj, secrets)
+	default:
+		return "unsupported provider family for response validation"
+	}
+}
+
+func validateOpenAIChatObject(obj map[string]any, secrets []string) string {
+	choices, ok := obj["choices"].([]any)
+	if !ok || len(choices) == 0 {
+		if envErr := extractRelayStatusEnvelopeError(obj, secrets); envErr != "" {
+			return envErr
+		}
+		return "missing chat completion choices"
+	}
+	for _, entry := range choices {
+		choice, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		if errMsg := extractNestedErrorValue(choice["error"], secrets); errMsg != "" {
+			return errMsg
+		}
+		if finishReason, _ := choice["finish_reason"].(string); strings.EqualFold(strings.TrimSpace(finishReason), "error") {
+			return "completion finished with an error"
+		}
+		if _, hasMessage := choice["message"].(map[string]any); hasMessage {
+			return ""
+		}
+		if _, hasDelta := choice["delta"].(map[string]any); hasDelta {
+			return ""
+		}
+		if _, hasText := choice["text"].(string); hasText {
+			return ""
+		}
+		if finishReason, _ := choice["finish_reason"].(string); strings.TrimSpace(finishReason) != "" {
+			return ""
+		}
+	}
+	return "missing a valid chat completion choice"
+}
+
+func validateOpenAIResponsesObject(obj map[string]any, secrets []string) string {
+	target := obj
+	if nested, ok := obj["response"].(map[string]any); ok {
+		if errMsg := extractProbeObjectError(nested, secrets); errMsg != "" {
+			return errMsg
+		}
+		target = nested
+	}
+	status := strings.ToLower(strings.TrimSpace(probeScalarString(target["status"])))
+	if status == "failed" || status == "cancelled" || status == "error" {
+		if errMsg := extractIncompleteOrFailureReason(target, secrets); errMsg != "" {
+			return errMsg
+		}
+		return fmt.Sprintf("response status was %q", status)
+	}
+	if hasNonEmptyList(target["output"]) {
+		return ""
+	}
+	if text, ok := target["output_text"].(string); ok && strings.TrimSpace(text) != "" {
+		return ""
+	}
+	if (status == "completed" || status == "incomplete") && (strings.TrimSpace(probeScalarString(target["id"])) != "" || strings.EqualFold(probeScalarString(target["object"]), "response")) {
+		return ""
+	}
+	if envErr := extractRelayStatusEnvelopeError(obj, secrets); envErr != "" {
+		return envErr
+	}
+	return "missing Responses API output"
+}
+
+func validateClaudeMessageObject(obj map[string]any, secrets []string) string {
+	msgType := strings.ToLower(strings.TrimSpace(probeScalarString(obj["type"])))
+	if msgType == "error" {
+		if errMsg := extractProbeObjectError(obj, secrets); errMsg != "" {
+			return errMsg
+		}
+		return "Anthropic error payload"
+	}
+	hasContent := hasNonEmptyList(obj["content"])
+	hasStopReason := strings.TrimSpace(probeScalarString(obj["stop_reason"])) != ""
+	if msgType == "message" && (hasContent || hasStopReason) {
+		return ""
+	}
+	if hasContent && strings.TrimSpace(probeScalarString(obj["id"])) != "" {
+		return ""
+	}
+	if envErr := extractRelayStatusEnvelopeError(obj, secrets); envErr != "" {
+		return envErr
+	}
+	return "missing Anthropic message content"
+}
+
+func validateGeminiGenerateObject(obj map[string]any, secrets []string) string {
+	if hasNonEmptyObjectList(obj["candidates"]) {
+		return ""
+	}
+	if blockReason := extractGeminiBlockReason(obj, secrets); blockReason != "" {
+		return blockReason
+	}
+	if envErr := extractRelayStatusEnvelopeError(obj, secrets); envErr != "" {
+		return envErr
+	}
+	return "missing Gemini candidate output"
+}
+
+func validateInteractionsObject(obj map[string]any, secrets []string) string {
+	status := strings.ToLower(strings.TrimSpace(probeScalarString(obj["status"])))
+	if status == "failed" || status == "cancelled" || status == "error" {
+		if errMsg := extractIncompleteOrFailureReason(obj, secrets); errMsg != "" {
+			return errMsg
+		}
+		return fmt.Sprintf("interaction status was %q", status)
+	}
+	if hasNonEmptyList(obj["outputs"]) {
+		return ""
+	}
+	if (status == "completed" || status == "incomplete") && strings.TrimSpace(probeScalarString(obj["id"])) != "" {
+		return ""
+	}
+	if envErr := extractRelayStatusEnvelopeError(obj, secrets); envErr != "" {
+		return envErr
+	}
+	return "missing Interactions API output"
+}
+
+// sseJSONBalance tracks whether accumulated SSE data lines have reached a
+// balanced top-level JSON object/array boundary in O(n) total time, avoiding
+// quadratic join+parse checks on long multiline events while still flushing
+// streams that omit blank-line event separators.
+type sseJSONBalance struct {
+	started  bool
+	invalid  bool
+	inString bool
+	escaped  bool
+	depth    int
+}
+
+func (b *sseJSONBalance) reset() {
+	*b = sseJSONBalance{}
+}
+
+func (b *sseJSONBalance) feed(line string) {
+	if b.invalid {
+		return
+	}
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if !b.started {
+			switch ch {
+			case ' ', '\t', '\r', '\n':
+				continue
+			case '{', '[':
+				b.started = true
+				b.depth = 1
+			default:
+				b.invalid = true
+				return
+			}
+			continue
+		}
+		if b.inString {
+			if b.escaped {
+				b.escaped = false
+			} else if ch == '\\' {
+				b.escaped = true
+			} else if ch == '"' {
+				b.inString = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			b.inString = true
+		case '{', '[':
+			b.depth++
+		case '}', ']':
+			b.depth--
+			if b.depth < 0 {
+				b.invalid = true
+				return
+			}
+		}
+	}
+}
+
+func (b *sseJSONBalance) isComplete() bool {
+	return b.started && !b.invalid && !b.inString && b.depth == 0
+}
+
+func validateProbeSSEResponse(family string, reader *bufio.Reader, initialBytes int, secrets []string) string {
+	var (
+		eventName   string
+		dataLines   []string
+		jsonBalance sseJSONBalance
+		sawOutput   bool
+		sawTerminal bool
+		readBytes   = initialBytes
+	)
+	flushEvent := func() (stop bool, errMsg string) {
+		if len(dataLines) == 0 && eventName == "" {
+			return false, ""
+		}
+		currentEvent := strings.ToLower(strings.TrimSpace(eventName))
+		payload := strings.TrimSpace(strings.Join(dataLines, "\n"))
+		eventName = ""
+		dataLines = dataLines[:0]
+		jsonBalance.reset()
+
+		if payload == "" {
+			if currentEvent == "error" {
+				return true, "upstream returned an SSE error event"
+			}
+			return false, ""
+		}
+		if payload == "[DONE]" {
+			sawTerminal = true
+			return true, ""
+		}
+		if !json.Valid([]byte(payload)) {
+			if currentEvent == "error" {
+				return true, sanitizeProbeDiagnostic(payload, secrets)
+			}
+			return false, ""
+		}
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(payload), &obj); err != nil || obj == nil {
+			if currentEvent == "error" {
+				return true, sanitizeProbeDiagnostic(payload, secrets)
+			}
+			return false, ""
+		}
+		if currentEvent == "error" || strings.HasSuffix(currentEvent, ".failed") {
+			if msg := extractProbeObjectError(obj, secrets); msg != "" {
+				return true, msg
+			}
+			if msg := extractRelayStatusEnvelopeError(obj, secrets); msg != "" {
+				return true, msg
+			}
+			if safe, redErr := security.RedactJSON([]byte(payload), secrets...); redErr == nil {
+				return true, sanitizeProbeDiagnostic(string(safe), secrets)
+			}
+			return true, sanitizeProbeDiagnostic(payload, secrets)
+		}
+		if msg := extractProbeObjectError(obj, secrets); msg != "" {
+			return true, msg
+		}
+
+		eventOutput, eventTerminal, eventErr := inspectProbeSSEObject(family, currentEvent, obj, secrets)
+		if eventErr != "" {
+			return true, eventErr
+		}
+		if eventOutput {
+			sawOutput = true
+		}
+		if eventTerminal {
+			sawTerminal = true
+			return true, ""
+		}
+		return false, ""
+	}
+
+	for {
+		line, err := reader.ReadBytes('\n')
+		readBytes += len(line)
+		if readBytes > probeMaxSuccessBody {
+			if sawOutput && sawTerminal {
+				return ""
+			}
+			return "streaming response exceeded probe validation limit without completing"
+		}
+		if len(line) > 0 {
+			text := strings.TrimRight(string(line), "\r\n")
+			switch {
+			case text == "":
+				if stop, errMsg := flushEvent(); stop {
+					if errMsg != "" {
+						return errMsg
+					}
+					if sawOutput {
+						return ""
+					}
+					return "upstream closed the stream without producing model output"
+				}
+			case strings.HasPrefix(text, ":"):
+				// SSE comment / keepalive frame (e.g. ": OPENROUTER PROCESSING").
+			case strings.HasPrefix(text, "event:"):
+				if len(dataLines) > 0 {
+					if stop, errMsg := flushEvent(); stop {
+						if errMsg != "" {
+							return errMsg
+						}
+						if sawOutput {
+							return ""
+						}
+						return "upstream closed the stream without producing model output"
+					}
+				}
+				eventName = strings.TrimSpace(strings.TrimPrefix(text, "event:"))
+			case strings.HasPrefix(text, "data:"):
+				if len(dataLines) > 0 && ((len(dataLines) == 1 && dataLines[0] == "[DONE]") || jsonBalance.isComplete()) {
+					if stop, errMsg := flushEvent(); stop {
+						if errMsg != "" {
+							return errMsg
+						}
+						if sawOutput {
+							return ""
+						}
+						return "upstream closed the stream without producing model output"
+					}
+				}
+				dataValue := strings.TrimSpace(strings.TrimPrefix(text, "data:"))
+				dataLines = append(dataLines, dataValue)
+				jsonBalance.feed(dataValue)
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				if _, errMsg := flushEvent(); errMsg != "" {
+					return errMsg
+				}
+				if sawOutput {
+					return ""
+				}
+				return "upstream closed the stream without producing model output"
+			}
+			return "streaming response could not be read"
+		}
+	}
+}
+
+func inspectProbeSSEObject(family, eventName string, obj map[string]any, secrets []string) (sawOutput bool, sawTerminal bool, errMsg string) {
+	chunkType := strings.ToLower(strings.TrimSpace(probeScalarString(obj["type"])))
+	switch family {
+	case openAICompatibilityFamily:
+		choices, ok := obj["choices"].([]any)
+		if !ok || len(choices) == 0 {
+			if envErr := extractRelayStatusEnvelopeError(obj, secrets); envErr != "" {
+				return false, false, envErr
+			}
+			return false, false, ""
+		}
+		for _, entry := range choices {
+			choice, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			if nestedErr := extractNestedErrorValue(choice["error"], secrets); nestedErr != "" {
+				return false, false, nestedErr
+			}
+			if finishReason, _ := choice["finish_reason"].(string); strings.TrimSpace(finishReason) != "" {
+				if strings.EqualFold(strings.TrimSpace(finishReason), "error") {
+					return false, false, "upstream finished the stream with an error"
+				}
+				sawOutput = true
+				sawTerminal = true
+			}
+			if delta, ok := choice["delta"].(map[string]any); ok && hasOpenAISSEDeltaContent(delta) {
+				sawOutput = true
+			}
+			if msg, ok := choice["message"].(map[string]any); ok && len(msg) > 0 {
+				sawOutput = true
+			}
+			if text, ok := choice["text"].(string); ok && text != "" {
+				sawOutput = true
+			}
+		}
+		return sawOutput, sawTerminal, ""
+
+	case string(management.ConfigFamilyCodex), string(management.ConfigFamilyMeta), string(management.ConfigFamilyXAI):
+		if chunkType == "response.failed" || chunkType == "response.cancelled" || eventName == "response.failed" || eventName == "response.cancelled" {
+			if nested, ok := obj["response"].(map[string]any); ok {
+				if msg := extractProbeObjectError(nested, secrets); msg != "" {
+					return false, false, msg
+				}
+				if msg := extractIncompleteOrFailureReason(nested, secrets); msg != "" {
+					return false, false, msg
+				}
+			}
+			return false, false, "upstream response failed"
+		}
+		if chunkType == "response.completed" || chunkType == "response.incomplete" || eventName == "response.completed" || eventName == "response.incomplete" {
+			if nested, ok := obj["response"].(map[string]any); ok {
+				if errText := validateOpenAIResponsesObject(nested, secrets); errText != "" {
+					return false, false, errText
+				}
+				return true, true, ""
+			}
+			return true, true, ""
+		}
+		switch chunkType {
+		case "response.output_text.delta", "response.output_text.done", "response.output_item.added", "response.output_item.done",
+			"response.content_part.added", "response.content_part.done", "response.reasoning.delta", "response.reasoning_summary_text.delta":
+			return true, false, ""
+		}
+		if hasNonEmptyList(obj["output"]) {
+			return true, false, ""
+		}
+		return false, false, ""
+
+	case string(management.ConfigFamilyClaude):
+		if chunkType == "error" {
+			if msg := extractProbeObjectError(obj, secrets); msg != "" {
+				return false, false, msg
+			}
+			return false, false, "upstream returned an Anthropic stream error"
+		}
+		switch chunkType {
+		case "content_block_start", "content_block_delta", "content_block_stop":
+			return true, false, ""
+		case "message_delta":
+			if delta, ok := obj["delta"].(map[string]any); ok && strings.TrimSpace(probeScalarString(delta["stop_reason"])) != "" {
+				return true, false, ""
+			}
+			return false, false, ""
+		case "message_stop":
+			return false, true, ""
+		}
+		return false, false, ""
+
+	case string(management.ConfigFamilyGemini), string(management.ConfigFamilyVertex):
+		if hasNonEmptyObjectList(obj["candidates"]) {
+			sawOutput = true
+			if candidates, ok := obj["candidates"].([]any); ok {
+				for _, entry := range candidates {
+					if candidate, ok := entry.(map[string]any); ok {
+						if strings.TrimSpace(probeScalarString(candidate["finishReason"])) != "" {
+							sawTerminal = true
+						}
+					}
+				}
+			}
+			return sawOutput, sawTerminal, ""
+		}
+		if blockReason := extractGeminiBlockReason(obj, secrets); blockReason != "" {
+			return false, false, blockReason
+		}
+		return false, false, ""
+
+	case string(management.ConfigFamilyInteractions):
+		status := strings.ToLower(strings.TrimSpace(probeScalarString(obj["status"])))
+		if status == "failed" || status == "cancelled" || status == "error" || chunkType == "interaction.failed" || eventName == "interaction.failed" {
+			if msg := extractIncompleteOrFailureReason(obj, secrets); msg != "" {
+				return false, false, msg
+			}
+			return false, false, "upstream interaction failed"
+		}
+		if chunkType == "interaction.complete" || eventName == "interaction.complete" || status == "completed" || status == "incomplete" {
+			return true, true, ""
+		}
+		if hasNonEmptyList(obj["outputs"]) || obj["delta"] != nil {
+			return true, false, ""
+		}
+		return false, false, ""
+	}
+	return false, false, ""
+}
+
+func hasOpenAISSEDeltaContent(delta map[string]any) bool {
+	for _, key := range []string{"content", "reasoning_content", "reasoning", "refusal"} {
+		if text, ok := delta[key].(string); ok && text != "" {
+			return true
+		}
+	}
+	if hasNonEmptyList(delta["tool_calls"]) {
+		return true
+	}
+	if fn, ok := delta["function_call"].(map[string]any); ok && len(fn) > 0 {
+		return true
+	}
+	if audio, ok := delta["audio"].(map[string]any); ok && len(audio) > 0 {
+		return true
+	}
+	return false
+}
+
+func extractProbeObjectError(obj map[string]any, secrets []string) string {
+	if obj == nil {
+		return ""
+	}
+	if errMsg := extractNestedErrorValue(obj["error"], secrets); errMsg != "" {
+		return errMsg
+	}
+	if nested, ok := obj["response"].(map[string]any); ok {
+		if errMsg := extractNestedErrorValue(nested["error"], secrets); errMsg != "" {
+			return errMsg
+		}
+	}
+	if strings.EqualFold(probeScalarString(obj["type"]), "error") {
+		if msg := extractMessageField(obj, secrets); msg != "" {
+			return msg
+		}
+		return "upstream returned an error payload"
+	}
+	if success, ok := obj["success"].(bool); ok && !success {
+		if msg := extractMessageField(obj, secrets); msg != "" {
+			return msg
+		}
+		return "upstream reported success=false"
+	}
+	if okFlag, ok := obj["ok"].(bool); ok && !okFlag {
+		if msg := extractMessageField(obj, secrets); msg != "" {
+			return msg
+		}
+		return "upstream reported ok=false"
+	}
+	if statusBool, ok := obj["status"].(bool); ok && !statusBool {
+		if msg := extractMessageField(obj, secrets); msg != "" {
+			return msg
+		}
+		return "upstream reported status=false"
+	}
+	return ""
+}
+
+func extractRelayStatusEnvelopeError(obj map[string]any, secrets []string) string {
+	if obj == nil {
+		return ""
+	}
+	statusStr := strings.ToLower(strings.TrimSpace(probeScalarString(obj["status"])))
+	if statusStr == "error" || statusStr == "failed" || statusStr == "fail" {
+		if msg := extractMessageField(obj, secrets); msg != "" {
+			return msg
+		}
+		return fmt.Sprintf("upstream reported status=%s", statusStr)
+	}
+	codeText := firstNonEmpty(probeScalarString(obj["code"]), probeScalarString(obj["errcode"]), probeScalarString(obj["error_code"]), probeScalarString(obj["ret"]))
+	msg := extractMessageField(obj, secrets)
+	if codeText != "" && !isZeroOrTwoHundredCode(codeText) {
+		if msg != "" {
+			return sanitizeProbeDiagnostic(fmt.Sprintf("%s (code %s)", msg, codeText), secrets)
+		}
+		return sanitizeProbeDiagnostic(fmt.Sprintf("upstream error code %s", codeText), secrets)
+	}
+	if msg != "" {
+		return msg
+	}
+	return ""
+}
+
+func extractNestedErrorValue(value any, secrets []string) string {
+	switch typed := value.(type) {
+	case nil:
+		return ""
+	case bool:
+		if typed {
+			return "upstream reported an error"
+		}
+		return ""
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if trimmed == "" {
+			return ""
+		}
+		return sanitizeProbeDiagnostic(trimmed, secrets)
+	case map[string]any:
+		if len(typed) == 0 {
+			return ""
+		}
+		if msg := extractMessageField(typed, secrets); msg != "" {
+			if code := probeScalarString(typed["code"]); code != "" && !strings.Contains(msg, code) {
+				return sanitizeProbeDiagnostic(fmt.Sprintf("%s (code %s)", msg, code), secrets)
+			}
+			return msg
+		}
+		if raw, err := json.Marshal(typed); err == nil {
+			if safe, redErr := security.RedactJSON(raw, secrets...); redErr == nil {
+				return sanitizeProbeDiagnostic(string(safe), secrets)
+			}
+		}
+		return "upstream returned an error object"
+	default:
+		if text := strings.TrimSpace(probeScalarString(typed)); text != "" {
+			return sanitizeProbeDiagnostic(text, secrets)
+		}
+		return ""
+	}
+}
+
+func extractIncompleteOrFailureReason(obj map[string]any, secrets []string) string {
+	if errMsg := extractNestedErrorValue(obj["error"], secrets); errMsg != "" {
+		return errMsg
+	}
+	if msg := extractMessageField(obj, secrets); msg != "" {
+		return msg
+	}
+	if details, ok := obj["incomplete_details"].(map[string]any); ok {
+		if reason := strings.TrimSpace(probeScalarString(details["reason"])); reason != "" {
+			return sanitizeProbeDiagnostic(reason, secrets)
+		}
+	}
+	return ""
+}
+
+func extractMessageField(obj map[string]any, secrets []string) string {
+	for _, key := range []string{"message", "msg", "errmsg", "error_message", "detail", "reason"} {
+		if raw, exists := obj[key]; exists {
+			if text, ok := raw.(string); ok && strings.TrimSpace(text) != "" {
+				return sanitizeProbeDiagnostic(text, secrets)
+			}
+		}
+	}
+	return ""
+}
+
+func extractGeminiBlockReason(obj map[string]any, secrets []string) string {
+	feedback, ok := obj["promptFeedback"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	reason := strings.TrimSpace(probeScalarString(feedback["blockReason"]))
+	if reason == "" {
+		return ""
+	}
+	return fmt.Sprintf("request blocked by upstream (%s)", sanitizeProbeDiagnostic(reason, secrets))
+}
+
+func isZeroOrTwoHundredCode(code string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(code))
+	return trimmed == "" || trimmed == "0" || trimmed == "200" || trimmed == "ok" || trimmed == "success"
+}
+
+func hasNonEmptyList(value any) bool {
+	items, ok := value.([]any)
+	return ok && len(items) > 0
+}
+
+func hasNonEmptyObjectList(value any) bool {
+	items, ok := value.([]any)
+	if !ok || len(items) == 0 {
+		return false
+	}
+	for _, item := range items {
+		if _, isObj := item.(map[string]any); isObj {
+			return true
+		}
+	}
+	return false
+}
+
+func probeScalarString(value any) string {
+	switch typed := value.(type) {
+	case string:
+		return strings.TrimSpace(typed)
+	case float64:
+		return strconv.FormatFloat(typed, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(typed)
+	case int64:
+		return strconv.FormatInt(typed, 10)
+	case json.Number:
+		return typed.String()
+	default:
+		return ""
+	}
+}
+
+func sanitizeProbeDiagnostic(text string, secrets []string) string {
+	trimmed := strings.TrimSpace(text)
+	redacted := security.RedactText(trimmed, secrets...)
+	runes := []rune(redacted)
+	if len(runes) > probeMaxDiagnosticTextRunes {
+		return string(runes[:probeMaxDiagnosticTextRunes]) + "…"
+	}
+	return redacted
 }
 
 func mergeProbeDefaults(entryBaseURL, entryAPIKey, entryProxyURL string, entryHeaders map[string]string, baseURL, apiKey, proxyURL string, headers map[string]string) (string, string, string, map[string]string) {

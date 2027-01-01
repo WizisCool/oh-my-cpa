@@ -45,18 +45,28 @@ func postProbe(t *testing.T, fixture providerTestFixture, body string) (int, map
 	return resp.StatusCode, decoded
 }
 
+const (
+	validOpenAIChatResponse     = `{"id":"chatcmpl-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"Hi"},"finish_reason":"stop"}]}`
+	validCodexResponsesResponse = `{"id":"resp-1","object":"response","status":"completed","error":null,"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hi"}]}]}`
+	validClaudeMessageResponse  = `{"id":"msg-1","type":"message","role":"assistant","content":[{"type":"text","text":"Hi"}],"stop_reason":"end_turn"}`
+	validGeminiResponse         = `{"candidates":[{"content":{"role":"model","parts":[{"text":"Hi"}]},"finishReason":"STOP"}]}`
+	validInteractionsResponse   = `{"id":"inter-1","status":"completed","outputs":[{"type":"text","text":"Hi"}]}`
+)
+
 func TestProbeProviderSendsEachFamilyDialect(t *testing.T) {
 	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	for _, testCase := range []struct {
 		family      string
 		path        string
+		response    string
 		checkBody   func(t *testing.T, body map[string]any)
 		checkHeader func(t *testing.T, header http.Header)
 	}{
 		{
-			family: "openai-compatibility",
-			path:   "/chat/completions",
+			family:   "openai-compatibility",
+			path:     "/chat/completions",
+			response: validOpenAIChatResponse,
 			checkBody: func(t *testing.T, body map[string]any) {
 				t.Helper()
 				if body["model"] != "probe-model" || body["stream"] != false || body["max_tokens"] != float64(5) {
@@ -75,8 +85,9 @@ func TestProbeProviderSendsEachFamilyDialect(t *testing.T) {
 			},
 		},
 		{
-			family: "codex",
-			path:   "/responses",
+			family:   "codex",
+			path:     "/responses",
+			response: validCodexResponsesResponse,
 			checkBody: func(t *testing.T, body map[string]any) {
 				t.Helper()
 				if body["model"] != "probe-model" || body["input"] != "Hi" || body["stream"] != false {
@@ -91,8 +102,9 @@ func TestProbeProviderSendsEachFamilyDialect(t *testing.T) {
 			},
 		},
 		{
-			family: "claude",
-			path:   "/v1/messages",
+			family:   "claude",
+			path:     "/v1/messages",
+			response: validClaudeMessageResponse,
 			checkBody: func(t *testing.T, body map[string]any) {
 				t.Helper()
 				if body["model"] != "probe-model" || body["max_tokens"] != float64(8) {
@@ -107,8 +119,9 @@ func TestProbeProviderSendsEachFamilyDialect(t *testing.T) {
 			},
 		},
 		{
-			family: "gemini",
-			path:   "/v1beta/models/probe-model:generateContent",
+			family:   "gemini",
+			path:     "/v1beta/models/probe-model:generateContent",
+			response: validGeminiResponse,
 			checkBody: func(t *testing.T, body map[string]any) {
 				t.Helper()
 				contents, _ := body["contents"].([]any)
@@ -124,8 +137,9 @@ func TestProbeProviderSendsEachFamilyDialect(t *testing.T) {
 			},
 		},
 		{
-			family: "vertex",
-			path:   "/v1/publishers/google/models/probe-model:generateContent",
+			family:   "vertex",
+			path:     "/v1/publishers/google/models/probe-model:generateContent",
+			response: validGeminiResponse,
 			checkBody: func(t *testing.T, body map[string]any) {
 				t.Helper()
 				contents, _ := body["contents"].([]any)
@@ -141,8 +155,9 @@ func TestProbeProviderSendsEachFamilyDialect(t *testing.T) {
 			},
 		},
 		{
-			family: "interactions",
-			path:   "/v1beta/interactions",
+			family:   "interactions",
+			path:     "/v1beta/interactions",
+			response: validInteractionsResponse,
 			checkBody: func(t *testing.T, body map[string]any) {
 				t.Helper()
 				if body["model"] != "probe-model" || body["input"] != "Hi" {
@@ -158,10 +173,13 @@ func TestProbeProviderSendsEachFamilyDialect(t *testing.T) {
 		},
 	} {
 		t.Run(testCase.family, func(t *testing.T) {
-			upstream, captured := startProbeUpstream(t, http.StatusOK, `{"ok":true}`)
+			upstream, captured := startProbeUpstream(t, http.StatusOK, testCase.response)
 			status, decoded := postProbe(t, fixture, `{"family":"`+testCase.family+`","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"probe-model"}`)
-			if status != http.StatusOK || decoded["ok"] != true || decoded["status_code"] != float64(200) {
+			if status != http.StatusOK || decoded["ok"] != true || decoded["status_code"] != float64(200) || decoded["model"] != "probe-model" {
 				t.Fatalf("probe = %d %v, want a successful probe", status, decoded)
+			}
+			if latency, ok := decoded["latency_ms"].(float64); !ok || latency <= 0 {
+				t.Fatalf("latency_ms = %v, want positive duration", decoded["latency_ms"])
 			}
 			if captured.method != http.MethodPost || captured.path != testCase.path {
 				t.Fatalf("upstream saw %s %s, want POST %s", captured.method, captured.path, testCase.path)
@@ -239,12 +257,15 @@ func TestProbeProviderRedactsEscapedJSONSecrets(t *testing.T) {
 	}
 }
 
-func TestProbeProviderReturnsBeforeReadingSuccessfulBody(t *testing.T) {
+func TestProbeProviderReturnsPromptlyOnceSSECompletes(t *testing.T) {
 	t.Parallel()
 	fixture := newProviderTestFixture(t)
 	release := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}\n\n")
+		_, _ = io.WriteString(w, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-1\",\"status\":\"completed\",\"output\":[{\"type\":\"message\"}]}}\n\n")
 		w.(http.Flusher).Flush()
 		<-release
 	}))
@@ -265,13 +286,391 @@ func TestProbeProviderReturnsBeforeReadingSuccessfulBody(t *testing.T) {
 	case ok := <-done:
 		close(release)
 		if !ok {
-			t.Fatal("probe did not return success")
+			t.Fatal("probe did not return success after terminal SSE event")
 		}
 	case <-time.After(2 * time.Second):
 		close(release)
 		<-done
-		t.Fatal("successful probe waited for the upstream body")
+		t.Fatal("SSE probe waited for EOF after receiving terminal completion event")
 	}
+}
+
+func TestProbeProviderRejectsHTTP200FalsePositives(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	for _, testCase := range []struct {
+		name        string
+		family      string
+		contentType string
+		body        string
+		wantContain string
+	}{
+		{
+			name:        "openai 200 wrapped quota error",
+			family:      "openai-compatibility",
+			contentType: "application/json",
+			body:        `{"error":{"message":"Insufficient balance / 余额不足","type":"insufficient_quota","code":"insufficient_quota"}}`,
+			wantContain: "余额不足",
+		},
+		{
+			name:        "openai 200 relay code and msg error",
+			family:      "openai-compatibility",
+			contentType: "application/json",
+			body:        `{"code":402,"msg":"账户余额不足，请充值"}`,
+			wantContain: "账户余额不足",
+		},
+		{
+			name:        "openai 200 success false envelope",
+			family:      "openai-compatibility",
+			contentType: "application/json",
+			body:        `{"success":false,"message":"key quota exhausted"}`,
+			wantContain: "key quota exhausted",
+		},
+		{
+			name:        "openai 200 empty choices",
+			family:      "openai-compatibility",
+			contentType: "application/json",
+			body:        `{"id":"chatcmpl-empty","choices":[]}`,
+			wantContain: "missing chat completion choices",
+		},
+		{
+			name:        "openai 200 per-choice error",
+			family:      "openai-compatibility",
+			contentType: "application/json",
+			body:        `{"choices":[{"index":0,"error":{"message":"Upstream billing disabled","code":402}}]}`,
+			wantContain: "Upstream billing disabled",
+		},
+		{
+			name:        "openai 200 generic ok json",
+			family:      "openai-compatibility",
+			contentType: "application/json",
+			body:        `{"ok":true}`,
+			wantContain: "missing chat completion choices",
+		},
+		{
+			name:        "openai 200 html portal page",
+			family:      "openai-compatibility",
+			contentType: "text/html; charset=utf-8",
+			body:        `<!DOCTYPE html><html><body>Login</body></html>`,
+			wantContain: "HTML page",
+		},
+		{
+			name:        "openai 200 html body with wrong content type",
+			family:      "openai-compatibility",
+			contentType: "application/json",
+			body:        `<!DOCTYPE html><html><body>Gateway</body></html>`,
+			wantContain: "HTML page",
+		},
+		{
+			name:        "openai 200 empty body",
+			family:      "openai-compatibility",
+			contentType: "application/json",
+			body:        ``,
+			wantContain: "empty response body",
+		},
+		{
+			name:        "openai 200 plain text body",
+			family:      "openai-compatibility",
+			contentType: "text/plain",
+			body:        `OK`,
+			wantContain: "non-JSON response",
+		},
+		{
+			name:        "claude 200 anthropic error envelope",
+			family:      "claude",
+			contentType: "application/json",
+			body:        `{"type":"error","error":{"type":"billing_error","message":"Your credit balance is too low"}}`,
+			wantContain: "Your credit balance is too low",
+		},
+		{
+			name:        "codex 200 failed response status",
+			family:      "codex",
+			contentType: "application/json",
+			body:        `{"id":"resp-fail","object":"response","status":"failed","error":{"code":"insufficient_quota","message":"Quota exceeded"}}`,
+			wantContain: "Quota exceeded",
+		},
+		{
+			name:        "gemini 200 blocked without candidates",
+			family:      "gemini",
+			contentType: "application/json",
+			body:        `{"promptFeedback":{"blockReason":"SAFETY"}}`,
+			wantContain: "SAFETY",
+		},
+		{
+			name:        "interactions 200 failed status",
+			family:      "interactions",
+			contentType: "application/json",
+			body:        `{"id":"inter-fail","status":"failed","error":{"message":"billing account disabled"}}`,
+			wantContain: "billing account disabled",
+		},
+		{
+			name:        "openai 200 SSE keepalive followed by billing error",
+			family:      "openai-compatibility",
+			contentType: "text/event-stream",
+			body:        ": OPENROUTER PROCESSING\n\ndata: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\ndata: {\"error\":{\"message\":\"Insufficient credits\",\"code\":402}}\n\n",
+			wantContain: "Insufficient credits",
+		},
+		{
+			name:        "openai 200 SSE empty role delta then DONE",
+			family:      "openai-compatibility",
+			contentType: "text/event-stream",
+			body:        "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\ndata: [DONE]\n\n",
+			wantContain: "without producing model output",
+		},
+		{
+			name:        "codex 200 SSE response.created followed by response.failed",
+			family:      "codex",
+			contentType: "text/event-stream",
+			body:        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp-1\",\"status\":\"in_progress\"}}\n\nevent: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp-1\",\"status\":\"failed\",\"error\":{\"message\":\"insufficient balance\"}}}\n\n",
+			wantContain: "insufficient balance",
+		},
+		{
+			name:        "claude 200 SSE message_start followed by error event",
+			family:      "claude",
+			contentType: "text/event-stream",
+			body:        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg-1\",\"type\":\"message\"}}\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"credit balance exhausted\"}}\n\n",
+			wantContain: "credit balance exhausted",
+		},
+		{
+			name:        "SSE error without event-stream content type",
+			family:      "openai-compatibility",
+			contentType: "text/plain",
+			body:        "data: {\"error\":{\"message\":\"key has no balance\"}}\n\n",
+			wantContain: "key has no balance",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if testCase.contentType != "" {
+					w.Header().Set("Content-Type", testCase.contentType)
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, testCase.body)
+			}))
+			defer upstream.Close()
+
+			status, decoded := postProbe(t, fixture, `{"family":"`+testCase.family+`","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"probe-model"}`)
+			if status != http.StatusOK || decoded["ok"] != false || decoded["status_code"] != float64(200) {
+				t.Fatalf("probe = %d %v, want ok=false with status_code=200", status, decoded)
+			}
+			errText, _ := decoded["error"].(string)
+			if !strings.Contains(errText, testCase.wantContain) {
+				t.Fatalf("error = %q, want substring %q", errText, testCase.wantContain)
+			}
+		})
+	}
+}
+
+func TestProbeProviderAcceptsValidReasoningAndSSEResponses(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+	for _, testCase := range []struct {
+		name        string
+		family      string
+		contentType string
+		body        string
+	}{
+		{
+			name:        "openai reasoning model empty content with length finish",
+			family:      "openai-compatibility",
+			contentType: "application/json",
+			body:        `{"id":"chatcmpl-r1","choices":[{"index":0,"message":{"role":"assistant","content":"","reasoning_content":"ok"},"finish_reason":"length"}]}`,
+		},
+		{
+			name:        "openai SSE with delta and DONE",
+			family:      "openai-compatibility",
+			contentType: "text/event-stream",
+			body:        ": OPENROUTER PROCESSING\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+		},
+		{
+			name:        "openai SSE without blank lines",
+			family:      "openai-compatibility",
+			contentType: "text/event-stream",
+			body:        "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\ndata: [DONE]\n",
+		},
+		{
+			name:        "openai text/plain SSE with leading blank lines",
+			family:      "openai-compatibility",
+			contentType: "text/plain",
+			body:        "\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+		},
+		{
+			name:        "openai multiline JSON SSE event",
+			family:      "openai-compatibility",
+			contentType: "text/event-stream",
+			body:        "data: {\ndata: \"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]\ndata: }\n\ndata: [DONE]\n\n",
+		},
+		{
+			name:        "claude SSE message stream",
+			family:      "claude",
+			contentType: "text/event-stream",
+			body:        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg-1\",\"type\":\"message\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+		},
+		{
+			name:        "codex incomplete response without error",
+			family:      "codex",
+			contentType: "application/json",
+			body:        `{"id":"resp-inc","object":"response","status":"incomplete","error":null,"incomplete_details":{"reason":"max_output_tokens"},"output":[]}`,
+		},
+		{
+			name:        "gemini array wrapper response",
+			family:      "gemini",
+			contentType: "application/json",
+			body:        `[{"candidates":[{"content":{"parts":[{"text":"Hi"}]}}]}]`,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", testCase.contentType)
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, testCase.body)
+			}))
+			defer upstream.Close()
+			status, decoded := postProbe(t, fixture, `{"family":"`+testCase.family+`","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"probe-model"}`)
+			if status != http.StatusOK || decoded["ok"] != true {
+				t.Fatalf("probe = %d %v, want ok=true", status, decoded)
+			}
+		})
+	}
+}
+
+func TestProbeProviderRedactsSecretsInHTTP200Errors(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+
+	t.Run("openai json error with escaped key", func(t *testing.T) {
+		upstream, _ := startProbeUpstream(t, http.StatusOK, `{"error":{"message":"Quota exceeded for sk\u002dprobe\u002dsecret\u002d9"}}`)
+		status, decoded := postProbe(t, fixture, `{"family":"openai-compatibility","base_url":"`+upstream.URL+`","api_key":"sk-probe-secret-9","model":"m"}`)
+		if status != http.StatusOK || decoded["ok"] != false || decoded["status_code"] != float64(200) {
+			t.Fatalf("probe = %d %v, want ok=false", status, decoded)
+		}
+		reason, _ := decoded["error"].(string)
+		if strings.Contains(reason, "sk-probe-secret-9") || strings.Contains(reason, `\u002d`) || !strings.Contains(reason, "[redacted]") {
+			t.Fatalf("HTTP 200 error leaked or missed secret redaction: %q", reason)
+		}
+	})
+
+	t.Run("gemini blockReason echoing stored key", func(t *testing.T) {
+		upstream, _ := startProbeUpstream(t, http.StatusOK, `{"promptFeedback":{"blockReason":"BLOCKED sk-gemini-secret-7"}}`)
+		status, decoded := postProbe(t, fixture, `{"family":"gemini","base_url":"`+upstream.URL+`","api_key":"sk-gemini-secret-7","model":"gemini-2.5-flash"}`)
+		if status != http.StatusOK || decoded["ok"] != false || decoded["status_code"] != float64(200) {
+			t.Fatalf("probe = %d %v, want ok=false", status, decoded)
+		}
+		reason, _ := decoded["error"].(string)
+		if strings.Contains(reason, "sk-gemini-secret-7") || !strings.Contains(reason, "[redacted]") {
+			t.Fatalf("Gemini blockReason leaked secret: %q", reason)
+		}
+	})
+
+	t.Run("many unfinished multiline SSE data lines reject in linear time", func(t *testing.T) {
+		var sb strings.Builder
+		sb.WriteString("data: [\n")
+		for i := 0; i < 15000; i++ {
+			sb.WriteString("data: 0,\n")
+		}
+		sb.WriteString("\n")
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, sb.String())
+		}))
+		defer upstream.Close()
+		started := time.Now()
+		status, decoded := postProbe(t, fixture, `{"family":"openai-compatibility","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"m"}`)
+		if status != http.StatusOK || decoded["ok"] != false {
+			t.Fatalf("probe = %d %v, want ok=false", status, decoded)
+		}
+		if elapsed := time.Since(started); elapsed > 2*time.Second {
+			t.Fatalf("multiline SSE validation took %v, expected linear-time rejection", elapsed)
+		}
+	})
+}
+
+func TestProbeProviderOpenAIMaxCompletionTokensAndRetry(t *testing.T) {
+	t.Parallel()
+	fixture := newProviderTestFixture(t)
+
+	t.Run("explicit use_max_completion_tokens sends max_completion_tokens", func(t *testing.T) {
+		upstream, captured := startProbeUpstream(t, http.StatusOK, validOpenAIChatResponse)
+		status, decoded := postProbe(t, fixture, `{"family":"openai-compatibility","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"custom-model","use_max_completion_tokens":true}`)
+		if status != http.StatusOK || decoded["ok"] != true {
+			t.Fatalf("probe = %d %v, want ok=true", status, decoded)
+		}
+		if _, hasOld := captured.body["max_tokens"]; hasOld {
+			t.Fatalf("unexpected max_tokens in body: %v", captured.body)
+		}
+		if captured.body["max_completion_tokens"] != float64(probeMaxCompletionTokensBudget) {
+			t.Fatalf("max_completion_tokens = %v, want %d", captured.body["max_completion_tokens"], probeMaxCompletionTokensBudget)
+		}
+	})
+
+	t.Run("modern gpt-5 model defaults to max_completion_tokens", func(t *testing.T) {
+		upstream, captured := startProbeUpstream(t, http.StatusOK, validOpenAIChatResponse)
+		status, decoded := postProbe(t, fixture, `{"family":"openai-compatibility","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"openai/gpt-5-mini"}`)
+		if status != http.StatusOK || decoded["ok"] != true {
+			t.Fatalf("probe = %d %v, want ok=true", status, decoded)
+		}
+		if _, hasOld := captured.body["max_tokens"]; hasOld {
+			t.Fatalf("unexpected max_tokens for gpt-5: %v", captured.body)
+		}
+		if captured.body["max_completion_tokens"] != float64(probeMaxCompletionTokensBudget) {
+			t.Fatalf("max_completion_tokens = %v", captured.body["max_completion_tokens"])
+		}
+	})
+
+	t.Run("retries once when upstream rejects max_tokens as unsupported parameter", func(t *testing.T) {
+		attempts := 0
+		var bodies []map[string]any
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			attempts++
+			var body map[string]any
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &body)
+			bodies = append(bodies, body)
+			w.Header().Set("Content-Type", "application/json")
+			if _, hasMaxTokens := body["max_tokens"]; hasMaxTokens {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":{"message":"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.","param":"max_tokens","code":"unsupported_parameter"}}`)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, validOpenAIChatResponse)
+		}))
+		defer upstream.Close()
+
+		status, decoded := postProbe(t, fixture, `{"family":"openai-compatibility","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"alias-reasoning"}`)
+		if status != http.StatusOK || decoded["ok"] != true {
+			t.Fatalf("probe = %d %v, want ok=true after single retry", status, decoded)
+		}
+		if attempts != 2 {
+			t.Fatalf("attempts = %d, want 2", attempts)
+		}
+		if _, ok := bodies[0]["max_tokens"]; !ok {
+			t.Fatalf("first attempt = %v, want max_tokens", bodies[0])
+		}
+		if _, ok := bodies[1]["max_completion_tokens"]; !ok {
+			t.Fatalf("second attempt = %v, want max_completion_tokens", bodies[1])
+		}
+	})
+
+	t.Run("never retries on billing or quota 400 errors", func(t *testing.T) {
+		attempts := 0
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			attempts++
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"Insufficient quota for max_tokens request","code":"insufficient_quota"}}`)
+		}))
+		defer upstream.Close()
+
+		status, decoded := postProbe(t, fixture, `{"family":"openai-compatibility","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"gpt-4o-mini"}`)
+		if status != http.StatusOK || decoded["ok"] != false {
+			t.Fatalf("probe = %d %v, want failure", status, decoded)
+		}
+		if attempts != 1 {
+			t.Fatalf("attempts = %d, want 1 (must not retry quota errors)", attempts)
+		}
+	})
 }
 
 func TestProbeProviderDoesNotExposePartialOversizedErrors(t *testing.T) {
@@ -294,7 +693,7 @@ func TestProbeProviderKeepsStoredKeysAtTheirEndpoint(t *testing.T) {
 		"api-key": "sk-stored-codex-1", "base-url": "https://codex.test/v1",
 	}}
 	fixture.state.mu.Unlock()
-	upstream, captured := startProbeUpstream(t, http.StatusOK, `{"ok":true}`)
+	upstream, captured := startProbeUpstream(t, http.StatusOK, validCodexResponsesResponse)
 
 	// A different typed URL with no retyped key is refused before anything is
 	// sent: the stored key never leaves for a caller-chosen host.
@@ -308,7 +707,7 @@ func TestProbeProviderKeepsStoredKeysAtTheirEndpoint(t *testing.T) {
 
 	// The configured endpoint probes with the stored key: point the stored
 	// entry at a local upstream and assert the wire carries the stored key.
-	local, localCaptured := startProbeUpstream(t, http.StatusOK, `{"ok":true}`)
+	local, localCaptured := startProbeUpstream(t, http.StatusOK, validCodexResponsesResponse)
 	fixture.state.mu.Lock()
 	fixture.state.codexProviders = []map[string]any{{
 		"api-key": "sk-stored-codex-1", "base-url": local.URL + "/v1",
@@ -327,7 +726,7 @@ func TestProbeProviderKeepsStoredKeysAtTheirEndpoint(t *testing.T) {
 func TestProbeProviderAuditsAttemptsAndOutcomes(t *testing.T) {
 	t.Parallel()
 	fixture := newProviderTestFixture(t)
-	upstream, _ := startProbeUpstream(t, http.StatusOK, `{"ok":true}`)
+	upstream, _ := startProbeUpstream(t, http.StatusOK, validCodexResponsesResponse)
 	if status, decoded := postProbe(t, fixture, `{"family":"codex","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"m"}`); status != http.StatusOK || decoded["ok"] != true {
 		t.Fatalf("probe = %d %v, want success", status, decoded)
 	}
@@ -372,7 +771,7 @@ func TestProbeProviderDropsStoredHeadersForForeignURLs(t *testing.T) {
 		"headers": map[string]any{"Authorization": "Bearer stored-header-secret-7"},
 	}}
 	fixture.state.mu.Unlock()
-	upstream, captured := startProbeUpstream(t, http.StatusOK, `{"ok":true}`)
+	upstream, captured := startProbeUpstream(t, http.StatusOK, validCodexResponsesResponse)
 
 	// A retyped key unlocks the foreign URL, but the stored entry's headers
 	// stay behind: only the caller's own values travel.
@@ -391,7 +790,7 @@ func TestProbeProviderDropsStoredHeadersForForeignURLs(t *testing.T) {
 func TestProbeProviderRefusesAnInvalidProxy(t *testing.T) {
 	t.Parallel()
 	fixture := newProviderTestFixture(t)
-	upstream, captured := startProbeUpstream(t, http.StatusOK, `{"ok":true}`)
+	upstream, captured := startProbeUpstream(t, http.StatusOK, validCodexResponsesResponse)
 	status, _ := postProbe(t, fixture, `{"family":"codex","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"m","proxy_url":"://bad-proxy"}`)
 	if status != http.StatusBadRequest {
 		t.Fatalf("bad proxy probe = %d, want 400", status)
@@ -409,8 +808,8 @@ func TestProbeProviderBorrowedSecretsStayOffACallerProxy(t *testing.T) {
 		"api-key": "sk-stored-codex-9", "base-url": "https://codex.test/v1",
 	}}
 	fixture.state.mu.Unlock()
-	proxy, proxyCaptured := startProbeUpstream(t, http.StatusOK, `{"ok":true}`)
-	upstream, upstreamCaptured := startProbeUpstream(t, http.StatusOK, `{"ok":true}`)
+	proxy, proxyCaptured := startProbeUpstream(t, http.StatusOK, validCodexResponsesResponse)
+	upstream, upstreamCaptured := startProbeUpstream(t, http.StatusOK, validCodexResponsesResponse)
 
 	// Borrowing the stored key while naming another proxy is refused: the
 	// proxy would see the stored secret in transit.
@@ -477,6 +876,7 @@ func TestProbeEndpointMatchesCPAPrefixSemantics(t *testing.T) {
 	t.Parallel()
 	for _, testCase := range []struct{ family, base, want string }{
 		{"codex", "https://codex.example.test/backend-api/codex", "https://codex.example.test/backend-api/codex/responses"},
+		{"codex", "https://codex.example.test/custom/responses", "https://codex.example.test/custom/responses"},
 		{"codex", "https://codex.example.test/v1", "https://codex.example.test/v1/responses"},
 		{"xai", "https://xai.example.test/custom", "https://xai.example.test/custom/responses"},
 		{"vertex", "", "https://aiplatform.googleapis.com/v1/publishers/google/models/m:generateContent"},
@@ -501,7 +901,7 @@ func TestProbeEndpointMatchesCPAPrefixSemantics(t *testing.T) {
 func TestProbeProviderUsesInteractionsDialectForVertex(t *testing.T) {
 	t.Parallel()
 	fixture := newProviderTestFixture(t)
-	upstream, captured := startProbeUpstream(t, http.StatusOK, `{"ok":true}`)
+	upstream, captured := startProbeUpstream(t, http.StatusOK, validInteractionsResponse)
 	vertexList := []map[string]any{{
 		"api-key": "sk-stored-vertex-1", "base-url": upstream.URL, "interactions": true,
 	}}

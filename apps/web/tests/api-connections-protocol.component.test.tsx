@@ -319,7 +319,7 @@ it('associates every single-control Field label with its focusable control in Ap
     expect(screen.getByLabelText('Website')).toBe(website);
     expect(screen.getByLabelText('Prefix')).toBe(prefix);
     expect(screen.getByLabelText('Priority')).toBe(priority);
-    expect(screen.getByLabelText('Test model')).toBe(testModel);
+    expect(screen.getByLabelText('Test model', { selector: 'input' })).toBe(testModel);
 
     expect(name.value).toBe('Relay');
     expect(baseUrl.value).toBe(PROVIDER.base_url);
@@ -540,5 +540,158 @@ it('consumes ?action=add once under DataRouter so cancel, close, and save all di
     fireEvent.click(within(saveDialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(api.writes('/management/providers')).toHaveLength(1);
+  } finally { view.unmount(); }
+});
+
+it('allows typing any test model without custom models, forwards use_max_completion_tokens, shows inline per-key probe results, and clears stale verdicts on edit', async () => {
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  const api = installOmcApi({ providers: [PROVIDER] });
+  api.on('POST', '/management/providers/probe', (req) => {
+    const body = req.body as Record<string, unknown>;
+    if (body.api_key === 'fixture-key-two') {
+      return {
+        ok: false,
+        status_code: 200,
+        model: String(body.model ?? ''),
+        latency_ms: 85,
+        error: 'upstream answered 200: Insufficient balance',
+      };
+    }
+    return {
+      ok: true,
+      status_code: 200,
+      model: String(body.model ?? ''),
+      latency_ms: 42,
+    };
+  });
+  api.on('PUT', '/management/providers/openai-compat-0', () => ({ status: 'ok', id: 'openai-compat-0' }));
+  vi.mocked(toast.error).mockClear();
+
+  const view = renderWithOmc(<Editor />, { client });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
+    const testModel = await screen.findByRole('combobox', { name: 'Test model' }) as HTMLInputElement;
+
+    // Default test uses first configured model (model-one, which has use_max_completion_tokens: true).
+    fireEvent.click(screen.getByRole('button', { name: 'Test all' }));
+    await waitFor(() => expect(screen.getByTestId('key-probe-result-0')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('key-probe-result-1')).toBeTruthy());
+
+    const probeRequests = api.writes('/management/providers/probe').map((entry) => entry.body as Record<string, unknown>);
+    expect(probeRequests).toHaveLength(2);
+    expect(probeRequests[0].model).toBe('model-one');
+    expect(probeRequests[0].use_max_completion_tokens).toBe(true);
+
+    expect(screen.getByTestId('key-probe-result-0').getAttribute('data-status')).toBe('ok');
+    expect(screen.getByTestId('key-probe-result-0').textContent).toContain('Passed');
+    expect(screen.getByTestId('key-probe-result-0').textContent).toContain('model-one');
+    expect(screen.getByTestId('key-probe-result-0').textContent).toContain('42 ms');
+
+    expect(screen.getByTestId('key-probe-result-1').getAttribute('data-status')).toBe('error');
+    expect(screen.getByTestId('key-probe-result-1').textContent).toContain('Failed');
+    expect(screen.getByTestId('key-probe-result-1').textContent).toContain('HTTP 200');
+    expect(screen.getByTestId('key-probe-result-1').textContent).toContain('Insufficient balance');
+
+    expect(toast.error).toHaveBeenCalledWith('1 passed, 1 failed', {
+      detail: 'upstream answered 200: Insufficient balance',
+      isPersistent: true,
+    });
+
+    // Editing the test model clears stale inline probe verdicts and lets an arbitrary model ID be probed and saved.
+    fireEvent.change(testModel, { target: { value: 'custom-probe-only-model' } });
+    expect(screen.getByRole('button', { name: 'Clear test model' })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('key-probe-result-0')).toBeNull());
+    expect(screen.queryByTestId('key-probe-result-1')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.writes('/management/providers/openai-compat-0')).toHaveLength(1));
+    expect((api.writes('/management/providers/openai-compat-0')[0].body as Record<string, unknown>).test_model).toBe('custom-probe-only-model');
+  } finally { view.unmount(); }
+});
+
+it('skips queued keys edited while a multi-key probe batch is in flight', async () => {
+  const fiveKeyProvider: ProviderItem = {
+    ...PROVIDER,
+    key_entries: [
+      { index: 0, api_key: 'sk-batch-1', weight: 1 },
+      { index: 1, api_key: 'sk-batch-2', weight: 1 },
+      { index: 2, api_key: 'sk-batch-3', weight: 1 },
+      { index: 3, api_key: 'sk-batch-4', weight: 1 },
+      { index: 4, api_key: 'sk-batch-5-old', weight: 1 },
+    ],
+  };
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  const api = installOmcApi({ providers: [fiveKeyProvider] });
+  const releases: Array<() => void> = [];
+  api.on('POST', '/management/providers/probe', (req) => new Promise<Response>((resolve) => {
+    const body = req.body as Record<string, unknown>;
+    releases.push(() => resolve(json({ ok: true, status_code: 200, model: String(body.model ?? ''), latency_ms: 15 })));
+  }));
+
+  function BatchHarness() {
+    const t = useT();
+    const icons = useApiConnectionIconOverrides();
+    const editor = useApiConnectionManagement({ ...icons, t, toast, settleApiConnectionRow: () => {} });
+    return <>
+      <button onClick={() => editor.handleOpenEdit(fiveKeyProvider)}>Open 5 keys</button>
+      <button onClick={() => { void editor.handleTestAllKeys(); }}>Run batch</button>
+      <button onClick={() => {
+        editor.setFormKeys((prev) => prev.map((item, idx) => (idx === 4 ? { ...item, apiKey: 'sk-batch-5-new' } : item)));
+      }}>Edit key 5</button>
+      <output data-testid="probe-result-keys">{Object.keys(editor.keyProbeResults).sort().join(',')}</output>
+    </>;
+  }
+
+  const view = renderWithOmc(<BatchHarness />, { client });
+  try {
+    vi.mocked(toast.success).mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Open 5 keys' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run batch' }));
+    // Concurrency is capped at 4, so key 5 is still queued.
+    await waitFor(() => expect(releases).toHaveLength(4));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit key 5' }));
+    for (const release of releases) release();
+
+    await waitFor(() => expect(screen.getByTestId('probe-result-keys').textContent).toBe('key-edit-0,key-edit-1,key-edit-2,key-edit-3'));
+    const probedKeys = api.writes('/management/providers/probe').map((entry) => (entry.body as Record<string, unknown>).api_key);
+    expect(probedKeys).toEqual(['sk-batch-1', 'sk-batch-2', 'sk-batch-3', 'sk-batch-4']);
+    expect(toast.success).toHaveBeenCalledWith('4 keys passed');
+  } finally { view.unmount(); }
+});
+
+it('probes a typed test model on a native connection with no custom models configured', async () => {
+  const nativeClaude: ProviderItem = {
+    id: 'claude-0',
+    family: 'claude',
+    name: 'Anthropic',
+    protocol: 'Anthropic Messages',
+    base_url: 'https://api.anthropic.com',
+    disabled: false,
+    key_configured: true,
+    key_entries: [{ index: 0, api_key: 'sk-ant-fixture-1' }],
+    model_entries: [],
+  };
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  const api = installOmcApi({ providers: [nativeClaude] });
+  api.on('POST', '/management/providers/probe', (req) => ({
+    ok: true,
+    status_code: 200,
+    model: String((req.body as Record<string, unknown>).model ?? ''),
+    latency_ms: 31,
+  }));
+
+  const view = renderWithOmc(<Editor provider={nativeClaude} />, { client });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Edit fixture' }));
+    const testModel = await screen.findByRole('combobox', { name: 'Test model' });
+    fireEvent.change(testModel, { target: { value: 'claude-sonnet-4-5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Test' }));
+    await waitFor(() => expect(screen.getByTestId('key-probe-result-0')).toBeTruthy());
+    expect((api.writes('/management/providers/probe')[0].body as Record<string, unknown>).model).toBe('claude-sonnet-4-5');
+    expect(screen.getByTestId('key-probe-result-0').textContent).toContain('claude-sonnet-4-5');
   } finally { view.unmount(); }
 });

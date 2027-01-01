@@ -121,6 +121,7 @@ export const ApiConnectionsPage: React.FC = () => {
     toggleApiConnectionStatus,
     busyApiConnectionIds,
     testingKeyIds,
+    keyProbeResults,
     isTestingAllKeys,
     isApiConnectionDrawerOpen,
     editingApiConnection,
@@ -792,6 +793,7 @@ export const ApiConnectionsPage: React.FC = () => {
           toggleKeyExpanded={toggleKeyExpanded}
           handleKeyAdd={handleKeyAdd}
           testingKeyIds={testingKeyIds}
+          keyProbeResults={keyProbeResults}
           isTestingAllKeys={isTestingAllKeys}
           handleTestKey={handleTestKey}
           handleTestAllKeys={handleTestAllKeys}
