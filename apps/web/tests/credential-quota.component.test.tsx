@@ -2142,9 +2142,11 @@ describe('quota consumption and window capacity dialog', () => {
       </TokenDisplayProvider>,
     );
     const chart = await screen.findByTestId('quota-interval-chart');
-    expect(screen.getByText('6K').getAttribute('data-tip')).toBe('6,000');
+    const compactTotal = screen.getByText('6K');
+    expect(compactTotal.tabIndex).toBe(0);
+    expect(compactTotal.getAttribute('data-tip')).toBe('6,000');
     await act(async () => { preferences.release(json({ preferences: { omc_token_style: 'full' } })); });
-    expect(await screen.findByText('6,000')).toBeTruthy();
+    expect((await screen.findByText('6,000')).tabIndex).toBe(-1);
     expect(chart.querySelectorAll('svg rect')).toHaveLength(3);
     const bars = chart.querySelectorAll('svg rect');
     expect(parseFloat(bars[1].getAttribute('width')!)).toBeCloseTo(2 * parseFloat(bars[0].getAttribute('width')!));

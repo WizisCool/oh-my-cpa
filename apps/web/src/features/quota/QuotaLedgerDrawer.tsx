@@ -220,6 +220,8 @@ function CycleInspector({ cycle }: { cycle: QuotaCycleLedgerEntry }) {
   const values = cycleValues(cycle, currency);
   const evidence = cycleEvidence(cycle, t);
   const hasUsage = !cycle.uncertainty_reasons?.includes('usage_unavailable');
+  const tokens = hasUsage ? formatTokens(cycle.usage.tokens, style) : '—';
+  const exactTokens = hasUsage ? formatTokensFull(cycle.usage.tokens) : undefined;
   const intervals = cycle.intervals ?? [];
   return (
     <div className={styles.content}>
@@ -230,11 +232,9 @@ function CycleInspector({ cycle }: { cycle: QuotaCycleLedgerEntry }) {
       <Meter size="thick" value={cycle.used_percent} color="var(--accent)" />
       <dl className={styles.metrics}>
         <Reading label={t('quota.capacity_requests')} value={hasUsage ? formatTokensFull(cycle.usage.requests) : '—'} />
-        <Reading label={t('quota.capacity_tokens_label')} value={hasUsage ? (
-          <bdi dir="ltr" data-tip={style === 'full' ? undefined : formatTokensFull(cycle.usage.tokens)}>
-            {formatTokens(cycle.usage.tokens, style)}
-          </bdi>
-        ) : '—'} />
+        <Reading label={t('quota.capacity_tokens_label')} value={exactTokens && tokens !== exactTokens ? (
+          <bdi dir="ltr" tabIndex={0} data-tip={exactTokens}>{tokens}</bdi>
+        ) : tokens} />
         <Reading label={t('quota.ledger_used_value')} value={values.used} />
         <Reading label={t('quota.ledger_per')} value={values.per} units={cycle.per_percent} hint={t('quota.ledger_hint')} />
         <Reading label={t('quota.ledger_full')} value={values.full} units={cycle.full_value} />
