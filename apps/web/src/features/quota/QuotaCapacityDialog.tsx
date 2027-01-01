@@ -3,13 +3,14 @@ import { Button } from '@/shared/components/ui/button';
 import { MetaLine } from '../../shared/components/common/MetaLine';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../shared/api/client';
+import { QUERY_KEYS } from '../../shared/api/queryKeys';
 import { AppModal } from '../../shared/components/common/AppModal';
 import { Meter } from '../../shared/components/common/Meter';
 import { PanelTitle } from '../../shared/components/common/PanelTitle';
 import { ResponsiveSegmented } from '../../shared/components/common/ResponsiveSegmented';
 import { Tag } from '../../shared/components/common/Tag';
 import { RollingNumber } from '../../shared/components/common/RollingNumber';
-import { HistoryOutlined, HourglassOutlined, InfoCircleOutlined, InsightsOutlined } from '../../shared/components/icons';
+import { BookOpenOutlined, HistoryOutlined, HourglassOutlined, InfoCircleOutlined, InsightsOutlined } from '../../shared/components/icons';
 import { useT } from '../../shared/i18n';
 import { cacheScaleMix } from '../../shared/theme/cacheScale';
 import { useTokenDisplayStyle } from '../../shared/types/tokenDisplayContext';
@@ -72,7 +73,7 @@ export default function QuotaCapacityDialog({ open, onClose, onOpenLedger, owner
   const activeWindow = siblingWindows.find((candidate) => candidate.id === selectedTab) ?? window;
 
   const history = useQuery({
-    queryKey: ['quota-capacity', owner.authIndex, activeWindow?.id ?? ''],
+    queryKey: [...QUERY_KEYS.quotaCapacity, owner.authIndex, activeWindow?.id ?? ''],
     queryFn: () => api.getQuotaCapacityHistory(owner.authIndex, activeWindow!.id),
     enabled: open && !isSubscriptionTab && Boolean(activeWindow),
     staleTime: 30_000,
@@ -262,7 +263,7 @@ export default function QuotaCapacityDialog({ open, onClose, onOpenLedger, owner
             />
           )}
           {onOpenLedger && !isSubscriptionTab && activeWindow && (
-            <Button size="sm" variant="ghost" className="ms-auto" onClick={() => {
+            <Button size="sm" variant="ghost" icon={<BookOpenOutlined />} className="ms-auto" onClick={() => {
               pendingWindow.current = activeWindow.id;
               onClose();
             }}>

@@ -161,43 +161,6 @@ export interface QuotaCapacityHistory {
   summary?: QuotaCycleHistorySummary;
 }
 
-export interface QuotaLedgerFleetSummary {
-  total_windows: number;
-  completed_wasted_cost_nanos?: number;
-  completed_used_cost_nanos?: number;
-  has_partial_cost?: boolean;
-}
-
-export interface QuotaLedgerFleetItem {
-  auth_index: string;
-  provider: string;
-  oauth_provider?: string;
-  display_name?: string;
-  account_label?: string;
-  plan_label?: string;
-  plan_type?: string;
-  plan_tier?: string;
-  disabled?: boolean;
-  window_id: string;
-  window_label?: string;
-  window_kind?: string;
-  window_scope: string;
-  window_model?: string;
-  window_model_families?: string[];
-  period_hours?: number;
-  current?: QuotaCycleLedgerEntry;
-  latest_completed?: QuotaCycleLedgerEntry;
-  history_summary: QuotaCycleHistorySummary;
-}
-
-/** `GET /management/quota/ledger`: fleet-wide subscription quota value & unused-quota comparison. */
-export interface QuotaLedgerFleetResponse {
-  as_of_ms: number;
-  retained_cycle_limit: number;
-  summary: QuotaLedgerFleetSummary;
-  items: QuotaLedgerFleetItem[];
-}
-
 export type QuotaSubscriptionCycleSource = 'live_subscription';
 
 export type QuotaSubscriptionProjectionUnavailableReason =

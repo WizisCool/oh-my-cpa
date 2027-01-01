@@ -16,12 +16,12 @@ import { InfoHint } from '../../shared/components/common/InfoHint';
 import { Tooltip } from '../../shared/components/common/Tooltip';
 import {
   AppstoreOutlined,
+  BookOpenOutlined,
   CheckSquareOutlined,
   DeleteOutlined,
   DisconnectOutlined,
   DownloadOutlined,
   EditOutlined,
-  HistoryOutlined,
   LinkOutlined,
   LoginOutlined,
   MoreOutlined,
@@ -220,7 +220,7 @@ function actionList(record: OAuthWorkspaceRecord, facts: CredentialFacts, t: TFu
   return [
     { key: 'details' as const, icon: <ProfileOutlined />, label: t('common.details'), disabled: facts.isBusy },
     {
-      key: 'ledger' as const, icon: <HistoryOutlined />, label: t('quota.ledger_title'), disabled: facts.isBusy,
+      key: 'ledger' as const, icon: <BookOpenOutlined />, label: t('quota.ledger_title'), disabled: facts.isBusy,
       hidden: !hasLedger || !record.hasUniqueAuthIndex || !record.quota?.windows?.some(isEstimableQuotaWindow),
     },
     {

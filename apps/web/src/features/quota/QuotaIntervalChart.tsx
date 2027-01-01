@@ -1,5 +1,6 @@
 import React from 'react';
 import { niceAxis, stepColumn } from '@/shared/charts/stackedColumnsLayout';
+import { SectionHeading } from '@/shared/components/common/SectionHeading';
 import { ResponsiveSegmented } from '@/shared/components/common/ResponsiveSegmented';
 import { TooltipReadout } from '@/shared/components/common/Tooltip';
 import { useDirection } from '@/shared/components/ui/direction';
@@ -18,6 +19,7 @@ export function QuotaIntervalChart({ intervals }: { intervals: readonly QuotaCyc
   const { currency } = useDisplayCurrency();
   const { style } = useTokenDisplayStyle();
   const isRtl = useDirection() === 'rtl';
+  const stripeId = React.useId();
   const [preferred, setPreferred] = React.useState<Measure>('cost_nanos');
   const [at, setAt] = React.useState<number | null>(null);
   const attributed = intervals.filter((i) => !i.is_mid_cycle_reset && !i.is_unattributed && i.delta_percent > 0 && i.per_percent);
@@ -57,10 +59,11 @@ export function QuotaIntervalChart({ intervals }: { intervals: readonly QuotaCyc
   };
   return (
     <div className={styles.chart} data-testid="quota-interval-chart">
-      {options.length > 1 ? (
-        <ResponsiveSegmented<Measure> size="sm" aria-label={t('quota.ledger_per')} options={options} value={measure}
-          onChange={(value) => { setPreferred(value); setAt(null); }} />
-      ) : <span>{label}</span>}
+      <SectionHeading as="h4" title={t('quota.ledger_breakdown')} hint={t('quota.ledger_distribution_hint')}
+        extra={options.length > 1 ? (
+          <ResponsiveSegmented<Measure> phoneMaxInline={1} size="sm" aria-label={t('quota.ledger_per')} options={options} value={measure}
+            onChange={(value) => { setPreferred(value); setAt(null); }} />
+        ) : <span>{label}</span>} />
       <div className={styles.graph}>
         <div className={styles.axis} aria-hidden="true">
           {axis.ticks.map((tick) => <bdi key={tick} style={{ bottom: `${100 * tick / axis.max}%` }} dir="ltr">{format(tick / scale)}</bdi>)}
@@ -85,6 +88,11 @@ export function QuotaIntervalChart({ intervals }: { intervals: readonly QuotaCyc
             setAt(next);
           }}>
           <svg width="100%" height="100%" aria-hidden="true">
+            <defs>
+              <pattern id={stripeId} width="6" height="6" patternUnits="userSpaceOnUse">
+                <path d="M0 6L6 0" stroke="var(--muted)" strokeOpacity="0.4" />
+              </pattern>
+            </defs>
             {axis.ticks.map((tick) => {
               const y = `${100 - 100 * tick / axis.max}%`;
               return <line key={tick} x1="0" x2="100%" y1={y} y2={y} stroke="var(--border-soft)" />;
@@ -94,13 +102,26 @@ export function QuotaIntervalChart({ intervals }: { intervals: readonly QuotaCyc
               if (interval.is_mid_cycle_reset) return <line key={index} x1={center} x2={center} y2="100%" stroke="var(--muted)" strokeDasharray="3 3" />;
               return <g key={index}>
                 {at === index && <rect x={`${x}%`} width={`${width}%`} height="100%" fill="var(--hover-inset)" />}
-                {value != null && <rect className={styles.bar} x={`${x}%`} width={`${width}%`} y={`${100 - height}%`} height={`${height}%`}
-                  opacity={at === index ? 1 : 0.72} />}
+                {value == null ? (
+                  <rect x={`${x}%`} width={`${width}%`} height="100%" fill={`url(#${stripeId})`} />
+                ) : (
+                  <g className={styles.bar} opacity={at != null && at !== index ? 0.5 : 1}>
+                    <rect x={`${x}%`} width={`${width}%`} y={`${100 - height}%`} height={`${height}%`}
+                      fillOpacity={at === index ? 0.55 : 0.24} />
+                    <line x1={`${x}%`} x2={`${x + width}%`} y1={`${100 - height}%`} y2={`${100 - height}%`} />
+                  </g>
+                )}
               </g>;
             })}
           </svg>
           <div className={styles.ends} aria-hidden="true">
             <bdi>{ledgerPercent(intervals[0].from_percent)}</bdi>
+            {bars.slice(0, -1).map(({ x, width, interval }, i) => {
+              const edge = isRtl ? x : x + width;
+              if (interval.is_mid_cycle_reset || bars[i + 1].interval.is_mid_cycle_reset
+                || width < 15 || bars[i + 1].width < 15) return null;
+              return <bdi key={i} className={styles.boundary} style={{ left: `${edge}%` }}>{ledgerPercent(interval.to_percent)}</bdi>;
+            })}
             <bdi>{ledgerPercent(intervals[intervals.length - 1].to_percent)}</bdi>
           </div>
           <div aria-live="polite">

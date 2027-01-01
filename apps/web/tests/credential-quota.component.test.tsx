@@ -2135,8 +2135,16 @@ describe('quota consumption and window capacity dialog', () => {
       window_id: req.query.get('window'), current: null, previous: null,
       cycles: req.query.get('window') === 'weekly' ? [{ ...active, sample_count: 1, intervals: [] }] : [previous, active],
     }));
-    renderWithOmc(<QuotaLedgerDrawer open onClose={vi.fn()} owner={owner} provider="Codex" windows={windows} />);
+    const preferences = api.hold('GET', '/preferences');
+    renderWithOmc(
+      <TokenDisplayProvider>
+        <QuotaLedgerDrawer open onClose={vi.fn()} owner={owner} provider="Codex" windows={windows} />
+      </TokenDisplayProvider>,
+    );
     const chart = await screen.findByTestId('quota-interval-chart');
+    expect(screen.getByText('6K').getAttribute('data-tip')).toBe('6,000');
+    await act(async () => { preferences.release(json({ preferences: { omc_token_style: 'full' } })); });
+    expect(await screen.findByText('6,000')).toBeTruthy();
     expect(chart.querySelectorAll('svg rect')).toHaveLength(3);
     const bars = chart.querySelectorAll('svg rect');
     expect(parseFloat(bars[1].getAttribute('width')!)).toBeCloseTo(2 * parseFloat(bars[0].getAttribute('width')!));
@@ -2152,6 +2160,15 @@ describe('quota consumption and window capacity dialog', () => {
     expect(screen.queryByRole('table')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Percentage intervals (2)' }));
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Next cycle' }));
+    expect(within(screen.getByTestId('quota-interval-chart')).getByRole('group', { name: 'Tokens per 1%' })).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Next cycle' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Previous cycle' }));
+    expect(screen.getByText('Completed')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to current cycle' }));
+    expect(screen.getByRole('button', { pressed: true, name: /Pending/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Back to current cycle' })).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: 'Weekly limit' }));
     expect(await screen.findByText('1 observation')).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
@@ -2174,7 +2191,8 @@ describe('quota consumption and window capacity dialog', () => {
     await openSelect(screen.getByRole('combobox', { name: 'Quota group' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Sonnet' }));
     const chart = await screen.findByTestId('quota-interval-chart');
-    expect(chart.querySelectorAll('svg rect')).toHaveLength(3);
+    expect(chart.querySelectorAll('svg rect[fill^="url"]')).toHaveLength(1);
+    expect(chart.querySelectorAll('svg rect:not([fill])')).toHaveLength(3);
     const plot = within(chart).getByRole('group', { name: 'Value per 1%' });
     fireEvent.keyDown(plot, { key: 'Home' });
     fireEvent.keyDown(plot, { key: 'ArrowRight' });

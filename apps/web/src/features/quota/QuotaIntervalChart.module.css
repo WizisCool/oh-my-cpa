@@ -1,8 +1,8 @@
 .chart {
   display: grid;
-  justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
-  padding-block: 4px 22px;
+  padding-block: 0 22px;
   font-size: var(--text-caption);
   color: var(--fg-2);
   font-variant-numeric: tabular-nums;
@@ -20,8 +20,14 @@
   align-self: end;
   transform: translateY(50%);
 }
-.plot { position: relative; block-size: 132px; cursor: crosshair; }
-.bar { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
+.plot { container: plot / inline-size; position: relative; block-size: 128px; cursor: crosshair; }
+.bar { fill: var(--accent); }
+.bar rect { stroke: var(--surface); }
+.bar line { stroke: var(--accent); stroke-width: 2; }
+.boundary { position: absolute; transform: translateX(-50%); }
+@container plot (max-width: 420px) {
+  .boundary { display: none; }
+}
 .ends { display: flex; justify-content: space-between; margin-block-start: 4px; }
 .readout {
   position: absolute;

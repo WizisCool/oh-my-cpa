@@ -946,10 +946,12 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   assert.equal(tracker.lastVersion, 2);
   assert.equal(queryClient.getQueryState(QUERY_KEYS.providers(false))?.isInvalidated, true);
 
-  // Quota state_sync must invalidate both management-quota and trends-quota caches together,
+  // Quota state_sync refreshes per-window history alongside the quota lists,
   // without forcing Dashboard management-overview to refetch on routine quota-only updates.
   queryClient.setQueryData(QUERY_KEYS.quota, { quotas: [] });
   queryClient.setQueryData([...QUERY_KEYS.trendsQuota, ''], { items: [] });
+  const historyKey = [...QUERY_KEYS.quotaCapacity, 'seat', 'weekly'];
+  queryClient.setQueryData(historyKey, { cycles: [] });
   queryClient.setQueryData(QUERY_KEYS.overview, { status: 'connected' });
   await reconcileStateSyncEvent(
     queryClient,
@@ -958,6 +960,7 @@ test('state SSE channel suspends when hidden and reconcileStateSyncEvent applies
   );
   assert.equal(queryClient.getQueryState(QUERY_KEYS.quota)?.isInvalidated, true);
   assert.equal(queryClient.getQueryState([...QUERY_KEYS.trendsQuota, ''])?.isInvalidated, true);
+  assert.equal(queryClient.getQueryState(historyKey)?.isInvalidated, true);
   assert.equal(queryClient.getQueryState(QUERY_KEYS.overview)?.isInvalidated, false);
 
   // Auth-file mutations still invalidate management-overview alongside auth-files.

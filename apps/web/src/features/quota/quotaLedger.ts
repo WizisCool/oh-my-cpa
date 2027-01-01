@@ -1,10 +1,10 @@
 import type { TFunc } from '@/shared/i18n';
 import { formatCurrency, USD_CURRENCY, type DisplayCurrency } from '@/shared/types/currencyDisplay';
 import type {
-  QuotaCycleInterval, QuotaCycleLedgerEntry, QuotaCycleUncertaintyReason, QuotaLedgerFleetItem, QuotaWindow,
+  QuotaCycleInterval, QuotaCycleLedgerEntry, QuotaCycleUncertaintyReason, QuotaWindow,
 } from '@/shared/types/quota';
-import { formatQuotaDuration, inferQuotaWindowKind, quotaDetailWindowName, quotaFamilyLabel } from './quotaWindowNaming';
-import { orderQuotaWindows, quotaWindowGroupKey, quotaWindowKindOf } from './quotaWindowSelection';
+import { quotaFamilyLabel } from './quotaWindowNaming';
+import { orderQuotaWindows, quotaWindowGroupKey } from './quotaWindowSelection';
 
 export function ledgerPercent(value: number): string {
   return `${Number(value.toFixed(2))}%`;
@@ -35,7 +35,7 @@ export function cycleValues(cycle: QuotaCycleLedgerEntry, currency: DisplayCurre
   };
 }
 
-export function pricingEvidence(usage: Usage, t: TFunc): string | undefined {
+function pricingEvidence(usage: Usage, t: TFunc): string | undefined {
   if (usage.requests <= usage.priced_requests) return undefined;
   if (!usage.priced_requests) return t('quota.ledger_unpriced');
   const share = 100 * usage.priced_requests / usage.requests;
@@ -80,78 +80,4 @@ export function ledgerFamilies(windows: readonly QuotaWindow[]) {
 
 export function familyName(window: QuotaWindow, t: TFunc) {
   return quotaFamilyLabel(window) ?? (window.scope === 'code_review' ? t('omc.quota_family_code_review') : t('quota.col_plan'));
-}
-
-export function fleetWindow(item: QuotaLedgerFleetItem): QuotaWindow {
-  const label = item.window_label || item.window_model || item.window_id;
-  const scope = item.window_scope;
-  return {
-    id: item.window_id, label,
-    kind: (item.window_kind || inferQuotaWindowKind(item.window_id, label)) as QuotaWindow['kind'],
-    scope: scope === 'model' || scope === 'group' || scope === 'code_review' ? scope : 'standard',
-    model: item.window_model, model_families: item.window_model_families,
-    period_hours: item.period_hours ?? item.current?.period_hours ?? item.latest_completed?.period_hours,
-    usage: item.current?.usage ?? item.latest_completed?.usage,
-  };
-}
-
-const periods = ['five_hour', 'daily', 'weekly', 'monthly'] as const;
-
-function fleetPeriod(item: QuotaLedgerFleetItem, t: TFunc) {
-  const window = fleetWindow(item);
-  const windowKind = quotaWindowKindOf(window);
-  const kind = periods.find((period) => period === windowKind);
-  if (kind) return { value: kind, label: t(`quota.slot_${kind}`), order: periods.indexOf(kind) };
-  return {
-    value: String(window.period_hours || window.id), order: periods.length,
-    label: formatQuotaDuration(window.period_hours, t) ?? quotaDetailWindowName(window, t),
-  };
-}
-
-export function filterFleetItems(
-  items: readonly QuotaLedgerFleetItem[],
-  providers: readonly string[],
-  credentials: readonly string[],
-): QuotaLedgerFleetItem[] {
-  return items.filter((item) => (!providers.length || providers.includes(item.provider))
-    && (!credentials.length || credentials.includes(item.auth_index)));
-}
-
-export function fleetPeriods(items: readonly QuotaLedgerFleetItem[], t: TFunc) {
-  const groups = new Map<string, ReturnType<typeof fleetPeriod> & { items: QuotaLedgerFleetItem[] }>();
-  for (const item of items) {
-    const period = fleetPeriod(item, t);
-    if (!groups.has(period.value)) groups.set(period.value, { ...period, items: [] });
-    groups.get(period.value)!.items.push(item);
-  }
-  const options = [...groups.values()].sort((a, b) => a.order - b.order);
-  const preferred = groups.get('weekly') ?? [...options].sort((a, b) => b.items.length - a.items.length)[0];
-  return { options, preferred };
-}
-
-function comparisonException(item: QuotaLedgerFleetItem, t: TFunc) {
-  const cycle = item.latest_completed;
-  if (!cycle || cycle.is_current) return t('quota.ledger_no_completed');
-  const reasons = cycle.uncertainty_reasons ?? [];
-  if (reasons.includes('usage_unavailable')) return t('quota.ledger_usage_unavailable');
-  if (reasons.includes('incomplete_observation')) return t('quota.ledger_incomplete_observation');
-  const pricing = pricingEvidence(cycle.usage, t);
-  if (pricing) return pricing;
-  if (reasons.includes('unpriced')) return t('quota.ledger_unpriced');
-  if (reasons.includes('partial_pricing') || cycle.wasted?.is_partial_cost || cycle.full_value?.is_partial_cost
-    || cycle.per_percent?.is_partial_cost) return t('quota.ledger_partial_pricing');
-  if (cycle.wasted?.cost_nanos == null) return cycleEvidence(cycle, t)[0] ?? t('quota.ledger_no_value');
-  return null;
-}
-
-export function partitionFleet(items: readonly QuotaLedgerFleetItem[], t: TFunc) {
-  const comparable: QuotaLedgerFleetItem[] = [];
-  const other: { item: QuotaLedgerFleetItem; reason: string }[] = [];
-  for (const item of items) {
-    const reason = comparisonException(item, t);
-    if (reason) other.push({ item, reason });
-    else comparable.push(item);
-  }
-  comparable.sort((a, b) => b.latest_completed!.wasted!.cost_nanos! - a.latest_completed!.wasted!.cost_nanos!);
-  return { comparable, other };
 }

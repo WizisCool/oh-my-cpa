@@ -80,7 +80,6 @@ import {
   QuotaItem,
   QuotaCapacityHistory,
   QuotaSubscriptionCycleHistory,
-  QuotaLedgerFleetResponse,
 } from '../types/quota';
 import {
   SystemInfoResponse,
@@ -2007,13 +2006,6 @@ export const api = {
   async getQuotaCapacityHistory(authIndex: string, windowId: string): Promise<QuotaCapacityHistory> {
     return request<QuotaCapacityHistory>(`/management/quota/${encodeURIComponent(authIndex)}/capacity?window=${encodeURIComponent(windowId)}`, {
       method: 'GET',
-    });
-  },
-
-  async getQuotaLedger(signal?: AbortSignal): Promise<QuotaLedgerFleetResponse> {
-    return request<QuotaLedgerFleetResponse>('/management/quota/ledger', {
-      method: 'GET',
-      signal,
     });
   },
 
