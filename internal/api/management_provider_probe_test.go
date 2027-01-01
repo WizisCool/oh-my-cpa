@@ -438,6 +438,13 @@ func TestProbeProviderRejectsHTTP200FalsePositives(t *testing.T) {
 			body:        "data: {\"error\":{\"message\":\"key has no balance\"}}\n\n",
 			wantContain: "key has no balance",
 		},
+		{
+			name:        "openai 200 SSE role delta and finish_reason without content",
+			family:      "openai-compatibility",
+			contentType: "text/event-stream",
+			body:        "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n",
+			wantContain: "without producing model output",
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -493,6 +500,30 @@ func TestProbeProviderAcceptsValidReasoningAndSSEResponses(t *testing.T) {
 			family:      "openai-compatibility",
 			contentType: "text/plain",
 			body:        "\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+		},
+		{
+			name:        "openai SSE with CR-only line endings",
+			family:      "openai-compatibility",
+			contentType: "text/event-stream",
+			body:        "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\r\rdata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\r\rdata: [DONE]\r\r",
+		},
+		{
+			name:        "openai SSE with CRLF split across buffer boundary",
+			family:      "openai-compatibility",
+			contentType: "text/event-stream",
+			body:        ":" + strings.Repeat("a", 4094) + "\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\r\n\r\ndata: [DONE]\r\n\r\n",
+		},
+		{
+			name:        "openai SSE with leading UTF-8 BOM and single output event",
+			family:      "openai-compatibility",
+			contentType: "text/event-stream",
+			body:        "\xEF\xBB\xBFdata: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+		},
+		{
+			name:        "openai text/plain SSE with leading UTF-8 BOM and single output event",
+			family:      "openai-compatibility",
+			contentType: "text/plain",
+			body:        "\xEF\xBB\xBFdata: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
 		},
 		{
 			name:        "openai multiline JSON SSE event",
@@ -654,21 +685,25 @@ func TestProbeProviderOpenAIMaxCompletionTokensAndRetry(t *testing.T) {
 	})
 
 	t.Run("never retries on billing or quota 400 errors", func(t *testing.T) {
-		attempts := 0
-		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			attempts++
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = io.WriteString(w, `{"error":{"message":"Insufficient quota for max_tokens request","code":"insufficient_quota"}}`)
-		}))
-		defer upstream.Close()
-
-		status, decoded := postProbe(t, fixture, `{"family":"openai-compatibility","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"gpt-4o-mini"}`)
-		if status != http.StatusOK || decoded["ok"] != false {
-			t.Fatalf("probe = %d %v, want failure", status, decoded)
-		}
-		if attempts != 1 {
-			t.Fatalf("attempts = %d, want 1 (must not retry quota errors)", attempts)
+		for _, body := range []string{
+			`{"error":{"message":"Insufficient quota for max_tokens request","code":"insufficient_quota"}}`,
+			`{"error":{"code":"insufficient_quota","message":"Requests with max_tokens are not permitted until credits are added"}}`,
+		} {
+			attempts := 0
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempts++
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, body)
+			}))
+			status, decoded := postProbe(t, fixture, `{"family":"openai-compatibility","base_url":"`+upstream.URL+`","api_key":"sk-probe-1","model":"gpt-4o-mini"}`)
+			upstream.Close()
+			if status != http.StatusOK || decoded["ok"] != false {
+				t.Fatalf("probe = %d %v, want failure for body %s", status, decoded, body)
+			}
+			if attempts != 1 {
+				t.Fatalf("attempts = %d, want 1 (must not retry quota errors for body %s)", attempts, body)
+			}
 		}
 	})
 }

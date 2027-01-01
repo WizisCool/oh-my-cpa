@@ -322,6 +322,10 @@ export function ApiConnectionEditorDrawer({
     }
     return options;
   }, [endpointModels, formModels]);
+  const testModelValueSet = React.useMemo(
+    () => new Set(testModelOptions.map((item) => item.value.toLowerCase())),
+    [testModelOptions],
+  );
   const officialProvider = recognizeOfficialProvider(formBaseURL);
   const openCodeSession = officialProvider?.requiresSessionHeader ? openCodeSessionState(formHeaders) : null;
   const balanceProvider = officialProvider?.supportsBalance ? officialProvider : undefined;
@@ -713,7 +717,7 @@ export function ApiConnectionEditorDrawer({
               options={testModelOptions}
               filterOption={(input, option) => {
                 const query = input.trim().toLowerCase();
-                if (!query || testModelOptions.some((item) => item.value.toLowerCase() === query)) {
+                if (!query || testModelValueSet.has(query)) {
                   return true;
                 }
                 const labelText = typeof option?.label === 'string' ? option.label : option?.value ?? '';

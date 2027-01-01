@@ -148,6 +148,8 @@ export function useApiConnectionManagement({
   const modelFetchSeqRef = useRef<number>(0);
   const probeSessionRef = useRef<number>(0);
   const probeCountsRef = useRef<Map<string, number>>(new Map());
+  const nextKeyProbeGenRef = useRef<number>(0);
+  const activeKeyProbeGenRef = useRef<Map<string, number>>(new Map());
   const pendingProbeDismissersRef = useRef<Set<() => void>>(new Set());
 
   const providerIconsRef = useRef(providerIcons);
@@ -172,9 +174,16 @@ export function useApiConnectionManagement({
   const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
   const [expandedModelIds, setExpandedModelIds] = useState<Set<string>>(new Set());
 
+  const claimKeyProbeGen = React.useCallback((keyId: string) => {
+    const next = ++nextKeyProbeGenRef.current;
+    activeKeyProbeGenRef.current.set(keyId, next);
+    return next;
+  }, []);
+
   const resetProbeState = React.useCallback(() => {
     probeSessionRef.current += 1;
     probeCountsRef.current.clear();
+    activeKeyProbeGenRef.current.clear();
     dismissPendingProbeToasts();
     setTestingKeyIds(new Set());
     setKeyProbeResults({});
@@ -213,7 +222,9 @@ export function useApiConnectionManagement({
     return next;
   }, [formKeys]);
   const keyProbeSignaturesRef = useRef<Map<string, string>>(keyProbeSignatures);
-  keyProbeSignaturesRef.current = keyProbeSignatures;
+  React.useLayoutEffect(() => {
+    keyProbeSignaturesRef.current = keyProbeSignatures;
+  }, [keyProbeSignatures]);
   const lastKeyProbeSignaturesRef = useRef<Map<string, string>>(keyProbeSignatures);
   React.useEffect(() => {
     const prevMap = lastKeyProbeSignaturesRef.current;
@@ -511,7 +522,16 @@ export function useApiConnectionManagement({
     const matched =
       formModels.find((item) => normalize(item.name) === normalized)
       ?? formModels.find((item) => normalize(item.alias) === normalized);
-    return matched?.options.useMaxCompletionTokens ? true : undefined;
+    if (matched?.options.useMaxCompletionTokens) return true;
+    // When the saved connection enabled max_completion_tokens for this model
+    // and the draft disables or removes it, send explicit false so the server
+    // probes the edited draft rather than falling back to the stored setting.
+    const storedModels = editingApiConnection?.family === formFamily ? (editingApiConnection.model_entries ?? []) : [];
+    const storedMatched =
+      storedModels.find((item) => normalize(item.name) === normalized)
+      ?? storedModels.find((item) => normalize(item.alias ?? '') === normalized);
+    if (storedMatched?.options?.use_max_completion_tokens) return false;
+    return undefined;
   };
 
   const testApiConnectionKey = async (k: FormKeyItem): Promise<{
@@ -588,14 +608,19 @@ export function useApiConnectionManagement({
 
   const handleTestKey = async (k: FormKeyItem, idx: number) => {
     const session = probeSessionRef.current;
-    const keySigAtStart = keyProbeSignaturesRef.current.get(k.id);
+    const keySigAtStart = `${(k.apiKey ?? '').trim()}\u0000${(k.proxyUrl ?? '').trim()}`;
+    const gen = claimKeyProbeGen(k.id);
     clearProbeResultsForKeys([k.id]);
     incrementProbeKeys([k.id]);
     const hide = toast.pending(t('pro.testing_key', { n: idx + 1 }));
     pendingProbeDismissersRef.current.add(hide);
     try {
       const result = await testApiConnectionKey(k);
-      if (probeSessionRef.current !== session || keyProbeSignaturesRef.current.get(k.id) !== keySigAtStart) return;
+      if (
+        probeSessionRef.current !== session
+        || keyProbeSignaturesRef.current.get(k.id) !== keySigAtStart
+        || activeKeyProbeGenRef.current.get(k.id) !== gen
+      ) return;
       recordKeyProbeResult(k.id, result);
       if (result.ok) {
         toast.success(t('pro.test_key_ok', { n: idx + 1 }));
@@ -636,6 +661,7 @@ export function useApiConnectionManagement({
     const queuedKeys = keys.map((key) => ({
       key,
       sig: `${(key.apiKey ?? '').trim()}\u0000${(key.proxyUrl ?? '').trim()}`,
+      gen: claimKeyProbeGen(key.id),
     }));
     const keyIds = queuedKeys.map((entry) => entry.key.id);
     clearProbeResultsForKeys(keyIds);
@@ -653,12 +679,18 @@ export function useApiConnectionManagement({
           const idx = cursor++;
           if (probeSessionRef.current !== session) return;
           const entry = queuedKeys[idx]!;
-          // Skip queued keys whose credential or proxy changed before dispatch so a stale
-          // snapshot is neither probed nor recorded under the edited key.
-          if (keyProbeSignaturesRef.current.get(entry.key.id) !== entry.sig) continue;
+          // Skip queued keys whose credential, proxy, or probe generation changed
+          // before dispatch so stale snapshots never overwrite newer attempts.
+          if (
+            keyProbeSignaturesRef.current.get(entry.key.id) !== entry.sig
+            || activeKeyProbeGenRef.current.get(entry.key.id) !== entry.gen
+          ) continue;
           const result = await testApiConnectionKey(entry.key);
           if (probeSessionRef.current !== session) return;
-          if (keyProbeSignaturesRef.current.get(entry.key.id) !== entry.sig) continue;
+          if (
+            keyProbeSignaturesRef.current.get(entry.key.id) !== entry.sig
+            || activeKeyProbeGenRef.current.get(entry.key.id) !== entry.gen
+          ) continue;
           results[idx] = result;
           recordKeyProbeResult(entry.key.id, result);
         }

@@ -756,12 +756,13 @@ func probeRejectsTokenParameter(statusCode int, rawBody []byte, tokenParam strin
 	if len(rawBody) == 0 {
 		return false
 	}
-	var param, code, message string
+	var param, code, errType, message string
 	var body map[string]any
 	if err := json.Unmarshal(rawBody, &body); err == nil && body != nil {
 		if errObj, ok := body["error"].(map[string]any); ok {
 			param, _ = errObj["param"].(string)
 			code = probeScalarString(errObj["code"])
+			errType = probeScalarString(errObj["type"])
 			message, _ = errObj["message"].(string)
 		} else if errText, ok := body["error"].(string); ok {
 			message = errText
@@ -772,6 +773,9 @@ func probeRejectsTokenParameter(statusCode int, rawBody []byte, tokenParam strin
 		if code == "" {
 			code = probeScalarString(body["code"])
 		}
+		if errType == "" {
+			errType = probeScalarString(body["type"])
+		}
 		if strings.TrimSpace(message) == "" {
 			message, _ = body["message"].(string)
 		}
@@ -780,7 +784,8 @@ func probeRejectsTokenParameter(statusCode int, rawBody []byte, tokenParam strin
 		message = string(rawBody)
 	}
 	normalizedCode := strings.ToLower(strings.TrimSpace(code))
-	if normalizedCode == "unsupported_value" || normalizedCode == "invalid_value" {
+	normalizedType := strings.ToLower(strings.TrimSpace(errType))
+	if normalizedCode == "unsupported_value" || normalizedCode == "invalid_value" || isNonTokenParamProbeError(normalizedCode, normalizedType) {
 		return false
 	}
 	trimmedParam := strings.TrimSpace(param)
@@ -798,6 +803,24 @@ func probeRejectsTokenParameter(statusCode int, rawBody []byte, tokenParam strin
 		return false
 	}
 	return probeUnsupportedParamRe.MatchString(lowerMsg)
+}
+
+func isNonTokenParamProbeError(code, errType string) bool {
+	for _, value := range []string{code, errType} {
+		if value == "" {
+			continue
+		}
+		for _, token := range []string{
+			"quota", "billing", "balance", "credit", "payment",
+			"rate_limit", "ratelimit", "too_many_requests",
+			"auth", "api_key", "permission", "forbidden", "unauthorized", "access_denied", "account",
+		} {
+			if strings.Contains(value, token) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func containsTokenWord(text, word string) bool {
@@ -841,14 +864,20 @@ func validateProbeSuccessResponse(family string, resp *http.Response, secrets []
 	}
 
 	reader := bufio.NewReader(io.LimitReader(resp.Body, probeMaxSuccessBody+1))
+	// Strip at most one leading UTF-8 BOM (WHATWG SSE spec) while still
+	// counting its bytes toward probeMaxSuccessBody.
+	bomBytes, bomErr := consumeOptionalUTF8BOM(reader)
+	if bomErr != nil && !errors.Is(bomErr, io.EOF) {
+		return "response body could not be read"
+	}
 	if mediaType == "text/event-stream" {
-		return validateProbeSSEResponse(family, reader, 0, secrets)
+		return validateProbeSSEResponse(family, reader, bomBytes, secrets)
 	}
 
 	// Skip leading ASCII whitespace/blank lines before inspecting the opening
 	// bytes, so text/plain streams starting with blank lines before "data:"
 	// route to the SSE parser without exceeding probeMaxSuccessBody.
-	skippedBytes, skipErr := skipProbeLeadingWhitespace(reader, probeMaxSuccessBody)
+	skippedBytes, skipErr := skipProbeLeadingWhitespace(reader, probeMaxSuccessBody-bomBytes)
 	if skipErr != nil {
 		if errors.Is(skipErr, io.EOF) {
 			return "empty response body"
@@ -858,21 +887,26 @@ func validateProbeSuccessResponse(family string, resp *http.Response, secrets []
 		}
 		return "response body could not be read"
 	}
+	totalSkipped := bomBytes + skippedBytes
 
 	head, _ := reader.Peek(6)
 	if looksLikeHTML(head) {
 		return "response is an HTML page instead of a model response"
 	}
 	if looksLikeSSE(head) {
-		return validateProbeSSEResponse(family, reader, skippedBytes, secrets)
+		return validateProbeSSEResponse(family, reader, totalSkipped, secrets)
 	}
 
 	raw, readErr := io.ReadAll(reader)
 	if readErr != nil {
 		return "response body could not be read"
 	}
-	if skippedBytes+len(raw) > probeMaxSuccessBody {
+	if totalSkipped+len(raw) > probeMaxSuccessBody {
 		return "response body exceeded probe validation limit"
+	}
+	if bomBytes > 0 {
+		// Keep non-SSE JSON validation strict: only SSE strips a leading UTF-8 BOM.
+		raw = append([]byte{0xEF, 0xBB, 0xBF}, raw...)
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -888,6 +922,17 @@ func validateProbeSuccessResponse(family string, resp *http.Response, secrets []
 }
 
 var errProbeBodyLimit = errors.New("probe body limit exceeded")
+
+func consumeOptionalUTF8BOM(reader *bufio.Reader) (int, error) {
+	peeked, err := reader.Peek(3)
+	if len(peeked) == 3 && peeked[0] == 0xEF && peeked[1] == 0xBB && peeked[2] == 0xBF {
+		return reader.Discard(3)
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return 0, err
+	}
+	return 0, nil
+}
 
 func skipProbeLeadingWhitespace(reader *bufio.Reader, maxBytes int) (int, error) {
 	skipped := 0
@@ -1188,6 +1233,7 @@ func validateProbeSSEResponse(family string, reader *bufio.Reader, initialBytes 
 		jsonBalance sseJSONBalance
 		sawOutput   bool
 		sawTerminal bool
+		prevCR      bool
 		readBytes   = initialBytes
 	)
 	flushEvent := func() (stop bool, errMsg string) {
@@ -1254,16 +1300,18 @@ func validateProbeSSEResponse(family string, reader *bufio.Reader, initialBytes 
 	}
 
 	for {
-		line, err := reader.ReadBytes('\n')
-		readBytes += len(line)
-		if readBytes > probeMaxSuccessBody {
+		text, consumed, hasLine, eof, limitExceeded, err := readProbeSSELine(reader, probeMaxSuccessBody-readBytes, &prevCR)
+		readBytes += consumed
+		if limitExceeded || readBytes > probeMaxSuccessBody {
 			if sawOutput && sawTerminal {
 				return ""
 			}
 			return "streaming response exceeded probe validation limit without completing"
 		}
-		if len(line) > 0 {
-			text := strings.TrimRight(string(line), "\r\n")
+		if err != nil {
+			return "streaming response could not be read"
+		}
+		if hasLine {
 			switch {
 			case text == "":
 				if stop, errMsg := flushEvent(); stop {
@@ -1307,18 +1355,50 @@ func validateProbeSSEResponse(family string, reader *bufio.Reader, initialBytes 
 				jsonBalance.feed(dataValue)
 			}
 		}
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				if _, errMsg := flushEvent(); errMsg != "" {
-					return errMsg
-				}
-				if sawOutput {
-					return ""
-				}
-				return "upstream closed the stream without producing model output"
+		if eof {
+			if _, errMsg := flushEvent(); errMsg != "" {
+				return errMsg
 			}
-			return "streaming response could not be read"
+			if sawOutput {
+				return ""
+			}
+			return "upstream closed the stream without producing model output"
 		}
+	}
+}
+
+// readProbeSSELine reads one WHATWG SSE line terminated by LF, CR, or CRLF
+// without exceeding remaining bytes. Tracking a trailing CR in prevCR avoids
+// blocking on a lookahead read after CR while still collapsing CRLF into one
+// line ending even across buffered read boundaries and counting every byte.
+func readProbeSSELine(reader *bufio.Reader, remaining int, prevCR *bool) (line string, consumed int, hasLine bool, eof bool, limitExceeded bool, err error) {
+	var buf []byte
+	for {
+		b, readErr := reader.ReadByte()
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				return string(buf), consumed, len(buf) > 0, true, false, nil
+			}
+			return "", consumed, false, false, false, readErr
+		}
+		consumed++
+		if consumed > remaining {
+			return "", consumed, false, false, true, nil
+		}
+		if *prevCR {
+			*prevCR = false
+			if b == '\n' {
+				continue
+			}
+		}
+		if b == '\n' {
+			return string(buf), consumed, true, false, false, nil
+		}
+		if b == '\r' {
+			*prevCR = true
+			return string(buf), consumed, true, false, false, nil
+		}
+		buf = append(buf, b)
 	}
 }
 
@@ -1345,7 +1425,6 @@ func inspectProbeSSEObject(family, eventName string, obj map[string]any, secrets
 				if strings.EqualFold(strings.TrimSpace(finishReason), "error") {
 					return false, false, "upstream finished the stream with an error"
 				}
-				sawOutput = true
 				sawTerminal = true
 			}
 			if delta, ok := choice["delta"].(map[string]any); ok && hasOpenAISSEDeltaContent(delta) {

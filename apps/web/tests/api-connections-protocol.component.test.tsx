@@ -695,3 +695,75 @@ it('probes a typed test model on a native connection with no custom models confi
     expect(screen.getByTestId('key-probe-result-0').textContent).toContain('claude-sonnet-4-5');
   } finally { view.unmount(); }
 });
+
+it('sends explicit false when disabling stored use_max_completion_tokens, guards overlapping probes, and drops delayed responses after model edits', async () => {
+  const client = createTestQueryClient();
+  client.setQueryData(['management-plugins'], { plugins: [] });
+  const api = installOmcApi({ providers: [PROVIDER] });
+  const pending: Array<(payload: Record<string, unknown>) => void> = [];
+  api.on('POST', '/management/providers/probe', () => new Promise<Response>((resolve) => {
+    pending.push((payload) => resolve(json(payload)));
+  }));
+
+  function ProbeGuardHarness() {
+    const t = useT();
+    const icons = useApiConnectionIconOverrides();
+    const editor = useApiConnectionManagement({ ...icons, t, toast, settleApiConnectionRow: () => {} });
+    return <>
+      <button onClick={() => editor.handleOpenEdit(PROVIDER)}>Open</button>
+      <button onClick={() => {
+        editor.setFormModels((prev) => prev.map((m) => ({
+          ...m,
+          options: { ...m.options, useMaxCompletionTokens: false },
+        })));
+      }}>Disable max_completion_tokens</button>
+      <button onClick={() => { if (editor.formKeys[0]) void editor.handleTestKey(editor.formKeys[0], 0); }}>Test key 1</button>
+      <button onClick={() => { void editor.handleTestAllKeys(); }}>Test all</button>
+      <button onClick={() => editor.setFormTestModel('edited-model')}>Change model</button>
+      <output data-testid="probe-k0-status">{editor.keyProbeResults['key-edit-0']?.status ?? 'none'}</output>
+      <output data-testid="probe-k0-error">{editor.keyProbeResults['key-edit-0']?.error ?? ''}</output>
+    </>;
+  }
+
+  const view = renderWithOmc(<ProbeGuardHarness />, { client });
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    // Disabling stored use_max_completion_tokens=true must send explicit false so the server
+    // does not silently restore the saved true value.
+    fireEvent.click(screen.getByRole('button', { name: 'Disable max_completion_tokens' }));
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test key 1' }));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    expect((api.writes('/management/providers/probe')[0].body as Record<string, unknown>).use_max_completion_tokens).toBe(false);
+
+    // Start Test all before the older single-key probe settles.
+    fireEvent.click(screen.getByRole('button', { name: 'Test all' }));
+    await waitFor(() => expect(pending).toHaveLength(3));
+
+    // Newer batch probe fails for key 1 and succeeds for key 2.
+    pending[1]({ ok: false, status_code: 200, model: 'model-one', latency_ms: 20, error: 'Insufficient balance' });
+    pending[2]({ ok: true, status_code: 200, model: 'model-one', latency_ms: 18 });
+    await waitFor(() => expect(screen.getByTestId('probe-k0-status').textContent).toBe('error'));
+
+    // Older single probe resolves ok afterwards — must NOT overwrite the newer failure or fire a success toast.
+    pending[0]({ ok: true, status_code: 200, model: 'model-one', latency_ms: 15 });
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByTestId('probe-k0-status').textContent).toBe('error');
+    expect(screen.getByTestId('probe-k0-error').textContent).toContain('Insufficient balance');
+    expect(toast.success).not.toHaveBeenCalled();
+
+    // Delayed response invalidated by editing the test model must produce neither result nor toast.
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Test key 1' }));
+    await waitFor(() => expect(pending).toHaveLength(4));
+    fireEvent.click(screen.getByRole('button', { name: 'Change model' }));
+    pending[3]({ ok: true, status_code: 200, model: 'model-one', latency_ms: 12 });
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByTestId('probe-k0-status').textContent).toBe('none');
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+  } finally { view.unmount(); }
+});
