@@ -85,7 +85,7 @@ func TestProviderHTTPHostname(t *testing.T) {
 		case "/v1/models":
 			_, _ = writer.Write([]byte(`{"data":[{"id":"container-model"}]}`))
 		case "/v1/chat/completions":
-			_, _ = writer.Write([]byte(`{}`))
+			_, _ = writer.Write([]byte(validOpenAIChatResponse))
 		default:
 			http.NotFound(writer, request)
 		}

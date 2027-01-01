@@ -54,6 +54,8 @@ import { IconTileButton } from '../../../shared/components/common/IconTileButton
 import styles from './ApiConnectionEditorDrawer.module.css';
 import { AppDrawer } from '../../../shared/components/common/AppDrawer';
 import { ConfirmAction } from '../../../shared/components/common/ConfirmAction';
+import { MetaLine } from '../../../shared/components/common/MetaLine';
+import { StatusLabel } from '../../../shared/components/common/StatusLabel';
 import { Tag } from '../../../shared/components/common/Tag';
 
 type ApiConnectionManagement = ReturnType<typeof useApiConnectionManagement>;
@@ -137,6 +139,7 @@ interface ApiConnectionEditorDrawerProps extends Pick<
   | 'toggleKeyExpanded'
   | 'handleKeyAdd'
   | 'testingKeyIds'
+  | 'keyProbeResults'
   | 'isTestingAllKeys'
   | 'handleTestKey'
   | 'handleTestAllKeys'
@@ -267,6 +270,7 @@ export function ApiConnectionEditorDrawer({
     toggleKeyExpanded,
     handleKeyAdd,
     testingKeyIds,
+    keyProbeResults,
     isTestingAllKeys,
     handleTestKey,
     handleTestAllKeys,
@@ -295,6 +299,32 @@ export function ApiConnectionEditorDrawer({
   const policyOverrideCount = countPolicyOverrides(formPolicy, formBehavior, familyMeta?.behaviorSwitches) + (formConnectionPool.isConfigured ? 1 : 0);
   const configuredModelNames = new Set(
     formModels.map((m) => m.name.trim()).filter((name) => name !== ''),
+  );
+  const firstConfiguredModel = formModels.map((m) => m.name.trim()).find((name) => name !== '') ?? '';
+  const testModelOptions = React.useMemo(() => {
+    const seen = new Set<string>();
+    const options: Array<{ value: string; label: string }> = [];
+    for (const model of formModels) {
+      const name = model.name.trim();
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      const alias = model.alias.trim();
+      options.push({
+        value: name,
+        label: alias && alias !== name ? `${name} (${alias})` : name,
+      });
+    }
+    for (const name of endpointModels) {
+      const trimmed = name.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      options.push({ value: trimmed, label: trimmed });
+    }
+    return options;
+  }, [endpointModels, formModels]);
+  const testModelValueSet = React.useMemo(
+    () => new Set(testModelOptions.map((item) => item.value.toLowerCase())),
+    [testModelOptions],
   );
   const officialProvider = recognizeOfficialProvider(formBaseURL);
   const openCodeSession = officialProvider?.requiresSessionHeader ? openCodeSessionState(formHeaders) : null;
@@ -676,29 +706,35 @@ export function ApiConnectionEditorDrawer({
           )}
 
           {/* Test Model */}
-          <Field label={t('pro.field_test_model')} htmlFor={`${fieldIdPrefix}-test-model`}>
-            <Select
+          <Field
+            label={t('pro.field_test_model')}
+            htmlFor={`${fieldIdPrefix}-test-model`}
+            hint={t('pro.field_test_model_hint')}
+          >
+            <AutoComplete
               id={`${fieldIdPrefix}-test-model`}
-              value={
-                formTestModel === '' || formModels.some((m) => m.name === formTestModel)
-                  ? formTestModel
-                  : ''
-              }
+              value={formTestModel}
+              options={testModelOptions}
+              filterOption={(input, option) => {
+                const query = input.trim().toLowerCase();
+                if (!query || testModelValueSet.has(query)) {
+                  return true;
+                }
+                const labelText = typeof option?.label === 'string' ? option.label : option?.value ?? '';
+                return labelText.toLowerCase().includes(query) || (option?.value ?? '').toLowerCase().includes(query);
+              }}
               onChange={setFormTestModel}
-              options={[
-                {
-                  label: formModels[0]?.name
-                    ? t('pro.test_auto', { model: formModels[0].name })
-                    : t('pro.test_auto_default'),
-                  value: '',
-                },
-                ...formModels
-                  .filter((m) => !!m.name.trim())
-                  .map((m) => ({
-                    label: m.alias ? `${m.name} (${m.alias})` : m.name,
-                    value: m.name,
-                  })),
-              ]}
+              onSelect={(val) => setFormTestModel(val)}
+              placeholder={
+                firstConfiguredModel
+                  ? t('pro.test_auto', { model: firstConfiguredModel })
+                  : t('pro.test_model_placeholder')
+              }
+              allowClear
+              clearLabel={t('pro.clear_test_model')}
+              showCaret={testModelOptions.length > 0}
+              dir="ltr"
+              inputClassName="config-mono-input rtl-placeholder"
             />
           </Field>
 
@@ -748,6 +784,7 @@ export function ApiConnectionEditorDrawer({
                     const providerDefaultAccountID = formFamily === 'openai-compatibility' ? formAccountID.trim() : '';
                     const effectiveAccountID = ownAccountID || providerDefaultAccountID;
                     const isInheritedAccountID = !ownAccountID && Boolean(providerDefaultAccountID);
+                    const probeResult = keyProbeResults[k.id];
 
                     return (
                       <div key={k.id} className={styles['item-card']}>
@@ -824,6 +861,40 @@ export function ApiConnectionEditorDrawer({
                             )}
                           </div>
                         </div>
+
+                        {/* Inline model-inference probe verdict for this key */}
+                        {probeResult && (
+                          <div
+                            className={styles['key-probe-result']}
+                            data-status={probeResult.status}
+                            data-testid={`key-probe-result-${idx}`}
+                          >
+                            <div className={styles['key-probe-head']}>
+                              <StatusLabel
+                                size="small"
+                                tone={probeResult.status === 'ok' ? 'success' : 'danger'}
+                              >
+                                {t(probeResult.status === 'ok' ? 'pro.probe_status_ok' : 'pro.probe_status_failed')}
+                              </StatusLabel>
+                              <MetaLine tone="quiet" className={styles['key-probe-meta']}>
+                                {probeResult.model && (
+                                  <code className={styles['key-probe-code']}>{probeResult.model}</code>
+                                )}
+                                {probeResult.status === 'error' && probeResult.statusCode ? (
+                                  <code className={styles['key-probe-code']}>{`HTTP ${probeResult.statusCode}`}</code>
+                                ) : null}
+                                {probeResult.latencyMs !== undefined && (
+                                  <span className={styles['key-probe-latency']}>{`${probeResult.latencyMs} ms`}</span>
+                                )}
+                              </MetaLine>
+                            </div>
+                            {probeResult.status === 'error' && probeResult.error && (
+                              <div className={styles['key-probe-error']}>
+                                {probeResult.error}
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         {/* Key Item Body (when expanded) */}
                         <Fold isOpen={isExpanded} className={styles['item-body']}>

@@ -56,6 +56,15 @@ export interface FormHeaderItem {
   value: string;
 }
 
+/** Settled model-inference probe outcome displayed inline on one key card. */
+export interface KeyProbeResult {
+  status: 'ok' | 'error';
+  model?: string;
+  statusCode?: number;
+  latencyMs?: number;
+  error?: string;
+}
+
 /** One model entry in the editor's model list. */
 export interface FormModelItem {
   id: string;

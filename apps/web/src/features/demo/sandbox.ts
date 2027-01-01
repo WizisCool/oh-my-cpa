@@ -3396,10 +3396,11 @@ export async function interceptDemoRequest(
   if (pathname === '/management/providers/probe' && method === 'POST') {
     const body = parseJsonBody<{ api_key?: string; model?: string }>(options);
     const key = (body?.api_key ?? '').trim();
+    const model = (body?.model ?? '').trim();
     if (!key || /invalid|bad|fail/i.test(key)) {
-      return jsonResponse({ ok: false, status_code: 401, error: 'Simulated 401 unauthorized in demo sandbox' });
+      return jsonResponse({ ok: false, status_code: 401, model, latency_ms: 42, error: 'Simulated 401 unauthorized in demo sandbox' });
     }
-    return jsonResponse({ ok: true, status_code: 200 });
+    return jsonResponse({ ok: true, status_code: 200, model, latency_ms: 42 });
   }
 
   const providerNameMatch = /^\/management\/providers\/([^/]+)\/name$/.exec(pathname);
