@@ -1010,7 +1010,11 @@ func validateProbeGeminiArray(items []any, secrets []string) string {
 		if errMsg := extractProbeObjectError(obj, secrets); errMsg != "" {
 			return errMsg
 		}
-		if hasNonEmptyObjectList(obj["candidates"]) {
+		hasOutput, _, candErr := inspectGeminiCandidates(obj["candidates"], secrets)
+		if candErr != "" {
+			return candErr
+		}
+		if hasOutput {
 			sawCandidate = true
 		} else if blockReason := extractGeminiBlockReason(obj, secrets); blockReason != "" {
 			return blockReason
@@ -1061,16 +1065,13 @@ func validateOpenAIChatObject(obj map[string]any, secrets []string) string {
 		if finishReason, _ := choice["finish_reason"].(string); strings.EqualFold(strings.TrimSpace(finishReason), "error") {
 			return "completion finished with an error"
 		}
-		if _, hasMessage := choice["message"].(map[string]any); hasMessage {
+		if msg, ok := choice["message"].(map[string]any); ok && hasOpenAIMessageContent(msg) {
 			return ""
 		}
-		if _, hasDelta := choice["delta"].(map[string]any); hasDelta {
+		if delta, ok := choice["delta"].(map[string]any); ok && hasOpenAIMessageContent(delta) {
 			return ""
 		}
-		if _, hasText := choice["text"].(string); hasText {
-			return ""
-		}
-		if finishReason, _ := choice["finish_reason"].(string); strings.TrimSpace(finishReason) != "" {
+		if text, ok := choice["text"].(string); ok && text != "" {
 			return ""
 		}
 	}
@@ -1130,7 +1131,11 @@ func validateClaudeMessageObject(obj map[string]any, secrets []string) string {
 }
 
 func validateGeminiGenerateObject(obj map[string]any, secrets []string) string {
-	if hasNonEmptyObjectList(obj["candidates"]) {
+	hasOutput, _, candErr := inspectGeminiCandidates(obj["candidates"], secrets)
+	if candErr != "" {
+		return candErr
+	}
+	if hasOutput {
 		return ""
 	}
 	if blockReason := extractGeminiBlockReason(obj, secrets); blockReason != "" {
@@ -1140,6 +1145,84 @@ func validateGeminiGenerateObject(obj map[string]any, secrets []string) string {
 		return envErr
 	}
 	return "missing Gemini candidate output"
+}
+
+func inspectGeminiCandidates(raw any, secrets []string) (hasOutput bool, hasTerminal bool, errMsg string) {
+	candidates, ok := raw.([]any)
+	if !ok || len(candidates) == 0 {
+		return false, false, ""
+	}
+	blockedReason := ""
+	for _, entry := range candidates {
+		candidate, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		reason := strings.TrimSpace(probeScalarString(candidate["finishReason"]))
+		if reason != "" {
+			hasTerminal = true
+		}
+		if isGeminiBlockingFinishReason(reason) {
+			if blockedReason == "" {
+				blockedReason = reason
+			}
+			continue
+		}
+		if hasGeminiCandidateOutput(candidate) {
+			hasOutput = true
+		}
+	}
+	if hasOutput {
+		return true, hasTerminal, ""
+	}
+	if blockedReason != "" {
+		return false, hasTerminal, "candidate blocked: " + sanitizeProbeDiagnostic(blockedReason, secrets)
+	}
+	return false, hasTerminal, ""
+}
+
+func isGeminiBlockingFinishReason(reason string) bool {
+	switch strings.ToUpper(strings.TrimSpace(reason)) {
+	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII",
+		"IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION", "NO_IMAGE",
+		"MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "LANGUAGE", "MODEL_ARMOR":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasGeminiCandidateOutput(candidate map[string]any) bool {
+	content, ok := candidate["content"].(map[string]any)
+	if !ok {
+		return false
+	}
+	parts, ok := content["parts"].([]any)
+	if !ok || len(parts) == 0 {
+		return false
+	}
+	for _, entry := range parts {
+		part, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		if text, ok := part["text"].(string); ok && text != "" {
+			return true
+		}
+		for _, key := range []string{
+			"inlineData", "inline_data",
+			"fileData", "file_data",
+			"functionCall", "function_call",
+			"functionResponse", "function_response",
+			"executableCode", "executable_code",
+			"codeExecutionResult", "code_execution_result",
+		} {
+			if val, ok := part[key].(map[string]any); ok && len(val) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func validateInteractionsObject(obj map[string]any, secrets []string) string {
@@ -1258,14 +1341,16 @@ func validateProbeSSEResponse(family string, reader *bufio.Reader, initialBytes 
 		}
 		if !json.Valid([]byte(payload)) {
 			if currentEvent == "error" {
-				return true, sanitizeProbeDiagnostic(payload, secrets)
+				// Return a generic diagnostic for unparsed SSE error text so encoded
+				// or escaped echoes of stored credentials cannot leak to the console.
+				return true, "upstream returned an SSE error event"
 			}
 			return false, ""
 		}
 		var obj map[string]any
 		if err := json.Unmarshal([]byte(payload), &obj); err != nil || obj == nil {
 			if currentEvent == "error" {
-				return true, sanitizeProbeDiagnostic(payload, secrets)
+				return true, "upstream returned an SSE error event"
 			}
 			return false, ""
 		}
@@ -1279,7 +1364,7 @@ func validateProbeSSEResponse(family string, reader *bufio.Reader, initialBytes 
 			if safe, redErr := security.RedactJSON([]byte(payload), secrets...); redErr == nil {
 				return true, sanitizeProbeDiagnostic(string(safe), secrets)
 			}
-			return true, sanitizeProbeDiagnostic(payload, secrets)
+			return true, "upstream returned an SSE error event"
 		}
 		if msg := extractProbeObjectError(obj, secrets); msg != "" {
 			return true, msg
@@ -1427,10 +1512,10 @@ func inspectProbeSSEObject(family, eventName string, obj map[string]any, secrets
 				}
 				sawTerminal = true
 			}
-			if delta, ok := choice["delta"].(map[string]any); ok && hasOpenAISSEDeltaContent(delta) {
+			if delta, ok := choice["delta"].(map[string]any); ok && hasOpenAIMessageContent(delta) {
 				sawOutput = true
 			}
-			if msg, ok := choice["message"].(map[string]any); ok && len(msg) > 0 {
+			if msg, ok := choice["message"].(map[string]any); ok && hasOpenAIMessageContent(msg) {
 				sawOutput = true
 			}
 			if text, ok := choice["text"].(string); ok && text != "" {
@@ -1491,23 +1576,16 @@ func inspectProbeSSEObject(family, eventName string, obj map[string]any, secrets
 		return false, false, ""
 
 	case string(management.ConfigFamilyGemini), string(management.ConfigFamilyVertex):
-		if hasNonEmptyObjectList(obj["candidates"]) {
-			sawOutput = true
-			if candidates, ok := obj["candidates"].([]any); ok {
-				for _, entry := range candidates {
-					if candidate, ok := entry.(map[string]any); ok {
-						if strings.TrimSpace(probeScalarString(candidate["finishReason"])) != "" {
-							sawTerminal = true
-						}
-					}
-				}
+		hasOutput, hasTerminal, candErr := inspectGeminiCandidates(obj["candidates"], secrets)
+		if candErr != "" {
+			return false, false, candErr
+		}
+		if !hasOutput {
+			if blockReason := extractGeminiBlockReason(obj, secrets); blockReason != "" {
+				return false, false, blockReason
 			}
-			return sawOutput, sawTerminal, ""
 		}
-		if blockReason := extractGeminiBlockReason(obj, secrets); blockReason != "" {
-			return false, false, blockReason
-		}
-		return false, false, ""
+		return hasOutput, hasTerminal, ""
 
 	case string(management.ConfigFamilyInteractions):
 		status := strings.ToLower(strings.TrimSpace(probeScalarString(obj["status"])))
@@ -1528,19 +1606,25 @@ func inspectProbeSSEObject(family, eventName string, obj map[string]any, secrets
 	return false, false, ""
 }
 
-func hasOpenAISSEDeltaContent(delta map[string]any) bool {
-	for _, key := range []string{"content", "reasoning_content", "reasoning", "refusal"} {
-		if text, ok := delta[key].(string); ok && text != "" {
+func hasOpenAIMessageContent(msg map[string]any) bool {
+	if content, ok := msg["content"].(string); ok && content != "" {
+		return true
+	}
+	if hasNonEmptyList(msg["content"]) {
+		return true
+	}
+	for _, key := range []string{"reasoning_content", "reasoning", "refusal"} {
+		if text, ok := msg[key].(string); ok && text != "" {
 			return true
 		}
 	}
-	if hasNonEmptyList(delta["tool_calls"]) {
+	if hasNonEmptyList(msg["reasoning_details"]) || hasNonEmptyList(msg["tool_calls"]) || hasNonEmptyList(msg["images"]) {
 		return true
 	}
-	if fn, ok := delta["function_call"].(map[string]any); ok && len(fn) > 0 {
+	if fn, ok := msg["function_call"].(map[string]any); ok && len(fn) > 0 {
 		return true
 	}
-	if audio, ok := delta["audio"].(map[string]any); ok && len(audio) > 0 {
+	if audio, ok := msg["audio"].(map[string]any); ok && len(audio) > 0 {
 		return true
 	}
 	return false
@@ -1695,19 +1779,6 @@ func isZeroOrTwoHundredCode(code string) bool {
 func hasNonEmptyList(value any) bool {
 	items, ok := value.([]any)
 	return ok && len(items) > 0
-}
-
-func hasNonEmptyObjectList(value any) bool {
-	items, ok := value.([]any)
-	if !ok || len(items) == 0 {
-		return false
-	}
-	for _, item := range items {
-		if _, isObj := item.(map[string]any); isObj {
-			return true
-		}
-	}
-	return false
 }
 
 func probeScalarString(value any) string {

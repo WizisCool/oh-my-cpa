@@ -1,11 +1,13 @@
 package api
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -445,6 +447,41 @@ func TestProbeProviderRejectsHTTP200FalsePositives(t *testing.T) {
 			body:        "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n",
 			wantContain: "without producing model output",
 		},
+		{
+			name:        "openai 200 non-streaming empty message with finish_reason length",
+			family:      "openai-compatibility",
+			contentType: "application/json",
+			body:        `{"choices":[{"message":{},"finish_reason":"length"}]}`,
+			wantContain: "missing a valid chat completion choice",
+		},
+		{
+			name:        "openai 200 non-streaming finish_reason only choice",
+			family:      "openai-compatibility",
+			contentType: "application/json",
+			body:        `{"choices":[{"finish_reason":"stop"}]}`,
+			wantContain: "missing a valid chat completion choice",
+		},
+		{
+			name:        "gemini 200 safety-blocked candidate without output",
+			family:      "gemini",
+			contentType: "application/json",
+			body:        `{"candidates":[{"finishReason":"SAFETY"}]}`,
+			wantContain: "SAFETY",
+		},
+		{
+			name:        "gemini 200 SSE safety-blocked candidate without output",
+			family:      "gemini",
+			contentType: "text/event-stream",
+			body:        "data: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n",
+			wantContain: "SAFETY",
+		},
+		{
+			name:        "gemini 200 array safety-blocked candidate without output",
+			family:      "gemini",
+			contentType: "application/json",
+			body:        `[{"candidates":[{"finishReason":"SAFETY"}]}]`,
+			wantContain: "SAFETY",
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -549,6 +586,12 @@ func TestProbeProviderAcceptsValidReasoningAndSSEResponses(t *testing.T) {
 			contentType: "application/json",
 			body:        `[{"candidates":[{"content":{"parts":[{"text":"Hi"}]}}]}]`,
 		},
+		{
+			name:        "gemini non-text functionCall candidate output",
+			family:      "gemini",
+			contentType: "application/json",
+			body:        `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"ping","args":{}}}]},"finishReason":"STOP"}]}`,
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -590,6 +633,45 @@ func TestProbeProviderRedactsSecretsInHTTP200Errors(t *testing.T) {
 		reason, _ := decoded["error"].(string)
 		if strings.Contains(reason, "sk-gemini-secret-7") || !strings.Contains(reason, "[redacted]") {
 			t.Fatalf("Gemini blockReason leaked secret: %q", reason)
+		}
+	})
+
+	t.Run("sse error fallbacks withhold encoded secrets", func(t *testing.T) {
+		secret := "sk-sse-encoded-secret-8"
+		encodedB64 := base64.StdEncoding.EncodeToString([]byte(secret))
+		encodedURL := url.QueryEscape(secret)
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{
+				name: "non-json sse error event with base64 and url-encoded secret",
+				body: "event: error\ndata: upstream rejected key " + encodedB64 + " " + encodedURL + "\n\n",
+			},
+			{
+				name: "non-object json sse error event with base64 secret",
+				body: "event: error\ndata: \"upstream rejected " + encodedB64 + "\"\n\n",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					w.WriteHeader(http.StatusOK)
+					_, _ = io.WriteString(w, tc.body)
+				}))
+				defer upstream.Close()
+				status, decoded := postProbe(t, fixture, `{"family":"openai-compatibility","base_url":"`+upstream.URL+`","api_key":"`+secret+`","model":"m"}`)
+				if status != http.StatusOK || decoded["ok"] != false || decoded["status_code"] != float64(200) {
+					t.Fatalf("probe = %d %v, want ok=false", status, decoded)
+				}
+				reason, _ := decoded["error"].(string)
+				if strings.Contains(reason, secret) || strings.Contains(reason, encodedB64) || strings.Contains(reason, encodedURL) {
+					t.Fatalf("SSE error fallback leaked secret or encoded variant: %q", reason)
+				}
+				if !strings.Contains(reason, "SSE error event") {
+					t.Fatalf("error = %q, want generic SSE error event diagnostic", reason)
+				}
+			})
 		}
 	})
 
