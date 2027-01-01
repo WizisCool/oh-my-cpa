@@ -26,6 +26,7 @@ export default {
   'quota.status_error': '异常',
   'quota.status_stale': '读数过期',
   'quota.last_refresh_failed': '最近一次刷新失败（{ago}）：{reason}',
+  'quota.snapshot_persist_failed': '配额快照保存失败',
   'quota.reading_outlived_reset': '读数已超过其窗口的重置时间，刷新以获取当前额度',
   'quota.last_refresh_at': '最近刷新',
   'quota.last_refresh_outcome_failed': '失败',

@@ -695,6 +695,8 @@ func migrationHook(version int) func(context.Context, *sql.Tx, *DB) error {
 		return repairCodexDesktopClientAgentTx
 	case 75:
 		return backfillUsageFactsPeakTpsTx
+	case 85:
+		return repairQuotaCapacityCycleLedgerTx
 	}
 	return nil
 }

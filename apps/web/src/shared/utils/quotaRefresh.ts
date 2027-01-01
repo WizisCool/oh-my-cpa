@@ -62,15 +62,24 @@ export async function refreshCredentialQuotas(
   return outcome;
 }
 
+/** Translates stable gateway quota error codes while preserving redacted upstream text. */
+export function formatQuotaError(rawError: string | undefined, t: TFunc): string | null {
+  const trimmed = rawError?.trim();
+  if (!trimmed) return null;
+  if (trimmed === 'quota_snapshot_persist_failed') return t('quota.snapshot_persist_failed');
+  return trimmed;
+}
+
 /** The reason a failed target is listed with, in the reader's language. */
 export function quotaRefreshFailureReason(failure: QuotaRefreshFailure, t: TFunc): string {
-  if (failure.cause === undefined) return failure.error || t('quota.status_error');
+  if (failure.cause === undefined) return formatQuotaError(failure.error, t) || t('quota.status_error');
   if (failure.cause instanceof ApiError) {
     if (failure.cause.status === 501) return t('af.unsupported');
     const code = typeof failure.cause.data === 'object' && failure.cause.data !== null && 'code' in failure.cause.data
       ? (failure.cause.data as { code?: unknown }).code
       : undefined;
     if (code === 'audit_write_failed') return t('agent.error.audit');
+    if (code === 'quota_snapshot_persist_failed') return t('quota.snapshot_persist_failed');
   }
   if (failure.cause instanceof QuotaRefreshStreamCut) return t('omc.quota_refresh_cut');
   return failure.cause instanceof Error ? failure.cause.message : t('af.request_failed');

@@ -121,6 +121,26 @@ it('keeps earlier readings and surfaces an audit_write_failed SSE error frame in
   expect(quotaRefreshFailureReason(outcome.failures[0], ((key: string) => key) as TFunc)).toBe('agent.error.audit');
 });
 
+it('localizes quota_snapshot_persist_failed in batch quota frames and API errors', async () => {
+  vi.stubGlobal('window', { __OMCPA_CONFIG__: { basePath: '/omc' } });
+  const body = frame('quota', reading('codex-1', { status: 'stale', error: 'quota_snapshot_persist_failed' }))
+    + frame('done', { status: 'ok', total: 1 });
+  vi.stubGlobal('fetch', async () => new Response(body, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+  }));
+
+  const outcome = await refreshCredentialQuotas(['codex-1']);
+  expect(outcome.succeeded).toBe(0);
+  expect(outcome.failures).toHaveLength(1);
+  expect(quotaRefreshFailureReason(outcome.failures[0], ((key: string) => key) as TFunc)).toBe('quota.snapshot_persist_failed');
+  expect(quotaRefreshFailureReason({
+    authIndex: 'codex-1',
+    name: 'codex-1.json',
+    cause: new ApiError('quota snapshot could not be saved', 500, { code: 'quota_snapshot_persist_failed' }),
+  }, ((key: string) => key) as TFunc)).toBe('quota.snapshot_persist_failed');
+});
+
 it('redeemCodexResetCredit forwards an explicit credit_id and omits it when automatic', async () => {
   const bodies: unknown[] = [];
   vi.stubGlobal('window', { __OMCPA_CONFIG__: { basePath: '/omc' } });

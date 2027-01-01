@@ -29,6 +29,7 @@ export default {
   'quota.status_error': 'Error',
   'quota.status_stale': 'Stale',
   'quota.last_refresh_failed': 'Last refresh failed ({ago}): {reason}',
+  'quota.snapshot_persist_failed': 'Could not save quota snapshot',
   'quota.reading_outlived_reset': 'This reading is past its own window reset; refresh for the current quota',
   'quota.last_refresh_at': 'Last refresh',
   'quota.last_refresh_outcome_failed': 'failed',

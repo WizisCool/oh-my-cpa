@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -2708,5 +2709,89 @@ func TestMigration083UsageEventsUpstreamTarget(t *testing.T) {
 		VALUES ('default', 'bad-transport', '', 'req-bad', 'codex', 'gpt-5', ?, ?, 'grpc')`,
 		nowMS, nowMS); err == nil {
 		t.Fatal("expected CHECK constraint failure for invalid upstream_transport")
+	}
+}
+
+func TestQuotaCapacityCycleLedgerRepairMigrationPreservesBothHistories(t *testing.T) {
+	t.Parallel()
+	for _, history := range []struct {
+		name         string
+		partialDraft bool
+	}{
+		{"early development draft 084 missing owner_cutoff_ms and terminal_point_json", true},
+		{"shipped 084 with all four columns", false},
+	} {
+		t.Run(history.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			cipher, err := crypto.New("01234567890123456789012345678901")
+			if err != nil {
+				t.Fatal(err)
+			}
+			directory := t.TempDir()
+			until := 84
+			if history.partialDraft {
+				until = 83
+			}
+			db, err := Open(ctx, filepath.Join(directory, "quota-ledger-repair.db"),
+				withMigrationsUntil(until),
+				WithMigrationBackup(cipher, filepath.Join(directory, "backups"), 3))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+
+			if history.partialDraft {
+				// Simulate an early dev database that ran the pre-merge 084 draft
+				// (adding only owner_fingerprint and last_observed_at_ms) and recorded version 84.
+				if _, err := db.SQL.ExecContext(ctx, `
+					ALTER TABLE quota_capacity_cycles ADD COLUMN owner_fingerprint TEXT NOT NULL DEFAULT '';
+					ALTER TABLE quota_capacity_cycles ADD COLUMN last_observed_at_ms INTEGER NOT NULL DEFAULT 0;
+					INSERT INTO schema_migrations(version, applied_at) VALUES (84, 1798740820);
+				`); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// Seed an existing cycle row that must survive migration 085 intact.
+			if _, err := db.SQL.ExecContext(ctx, `
+				INSERT INTO quota_capacity_cycles (
+					auth_index, window_key, cycle_reset_at_ms, period_hours, plan_type, plan_tier,
+					owner_fingerprint, last_observed_at_ms, points_json, updated_at_ms
+				) VALUES ('idx-codex', 'codex|five_hour|standard|', 1798758773000, 5, 'plus', '', 'sha256:owner1', 1798748125935, '[]', 1798748125935)
+			`); err != nil {
+				t.Fatal(err)
+			}
+
+			db.migrateUntil = 0
+			if err := db.Migrate(ctx); err != nil {
+				t.Fatalf("Migrate(->085) failed: %v", err)
+			}
+
+			repo := New(db)
+			nowMS := time.Now().UTC().UnixMilli()
+			resetMS := nowMS + int64(3*time.Hour/time.Millisecond)
+			windowsJSON := fmt.Sprintf(`[{"id":"five_hour","label":"5h","kind":"five_hour","scope":"standard","used_percent":20,"remaining_percent":80,"period_hours":5,"reset_at_ms":%d,"reset_accuracy":"exact"}]`, resetMS)
+			if err := repo.SaveQuotaSnapshot(ctx, QuotaSnapshotRecord{
+				AuthIndex:        "idx-codex",
+				Provider:         "codex",
+				Status:           "healthy",
+				PlanType:         "plus",
+				WindowsJSON:      windowsJSON,
+				OwnerFingerprint: "sha256:owner1",
+				ObservedAtMS:     nowMS,
+			}); err != nil {
+				t.Fatalf("SaveQuotaSnapshot after 085 repair failed: %v", err)
+			}
+
+			cycles, err := repo.LoadCapacityCycles(ctx, "idx-codex")
+			if err != nil {
+				t.Fatalf("LoadCapacityCycles after 085 repair failed: %v", err)
+			}
+			list := cycles["codex|five_hour|standard|"]
+			if len(list) != 2 {
+				t.Fatalf("expected historical + new cycle after repair, got %d (%+v)", len(list), list)
+			}
+		})
 	}
 }

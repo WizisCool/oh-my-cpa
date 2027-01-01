@@ -29,6 +29,7 @@ export default {
   'quota.status_error': 'خطا',
   'quota.status_stale': 'مقدار قدیمی',
   'quota.last_refresh_failed': 'آخرین تازه‌سازی ناموفق بود ({ago}): {reason}',
+  'quota.snapshot_persist_failed': 'ذخیرهٔ اسنپ‌شات سهمیه ناموفق بود',
   'quota.reading_outlived_reset': 'زمان بازنشانی بازهٔ این مقدار گذشته است؛ برای سهمیهٔ فعلی تازه‌سازی کنید',
   'quota.last_refresh_at': 'آخرین تازه‌سازی',
   'quota.last_refresh_outcome_failed': 'ناموفق',
