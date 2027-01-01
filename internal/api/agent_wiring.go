@@ -301,6 +301,8 @@ func (h *Handler) operationsService() *operations.Service {
 				}
 				if err = h.commitQuotaReadAfterAuditForRoute(ctx, svc, file, value, attemptedAtMS, &route); err != nil {
 					h.recordQuotaReadAttempt(ctx, file, attemptedAtMS, nil, errQuotaSnapshotPersistFailed)
+					h.invalidateReadCachesForScopes("management-quota")
+					h.publishStateSync("management-quota")
 					return operations.Quota{}, err
 				}
 				h.attachQuotaCapacity(ctx, value, h.now().UnixMilli())

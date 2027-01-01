@@ -2121,7 +2121,9 @@ func TestGoogleUltraQuotaRefreshViaAPICall(t *testing.T) {
 }
 
 func TestCodexQuotaRefreshHonorsCredentialUserAgentAndPatchInvalidation(t *testing.T) {
-	t.Parallel()
+	// Asserts exact cache hit counts against management's process-global
+	// 16-gateway credential cache; running in parallel with dozens of other
+	// httptest gateways can trigger full gateway-map eviction mid-test.
 	const managementKey = "management-secret"
 	const customUA = "example-quota-client/1.0"
 	const rotatedUA = "rotated-quota-client/2.0"

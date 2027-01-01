@@ -416,6 +416,7 @@ func (h *Handler) runQuotaAutoRefreshRound(ctx context.Context) (quotaAutoRefres
 					isRefreshed = false
 				} else if persistErr := h.persistNormalizedQuotaSnapshotForFile(ctx, file, refreshed); persistErr != nil {
 					h.recordQuotaReadAttempt(ctx, file, attemptedAtMS, nil, errQuotaSnapshotPersistFailed)
+					h.invalidateReadCachesForScopes("management-quota")
 					isRefreshed = false
 				} else {
 					h.quotaAutoPause.clearDirtyUpTo(authIndex, refreshed.ObservedAtMS)
