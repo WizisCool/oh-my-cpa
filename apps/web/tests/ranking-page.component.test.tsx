@@ -1246,14 +1246,15 @@ describe('RankingPage workflows', () => {
         expect(rowgroup?.contains(departedRowNode)).toBe(true);
         expect(departedRowNode?.getAttribute('data-ranking-client')).not.toBe('cli_33');
 
-        // Once scroll goes idle (>250ms), `.is-scrolling` clears and DOM order matches visual rank order.
-        await waitFor(() => {
-          expect(rowgroup?.className).not.toContain('is-scrolling');
-        }, { timeout: 1000 });
+        // Once scroll goes idle (>250ms), `.is-scrolling` clears synchronously and the deferred
+        // `React.startTransition` reorder commits visual rank order to the DOM.
         const readDomRanks = () => Array.from(rowgroup?.querySelectorAll<HTMLElement>('[role="row"][data-ranking-client]') ?? [])
           .map((row) => Number(row.querySelector('[role="cell"]')?.textContent));
         const isMonotonicRanks = (ranks: number[]) => ranks.length > 10 && ranks.every((r, idx) => idx === 0 || r > ranks[idx - 1]!);
-        expect(isMonotonicRanks(readDomRanks())).toBe(true);
+        await waitFor(() => {
+          expect(rowgroup?.className).not.toContain('is-scrolling');
+          expect(isMonotonicRanks(readDomRanks())).toBe(true);
+        }, { timeout: 1500 });
 
         // Scrolling another stride recycles slots in place, and pressing Tab before the idle timer
         // synchronously restores visual DOM order so sequential keyboard focus never jumps ranks.
